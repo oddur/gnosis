@@ -28,7 +28,6 @@ void app.whenReady().then(async () => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`
     );
-    await sleep(60);
   };
   const center = (selector: string) =>
     js<[number, number]>(
@@ -41,7 +40,8 @@ void app.whenReady().then(async () => {
     js<string[]>(
       `(async()=>{const q=await window.electronAPI.workbenchQueue();const m=q.items.flatMap(i=>i.subject.members);return ${JSON.stringify(titles)}.map(t=>m.find(x=>x.title===t).url)})()`
     );
-  // Settle: the switch is debounced and the scheduler ticks every 100 ms.
+  // The checks after it are that nothing more is asked or read: the switch is debounced and the scheduler ticks every
+  // 100 ms, so this window is the time something extra would have to show up in.
   const settle = () => sleep(800);
   const sorted = (list: string[]) => [...list].sort();
   try {
@@ -68,6 +68,7 @@ void app.whenReady().then(async () => {
 
     // Save this section as a view, then go back to the whole queue.
     await click('Save view…');
+    await wait("!!document.querySelector('.save-view-popover input')");
     await js(`(()=>{const input=document.querySelector('.save-view-popover input');const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(input,'Updated work');input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
     await click('Save view');
     await wait("!!document.querySelector('.saved-view-link[aria-label=\"Updated work\"]')");
@@ -85,6 +86,8 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('.saved-view-link[aria-label="Updated work"]').click()`);
     await wait(`window.viewSync.requests.length===${before.requests + 1}`);
     assert.deepEqual(await js<string[]>('window.viewSync.requests.at(-1)').then(sorted), sorted([reconnect, allocations]));
+    // The stale row's read is waited for; the pause after it is for a read that should not come.
+    await wait(`window.viewSync.reads.slice(${before.reads}).some(r=>r.refresh&&r.urls.includes(${JSON.stringify(allocations)}))`).catch(() => {});
     await settle();
     const after = (await js<Read[]>('window.viewSync.reads')).slice(before.reads).filter((read) => read.refresh);
     assert.deepEqual(after, [{ urls: [allocations], refresh: true }], 'One read, for only the stale top row');
@@ -97,10 +100,12 @@ void app.whenReady().then(async () => {
     const [x, y] = await center('.saved-view-link[aria-label="Updated work"]');
     const [qx, qy] = await center('.queue-toolbar h1');
     move(qx, qy);
-    await sleep(100);
+    await wait("!!document.querySelector('.queue-toolbar h1:hover')");
     await js('window.viewSync.hovers.length=0');
     move(x, y);
-    await sleep(600);
+    // Resting: the view prepares its rows once the pointer has stayed on it. A small move on it must not ask again;
+    // the pause after it is the time a second request would have to show up in.
+    await wait('window.viewSync.hovers.length>=1').catch(() => {});
     move(x + 1, y);
     await sleep(200);
     const hovers = await js<string[][]>('window.viewSync.hovers');

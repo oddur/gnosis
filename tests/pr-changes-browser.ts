@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -21,6 +21,19 @@ void app.whenReady().then(async () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error(`Timed out: ${expression}`);
+  };
+  /** Waits until `expression` reads the same over several frames in a row: what it reads has come to rest. */
+  const steady = async (expression: string, frames = 4) => {
+    const end = Date.now() + 15_000;
+    let last = JSON.stringify(await js(expression));
+    let same = 0;
+    while (same < frames) {
+      if (Date.now() > end) throw Error(`Never steady: ${expression}: ${last}`);
+      await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+      const next = JSON.stringify(await js(expression));
+      same = next === last ? same + 1 : 0;
+      last = next;
+    }
   };
   // The stream is virtualized, so each rendered row is checked by its index in the tree's file order.
   const assertStreamFollowsTree = async () => {
@@ -101,7 +114,8 @@ void app.whenReady().then(async () => {
       await viewport(width, 800);
       await wait(`innerWidth===${width}`);
       await click('Summary');
-      await new Promise((r) => setTimeout(r, 100));
+      await wait("!!document.querySelector('.pr-overview-heading')?.checkVisibility()");
+      await steady(`[...document.querySelectorAll('.pr-summary-toolbar-inner,.pr-overview-heading,.pr-overview-heading h1,.pr-overview-tabs')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})`);
       const summaryFrame = await frame();
       await capture(`frame-summary-${width}`);
       await js("document.querySelector('.pr-summary-content').scrollTop=160");
@@ -190,7 +204,7 @@ void app.whenReady().then(async () => {
     await js(`(()=>{const stream=document.querySelector('.commit-diff-stream');const row=document.querySelector('.commit-stream-row[data-file="src/worker.ts"]');
       const line=[...row.querySelector('diffs-container').shadowRoot.querySelectorAll('[data-line-index]')].find(e=>e.getAttribute('data-line-type')==='change-addition');
       stream.scrollTop+=line.getBoundingClientRect().top-stream.getBoundingClientRect().top-6;})()`);
-    await new Promise((r) => setTimeout(r, 150));
+    await waitSettled(window.webContents, 'diff-stream');
     const beforeSwitch = await js<{ file: string; line: string; offset: number; layout: string; active: string }>(
       'window.streamTop()'
     );
@@ -199,7 +213,9 @@ void app.whenReady().then(async () => {
     assert.equal(await pressKey('d', "document.querySelector('.commit-diff-stream')"), true);
     await wait("window.streamTop().layout==='split' && window.streamTop().split");
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffLayout==='split')");
-    await new Promise((r) => setTimeout(r, 500));
+    // The stream keeps its line in place across the re-render; read where it came to rest.
+    await waitSettled(window.webContents, 'diff-stream');
+    await steady('window.streamTop()');
     const afterSwitch = await js<typeof beforeSwitch>('window.streamTop()');
     assert.equal(afterSwitch.file, beforeSwitch.file, 'The same file stays in view');
     assert.equal(afterSwitch.active, beforeSwitch.active);
@@ -223,7 +239,8 @@ void app.whenReady().then(async () => {
     await pressKey('u');
     await wait("window.streamTop().layout==='unified' && !window.streamTop().split");
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffLayout==='unified')");
-    await new Promise((r) => setTimeout(r, 500));
+    await waitSettled(window.webContents, 'diff-stream');
+    await steady('window.streamTop()');
     assert.equal(
       (await js<typeof beforeSwitch>('window.streamTop()')).line,
       beforeSwitch.line,
@@ -406,9 +423,13 @@ void app.whenReady().then(async () => {
       "window.openFile('worker.ts');window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='worker.ts').focus()"
     );
     window.focus();
+    // The page counts the key as handled once its keyup arrives (its keydown ran first), instead of a 100 ms sleep.
+    await js("window.__upKeys=0;window.__upKeyCount??=(addEventListener('keyup',e=>{if(e.key==='ArrowUp')window.__upKeys++},true),true);void 0");
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Up' });
     window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Up' });
-    await new Promise((r) => setTimeout(r, 100));
+    await wait('window.__upKeys===1');
+    // Read once the active file has held still, not after a fixed number of frames.
+    await steady("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent");
     assert.equal(
       await js("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2').textContent"),
       'src/worker.ts',
@@ -610,7 +631,10 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('#large-stream-test .commit-stream-row[data-active=true]')?.dataset.file==='src/file119.ts'"
     );
+    // Room for an unexpected full-content read to start (a negative check), then the rows are counted once the stream
+    // has settled, not mid-measure.
     await new Promise((r) => setTimeout(r, 700));
+    await waitSettled(window.webContents, 'diff-stream');
     assert.ok((await js<number>("document.querySelectorAll('#large-stream-test .commit-stream-row').length")) < 15);
     assert.deepEqual(await js('window.largeReads'), []);
     await js(
