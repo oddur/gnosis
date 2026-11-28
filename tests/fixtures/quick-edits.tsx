@@ -7,6 +7,7 @@ import { CommandCenter, useCommandCenter } from '../../lib/command-center';
 import { diffThemeName } from '../../lib/diff-worker-pool';
 import type { PrActionState } from '../../lib/pr-actions';
 import type { PrFileContents } from '../../lib/pr-changes';
+import type { Preferences } from '../../lib/types';
 import { commitMessage, SUGGESTION_HEAD_MOVED, type SuggestionCommitPreview, type SuggestionCommitRequest, type SuggestionCommitWrite } from '../../lib/suggestion-commit';
 import {
   carryEdit,
@@ -103,6 +104,10 @@ Object.assign(window, {
     getGitHubProfile: () => Promise.resolve(null),
     getAuthState: () => Promise.resolve({ authenticated: true, login: 'author', scopes: ['repo', 'read:org', 'workflow'], tokenKind: 'oauth' }),
     getPrActionState: () => Promise.resolve(state()),
+    // Read by shared preference consumers the dialog and editor load (lib/startup-preferences.ts and others).
+    loadPreferences: () => Promise.resolve({ codeTheme: 'github-dark', theme: 'light', diffLayout: 'unified' } as unknown as Preferences),
+    savePreferences: () => Promise.resolve(),
+    onPreferencesChanged: () => () => {},
     commandSearch: () => Promise.resolve({ account: 'author', hits: [], total: 0, ignoreBots: true, warnings: [] }),
     openStagedEdit: (req: StagedEditOpenRequest) => {
       fixture.opens.push(req);
