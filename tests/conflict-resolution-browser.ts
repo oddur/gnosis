@@ -450,8 +450,10 @@ void app.whenReady().then(async () => {
         button: 'left',
         clickCount: 1,
       });
-    // The toast leaving shows the click was handled; the workspace must still be there.
+    // The toast leaving shows the click was handled. Then a short window for a close the click might set off late: the
+    // workspace must still be there after it (a negative check, so it waits on time).
     await wait("!document.querySelector('.app-toast')");
+    await new Promise((r) => setTimeout(r, 300));
     assert.ok(
       await js("!!document.querySelector('.conflict-workspace')"),
       'Dismissing a notification must not close Resolve conflicts'

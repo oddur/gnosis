@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -18,6 +18,21 @@ void app.whenReady().then(async () => {
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error('Timed out: ' + code);
+  };
+  /** Waits until `code` reads the same (as JSON) over three frame pairs in a row, and returns it. */
+  const steady = async <T = unknown>(code: string): Promise<T> => {
+    let last: string | undefined;
+    let same = 0;
+    for (let i = 0; i < 250; i++) {
+      const value = await js<T>(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return ${code}})()`);
+      const now = JSON.stringify(value);
+      if (now === last && ++same >= 2) return value;
+      if (now !== last) {
+        last = now;
+        same = 0;
+      }
+    }
+    throw Error(`Never steady: ${code}\nlast: ${last}`);
   };
   // Sent input counts as handled once the page has seen it, so the next step reads what it caused.
   const handled = (event: 'mousemove' | 'keyup') => js<number>(`window.__handled?.${event}??0`);
@@ -136,8 +151,16 @@ void app.whenReady().then(async () => {
     win.setSize(1200, 900);
     win.webContents.setZoomFactor(2);
     await wait(`devicePixelRatio>=${ratio * 2 - 0.01}`);
+    // At zoom 2 a CSS pixel is two device pixels: the page is half the content width, in CSS pixels.
+    // The window's size is read on each try: a resize can land after setSize returns.
+    for (let i = 0; ; i++) {
+      if (Math.abs((await js<number>('innerWidth')) * 2 - win.getContentSize()[0]) <= 2) break;
+      if (i >= 150) throw Error(`The page never took the window's width at zoom 2: ${await js<number>('innerWidth')} for ${win.getContentSize()[0]}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
     await js("document.querySelectorAll('.queue-meta .github-author')[1].scrollIntoView({block:'center'})");
-    await waitSettled(win.webContents, 'queue-list');
+    // The fixture's queue is too short to be virtualized, so no settled key: wait for the author to stop moving.
+    await steady("(r=>[Math.round(r.x),Math.round(r.y)])(document.querySelectorAll('.queue-meta .github-author')[1].getBoundingClientRect())");
     await js('document.activeElement.blur()');
     await new Promise((r) => setTimeout(r, 250));
     win.focus();

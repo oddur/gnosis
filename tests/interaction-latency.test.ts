@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RingBuffer, attributeFrames, attributeInputDelay, delayCovered, slower, slowestInteractions, splitDuration, type SlowInteraction } from '../lib/interaction-latency';
+import { RingBuffer, attributeFrames, attributeInputDelay, delayCovered, representative, slowestInteractions, splitDuration, type SlowInteraction } from '../lib/interaction-latency';
 import { diagnosticsSections, sanitizeRendererDiagnostics } from '../lib/diagnostics';
 
 void test('the ring buffer keeps the newest entries, oldest first', () => {
@@ -103,14 +103,18 @@ void test('a delay is covered once the reported frames reach from the input to i
   assert.equal(delayCovered([{ startTime: 0, duration: 50 }], 1300, 1400), false, 'An unrelated frame does not count');
 });
 
-void test('an interaction is the event whose handlers did its work, when another reads only a rounding slower', () => {
-  const pointerdown = { duration: 240, processingStart: 38, processingEnd: 39 };
-  const click = { duration: 232, processingStart: 40, processingEnd: 220 };
-  assert.equal(slower(click, pointerdown), true);
-  assert.equal(slower(pointerdown, click), false);
-  // More than a rounding apart, the slower one stands for it.
-  assert.equal(slower({ duration: 300, processingStart: 0, processingEnd: 1 }, click), true);
-  assert.equal(slower({ duration: 232, processingStart: 0, processingEnd: 1 }, { duration: 232, processingStart: 0, processingEnd: 1 }), false);
+void test('an interaction is the event whose handlers did its work, with the slowest event as its duration', () => {
+  const pointerdown = { name: 'pointerdown', duration: 240, processingStart: 38, processingEnd: 39 };
+  const click = { name: 'click', duration: 232, processingStart: 40, processingEnd: 220 };
+  assert.deepEqual(representative([pointerdown, click]), { entry: click, duration: 240 });
+  assert.deepEqual(representative([click, pointerdown]), { entry: click, duration: 240 });
+  // More than a rounding faster, an event does not stand for it, however much its handlers did.
+  const slow = { name: 'keydown', duration: 300, processingStart: 0, processingEnd: 1 };
+  assert.deepEqual(representative([click, slow]), { entry: slow, duration: 300 });
+  // Equal work: the slower one.
+  const a = { name: 'a', duration: 232, processingStart: 0, processingEnd: 1 };
+  const b = { name: 'b', duration: 236, processingStart: 0, processingEnd: 1 };
+  assert.equal(representative([a, b]).entry, b);
 });
 
 const interaction = (duration: number, extra: Partial<SlowInteraction> = {}): SlowInteraction => ({

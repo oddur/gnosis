@@ -27,6 +27,21 @@ void app.whenReady().then(async () => {
     }
     throw new Error(`Timeout: ${condition}`);
   };
+  /** Waits until `code` reads the same (as JSON) over three frame pairs in a row, and returns it. */
+  const steady = async <T = unknown>(code: string): Promise<T> => {
+    let last: string | undefined;
+    let same = 0;
+    for (let i = 0; i < 250; i++) {
+      const value = await js<T>(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return ${code}})()`);
+      const now = JSON.stringify(value);
+      if (now === last && ++same >= 2) return value;
+      if (now !== last) {
+        last = now;
+        same = 0;
+      }
+    }
+    throw new Error(`Never steady: ${code}\nlast: ${last}`);
+  };
   const click = async (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`
@@ -61,7 +76,9 @@ void app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
     });
-    await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    // The scene has heard the change once it no longer marks itself reduced; read it once its nodes hold still.
+    await wait("(d=>d.length>0&&d.every(e=>!e.dataset.reducedMotion))([...document.querySelectorAll('.mechanism-diagram')])");
+    await steady("[...document.querySelectorAll('[data-node]')].map(n=>[n.getAttribute('transform'),n.textContent])");
     const initial = await js('document.querySelector(\'[data-node="pending"]\').textContent');
     const initialGeometry = await js(
       "[...document.querySelectorAll('[data-node]')].map(n=>n.getAttribute('transform'))"
@@ -104,8 +121,13 @@ void app.whenReady().then(async () => {
         for (const width of [1280, 1000, 760]) {
           win.setSize(width, 900);
           // Read once the page has the new width and has laid out at it.
-          await wait(`innerWidth===${win.getContentSize()[0]}`);
-          await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+          // The window's size is read on each try: a resize can land after setSize returns.
+          for (let i = 0; (await js<number>('innerWidth')) !== win.getContentSize()[0]; i++) {
+            if (i >= 100) throw new Error(`The page never took the window's width ${win.getContentSize()[0]}`);
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          // The scene has laid out at the new width once its nodes hold still.
+          await steady("[...document.querySelectorAll('.mechanism-node rect, .mechanism-scene')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})");
           await capture(`${example === 'Ordered batching' ? 'queue' : 'version'}-${dark ? 'dark' : 'light'}-${width}`);
           assert.deepEqual(await geometry(), []);
         }

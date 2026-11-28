@@ -429,11 +429,23 @@ export function findReviewLine(
 }
 
 /**
- * True while a diff of `filePath` in `container` is on the page but has not drawn its rows yet: its lines are
- * highlighted off the main thread, so a jump made just after the code opens can arrive before them.
+ * True while a block of `filePath` in `container` that can hold `line` is on the page but has not drawn its rows yet:
+ * its lines are highlighted off the main thread, so a jump made just after the code opens can arrive before them. A
+ * block whose saved ranges (`data-new-ranges`, `data-old-ranges`, set when the file shows in several) leave the line
+ * out does not count, so a line no block holds is missed at once.
  */
-export function reviewLinesPending(container: HTMLElement, filePath: string): boolean {
-  const groups = [...container.querySelectorAll<HTMLElement>('.review-file-group[data-file-path]')].filter((group) => group.dataset.filePath === filePath);
+export function reviewLinesPending(container: HTMLElement, filePath: string, line: number): boolean {
+  const spans = (text: string | undefined) =>
+    !!text &&
+    text.split(',').some((range) => {
+      const [start, end] = range.split('-').map(Number);
+      return line >= start && line <= end;
+    });
+  const groups = [...container.querySelectorAll<HTMLElement>('.review-file-group[data-file-path]')].filter(
+    (group) =>
+      group.dataset.filePath === filePath &&
+      ((!group.dataset.newRanges && !group.dataset.oldRanges) || spans(group.dataset.newRanges) || spans(group.dataset.oldRanges))
+  );
   return groups.some((group) =>
     [...group.querySelectorAll('diffs-container')].some((host) => !host.shadowRoot?.querySelector('[data-line]'))
   );

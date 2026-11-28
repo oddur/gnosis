@@ -428,7 +428,8 @@ void app.whenReady().then(async () => {
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Up' });
     window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Up' });
     await wait('window.__upKeys===1');
-    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    // Read once the active file has held still, not after a fixed number of frames.
+    await steady("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent");
     assert.equal(
       await js("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2').textContent"),
       'src/worker.ts',

@@ -339,8 +339,8 @@ void app.whenReady().then(async () => {
     record('settings', settings);
     same('settings dialog height', Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.dialog?.h])));
     same('settings panel top', Object.fromEntries(Object.entries(settings).map(([key, value]) => [key, value.panel?.y])));
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    // Through key(), so the input count stays in step for every later handled().
+    await key('Escape');
     await wait("!document.querySelector('[role=dialog]')");
 
     // Title bar: history and tabs keep their place whether or not the page has a sidebar.

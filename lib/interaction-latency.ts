@@ -327,14 +327,17 @@ const LONG_FRAME_MS = 100;
 const LONG_FRAME_CAPACITY = 100;
 
 /**
- * Whether `entry` stands for its interaction better than `kept`: it is slower, or as slow and its handlers did more.
- * Durations are rounded to 8 ms, and a pointerdown ends at the same paint as the click after it, so it can read 8 ms
- * slower while the click's handler did the work (#447, macOS).
+ * The event that stands for an interaction: among the events within 8 ms of the slowest, the one whose handlers did
+ * the most. Durations are rounded to 8 ms, and a pointerdown ends at the same paint as the click after it, so it can
+ * read 8 ms slower while the click's handler did the work (#447, macOS). The interaction's duration is the slowest's.
  */
-export function slower(entry: { duration: number; processingStart: number; processingEnd: number }, kept: { duration: number; processingStart: number; processingEnd: number }) {
-  const work = (e: typeof entry) => e.processingEnd - e.processingStart;
-  if (Math.abs(entry.duration - kept.duration) <= 8 && work(entry) !== work(kept)) return work(entry) > work(kept);
-  return entry.duration > kept.duration;
+export function representative<T extends { duration: number; processingStart: number; processingEnd: number }>(events: readonly T[]): { entry: T; duration: number } {
+  const duration = Math.max(...events.map((e) => e.duration));
+  const work = (e: T) => e.processingEnd - e.processingStart;
+  const entry = events
+    .filter((e) => duration - e.duration <= 8)
+    .reduce((best, e) => (work(e) > work(best) || (work(e) === work(best) && e.duration > best.duration) ? e : best));
+  return { entry, duration };
 }
 
 /**
@@ -354,6 +357,8 @@ export function delayCovered(entries: readonly { startTime: number; duration: nu
  * task came in first and the frame later (#447).
  */
 const ATTRIBUTION_WAIT_MS = 2000;
+/** Once a long task covers an input's delay, recording waits this much longer for the frame that names its scripts. */
+const FRAME_AFTER_TASK_MS = 300;
 
 const namedKey = /^(?:[a-z]|Enter|Escape|Tab|Arrow\w+|Page\w+|Home|End|Backspace|Delete| )$/;
 
@@ -435,40 +440,54 @@ class InteractionMonitor {
   }
 
   private onEvents(entries: EventEntry[]): void {
-    // An interaction is several events (pointerdown, pointerup, click). Keep the slowest event of each.
-    const slowest = new Map<number | string, EventEntry>();
+    // An interaction is several events (pointerdown, pointerup, click). Keep one of each (`representative`).
+    const groups = new Map<number | string, EventEntry[]>();
     for (const entry of entries) {
       if (entry.duration < this.threshold) continue;
       const id = entry.interactionId || `${entry.name}:${entry.startTime}`;
       // Hover and scroll-like events have no interaction id; only count those that are discrete inputs.
       if (!entry.interactionId && !/^(?:click|keydown|keyup|pointerdown|pointerup|mousedown|mouseup|input|beforeinput|dblclick|contextmenu)$/.test(entry.name)) continue;
-      const kept = slowest.get(id);
-      if (!kept || slower(entry, kept)) slowest.set(id, entry);
+      const group = groups.get(id);
+      if (group) group.push(entry);
+      else groups.set(id, [entry]);
     }
-    if (!slowest.size) return;
-    const pending = [...slowest.values()].map((entry) => ({ entry, target: describeTarget(entry.target), since: performance.now() }));
+    if (!groups.size) return;
+    const pending = [...groups.values()].map((group) => {
+      const { entry, duration } = representative(group);
+      return { entry, duration, target: describeTarget(entry.target), since: performance.now(), taskCovered: undefined as number | undefined };
+    });
     // The long animation frame that painted the interaction is reported at about the same time; the one the input
     // waited behind can arrive later still when the thread is busy. Wait a frame or two, and up to a second for an
     // entry that covers the input delay.
     const settle = () => {
-      const waiting = pending.filter(({ entry, since }) => {
-        if (performance.now() - since >= ATTRIBUTION_WAIT_MS || entry.processingStart - entry.startTime < 50) return false;
+      const now = performance.now();
+      const waiting = pending.filter((item) => {
+        const { entry, since } = item;
+        if (now - since >= ATTRIBUTION_WAIT_MS || entry.processingStart - entry.startTime < 50) return false;
         // With frame timing, a long task alone is not enough: it has no scripts, and the frame that names them can
         // come in after it (#447). Without frame timing, this.frames holds the long tasks.
-        return !delayCovered(this.frames, entry.startTime, entry.processingStart);
+        if (delayCovered(this.frames, entry.startTime, entry.processingStart)) return false;
+        // A long task covers it but no frame came: give the frame a moment more, not the whole wait.
+        if (this.frameTiming && delayCovered(this.tasks, entry.startTime, entry.processingStart)) {
+          item.taskCovered ??= now;
+          if (now - item.taskCovered >= FRAME_AFTER_TASK_MS) return false;
+        }
+        return true;
       });
       for (const item of pending.splice(0)) {
         if (waiting.includes(item)) pending.push(item);
-        else this.record(item.entry, item.target);
+        else this.record(item.entry, item.target, item.duration);
       }
       if (pending.length) setTimeout(settle, 100);
     };
     setTimeout(settle, 50);
   }
 
-  private record(entry: EventEntry, target: string): void {
+  /** `duration` is the interaction's, when it is slower than `entry` (`representative`): the rest goes to presentation. */
+  private record(entry: EventEntry, target: string, duration = entry.duration): void {
     const end = entry.startTime + entry.duration;
-    const split = splitDuration(entry);
+    const own = splitDuration(entry);
+    const split = { ...own, duration: Math.round(duration), presentation: Math.max(0, Math.round(duration) - own.inputDelay - own.processing) };
     const attribution = this.frameTiming ? attributeFrames(this.frames, entry.startTime, end) : undefined;
     const longTasks = this.frameTiming
       ? undefined
