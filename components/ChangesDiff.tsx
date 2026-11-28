@@ -2171,9 +2171,12 @@ export function ChangesDiff<A>({
     // the last read has ended and been read, and the pinned breadcrumb has named the reader's place. The scrollTop is
     // compared as the check runs, so a scroll the test just made counts before its events arrive.
     const unregisterPinned = registerSettled('pinned-headers', () => {
-      // A diff out of the layout, or without a hunk header, has nothing to pin.
-      if (!element.isConnected || !element.checkVisibility() || !scroller.checkVisibility()) return true;
+      // A diff out of the layout, skipped by content-visibility (an Explanation's file groups off screen: its observers
+      // deliver nothing there), or without a hunk header or a file header with a size, has nothing to pin.
+      if (!element.isConnected || !element.checkVisibility({ contentVisibilityAuto: true }) || !scroller.checkVisibility()) return true;
       if (!element.querySelector('[data-hunk-header]')) return true;
+      const fileHeader = stickyUnder.current ?? header;
+      if (!fileHeader.isConnected || !fileHeader.offsetHeight) return true;
       if (height === undefined) return 'the file header is not measured yet';
       // Not read since the last scroll that ended (`recheck`), or a new observer or new bars, or a scroll with no end
       // event (clamping as content shrinks, scroll anchoring): the pinned state is read from the boxes now, as `recheck`
@@ -2477,7 +2480,8 @@ export function ChangesDiff<A>({
     });
     resize.observe(element, { box: 'border-box' });
     const unsettled = registerSettled('crumbs-fit', () => {
-      if (!element.isConnected || !element.checkVisibility()) return true;
+      // Skipped by content-visibility, the diff's resize observer delivers nothing: off screen, nothing to read.
+      if (!element.isConnected || !element.checkVisibility({ contentVisibilityAuto: true })) return true;
       const now = element.offsetWidth;
       return now === fitted ? true : `the breadcrumbs were fitted to ${fitted ?? 'no'} px, and the diff is ${now} px wide`;
     });
