@@ -45,8 +45,13 @@ void test('an empty block deletes the lines; a longer fence hides a suggestion s
   assert.deepEqual(parseSuggestions('````md\n```suggestion\nx\n```\n````'), []);
   // A closing fence must be at least as long as the opening one.
   assert.deepEqual(parseSuggestions('````suggestion\na\n```\nb\n````').map((b) => b.lines), [['a', '```', 'b']]);
-  // Tildes, CRLF bodies, info strings in any case, and an unclosed block running to the end.
-  assert.deepEqual(parseSuggestions('~~~Suggestion\r\nx\r\n~~~\r\n').map((b) => b.lines), [['x']]);
+  // Tildes, CRLF bodies, and an unclosed block running to the end.
+  assert.deepEqual(parseSuggestions('~~~suggestion\r\nx\r\n~~~\r\n').map((b) => b.lines), [['x']]);
+  // The info string is `suggestion` exactly, as the renderer's language-suggestion class is.
+  assert.deepEqual(parseSuggestions('```Suggestion\nx\n```'), []);
+  // A tilde fence's info string may hold a backtick: a suggestion quoted inside it is not one.
+  assert.deepEqual(parseSuggestions('~~~md `quoted`\n```suggestion\nx\n```\n~~~'), []);
+  assert.deepEqual(parseSuggestions('~~~suggestion `x`\ny\n~~~').map((b) => b.lines), [['y']]);
   assert.deepEqual(parseSuggestions('```suggestion\nx\n').map((b) => [b.lines, b.closed]), [[['x'], false]]);
   // Fences indented up to three spaces; the content loses as much indentation.
   assert.deepEqual(parseSuggestions('  ```suggestion\n    a\n  ```').map((b) => b.lines), [['  a']]);

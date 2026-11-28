@@ -208,3 +208,24 @@ void test('a suggestion on deleted lines is refused before anything is posted, a
     ]
   );
 });
+
+void test('a suggestion that left the diff stops the review instead of folding into its body', async () => {
+  const h = harness();
+  await assert.rejects(
+    submitPrReview(
+      h.client,
+      {
+        ...request,
+        event: 'COMMENT',
+        body: 'Summary',
+        comments: [request, { ...request, line: 99, startLine: undefined, body: '```suggestion\nx\n```' }],
+      },
+      false
+    ),
+    /queue\.ts:99.*Your drafts are kept/
+  );
+  assert.equal(h.writes.length, 0);
+  // Alone, the same suggestion on lines outside the diff is refused too.
+  await assert.rejects(createReviewComment(h.client, { ...request, line: 99, startLine: undefined, body: '```suggestion\nx\n```' }), /outside/);
+  assert.equal(h.writes.length, 0);
+});

@@ -55,16 +55,19 @@ export function ChangesCommentComposer({
   const field = useRef<HTMLTextAreaElement>(null);
   const caret = useRef<{ at: number; text: string } | undefined>(undefined);
   const lines = suggestionSource?.lines;
+  const linesKey = lines?.join('\n');
+  // Whenever Suggest change asks (on opening, or again while this composer is open on the same lines), the text gains
+  // a suggestion of the lines, unless it already holds one; the request is always cleared.
   useLayoutEffect(() => {
-    if (!suggest || !lines) return;
-    if (!hasSuggestion(body)) {
+    if (!suggest) return;
+    if (lines && !hasSuggestion(body)) {
       const next = insertSuggestion(body.trimEnd(), lines);
       caret.current = { at: next.caret, text: next.text };
       setBody(next.text);
-    }
+    } else field.current?.focus({ preventScroll: true });
     onSuggested?.();
-    // Once, as the composer opens.
-  }, []);
+    // On the request only: typing must not run it again.
+  }, [suggest, linesKey]);
   // The editor wrote the text into its field first (its own layout effect), so the caret can go inside the suggestion.
   useLayoutEffect(() => {
     const textarea = field.current;

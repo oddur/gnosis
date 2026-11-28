@@ -1,5 +1,5 @@
 import { CommentMarkdown } from './CommentMarkdown';
-import { draftSuggestionTarget } from '../lib/suggestions';
+import { draftSuggestionTarget, type SuggestionSource } from '../lib/suggestions';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { useSessionDraft } from '../lib/session-drafts';
 import { useState, useRef, useEffect } from 'react';
@@ -49,11 +49,14 @@ export function InlineCommentForm({
   onCancel,
   initialBody,
   draftKey,
+  suggestionSource,
 }: {
   onSubmit: (body: string) => void | Promise<void>;
   onCancel: () => void;
   initialBody?: string;
   draftKey?: string;
+  /** The line the comment is on, for the toolbar's Suggested change and the preview's diff (#405). */
+  suggestionSource?: SuggestionSource;
 }) {
   const [body, setBody] = useSessionDraft(`inline:${draftKey ?? initialBody ?? 'new'}`, initialBody ?? '');
   const [error, setError] = useState('');
@@ -93,6 +96,7 @@ export function InlineCommentForm({
         value={body}
         onValueChange={setBody}
         onKeyDown={handleKeyDown}
+        suggestionSource={suggestionSource}
         placeholder="Leave a comment... (Cmd+Enter to add, Esc to cancel)"
         aria-label="Comment"
       />
