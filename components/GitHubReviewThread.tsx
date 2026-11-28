@@ -11,13 +11,6 @@ import { CommentMarkdown } from './CommentMarkdown';
 import { replyDraftSent, useKeptReplyDraft } from '../lib/notification-drafts';
 import { timeAgo } from '../lib/utils';
 import { threadSuggestionTarget } from '../lib/suggestions';
-
-/**
- * What a reply or an edit may start a suggestion from: the thread's lines, unless the thread is outdated, when the lines
- * it was written on may no longer be in the file. Rendering still uses them: that diff is what the suggestion said.
- */
-const suggestionSourceOf = (thread: Thread, lines: readonly string[] | undefined) =>
-  lines && !thread.isOutdated ? { lines } : undefined;
 import {
   isPendingComment,
   minimizedLabel,
@@ -26,6 +19,13 @@ import {
   type ReviewThreadAction,
   type ReviewCommentAction,
 } from '../lib/review-threads';
+
+/**
+ * What a reply or an edit may start a suggestion from: the thread's lines, unless the thread is outdated, when the lines
+ * it was written on may no longer be in the file. Rendering still uses them: that diff is what the suggestion said.
+ */
+const suggestionSourceOf = (thread: Thread, lines: readonly string[] | undefined) =>
+  lines && !thread.isOutdated ? { lines } : undefined;
 
 /** Outside a background workspace tab: the reader sees this box, or it is not in a workspace panel at all. */
 export const inFrontPanel = (element: Element | null) => {

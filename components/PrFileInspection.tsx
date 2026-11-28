@@ -476,16 +476,19 @@ export function PrFileInspection({
     // The comment already says which lines these are, so shown lines are not numbered.
     return briefCode(shownSelection(side === 'LEFT' ? shown.before : shown.after, start, line, false));
   };
-  // The lines a suggestion may go on: new lines of GitHub's current diff of this file (#405).
-  const patch = entry.file.patch;
+  // The lines a suggestion may go on: new lines of GitHub's current diff of this file (#405). A comparison view's patch is
+  // between two commits, not the PR's diff, so it offers no suggestions.
+  const patch = entry.snapshot.comparison ? undefined : entry.file.patch;
   const validLines = useMemo(() => (patch ? parsePatchValidLines(patch) : undefined), [patch]);
+  const afterText = contents?.after.kind === 'text' ? contents.after.content : undefined;
+  const afterLines = useMemo(() => afterText?.split('\n'), [afterText]);
   const suggestionSource = (where: AgentBriefLocation): SuggestionSource => {
+    if (entry.snapshot.comparison) return { problem: 'Suggestions go on the PR’s own diff. Leave the commit comparison to suggest a change.' };
     const problem = suggestionRangeProblem(where, validLines);
     if (problem) return { problem };
-    const after = contents?.after;
-    if (after?.kind !== 'text') return { problem: 'This file’s new text isn’t available, so it can’t take a suggestion.' };
+    const lines = afterLines;
+    if (!lines) return { problem: 'This file’s new text isn’t available, so it can’t take a suggestion.' };
     const start = where.startLine ?? where.line;
-    const lines = after.content.split('\n');
     if (where.line > lines.length) return { problem: 'These lines are past the end of the file.' };
     return { lines: lines.slice(start - 1, where.line).map((line) => line.replace(/\r$/, '')) };
   };
@@ -518,7 +521,7 @@ export function PrFileInspection({
   };
   useCommandScope(
     `suggest-change:${activeKey}`,
-    range && !commit && !combined && !showingPreview
+    range && !commit && !combined && !showingPreview && !compactMove
       ? [
           {
             id: `suggest-change:${activeKey}`,

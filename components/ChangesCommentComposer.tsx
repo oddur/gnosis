@@ -60,8 +60,9 @@ export function ChangesCommentComposer({
   // a suggestion of the lines, unless it already holds one; the request is always cleared.
   useLayoutEffect(() => {
     if (!suggest) return;
-    if (lines && !hasSuggestion(body)) {
-      const next = insertSuggestion(body.trimEnd(), lines);
+    const next = lines && !hasSuggestion(body) ? insertSuggestion(body.trimEnd(), lines) : undefined;
+    // The editor's limit, as the toolbar's insert checks it.
+    if (next && next.text.length <= 65536) {
       caret.current = { at: next.caret, text: next.text };
       setBody(next.text);
     } else field.current?.focus({ preventScroll: true });
