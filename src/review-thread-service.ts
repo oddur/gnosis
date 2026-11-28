@@ -191,7 +191,7 @@ export function createReviewThreadService(now = Date.now) {
   }
   /**
    * The rest of the feedback summary. Each request reads the next page of every list that still has one, as fields
-   * of one query, so the slowest list sets the number of requests. Every page carries the PR's revision, which
+   * of one query, so the slowest list sets the number of requests. Every page carries the PR's head commit, which
    * must match the first page's. `read.stopped` ends the loop before its next request once the thread pages failed.
    */
   async function fetchFeedback(
@@ -212,16 +212,18 @@ export function createReviewThreadService(now = Date.now) {
       }
       if (read.stopped) throw new Error('The discussion read stopped.');
       const more = await graphql<{
-        repository: { pullRequest: (Record<string, Page<unknown> | undefined> & Partial<Pick<Pull, 'headRefOid' | 'baseRefOid'>>) | null } | null;
+        repository: { pullRequest: (Record<string, Page<unknown> | undefined> & Partial<Pick<Pull, 'headRefOid'>>) | null } | null;
       }>(
         client,
-        `query FeedbackPage($owner:String!,$repo:String!,$number:Int!) { rateLimit { cost } repository(owner:$owner,name:$repo) { pullRequest(number:$number) { headRefOid baseRefOid ${open
+        `query FeedbackPage($owner:String!,$repo:String!,$number:Int!) { rateLimit { cost } repository(owner:$owner,name:$repo) { pullRequest(number:$number) { headRefOid ${open
           .map((l) => `${l.field}(first:100,after:${JSON.stringify(l.after)}) { nodes { ${l.fields} } ${pageFields} }`)
           .join(' ')} } } }`,
         variables
       );
       const current = more.repository?.pullRequest;
-      if (current?.headRefOid !== read.revision.headSha || current.baseRefOid !== read.revision.baseSha)
+      if (!current) throw new Error('Some feedback is unavailable. Refresh to try again.');
+      // Comments, reviews and review requests do not depend on the base, so only a push to the head fails them.
+      if (current.headRefOid !== read.revision.headSha)
         throw new Error('The PR changed while loading discussions. Refresh comments to try again.');
       for (const list of open) {
         const page = more.repository?.pullRequest?.[list.field];
@@ -264,16 +266,25 @@ export function createReviewThreadService(now = Date.now) {
       for (let open = replies.filter((r) => r.after); open.length; open = replies.filter((r) => r.after)) {
         for (const batch of chunked(open, THREADS_PER_QUERY)) {
           if (read.stopped) throw new Error('The discussion read stopped.');
-          const more = await graphql<Record<string, { comments: Page<GitHubReviewComment> } | null>>(
+          const more = await graphql<
+            Record<string, { comments: Page<GitHubReviewComment> } | null> & {
+              pr?: { pullRequest: Pick<Pull, 'headRefOid' | 'baseRefOid'> | null } | null;
+            }
+          >(
             client,
-            `query ThreadReplies { rateLimit { cost } ${batch
+            // The PR's revision rides along, so a push while the replies load fails the read like a thread page would.
+            `query ThreadReplies($owner:String!,$repo:String!,$number:Int!) { rateLimit { cost } pr: repository(owner:$owner,name:$repo) { pullRequest(number:$number) { headRefOid baseRefOid } } ${batch
               .map(
                 (r, j) =>
                   `t${j}: node(id:${JSON.stringify(r.thread.id)}) { ... on PullRequestReviewThread { comments(first:100,after:${JSON.stringify(r.after)}) { nodes { ${commentFields} } ${pageFields} } } }`
               )
               .join(' ')} }`,
-            {}
+            variables
           );
+          const current = more.pr?.pullRequest;
+          if (!current) throw new Error('This PR is unavailable or your account cannot read it.');
+          if (current.headRefOid !== revision.headSha || current.baseRefOid !== revision.baseSha)
+            throw new Error('The PR changed while loading discussions. Refresh comments to try again.');
           for (const [j, r] of batch.entries()) {
             const node = more[`t${j}`];
             if (!node) throw new Error('This discussion is no longer available. Refresh comments.');
