@@ -179,3 +179,55 @@ void test('a failed before side fails the file at once, and its error wins over 
   afterFailed = deferred();
   await assert.rejects(read(), (error: { status?: number }) => error.status === 404, 'The before side’s error wins');
 });
+
+void test('a rename with unchanged content is one content read', async () => {
+  const { gitBlobSha } = await import('../src/github-file-content');
+  const bytes = Buffer.from('const same = 1;\n');
+  const reads: string[] = [];
+  const pool = createGitHubClientPool({
+    fetch: ((url: string) => {
+      reads.push(new URL(url).pathname);
+      return Promise.resolve(new Response(bytes, { headers: { 'content-type': 'application/octet-stream' } }));
+    }) as typeof fetch,
+  });
+  const renamed = { ...file, status: 'renamed' as const, path: 'new.ts', previousPath: 'old.ts', additions: 0, deletions: 0, blobSha: gitBlobSha(bytes) };
+  const value = { ...snapshot(first), files: [renamed] };
+  const result = await createSnapshotFileLoader()(pool.client('account'), { url: value.url, path: renamed.path, baseSha: base, headSha: first }, value, renamed);
+  assert.deepEqual([result.before, result.after], [
+    { kind: 'text', content: bytes.toString() },
+    { kind: 'text', content: bytes.toString() },
+  ]);
+  assert.deepEqual(reads, ['/repos/o/r/contents/old.ts'], 'The after side is answered from the blob the before side read');
+});
+
+void test('a retry after a before-side failure joins the after-side read still in flight', { timeout: 5000 }, async () => {
+  let releaseAfter!: () => void;
+  const afterHeld = new Promise<void>((resolve) => (releaseAfter = resolve));
+  const reads: string[] = [];
+  let failBefore = true;
+  const pool = createGitHubClientPool({
+    fetch: (async (url: string) => {
+      const ref = new URL(url).searchParams.get('ref') ?? '';
+      reads.push(ref);
+      if (ref !== base) {
+        await afterHeld;
+        return new Response('after', { headers: { 'content-type': 'application/octet-stream' } });
+      }
+      return failBefore
+        ? new Response('{"message":"Not Found"}', { status: 404, headers: { 'content-type': 'application/json' } })
+        : new Response('before', { headers: { 'content-type': 'application/octet-stream' } });
+    }) as typeof fetch,
+  });
+  const load = createSnapshotFileLoader(),
+    client = pool.client('account');
+  const value = snapshot(first);
+  const read = () => load(client, { url: value.url, path: file.path, baseSha: base, headSha: first }, value, file);
+  await assert.rejects(read());
+  failBefore = false;
+  const retry = read();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  releaseAfter();
+  const result = await retry;
+  assert.deepEqual(result.after, { kind: 'text', content: 'after' });
+  assert.equal(reads.filter((ref) => ref === first).length, 1, 'One after-side download for both attempts');
+});

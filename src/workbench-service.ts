@@ -64,7 +64,7 @@ import {
   githubRateLimit,
   type GitHubBackoffError,
 } from '../lib/github-client';
-import { parsePrUrl, getChangedFiles } from '../lib/github';
+import { getPrMetadata, parsePrUrl, getChangedFiles } from '../lib/github';
 import { getPrMetadataBatch, PR_METADATA_PER_QUERY } from '../lib/pr-metadata-graphql';
 import { mapBounded, settleInOrder } from '../lib/bounded';
 import { ancestryRequests, readAncestry, unanswered, withParentHead, type AncestryAnswer } from '../lib/stack-ancestry';
@@ -744,22 +744,33 @@ export function createWorkbenchService(deps: Deps) {
   }
   /**
    * Current metadata for every PR in `requests`, in order, from one aliased query per 25 PRs instead of one read per
-   * PR. Fails closed: any PR that could not be read throws its error, the first in request order.
+   * PR, or through REST when GraphQL is rate limited. Fails closed: any PR that could not be read throws its error,
+   * the first in request order.
    */
   async function readMembers(
     octokit: Octokit,
     requests: readonly { url: string; role?: ReviewMember['role'] }[]
   ): Promise<ReviewMember[]> {
     if (!requests.length) return [];
-    const read = await getPrMetadataBatch(octokit, requests.map((r) => r.url));
+    let read: Awaited<ReturnType<typeof fetchMembers>>;
+    try {
+      read = await fetchMembers(octokit, requests);
+    } catch (error) {
+      if (!githubRateLimit(error)) throw error;
+      // GraphQL's budget is not REST's. These few reads still answer through REST, and still fail closed.
+      return Promise.all(
+        requests.map(async ({ url, role = 'watched' }) => {
+          const { owner, repo, pullNumber } = parsePrUrl(url);
+          return memberFrom(url, await getPrMetadata(octokit, owner, repo, pullNumber), role);
+        })
+      );
+    }
     // Each member keeps its own request's role, even when two requests name the same PR.
     return requests.map(({ url, role = 'watched' }) => {
       const result = read.get(url);
-      if (!result || 'error' in result) {
-        const error = result?.error;
-        throw error instanceof Error ? error : new Error(`Could not read ${url}.`);
-      }
-      return memberFrom(url, result.metadata, role);
+      if (!result) throw new Error(`Could not read ${url}.`);
+      if ('error' in result) throw result.error;
+      return { ...result.member, role };
     });
   }
   function memberFrom(url: string, meta: PrMetadata, role: ReviewMember['role']): ReviewMember {

@@ -2801,3 +2801,34 @@ void test('a revision check fails closed when GraphQL cannot find one member', a
     s.cleanup();
   }
 });
+
+void test('a revision check reads through REST when GraphQL is rate limited', async () => {
+  const s = setup(() => Promise.resolve('{"summary":"Never"}'), false);
+  const child = { ...structuredClone(s.pr), html_url: 'https://github.com/owner/repo/pull/2' };
+  child.base.ref = 'queue';
+  child.head.ref = 'consumer';
+  let restReads = 0,
+    limited = false;
+  const client = s.deps.client() as unknown as Record<string, unknown>;
+  Object.assign(s.deps.client().pulls, {
+    get: (args: { pull_number: number }) => {
+      restReads++;
+      return Promise.resolve({ data: args.pull_number === 2 ? child : s.pr });
+    },
+    list: (args: { head?: string }) => Promise.resolve({ data: args.head ? [] : [s.pr, child] }),
+  });
+  client.graphql = () =>
+    limited
+      ? Promise.reject(Object.assign(new Error('API rate limit exceeded'), { status: 403, response: { headers: { 'x-ratelimit-remaining': '0' } } }))
+      : Promise.reject(new Error('No GraphQL in this fixture'));
+  try {
+    const q = await s.service.queue(true);
+    limited = true;
+    const before = restReads;
+    const fresh = await s.service.fresh(q.items[0].subject);
+    assert.deepEqual(fresh.members.map((m) => m.url), q.items[0].subject.members.map((m) => m.url));
+    assert.equal(restReads - before, 2, 'Each member is read through REST');
+  } finally {
+    s.cleanup();
+  }
+});

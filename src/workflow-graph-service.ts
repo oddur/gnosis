@@ -82,7 +82,7 @@ const info = (run: ApiRun): WorkflowRunInfo => ({
 /**
  * Runs from each network listing, kept briefly in memory so the graph can use a run the list just returned instead of
  * reading it again. Only runs that report `referenced_workflows` are kept: without that field the graph cannot know
- * which reusable workflows the run used, so it reads the run.
+ * which reusable workflows the run used, so it reads the run. An empty list is checked against the workflow's jobs.
  */
 const LISTED_RUN_MS = 5_000;
 interface Listed {
@@ -113,6 +113,8 @@ function listedRun(client: Octokit, input: CheckTarget, runId: number): ApiRun |
     return;
   return listed.runs.get(runId);
 }
+const callsReusable = (jobs: readonly WorkflowDefinitionJob[]): boolean =>
+  jobs.some((job) => !!job.uses || callsReusable(job.children ?? []));
 const jobCountKey = (input: CheckTarget, run: WorkflowRunInfo) =>
   `workflow-job-count:v1:${input.url}@${input.headSha}:${run.id}:${run.attempt}`;
 interface JobCount {
@@ -444,8 +446,7 @@ async function readGraph(
       async () => {
         // The list read above usually returned this run moments ago. Read it again when that copy is older, or when
         // the reader asked for fresh data: the list read above is not forced, so its copy can predate the request.
-        const run =
-          (options.force ? undefined : listedRun(client, input, input.runId)) ??
+        const readRun = async () =>
           (
             await client.actions.getWorkflowRun({
               owner,
@@ -454,6 +455,8 @@ async function readGraph(
               headers: { 'cache-control': 'no-cache' },
             })
           ).data;
+        const listed = options.force ? undefined : listedRun(client, input, input.runId);
+        const run = listed ?? (await readRun());
         if (run.head_sha !== input.headSha)
           throw Error('This workflow belongs to another commit. Open its current results.');
         const runInfo = info(run);
@@ -494,10 +497,18 @@ async function readGraph(
             if (page === 5) warnings.push('Showing the first 500 jobs. Open GitHub for the full run.');
           }
         };
-        const [, resolved] = await Promise.all([
+        let [, resolved] = await Promise.all([
           loadJobs(),
           resolvedDefinitions(client, owner, repo, runInfo, run.referenced_workflows ?? []),
         ]);
+        // A listed run that reports no reusable-workflow pins is trusted only for a workflow that calls none. Otherwise
+        // the run itself says which pins it used: a wrong graph for a finished run would be cached for good.
+        if (listed && !listed.referenced_workflows?.length && callsReusable(resolved.jobs)) {
+          const fresh = await readRun();
+          if (fresh.head_sha !== input.headSha)
+            throw Error('This workflow belongs to another commit. Open its current results.');
+          resolved = await resolvedDefinitions(client, owner, repo, runInfo, fresh.referenced_workflows ?? []);
+        }
         return {
           run: runInfo,
           jobs,

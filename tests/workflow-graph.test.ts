@@ -1539,3 +1539,19 @@ void test('a listing that was in flight when the cache was cleared does not stan
   await loading;
   assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
 });
+
+void test('a listed run with no pins is read again when its workflow calls a reusable workflow', async () => {
+  const reference = 'external/shared/.github/workflows/reuse.yml@main';
+  // The list's copy reports no pins; the run itself reports the pin it used.
+  const h = harness((url) => {
+    h.run.referenced_workflows = url.pathname.endsWith('/actions/runs/9') ? [{ path: reference, sha: 'b'.repeat(40) }] : [];
+    return Promise.resolve();
+  });
+  h.files({
+    '.github/workflows/ci.yml': `jobs:\n  call:\n    uses: ${reference}\n`,
+    '.github/workflows/reuse.yml': 'jobs:\n  leaf:\n    name: Pinned\n',
+  });
+  const graph = await readWorkflowGraph(h.client, { ...input, expanded: ['call'] });
+  assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
+  assert.ok(graph?.nodes.some((n) => n.name === 'Pinned'), 'The graph uses the pin the run reported');
+});
