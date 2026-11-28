@@ -667,7 +667,7 @@ void test('feedback lists page together: each request reads the next page of eve
       const pullRequest = Object.fromEntries(
         [...query.matchAll(/(\w+)\(first:100,after:"([^"]+)"\)/g)].map(([, field, after]) => [field, pages[field][after]])
       );
-      return response({ data: { repository: { pullRequest } } });
+      return response({ data: { repository: { pullRequest: { headRefOid: 'head', baseRefOid: 'base', ...pullRequest } } } });
     }
     return response({
       data: {
@@ -694,7 +694,8 @@ void test('feedback lists page together: each request reads the next page of eve
   assert.match(feedbackQueries[0], /comments\(first:100,after:"c1"\).*reviews\(first:100,after:"r1"\)/);
   assert.doesNotMatch(feedbackQueries[0], /reviewRequests\(/, 'a list without more pages is not read again');
   assert.doesNotMatch(feedbackQueries[1], /reviews\(/);
-  assert.deepEqual(result.feedback?.comments.map((c) => c.id), ['IC1', 'IC2', 'IC3']);
+  assert.ok(result.feedback);
+  assert.deepEqual(result.feedback.comments.map((c) => c.id), ['IC1', 'IC2', 'IC3']);
   assert.deepEqual(result.feedback.reviews.map((r) => r.id), ['R1', 'R2']);
   assert.deepEqual(result.feedback.requestedReviewers, ['maya']);
 });
@@ -702,7 +703,7 @@ void test('feedback lists page together: each request reads the next page of eve
 void test('a missing feedback page fails the read; nothing incomplete is saved', async () => {
   const h = harness((query) =>
     query.includes('query FeedbackPage')
-      ? response({ data: { repository: { pullRequest: { comments: page([]) } } } })
+      ? response({ data: { repository: { pullRequest: { headRefOid: 'head', baseRefOid: 'base', comments: page([]) } } } })
       : response({
           data: {
             repository: {
@@ -754,4 +755,48 @@ void test('long threads from every thread page share one reply query', async () 
     result.threads.map((t) => t.comments.map((c) => c.id)),
     [['C1', 'T1-reply'], ['C1', 'T2-reply'], ['C1', 'T3-reply'], ['C1']]
   );
+});
+
+void test('a feedback page from a moved revision fails the read; a failed side stops the other side’s requests', async () => {
+  const first = (threads: unknown) => ({
+    data: {
+      repository: {
+        pullRequest: {
+          headRefOid: 'head',
+          baseRefOid: 'base',
+          comments: page([comment], 'c1'),
+          reviews: page([]),
+          reviewRequests: page([]),
+          reviewThreads: threads,
+        },
+      },
+    },
+  });
+  const moved = harness((query) =>
+    query.includes('query FeedbackPage')
+      ? response({ data: { repository: { pullRequest: { headRefOid: 'pushed', baseRefOid: 'base', comments: page([]) } } } })
+      : response(first(page([{ ...thread, comments: page([comment]) }])))
+  );
+  const service = createReviewThreadService(() => 0);
+  const client = moved.pool.client('one');
+  await assert.rejects(service.list(client, review.prUrl), /PR changed while loading/);
+  assert.equal(service.cached(client, review.prUrl), undefined);
+
+  // The first thread-reply query fails; the feedback side, still paging, makes no further request.
+  let feedbackPages = 0;
+  const failing = harness((query) => {
+    if (query.includes('ThreadReplies')) return response({ errors: [{ message: 'Could not resolve to a node' }] });
+    if (query.includes('query FeedbackPage')) {
+      feedbackPages++;
+      return response({
+        data: { repository: { pullRequest: { headRefOid: 'head', baseRefOid: 'base', comments: page([], `c${feedbackPages + 1}`) } } },
+      });
+    }
+    return response(first(page([{ ...thread, comments: page([comment], 'more') }])));
+  });
+  await assert.rejects(createReviewThreadService(() => 0).list(failing.pool.client('one'), review.prUrl), /Could not resolve/);
+  const settled = failing.calls.length;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(failing.calls.length, settled, 'no request after the failure');
+  assert.ok(feedbackPages <= 2);
 });

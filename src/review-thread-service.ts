@@ -155,6 +155,11 @@ async function graphql<T>(client: Octokit, query: string, variables: Record<stri
   if (!result.data) throw new Error('GitHub returned no review discussion data.');
   return result.data;
 }
+/** One discussion read: the revision every page must match, and whether a failed side stopped the other. */
+interface ThreadRead {
+  revision: Pick<GitHubReviewThreads, 'headSha' | 'baseSha'>;
+  stopped: boolean;
+}
 /** Long review threads whose next reply page shares one aliased `node(id:)` query. */
 const THREADS_PER_QUERY = 25;
 function nextCursor<T>(page: Page<T>, previous: string | null) {
@@ -185,10 +190,16 @@ export function createReviewThreadService(now = Date.now) {
     if (entry?.value && entry.expires > now() && (!persistent || entry.version === persistent.version())) return entry.value;
   }
   /**
-   * The rest of the feedback summary. Each request reads the next page of every list that still has one, as aliases
-   * of one query, so the slowest list sets the number of requests.
+   * The rest of the feedback summary. Each request reads the next page of every list that still has one, as fields
+   * of one query, so the slowest list sets the number of requests. Every page carries the PR's revision, which
+   * must match the first page's. `read.stopped` ends the loop before its next request once the thread pages failed.
    */
-  async function fetchFeedback(client: Octokit, variables: ReturnType<typeof parseUrl>, pr: FeedbackPage & Required<Pick<FeedbackPage, 'comments' | 'reviews' | 'reviewRequests'>>) {
+  async function fetchFeedback(
+    client: Octokit,
+    variables: ReturnType<typeof parseUrl>,
+    pr: FeedbackPage & Required<Pick<FeedbackPage, 'comments' | 'reviews' | 'reviewRequests'>>,
+    read: ThreadRead
+  ) {
     const lists = [
       { field: 'comments', fields: bodyFields, first: pr.comments },
       { field: 'reviews', fields: reviewFields, first: pr.reviews },
@@ -199,13 +210,19 @@ export function createReviewThreadService(now = Date.now) {
         if (list.visited.has(list.after as string)) throw new Error('GitHub repeated a feedback page. Refresh to try again.');
         list.visited.add(list.after as string);
       }
-      const more = await graphql<{ repository: { pullRequest: Record<string, Page<unknown> | undefined> | null } | null }>(
+      if (read.stopped) throw new Error('The discussion read stopped.');
+      const more = await graphql<{
+        repository: { pullRequest: (Record<string, Page<unknown> | undefined> & Partial<Pick<Pull, 'headRefOid' | 'baseRefOid'>>) | null } | null;
+      }>(
         client,
-        `query FeedbackPage($owner:String!,$repo:String!,$number:Int!) { rateLimit { cost } repository(owner:$owner,name:$repo) { pullRequest(number:$number) { ${open
+        `query FeedbackPage($owner:String!,$repo:String!,$number:Int!) { rateLimit { cost } repository(owner:$owner,name:$repo) { pullRequest(number:$number) { headRefOid baseRefOid ${open
           .map((l) => `${l.field}(first:100,after:${JSON.stringify(l.after)}) { nodes { ${l.fields} } ${pageFields} }`)
           .join(' ')} } } }`,
         variables
       );
+      const current = more.repository?.pullRequest;
+      if (current?.headRefOid !== read.revision.headSha || current.baseRefOid !== read.revision.baseSha)
+        throw new Error('The PR changed while loading discussions. Refresh comments to try again.');
       for (const list of open) {
         const page = more.repository?.pullRequest?.[list.field];
         if (!page) throw new Error('Some feedback is unavailable. Refresh to try again.');
@@ -230,6 +247,8 @@ export function createReviewThreadService(now = Date.now) {
       });
     const first = await page(null);
     const revision = { headSha: first.headRefOid, baseSha: first.baseRefOid };
+    // The thread pages and the feedback pages run at the same time. The first failure stops the other side's requests.
+    const read: ThreadRead = { revision, stopped: false };
     async function fetchAllThreads() {
       const replies: { thread: ThreadNode; all: GitHubReviewComment[]; after: string | null }[] = [];
       for (let pr: Pull | undefined = first, cursor: string | null = null; pr; ) {
@@ -238,11 +257,13 @@ export function createReviewThreadService(now = Date.now) {
         for (const thread of pr.reviewThreads.nodes)
           replies.push({ thread, all: [...thread.comments.nodes], after: nextCursor(thread.comments, null) });
         cursor = nextCursor(pr.reviewThreads, cursor);
+        if (cursor && read.stopped) throw new Error('The discussion read stopped.');
         pr = cursor ? await page(cursor) : undefined;
       }
       // Every long thread, from every thread page, reads its next reply page in one aliased query, 25 threads each.
       for (let open = replies.filter((r) => r.after); open.length; open = replies.filter((r) => r.after)) {
         for (const batch of chunked(open, THREADS_PER_QUERY)) {
+          if (read.stopped) throw new Error('The discussion read stopped.');
           const more = await graphql<Record<string, { comments: Page<GitHubReviewComment> } | null>>(
             client,
             `query ThreadReplies { rateLimit { cost } ${batch
@@ -265,9 +286,15 @@ export function createReviewThreadService(now = Date.now) {
     }
     const { comments, reviews, reviewRequests } = first;
     // The feedback pages and the thread pages are independent, so they load at the same time.
+    const stop = (error: unknown): never => {
+      read.stopped = true;
+      throw error;
+    };
     const [threads, feedback] = await Promise.all([
-      fetchAllThreads(),
-      comments && reviews && reviewRequests ? fetchFeedback(client, variables, { ...first, comments, reviews, reviewRequests }) : undefined,
+      fetchAllThreads().catch(stop),
+      comments && reviews && reviewRequests
+        ? fetchFeedback(client, variables, { ...first, comments, reviews, reviewRequests }, read).catch(stop)
+        : undefined,
     ]);
     return { ...revision, threads, checkedAt: now(), ...(feedback ? { feedback } : {}) };
   }
