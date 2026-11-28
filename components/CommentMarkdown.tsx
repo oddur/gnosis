@@ -45,7 +45,8 @@ const codeText = (node: unknown): string =>
  * parses a block with the same text, so the diff shows exactly the lines a suggestion holds; anything else keeps the
  * plain box.
  */
-function suggestionComponents(blocks: SuggestionBlock[], target: readonly string[] | undefined): Components {
+function suggestionComponents(body: string, target: readonly string[] | undefined): Components {
+  let parsed: SuggestionBlock[] | undefined;
   return {
     ...commentComponents,
     pre: ({ children }) => {
@@ -56,13 +57,14 @@ function suggestionComponents(blocks: SuggestionBlock[], target: readonly string
       const text = codeText(code).replace(/\r/g, '').replace(/\n$/, '');
       // Markdown reads an empty block and a block of one empty line alike; the parser does not, so only blocks that
       // agree on their lines count.
-      const matching = blocks.filter((b) => b.lines.join('\n') === text);
+      parsed ??= parseSuggestions(body);
+      const matching = parsed.filter((b) => b.lines.join('\n') === text);
       const block = matching.every((b) => b.lines.length === matching[0].lines.length) ? matching[0] : undefined;
       return (
         <SuggestionDiff
           lines={block?.lines ?? (text ? text.split('\n') : [])}
           target={block ? target : undefined}
-          block={block ? blocks.indexOf(block) : undefined}
+          block={block ? parsed.indexOf(block) : undefined}
           fallback={<pre>{children}</pre>}
         />
       );
@@ -88,10 +90,9 @@ export const CommentMarkdown = memo(function CommentMarkdown({
   suggestion?: readonly string[];
 }) {
   countRender('CommentMarkdown');
-  const components = useMemo(
-    () => (/^ {0,3}(`{3,}|~{3,})/m.test(children) ? suggestionComponents(parseSuggestions(children), suggestion) : commentComponents),
-    [children, suggestion]
-  );
+  // Every comment gets the suggestion `pre`: a block the rendered Markdown marks language-suggestion keeps its box even
+  // where the parser does not see one (a quoted reply, a list item). The body is parsed only when such a block renders.
+  const components = useMemo(() => suggestionComponents(children, suggestion), [children, suggestion]);
   return (
     <div className="github-comment-body select-text">
       <ReactMarkdown
