@@ -111,7 +111,7 @@ export function EditorSettings({
             className="slide-meta"
             role={touched && problem ? 'alert' : undefined}
           >
-            {touched && problem ? problem : 'Quote words with spaces. Use the program’s full path if Gnosis cannot find it.'}
+            {touched && problem ? problem : 'Quote words with spaces. Use the program’s full path if Gnosis cannot find it. On Windows, name the .exe, such as Code.exe: a .cmd file needs a shell to run.'}
           </p>
         </div>
       )}

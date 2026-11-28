@@ -40,11 +40,11 @@ const subscribe = (listener: () => void) => {
 export const useEditorPrompt = () => useSyncExternalStore(subscribe, () => prompt);
 export const dismissEditorPrompt = () => publish(undefined);
 
-/** `gh pr checkout 123`, run in the clone, puts it on the PR's head. */
-export function checkoutCommand(prUrl: string): string {
-  const number = /\/pull\/(\d+)/.exec(prUrl)?.[1];
-  return number ? `gh pr checkout ${number}` : 'gh pr checkout';
-}
+/**
+ * `gh pr checkout <PR URL>`, run in the clone, puts it on the PR's head. The URL, not the number, so it also works in a
+ * clone of a fork, whose own repository has no such PR.
+ */
+export const checkoutCommand = (prUrl: string) => `gh pr checkout ${prUrl}`;
 
 /** The PR's base repository, from its metadata or its URL. */
 export function prRepository(prUrl: string, baseRepo?: string): string | undefined {

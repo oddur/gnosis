@@ -203,7 +203,7 @@ import { buildMenubarState, menubarSignalRequests, menubarTooltip, type MenubarS
 import { menubarBadge, menubarSettings } from '../lib/menubar-settings';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { editorPreference } from '../lib/editor-preference';
-import { createOpenInEditor, launchCommand, readCloneHead } from './open-in-editor';
+import { createCommandApprovals, createOpenInEditor, launchCommand, readCloneHead } from './open-in-editor';
 import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
 import { createConflictPrecompute } from './conflict-precompute';
@@ -1925,6 +1925,31 @@ const openInEditor = createOpenInEditor({
   cloneHead: (clone) => readCloneHead(clone),
   openExternal: (url) => shell.openExternal(url),
   run: (file, args) => launchCommand(file, args),
+  // The command comes from preferences the renderer writes: main asks before running one it has not seen.
+  approveCommand: createCommandApprovals({
+    load: () => {
+      try {
+        const saved: unknown = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'editor-commands.json'), 'utf8'));
+        return Array.isArray(saved) ? saved.filter((entry): entry is string => typeof entry === 'string') : [];
+      } catch {
+        return [];
+      }
+    },
+    save: (hashes) => fs.writeFileSync(path.join(app.getPath('userData'), 'editor-commands.json'), JSON.stringify(hashes)),
+    confirm: async (command) => {
+      const options = {
+        type: 'warning' as const,
+        buttons: ['Run command', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        message: 'Run this command to open files?',
+        detail: `Open in editor will run:\n\n${command}\n\nOnly run a command you set yourself in Settings › Integrations. Gnosis asks again if it changes.`,
+      };
+      const parent = BrowserWindow.getFocusedWindow();
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      return response === 0;
+    },
+  }),
 });
 ipcMain.handle('open-in-editor', (_event, request: unknown) => openInEditor(request));
 

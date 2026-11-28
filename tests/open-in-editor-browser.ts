@@ -69,7 +69,7 @@ void app.whenReady().then(async () => {
     await mock(`window.editorAnswer=r=>r.force?{status:'opened',editor:'VS Code'}:{status:'not-at-head',repo:r.repo,branch:'main',cloneHead:'c'.repeat(40),headSha:r.headSha}`);
     await js(`document.querySelector('.commit-stream-row[data-file="src/worker.ts"] [data-open-in-editor]').click()`);
     await wait("document.querySelector('.open-in-editor-dialog')?.textContent.includes('Your clone is on main')");
-    assert.match(await js<string>("document.querySelector('.open-in-editor-dialog').textContent"), /This PR’s head is head-0\..*gh pr checkout 150/);
+    assert.match(await js<string>("document.querySelector('.open-in-editor-dialog').textContent"), /This PR’s head is head-0\..*gh pr checkout https:\/\/github\.com\/klang\/engine\/pull\/150/);
     await capture('not-at-head');
     await click('Open anyway');
     await wait('!document.querySelector(".open-in-editor-dialog")');

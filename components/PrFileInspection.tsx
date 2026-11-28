@@ -50,6 +50,7 @@ import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
 import { Button } from './ui/button';
 import { EditorLineMenu, OpenInEditorButton } from './OpenInEditor';
+import { isBeforeDiffLine } from '../lib/diff-lines';
 import { EditorPrContext, firstChangedLine, prRepository, type EditorTarget } from '../lib/open-in-editor';
 
 export interface ChangeFileEntry {
@@ -66,11 +67,6 @@ const isUnsupportedPreview = (message: string) =>
   /This file is too large to preview|This binary file has no text preview|This file is not UTF-8 text/.test(message);
 
 
-function isBeforeDiffLine(line: HTMLElement) {
-  if (line.dataset.lineType === 'change-addition') return false;
-  if (line.dataset.lineType === 'change-deletion') return true;
-  return !!line.closest('[data-deletions]') && !line.closest('[data-additions]');
-}
 
 /** One revision's file preview and discussions. The workspace owns navigation and shared data. */
 export function PrFileInspection({
@@ -221,8 +217,9 @@ export function PrFileInspection({
     comparison: entry.snapshot.comparison,
     stackComparison: combined?.key,
   };
-  // Open in editor (#405 phase 2): the PR's own files, at its head. A combined stack view and deleted files have none.
-  const editorRepo = combined || entry.file.status === 'deleted' ? undefined : prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo);
+  // Open in editor (#405 phase 2): the PR's own files, at its head. A combined stack view, a commit or range view (whose
+  // lines are not the head's) and deleted files have none.
+  const editorRepo = combined || commit || entry.snapshot.comparison || entry.file.status === 'deleted' ? undefined : prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo);
   const { headRepo, headSha } = entry.snapshot.metadata;
   const editorPr = useMemo(
     () => (editorRepo ? { prUrl: entry.snapshot.url, repo: editorRepo, headRepo, headSha } : undefined),

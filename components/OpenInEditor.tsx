@@ -2,6 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { SquareArrowOutUpRight } from 'lucide-react';
 import { Button } from './ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu';
+import { isBeforeDiffLine } from '../lib/diff-lines';
 import { openInEditor, useOpenInEditorLabel, type EditorTarget } from '../lib/open-in-editor';
 
 /** A file header's **Open in <editor>**: a quiet icon button, named for the editor and the line it opens. */
@@ -45,10 +46,9 @@ export function diffLineAt(event: Event): { line: number; deleted: boolean } | u
     if (!(node instanceof HTMLElement)) continue;
     if (node.matches('textarea, input, button, a, [contenteditable], [data-line-annotation], [data-annotation-slot]'))
       return undefined;
-    const type = node.dataset.lineType ?? '';
     const own = node.dataset.line ?? node.dataset.lineNumber;
     if (own === undefined) continue;
-    const deleted = type === 'change-deletion' || (!type.startsWith('change-addition') && !!node.closest('[data-deletions]'));
+    const deleted = isBeforeDiffLine(node);
     const line = Number(own);
     return Number.isInteger(line) && line > 0 ? { line, deleted } : undefined;
   }

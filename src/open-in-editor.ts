@@ -10,7 +10,9 @@
  *
  * Reading the clone's HEAD is a read: the clone's read-only contract (docs/github-sync.md) stays.
  */
-import { execFile as nodeExecFile } from 'node:child_process';
+import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process';
+import { detectBinaryPath } from '../lib/providers/shared';
+import { createHash } from 'node:crypto';
 import nodePath from 'node:path';
 import {
   EditorRefusal,
@@ -124,22 +126,22 @@ export function editorUrl(
   }
 }
 
-type ExecFile = (
+type Spawn = (
   file: string,
   args: string[],
-  options: { shell: false; windowsHide: boolean; maxBuffer: number; env: NodeJS.ProcessEnv },
-  callback: (error: Error | null) => void
-) => { once(event: 'spawn' | 'error', listener: (error?: Error) => void): unknown; unref?(): void };
+  options: { shell: false; detached: true; stdio: 'ignore'; windowsHide: true }
+) => { once(event: 'spawn' | 'error', listener: (error?: Error) => void): unknown; unref(): void };
 
 /**
- * Starts a custom editor command: `execFile` with an argument array and `shell: false`. It resolves once the program
- * started (an editor may keep running) and rejects when it cannot start.
+ * Starts a custom editor command: `spawn` with an argument array and `shell: false`, detached with no pipes, so an
+ * editor that keeps running is neither tied to Gnosis nor killed for its output. Resolves once the program started and
+ * rejects when it cannot start.
  */
-export function launchCommand(file: string, args: string[], execFile: ExecFile = nodeExecFile as unknown as ExecFile) {
+export function launchCommand(file: string, args: string[], spawn: Spawn = nodeSpawn as unknown as Spawn) {
   return new Promise<void>((resolve, reject) => {
-    const child = execFile(file, args, { shell: false, windowsHide: true, maxBuffer: 1024 * 1024, env: process.env }, () => {});
+    const child = spawn(file, args, { shell: false, detached: true, stdio: 'ignore', windowsHide: true });
     child.once('spawn', () => {
-      child.unref?.();
+      child.unref();
       resolve();
     });
     child.once('error', (error) =>
@@ -150,6 +152,21 @@ export function launchCommand(file: string, args: string[], execFile: ExecFile =
       )
     );
   });
+}
+
+/** A bare program name that is safe to look up by name: no path, no shell metacharacters. */
+const PROGRAM_NAME = /^[\w.+-]+$/;
+
+/**
+ * The program to run. Apps opened from the Finder do not get the login shell's PATH, so a bare name such as `code` or
+ * `nvim` is looked up as the CLI providers are (lib/providers/shared.ts `detectBinaryPath`: the login shell, then the
+ * Homebrew and user folders). A name that is not a plain word is refused rather than handed to that lookup's shell; a
+ * path is used as written.
+ */
+export function resolveProgram(file: string, detect: (name: string) => string = detectBinaryPath): string {
+  if (nodePath.isAbsolute(file) || file.includes('/') || file.includes('\\')) return file;
+  if (!PROGRAM_NAME.test(file)) throw new EditorRefusal(`Use the full path to ${file}.`);
+  return detect(file);
 }
 
 /** The clone's checked-out commit and branch: `git rev-parse` and `git symbolic-ref`, both reads. */
@@ -170,6 +187,27 @@ export function readCloneHead(clone: string, execFile = nodeExecFile): Promise<{
   );
 }
 
+/**
+ * Custom commands the reader confirmed, by SHA-256, kept by main outside the preferences the renderer writes. A new or
+ * changed command runs only after `confirm` (a native dialog quoting it) says yes; an edited command asks again.
+ */
+export function createCommandApprovals(store: {
+  load: () => string[];
+  save: (hashes: string[]) => void;
+  confirm: (command: string) => Promise<boolean>;
+}) {
+  const hash = (command: string) => createHash('sha256').update(command).digest('hex');
+  return async (command: string): Promise<boolean> => {
+    const key = hash(command);
+    const approved = new Set(store.load());
+    if (approved.has(key)) return true;
+    if (!(await store.confirm(command))) return false;
+    approved.add(key);
+    store.save([...approved].slice(-20));
+    return true;
+  };
+}
+
 export interface OpenInEditorDeps {
   /** The linked clone's folder for `owner/name`, from Settings › Repositories › Local clone. */
   clonePath: (repo: string) => string | undefined;
@@ -178,6 +216,13 @@ export interface OpenInEditorDeps {
   cloneHead: (clone: string) => Promise<{ sha: string; branch?: string }>;
   openExternal: (url: string) => Promise<void>;
   run: (file: string, args: string[]) => Promise<void>;
+  /** The program a custom command names, found the way the CLI providers are. */
+  resolveProgram?: (file: string) => string;
+  /**
+   * Whether the reader confirmed this exact custom command in a dialog main shows. Preferences are written by the
+   * renderer, so a command is never run on their word alone.
+   */
+  approveCommand: (command: string) => Promise<boolean>;
   path?: typeof nodePath;
 }
 
@@ -207,12 +252,15 @@ export function createOpenInEditor(deps: OpenInEditorDeps) {
       }
       const target = await resolveInClone(clone, request.path, deps.realpath, deps.path);
       if (preference.kind === 'custom') {
-        const { file, args } = customCommandArgs(preference.command ?? '', {
+        const command = preference.command ?? '';
+        const { file, args } = customCommandArgs(command, {
           path: target.absolute,
           line: request.line,
           column: request.column,
         });
-        await deps.run(file, args);
+        if (!(await deps.approveCommand(command)))
+          return { status: 'refused', message: 'The custom command was not confirmed, so nothing ran.' };
+        await deps.run((deps.resolveProgram ?? resolveProgram)(file), args);
       } else {
         const url = editorUrl(preference, { ...target, line: request.line, column: request.column }, deps.path);
         await deps.openExternal(url).catch(() => {
