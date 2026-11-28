@@ -47,7 +47,8 @@ async function revisionAndLines(
 ) {
   const { owner, repo, pullNumber } = parsePrUrl(req.prUrl);
   const revision = assertRevision(client, req);
-  const count = () => revision.then((current) => current.changedFileCount, () => undefined);
+  // `null`: the check failed, so the post fails with it and the inventory's other pages are not read.
+  const count = () => revision.then((current) => current.changedFileCount, () => null);
   const [{ target }, lines] = await settleInOrder([
     revision,
     needLines ? lineInventory(client, { owner, repo, pull_number: pullNumber }, count) : Promise.resolve(new Map<string, Set<string>>()),
@@ -60,7 +61,7 @@ const FILE_PAGES = 30;
 async function lineInventory(
   client: Octokit,
   target: { owner: string; repo: string; pull_number: number },
-  count: () => Promise<number | undefined>
+  count: () => Promise<number | undefined | null>
 ) {
   const read = async (page: number) =>
     (await client.pulls.listFiles({ ...target, per_page: FILE_PAGE, page, headers: { 'cache-control': 'no-cache' } })).data;
@@ -68,6 +69,8 @@ async function lineInventory(
   let last = files;
   if (last.length === FILE_PAGE) {
     const total = await count();
+    if (total === null) return new Map<string, Set<string>>();
+    const complete = () => total !== undefined && files.length >= total;
     const known = total && total > FILE_PAGE ? Math.min(FILE_PAGES, Math.ceil(total / FILE_PAGE)) : 1;
     const pages = await Promise.all(Array.from({ length: known - 1 }, (_, i) => read(i + 2)));
     for (const data of pages) {
@@ -76,8 +79,8 @@ async function lineInventory(
       // A short page is the end. Later pages of a stale count are empty.
       if (data.length < FILE_PAGE) break;
     }
-    // A full last page means the count was stale: read on one page at a time, as before.
-    for (let page = known + 1; last.length === FILE_PAGE && page <= FILE_PAGES; page++) {
+    // A full last page short of the count, or of an unknown count, reads on one page at a time, as before.
+    for (let page = known + 1; last.length === FILE_PAGE && !complete() && page <= FILE_PAGES; page++) {
       last = await read(page);
       files.push(...last);
     }

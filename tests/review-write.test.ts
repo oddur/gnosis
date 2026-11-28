@@ -175,11 +175,11 @@ void test('posting reads the revision and the changed lines together, and a move
   await assert.rejects(createReviewComment(client, { ...request, line: 3, startLine: undefined }), /changed/);
 });
 
-void test('posting checks the revision twice around the line inventory, and loads a large PR’s file pages together', async () => {
+/** A PR of `fileCount` files that records each request and how many run at once. */
+function pagedPr(fileCount: number, state = 'open') {
   const log: string[] = [];
   let inFlight = 0,
     peak = 0;
-  const fileCount = 250;
   const client = createGitHubClientPool({
     fetch: (async (url: string, init: RequestInit) => {
       const path = new URL(url);
@@ -206,7 +206,7 @@ void test('posting checks the revision twice around the line inventory, and load
             user: { login: 'author' },
             base: { ref: 'main', sha: 'base', repo: { full_name: 'o/r' } },
             head: { ref: 'feature', sha: 'head', repo: { full_name: 'o/r' } },
-            state: 'open',
+            state,
             merged: false,
             changed_files: fileCount,
           };
@@ -215,9 +215,24 @@ void test('posting checks the revision twice around the line inventory, and load
       return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch,
   }).client('pages');
-  await createReviewComment(client, { ...request, path: 'f249.ts', line: 3, startLine: undefined });
-  assert.deepEqual(log.slice(0, 2).sort(), ['files:1', 'pull'], 'The first check and the first page run together');
-  assert.deepEqual(log.slice(2, 4).sort(), ['files:2', 'files:3'], 'The other pages load together');
-  assert.deepEqual(log.slice(4), ['pull', 'POST'], 'A last head check comes right before the write');
-  assert.equal(peak, 2);
+  return { client, log, peak: () => peak };
+}
+
+void test('posting checks the revision twice around the line inventory, and loads a large PR’s file pages together', async () => {
+  const p = pagedPr(250);
+  await createReviewComment(p.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined });
+  assert.deepEqual(p.log.slice(0, 2).sort(), ['files:1', 'pull'], 'The first check and the first page run together');
+  assert.deepEqual(p.log.slice(2, 4).sort(), ['files:2', 'files:3'], 'The other pages load together');
+  assert.deepEqual(p.log.slice(4), ['pull', 'POST'], 'A last head check comes right before the write');
+  assert.equal(p.peak(), 2);
+});
+
+void test('the inventory stops at the known file count, and reads no more pages once the revision check fails', async () => {
+  const exact = pagedPr(200);
+  await createReviewComment(exact.client, { ...request, path: 'f199.ts', line: 3, startLine: undefined });
+  assert.deepEqual(exact.log.filter((entry) => entry.startsWith('files')).sort(), ['files:1', 'files:2'], 'No empty page after a full last one');
+
+  const closed = pagedPr(250, 'closed');
+  await assert.rejects(createReviewComment(closed.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined }), /no longer open/);
+  assert.deepEqual(closed.log.sort(), ['files:1', 'pull']);
 });

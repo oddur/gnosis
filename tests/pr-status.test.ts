@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGitHubClientPool, githubCacheFor } from '../lib/github-client';
+import { createGitHubClientPool, githubCacheFor, GitHubBackoffError } from '../lib/github-client';
 import { createPrStatusService, PR_STATUS_MAX_STALE_MS } from '../src/pr-status-service';
 import { readPrChecks } from '../src/pr-checks-service';
 import { createQueueSignalsService } from '../src/queue-signals-service';
@@ -675,4 +675,19 @@ void test('a moved head reads checks and signals again for the head GitHub repor
   assert.equal(status.headSha, otherHead);
   assert.equal(status.signals?.headSha, otherHead, 'Signals never describe the old head');
   assert.equal(status.checkSnapshot?.headSha, otherHead);
+});
+
+void test('a rate-limited PR read stops the status read instead of fanning out to REST', async () => {
+  const h = harness();
+  const started: string[] = [];
+  const status = createPrStatusService({
+    metadata: () => (started.push('metadata'), Promise.reject(new Error('not reached'))),
+    reviews: () => (started.push('reviews'), Promise.reject(new Error('not reached'))),
+    checks: () => Promise.resolve(undefined),
+    signals: () => Promise.resolve([]),
+    pull: () => Promise.reject(new GitHubBackoffError(savedAt + 60_000)),
+    now: () => savedAt,
+  });
+  await assert.rejects(status.read(h.client, url, true), GitHubBackoffError);
+  assert.deepEqual(started, []);
 });

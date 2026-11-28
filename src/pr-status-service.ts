@@ -1,5 +1,5 @@
 import type { Octokit } from '@octokit/rest';
-import { githubCacheFor } from '../lib/github-client';
+import { githubCacheFor, githubRateLimit } from '../lib/github-client';
 import { aliasedGraphql } from '../lib/github-graphql-batch';
 import { isCacheRecord } from '../lib/github-cache';
 import { LATEST_REVIEW_FIELDS, parsePrUrl, summarizeLatestReviews, type LatestReviews } from '../lib/github';
@@ -157,20 +157,23 @@ export function createPrStatusService({ metadata, reviews, checks, signals, pull
         known.reviewSummary ?? reviews(client, owner, repo, pullNumber),
       ]);
     };
-    let answer: PrStatusAnswer | undefined;
-    const speculative = expectedHead
-      ? secondStage(expectedHead, (value) => {
-          answer = value;
-        })
-      : undefined;
+    // The PR read resolves as soon as the signals query has answered, before any superseded-run checks it reads after.
+    let pulled!: (answer: PrStatusAnswer | undefined) => void;
+    const answered = new Promise<PrStatusAnswer | undefined>((resolve) => {
+      pulled = resolve;
+    });
+    const speculative = expectedHead ? secondStage(expectedHead, pulled) : undefined;
     void speculative?.all.catch(() => {});
+    if (speculative) void speculative.signalRead.then(() => pulled(undefined), () => pulled(undefined));
     const [prData, reviewSummary] = await (speculative
-      ? speculative.signalRead.then(
-          () => fill(answer),
-          () => fill(undefined)
-        )
+      ? answered.then(fill)
       : pull
-        ? pull(client, owner, repo, pullNumber).then(fill, () => fill(undefined))
+        ? pull(client, owner, repo, pullNumber).then(fill, (error: unknown) => {
+            // A rate limit stops the read; it is never answered with more requests.
+            const limited = githubRateLimit(error);
+            if (limited) throw limited;
+            return fill(undefined);
+          })
         : fill(undefined));
     // A moved head discards the speculative results; they never describe another revision.
     const { checkSnapshot, prSignals, ciError } = await (speculative && prData.headSha === expectedHead

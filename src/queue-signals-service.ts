@@ -198,6 +198,7 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
         : ''
     } }`;
     const state = account;
+    const own: { work?: GitHubWork<QueueSignals[]> } = {};
     const pending = withGitHubPriority(priority, () => createGitHubWork(async () => {
       try {
         type Data = Record<string, { pullRequest: PullSignals | null } | null>;
@@ -345,10 +346,13 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
         state.retryAt = now() + QUEUE_SIGNALS_TTL;
         return stale;
       } finally {
-        if (!withPull) state.pending.delete(batchKey);
+        // A later read of the same batch may have replaced this one; it stays for its own joiners.
+        if (state.pending.get(batchKey) === own.work) state.pending.delete(batchKey);
       }
     }));
-    if (!withPull) state.pending.set(batchKey, pending);
+    // Plain reads of the same PRs join this one, also when it carries a PR read; a PR read never joins another.
+    own.work = pending;
+    state.pending.set(batchKey, pending);
     return [...result, ...(await pending.promise)];
   };
 }

@@ -412,3 +412,14 @@ void test('a PR read rides along in the signals query, from main only, and its f
   assert.equal(signals.comments, 2);
   assert.deepEqual(failed.map((answer) => answer.failed), [true]);
 });
+void test('a plain read of the same PR and head joins a read that carries the PR read', async () => {
+  const h = harness();
+  const answers: unknown[] = [];
+  const [carrying, plain] = await Promise.all([
+    h.get(h.client, [request], { withPull: (answer) => answers.push(answer) }),
+    h.get(h.client, [request]),
+  ]);
+  assert.equal(h.calls(), 1);
+  assert.deepEqual(carrying, plain);
+  assert.equal(answers.length, 1);
+});
