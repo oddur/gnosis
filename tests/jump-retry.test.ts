@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JUMP_CEILING_MS, STREAM_HOLD_MS, firstShownLine, jumpOutOfTime, jumpPhase, lookForLine, streamHolds, type LineLook, type LineRead } from '../lib/jump-retry';
+import { JUMP_CEILING_MS, STREAM_HOLD_MS, firstShownLine, jumpOutOfTime, jumpPhase, lineInView, lookForLine, streamHolds, type LineLook, type LineRead } from '../lib/jump-retry';
 
 /** A jump to a line retries until the line is rendered and still in view (#447): a slow render never ends it early. */
 
@@ -53,10 +53,26 @@ void test('it gives up only at the ceiling, and lands if the line holds still ri
   assert.equal(jumpOutOfTime(JUMP_CEILING_MS - 1), false);
 });
 
-void test('the stream holds a file it has placed in time for STREAM_HOLD_MS from the request, as before', () => {
-  const hold = { asked: 1000, placedAt: 1200 };
-  assert.equal(streamHolds(hold, 1000 + STREAM_HOLD_MS - 1), true);
-  assert.equal(streamHolds(hold, 1000 + STREAM_HOLD_MS), false);
+void test('the stream holds a file for STREAM_HOLD_MS from the request, and at least that long once placed', () => {
+  // Placed at once: STREAM_HOLD_MS from the request, as before.
+  assert.equal(streamHolds({ asked: 1000, placedAt: 1000 }, 1000 + STREAM_HOLD_MS - 1), true);
+  assert.equal(streamHolds({ asked: 1000, placedAt: 1000 }, 1000 + STREAM_HOLD_MS), false);
+  // Placed just before STREAM_HOLD_MS: still a whole STREAM_HOLD_MS after placing.
+  const late = { asked: 0, placedAt: STREAM_HOLD_MS - 1 };
+  assert.equal(streamHolds(late, 2 * STREAM_HOLD_MS - 2), true);
+  assert.equal(streamHolds(late, 2 * STREAM_HOLD_MS - 1), false);
+});
+
+void test('a line is in view inside the view, or, taller than the view, with its top in view or filling it', () => {
+  const view = { top: 100, bottom: 600 };
+  assert.equal(lineInView({ top: 200, bottom: 220 }, view), true);
+  assert.equal(lineInView({ top: 90, bottom: 110 }, view), false, 'cut off at the top');
+  assert.equal(lineInView({ top: 590, bottom: 610 }, view), false, 'cut off at the bottom');
+  assert.equal(lineInView({ top: 700, bottom: 720 }, view), false);
+  assert.equal(lineInView({ top: 150, bottom: 2000 }, view), true, 'taller, its top in view');
+  assert.equal(lineInView({ top: 50, bottom: 2000 }, view), true, 'taller, filling the view');
+  assert.equal(lineInView({ top: 50, bottom: 400 }, view), false, 'shorter than the view, its top cut off');
+  assert.equal(lineInView({ top: -2000, bottom: 50 }, view), false, 'taller, but above the view');
 });
 
 void test('the stream keeps holding a file a slow machine has not rendered, then holds it a while once placed', () => {

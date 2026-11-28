@@ -2208,6 +2208,8 @@ export function ChangesDiff<A>({
       if (revealing && reveal) latestShow.current?.({ kind: 'whole', start: reveal[0], end: reveal[1] });
       // What the jump lands on, for the "here" mark.
       let landed: HTMLElement | undefined;
+      // The quiet hunks this jump has asked to open.
+      const openedQuiet = new Set<string>();
       // Where the place is (`y`) and where it should be (`to`), in viewport pixels, found anew each frame: the reveal
       // and late slices move it.
       const where = (): { y: number; to: number; exact: boolean } | undefined => {
@@ -2231,7 +2233,11 @@ export function ChangesDiff<A>({
         if (block?.kind !== 'hunk' || !block.slices.length) return undefined;
         // The line is in a hunk collapsed as a quiet change: it opens, and the jump aims again once it renders.
         if (block.quiet?.hidden) {
-          latestNoise.current?.show(block.blockKeys, false);
+          // Once per jump: a hunk that stays collapsed is not asked again every frame.
+          if (!openedQuiet.has(block.key)) {
+            openedQuiet.add(block.key);
+            latestNoise.current?.show(block.blockKeys, false);
+          }
           return undefined;
         }
         const index = Math.min(block.slices.length - 1, Math.floor(place.row / HUNK_SLICE_SIZE));
@@ -2297,8 +2303,10 @@ export function ChangesDiff<A>({
           return;
         }
         cancelFrames();
-        // Out of time with no place ever found: no "here" mark on a place it did not land on.
+        // Out of time with no place ever found: no "here" mark on a place it did not land on. Focus from the keyboard
+        // still goes back to the breadcrumb (onLanded, given only then).
         if (phase === 'over') {
+          onLanded?.();
           endFlight('over');
           return;
         }

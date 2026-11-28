@@ -174,10 +174,12 @@ export function CommitDiffStream({
     if (el && target.placed !== placement && target.placed !== `${placement}:${el.scrollHeight}`) {
       const wanted = Math.max(0, item.start + Math.min(target.offset, Math.max(0, item.size - 60)));
       el.scrollTop = wanted;
-      target.placedAt ??= Date.now();
       // Landed: done until the row moves. Short, because the stream is not yet tall enough (rows below still at their
       // estimates), or at its end: tried again once the stream's height changes, not on every render.
-      target.placed = Math.abs(el.scrollTop - wanted) <= 1 ? placement : `${placement}:${el.scrollHeight}`;
+      const landed = Math.abs(el.scrollTop - wanted) <= 1;
+      // The hold's time after placing counts from a placement that landed, not one that fell short.
+      if (landed) target.placedAt ??= Date.now();
+      target.placed = landed ? placement : `${placement}:${el.scrollHeight}`;
     }
     if (el) {
       if (target.focus) {

@@ -31,7 +31,7 @@ import { gapContaining, hunksFromDiff, shownSelection } from '../lib/diff-gaps';
 import { ChangesDiff, DIFF_SCROLLER } from './ChangesDiff';
 import { useDiffFileModel } from './useDiffFileModel';
 import { beginJump, isNewestJump, jumpEnds, jumpTakesOff, usePendingSymbolJump } from '../lib/tree-symbol-sync';
-import { JUMP_CEILING_MS, firstShownLine, lookForLine, readerScrolls, type LineLook, type LineRead } from '../lib/jump-retry';
+import { HIDDEN_LINE_LOOK_MS, JUMP_CEILING_MS, firstShownLine, lineInView, lookForLine, readerScrolls, type LineLook, type LineRead } from '../lib/jump-retry';
 import { releaseHeld, useHeldOpen } from '../lib/symbol-file-sync';
 import { setLineSelection } from '../lib/review-comment';
 import { applyCodeIntelligence } from '../lib/use-syntax-contents';
@@ -65,8 +65,11 @@ const isUnsupportedPreview = (message: string) =>
   /This file is too large to preview|This binary file has no text preview|This file is not UTF-8 text/.test(message);
 
 
-/** The reader's own scrolls that stop a jump to a source line, heard on the document (PrFileInspection's seek). */
-const SOURCE_JUMP_STOPS = ['wheel', 'touchmove', 'keydown'] as const;
+/**
+ * The reader's own scrolls that stop a jump to a source line, heard on the document (PrFileInspection's seek): in a
+ * diff's scroller, including a drag of its scrollbar. A click elsewhere starts a jump of its own.
+ */
+const SOURCE_JUMP_STOPS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'] as const;
 
 function isBeforeDiffLine(line: HTMLElement) {
   if (line.dataset.lineType === 'change-addition') return false;
@@ -557,13 +560,14 @@ export function PrFileInspection({
     let frame = 0;
     let claimed = false;
     let ended = false;
+    let poll: ReturnType<typeof setTimeout> | undefined;
     // The reader's own scroll stops the jump, wherever it lands: listened for on the document, as the diff's scroller
     // can be replaced (a remount, another file's section) while the jump waits for its line.
     const readerStops = (event: Event) => {
       const target = event.target instanceof Element ? event.target : undefined;
-      if (event.type === 'keydown') {
-        if (!readerScrolls(event) || target?.closest('input, textarea, [contenteditable]')) return;
-      } else if (!target?.closest(DIFF_SCROLLER)) return;
+      // A scroll key counts in a diff's scroller, or with focus nowhere (the page itself).
+      if (event.type === 'keydown' && !readerScrolls(event)) return;
+      if (!target?.closest(DIFF_SCROLLER) && !(event.type === 'keydown' && target === document.body)) return;
       end('stopped');
     };
     const end = (how: 'landed' | 'stopped' | 'over') => {
@@ -572,6 +576,7 @@ export function PrFileInspection({
       cancelAnimationFrame(frame);
       frame = 0;
       clearTimeout(ceiling);
+      clearTimeout(poll);
       for (const type of SOURCE_JUMP_STOPS) document.removeEventListener(type, readerStops, { capture: true });
       if (seek.current?.location === location) seek.current = undefined;
       if (sourceJump.current === location) sourceJump.current = undefined;
@@ -601,7 +606,7 @@ export function PrFileInspection({
         const scroller = found.host.closest<HTMLElement>(DIFF_SCROLLER) ?? sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER);
         const box = found.line.getBoundingClientRect();
         const view = scroller?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
-        read = { top: box.top, inView: box.top >= view.top && box.bottom <= view.bottom };
+        read = { top: box.top, inView: lineInView(box, view) };
       }
       const next = lookForLine(look, read, performance.now() - asked);
       look = next.look;
@@ -609,8 +614,12 @@ export function PrFileInspection({
         end('over');
         return;
       }
-      // Not rendered yet, or rendered hidden: the diff's next render looks again.
-      if (!found?.shown || next.action === 'wait') return;
+      // Not rendered yet: the diff's next render looks again. Rendered hidden: CSS alone may show it, so a slow look too.
+      if (!found?.shown || next.action === 'wait') {
+        clearTimeout(poll);
+        if (found) poll = setTimeout(lookSoon, HIDDEN_LINE_LOOK_MS);
+        return;
+      }
       if (next.action === 'scroll') found.line.scrollIntoView({ block: 'center', behavior: 'instant' });
       claim(found.host);
       if (next.action === 'landed') {

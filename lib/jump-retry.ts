@@ -53,6 +53,20 @@ export function firstShownLine<T extends { number: number }>(candidates: readonl
   return sorted.length ? { ...sorted[0], shown: false } : undefined;
 }
 
+/**
+ * Whether a jump's line is in view: wholly inside the view, or, for a line taller than the view (a long wrapped line),
+ * with its top in view, or filling the view.
+ */
+export function lineInView(line: { top: number; bottom: number }, view: { top: number; bottom: number }): boolean {
+  if (line.bottom <= view.top || line.top >= view.bottom) return false;
+  if (line.top >= view.top && line.bottom <= view.bottom) return true;
+  const taller = line.bottom - line.top > view.bottom - view.top;
+  return taller && (line.top >= view.top || (line.top <= view.top && line.bottom >= view.bottom));
+}
+
+/** While a jump waits for a line rendered but not shown, it looks again this often: CSS alone can show it. */
+export const HIDDEN_LINE_LOOK_MS = 150;
+
 /** What the reader does to scroll: any of these stops a jump from correcting the view (#417). */
 export const READER_SCROLLS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 /** The keys that scroll the diff, and so stop a jump on its way; any other key (V, Enter, n) leaves it to land. */
@@ -92,20 +106,19 @@ export function lookForLine(look: LineLook, read: LineRead, elapsed: number): { 
 
 /**
  * The stream holds a file's top in place after it scrolls to the file (CommitDiffStream), while rows above it measure:
- * STREAM_HOLD_MS from the request, as long as the row was placed by then. A row a slow machine has not rendered by
- * then keeps the hold until it has been placed, and for STREAM_HOLD_MS after that, up to JUMP_CEILING_MS in all. The
- * reader's own scroll, and another jump, end the hold at once (the stream drops it).
+ * STREAM_HOLD_MS from the request, and for at least STREAM_HOLD_MS after the row was first placed where it was asked.
+ * A row a slow machine has not rendered keeps the hold until it is placed, up to JUMP_CEILING_MS in all. The reader's
+ * own scroll, and another jump, end the hold at once (the stream drops it).
  */
 export const STREAM_HOLD_MS = 1_500;
 export interface StreamHold {
   /** When the stream was asked to go to the file. */
   asked: number;
-  /** When it first placed the row. */
+  /** When it first placed the row where it was asked to (not short of it). */
   placedAt?: number;
 }
 export function streamHolds(hold: StreamHold, now: number): boolean {
   if (jumpOutOfTime(now - hold.asked)) return false;
   if (hold.placedAt === undefined) return true;
-  const from = hold.placedAt - hold.asked > STREAM_HOLD_MS ? hold.placedAt : hold.asked;
-  return now - from < STREAM_HOLD_MS;
+  return now - hold.asked < STREAM_HOLD_MS || now - hold.placedAt < STREAM_HOLD_MS;
 }
