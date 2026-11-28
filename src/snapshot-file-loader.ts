@@ -128,8 +128,13 @@ export function createSnapshotFileLoader(lfs = lfsResources, clones = localClone
         // Context gaps need only the after side: one read, none when its blob is cached (#299, #297). Both sides stay
         // the prepared entry's job, so this result is not saved under its key.
         if (req.afterOnly) return { before: { kind: 'absent' as const }, after: await side(false) };
-        const before = await side(true),
-          after = await side(false);
+        // The two sides are separate reads, so they run together. Either failure fails the file; when both fail, the
+        // before side's error is the one reported, as when the sides were read in turn.
+        const [beforeSide, afterSide] = await Promise.allSettled([side(true), side(false)]);
+        if (beforeSide.status === 'rejected') throw beforeSide.reason;
+        if (afterSide.status === 'rejected') throw afterSide.reason;
+        const before = beforeSide.value,
+          after = afterSide.value;
         const result = { before, after, ...(lfsSides.size ? { lfs: true } : {}) };
         if (cache?.version() === version) {
           const current = cache?.get(

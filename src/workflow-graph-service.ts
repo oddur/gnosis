@@ -79,6 +79,30 @@ const info = (run: ApiRun): WorkflowRunInfo => ({
   url: run.html_url,
   event: run.event,
 });
+/**
+ * Runs from each network listing, kept briefly in memory so the graph can use a run the list just returned instead of
+ * reading it again. Only runs that report `referenced_workflows` are kept: without that field the graph cannot know
+ * which reusable workflows the run used, so it reads the run.
+ */
+const LISTED_RUN_MS = 5_000;
+interface Listed {
+  at: number;
+  version: number | undefined;
+  runs: Map<number, ApiRun>;
+}
+const listings = new WeakMap<Octokit, Map<string, Listed>>();
+function remember(client: Octokit, key: string, runs: readonly unknown[]) {
+  let byKey = listings.get(client);
+  if (!byKey) listings.set(client, (byKey = new Map<string, Listed>()));
+  const usable = (runs as ApiRun[]).filter((run) => Array.isArray(run.referenced_workflows));
+  byKey.set(key, { at: Date.now(), version: githubCacheFor(client)?.version(), runs: new Map(usable.map((run) => [run.id, run])) });
+}
+/** The run as a listing at most five seconds old returned it, from this cache generation. */
+function listedRun(client: Octokit, input: CheckTarget, runId: number): ApiRun | undefined {
+  const listed = listings.get(client)?.get(`workflow-runs:v1:${input.url}@${input.headSha}`);
+  if (!listed || Date.now() - listed.at > LISTED_RUN_MS || listed.version !== githubCacheFor(client)?.version()) return;
+  return listed.runs.get(runId);
+}
 const jobCountKey = (input: CheckTarget, run: WorkflowRunInfo) =>
   `workflow-job-count:v1:${input.url}@${input.headSha}:${run.id}:${run.attempt}`;
 interface JobCount {
@@ -117,6 +141,7 @@ export async function readWorkflowRuns(
             per_page: 100,
             headers: { 'cache-control': 'no-cache' },
           });
+          remember(client, key, data.workflow_runs);
           const runs = data.workflow_runs.filter(
             (run) =>
               run.head_sha === input.headSha &&
@@ -406,12 +431,18 @@ async function readGraph(
       dataKey,
       finished ? Infinity : 25_000,
       async () => {
-        const { data: run } = await client.actions.getWorkflowRun({
-          owner,
-          repo,
-          run_id: input.runId,
-          headers: { 'cache-control': 'no-cache' },
-        });
+        // The list read above usually returned this run moments ago. Read it again when that copy is older, or when
+        // the reader asked for fresh data: the list read above is not forced, so its copy can predate the request.
+        const run =
+          (options.force ? undefined : listedRun(client, input, input.runId)) ??
+          (
+            await client.actions.getWorkflowRun({
+              owner,
+              repo,
+              run_id: input.runId,
+              headers: { 'cache-control': 'no-cache' },
+            })
+          ).data;
         if (run.head_sha !== input.headSha)
           throw Error('This workflow belongs to another commit. Open its current results.');
         const runInfo = info(run);

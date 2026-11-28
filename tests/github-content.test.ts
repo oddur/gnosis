@@ -101,3 +101,45 @@ void test('shared source bytes survive restart in the existing disk cache', asyn
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+void test('both sides of a file are read together, and a failed side still fails the file', async () => {
+  let open = 0,
+    most = 0;
+  const missing = new Set<string>();
+  const pool = createGitHubClientPool({
+    fetch: (async (url: string) => {
+      const ref = new URL(url).searchParams.get('ref') ?? '';
+      open++;
+      most = Math.max(most, open);
+      // The before side answers last, so its failure is reported first only if the loader prefers it.
+      await new Promise((resolve) => setTimeout(resolve, ref === base ? 15 : 5));
+      open--;
+      return missing.has(ref)
+        ? new Response('{"message":"Not Found"}', { status: 404, headers: { 'content-type': 'application/json' } })
+        : new Response(ref === base ? 'before' : 'after', { headers: { 'content-type': 'application/octet-stream' } });
+    }) as typeof fetch,
+  });
+  const load = createSnapshotFileLoader(),
+    client = pool.client('account');
+  const read = (head: string) => {
+    const value = snapshot(head);
+    return load(client, { url: value.url, path: file.path, baseSha: base, headSha: head }, value, file);
+  };
+  const result = await read(first);
+  assert.equal(most, 2, 'The before and after reads are in flight at once');
+  assert.deepEqual([result.before, result.after], [
+    { kind: 'text', content: 'before' },
+    { kind: 'text', content: 'after' },
+  ]);
+  missing.add(second);
+  await assert.rejects(read(second), (error: { status?: number }) => error.status === 404);
+  // When both sides fail, the before side's error is the one reported, as it was when the sides were read in turn.
+  const third = 'd'.repeat(40);
+  missing.add(base).add(third);
+  const value = snapshot(third);
+  const moved = { ...file, path: 'new.ts', previousPath: 'old.ts' };
+  await assert.rejects(
+    load(client, { url: value.url, path: moved.path, baseSha: base, headSha: third }, value, moved),
+    (error: { request?: { url?: string } }) => !!error.request?.url?.includes('/contents/old.ts')
+  );
+});

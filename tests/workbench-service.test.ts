@@ -2684,3 +2684,73 @@ void test('switching saved views re-prioritises automatic briefings for the new 
     s.cleanup();
   }
 });
+
+void test('a stack briefing reads file lists together and checks its revision with one query per check', async () => {
+  const { answerPrQuery } = await import('./fake-pr-graphql');
+  const s = setup(() => Promise.resolve('{"summary":"Stack briefing"}'), false);
+  const child = { ...structuredClone(s.pr), html_url: 'https://github.com/owner/repo/pull/2' };
+  child.base.ref = 'queue';
+  child.head.ref = 'consumer';
+  const counts = { graphql: 0, get: 0, files: 0, openFiles: 0, mostFiles: 0 };
+  const client = s.deps.client() as unknown as Record<string, unknown> & { pulls: Record<string, unknown> };
+  const listFiles = client.pulls.listFiles as () => Promise<unknown>;
+  Object.assign(client.pulls, {
+    get: (args: { pull_number: number }) => {
+      counts.get++;
+      return Promise.resolve({ data: args.pull_number === 2 ? child : s.pr });
+    },
+    list: (args: { head?: string }) => Promise.resolve({ data: args.head ? [] : [s.pr, child] }),
+    listFiles: async () => {
+      counts.files++;
+      counts.mostFiles = Math.max(counts.mostFiles, ++counts.openFiles);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      counts.openFiles--;
+      return listFiles();
+    },
+  });
+  client.graphql = (query: string) => {
+    counts.graphql++;
+    return Promise.resolve(answerPrQuery(query, (_owner, _repo, number) => (number === 2 ? child : s.pr) as never));
+  };
+  try {
+    const q = await s.service.queue(true);
+    assert.equal(q.items[0].subject.members.length, 2);
+    const before = { ...counts };
+    s.service.retry(q.items[0].subject.id, true);
+    await settle(s.service, 'ready');
+    assert.equal(counts.files - before.files, 2);
+    assert.equal(counts.mostFiles, 2, 'Both members’ file lists are in flight at once');
+    // Before: one pulls.get per member for each of the two revision checks (4 reads). After: one query per check.
+    assert.equal(counts.graphql - before.graphql, 2);
+    assert.equal(counts.get - before.get, 0);
+    // A refresh of the stack reads its members in one query too.
+    const fresh = await s.service.fresh(q.items[0].subject);
+    assert.equal(fresh.members.length, 2);
+    assert.equal(counts.graphql - before.graphql, 3);
+    assert.equal(counts.get - before.get, 0);
+  } finally {
+    s.cleanup();
+  }
+});
+
+void test('a revision check fails closed when one member cannot be read', async () => {
+  const s = setup(() => Promise.resolve('{"summary":"Never"}'), false);
+  const child = { ...structuredClone(s.pr), html_url: 'https://github.com/owner/repo/pull/2' };
+  child.base.ref = 'queue';
+  child.head.ref = 'consumer';
+  let missing = false;
+  Object.assign(s.deps.client().pulls, {
+    get: (args: { pull_number: number }) =>
+      missing && args.pull_number === 2
+        ? Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }))
+        : Promise.resolve({ data: args.pull_number === 2 ? child : s.pr }),
+    list: (args: { head?: string }) => Promise.resolve({ data: args.head ? [] : [s.pr, child] }),
+  });
+  try {
+    const q = await s.service.queue(true);
+    missing = true;
+    await assert.rejects(s.service.fresh(q.items[0].subject), /Not Found/);
+  } finally {
+    s.cleanup();
+  }
+});
