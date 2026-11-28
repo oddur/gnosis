@@ -70,7 +70,7 @@ import type { ChatCitationSource } from './ChatCitation';
 import { DiffAppearanceMenu } from './DiffAppearanceMenu';
 import { useChangesComments } from './useChangesComments';
 import { PrFileChat } from './PrFileChat';
-import { offerChatSuggestion } from '../lib/use-suggestion-draft';
+import { keepChatSuggestionFor, offerChatSuggestion } from '../lib/use-suggestion-draft';
 import { Button } from './ui/button';
 import { changesRevision, type PrChanges } from '../lib/pr-changes';
 import { staleDiffRefresh } from '../lib/use-stale-diff-refresh';
@@ -421,6 +421,8 @@ export function PrChangesView({
     entries.slice(selectionIndex + 1).find((e) => visibleKeys.has(e.key)) ??
     visible.at(0);
   const activeKey = entry ? viewKey(entry) : '';
+  // Use as suggestion: an offer is for the file it jumped to; moving to another file drops it.
+  useEffect(() => keepChatSuggestionFor(activeKey || undefined), [activeKey]);
   const carried = useRef(false);
   useEffect(() => {
     if (carried.current || !entries.length) return;

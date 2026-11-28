@@ -96,16 +96,35 @@ export interface ChatSuggestionOffer {
   code: string;
   lines: string[];
   label: string;
+  /** When it was made (Date.now()). */
+  at: number;
 }
 const offers = new Map<string, ChatSuggestionOffer>();
-export function offerChatSuggestion(fileKey: string, offer: Omit<ChatSuggestionOffer, 'id'>) {
-  offers.set(fileKey, { ...offer, id: crypto.randomUUID() });
+/** How long the file waits for its text and diff before it refuses an offer, and how long an offer lives at all. */
+export const CHAT_OFFER_WAIT_MS = 5_000;
+const CHAT_OFFER_LIFETIME_MS = 10_000;
+export function offerChatSuggestion(fileKey: string, offer: Omit<ChatSuggestionOffer, 'id' | 'at'>) {
+  const id = crypto.randomUUID();
+  offers.set(fileKey, { ...offer, id, at: Date.now() });
   emit();
+  // A jump that never lands (the reader moved on, the file is gone) leaves nothing behind for a later visit.
+  setTimeout(() => takeChatSuggestion(fileKey, id), CHAT_OFFER_LIFETIME_MS);
 }
-export function takeChatSuggestion(fileKey: string, id: string) {
-  if (offers.get(fileKey)?.id !== id) return;
+/** Forgets an offer: taken by its file, expired, or the reader moved to another file. */
+export function takeChatSuggestion(fileKey: string, id?: string) {
+  if (!offers.has(fileKey) || (id && offers.get(fileKey)?.id !== id)) return;
   offers.delete(fileKey);
   emit();
+}
+/** Drops every offer but the one for `fileKey`: the reader navigated to another file. */
+export function keepChatSuggestionFor(fileKey: string | undefined) {
+  let changed = false;
+  for (const key of offers.keys())
+    if (key !== fileKey) {
+      offers.delete(key);
+      changed = true;
+    }
+  if (changed) emit();
 }
 export function useChatSuggestionOffer(fileKey: string) {
   return useSyncExternalStore(

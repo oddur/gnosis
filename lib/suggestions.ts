@@ -352,18 +352,15 @@ export function chatAnswerSuggestion(answer: string): string[] | undefined {
 }
 
 /**
- * Whether code selected in a diff (`code`, as the selection read it: the first line may start mid-line and the last
- * may end early) is still the text of `lines`. A suggestion drafted from a selection lands only on lines that read as
- * they did when it was selected.
+ * Whether code a question quoted (`code`, as the selection read it) is the whole text of `lines` and still reads so.
+ * Only indentation before a line and spaces after it may be left out of the quote: an answer written for part of a
+ * line never replaces the whole line.
  */
 export function selectionFitsLines(code: string, lines: readonly string[]): boolean {
   const parts = code.replace(/\r/g, '').split('\n');
   const target = lines.map((line) => line.replace(/\r$/, ''));
   if (!target.length || parts.length !== target.length) return false;
-  if (parts.length === 1) return target[0].includes(parts[0]);
-  return parts.every((part, i) =>
-    i === 0 ? target[i].endsWith(part) : i === parts.length - 1 ? target[i].startsWith(part) : target[i] === part
-  );
+  return parts.every((part, i) => part.trim() === target[i].trim());
 }
 
 /** Whether a drafted suggestion's lines (`sent`, as they were asked about) are still the composer's (`current`). */

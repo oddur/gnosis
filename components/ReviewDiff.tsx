@@ -2,7 +2,7 @@ import type { MarkdownLocation } from '../lib/markdown-review';
 import { suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
 import { contentHasDiffMarkers, parseDiffLines } from '../lib/diff-lines';
 import { useSessionDraft } from '../lib/session-drafts';
-import { useEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { registerSuggestTarget, type SelectionPlace, type SuggestionChat, type SuggestTarget } from '../lib/selection-suggest';
 import { draftSuggestion } from '../lib/use-suggestion-draft';
 import { toast } from './ui/toast';
@@ -345,9 +345,12 @@ export function ReviewDiff({
    * suggestion is too: a range is for Changes. It needs the PR revision the topic was written at, which the model reads
    * the file at; the main process checks the line still reads so there.
    */
-  const suggestScope = `${slideIndex}:${commentScope ?? filePath}`;
+  // Per instance: the same file and block may be drawn twice (narrative and code), each with its own composer.
+  const instance = useId();
+  const suggestScope = `${instance}:${slideIndex}:${commentScope ?? filePath}`;
   const target = useRef<SuggestTarget | undefined>(undefined);
   const lineOf = (place: SelectionPlace): Location | string => {
+    if (place.path && place.path !== filePath) return 'Select lines in one file.';
     if (!place.lines.length) return 'Select a new line in the diff to suggest a change.';
     if (place.lines.some((row) => row.type === 'deletion')) return 'Suggestions replace new lines. Select lines on the new side.';
     const numbers = new Set(place.lines.map((row) => row.line));
@@ -389,7 +392,7 @@ export function ReviewDiff({
   useEffect(() => {
     if (!suggestable) return;
     return registerSuggestTarget(suggestScope, {
-      problem: (place) => target.current?.problem(place) ?? 'Suggestions aren’t available here.',
+      problem: (place) => (target.current ? target.current.problem(place) : 'Suggestions aren’t available here.'),
       suggest: (place, instruction) => target.current?.suggest(place, instruction),
     });
   }, [suggestScope, suggestable]);

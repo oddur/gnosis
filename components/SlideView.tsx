@@ -856,8 +856,12 @@ export function SlideView({
   const selectionSuggest =
     suggestionChat && commentCallbacks
       ? {
-          problem: (place: SelectionPlace) =>
-            suggestProvider ?? suggestTarget(place.scope)?.problem(place) ?? 'Select new lines in one of this topic’s files.',
+          problem: (place: SelectionPlace) => {
+            const target = suggestTarget(place.scope);
+            // A block's own answer stands, `undefined` (no problem) included.
+            if (!target) return 'Select new lines in one of this topic’s files.';
+            return suggestProvider ?? target.problem(place);
+          },
           onSuggest: (place: SelectionPlace, instruction: string) =>
             suggestTarget(place.scope)?.suggest(place, instruction),
         }

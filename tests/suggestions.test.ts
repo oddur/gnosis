@@ -240,13 +240,16 @@ void test('a chat answer offers a suggestion only with exactly one closed sugges
   assert.equal(chatAnswerSuggestion('```suggestion\na\n'), undefined, 'an unclosed block may be cut off');
 });
 
-void test('a selection still fits its lines when each selected piece reads the same', () => {
+void test('a quoted selection fits its lines only when it holds them whole', () => {
   const lines = ['  const items = load();', '  if (!items) return;', '  return items.map(f);'];
-  assert.equal(selectionFitsLines('items = load();\n  if (!items) return;\n  return items', lines), true);
-  assert.equal(selectionFitsLines('load()', [lines[0]]), true);
-  assert.equal(selectionFitsLines('items = load();\n  if (!items) throw;\n  return items', lines), false);
-  assert.equal(selectionFitsLines('items = load();\n  if (!items) return;', lines), false, 'a line count differs');
-  assert.equal(selectionFitsLines('a\r\nb', ['xa', 'by']), true);
+  // Leading indentation may be left out; nothing else.
+  assert.equal(selectionFitsLines('const items = load();\n  if (!items) return;\n  return items.map(f);', lines), true);
+  assert.equal(selectionFitsLines(lines.join('\r\n'), lines), true);
+  assert.equal(selectionFitsLines('items = load();\n  if (!items) return;\n  return items.map(f);', lines), false, 'part of a line');
+  assert.equal(selectionFitsLines('const items = load();\n  if (!items) return;\n  return items', lines), false, 'cut short');
+  assert.equal(selectionFitsLines('load()', [lines[0]]), false);
+  assert.equal(selectionFitsLines('const items = load();\n  if (!items) throw;\n  return items.map(f);', lines), false, 'changed');
+  assert.equal(selectionFitsLines('const items = load();\n  if (!items) return;', lines), false, 'a line count differs');
   assert.equal(selectionFitsLines('', []), false);
   assert.equal(draftedLinesCurrent(['a', 'b\r'], ['a', 'b']), true);
   assert.equal(draftedLinesCurrent(['a', 'b'], ['a', 'c']), false);
