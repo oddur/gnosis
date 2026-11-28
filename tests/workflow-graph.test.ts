@@ -1523,3 +1523,19 @@ void test('a forced graph reads its run again even after a recent list read', as
   await readWorkflowGraph(h.client, input, { force: true });
   assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
 });
+
+void test('a listing that was in flight when the cache was cleared does not stand in for the run', async () => {
+  const h = harness();
+  let release!: () => void;
+  h.pause(
+    new Promise<void>((r) => {
+      release = r;
+    })
+  );
+  const loading = readWorkflowGraph(h.client, input);
+  await new Promise((resolve) => setImmediate(resolve));
+  githubCacheFor(h.client)?.clear();
+  release();
+  await loading;
+  assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
+});

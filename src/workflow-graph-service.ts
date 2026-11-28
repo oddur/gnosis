@@ -86,21 +86,31 @@ const info = (run: ApiRun): WorkflowRunInfo => ({
  */
 const LISTED_RUN_MS = 5_000;
 interface Listed {
+  headSha: string;
+  /** When the list request started, and the cache generation then: the copy is no newer than either. */
   at: number;
   version: number | undefined;
   runs: Map<number, ApiRun>;
 }
+/** One listing per PR, and none older than five seconds once another listing arrives. */
 const listings = new WeakMap<Octokit, Map<string, Listed>>();
-function remember(client: Octokit, key: string, runs: readonly unknown[]) {
-  let byKey = listings.get(client);
-  if (!byKey) listings.set(client, (byKey = new Map<string, Listed>()));
+function remember(client: Octokit, input: CheckTarget, started: Omit<Listed, 'headSha' | 'runs'>, runs: readonly unknown[]) {
+  let byUrl = listings.get(client);
+  if (!byUrl) listings.set(client, (byUrl = new Map<string, Listed>()));
+  for (const [url, listed] of byUrl) if (Date.now() - listed.at > LISTED_RUN_MS) byUrl.delete(url);
   const usable = (runs as ApiRun[]).filter((run) => Array.isArray(run.referenced_workflows));
-  byKey.set(key, { at: Date.now(), version: githubCacheFor(client)?.version(), runs: new Map(usable.map((run) => [run.id, run])) });
+  byUrl.set(input.url, { ...started, headSha: input.headSha, runs: new Map(usable.map((run) => [run.id, run])) });
 }
 /** The run as a listing at most five seconds old returned it, from this cache generation. */
 function listedRun(client: Octokit, input: CheckTarget, runId: number): ApiRun | undefined {
-  const listed = listings.get(client)?.get(`workflow-runs:v1:${input.url}@${input.headSha}`);
-  if (!listed || Date.now() - listed.at > LISTED_RUN_MS || listed.version !== githubCacheFor(client)?.version()) return;
+  const listed = listings.get(client)?.get(input.url);
+  if (
+    !listed ||
+    listed.headSha !== input.headSha ||
+    Date.now() - listed.at > LISTED_RUN_MS ||
+    listed.version !== githubCacheFor(client)?.version()
+  )
+    return;
   return listed.runs.get(runId);
 }
 const jobCountKey = (input: CheckTarget, run: WorkflowRunInfo) =>
@@ -134,6 +144,7 @@ export async function readWorkflowRuns(
         key,
         25_000,
         async () => {
+          const started = { at: Date.now(), version: cache?.version() };
           const { data } = await client.actions.listWorkflowRunsForRepo({
             owner,
             repo,
@@ -141,7 +152,7 @@ export async function readWorkflowRuns(
             per_page: 100,
             headers: { 'cache-control': 'no-cache' },
           });
-          remember(client, key, data.workflow_runs);
+          remember(client, input, started, data.workflow_runs);
           const runs = data.workflow_runs.filter(
             (run) =>
               run.head_sha === input.headSha &&

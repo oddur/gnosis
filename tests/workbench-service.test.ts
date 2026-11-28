@@ -2685,13 +2685,15 @@ void test('switching saved views re-prioritises automatic briefings for the new 
   }
 });
 
-void test('a stack briefing reads file lists together and checks its revision with one query per check', async () => {
+void test('a stack briefing reads file lists together and checks its revision with one query per check', { timeout: 10_000 }, async () => {
   const { answerPrQuery } = await import('./fake-pr-graphql');
   const s = setup(() => Promise.resolve('{"summary":"Stack briefing"}'), false);
   const child = { ...structuredClone(s.pr), html_url: 'https://github.com/owner/repo/pull/2' };
   child.base.ref = 'queue';
   child.head.ref = 'consumer';
-  const counts = { graphql: 0, get: 0, files: 0, openFiles: 0, mostFiles: 0 };
+  const counts = { graphql: 0, get: 0, files: 0 };
+  // Briefing file lists are held until both members' lists have been asked for.
+  let held: (() => void)[] | undefined;
   const client = s.deps.client() as unknown as Record<string, unknown> & { pulls: Record<string, unknown> };
   const listFiles = client.pulls.listFiles as () => Promise<unknown>;
   Object.assign(client.pulls, {
@@ -2702,9 +2704,12 @@ void test('a stack briefing reads file lists together and checks its revision wi
     list: (args: { head?: string }) => Promise.resolve({ data: args.head ? [] : [s.pr, child] }),
     listFiles: async () => {
       counts.files++;
-      counts.mostFiles = Math.max(counts.mostFiles, ++counts.openFiles);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      counts.openFiles--;
+      const waiting = held;
+      if (waiting)
+        await new Promise<void>((resolve) => {
+          waiting.push(resolve);
+          if (waiting.length >= 2) for (const release of waiting) release();
+        });
       return listFiles();
     },
   });
@@ -2716,10 +2721,11 @@ void test('a stack briefing reads file lists together and checks its revision wi
     const q = await s.service.queue(true);
     assert.equal(q.items[0].subject.members.length, 2);
     const before = { ...counts };
+    held = [];
     s.service.retry(q.items[0].subject.id, true);
     await settle(s.service, 'ready');
     assert.equal(counts.files - before.files, 2);
-    assert.equal(counts.mostFiles, 2, 'Both members’ file lists are in flight at once');
+    assert.equal(held.length, 2, 'Both members’ file lists were in flight at once');
     // Before: one pulls.get per member for each of the two revision checks (4 reads). After: one query per check.
     assert.equal(counts.graphql - before.graphql, 2);
     assert.equal(counts.get - before.get, 0);
@@ -2750,6 +2756,47 @@ void test('a revision check fails closed when one member cannot be read', async 
     const q = await s.service.queue(true);
     missing = true;
     await assert.rejects(s.service.fresh(q.items[0].subject), /Not Found/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+void test('a revision check fails closed when GraphQL cannot find one member', async () => {
+  const { answerPrQuery, queriedPrs } = await import('./fake-pr-graphql');
+  const s = setup(() => Promise.resolve('{"summary":"Never"}'), false);
+  const child = { ...structuredClone(s.pr), html_url: 'https://github.com/owner/repo/pull/2' };
+  child.base.ref = 'queue';
+  child.head.ref = 'consumer';
+  let missing = false,
+    restReads = 0;
+  const client = s.deps.client() as unknown as Record<string, unknown>;
+  Object.assign(s.deps.client().pulls, {
+    get: (args: { pull_number: number }) => {
+      restReads++;
+      return Promise.resolve({ data: args.pull_number === 2 ? child : s.pr });
+    },
+    list: (args: { head?: string }) => Promise.resolve({ data: args.head ? [] : [s.pr, child] }),
+  });
+  client.graphql = (query: string) => {
+    const data = answerPrQuery(query, (_owner, _repo, number) => (number === 2 ? (missing ? undefined : child) : s.pr) as never);
+    const gone = queriedPrs(query).filter(({ number }) => missing && number === 2);
+    // GitHub answers a missing PR with `pullRequest: null` and a NOT_FOUND error at that field.
+    return gone.length
+      ? Promise.reject(
+          Object.assign(new Error('Could not resolve to a PullRequest'), {
+            data,
+            errors: gone.map(({ alias }) => ({ type: 'NOT_FOUND', path: [alias, 'pullRequest'], message: 'Not found' })),
+          })
+        )
+      : Promise.resolve(data);
+  };
+  try {
+    const q = await s.service.queue(true);
+    assert.equal(q.items[0].subject.members.length, 2);
+    missing = true;
+    const before = restReads;
+    await assert.rejects(s.service.fresh(q.items[0].subject), (error: { status?: number }) => error.status === 404);
+    assert.equal(restReads, before, 'A PR GitHub says is gone is not read again through REST');
   } finally {
     s.cleanup();
   }

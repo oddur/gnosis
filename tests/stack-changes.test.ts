@@ -462,7 +462,7 @@ void test('an earlier pair that lacks its parent commits is reported before a la
   await assert.rejects(service.read(pool.client('order'), stack), /PR #2 does not include the current commits from PR #1/);
 });
 
-void test('each pair’s merge base is read at the same time as the others', async () => {
+void test('each pair’s merge base is read at the same time as the others', { timeout: 5000 }, async () => {
   const three = [1, 2, 3].map(
     (n) =>
       ({
@@ -483,8 +483,8 @@ void test('each pair’s merge base is read at the same time as the others', asy
       { parent: three[1].url, child: three[2].url, evidence: 'branch' },
     ],
   };
-  let open = 0,
-    most = 0;
+  // Each merge-base read is held until both have arrived: reads sent one after another never answer.
+  const held: (() => void)[] = [];
   const pairs: string[] = [];
   const pool = createGitHubClientPool({
     fetch: (async (input: string) => {
@@ -493,10 +493,10 @@ void test('each pair’s merge base is read at the same time as the others', asy
       let sha = 'ancestor';
       if (pair) {
         pairs.push(pair[0]);
-        open++;
-        most = Math.max(most, open);
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        open--;
+        await new Promise<void>((resolve) => {
+          held.push(resolve);
+          if (held.length >= 2) for (const release of held) release();
+        });
         sha = pair[1];
       }
       return new Response(JSON.stringify({ merge_base_commit: { sha }, files: [] }), {
@@ -512,5 +512,4 @@ void test('each pair’s merge base is read at the same time as the others', asy
   });
   await service.read(pool.client('pairs'), stack);
   assert.deepEqual([...new Set(pairs)].sort(), ['/compare/head1...head2', '/compare/head2...head3']);
-  assert.equal(most, 2, 'Both merge-base reads are in flight at once');
 });

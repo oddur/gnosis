@@ -102,18 +102,23 @@ void test('shared source bytes survive restart in the existing disk cache', asyn
   }
 });
 
-void test('both sides of a file are read together, and a failed side still fails the file', async () => {
-  let open = 0,
-    most = 0;
+/** Holds requests until `count` have arrived, then lets them all answer. Requests sent one after another never pass. */
+function barrier(count: number) {
+  const waiting: (() => void)[] = [];
+  return () =>
+    new Promise<void>((resolve) => {
+      waiting.push(resolve);
+      if (waiting.length >= count) for (const release of waiting) release();
+    });
+}
+
+void test('both sides of a file are read together, and a failed side still fails the file', { timeout: 5000 }, async () => {
+  let wait = barrier(2);
   const missing = new Set<string>();
   const pool = createGitHubClientPool({
     fetch: (async (url: string) => {
       const ref = new URL(url).searchParams.get('ref') ?? '';
-      open++;
-      most = Math.max(most, open);
-      // The before side answers last, so its failure is reported first only if the loader prefers it.
-      await new Promise((resolve) => setTimeout(resolve, ref === base ? 15 : 5));
-      open--;
+      await wait();
       return missing.has(ref)
         ? new Response('{"message":"Not Found"}', { status: 404, headers: { 'content-type': 'application/json' } })
         : new Response(ref === base ? 'before' : 'after', { headers: { 'content-type': 'application/octet-stream' } });
@@ -125,21 +130,52 @@ void test('both sides of a file are read together, and a failed side still fails
     const value = snapshot(head);
     return load(client, { url: value.url, path: file.path, baseSha: base, headSha: head }, value, file);
   };
+  // Both requests must be in flight for either to answer.
   const result = await read(first);
-  assert.equal(most, 2, 'The before and after reads are in flight at once');
   assert.deepEqual([result.before, result.after], [
     { kind: 'text', content: 'before' },
     { kind: 'text', content: 'after' },
   ]);
+  wait = () => Promise.resolve();
   missing.add(second);
   await assert.rejects(read(second), (error: { status?: number }) => error.status === 404);
-  // When both sides fail, the before side's error is the one reported, as it was when the sides were read in turn.
+});
+
+void test('a failed before side fails the file at once, and its error wins over the after side’s', { timeout: 5000 }, async () => {
   const third = 'd'.repeat(40);
-  missing.add(base).add(third);
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+  // First case: the after side is held. Second case: the before side answers only after the after side has failed.
+  let mode: 'hold-after' | 'after-first' = 'hold-after';
+  let afterHeld = deferred(),
+    afterFailed = deferred();
+  const pool = createGitHubClientPool({
+    fetch: (async (url: string) => {
+      const ref = new URL(url).searchParams.get('ref') ?? '';
+      if (ref !== base) {
+        if (mode === 'hold-after') await afterHeld.promise;
+        afterFailed.resolve();
+        return new Response('{"message":"Forbidden"}', { status: 403, headers: { 'content-type': 'application/json' } });
+      }
+      if (mode === 'after-first') await afterFailed.promise;
+      return new Response('{"message":"Not Found"}', { status: 404, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch,
+  });
+  const load = createSnapshotFileLoader(),
+    client = pool.client('account');
   const value = snapshot(third);
   const moved = { ...file, path: 'new.ts', previousPath: 'old.ts' };
-  await assert.rejects(
-    load(client, { url: value.url, path: moved.path, baseSha: base, headSha: third }, value, moved),
-    (error: { request?: { url?: string } }) => !!error.request?.url?.includes('/contents/old.ts')
-  );
+  const read = () => load(client, { url: value.url, path: moved.path, baseSha: base, headSha: third }, value, moved);
+  await assert.rejects(read(), (error: { status?: number }) => error.status === 404, 'Fails while the after side is held');
+  afterHeld.resolve();
+  await afterFailed.promise;
+  // Let the first after-side read settle, so the second file read does not join it.
+  for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  mode = 'after-first';
+  afterHeld = deferred();
+  afterFailed = deferred();
+  await assert.rejects(read(), (error: { status?: number }) => error.status === 404, 'The before side’s error wins');
 });

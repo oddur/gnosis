@@ -751,12 +751,15 @@ export function createWorkbenchService(deps: Deps) {
     requests: readonly { url: string; role?: ReviewMember['role'] }[]
   ): Promise<ReviewMember[]> {
     if (!requests.length) return [];
-    const read = await fetchMembers(octokit, requests);
-    return requests.map(({ url }) => {
+    const read = await getPrMetadataBatch(octokit, requests.map((r) => r.url));
+    // Each member keeps its own request's role, even when two requests name the same PR.
+    return requests.map(({ url, role = 'watched' }) => {
       const result = read.get(url);
-      if (!result) throw new Error(`Could not read ${url}.`);
-      if ('error' in result) throw result.error;
-      return result.member;
+      if (!result || 'error' in result) {
+        const error = result?.error;
+        throw error instanceof Error ? error : new Error(`Could not read ${url}.`);
+      }
+      return memberFrom(url, result.metadata, role);
     });
   }
   function memberFrom(url: string, meta: PrMetadata, role: ReviewMember['role']): ReviewMember {
