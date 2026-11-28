@@ -11,7 +11,7 @@ import {
   threadSuggestionTarget,
   type SuggestionEdit,
 } from '../lib/suggestions';
-import { editablePath, editDiff, STAGED_EDIT_STALE, type EditDiff, type StagedEdit } from '../lib/staged-edits';
+import { EDIT_UNSHOWN, editablePath, editDiff, STAGED_EDIT_STALE, type EditDiff, type StagedEdit } from '../lib/staged-edits';
 import {
   commitMessage,
   EDIT_CHANGED,
@@ -275,7 +275,11 @@ export function createPrCommitService(deps: PrCommitDeps) {
         if (edit.text.includes('\0')) refuse(`Your edit to ${path} holds a NUL character, so it would be a binary file.`);
         const contents = Buffer.from(edit.text, 'utf8');
         if (contents.length > CONFLICT_FILE_LIMIT) refuse(`Your edit to ${path} is larger than 1 MB.`);
-        changes.push({ path, contents, suggestions: [], edit: { diff: editDiff(text, edit.text), savedAt: edit.savedAt } });
+        const diff = editDiff(text, edit.text);
+        // Every byte it commits is in the confirmation's diff or named beside it.
+        if (diff.notes.includes(EDIT_UNSHOWN))
+          refuse(`Your edit to ${path} changes bytes Gnosis can’t show, so it isn’t committed. Edit it again, or discard it.`);
+        changes.push({ path, contents, suggestions: [], edit: { diff, savedAt: edit.savedAt } });
       }
     }
     return {

@@ -8,6 +8,7 @@ import {
   editCommitHeadline,
   editDiff,
   editsSummary,
+  openedEdit,
   preserveFormat,
   reapplyEdit,
   readStagedEdit,
@@ -190,4 +191,30 @@ void test('messages, summaries and the save request', () => {
   assert.throws(() => validateStagedEditSave({ prUrl: PR, path: '/etc/passwd', headSha: HEAD, text: 'x' }), /can’t edit a file on this path/);
   assert.throws(() => validateStagedEditSave({ prUrl: PR, path: 'a.ts', headSha: 'abc', text: 'x' }), /head commit/);
   assert.throws(() => validateStagedEditSave({ prUrl: PR, path: 'a.ts', headSha: HEAD, text: 'a\0b' }), /NUL/);
+});
+
+void test('an edit made on another head never opens as if based on the new head', () => {
+  const base = 'one\ntwo\nthree\n';
+  assert.deepEqual(openedEdit(undefined, NEW, base), { headSha: NEW, base, text: base });
+  assert.equal(openedEdit(edit('a.ts', { headSha: NEW, base }), NEW, base).text, 'one\n2\nthree\n', 'On this head: as it is');
+  // On an older head and not marked stale (a read failed while carrying): re-applied to the new head's file.
+  const newer = 'zero\none\ntwo\nthree\n';
+  const old = openedEdit(edit('a.ts'), NEW, newer);
+  assert.equal(old.text, 'zero\none\n2\nthree\n');
+  assert.equal(old.reapplied, true);
+  assert.equal(old.previous, 'one\n2\nthree\n');
+  // Where it can't be re-applied, the new version opens, never your old text.
+  const clash = openedEdit(edit('a.ts'), NEW, 'one\nTWO\nthree\n');
+  assert.equal(clash.text, 'one\nTWO\nthree\n');
+  assert.equal(clash.reapplied, false);
+});
+
+void test('byte changes the rows can’t show are named beside them', () => {
+  const noNewline = editDiff('a\nb\n', 'a\nb');
+  assert.deepEqual([noNewline.hunks.length, noNewline.notes], [0, ['Removes the final newline.']]);
+  assert.deepEqual(editDiff('a\nb', 'a\nb\n').notes, ['Adds a final newline.']);
+  assert.deepEqual(editDiff('a\r\nb\r\n', 'a\nb\n').notes, ['Changes line endings.']);
+  assert.deepEqual(editDiff('\uFEFFa\n', 'a\n').notes, ['Removes the byte order mark.']);
+  assert.deepEqual(editDiff('a\nb\n', 'a\nB\n').notes, [], 'A visible change needs no note');
+  assert.deepEqual(editDiff('a\n', 'a\n').notes, []);
 });

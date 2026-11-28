@@ -140,6 +140,19 @@ export function reapplyEdit(edit: Pick<StagedEdit, 'base' | 'text'>, current: st
   return result === false ? undefined : result;
 }
 
+/**
+ * What the editor opens with, at `head` whose file is `base`. Your edit opens as it is only when it was made on this
+ * very head and isn't stale. An edit on any other head, whether marked stale or left as it was because its file
+ * couldn't be read, is re-applied to `base` (or not, and says so): its old text never opens as if it were based on
+ * the new head, where saving it would revert the PR's newer changes.
+ */
+export function openedEdit(staged: StagedEdit | undefined, head: string, base: string): StagedEditOpened {
+  if (!staged) return { headSha: head, base, text: base };
+  if (!staged.stale && staged.headSha === head) return { headSha: head, base, text: staged.text };
+  const reapplied = reapplyEdit(staged, base);
+  return { headSha: head, base, text: reapplied ?? base, reapplied: reapplied !== undefined, previous: staged.text };
+}
+
 interface Line {
   content: string;
   ending: string;
@@ -208,7 +221,14 @@ export interface EditDiff {
   hunks: EditDiffHunk[];
   added: number;
   removed: number;
+  /**
+   * Byte changes the rows can't show: the final newline, line endings, the byte order mark. Shown beside the rows, so
+   * nothing commits that the staged view and the confirmation didn't say.
+   */
+  notes: string[];
 }
+/** A change editDiff can neither show nor name. The commit service never commits one. */
+export const EDIT_UNSHOWN = 'Changes bytes the diff can’t show.';
 
 /**
  * The lines an edit changes, with `context` unchanged lines around each run, as small hunks. Rows use the suggestion
@@ -216,14 +236,16 @@ export interface EditDiff {
  * rows the new one.
  */
 export function editDiff(base: string, text: string, context = 3): EditDiff {
-  const strip = (value: string) =>
-    splitLines(value.replace(/^\uFEFF/, '')).map((line) => line.content.replace(/\r$/, ''));
+  const rawBefore = splitLines(base.replace(/^\uFEFF/, ''));
+  const rawAfter = splitLines(text.replace(/^\uFEFF/, ''));
+  const strip = (lines: Line[]) => lines.map((line) => line.content.replace(/\r$/, ''));
+  let endings = false;
   const rows: (SuggestionDiffRow & { oldLine: number; newLine: number })[] = [];
   let before = 1,
     after = 1,
     added = 0,
     removed = 0;
-  for (const change of diffArrays(strip(base), strip(text))) {
+  for (const change of diffArrays(strip(rawBefore), strip(rawAfter))) {
     for (const line of change.value) {
       if (change.removed) {
         rows.push({ kind: 'removed', text: line, line: before, oldLine: before++, newLine: after });
@@ -231,7 +253,13 @@ export function editDiff(base: string, text: string, context = 3): EditDiff {
       } else if (change.added) {
         rows.push({ kind: 'added', text: line, line: after, oldLine: before, newLine: after++ });
         added++;
-      } else rows.push({ kind: 'context', text: line, line: before, oldLine: before++, newLine: after++ });
+      } else {
+        // The same line to the eye: its bytes may still differ (CRLF for LF, a stray CR).
+        const was = rawBefore[before - 1],
+          now = rawAfter[after - 1];
+        if (was.content !== now.content || (was.ending && now.ending && was.ending !== now.ending)) endings = true;
+        rows.push({ kind: 'context', text: line, line: before, oldLine: before++, newLine: after++ });
+      }
     }
   }
   const hunks: EditDiffHunk[] = [];
@@ -256,7 +284,15 @@ export function editDiff(base: string, text: string, context = 3): EditDiff {
       rows: slice.map(({ kind, text: line, line: n }) => ({ kind, text: line, line: n })),
     });
   }
-  return { hunks, added, removed };
+  const notes: string[] = [];
+  const bom = (value: string) => value.startsWith('\uFEFF');
+  if (bom(base) !== bom(text)) notes.push(bom(text) ? 'Adds a byte order mark.' : 'Removes the byte order mark.');
+  const finalNewline = (value: string) => value.endsWith('\n');
+  if (base.replace(/^\uFEFF/, '') && text.replace(/^\uFEFF/, '') && finalNewline(base) !== finalNewline(text))
+    notes.push(finalNewline(text) ? 'Adds a final newline.' : 'Removes the final newline.');
+  if (endings) notes.push('Changes line endings.');
+  if (base !== text && !hunks.length && !notes.length) notes.push(EDIT_UNSHOWN);
+  return { hunks, added, removed, notes };
 }
 
 /** "Edits in 3 files". */

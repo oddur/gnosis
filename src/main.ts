@@ -100,8 +100,8 @@ import { validateSuggestionRequest, validateSuggestionWrite, type SuggestionComm
 import { editableText, EDIT_ELSEWHERE } from './pr-commit-service';
 import { createStagedEditStore } from './staged-edit-store';
 import {
+  openedEdit,
   preserveFormat,
-  reapplyEdit,
   validateStagedEditDiscard,
   validateStagedEditList,
   validateStagedEditOpen,
@@ -4338,8 +4338,8 @@ const suggestionCommits = createPrCommitService({
 });
 /**
  * Opens a file in the editor: only on the head the reader sees, read again from GitHub, and only with push access. A
- * staged edit of the file opens with your text; a stale one is re-applied to the new version where its lines still
- * read the same.
+ * staged edit made on this head opens with your text; one made on any other head (stale, or not yet checked because a
+ * read failed) is re-applied to the new version where its lines still read the same (lib/staged-edits.ts openedEdit).
  */
 handleInteractive('staged-edit-open', async (_event, req: StagedEditOpenRequest): Promise<StagedEditOpened> => {
   validateStagedEditOpen(req);
@@ -4350,10 +4350,7 @@ handleInteractive('staged-edit-open', async (_event, req: StagedEditOpenRequest)
   if (state.headSha !== req.headSha) throw new Error('This PR has new commits. Refresh Changes, then edit the latest version.');
   const base = await editableAt(state.headRepo, req.path, state.headSha);
   const staged = (await carriedEdits(account, req.prUrl, state.headSha, state.headRepo)).find(edit => edit.path === req.path);
-  if (!staged) return { headSha: state.headSha, base, text: base };
-  if (!staged.stale) return { headSha: state.headSha, base, text: staged.text };
-  const reapplied = reapplyEdit(staged, base);
-  return { headSha: state.headSha, base, text: reapplied ?? base, reapplied: reapplied !== undefined, previous: staged.text };
+  return openedEdit(staged, state.headSha, base);
 });
 /** Stages your text against the head it was opened on, in the file's own line endings. Nothing is pushed. */
 handleInteractive('staged-edit-save', async (_event, req: StagedEditSaveRequest) => {

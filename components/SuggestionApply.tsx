@@ -213,6 +213,7 @@ export function SuggestionCommitDialog({
   const messageId = useId();
   const epoch = useRef(0);
   const [editPaths, setEditPaths] = useState(edits);
+  const typed = useRef(false);
   const picksKey = JSON.stringify([picks, editPaths]);
   const load = useCallback(() => {
     const run = ++epoch.current;
@@ -223,7 +224,8 @@ export function SuggestionCommitDialog({
       .then((preview) => {
         if (run !== epoch.current) return;
         setState({ kind: 'ready', preview });
-        setMessage((current) => current || preview.message);
+        // The default follows what's committed, until you type your own.
+        if (!typed.current) setMessage(preview.message);
       })
       .catch((error: unknown) => {
         if (run === epoch.current) setState(refusal(error));
@@ -245,6 +247,10 @@ export function SuggestionCommitDialog({
     try {
       const list = await stagedEdits.refresh(scope);
       const next = list.filter((edit) => !edit.stale).map((edit) => edit.path);
+      if (!next.length && !picks.length) {
+        setState({ kind: 'refused', message: 'Nothing left to commit.', moved: false, workflow: false });
+        return;
+      }
       if (JSON.stringify(next) === JSON.stringify(editPaths)) load();
       else setEditPaths(next);
     } catch (error) {
@@ -386,7 +392,10 @@ export function SuggestionCommitDialog({
                   disabled={busy}
                   // The message, not Commit, has focus: no single key commits.
                   autoFocus
-                  onChange={(e) => setMessage(e.target.value)}
+                  onChange={(e) => {
+                    typed.current = true;
+                    setMessage(e.target.value);
+                  }}
                 />
               </div>
             </>

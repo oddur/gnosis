@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
 import type { SelectedLineRange } from '@pierre/diffs';
 import { FilePen, PencilLine, RotateCcw, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
@@ -102,7 +102,9 @@ export function useQuickEdit({
       )
       .catch((error: unknown) =>
         setEditor((current) =>
-          current?.kind === 'loading' ? { line, kind: 'failed', message: messageOf(error) } : current
+          current?.kind === 'loading' && current.line === line
+            ? { line, kind: 'failed', message: messageOf(error) }
+            : current
         )
       );
   }
@@ -341,7 +343,7 @@ function StagedEditView({
   onEdit: () => void;
   onDiscard: () => void;
 }) {
-  const diff = editDiff(edit.base, edit.text);
+  const diff = useMemo(() => editDiff(edit.base, edit.text), [edit.base, edit.text]);
   return (
     <section
       className="quick-edit-staged"
@@ -402,12 +404,16 @@ export function DiscardEditsDialog({
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="review-submit-dialog quick-edit-discard-dialog" showCloseButton={!busy}>
         <DialogHeader className="review-submit-header">
-          <DialogTitle>
-            {paths?.length === 1 ? 'Discard your edit?' : `Discard your edits in ${count} files?`}
-          </DialogTitle>
+          <DialogTitle>{count === 1 ? 'Discard your edit?' : `Discard your edits in ${count} files?`}</DialogTitle>
           <DialogDescription>
-            {paths?.length === 1 ? <code>{paths[0]}</code> : 'Every uncommitted edit on this PR'} goes back to the PR’s
-            version. Your text is deleted from this computer, and this can’t be undone.
+            {paths?.length === 1 ? (
+              <code>{paths[0]}</code>
+            ) : count === 1 ? (
+              'Your uncommitted edit on this PR'
+            ) : (
+              'Every uncommitted edit on this PR'
+            )}{' '}
+            goes back to the PR’s version. Your text is deleted from this computer, and this can’t be undone.
           </DialogDescription>
         </DialogHeader>
         {error && (
@@ -428,7 +434,7 @@ export function DiscardEditsDialog({
               disabled={busy}
               onClick={() => void discard()}
             >
-              {busy ? 'Discarding…' : paths?.length === 1 ? 'Discard edit' : 'Discard edits'}
+              {busy ? 'Discarding…' : count === 1 ? 'Discard edit' : 'Discard edits'}
             </Button>
           </div>
         </DialogFooter>

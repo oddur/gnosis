@@ -102,6 +102,11 @@ const hunkLabel = (hunk: EditDiff['hunks'][number]) => {
 export function EditDiffView({ diff }: { diff: EditDiff }) {
   return (
     <div className="quick-edit-diff" data-edit-diff="">
+      {diff.notes.map((note) => (
+        <p key={note} className="comment-suggestion-note quick-edit-diff-note" data-edit-note="">
+          {note}
+        </p>
+      ))}
       {diff.hunks.map((hunk) => (
         <div key={`${hunk.oldStart}:${hunk.newStart}`} className="comment-suggestion" data-suggestion="diff">
           <span>{hunkLabel(hunk)}</span>

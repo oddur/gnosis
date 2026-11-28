@@ -567,6 +567,14 @@ void test('never an edit made against a head you have not seen', async () => {
   assert.equal(older.mutations.length, 0);
 });
 
+void test('an edit that only removes the final newline commits with the change named in the confirmation', async () => {
+  const f = fixture({ files: { 'a.ts': 'a\nb\n' }, threads: [], edits: [edit('a.ts', 'a\nb\n', 'a\nb')] });
+  const preview = await f.service.preview(f.client, { prUrl: PR, picks: [], edits: ['a.ts'] });
+  assert.deepEqual(preview.files[0].edit?.notes, ['Removes the final newline.']);
+  await f.service.commit(f.client, write({ picks: [], edits: ['a.ts'] }));
+  assert.equal(decoded(f.mutations[0]), 'a\nb');
+});
+
 void test('quick edits keep the limits: workflow files need the permission, and generated files are refused', async () => {
   const path = '.github/workflows/ci.yml';
   const f = fixture({ files: { [path]: 'on: push\n' }, threads: [], edits: [edit(path, 'on: push\n', 'on: pull_request\n')], scopes: ['repo'] });

@@ -12,7 +12,7 @@ import {
   carryEdit,
   editDiff,
   preserveFormat,
-  reapplyEdit,
+  openedEdit,
   type StagedEdit,
   type StagedEditDiscardRequest,
   type StagedEditListRequest,
@@ -109,11 +109,7 @@ Object.assign(window, {
       return reply(() => {
         if (req.headSha !== fixture.head) throw new Error('This PR has new commits. Refresh Changes, then edit the latest version.');
         const base = at[fixture.head][req.path];
-        const staged = carry(fixture.head).find((edit) => edit.path === req.path);
-        if (!staged) return { headSha: fixture.head, base, text: base };
-        if (!staged.stale) return { headSha: fixture.head, base, text: staged.text };
-        const reapplied = reapplyEdit(staged, base);
-        return { headSha: fixture.head, base, text: reapplied ?? base, reapplied: reapplied !== undefined, previous: staged.text };
+        return openedEdit(carry(fixture.head).find((edit) => edit.path === req.path), fixture.head, base);
       });
     },
     saveStagedEdit: (req: StagedEditSaveRequest) =>

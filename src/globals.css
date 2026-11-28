@@ -4040,6 +4040,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .quick-edit-diff .comment-suggestion { margin:0;border:0;border-top:1px solid var(--border);border-radius:0; }
 .quick-edit-staged .quick-edit-diff .comment-suggestion:first-child { border-top:0; }
 .quick-edit-diff pre.comment-suggestion-diff { margin:0;padding:0;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono);font-size:var(--type-code);line-height:1.5; }
+.quick-edit-diff-note { border-top:0;border-bottom:1px solid var(--border); }
 .suggestion-commit-edit { display:flex;flex-direction:column;gap:6px; }
 .suggestion-commit-edit > .quick-edit-diff { border:1px solid var(--border);border-radius:4px;overflow:hidden; }
 .suggestion-commit-edit > .quick-edit-diff .comment-suggestion:first-child { border-top:0; }
