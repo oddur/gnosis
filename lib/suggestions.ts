@@ -353,14 +353,19 @@ export function chatAnswerSuggestion(answer: string): string[] | undefined {
 
 /**
  * Whether code a question quoted (`code`, as the selection read it) is the whole text of `lines` and still reads so.
- * Only indentation before a line and spaces after it may be left out of the quote: an answer written for part of a
- * line never replaces the whole line.
+ * The first line may leave out its indentation (a selection that starts at the code); every line may leave out trailing
+ * spaces and carriage returns. Nothing else may be missing: an answer written for part of a line never replaces it.
  */
 export function selectionFitsLines(code: string, lines: readonly string[]): boolean {
-  const parts = code.replace(/\r/g, '').split('\n');
-  const target = lines.map((line) => line.replace(/\r$/, ''));
+  const end = (text: string) => text.replace(/[ \t\r]+$/, '');
+  const parts = code.split('\n').map(end);
+  const target = lines.map(end);
   if (!target.length || parts.length !== target.length) return false;
-  return parts.every((part, i) => part.trim() === target[i].trim());
+  return parts.every((part, i) => {
+    if (part === target[i]) return true;
+    if (i > 0 || !target[i].endsWith(part)) return false;
+    return /^[ \t]*$/.test(target[i].slice(0, target[i].length - part.length)) && part.trim() !== '';
+  });
 }
 
 /** Whether a drafted suggestion's lines (`sent`, as they were asked about) are still the composer's (`current`). */
@@ -392,4 +397,22 @@ export function answerSuggestion(messages: readonly ChatTurn[], index: number, p
   const lines = chatAnswerSuggestion(answer.content);
   if (!lines) return undefined;
   return { startLine: selection.startLine, line: selection.endLine ?? selection.startLine, code: selection.code, lines };
+}
+
+/**
+ * `text` with its first suggestion block replaced by one of `lines` (a newer draft of the same change), or with one added
+ * at the end when it has none. `caret` is at the end of the new block's last line, as `insertSuggestion` puts it.
+ */
+export function replaceSuggestion(text: string, lines: readonly string[]) {
+  const block = parseSuggestions(text).at(0);
+  if (!block) return insertSuggestion(text.trimEnd(), lines);
+  const rows = text.split('\n');
+  const fresh = suggestionBody(lines).split('\n');
+  const before = rows.slice(0, block.start).join('\n');
+  const start = block.start ? before.length + 1 : 0;
+  const next = [...rows.slice(0, block.start), ...fresh, ...rows.slice(block.end + 1)].join('\n');
+  const inner = fresh.slice(0, -1).join('\n');
+  // The end of the last replacement line; for an empty block, the start of the closing fence.
+  const caret = start + (lines.length ? inner.length : inner.length + 1);
+  return { text: next, caret, start };
 }

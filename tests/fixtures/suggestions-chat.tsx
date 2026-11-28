@@ -22,6 +22,8 @@ import { applyFixtureTheme } from './fixture-theme';
  */
 const lines = ['  const items = load();', '  return items[0];'];
 const requests: SuggestionDraftRequest[] = [];
+// The store's keys as a composer outside any review scope makes them (lib/use-suggestion-draft.ts useSuggestionKey).
+const scoped = (key: string) => `\u0000${key}`;
 const cancelled: string[] = [];
 const posts: { body: string; now: boolean }[] = [];
 let answer: ((lines: string[]) => void) | undefined;
@@ -75,7 +77,7 @@ Object.assign(window, {
   },
 });
 const request = (key: string, instruction?: string) =>
-  draftSuggestion(key, {
+  draftSuggestion(scoped(key), {
     ...chat,
     startLine: 40,
     line: 41,
@@ -96,7 +98,7 @@ Object.assign(window, {
     // The lines changed under the draft: it was asked about other text than the composer's.
     openChat: () => openChat(),
     offerChanged: () =>
-      offerSuggestion('changed', {
+      offerSuggestion(scoped('changed'), {
         lines: ['x'],
         sent: ['  const items = loadAll();', '  return items[0];'],
         label: 'Sonnet 5.5',
@@ -194,7 +196,7 @@ function Fixture() {
             // As Changes does it (PrFileInspection): only onto lines that still read as selected.
             onUseSuggestion={(suggestion) => {
               if (!selectionFitsLines(suggestion.code, lines)) setChatNote('The selected lines changed.');
-              else offerSuggestion('from-chat', { lines: suggestion.lines, sent: lines, label: 'chat' });
+              else offerSuggestion(scoped('from-chat'), { lines: suggestion.lines, sent: lines, label: 'chat' });
             }}
           />
         )}

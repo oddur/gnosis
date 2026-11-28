@@ -6,6 +6,7 @@ import {
   chatAnswerSuggestion,
   draftedLinesCurrent,
   parseDraftedSuggestion,
+  replaceSuggestion,
   selectionFitsLines,
   hasSuggestion,
   draftSuggestionTarget,
@@ -244,6 +245,8 @@ void test('a quoted selection fits its lines only when it holds them whole', () 
   const lines = ['  const items = load();', '  if (!items) return;', '  return items.map(f);'];
   // Leading indentation may be left out; nothing else.
   assert.equal(selectionFitsLines('const items = load();\n  if (!items) return;\n  return items.map(f);', lines), true);
+  assert.equal(selectionFitsLines('const items = load();  \n  if (!items) return;\r\n  return items.map(f);', lines), true, 'trailing spaces');
+  assert.equal(selectionFitsLines('const items = load();\nif (!items) return;\n  return items.map(f);', lines), false, 'only the first line may lose indentation');
   assert.equal(selectionFitsLines(lines.join('\r\n'), lines), true);
   assert.equal(selectionFitsLines('items = load();\n  if (!items) return;\n  return items.map(f);', lines), false, 'part of a line');
   assert.equal(selectionFitsLines('const items = load();\n  if (!items) return;\n  return items', lines), false, 'cut short');
@@ -268,4 +271,18 @@ void test('Use as suggestion needs a finished answer to a question about new lin
   assert.equal(answerSuggestion([question, { ...answer, isStreaming: true }], 1, 'src/a.ts'), undefined);
   assert.equal(answerSuggestion([question, { ...answer, error: 'cut' }], 1, 'src/a.ts'), undefined);
   assert.equal(answerSuggestion([question, { ...answer, content: 'No change needed.' }], 1, 'src/a.ts'), undefined);
+});
+
+void test('a newer draft replaces the suggestion block already in the text, keeping the rest', () => {
+  const text = 'Nit:\n\n```suggestion\nold();\n```\n\nThanks';
+  const next = replaceSuggestion(text, ['a();', 'b();']);
+  assert.equal(next.text, 'Nit:\n\n```suggestion\na();\nb();\n```\n\nThanks');
+  assert.equal(next.text.slice(0, next.caret), 'Nit:\n\n```suggestion\na();\nb();');
+  const first = replaceSuggestion('```suggestion\nx\n```', ['y']);
+  assert.deepEqual([first.text, first.text.slice(0, first.caret)], ['```suggestion\ny\n```', '```suggestion\ny']);
+  // An empty block: the caret at the start of the closing fence.
+  const empty = replaceSuggestion('```suggestion\nx\n```', []);
+  assert.deepEqual([empty.text, empty.text.slice(0, empty.caret)], ['```suggestion\n```', '```suggestion\n']);
+  // Without a block, one is added at the end.
+  assert.equal(replaceSuggestion('Hi', ['z']).text, 'Hi\n\n```suggestion\nz\n```\n');
 });

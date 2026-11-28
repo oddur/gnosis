@@ -4,7 +4,7 @@ import { contentHasDiffMarkers, parseDiffLines } from '../lib/diff-lines';
 import { useSessionDraft } from '../lib/session-drafts';
 import { useEffect, useId, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { registerSuggestTarget, type SelectionPlace, type SuggestionChat, type SuggestTarget } from '../lib/selection-suggest';
-import { draftSuggestion } from '../lib/use-suggestion-draft';
+import { draftSuggestion, useSuggestionKey } from '../lib/use-suggestion-draft';
 import { toast } from './ui/toast';
 import type { GitHubReviewThread } from '../lib/review-threads';
 import type { DiffLineAnnotation, FileDiffOptions } from '@pierre/diffs';
@@ -339,7 +339,10 @@ export function ReviewDiff({
     return text === undefined ? { problem: 'This line’s text isn’t available here.' } : { lines: [text.replace(/\r$/, '')] };
   };
   // The composer's draft key at a line: its text, and a chat-drafted suggestion for it, are kept by it.
-  const draftKeyOf = (location: Location) => `${filePath}:${slideIndex}:${location.side}:${location.line}`;
+  // The PR is in it too: a drafted suggestion is kept by it (components/DraftedSuggestion.tsx).
+  const draftKeyOf = (location: Location) =>
+    `${source?.url ?? keyScope}:${filePath}:${slideIndex}:${location.side}:${location.line}`;
+  const suggestionKey = useSuggestionKey();
   /**
    * Suggest a change… from the slide's selection bar (#405, phase 5). A topic's composer is on one line, so a drafted
    * suggestion is too: a range is for Changes. It needs the PR revision the topic was written at, which the model reads
@@ -374,7 +377,7 @@ export function ReviewDiff({
               return;
             }
             setActive(location);
-            void draftSuggestion(draftKeyOf(location), {
+            void draftSuggestion(suggestionKey(draftKeyOf(location)), {
               url: source.url,
               path: source.path,
               baseSha: source.baseSha,

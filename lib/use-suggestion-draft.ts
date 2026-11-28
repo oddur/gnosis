@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from 'react';
+import { useContext, useSyncExternalStore } from 'react';
+import { ReviewDraftScope } from './session-drafts';
 import { PROVIDERS, type ModelId, type Provider } from './models';
 import type { SuggestionDraftRequest } from './pr-changes';
 
@@ -8,7 +9,16 @@ import type { SuggestionDraftRequest } from './pr-changes';
  * Suggest a change… starts a run here and opens the composer; Use as suggestion (file chat) offers lines that are
  * ready at once. The composer takes a ready draft only when the lines it was drafted from still read the same
  * (`sent`), and then it is unsaved text in the composer, labelled as generated: nothing here posts or commits.
+ *
+ * Keys are scoped (`useSuggestionKey`): the review draft scope (a tab and subject, lib/session-drafts.tsx) and the
+ * composer's own key, which names the PR. A draft never lands in another tab's or PR's composer.
  */
+export function useSuggestionKey() {
+  const scope = useContext(ReviewDraftScope);
+  return (key: string) => `${scope}\u0000${key}`;
+}
+/** A ready draft nobody took (its composer closed) is forgotten after this long. */
+const READY_LIFETIME_MS = 15_000;
 export type SuggestionDraftState =
   | { status: 'running'; label: string; requestId: string }
   | { status: 'ready'; label: string; lines: string[]; sent: readonly string[] }
@@ -21,6 +31,10 @@ function set(key: string, state: SuggestionDraftState | undefined) {
   if (state) drafts.set(key, state);
   else drafts.delete(key);
   emit();
+  if (state?.status === 'ready')
+    setTimeout(() => {
+      if (drafts.get(key) === state) set(key, undefined);
+    }, READY_LIFETIME_MS);
 }
 
 /** The model's name as the picker shows it, such as "Sonnet 5.5". */
@@ -99,13 +113,14 @@ export interface ChatSuggestionOffer {
   /** When it was made (Date.now()). */
   at: number;
 }
-const offers = new Map<string, ChatSuggestionOffer>();
+const offers = new Map<string, ChatSuggestionOffer & { owner: string }>();
 /** How long the file waits for its text and diff before it refuses an offer, and how long an offer lives at all. */
 export const CHAT_OFFER_WAIT_MS = 5_000;
 const CHAT_OFFER_LIFETIME_MS = 10_000;
-export function offerChatSuggestion(fileKey: string, offer: Omit<ChatSuggestionOffer, 'id' | 'at'>) {
+/** Offers `offer` to the file at `fileKey` (a scoped key, `useSuggestionKey`), from the view `owner`. */
+export function offerChatSuggestion(owner: string, fileKey: string, offer: Omit<ChatSuggestionOffer, 'id' | 'at'>) {
   const id = crypto.randomUUID();
-  offers.set(fileKey, { ...offer, id, at: Date.now() });
+  offers.set(fileKey, { ...offer, id, at: Date.now(), owner });
   emit();
   // A jump that never lands (the reader moved on, the file is gone) leaves nothing behind for a later visit.
   setTimeout(() => takeChatSuggestion(fileKey, id), CHAT_OFFER_LIFETIME_MS);
@@ -116,11 +131,11 @@ export function takeChatSuggestion(fileKey: string, id?: string) {
   offers.delete(fileKey);
   emit();
 }
-/** Drops every offer but the one for `fileKey`: the reader navigated to another file. */
-export function keepChatSuggestionFor(fileKey: string | undefined) {
+/** Drops the offers view `owner` made, but the one for `fileKey`: its reader navigated to another file. */
+export function keepChatSuggestionFor(owner: string, fileKey: string | undefined) {
   let changed = false;
-  for (const key of offers.keys())
-    if (key !== fileKey) {
+  for (const [key, offer] of offers)
+    if (offer.owner === owner && key !== fileKey) {
       offers.delete(key);
       changed = true;
     }

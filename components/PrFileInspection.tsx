@@ -15,7 +15,7 @@ import { Bot, CheckCheck, MessageSquare, MessageSquareCode, ExternalLink } from 
 import { selectionFitsLines, suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
 import { rememberedChatContextBudget, rememberedChatModel } from '../lib/chat-preferences';
 import { useChatProviderProblem } from '../lib/use-chat-available';
-import { CHAT_OFFER_WAIT_MS, draftSuggestion, offerSuggestion, takeChatSuggestion, useChatSuggestionOffer } from '../lib/use-suggestion-draft';
+import { CHAT_OFFER_WAIT_MS, draftSuggestion, offerSuggestion, takeChatSuggestion, useChatSuggestionOffer, useSuggestionKey } from '../lib/use-suggestion-draft';
 import { suggestionDraftProblem } from '../lib/chat-context';
 import type { SelectionSuggest } from './ReviewSelectionActions';
 import type { SelectionPlace } from '../lib/selection-suggest';
@@ -601,16 +601,22 @@ export function PrFileInspection({
   // those whole lines and they still read so at this head. Otherwise nothing is inserted, and the reader is told why.
   // The offer is taken only once this file can say: while its text, diff or GitHub access is still on its way (a jump
   // that just landed), it waits, up to CHAT_OFFER_WAIT_MS after it was made.
-  const chatOffer = useChatSuggestionOffer(activeKey);
+  const offerKey = useSuggestionKey()(activeKey);
+  const chatOffer = useChatSuggestionOffer(offerKey);
   const [offerRetry, setOfferRetry] = useState(0);
   useEffect(() => {
     if (!chatOffer) return;
     const refuse = (description: string) => {
-      takeChatSuggestion(activeKey, chatOffer.id);
+      takeChatSuggestion(offerKey, chatOffer.id);
       toast.add({ title: 'Can’t use this as a suggestion', description });
     };
     if (!draftable && contents) {
       refuse('Suggestions aren’t available in this view.');
+      return;
+    }
+    // A rendered Markdown view shows no composer: the source view, where the suggestion goes, opens first.
+    if (showingPreview) {
+      openMarkdownSource();
       return;
     }
     const range: SelectedLineRange = { start: chatOffer.startLine, end: chatOffer.line, side: 'additions' };
@@ -635,9 +641,9 @@ export function PrFileInspection({
       refuse(opened.problem);
       return;
     }
-    takeChatSuggestion(activeKey, chatOffer.id);
+    takeChatSuggestion(offerKey, chatOffer.id);
     offerSuggestion(opened.key, { lines: chatOffer.lines, sent: opened.lines, label: chatOffer.label });
-  }, [chatOffer, contents, validLines, afterLines, comments.writable, draftable, offerRetry]);
+  }, [chatOffer, contents, validLines, afterLines, comments.writable, draftable, offerRetry, showingPreview]);
   // Focused sections (#564): which section of the PR's explanation shows each part of this file. One PR's own changes
   // only, at the explanation's head; markers never change the lines shown.
   const explainedSource = useContext(ExplainedChangesContext);

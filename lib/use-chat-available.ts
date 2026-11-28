@@ -28,16 +28,21 @@ function check(provider: Provider) {
  * stay disabled until the check succeeds: they fail closed.
  */
 export function useChatProviderProblem(provider: Provider | undefined): string | undefined {
-  const [state, setState] = useState<'checking' | 'found' | 'missing' | 'failed'>(() =>
-    provider && known.has(provider) ? (known.get(provider) ? 'found' : 'missing') : 'checking'
-  );
+  type State = 'checking' | 'found' | 'missing' | 'failed';
+  const fromKnown = (p: Provider | undefined): State =>
+    p && known.has(p) ? (known.get(p) ? 'found' : 'missing') : 'checking';
+  const [checked, setChecked] = useState<{ provider: Provider | undefined; state: State }>(() => ({
+    provider,
+    state: fromKnown(provider),
+  }));
+  // Another provider: what is known about it shows at once, not the last one's answer.
+  const state = checked.provider === provider ? checked.state : fromKnown(provider);
   useEffect(() => {
     if (!provider) return;
     let cancelled = false;
-    if (!known.has(provider)) setState('checking');
     check(provider).then(
-      (installed) => !cancelled && setState(installed ? 'found' : 'missing'),
-      () => !cancelled && setState('failed')
+      (installed) => !cancelled && setChecked({ provider, state: installed ? 'found' : 'missing' }),
+      () => !cancelled && setChecked({ provider, state: 'failed' })
     );
     return () => {
       cancelled = true;

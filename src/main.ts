@@ -5739,7 +5739,7 @@ handleInteractive('draft-pr-suggestion', async (_event, request: SuggestionDraft
     controller.signal.throwIfAborted();
     const parsed = parseDraftedSuggestion(answer);
     if (!parsed.ok) throw new Error(parsed.message);
-    activities.finish(taskId, 'completed', 'Suggestion drafted. It is in the comment composer, not posted.');
+    activities.finish(taskId, 'completed', 'Suggestion drafted for review');
     return { lines: parsed.lines };
   } catch (error) {
     if (taskId)

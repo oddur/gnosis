@@ -123,6 +123,17 @@ void app.whenReady().then(async () => {
     );
     assert.equal(await js("document.querySelector('#drafted textarea').value"), composed);
 
+    // A newer draft replaces the suggestion in the text instead of adding a second one, and stays labelled.
+    await js("suggestionsChat.start('drafted')");
+    await wait("!!document.querySelector('#drafted [data-drafted-suggestion=running]')");
+    await js("suggestionsChat.finish(['  return load()[0];'])");
+    await wait(
+      `document.querySelector('#drafted textarea').value===${JSON.stringify('```suggestion\n  return load()[0];\n```\n')}`
+    );
+    await wait(
+      "document.querySelector('#drafted [data-drafted-suggestion=generated]')?.textContent.includes('Drafted by Sonnet 5.5')"
+    );
+
     // 3. Lines that changed meanwhile: not inserted, and the composer says so.
     await js('suggestionsChat.offerChanged()');
     await wait(

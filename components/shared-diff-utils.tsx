@@ -74,7 +74,7 @@ export function InlineCommentForm({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // A chat-drafted suggestion for this line (#405): it goes into the text once it arrives, the caret inside it.
   const caret = useRef<{ at: number; text: string } | undefined>(undefined);
-  const drafted = useDraftedSuggestion(draftKey ?? '', suggestionSource?.lines, body, (text, at) => {
+  const drafted = useDraftedSuggestion(draftKey, suggestionSource?.lines, body, (text, at) => {
     caret.current = { at, text };
     setBody(text);
   });

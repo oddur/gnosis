@@ -196,6 +196,19 @@ export function ReviewSelectionActions({
     };
   }, [containerRef, resetKey]);
 
+  // Escape in the instruction field goes back to the actions, the selection kept. It is caught first (window, capture
+  // phase), so the page's own Escape handlers (closing this bar, a panel or a dialog) never see it.
+  useEffect(() => {
+    if (!instructing) return;
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !popoverRef.current || !event.composedPath().includes(popoverRef.current)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setInstructing(false);
+    };
+    window.addEventListener('keydown', back, true);
+    return () => window.removeEventListener('keydown', back, true);
+  }, [instructing]);
   useEffect(() => {
     setCopyStatus('');
     setInstructing(false);
@@ -317,14 +330,6 @@ export function ReviewSelectionActions({
       {instructing && suggest ? (
         <form
           className="review-selection-suggest"
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return;
-            // The page's Escape closes the bar; here it goes back to the actions, the selection kept.
-            event.preventDefault();
-            event.stopPropagation();
-            event.nativeEvent.stopImmediatePropagation();
-            setInstructing(false);
-          }}
           onSubmit={(event) => {
             event.preventDefault();
             const problem = suggest.problem(place);

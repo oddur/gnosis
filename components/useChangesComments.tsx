@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useSuggestionKey } from '../lib/use-suggestion-draft';
 import { markSessionFinished } from '../lib/session-store';
 import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs';
 import type { PrChanges } from '../lib/pr-changes';
@@ -231,6 +232,7 @@ export function useChangesComments({
     openComposer({ ...locationOf(range), ...(suggest ? { suggest: true as const } : {}) });
   }
   /** The composer's draft key at a location: its text, and a chat-drafted suggestion for it (#405), are kept by it. */
+  const suggestionKey = useSuggestionKey();
   const composerKey = (where: Location) =>
     `${account}:${activeKey}:${where.startSide ?? ''}:${where.side}:${where.startLine ?? ''}:${where.line}`;
   /**
@@ -246,7 +248,8 @@ export function useChangesComments({
     if (!lines) return { problem: 'These lines can’t take a suggestion.' };
     setError('');
     openComposer(where);
-    return { key: composerKey(where), where, lines };
+    // Scoped as the composer scopes it (components/DraftedSuggestion.tsx): this tab, this PR.
+    return { key: suggestionKey(composerKey(where)), where, lines };
   }
   const renderAnnotation = ({ metadata }: DiffLineAnnotation<Annotation>) => (
     <>
