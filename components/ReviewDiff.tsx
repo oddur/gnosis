@@ -429,6 +429,31 @@ export function findReviewLine(
 }
 
 /**
+ * True while a block of `filePath` in `container` that can hold `line` is on the page but has not drawn its rows yet:
+ * its lines are highlighted off the main thread, so a jump made just after the code opens can arrive before them. A
+ * block whose saved ranges (`data-new-ranges`, `data-old-ranges`, set when the file shows in several) leave the line
+ * out does not count, so a line no block holds is missed at once; nor does a block with no lines to draw
+ * (`data-no-lines`: a rename-only or binary change).
+ */
+export function reviewLinesPending(container: HTMLElement, filePath: string, line: number): boolean {
+  const spans = (text: string | undefined) =>
+    !!text &&
+    text.split(',').some((range) => {
+      const [start, end] = range.split('-').map(Number);
+      return line >= start && line <= end;
+    });
+  const groups = [...container.querySelectorAll<HTMLElement>('.review-file-group[data-file-path]')].filter(
+    (group) =>
+      group.dataset.filePath === filePath &&
+      group.dataset.noLines === undefined &&
+      ((!group.dataset.newRanges && !group.dataset.oldRanges) || spans(group.dataset.newRanges) || spans(group.dataset.oldRanges))
+  );
+  return groups.some((group) =>
+    [...group.querySelectorAll('diffs-container')].some((host) => !host.shadowRoot?.querySelector('[data-line]'))
+  );
+}
+
+/**
  * The block of `filePath` that holds `line`, when a topic shows the file in more than one block: the first rendered
  * block that shows the line, the new side first, then the first whose saved hunks span it (a collapsed block renders
  * none), else the file's first block. With a thread id, the block that shows that thread, placed or not.

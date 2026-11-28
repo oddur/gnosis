@@ -150,12 +150,27 @@ void app.whenReady().then(async () => {
     await capture('resolve-error-with-draft');
     await js('window.failFeedbackWrite=false');
     await click('Cancel', entry('t-120'));
-    // Diagnostics for a Windows-only failure (#592): every review-state write from here, and the entry over time.
-    await js(`(()=>{const api=window.electronAPI,save=api.saveReviewState,t0=performance.now();window.unreadLog=[];const log=(m)=>window.unreadLog.push(Math.round(performance.now()-t0)+'ms '+m);api.saveReviewState=async(req)=>{log('save '+req.key+' = '+JSON.stringify(req.value)+' at '+(new Error().stack??'').split('\\n').slice(2,7).map(s=>s.trim()).join(' < '));return save(req)};let last=${entry('t-120')};window.unreadTimer=setInterval(()=>{const e=${entry('t-120')};if(e!==last){log('entry '+(e?'replaced':'gone'));last=e}log('dot '+!!e?.querySelector('.pr-unread-dot')+' button '+!![...(e?.querySelectorAll('button')??[])].find(b=>b.textContent.trim()==='Mark unread'&&!b.disabled)+' tab '+document.querySelector('[role=tab][aria-selected=true]')?.textContent)},100)})()`);
+    // Diagnostics for a Windows-only failure (#592): every review-state write from here, and the entry over time. The
+    // fixture has no native review store, so writes go to localStorage (lib/renderer-review-state.ts); both are logged.
+    // The stored read value and how many timelines show the entry tell a late read write from a second view (#447).
+    await js(`(()=>{const api=window.electronAPI,save=api.saveReviewState,t0=performance.now();window.unreadLog=[];const log=(m)=>window.unreadLog.push(Math.round(performance.now()-t0)+'ms '+m);
+      const at=()=>(new Error().stack??'').split('\\n').slice(3,8).map(s=>s.trim()).join(' < ');
+      api.saveReviewState=async(req)=>{log('save '+req.key+' = '+JSON.stringify(req.value)+' at '+at());return save(req)};
+      const proto=Storage.prototype,setItem=proto.setItem,removeItem=proto.removeItem;window.unreadRestore=()=>{proto.setItem=setItem;proto.removeItem=removeItem};
+      proto.setItem=function(k,v){if(String(k).startsWith('gnosis-feedback-read'))log('local set '+k+' = '+String(v).slice(0,120)+' at '+at());return setItem.call(this,k,v)};
+      proto.removeItem=function(k){if(String(k).startsWith('gnosis-feedback-read'))log('local remove '+k+' at '+at());return removeItem.call(this,k)};
+      const stored=()=>{for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k.startsWith('gnosis-feedback-read')&&k.endsWith('#t-120'))return 'stored';}return 'none'};
+      let last=${entry('t-120')};window.unreadTimer=setInterval(()=>{const e=${entry('t-120')};if(e!==last){log('entry '+(e?'replaced':'gone'));last=e}
+        log('dot '+!!e?.querySelector('.pr-unread-dot')+' button '+!![...(e?.querySelectorAll('button')??[])].find(b=>b.textContent.trim()==='Mark unread'&&!b.disabled)+' read '+stored()
+          +' entries '+document.querySelectorAll('.feedback-entry[data-feedback-id="t-120"]').length+' timelines '+document.querySelectorAll('[data-feedback-scroller]').length
+          +' tab '+document.querySelector('[role=tab][aria-selected=true]')?.textContent)},100)})()`);
+    // Mark unread is disabled while the item is still unread. On a slow Windows runner the read dwell had not run yet, so
+    // the click did nothing and the dwell read it 1.2 s later (#447, run 46183320994). Wait until it is read first.
+    await wait(`!!${entry('t-120')}&&!${entry('t-120')}.querySelector('.pr-unread-dot')&&[...${entry('t-120')}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Mark unread'&&!b.disabled)`);
     await click('Mark unread', entry('t-120'));
     await wait(`!!${entry('t-120')}?.querySelector('.pr-unread-dot')`);
     await sleep(1600);
-    const unreadLog = await js<string[]>('(clearInterval(window.unreadTimer),window.unreadLog)');
+    const unreadLog = await js<string[]>('(clearInterval(window.unreadTimer),window.unreadRestore(),window.unreadLog)');
     assert.ok(await js(`!!${entry('t-120')}?.querySelector('.pr-unread-dot')`), `Marked unread stays unread while on screen\n${unreadLog.join('\n')}`);
 
     // A review: its verdict, related threads, and a reply that fails and then posts.
