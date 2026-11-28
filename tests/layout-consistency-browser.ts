@@ -31,11 +31,42 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}`);
   };
+  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
+  /**
+   * Waits until `expression` gives the same value (as JSON) over three frames in a row, and returns it: the layout it
+   * reads has stopped moving. In place of a fixed sleep before measuring, which a slow runner can outlast (#447).
+   */
+  const steady = async <T = unknown>(expression: string, tries = 250): Promise<T> => {
+    let last: string | undefined;
+    let same = 0;
+    for (let i = 0; i < tries; i++) {
+      const value = await js<T>(`(async()=>{await ${frames};return ${expression}})()`);
+      const now = JSON.stringify(value);
+      if (now === last) {
+        if (++same >= 2) return value;
+      } else {
+        last = now;
+        same = 0;
+      }
+    }
+    throw Error(`Never steady: ${expression}\nlast: ${last}`);
+  };
+  // Inputs sent, and (window.__inputs) handled: input and scripts reach the page on separate channels, and input can
+  // come later on a busy runner, so a check made after input waits until the page has handled it.
+  let sent = 0;
+  const handled = () => wait(`window.__inputs>=${sent}`);
+  const key = async (keyCode: string) => {
+    sent++;
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    await handled();
+  };
   const measurements: Record<string, unknown> = {};
   const failures: string[] = [];
   let width = 1280;
   let theme = 'light';
   const view = (name: string) => `${width}-${theme}-${name}`;
+  // Screenshots for review only: a short pause for the paint, with no check reading after it.
   const capture = async (name: string) => {
     await js('document.fonts.ready');
     await sleep(200);
@@ -47,10 +78,11 @@ void app.whenReady().then(async () => {
       `(()=>{const e=${target};if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return {x:Math.round(r.x+Math.min(r.width/2,40)),y:Math.round(r.y+r.height/2)}})()`
     );
     if (!point) throw Error(`Missing ${target}`);
+    sent++;
     win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y });
     win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1, modifiers });
-    await sleep(120);
+    await handled();
     // Park the pointer in the title bar's drag area so hover styles do not change what is measured.
     win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(width * 0.6), y: 19 });
   };
@@ -58,15 +90,15 @@ void app.whenReady().then(async () => {
     `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.checkVisibility())`;
   const named = (selector: string, text: string) =>
     `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.checkVisibility()&&(e.textContent.trim().startsWith(${JSON.stringify(text)})||e.getAttribute('aria-label')===${JSON.stringify(text)}))`;
+  // Read once they have stopped moving.
   const rects = async (selectors: Record<string, string>) =>
-    js<Record<string, Rect>>(
+    steady<Record<string, Rect>>(
       `(()=>{const o={};for(const [k,s] of Object.entries(${JSON.stringify(selectors)})){const e=[...document.querySelectorAll(s)].find(e=>e.checkVisibility());if(!e){o[k]=null;continue}const r=e.getBoundingClientRect();const n=v=>Math.round(v*10)/10;o[k]={x:n(r.x),y:n(r.y),w:n(r.width),h:n(r.height),right:n(r.right),bottom:n(r.bottom)}}return o})()`
     );
   // A focus ring after a mouse click is a stray ring: keyboard users get :focus-visible, pointer users none.
-  const strayFocus = () =>
-    js<string | null>(
-      `(()=>{const e=document.querySelector(':focus');if(!e||e===document.body)return null;const s=getComputedStyle(e);const ring=(s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0&&e.matches(':focus-visible')&&!e.matches('input,textarea,select,[contenteditable]'))||/rgb\\([^)]*\\) 0px 0px 0px [1-9]/.test(s.boxShadow)&&!e.matches('input,textarea,[contenteditable]');return ring?(e.getAttribute('aria-label')||e.textContent.trim()).slice(0,50)+' <'+e.tagName.toLowerCase()+'>':null})()`
-    );
+  const strayFocusExpression =
+      `(()=>{const e=document.querySelector(':focus');if(!e||e===document.body)return null;const s=getComputedStyle(e);const ring=(s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0&&e.matches(':focus-visible')&&!e.matches('input,textarea,select,[contenteditable]'))||/rgb\\([^)]*\\) 0px 0px 0px [1-9]/.test(s.boxShadow)&&!e.matches('input,textarea,[contenteditable]');return ring?(e.getAttribute('aria-label')||e.textContent.trim()).slice(0,50)+' <'+e.tagName.toLowerCase()+'>':null})()`;
+  const strayFocus = () => js<string | null>(strayFocusExpression);
   const started = Date.now();
   const step = (name: string) => console.log(`layout: ${name} at ${Math.round((Date.now() - started) / 1000)}s`);
   const record = (name: string, value: unknown) => {
@@ -105,7 +137,9 @@ void app.whenReady().then(async () => {
   const destinations = ['Review queue', 'Starred', 'Review requests', 'Needs my response', 'Updated PRs', 'Stacks', 'Saved reviews', 'Muted PRs'];
   const destination = async (name: string) => {
     await mouse(named('.workbench-sidebar :is(button,a)', name));
-    await sleep(350);
+    // The list on screen is the one asked for; rects() then waits for its chrome to stop moving. A tab that never
+    // names it is reported by the check below.
+    await wait(`(document.querySelector('.workspace-tab-select[aria-selected=true]')?.textContent.trim()??'').startsWith(${JSON.stringify(name)})&&!!document.querySelector('.workbench-main h1')`, 100).catch(() => {});
   };
 
   const queuePass = async () => {
@@ -150,6 +184,7 @@ void app.whenReady().then(async () => {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw Error('Missing fixture URL');
     await loadWorkbenchPage(win, url);
+    await js(`if(window.__inputs===undefined){window.__inputs=0;for(const type of ['mouseup','keyup'])addEventListener(type,()=>window.__inputs++,true)}`);
     win.webContents.setZoomFactor(1);
     await waitForWorkbenchQueue(win.webContents);
     const history: Record<string, Rect> = {};
@@ -170,20 +205,22 @@ void app.whenReady().then(async () => {
     ] as const) {
       step(`overlay ${name}`);
       await mouse(trigger);
-      await sleep(350);
+      const surfaces = '[role=dialog],[role=menu],[data-radix-popper-content-wrapper] > *,.activity-drawer';
+      await wait(`[...document.querySelectorAll(${JSON.stringify(surfaces)})].some(e=>e.checkVisibility())`, 100).catch(() => {});
+      // Focus moves as the surface opens: read it once it has stopped moving.
+      await steady(strayFocusExpression);
       overlays[name] = {
         focus: await strayFocus(),
-        surface: (await rects({ surface: '[role=dialog],[role=menu],[data-radix-popper-content-wrapper] > *,.activity-drawer' })).surface,
+        surface: (await rects({ surface: surfaces })).surface,
       };
       expect(`stray focus when ${name} opens`, !(await strayFocus()), await strayFocus());
       await capture(`overlay-${name.replace(/\W+/g, '-')}`);
-      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-      await sleep(250);
-      if (await js(`!!document.querySelector('[role=dialog],[role=menu],.activity-drawer')`)) {
-        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-        await sleep(250);
+      const open = `!!document.querySelector('[role=dialog],[role=menu],.activity-drawer')`;
+      await key('Escape');
+      await wait(`!${open}`, 20).catch(() => {});
+      if (await js(open)) {
+        await key('Escape');
+        await wait(`!${open}`, 20).catch(() => {});
       }
     }
     record('overlays', overlays);
@@ -200,7 +237,7 @@ void app.whenReady().then(async () => {
     for (const key of ['title', 'search', 'chips', 'section'] as const) same(`briefing keeps ${key}`, { before: before[key]?.y, after: briefing[key]?.y });
     same('briefing keeps row title x', { before: before.rowTitle?.x, after: briefing.rowTitle?.x });
     const titles = () =>
-      js<number[]>(`[...document.querySelectorAll('.workbench-main .queue-item .queue-title')].filter(e=>e.checkVisibility()).map(e=>Math.round(e.getBoundingClientRect().x*10)/10)`);
+      steady<number[]>(`[...document.querySelectorAll('.workbench-main .queue-item .queue-title')].filter(e=>e.checkVisibility()).map(e=>Math.round(e.getBoundingClientRect().x*10)/10)`);
     const single = await titles();
     await mouse(named('.queue-row-main', 'Reduce allocations'), ['shift']);
     await wait("document.querySelectorAll('.queue-item.is-selected').length>1");
@@ -208,9 +245,8 @@ void app.whenReady().then(async () => {
     await capture('multi-selection');
     record('row titles', { single, multiple });
     expect('multi-selection keeps row titles in place', JSON.stringify(single) === JSON.stringify(multiple), { single, multiple });
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-    await sleep(200);
+    await key('Escape');
+    await wait("document.querySelectorAll('.queue-item.is-selected').length<=1", 40).catch(() => {});
 
     step('pr sections');
     // PR sections: the content below the shared header starts at one position, and section toolbars share one height and inset.
@@ -223,20 +259,25 @@ void app.whenReady().then(async () => {
     const sections: Record<string, unknown> = {};
     // Conversation's timeline bar sits in the page below its band (#418), not at the top of the section like these.
     const toolbar = `.pr-summary-page :is(.changes-toolbar,.checks-toolbar)`;
+    // A section's loading state, while its data is on its way.
+    const loadingIn = (panel: string) =>
+      `!!${panel}?.querySelector(':is(.loading-state-content,.changes-loading,.commits-loading,.loading-spinner)')`;
+    const activePanel = `document.querySelector('.pr-summary-page [role=tabpanel][data-state=active]')`;
     for (const [index, name] of tabNames.entries()) {
       await mouse(`document.querySelectorAll('.pr-overview-tabs [role=tab]')[${index}]`);
-      await sleep(900);
+      // The section is open and has loaded; what is measured below is then read once it stops moving.
+      await wait(`document.querySelectorAll('.pr-overview-tabs [role=tab]')[${index}]?.getAttribute('aria-selected')==='true'&&!!${activePanel}&&!${loadingIn(activePanel)}`, 200).catch(() => {});
       const found = {
         ...(await rects({ panel: '.pr-summary-page [role=tabpanel][data-state=active]', toolbar })),
         // The first content box in reading order: the top of the topmost visible element with its own text.
-        text: await js<Rect & { name?: string }>(
+        text: await steady<Rect & { name?: string }>(
           `(()=>{const panel=document.querySelector('.pr-summary-page [role=tabpanel][data-state=active]');if(!panel)return null;let best=null;for(const e of panel.querySelectorAll('*')){if(!e.checkVisibility()||![...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))continue;const r=e.getBoundingClientRect();if(r.width<1||r.height<1)continue;if(!best||r.y<best.y-0.5||(Math.abs(r.y-best.y)<=0.5&&r.x<best.x))best={x:Math.round(r.x*10)/10,y:Math.round(r.y*10)/10,w:Math.round(r.width),h:Math.round(r.height),right:Math.round(r.right),bottom:Math.round(r.bottom),name:e.tagName.toLowerCase()+'.'+String(e.className).split(' ')[0]}}return best})()`
         ),
       };
-      const controls = await js<{ x: number; h: number; label: string }[]>(
+      const controls = await steady<{ x: number; h: number; label: string }[]>(
         `(()=>{const bar=${visible(toolbar)};if(!bar)return [];return [...bar.children].flatMap(c=>c.matches('button,label,[role=group],[role=combobox]')?[c]:[...c.querySelectorAll(':scope>button,:scope>[role=group]')]).filter(e=>e.checkVisibility()).map(e=>{const r=e.getBoundingClientRect();return {x:Math.round(r.x),h:Math.round(r.height),label:(e.getAttribute('aria-label')||e.textContent.trim()).slice(0,30)}})})()`
       );
-      const wrapped = await js<string[]>(wrappedChildren(visible(toolbar)));
+      const wrapped = await steady<string[]>(wrappedChildren(visible(toolbar)));
       sections[name] = { ...found, controls, wrapped };
       expect(`${name} toolbar stays on one line`, !wrapped.length, wrapped);
       expect(`stray focus after the ${name} tab`, !(await strayFocus()), await strayFocus());
@@ -248,16 +289,16 @@ void app.whenReady().then(async () => {
     // wrapped the Changes toolbar to 89px. Letter-spacing adds about 10% to every label, and the toolbar
     // must still hold one row from 1280px down to the narrow layout.
     await mouse(named('.pr-overview-tabs [role=tab]', 'Changes'));
-    await sleep(900);
+    const changesOpen = `!!document.querySelector('.pr-summary-page [role=tabpanel][data-state=active] .changes-toolbar')`;
+    await wait(`${changesOpen}&&!${loadingIn(activePanel)}`);
     await js(`(()=>{const s=document.createElement('style');s.id='wide-text';s.textContent='.changes-toolbar{letter-spacing:.06em}';document.head.append(s)})()`);
     const changesBar = `document.querySelector('.pr-summary-page [role=tabpanel][data-state=active] .changes-toolbar')`;
     const wideText: Record<number, unknown> = {};
     for (const contentWidth of [1280, 1200, 1180, 1100, 1024, 960, 900, 860, 800, 760, 720]) {
       width = contentWidth;
       win.setContentSize(contentWidth, 800);
-      await sleep(250);
-      const wrapped = await js<string[]>(wrappedChildren(changesBar));
-      const height = await js<number>(`Math.round(${changesBar}.getBoundingClientRect().height)`);
+      await wait(`innerWidth===${contentWidth}`);
+      const [wrapped, height] = await steady<[string[], number]>(`[${wrappedChildren(changesBar)},Math.round(${changesBar}.getBoundingClientRect().height)]`);
       wideText[contentWidth] = { height, wrapped };
       await capture('changes-wider-text');
       expect('Changes toolbar with wider text', !wrapped.length && height === 49, { height, wrapped });
@@ -266,7 +307,7 @@ void app.whenReady().then(async () => {
     record('changes toolbar with wider text', wideText);
     await js(`document.getElementById('wide-text').remove()`);
     win.setContentSize(1280, 800);
-    await sleep(300);
+    await wait('innerWidth===1280');
     const bars = Object.entries(sections).filter(([, value]) => (value as { toolbar: Rect }).toolbar) as [string, { toolbar: NonNullable<Rect>; controls: { x: number; h: number; label: string }[] }][];
     same('section toolbar height', Object.fromEntries(bars.map(([name, value]) => [name, value.toolbar.h])));
     same('section toolbar first control x', Object.fromEntries(bars.map(([name, value]) => [name, value.controls[0]?.x])));
@@ -283,14 +324,15 @@ void app.whenReady().then(async () => {
     // Settings: the dialog does not resize between sections and opens without a ring on its close button.
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
     await wait("!!document.querySelector('.settings-tabs')");
-    await sleep(250);
+    await steady(strayFocusExpression);
     expect('stray focus when Settings opens', !(await strayFocus()), await strayFocus());
     await capture('settings-open');
     const settingsTabs = await js<number>(`document.querySelectorAll('.settings-sections [role=tab]').length`);
     const settings: Record<string, Record<string, Rect>> = {};
     for (let index = 0; index < settingsTabs; index++) {
       await mouse(`document.querySelectorAll('.settings-sections [role=tab]')[${index}]`);
-      await sleep(300);
+      await wait(`document.querySelectorAll('.settings-sections [role=tab]')[${index}]?.getAttribute('aria-selected')==='true'`, 100).catch(() => {});
+      await steady(strayFocusExpression);
       settings[index] = await rects({ dialog: '[role=dialog]', list: '.settings-sections', panel: '.settings-tabs [role=tabpanel][data-state=active]' });
       expect(`stray focus on settings section ${index}`, !(await strayFocus()), await strayFocus());
     }
@@ -310,24 +352,26 @@ void app.whenReady().then(async () => {
     // where the loaded section has them.
     await mouse(named('.pr-summary-toolbar button', 'Review queue'));
     await wait("!!document.querySelector('.queue-item')");
-    await js(`(()=>{const api=window.electronAPI;const gate=window.__layoutGate={open:false,pending:[]};for(const name of ['getPrChanges','getPrCommits','getReviewThreads','getPrChecks']){const read=api[name].bind(api);api[name]=(...args)=>gate.open?read(...args):new Promise((resolve,reject)=>gate.pending.push(()=>read(...args).then(resolve,reject)))}})()`);
+    await js(`(()=>{const api=window.electronAPI;const gate=window.__layoutGate={open:false,pending:[]};gate.running=0;for(const name of ['getPrChanges','getPrCommits','getReviewThreads','getPrChecks']){const read=api[name].bind(api);const run=(...args)=>{gate.running++;return read(...args).finally(()=>gate.running--)};api[name]=(...args)=>gate.open?run(...args):new Promise((resolve,reject)=>gate.pending.push(()=>run(...args).then(resolve,reject)))}})()`);
     await mouse(named('.queue-row-main', 'Reduce allocations'));
     await wait("!!document.querySelector('.briefing-panel')");
     await mouse(named('button', 'Open PR overview'));
     await wait("!!document.querySelector('.pr-overview-tabs')");
+    // Read once it has stopped moving.
     const layoutOf = () =>
-      js<{ toolbar: Rect; panes: Rect[]; tree: (number | null)[] }>(
+      steady<{ toolbar: Rect; panes: Rect[]; tree: (number | null)[] }>(
         `(()=>{const n=v=>Math.round(v*10)/10;const box=e=>{const r=e.getBoundingClientRect();return {x:n(r.x),y:n(r.y),w:n(r.width),h:n(r.height),right:n(r.right),bottom:n(r.bottom)}};const panel=document.querySelector('.pr-summary-page [role=tabpanel][data-state=active]');const bar=panel&&panel.querySelector('.changes-toolbar,.checks-toolbar,.feedback-toolbar');const root=bar?bar.parentElement:panel;const deep=(sel,r=document)=>[...r.querySelectorAll(sel),...[...r.querySelectorAll('*')].flatMap(e=>e.shadowRoot?deep(sel,e.shadowRoot):[])];const tree=panel?deep('[data-item-path]',panel).filter(e=>e.getBoundingClientRect().height>0).map(row=>{const d=row.querySelector('[data-item-section=decoration]');const r=d?d.getBoundingClientRect():null;return r?n(r.x):null}):[];return {toolbar:bar?box(bar):null,panes:root?[...root.children].filter(e=>e!==bar&&e.checkVisibility()&&!e.matches('[role=status],.changes-notice')).map(box).slice(0,3):[],tree}})()`
       );
     const loading: Record<string, unknown> = {};
     for (const name of ['Changes', 'Commits']) {
       await js(`window.__layoutGate.open=false`);
       await mouse(named('.pr-overview-tabs [role=tab]', name));
-      await sleep(400);
+      await wait(`${JSON.stringify(name)}===document.querySelector('.pr-overview-tabs [role=tab][aria-selected=true]')?.textContent.trim()&&!!${activePanel}`);
       const pending = await layoutOf();
       await capture(`loading-${name.toLowerCase()}`);
       await js(`(()=>{const g=window.__layoutGate;g.open=true;for(const f of g.pending.splice(0))f()})()`);
-      await sleep(1200);
+      // Every held read has answered and the section has drawn what it brought.
+      await wait(`(()=>{const g=window.__layoutGate;return !g.pending.length&&!g.running})()&&!${loadingIn(activePanel)}`);
       const loaded = await layoutOf();
       await capture(`loaded-${name.toLowerCase()}`);
       loading[name] = { pending, loaded };
@@ -346,9 +390,9 @@ void app.whenReady().then(async () => {
     theme = 'dark';
     win.setContentSize(760, 800);
     await js("document.documentElement.classList.add('dark')");
-    await sleep(300);
+    await wait('innerWidth===760');
     await mouse(named('.pr-summary-toolbar button', 'Review queue')).catch(() => undefined);
-    await sleep(400);
+    await wait("!!document.querySelector('.workbench-main .queue-item')", 100).catch(() => {});
     await queuePass();
 
     fs.writeFileSync(path.join(shots, 'measurements.json'), JSON.stringify(measurements, null, 1));

@@ -137,9 +137,23 @@ void app.whenReady().then(async () => {
     fs.writeFileSync(path.join(dir, `${name}.png`), png);
     if (printed.some((prefix) => name.startsWith(prefix))) console.log(`CONFLICTSHOT ${name} ${png.toString('base64')}`);
   };
+  /**
+   * Resizes the window and waits for the page to take the new size and its layout to come to rest, instead of 300 ms.
+   * A CI display can clamp the size, so a size that moved toward the target counts too.
+   */
   const resize = async (width: number, height: number) => {
+    const before = await js<[number, number]>('[innerWidth,innerHeight]');
     win.setContentSize(width, height);
-    await new Promise((r) => setTimeout(r, 300));
+    const target = `((innerWidth===${width}&&innerHeight===${height})||innerWidth!==${before[0]}||innerHeight!==${before[1]})`;
+    if (before[0] !== width || before[1] !== height) await wait(target).catch(() => undefined);
+    const layout = `JSON.stringify([innerWidth,innerHeight,...[...document.querySelectorAll('.conflict-workspace,.restack-review,.app-toast')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})])`;
+    let last = await js<string>(layout);
+    for (let same = 0, n = 0; same < 3 && n < 200; n++) {
+      await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+      const next = await js<string>(layout);
+      same = next === last ? same + 1 : 0;
+      last = next;
+    }
   };
   /** Light, dark and narrow captures of one state. The window returns to its size and theme. */
   const captureAll = async (name: string) => {
@@ -436,12 +450,12 @@ void app.whenReady().then(async () => {
         button: 'left',
         clickCount: 1,
       });
-    await new Promise((r) => setTimeout(r, 350));
+    // The toast leaving shows the click was handled; the workspace must still be there.
+    await wait("!document.querySelector('.app-toast')");
     assert.ok(
       await js("!!document.querySelector('.conflict-workspace')"),
       'Dismissing a notification must not close Resolve conflicts'
     );
-    await wait("!document.querySelector('.app-toast')");
     // Moving back to the global viewport keeps pending notifications and their actions.
     await js(
       `(async()=>{const {toast}=await import('/components/ui/toast.tsx');toast.add({title:'Background result',timeout:0});})()`
