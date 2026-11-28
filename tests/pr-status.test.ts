@@ -7,7 +7,9 @@ import { createQueueSignalsService } from '../src/queue-signals-service';
 import type { PrChecks } from '../lib/pr-checks';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { PrMetadata } from '../lib/types';
-import { getReviewStatus, summarizeReviews } from '../lib/github';
+import { getPrMetadata, getReviewStatus, summarizeReviews } from '../lib/github';
+import { readPrStatusGraph } from '../lib/pr-metadata-graphql';
+import { graphPr } from './fake-pr-graphql';
 
 const url = 'https://github.com/o/r/pull/1';
 const head = 'a'.repeat(40);
@@ -503,4 +505,174 @@ void test('a preloaded copy carries the GraphQL state', async () => {
   assert.match(h.queries[0], /state updatedAt headRefOid/);
   assert.deepEqual((await status.cached(h.client, pullUrl(1), head))?.lifecycle, { state: 'closed', merged: true, updatedAt: '2026-11-14T09:06:41Z' });
   assert.equal((await status.cached(h.client, pullUrl(2), head))?.lifecycle?.state, 'open');
+});
+
+/** A GitHub stand-in for whole status reads: it records each request, how many run at once, and answers by shape. */
+function statusGraph(options: { head?: string; labels?: number; pullError?: boolean } = {}) {
+  const reported = options.head ?? head;
+  const requests: string[] = [];
+  let inFlight = 0,
+    peak = 0;
+  const rest = {
+    number: 1,
+    title: 'Status',
+    user: { login: 'author' },
+    base: { ref: 'release', sha: 'c'.repeat(40), repo: { full_name: 'o/r' } },
+    head: { ref: 'feature', sha: reported, repo: { full_name: 'o/r' } },
+    state: 'open',
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-02T00:00:00Z',
+    html_url: url,
+    labels: Array.from({ length: options.labels ?? 2 }, (_, i) => ({ name: i ? `label-${i}` : 'bug' })),
+    mergeable: true,
+    mergeable_state: 'clean',
+    draft: true,
+    commits: 7,
+    requested_reviewers: [{ login: 'maya' }],
+    requested_teams: [{ name: 'Platform' }],
+    auto_merge: { merge_method: 'squash' },
+    milestone: null,
+  };
+  const graph = graphPr(rest);
+  // GitHub's connections stop at 100 nodes; the count says there are more.
+  const labels = { totalCount: graph.labels.totalCount, nodes: graph.labels.nodes.slice(0, 100) };
+  const status = {
+    ...graph,
+    labels,
+    latestOpinionatedReviews: { nodes: [{ state: 'APPROVED', author: { login: 'ana' } }] },
+    latestReviews: { nodes: [{ state: 'COMMENTED', author: { login: 'li' } }] },
+  };
+  const signalsOf = (headRefOid: string) => ({
+    headRefOid,
+    state: 'OPEN',
+    isDraft: true,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    reviewDecision: null,
+    baseRefName: 'release',
+    baseRefOid: 'c'.repeat(40),
+    baseRef: { compare: { behindBy: 0 } },
+    mergeQueue: null,
+    mergeQueueEntry: null,
+    comments: { totalCount: 0 },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state: 'FAILURE', contexts: { totalCount: 1, checkRunCountsByState: [{ state: 'FAILURE', count: 1 }], statusContextCountsByState: [] } } } }] },
+  });
+  const pool = createGitHubClientPool({
+    fetch: (async (input: string, init: RequestInit) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
+      if (init.method !== 'POST') {
+        requests.push('rest pulls.get');
+        return json(rest);
+      }
+      const query = (JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { query: string }).query;
+      const pullData = options.pullError ? null : { pullRequest: status };
+      const pullErrors = options.pullError ? [{ message: 'Something went wrong', path: ['pull', 'pullRequest', 'headRepository'] }] : [];
+      if (query.includes('contexts(first:100')) {
+        requests.push('checks');
+        return json({ data: { p0: { pullRequest: { headRefOid: reported, commits: { nodes: [{ commit: { oid: reported, statusCheckRollup: null } }] } } } } });
+      }
+      if (query.includes('checkRunCountsByState')) {
+        const withPull = query.includes('pull: repository');
+        requests.push(withPull ? 'signals+pull' : 'signals');
+        const data = { rateLimit: { cost: 1 }, p0: { pullRequest: signalsOf(reported) }, ...(withPull ? { pull: pullData } : {}) };
+        return json(withPull && options.pullError ? { data, errors: pullErrors } : { data });
+      }
+      if (query.includes('pull: repository')) {
+        requests.push('pull');
+        return json(options.pullError ? { data: { rateLimit: { cost: 1 }, pull: pullData }, errors: pullErrors } : { data: { rateLimit: { cost: 1 }, pull: pullData } });
+      }
+      requests.push('reviews');
+      return json({ data: { repository: { pullRequest: status } } });
+    }) as typeof fetch,
+  });
+  const client = pool.client('status');
+  const service = createPrStatusService({
+    metadata: getPrMetadata,
+    reviews: getReviewStatus,
+    checks: readPrChecks,
+    signals: createQueueSignalsService(() => savedAt),
+    pull: readPrStatusGraph,
+    now: () => savedAt,
+  });
+  return { client, service, requests, peak: () => peak };
+}
+
+void test('opening a PR with its head reads the whole status in two requests at once', async () => {
+  const g = statusGraph();
+  const { status, metadata } = await g.service.read(g.client, url, false, head);
+  assert.deepEqual(g.requests.sort(), ['checks', 'signals+pull']);
+  assert.equal(g.peak(), 2, 'Both requests run at the same time');
+  assert.equal(metadata.source, 'graphql');
+  assert.equal(metadata.headSha, head);
+  assert.deepEqual(
+    {
+      labels: status.labels,
+      isDraft: status.isDraft,
+      baseBranch: status.baseBranch,
+      commitCount: status.commitCount,
+      requestedReviewers: status.requestedReviewers,
+      requestedTeams: status.requestedTeams,
+      autoMerge: status.autoMerge,
+      mergeable: status.mergeable,
+      mergeableState: status.mergeableState,
+      reviewSummary: status.reviewSummary,
+    },
+    {
+      labels: ['bug', 'label-1'],
+      isDraft: true,
+      baseBranch: 'release',
+      commitCount: 7,
+      requestedReviewers: ['maya'],
+      requestedTeams: ['Platform'],
+      autoMerge: { method: 'squash' },
+      mergeable: true,
+      mergeableState: 'clean',
+      reviewSummary: { approved: 1, changesRequested: 0, commented: 1 },
+    }
+  );
+  assert.equal(status.signals?.headSha, head);
+  assert.equal(status.checkSnapshot?.headSha, head);
+  assert.ok(await g.service.cached(g.client, url, head), 'The read saves the core');
+});
+
+void test('a status read without a head reads the PR in one request, then checks and signals together', async () => {
+  const g = statusGraph();
+  const { status } = await g.service.read(g.client, url, true);
+  assert.equal(g.requests[0], 'pull');
+  assert.deepEqual(g.requests.slice(1).sort(), ['checks', 'signals']);
+  assert.equal(status.signals?.headSha, head);
+  assert.deepEqual(status.reviewSummary, { approved: 1, changesRequested: 0, commented: 1 });
+});
+
+void test('a PR read GraphQL cannot answer exactly falls back to REST and the reviews query, never a guess', async () => {
+  // An error under the PR read: nothing in it is trusted. The signals from the same query still count.
+  const failed = statusGraph({ pullError: true });
+  const read = await failed.service.read(failed.client, url, false, head);
+  assert.deepEqual(failed.requests.slice(2).sort(), ['rest pulls.get', 'reviews']);
+  assert.equal(read.metadata.source, 'rest');
+  assert.deepEqual(read.status.reviewSummary, { approved: 1, changesRequested: 0, commented: 1 });
+  assert.equal(read.status.signals?.headSha, head);
+  assert.equal(failed.requests.length, 4);
+
+  // More than 100 labels: only REST lists them all. The reviews in the answer are still exact.
+  const many = statusGraph({ labels: 101 });
+  const { metadata, status } = await many.service.read(many.client, url, false, head);
+  assert.deepEqual(many.requests.slice(2), ['rest pulls.get']);
+  assert.equal(metadata.source, 'rest');
+  assert.equal(status.labels.length, 101);
+  assert.deepEqual(status.reviewSummary, { approved: 1, changesRequested: 0, commented: 1 });
+});
+
+void test('a moved head reads checks and signals again for the head GitHub reports', async () => {
+  const g = statusGraph({ head: otherHead });
+  const { status } = await g.service.read(g.client, url, false, head);
+  assert.deepEqual(g.requests.slice(0, 2).sort(), ['checks', 'signals+pull']);
+  assert.deepEqual(g.requests.slice(2).sort(), ['checks', 'signals']);
+  assert.equal(status.headSha, otherHead);
+  assert.equal(status.signals?.headSha, otherHead, 'Signals never describe the old head');
+  assert.equal(status.checkSnapshot?.headSha, otherHead);
 });

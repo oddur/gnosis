@@ -174,3 +174,50 @@ void test('posting reads the revision and the changed lines together, and a move
   head = 'moved';
   await assert.rejects(createReviewComment(client, { ...request, line: 3, startLine: undefined }), /changed/);
 });
+
+void test('posting checks the revision twice around the line inventory, and loads a large PR’s file pages together', async () => {
+  const log: string[] = [];
+  let inFlight = 0,
+    peak = 0;
+  const fileCount = 250;
+  const client = createGitHubClientPool({
+    fetch: (async (url: string, init: RequestInit) => {
+      const path = new URL(url);
+      let data: unknown;
+      if (init.method === 'POST') {
+        log.push('POST');
+        data = { html_url: 'https://github.com/o/r/pull/2#comment', node_id: 'C' };
+      } else {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        if (path.pathname.endsWith('/files')) {
+          const page = Number(path.searchParams.get('page'));
+          log.push(`files:${page}`);
+          data = Array.from({ length: Math.max(0, Math.min(100, fileCount - (page - 1) * 100)) }, (_, i) => ({
+            filename: `f${(page - 1) * 100 + i}.ts`,
+            patch: '@@ -2,3 +2,3 @@\n context\n-old\n+new\n end',
+          }));
+        } else {
+          log.push('pull');
+          data = {
+            title: 'Test',
+            user: { login: 'author' },
+            base: { ref: 'main', sha: 'base', repo: { full_name: 'o/r' } },
+            head: { ref: 'feature', sha: 'head', repo: { full_name: 'o/r' } },
+            state: 'open',
+            merged: false,
+            changed_files: fileCount,
+          };
+        }
+      }
+      return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch,
+  }).client('pages');
+  await createReviewComment(client, { ...request, path: 'f249.ts', line: 3, startLine: undefined });
+  assert.deepEqual(log.slice(0, 2).sort(), ['files:1', 'pull'], 'The first check and the first page run together');
+  assert.deepEqual(log.slice(2, 4).sort(), ['files:2', 'files:3'], 'The other pages load together');
+  assert.deepEqual(log.slice(4), ['pull', 'POST'], 'A last head check comes right before the write');
+  assert.equal(peak, 2);
+});
