@@ -75,13 +75,14 @@ app.quit = () => {
 app.on('window-all-closed', () => {});
 for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
   process.on(event, (error: unknown) => {
-    // A page call nobody awaits any more used to stay pending; now that it gives up, it is only logged.
-    if (error instanceof HarnessCallTimeout) {
-      console.warn(`A page call nobody awaited gave up: ${error.message}`);
+    // After a suite recorded its result, a page call left running (a lost Promise.race, a call nobody awaited) used to
+    // stay pending; now that it gives up, it is only logged. Before that, it fails the suite like any other error.
+    if (error instanceof HarnessCallTimeout && recorded !== undefined) {
+      console.warn(`A page call left running after the suite ended gave up: ${error.message}`);
       return;
     }
     console.error(`${event}:`, error);
-    if (recorded !== undefined) console.error(`The suite had already recorded exit code ${recorded}; keeping it.`);
+    if (recorded !== undefined) fs.writeSync(2, `The suite had already recorded exit code ${recorded}; keeping it.\n`);
     app.exit(1);
   });
 }

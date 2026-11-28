@@ -12,11 +12,22 @@ import type { WebContents, WebFrameMain } from 'electron';
  * The error names the code, how long it waited, and the page's URL and state. `timedJs` sets a shorter limit for one call.
  */
 
+/** The suite's own time limit, set by scripts/test-workbench.mjs. */
+export const SUITE_LIMIT_VARIABLE = 'GNOSIS_SUITE_LIMIT_MS';
+
 /**
  * The longest one call may take. Some checks run one long script on purpose: syntax-scope scrolls 200 frames at 1/6 CPU
- * in a single call, which took 75 s on a Windows runner. A suite's own limit is at least 240 s (scripts/run-browser-suites.mjs).
+ * in a single call, which took 75 s on a Windows runner, so the limit is 180 s. It ends 15 s before the suite's own
+ * limit, so the error is printed before the suite is killed: split-diff and threads have 150 s, pr-summary 180 s.
+ * Suites given more than 300 s (interaction-perf, header-stability, instant-views, conflict-gallery, the structure
+ * bench) do long work on purpose, and their calls may run until 15 s before that limit.
  */
-export const HARNESS_CALL_LIMIT_MS = 180_000;
+export function harnessCallLimitMs(suiteLimitMs = Number(process.env[SUITE_LIMIT_VARIABLE])): number {
+  if (!Number.isFinite(suiteLimitMs) || suiteLimitMs <= 0) return 180_000;
+  const beforeKill = Math.max(suiteLimitMs - 15_000, 5_000);
+  return suiteLimitMs > 300_000 ? beforeKill : Math.min(180_000, beforeKill);
+}
+export const HARNESS_CALL_LIMIT_MS = harnessCallLimitMs();
 /** Once the page that got the code is gone, how long its answer may still take to arrive. */
 const GONE_GRACE_MS = 2_000;
 
@@ -150,6 +161,15 @@ function timed(
 
 /** The page's URL and load state, and its document's state when the frame still answers within 2 s. */
 export async function describePage(contents: WebContents): Promise<string> {
+  // A call that gave up must always reject, so reading a disposed page must not throw.
+  try {
+    return await readPage(contents);
+  } catch (error) {
+    return `page unreadable: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+async function readPage(contents: WebContents): Promise<string> {
   if (contents.isDestroyed()) return 'destroyed';
   const parts = [
     `url ${contents.getURL().slice(0, 200) || '(none)'}`,

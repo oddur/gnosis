@@ -113,8 +113,12 @@ try {
     plugins: [electronTestShim],
   });
   if (markdownReview) await build({ entryPoints: ['src/markdown-review-worker.ts'], outfile: path.join(dir, 'markdown-review-worker.cjs'), bundle: true, platform: 'node', format: 'cjs' });
+  // Short suites still leave room for one stalled fixture load and its retry (tests/workbench-ready.ts).
+  const suiteLimitMs = process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : splitDiff || threads ? 150000 : prSummary ? 180000 : process.argv.includes('--header-stability') || process.argv.includes('--interaction-perf') ? 600000 : process.argv.includes('--instant-views') ? 420000 : 300000;
   const env = {
     ...process.env,
+    // Each call into a page ends before the suite does (tests/timed-js.ts).
+    GNOSIS_SUITE_LIMIT_MS: String(suiteLimitMs),
     GNOSIS_BROWSER_TEST_PROFILE: path.join(dir, 'profile'),
     GNOSIS_FIXTURE_CLOCK_OFFSET: fixtureClockOffset,
     [suiteResultVariable]: path.join(dir, 'result'),
@@ -144,15 +148,11 @@ try {
         killTree();
       }, 30_000);
     }, 500);
-    const timer = setTimeout(
-      () => {
-        stop();
-        killTree();
-        reject(new Error('Workbench browser checks timed out'));
-      },
-      // Short suites still leave room for one stalled fixture load and its retry (tests/workbench-ready.ts).
-      process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : splitDiff || threads ? 150000 : prSummary ? 180000 : process.argv.includes('--header-stability') || process.argv.includes('--interaction-perf') ? 600000 : process.argv.includes('--instant-views') ? 420000 : 300000
-    );
+    const timer = setTimeout(() => {
+      stop();
+      killTree();
+      reject(new Error('Workbench browser checks timed out'));
+    }, suiteLimitMs);
     const stop = () => {
       clearTimeout(timer);
       clearInterval(resultPoll);
@@ -170,7 +170,8 @@ try {
   });
   if (suiteExitCode(code, env[suiteResultVariable]) !== 0) process.exitCode = 1;
 } catch (error) {
-  // The forced exit below must not hide this error behind an exit code of 0.
+  // The forced exit below must not hide this error, or its exit code.
+  console.error(error);
   process.exitCode = 1;
   throw error;
 } finally {
