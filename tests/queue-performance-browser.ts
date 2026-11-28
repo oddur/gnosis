@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -12,6 +12,15 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}`);
   };
+  /**
+   * Waits until `busy` (a page expression counting work since `reset` ran) stays 0 for `quietMs`: the previous step's
+   * renders and reads have stopped landing, so a count that starts now sees only what the next step causes (#447).
+   */
+  const quiet = (reset: string, busy: string, quietMs = 400, timeoutMs = 10_000) =>
+    js<boolean>(`(async()=>{const deadline=performance.now()+${timeoutMs};
+      while(performance.now()<deadline){${reset};await new Promise(r=>setTimeout(r,${quietMs}));if(!(${busy}))return true}return false})()`).then((ok) => {
+      if (!ok) throw Error(`Never quiet for ${quietMs} ms: ${busy}`);
+    });
   const click = (text: string) => js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
   // Milliseconds from the click to the first frame that shows the PR page.
   const openOverview = () => js<number>(`new Promise(resolve => {
@@ -42,7 +51,8 @@ void app.whenReady().then(async () => {
         item.attention=i<300?'updated':i<700?'requested':'other';
         return item;
       });
-      window.electronAPI.workbenchQueue=async()=>({...await originalQueue(),items});
+      window.queueReads=0;
+      window.electronAPI.workbenchQueue=async()=>{const queue={...await originalQueue(),items};window.queueReads++;return queue};
       window.syntheticQueue=items;
       document.querySelector('.queue-toolbar button[aria-label]').click();
     })()`);
@@ -90,11 +100,15 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.queue-toolbar button[aria-label]:hover')");
     await js("window.syntheticQueue[525].subject.members[0].title='Synthetic PR 50.5';document.querySelector('.queue-toolbar button[aria-label]').click()");
     await wait("document.querySelector('[data-queue-id=\"synthetic-525\"]').dataset.index==='51'");
-    await new Promise(resolve => setTimeout(resolve, 700));
+    await waitSettled(win.webContents, 'queue-list');
     await wait(`Math.abs(document.querySelector('[data-queue-id="synthetic-525"]').getBoundingClientRect().top-document.querySelector('.queue-list').getBoundingClientRect().top-${selectedOffset})<5`);
     const offset = await js<number>("document.querySelector('.queue-list').scrollTop");
+    const reads = await js<number>('window.queueReads');
     await js("document.querySelector('.queue-toolbar button[aria-label]').click()");
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The refresh has read the queue and the list has drawn what it read.
+    await wait(`window.queueReads>${reads}`);
+    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    await waitSettled(win.webContents, 'queue-list');
     assert.ok(Math.abs(await js<number>("document.querySelector('.queue-list').scrollTop") - offset) < 2, 'Cache refresh retains scroll position');
     const coldOpen = await openOverview();
     const returnFrames = await js<Array<{ rows: number; visible: number; loading: boolean }>>(`new Promise(resolve => {
@@ -128,7 +142,8 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('[data-queue-id=\"synthetic-525\"]')");
     await wait(`Math.abs(document.querySelector('.queue-list').scrollTop-${offset})<5`);
     win.setSize(850, 700);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await wait('innerWidth<1000');
+    await waitSettled(win.webContents, 'queue-list');
     assert.ok(await js("document.documentElement.scrollWidth<=innerWidth"), 'Resizing does not overflow the window');
     await js(`(()=>{const e=document.querySelector('[aria-label="Search PRs and stacks"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Synthetic PR 999');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await wait("document.querySelectorAll('.queue-item').length===1");
@@ -137,7 +152,6 @@ void app.whenReady().then(async () => {
     // Sync pushes: unchanged content must cost no rows and no reads; one changed entry costs one row.
     await js(`(()=>{const e=document.querySelector('[aria-label="Search PRs and stacks"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await wait("document.querySelectorAll('.queue-item').length>5");
-    await new Promise((resolve) => setTimeout(resolve, 800));
     await js(`(()=>{
       window.counts={snapshots:0,reviews:0};
       const snapshot=window.electronAPI.workbenchSnapshot;
@@ -147,6 +161,9 @@ void app.whenReady().then(async () => {
       window.resetCounts=()=>{window.counts.snapshots=0;window.counts.reviews=0;window.__queueRowRenders=0};
       window.__countRenders=true;window.resetCounts();
     })()`);
+    // Clearing the search re-reads and re-renders the queue; counting starts once that has stopped landing. A read
+    // still on its way counted as the push's second snapshot on macOS.
+    await quiet('window.resetCounts()', 'window.counts.snapshots||window.counts.reviews||window.__queueRowRenders');
     const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
     type Counts = { snapshots: number; reviews: number; rows: number };
     const counts = () => js<Counts>('({...window.counts,rows:window.__queueRowRenders})');
@@ -183,7 +200,9 @@ void app.whenReady().then(async () => {
     console.log('Open PR overview to PR page (ms):', JSON.stringify({ cold: coldOpen, second: secondOpen }));
     await js("document.querySelector('.pr-summary-page button').click()");
     await wait("!document.querySelector('.pr-summary-page')&&!!document.querySelector('.queue-list')?.checkVisibility()");
+    // Settled: the rows are drawn where they will stay. The pause also gives a reload the chance to show in the counts.
     await settle();
+    await waitSettled(win.webContents, 'queue-list');
 
     assert.equal(await js('window.keptRow.isConnected&&document.querySelector(\'[data-queue-id="synthetic-525"] .queue-row-main\')===window.keptRow'), true, 'Returning keeps the same row element');
     // The rows on screen stay where they were. The scroll offset itself may move: the opened PR's page can publish
@@ -220,7 +239,7 @@ void app.whenReady().then(async () => {
     const scroller = `document.querySelector('.pr-changes .commit-diff-stream')`;
     await wait(`(()=>{const e=${scroller};return !!e&&e.scrollHeight>e.clientHeight+200})()`);
     await js(`(()=>{window.keptChanges=document.querySelector('.pr-changes');window.keptScroller=${scroller};window.keptScroller.dispatchEvent(new WheelEvent('wheel',{deltaY:120,bubbles:true}));window.keptScroller.scrollTop=120;})()`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await wait('window.keptScroller.scrollTop>0').catch(() => {});
     const changesScroll = await js<number>('window.keptScroller.scrollTop');
     assert.ok(changesScroll > 0, 'The changes pane scrolled');
     await tab('Checks');
@@ -229,17 +248,23 @@ void app.whenReady().then(async () => {
     console.log('Hidden Changes pane scrollTop:', await js<number>('window.keptScroller.scrollTop'));
     await tab('Changes');
     await wait('window.keptChanges.checkVisibility()');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await wait(`window.keptScroller.scrollTop===${changesScroll}`).catch(() => {});
     assert.equal(await js("document.querySelector('.pr-changes')===window.keptChanges"), true, 'Changes stays mounted across tabs');
     assert.equal(await js<number>('window.keptScroller.scrollTop'), changesScroll, 'Changes keeps its scroll position');
     // A status tick re-renders only status. Focus also asks the store for a snapshot, which changes nothing.
-    await new Promise((resolve) => setTimeout(resolve, 800));
+    // Counting starts once the PR page has stopped rendering after the tab switch: on Windows a late PrChangesView
+    // render from it landed inside the count (#447).
+    const watched = ['PrSummaryContent', 'PrChangesView', 'PrFeedbackView', 'PrExplanation', 'PrDetails', 'Markdown', 'CommentMarkdown'];
+    await quiet('window.__renderCounts={};window.__countRenders=true', `${JSON.stringify(watched)}.some(n=>window.__renderCounts[n])`);
     await js('window.__renderCounts={};window.__countRenders=true;window.dispatchEvent(new Event("focus"))');
+    await wait('(window.__renderCounts.PrStatusLine??0)>=1').catch(() => {});
+    // What else the tick renders comes with it or with the snapshot read that focus starts: this window is the check
+    // that nothing does.
     await new Promise((resolve) => setTimeout(resolve, 600));
     const tick = await js<Partial<Record<string, number>>>('window.__countRenders=false;window.__renderCounts');
     console.log('Status tick render counts:', JSON.stringify(tick));
     assert.ok((tick.PrStatusLine ?? 0) >= 1, 'The status line re-ages on focus: ' + JSON.stringify(tick));
-    for (const name of ['PrSummaryContent', 'PrChangesView', 'PrFeedbackView', 'PrExplanation', 'PrDetails', 'Markdown', 'CommentMarkdown'])
+    for (const name of watched)
       assert.equal(tick[name] ?? 0, 0, `${name} does not render on a status tick: ` + JSON.stringify(tick));
     console.log('Large queue passed: bounded DOM, dynamic stacks, offscreen keyboard navigation, refresh/return scroll restoration, resize, filtering, sync push render counts, kept queue and PR tabs, status-only ticks.');
     win.destroy(); app.exit(0);
