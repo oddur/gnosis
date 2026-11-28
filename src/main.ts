@@ -4264,9 +4264,13 @@ ipcMain.handle('get-review-threads', async (_event, prUrl: string, refresh: bool
 });
 handleInteractive('review-thread-action', async (_event, req: ReviewThreadAction) => {
   if (req.action === 'reply') return replyToThread(req);
-  return changeThreadResolution(req);
+  const action = req.action === 'unresolve' ? 'thread-unresolve' : 'thread-resolve';
+  const change: OptimisticChange = { action, threadId: req.threadId };
+  const result = await gitHubWrite(action, [req.prUrl],
+    () => optimistic.run(req.prUrl, change, () => reviewThreads.act(discussionClient(), req), thread => ({ thread })));
+  return optimistic.thread(req.prUrl, result);
 });
-/** Resolve or reopen a thread through the optimistic path. Shared by the thread's buttons and applied suggestions. */
+/** Resolve or reopen a thread through the optimistic path, as the thread's buttons do: for applied suggestions. */
 async function changeThreadResolution(req: ReviewThreadAction) {
   const action = req.action === 'unresolve' ? 'thread-unresolve' : 'thread-resolve';
   const change: OptimisticChange = { action, threadId: req.threadId };
