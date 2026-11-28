@@ -1,14 +1,21 @@
 import type { BrowserWindow, WebContents } from 'electron';
+import { timedJs } from './timed-js';
+
+export { describePage, timedJs } from './timed-js';
+
+/** One poll of a condition answers at once on a live page; a page that does not is gone or stalled. */
+const pollLimitMs = 30_000;
 
 /** Dev-page compilation is separate from interaction latency; queue rows are virtualized. */
 export async function waitForWorkbenchQueue(contents: WebContents, expectedItems = 7): Promise<void> {
   const ready = `Boolean(document.querySelector('.queue-item')) && Boolean(window.electronAPI) && window.electronAPI.workbenchQueue().then(queue => queue.items.length === ${expectedItems})`;
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (await contents.executeJavaScript(ready)) return;
+    if (await timedJs(contents, ready, pollLimitMs)) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  const state: unknown = await contents.executeJavaScript(
+  const state: unknown = await timedJs(
+    contents,
     `({readyState:document.readyState,rows:document.querySelectorAll('.queue-item').length,api:!!window.electronAPI,text:document.body.innerText.slice(0,4000)})`
   );
   throw new Error(`Workbench queue did not become ready: ${JSON.stringify(state)}`);
@@ -23,7 +30,7 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
   const deadline = Date.now() + timeoutMs;
   let reason: unknown;
   while (Date.now() < deadline) {
-    reason = await contents.executeJavaScript(check);
+    reason = await timedJs(contents, check, pollLimitMs);
     if (reason === true) return;
     if (reason === null) throw new Error(`waitSettled('${key}'): the page did not install the settled registry`);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -93,7 +100,7 @@ export async function reloadWorkbenchPage(window: BrowserWindow, ready: string):
 async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: number): Promise<void> {
   const contents = window.webContents;
   // The old document can still answer for a moment after reload(); the marker tells the two apart.
-  await contents.executeJavaScript('window.__gnosisBeforeReload = true');
+  await timedJs(contents, 'window.__gnosisBeforeReload = true', pollLimitMs);
   contents.reload();
   const check = `!window.__gnosisBeforeReload && Boolean(${ready})`;
   const deadline = Date.now() + timeoutMs;
@@ -144,10 +151,17 @@ async function loadAndRender(window: BrowserWindow, url: string, renderTimeoutMs
   if (!new URL(url).pathname.startsWith('/tests/fixtures/')) return;
   const deadline = Date.now() + renderTimeoutMs;
   while (Date.now() < deadline) {
-    if (await window.webContents.executeJavaScript("Boolean(document.querySelector('#root')?.firstElementChild)")) {
+    // A page that stops answering while it renders is a stalled load too, and is loaded once more.
+    const rendered = await timedJs(window.webContents, "Boolean(document.querySelector('#root')?.firstElementChild)", pollLimitMs).catch(
+      (error: unknown) => {
+        throw new LoadStalled(`The fixture stopped answering while it rendered: ${(error as Error).message}`);
+      }
+    );
+    if (rendered) {
       // Screens load on first use. In production that is a local chunk; here the dev server compiles it,
       // which is separate from interaction latency. Fixtures without the app skip this.
-      await window.webContents.executeJavaScript(
+      await timedJs(
+        window.webContents,
         `import('/src/lazy-screens.ts').then(m => Promise.all([m.PrSummary.preload(), m.ReviewPage.preload(), m.SettingsDialog.preload()])).then(() => true, () => false)`
       );
       return;
@@ -349,7 +363,7 @@ export async function setViewport(window: BrowserWindow, width: number, height: 
   if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
   if (!viewportNotes.has(contents)) {
     viewportNotes.add(contents);
-    const [innerWidth, innerHeight] = await contents.executeJavaScript('[innerWidth, innerHeight]') as [number, number];
+    const [innerWidth, innerHeight] = await timedJs<[number, number]>(contents, '[innerWidth, innerHeight]', pollLimitMs);
     const { screen } = await import('electron');
     const area = screen.getDisplayMatching(window.getBounds()).workAreaSize;
     if (innerWidth < width || innerHeight < height)
@@ -358,7 +372,7 @@ export async function setViewport(window: BrowserWindow, width: number, height: 
   await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    if (await contents.executeJavaScript(`innerWidth===${width} && innerHeight===${height}`)) return;
+    if (await timedJs(contents, `innerWidth===${width} && innerHeight===${height}`, pollLimitMs)) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`The page did not lay out at ${width}×${height}`);

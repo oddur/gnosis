@@ -5,6 +5,7 @@
 import * as electron from 'electron';
 import fs from 'node:fs';
 import { FIXTURE_CLOCK_OFFSET, shiftClock } from './fixture-clock';
+import { limitPageCalls } from './timed-js';
 
 // The fixture PRs carry fixed dates, so the suites run at a fixed moment (tests/fixture-clock.ts). The runner passes
 // the offset; fixture pages get the same one, so main and renderer agree on "now".
@@ -28,8 +29,31 @@ const report = (code: number) => {
   if (resultFile) fs.writeFileSync(resultFile, String(code));
 };
 const exit = app.exit.bind(app);
+// How long app.exit may take to close the windows before the process ends without them.
+const exitGraceMs = 10_000;
+let exiting = false;
+let exitCode = 0;
 app.exit = (code = 0) => {
   report(code);
+  exitCode = code;
+  if (!exiting) {
+    exiting = true;
+    // app.exit destroys every window and quits once the last one is gone. On Windows CI that quit sometimes never came:
+    // comment-editor and harness-environment printed their pass line, and Electron then ran until the suite's time limit
+    // (#447, #554). The result is recorded above, so the process ends without them.
+    setTimeout(() => {
+      const open = electron.BrowserWindow.getAllWindows().map((window) =>
+        window.isDestroyed() || window.webContents.isDestroyed() ? 'destroyed' : window.webContents.getURL().slice(0, 200)
+      );
+      console.error(
+        `Electron had not exited ${exitGraceMs / 1000}s after app.exit(${exitCode}); ending the process. Windows still open: ${open.length ? open.join(', ') : 'none'}.`
+      );
+      // Electron maps process.exit to app.exit; Node's reallyExit ends the process directly.
+      const { reallyExit } = process as unknown as { reallyExit?: (code: number) => never };
+      if (typeof reallyExit === 'function') reallyExit.call(process, exitCode);
+      else process.kill(process.pid, 'SIGKILL');
+    }, exitGraceMs);
+  }
   exit(code);
 };
 const quit = app.quit.bind(app);
@@ -76,6 +100,8 @@ export class BrowserWindow extends electron.BrowserWindow {
   constructor(options: Electron.BrowserWindowConstructorOptions = {}) {
     super({ enableLargerThanScreen: true, ...options, ...openingSize(options) });
     const contents = this.webContents;
+    // Each call into the page fails fast when the page is gone, rather than hanging the suite (tests/timed-js.ts).
+    limitPageCalls(contents);
     const capturePage = contents.capturePage.bind(contents) as (...args: unknown[]) => Promise<Electron.NativeImage>;
     contents.capturePage = (async (...args: unknown[]) => {
       for (let attempt = 1; ; attempt++) {

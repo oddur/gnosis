@@ -2,13 +2,14 @@ import { build } from 'esbuild';
 import { electronTestShim, suiteExitCode, suiteResultVariable } from './electron-test-build.mjs';
 import { createHash } from 'node:crypto';
 import { createServer } from 'vite';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import electron from 'electron';
-import { setTimeout, clearTimeout } from 'node:timers';
+import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timers';
+import console from 'node:console';
 import { requireBrowserTestEnvironment } from './browser-test-host.mjs';
 
 requireBrowserTestEnvironment();
@@ -123,6 +124,22 @@ try {
   delete env.ELECTRON_RUN_AS_NODE;
   const code = await new Promise((resolve, reject) => {
     const child = spawn(electron, [outfile], { env, stdio: 'inherit' });
+    // A suite that recorded its result has finished. On Windows CI Electron then sometimes never exited, and the suite
+    // ran until its time limit (#447). The shim ends such a process after 10 s (tests/electron-test-shim.ts); this ends
+    // one whose main thread no longer runs at all, and keeps the result the suite recorded.
+    let reported;
+    let stuck;
+    const resultPoll = setInterval(() => {
+      if (reported || !fs.existsSync(env[suiteResultVariable])) return;
+      reported = fs.readFileSync(env[suiteResultVariable], 'utf8');
+      if (!reported) return;
+      stuck = setTimeout(() => {
+        console.error(`Electron had not exited 30s after the suite recorded exit code ${reported}; killing it.`);
+        stuck = 'killed';
+        if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+        else child.kill('SIGKILL');
+      }, 30_000);
+    }, 500);
     const timer = setTimeout(
       () => {
         child.kill();
@@ -131,17 +148,34 @@ try {
       // Short suites still leave room for one stalled fixture load and its retry (tests/workbench-ready.ts).
       process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : splitDiff || threads ? 150000 : prSummary ? 180000 : process.argv.includes('--header-stability') || process.argv.includes('--interaction-perf') ? 600000 : process.argv.includes('--instant-views') ? 420000 : 300000
     );
-    child.on('error', (error) => {
+    const stop = () => {
       clearTimeout(timer);
+      clearInterval(resultPoll);
+      if (stuck !== 'killed') clearTimeout(stuck);
+    };
+    child.on('error', (error) => {
+      stop();
       reject(error);
     });
     child.on('exit', (code) => {
-      clearTimeout(timer);
-      resolve(code);
+      stop();
+      // suiteExitCode passes a killed suite only when the result it recorded is a pass.
+      resolve(stuck === 'killed' ? 0 : code);
     });
   });
   if (suiteExitCode(code, env[suiteResultVariable]) !== 0) process.exitCode = 1;
 } finally {
-  await server.close();
-  fs.rmSync(dir, { recursive: true, force: true });
+  // The suite's result is in; a dev server that does not close must not hold the runner until the suite's time limit.
+  let closeTimer;
+  const closed = await Promise.race([
+    server.close().then(() => true),
+    new Promise((resolve) => {
+      closeTimer = setTimeout(() => resolve(false), 15_000);
+    }),
+  ]);
+  clearTimeout(closeTimer);
+  if (!closed) console.error('The dev server had not closed 15s after the suite ended; leaving it.');
+  // Helper processes of an Electron that was ended may hold the profile for a moment on Windows.
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  if (!closed) process.exit(process.exitCode ?? 0);
 }
