@@ -164,6 +164,9 @@ void app.whenReady().then(async () => {
         log('dot '+!!e?.querySelector('.pr-unread-dot')+' button '+!![...(e?.querySelectorAll('button')??[])].find(b=>b.textContent.trim()==='Mark unread'&&!b.disabled)+' read '+stored()
           +' entries '+document.querySelectorAll('.feedback-entry[data-feedback-id="t-120"]').length+' timelines '+document.querySelectorAll('[data-feedback-scroller]').length
           +' tab '+document.querySelector('[role=tab][aria-selected=true]')?.textContent)},100)})()`);
+    // Mark unread is disabled while the item is still unread. On a slow Windows runner the read dwell had not run yet, so
+    // the click did nothing and the dwell read it 1.2 s later (#447, run 46183320994). Wait until it is read first.
+    await wait(`!!${entry('t-120')}&&!${entry('t-120')}.querySelector('.pr-unread-dot')&&[...${entry('t-120')}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Mark unread'&&!b.disabled)`);
     await click('Mark unread', entry('t-120'));
     await wait(`!!${entry('t-120')}?.querySelector('.pr-unread-dot')`);
     await sleep(1600);

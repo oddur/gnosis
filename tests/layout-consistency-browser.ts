@@ -51,7 +51,7 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Never steady: ${expression}\nlast: ${last}`);
   };
-  // Inputs sent, and (window.__inputs) handled: input and scripts reach the page on separate channels, and input can
+  // Inputs sent, and (window.__inputs: their pointerup or keyup) handled: input and scripts reach the page on separate channels, and input can
   // come later on a busy runner, so a check made after input waits until the page has handled it.
   let sent = 0;
   const handled = () => wait(`window.__inputs>=${sent}`);
@@ -184,7 +184,9 @@ void app.whenReady().then(async () => {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw Error('Missing fixture URL');
     await loadWorkbenchPage(win, url);
-    await js(`if(window.__inputs===undefined){window.__inputs=0;for(const type of ['mouseup','keyup'])addEventListener(type,()=>window.__inputs++,true)}`);
+    // pointerup, not mouseup: a Radix menu trigger opens on pointerdown and cancels it, and a cancelled pointerdown has
+    // no mouseup (#447: "Timed out: window.__inputs>=14" at Recently viewed). Every sent click still has its pointerup.
+    await js(`if(window.__inputs===undefined){window.__inputs=0;for(const type of ['pointerup','keyup'])addEventListener(type,()=>window.__inputs++,true)}`);
     win.webContents.setZoomFactor(1);
     await waitForWorkbenchQueue(win.webContents);
     const history: Record<string, Rect> = {};

@@ -113,7 +113,7 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Never steady: ${expression}\nlast: ${last}\n${errors.join('\n')}`);
   };
-  // Inputs sent, and (window.__inputs) handled: input and scripts reach the page on separate channels, and input can
+  // Inputs sent, and (window.__inputs: their pointerup or keyup) handled: input and scripts reach the page on separate channels, and input can
   // come later on a busy runner, so a check made after input waits until the page has handled it.
   let sent = 0;
   const handled = () => wait(`window.__inputs>=${sent}`);
@@ -267,7 +267,9 @@ void app.whenReady().then(async () => {
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity`);
     await waitForWorkbenchQueue(win.webContents);
-    await js(`if(window.__inputs===undefined){window.__inputs=0;for(const type of ['mouseup','keyup'])addEventListener(type,()=>window.__inputs++,true)}`);
+    // pointerup, not mouseup: a Radix menu trigger opens on pointerdown and cancels it, and a cancelled pointerdown has
+    // no mouseup (#447: "Timed out: window.__inputs>=14" at Recently viewed). Every sent click still has its pointerup.
+    await js(`if(window.__inputs===undefined){window.__inputs=0;for(const type of ['pointerup','keyup'])addEventListener(type,()=>window.__inputs++,true)}`);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
       // Each hunk header of a diff: its parts in order, its breadcrumb, lines, counts and Show whole action.
       window.headers=root=>[...root.querySelectorAll('.changes-diff > .diff-hunk > .diff-gap[data-hunk-header]')].map(h=>({
