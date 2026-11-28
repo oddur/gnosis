@@ -41,6 +41,7 @@ import { Button } from './ui/button';
 import { FileTypeIcon } from './FileTypeIcon';
 import { GitHubAuthor } from './GitHubAuthor';
 import { SubjectIcon } from './SubjectIcon';
+import { SuggestionBatchBar } from './SuggestionApply';
 import { GitHubReviewThread, HiddenComment, inFrontPanel } from './GitHubReviewThread';
 import { minimizedLabel } from '../lib/review-threads';
 import { CommentMarkdown } from './CommentMarkdown';
@@ -1173,6 +1174,7 @@ export function PrFeedbackView({
                   : 'Updates automatically'}
           </span>
         </div>
+        {account && <SuggestionBatchBar urls={subject.members.map((member) => member.url)} />}
         {optionsError && <div className="feedback-notice" role="alert">{optionsError}</div>}
         {!completed && !counts.unresolved && reviewers.length > 0 && !snapshotMissing.length && !failures.length && (
           <div className="feedback-follow-up" role="status">
@@ -1564,6 +1566,7 @@ function ThreadEntry({
             <GitHubReviewThread
               key={t.id}
               thread={t}
+              prUrl={item.member.url}
               actionContainer={host}
               onResolvedNext={onResolvedNext}
               expanded

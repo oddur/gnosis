@@ -62,6 +62,7 @@ function suggestionComponents(blocks: SuggestionBlock[], target: readonly string
         <SuggestionDiff
           lines={block?.lines ?? (text ? text.split('\n') : [])}
           target={block ? target : undefined}
+          block={block ? blocks.indexOf(block) : undefined}
           fallback={<pre>{children}</pre>}
         />
       );

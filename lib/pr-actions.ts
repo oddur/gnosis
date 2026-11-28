@@ -41,6 +41,14 @@ export interface PrActionState extends PrActionMember {
   canTriage?: boolean;
   /** Whether the author lets maintainers push to a fork's head branch. Undefined in states read before it was requested. */
   maintainerCanModify?: boolean;
+  /** Whether the head branch is in another repository, such as a fork. Undefined in states read before it was requested. */
+  isCrossRepository?: boolean;
+  /**
+   * Whether this sign-in may commit to the head branch (#405: apply a suggestion), and why not. See `headPushAccess`.
+   * Undefined in states read before it was requested: treated as no.
+   */
+  canPushToHead?: boolean;
+  pushBlockedReason?: string;
   repository: string;
   archived: boolean;
   canWrite: boolean;
@@ -214,4 +222,47 @@ export function deleteBranchBlockedReason(state: PrActionState): string | undefi
   if (state.headBranchExists === undefined) return 'Refresh this PR to check its branch.';
   if (state.headIsDefaultBranch) return 'This is its repository’s default branch.';
   if (!state.headRepoCanWrite) return 'You need write permission to the branch’s repository.';
+}
+
+/** What `headPushAccess` reads: the PR read's own fields. Undefined fields were not read, and never grant access. */
+export interface HeadPushInput {
+  state: string;
+  /** The base repository. */
+  archived: boolean;
+  repository: string;
+  canWrite: boolean;
+  headRepo: string | null;
+  headRepoArchived?: boolean;
+  headBranchExists?: boolean;
+  isCrossRepository?: boolean;
+  /** The head repository's `viewerPermission`: null when GitHub reports none, undefined when not read. */
+  headRepoPermission?: string | null;
+  maintainerCanModify?: boolean;
+}
+const WRITE_PERMISSIONS = ['WRITE', 'MAINTAIN', 'ADMIN'];
+/**
+ * Whether this sign-in can commit to the PR's head branch, and the one-line reason when it can't (#405, Permissions):
+ * - the PR author or a collaborator with write access to the head repository can, subject to branch protection, which
+ *   GitHub checks at the write;
+ * - on a fork, a maintainer (write access to the base repository) can only when the author allows edits from
+ *   maintainers;
+ * - nobody can on a merged or closed PR, an archived repository, or a deleted branch.
+ * Not `canUpdateBranch`, which is GitHub's answer for merging the base into the branch. Fails closed: a field the read
+ * did not return means no.
+ */
+export function headPushAccess(input: HeadPushInput): { canPush: boolean; reason?: string } {
+  const no = (reason: string) => ({ canPush: false, reason });
+  if (input.archived) return no('This repository is archived.');
+  if (input.state !== 'OPEN') return no(input.state === 'MERGED' ? 'This PR is merged.' : 'This PR is closed.');
+  if (!input.headRepo) return no('The PR’s branch is in a repository that no longer exists.');
+  if (input.headRepoArchived) return no('The branch’s repository is archived.');
+  if (input.headBranchExists === false) return no('The PR’s branch was deleted.');
+  if (input.isCrossRepository === undefined || input.headRepoPermission === undefined)
+    return no('Refresh this PR to check whether you can commit to its branch.');
+  if (WRITE_PERMISSIONS.includes(input.headRepoPermission ?? '')) return { canPush: true };
+  if (!input.isCrossRepository) return no(`You need write access to ${input.repository} to commit to this branch.`);
+  if (input.canWrite && input.maintainerCanModify === true) return { canPush: true };
+  if (input.canWrite)
+    return no('This PR is from a fork, and its author doesn’t allow edits from maintainers, so you can’t commit to its branch.');
+  return no('This PR is from a fork you can’t push to.');
 }

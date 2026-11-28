@@ -139,6 +139,7 @@ export function useChangesComments({
       <GitHubReviewThread
         onOpenFeedback={onOpenFeedback ? () => onOpenFeedback(url, thread.id) : undefined}
         thread={thread}
+        prUrl={account && url ? url : undefined}
         onAction={
           account
             ? async (action, body) => {
