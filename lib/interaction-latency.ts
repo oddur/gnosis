@@ -326,8 +326,34 @@ export interface LongFrame {
 const LONG_FRAME_MS = 100;
 const LONG_FRAME_CAPACITY = 100;
 
-/** Recording waits up to this long for the frame entries that cover an input's delay. */
-const ATTRIBUTION_WAIT_MS = 1000;
+/**
+ * Whether `entry` stands for its interaction better than `kept`: it is slower, or as slow and its handlers did more.
+ * Durations are rounded to 8 ms, and a pointerdown ends at the same paint as the click after it, so it can read 8 ms
+ * slower while the click's handler did the work (#447, macOS).
+ */
+export function slower(entry: { duration: number; processingStart: number; processingEnd: number }, kept: { duration: number; processingStart: number; processingEnd: number }) {
+  const work = (e: typeof entry) => e.processingEnd - e.processingStart;
+  if (Math.abs(entry.duration - kept.duration) <= 8 && work(entry) !== work(kept)) return work(entry) > work(kept);
+  return entry.duration > kept.duration;
+}
+
+/**
+ * True when the entries that overlap an input's delay, `[input, handlers]`, together reach from the input to its
+ * handlers: the work it waited behind has been reported, so its record can name it.
+ */
+export function delayCovered(entries: readonly { startTime: number; duration: number }[], input: number, handlers: number): boolean {
+  const overlapping = entries.filter((f) => f.startTime < handlers && f.startTime + f.duration > input);
+  if (!overlapping.length) return false;
+  const start = Math.min(...overlapping.map((f) => f.startTime));
+  const end = Math.max(...overlapping.map((f) => f.startTime + f.duration));
+  return start <= input + 1 && end >= handlers - 1;
+}
+
+/**
+ * Recording waits up to this long for the frame entries that cover an input's delay. On a busy macOS runner the long
+ * task came in first and the frame later (#447).
+ */
+const ATTRIBUTION_WAIT_MS = 2000;
 
 const namedKey = /^(?:[a-z]|Enter|Escape|Tab|Arrow\w+|Page\w+|Home|End|Backspace|Delete| )$/;
 
@@ -417,8 +443,7 @@ class InteractionMonitor {
       // Hover and scroll-like events have no interaction id; only count those that are discrete inputs.
       if (!entry.interactionId && !/^(?:click|keydown|keyup|pointerdown|pointerup|mousedown|mouseup|input|beforeinput|dblclick|contextmenu)$/.test(entry.name)) continue;
       const kept = slowest.get(id);
-      if (!kept || entry.duration > kept.duration || (entry.duration === kept.duration && entry.processingEnd - entry.processingStart > kept.processingEnd - kept.processingStart))
-        slowest.set(id, entry);
+      if (!kept || slower(entry, kept)) slowest.set(id, entry);
     }
     if (!slowest.size) return;
     const pending = [...slowest.values()].map((entry) => ({ entry, target: describeTarget(entry.target), since: performance.now() }));
@@ -428,9 +453,9 @@ class InteractionMonitor {
     const settle = () => {
       const waiting = pending.filter(({ entry, since }) => {
         if (performance.now() - since >= ATTRIBUTION_WAIT_MS || entry.processingStart - entry.startTime < 50) return false;
-        const covered = (f: { startTime: number; duration: number }) =>
-          f.startTime <= entry.startTime + 1 && f.startTime + f.duration >= entry.processingStart - 1;
-        return !this.frames.some(covered) && !this.tasks.some(covered);
+        // With frame timing, a long task alone is not enough: it has no scripts, and the frame that names them can
+        // come in after it (#447). Without frame timing, this.frames holds the long tasks.
+        return !delayCovered(this.frames, entry.startTime, entry.processingStart);
       });
       for (const item of pending.splice(0)) {
         if (waiting.includes(item)) pending.push(item);

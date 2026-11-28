@@ -14,7 +14,7 @@ import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from 'reac
 import { ArrowRight, Check, Copy, CopyX } from 'lucide-react';
 import { WorkbenchIcon } from './WorkbenchIcon';
 import { Button } from '@/components/ui/button';
-import { findReviewLine, openReviewLine, reviewDiffTheme } from './ReviewDiff';
+import { findReviewLine, openReviewLine, reviewDiffTheme, reviewLinesPending } from './ReviewDiff';
 import { markHere } from '@/lib/diff-here';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
 import { ReviewFileDiscussion } from './ReviewFileDiscussion';
@@ -155,6 +155,8 @@ function formatFileAge(lastModified: string | null | undefined): string | null {
 
 // Inline click affordance for a single anchored check — dotted
 // underline in brand claret so it reads as a quiet link.
+/** How long a jump to a line waits for its file's diff to draw its rows before it says the line is missing. */
+const LINES_PENDING_MS = 10_000;
 const clickableCheckClass =
   'cursor-pointer underline decoration-dotted decoration-[var(--ring)]/50 underline-offset-4 hover:decoration-[var(--ring)]';
 
@@ -585,7 +587,7 @@ export function SlideView({
   const anchorable = useMemo(() => buildAnchorableSet(slide.diffHunks), [slide.diffHunks]);
 
   const handleCheckClick = useCallback(
-    (check: ReviewCheck) => {
+    (check: ReviewCheck, waitingSince?: number) => {
       if (!check.filePath || !check.startLine) return;
       if (onInspectCode) {
         onInspectCode(check.filePath, check.startLine);
@@ -607,6 +609,15 @@ export function SlideView({
             else setAnchorMiss({ filePath, line: check.startLine as number, at: Date.now() });
           };
           requestAnimationFrame(retry);
+          return;
+        }
+        // The file's diff is still drawing its rows (#447: a mechanism's Show supporting code, clicked as the code
+        // opened, found no line and marked nothing). Try again once it has drawn them, not after a fixed number of frames.
+        const since = waitingSince ?? performance.now();
+        if (reviewLinesPending(container, filePath) && performance.now() - since < LINES_PENDING_MS) {
+          requestAnimationFrame(() => {
+            if (container.isConnected) handleCheckClickRef.current(check, since);
+          });
           return;
         }
         setAnchorMiss({ filePath: check.filePath, line: check.startLine, at: Date.now() });
