@@ -2055,9 +2055,13 @@ export function ChangesDiff<A>({
   latestGoToSymbol.current = goToSymbol;
   const latestSymbolKey = useRef(symbolKey);
   latestSymbolKey.current = symbolKey;
+  // The scroller's scrollTop when the pinned state was last read (the observer's entries or `recheck`), for the browser
+  // checks' 'pinned-headers' signal. A new observer, or new bars observed, have read nothing yet.
+  const pinnedReadAt = useRef<number | undefined>(undefined);
   const observeHeaders = () => {
     const observer = stuck.current;
     if (!observer || !root.current) return;
+    pinnedReadAt.current = undefined;
     observer.disconnect();
     for (const header of root.current.querySelectorAll('[data-hunk-header]')) observer.observe(header);
   };
@@ -2069,9 +2073,6 @@ export function ChangesDiff<A>({
     let height: number | undefined;
     let air = 0;
     let written = headerHeight;
-    // The scroller's scrollTop when the pinned state was last read (the observer's entries or `recheck`), for the
-    // browser checks' 'pinned-headers' signal below.
-    let readAt: number | undefined;
     // While a header is pinned, its breadcrumb and lines name where the reader is: the line at the top of the view,
     // found by one hit test a frame at most, and only while scrolling with a header pinned (followReader).
     const pinned = new Set<HTMLElement>();
@@ -2116,13 +2117,14 @@ export function ChangesDiff<A>({
       air = parseFloat(getComputedStyle(element).getPropertyValue('--diff-hunk-air')) || 0;
       if (next !== written) element.style.setProperty('--diff-file-header-height', `${(written = next)}px`);
       stuck.current?.disconnect();
+      pinnedReadAt.current = undefined;
       stuck.current = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             const top = entry.rootBounds?.top ?? 0;
             mark(entry.target, entry.isIntersecting && entry.intersectionRatio < 1 && entry.boundingClientRect.top < top);
           }
-          readAt = scroller.scrollTop;
+          pinnedReadAt.current = scroller.scrollTop;
           settled();
         },
         // A threshold every 5%: a header is partly in view both while it enters at the bottom and while it is pinned,
@@ -2153,7 +2155,7 @@ export function ChangesDiff<A>({
     // exactly as much before a jump as after it. One read of this diff's box, and of its headers' when it is in view.
     const recheck = () => {
       if (height === undefined) return;
-      readAt = scroller.scrollTop;
+      pinnedReadAt.current = scroller.scrollTop;
       const view = scroller.getBoundingClientRect();
       const box = element.getBoundingClientRect();
       if (box.bottom <= view.top || box.top >= view.bottom) return;
@@ -2174,6 +2176,7 @@ export function ChangesDiff<A>({
       if (!element.isConnected || !element.checkVisibility() || !scroller.checkVisibility()) return true;
       if (!element.querySelector('[data-hunk-header]')) return true;
       if (height === undefined) return 'the file header is not measured yet';
+      const readAt = pinnedReadAt.current;
       if (readAt === undefined) return 'the pinned state is not read yet';
       if (Math.abs(scroller.scrollTop - readAt) >= 1) return `scrollTop ${scroller.scrollTop} is not read yet (read at ${readAt})`;
       if (frame) return 'the pinned breadcrumb has not named the reader’s place yet';
@@ -2465,7 +2468,7 @@ export function ChangesDiff<A>({
     let fitted: number | undefined;
     const resize = new ResizeObserver((entries) => {
       const entry = entries[entries.length - 1];
-      fitted = Math.round(entry.borderBoxSize[0].inlineSize);
+      fitted = Math.round(element.offsetWidth);
       const next = Math.round(entry.contentRect.width);
       if (next === width) return;
       width = next;
@@ -2474,7 +2477,7 @@ export function ChangesDiff<A>({
     resize.observe(element);
     const unsettled = registerSettled('crumbs-fit', () => {
       if (!element.isConnected || !element.checkVisibility()) return true;
-      const now = Math.round(element.getBoundingClientRect().width);
+      const now = element.offsetWidth;
       return now === fitted ? true : `the breadcrumbs were fitted to ${fitted ?? 'no'} px, and the diff is ${now} px wide`;
     });
     return () => {

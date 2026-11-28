@@ -53,7 +53,6 @@ void app.whenReady().then(async () => {
     await wait(`!!${find}`);
     await js(`(()=>{const e=${find};e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`);
   };
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   // Settled signals (lib/test-settled.ts): Changes' stream is still with its rows drawn at their measured heights, and
   // each diff has read its pinned headers for where the view is now. An Explanation topic has no stream.
   const settle = async (stream = true) => {
@@ -81,7 +80,7 @@ void app.whenReady().then(async () => {
     if (!shots) return;
     for (const dark of [false, true]) {
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
-      await js(frames);
+      await wait(`document.documentElement.classList.contains('dark')===${dark}&&document.fonts.status==='loaded'`);
       const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
       const png = (await win.webContents.capturePage(r)).toPNG().toString('base64');
       console.log(`NOISESHOT ${name}-${dark ? 'dark' : 'light'} ${png}`);

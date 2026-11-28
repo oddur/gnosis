@@ -76,10 +76,21 @@ void app.whenReady().then(async () => {
   const released = () => waitSettled(win.webContents, 'diff-stream-hold');
   // The window has its new size, the page has heard of it, and the diffs have laid out at it.
   const resized = async (width: number, height: number) => {
+    // lib/resize-activity.ts listens from when it loads: load it before the resize, so its event is seen.
+    await js(`import('/lib/resize-activity.ts').then(()=>true)`);
+    const before = win.getContentSize();
     win.setContentSize(width, height);
-    // A CI desktop can clamp the window to its screen: the size it got is the one to wait for.
-    await wait(`(()=>{const [w,h]=${JSON.stringify(win.getContentSize())};return innerWidth===w&&innerHeight===h})()`);
-    await wait(`import('/lib/resize-activity.ts').then(m=>!m.isResizing())`);
+    // A CI desktop can clamp the window to its screen, and X11 may do so later: the size to wait for is the one Electron
+    // reports now, polled. The page has it, has had a resize event at it (unless the size did not change), and that
+    // resize has settled.
+    for (let i = 0; ; i++) {
+      const [w, h] = win.getContentSize();
+      const moved = w !== before[0] || h !== before[1];
+      const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
+      if (done) break;
+      if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
+      await new Promise((r) => setTimeout(r, 40));
+    }
     await settle();
   };
   // Inputs sent, and (window.__inputs) handled: a check made after input waits until the page has handled it, as input

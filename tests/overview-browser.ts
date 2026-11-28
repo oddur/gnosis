@@ -24,7 +24,8 @@
  * 1440×1000, the screenshot-37 shape at 1440×1000 and 760, the screenshot-39 volume at 1440×1000 and 760 with a stack
  * expanded, a light day, and the PR preview.
  */
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, waitSettled } from './workbench-ready';
+import { assertPerf, perfBudget } from './perf-budget';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -86,10 +87,21 @@ void app.whenReady().then(async () => {
   };
   // The window has its new size, and the page has heard of it and settled after it (lib/resize-activity.ts).
   const resize = async (width: number, height = 800) => {
+    // lib/resize-activity.ts listens from when it loads: load it before the resize, so its event is seen.
+    await js(`import('/lib/resize-activity.ts').then(()=>true)`);
+    const before = win.getContentSize();
     win.setContentSize(width, height);
-    // A CI desktop can clamp the window to its screen: the size it got is the one to wait for.
-    await wait(`(()=>{const [w,h]=${JSON.stringify(win.getContentSize())};return innerWidth===w&&innerHeight===h})()`);
-    await wait(`import('/lib/resize-activity.ts').then(m=>!m.isResizing())`);
+    // A CI desktop can clamp the window to its screen, and X11 may do so later: the size to wait for is the one Electron
+    // reports now, polled. The page has it, has had a resize event at it (unless the size did not change), and that
+    // resize has settled.
+    for (let i = 0; ; i++) {
+      const [w, h] = win.getContentSize();
+      const moved = w !== before[0] || h !== before[1];
+      const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
+      if (done) break;
+      if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
+      await new Promise((r) => setTimeout(r, 40));
+    }
   };
   const cdp = win.webContents.debugger;
   const attach = () => { if (!cdp.isAttached()) cdp.attach('1.3'); };
@@ -127,6 +139,8 @@ void app.whenReady().then(async () => {
     const before = await js<number>('window.__snapshots.started');
     await js(change);
     await wait(`window.__snapshots.started>${before}&&window.__snapshots.running===0`);
+    // The store publishes the read in a transition: the page has committed it (src/pages/HomePage.tsx).
+    await waitSettled(win.webContents, 'queue-shown');
   };
   // Pointer moves, focus changes and key presses, each restarting a quiet window of 400 ms by the page's own timers: longer
   // than PR_PREVIEW_DELAY (350 ms, components/EntityBadge.tsx), and set before the app's timer for the same event, so a
@@ -420,10 +434,12 @@ void app.whenReady().then(async () => {
     // When the preview opens is timed in the page, from the focus: a busy runner's late script cannot pass for an early preview.
     await js(`(()=>{window.__previewAt=undefined;const seen=()=>{if(window.__previewAt===undefined&&${tooltip})window.__previewAt=performance.now()};
       window.__previewWatch?.disconnect();window.__previewWatch=new MutationObserver(seen);window.__previewWatch.observe(document.body,{childList:true,subtree:true});
-      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));window.__focusAt=performance.now();document.querySelector('${first}').focus();seen()})()`);
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));window.__focusAt=performance.now();document.querySelector('${first}').focus();seen();window.__openAtFocus=!!${tooltip}})()`);
     await wait(`${tooltip}?.textContent.includes('klang/engine #321') && !!${tooltip}.querySelector('.pr-badge-preview')`);
-    const previewAfter = await js<number>('(()=>{window.__previewWatch.disconnect();return Math.round(window.__previewAt-window.__focusAt)})()');
-    assert.ok(previewAfter >= 120, `focus waits before the preview opens (${previewAfter} ms)`);
+    const preview = await js<{ atFocus: boolean; after: number }>('(()=>{window.__previewWatch.disconnect();return {atFocus:window.__openAtFocus,after:Math.round(window.__previewAt-window.__focusAt)}})()');
+    assert.equal(preview.atFocus, false, 'focus waits before the preview opens: none is open when focus has moved');
+    assert.ok(preview.after > 0, `the preview opens after the focus (${preview.after} ms)`);
+    assertPerf('overview: PR preview after keyboard focus', preview.after, perfBudget(1000));
     assert.equal(await js(`document.querySelector('[role=tooltip]')?.textContent.includes('klang/engine #321')`), true, 'the same tooltip role as elsewhere');
     await capture('preview-focus-light');
     await key('Escape');
