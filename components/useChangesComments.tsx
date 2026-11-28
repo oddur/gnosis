@@ -139,7 +139,8 @@ export function useChangesComments({
       <GitHubReviewThread
         onOpenFeedback={onOpenFeedback ? () => onOpenFeedback(url, thread.id) : undefined}
         thread={thread}
-        prUrl={account && url ? url : undefined}
+        // Not in a comparison view, which offers no suggestions: its diff is not the PR's.
+        prUrl={account && url && !snapshot?.comparison && !snapshot?.stackComparison ? url : undefined}
         onAction={
           account
             ? async (action, body) => {
