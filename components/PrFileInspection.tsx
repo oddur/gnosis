@@ -49,6 +49,8 @@ import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
 import { Button } from './ui/button';
+import { EditorLineMenu, OpenInEditorButton } from './OpenInEditor';
+import { EditorPrContext, firstChangedLine, prRepository, type EditorTarget } from '../lib/open-in-editor';
 
 export interface ChangeFileEntry {
   key: string;
@@ -219,6 +221,14 @@ export function PrFileInspection({
     comparison: entry.snapshot.comparison,
     stackComparison: combined?.key,
   };
+  // Open in editor (#405 phase 2): the PR's own files, at its head. A combined stack view and deleted files have none.
+  const editorRepo = combined || entry.file.status === 'deleted' ? undefined : prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo);
+  const { headRepo, headSha } = entry.snapshot.metadata;
+  const editorPr = useMemo(
+    () => (editorRepo ? { prUrl: entry.snapshot.url, repo: editorRepo, headRepo, headSha } : undefined),
+    [editorRepo, entry.snapshot.url, headRepo, headSha]
+  );
+  const editorTarget = editorPr ? (line: number): EditorTarget => ({ ...editorPr, path: entry.file.path, line }) : undefined;
   const preview = useMemo(() => previewFor(activeKey, entry.file, previewContext), [activeKey, entry.file, previewContext]);
   const contents = fileCache.peek(request) ?? (loadedFile?.key === activeKey ? loadedFile.data : undefined);
   const unchangedMove = useMemo(() => isUnchangedMove(entry.file, contents), [entry.file, contents]);
@@ -796,6 +806,11 @@ export function PrFileInspection({
               Comment in Changes
             </Button>
           )}
+          {editorTarget && (
+            <OpenInEditorButton
+              target={editorTarget(range && range.side !== 'deletions' ? Math.min(range.start, range.end) : firstChangedLine(entry.file.patch))}
+            />
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -897,6 +912,7 @@ export function PrFileInspection({
             />
           )}
           {!showingPreview && (
+            <EditorLineMenu target={editorTarget}>
             <div ref={code} className="changes-code">
               <ReviewSelectionActions containerRef={code} resetKey={activeKey} onAsk={ask} path={entry.file.path} />
               {parts && !unchangedMove && (
@@ -982,6 +998,7 @@ export function PrFileInspection({
                   />
                 )}
             </div>
+            </EditorLineMenu>
           )}
         </>
       )}
@@ -1018,6 +1035,7 @@ export function PrFileInspection({
     </div>
   );
   return (
+    <EditorPrContext.Provider value={editorPr}>
     <section
       ref={sectionRef}
       className="commit-stream-file"
@@ -1032,5 +1050,6 @@ export function PrFileInspection({
         {opened.current && fileContent}
       </div>
     </section>
+    </EditorPrContext.Provider>
   );
 }

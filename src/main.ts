@@ -202,6 +202,8 @@ import { createStateSignature } from './tray-signature';
 import { buildMenubarState, menubarSignalRequests, menubarTooltip, type MenubarState } from '../lib/menubar-state';
 import { menubarBadge, menubarSettings } from '../lib/menubar-settings';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
+import { editorPreference } from '../lib/editor-preference';
+import { createOpenInEditor, launchCommand, readCloneHead } from './open-in-editor';
 import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
 import { createConflictPrecompute } from './conflict-precompute';
@@ -1797,6 +1799,7 @@ function readPreferencesFile(): Preferences {
     stored.githubCacheSizeMB = normalizeGitHubCacheMB(stored.githubCacheSizeMB);
     stored.prInactivityDays = normalizePrInactivityDays(stored.prInactivityDays);
     stored.codeIntelligence = codeIntelligenceSettings(stored);
+    stored.editor = editorPreference(stored);
     stored.updateChannel = normalizeUpdateChannel(stored.updateChannel);
     Object.assign(stored, normalizePreloadPreferences(stored));
     const selection = normalizeModelSelection(stored.provider, stored.model);
@@ -1822,7 +1825,7 @@ function savePreferences(prefs: Preferences): void {
 function savePreferencesFile(prefs: Preferences): void {
   const file = getPreferencesPath(), temporary = file + '.tmp';
   try {
-  fs.writeFileSync(temporary, JSON.stringify({ ...prefs, localExplanationPreferences: normalizeLocalExplanationPreferences(prefs.localExplanationPreferences), repositorySettings: normalizeRepositorySettings(prefs.repositorySettings), repositoryBriefingDailyLimit: normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit), githubCacheSizeMB: normalizeGitHubCacheMB(prefs.githubCacheSizeMB), prInactivityDays: normalizePrInactivityDays(prefs.prInactivityDays), notificationSettings: normalizeNotificationPreferences(prefs), menubarSettings: menubarSettings(prefs), codeIntelligence: codeIntelligenceSettings(prefs), updateChannel: normalizeUpdateChannel(prefs.updateChannel), ...normalizePreloadPreferences(prefs) }, null, 2));
+  fs.writeFileSync(temporary, JSON.stringify({ ...prefs, localExplanationPreferences: normalizeLocalExplanationPreferences(prefs.localExplanationPreferences), repositorySettings: normalizeRepositorySettings(prefs.repositorySettings), repositoryBriefingDailyLimit: normalizeBriefingLimit(prefs.repositoryBriefingDailyLimit), githubCacheSizeMB: normalizeGitHubCacheMB(prefs.githubCacheSizeMB), prInactivityDays: normalizePrInactivityDays(prefs.prInactivityDays), notificationSettings: normalizeNotificationPreferences(prefs), menubarSettings: menubarSettings(prefs), codeIntelligence: codeIntelligenceSettings(prefs), editor: editorPreference(prefs), updateChannel: normalizeUpdateChannel(prefs.updateChannel), ...normalizePreloadPreferences(prefs) }, null, 2));
     fs.renameSync(temporary, file);
   } finally { fs.rmSync(temporary, { force: true }); preferencesFile.clear(); }
 }
@@ -1913,6 +1916,17 @@ ipcMain.handle('open-external', (_event, url: string) => {
     // invalid URL — ignore
   }
 });
+
+// Open in editor (#405 phase 2): the editor and its command come from the saved preferences, never from the renderer.
+const openInEditor = createOpenInEditor({
+  clonePath: (repo) => localClones.status().find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())?.path,
+  preference: () => editorPreference(loadPreferences()),
+  realpath: (file) => fs.promises.realpath(file),
+  cloneHead: (clone) => readCloneHead(clone),
+  openExternal: (url) => shell.openExternal(url),
+  run: (file, args) => launchCommand(file, args),
+});
+ipcMain.handle('open-in-editor', (_event, request: unknown) => openInEditor(request));
 
 ipcMain.handle('open-logs-directory', () => {
   const logsDir = getLogsDir();

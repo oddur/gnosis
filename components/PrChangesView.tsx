@@ -33,7 +33,7 @@ import {
   commitPositionId,
   inspectionData,
 } from '../lib/inspection-cache';
-import { ChevronDown, ChevronRight, PanelLeft, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, PanelLeft, RefreshCw, RotateCcw, SquareArrowOutUpRight, X } from 'lucide-react';
 import { finishVHint, useVHint } from '../lib/review-hint';
 import { ChangesFileTree } from './ChangesFileTree';
 import { ChangesSymbolTree } from './ChangesSymbolTree';
@@ -57,6 +57,8 @@ import {
 import { ensureCarried, updatedCount, useCarry } from '../lib/symbol-carry';
 import { markSeen, pageStep, pagerOf, seenShare, setPaging } from '../lib/review-paging';
 import { commentAnchor, openReviewComment, peekLineSelection } from '../lib/review-comment';
+import { useCommandScope } from '../lib/command-center';
+import { firstChangedLine, openInEditor, prRepository, useOpenInEditorLabel } from '../lib/open-in-editor';
 import { patchHunks } from '../lib/semantic-noise';
 import { markReviewSymbols, registerCountedSymbols, releaseHeld, setBeforeCollapse, useHeldFiles } from '../lib/symbol-file-sync';
 import { readingSymbol, rowDestination, type TopLevelChanges, type TreeSymbolNode } from '../lib/tree-symbols';
@@ -430,6 +432,36 @@ export function PrChangesView({
     }
   }, [entries]);
   useEffect(() => { if (entry) onActiveFile?.(entry.file.path); }, [activeKey]);
+  // Open in editor (#405 phase 2) from the command palette: the file in view, at its selected line or its first change.
+  const editorLabel = useOpenInEditorLabel();
+  const editorRepo = entry && !combined && entry.file.status !== 'deleted' ? prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo) : undefined;
+  useCommandScope(
+    'open-in-editor',
+    entry && editorRepo
+      ? [
+          {
+            id: 'changes:open-in-editor',
+            icon: SquareArrowOutUpRight,
+            label: `${editorLabel}: ${entry.file.path}`,
+            keywords: 'open in editor vscode code cursor zed jetbrains intellij local clone file line',
+            group: 'Changes',
+            perform: () => {
+              const selection = peekLineSelection(activeKey);
+              const line =
+                selection && selection.side !== 'deletions' ? Math.min(selection.start, selection.end) : firstChangedLine(entry.file.patch);
+              return openInEditor({
+                prUrl: entry.snapshot.url,
+                repo: editorRepo,
+                headRepo: entry.snapshot.metadata.headRepo,
+                headSha: entry.snapshot.metadata.headSha,
+                path: entry.file.path,
+                line,
+              }).then(() => {});
+            },
+          },
+        ]
+      : []
+  );
   useKeyboardShortcuts({
     c: () => {
       if (!entry) return;

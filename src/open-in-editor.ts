@@ -1,0 +1,234 @@
+/**
+ * Open in editor (#405 phase 2): opens a PR's file, at a line, from the repository's linked local clone in the
+ * reader's editor.
+ *
+ * The path comes from the PR, so anyone who can open a PR controls it. It is resolved inside the clone and refused when
+ * it leaves it after symlink resolution, or holds a NUL. A preset editor opens through its URL scheme with
+ * `shell.openExternal`; a custom command runs with `execFile` and an argument array, never through a shell, and each
+ * placeholder fills one argument whatever it contains. The editor and its command are read from the saved preferences
+ * here, never taken from the renderer.
+ *
+ * Reading the clone's HEAD is a read: the clone's read-only contract (docs/github-sync.md) stays.
+ */
+import { execFile as nodeExecFile } from 'node:child_process';
+import nodePath from 'node:path';
+import {
+  EditorRefusal,
+  customCommandArgs,
+  editorName,
+  type EditorPreference,
+  type OpenInEditorRequest,
+  type OpenInEditorResult,
+} from '../lib/editor-preference';
+
+/** The largest line or column accepted. Anything past it is not a line in a reviewable file. */
+export const MAX_POSITION = 10_000_000;
+const SHA = /^[0-9a-f]{40}$/i;
+export { EditorRefusal, customCommandArgs, customCommandProblem, splitCommand } from '../lib/editor-preference';
+
+/** A positive integer line or column, or a refusal. */
+export function position(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1 || value > MAX_POSITION)
+    throw new EditorRefusal(`The ${name} must be a whole number from 1.`);
+  return value;
+}
+
+/** The request as main accepts it. Anything a renderer sends is checked again here. */
+export function validateRequest(raw: unknown): Required<Omit<OpenInEditorRequest, 'headRepo' | 'headSha'>> &
+  Pick<OpenInEditorRequest, 'headRepo' | 'headSha'> {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const repoName = (value: unknown) =>
+    typeof value === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value) && value.split('/').every((part) => !/^\.+$/.test(part));
+  if (!repoName(r.repo)) throw new EditorRefusal('This PR has no repository to open.');
+  if (r.headRepo !== undefined && !repoName(r.headRepo)) throw new EditorRefusal('This PR has no repository to open.');
+  if (typeof r.path !== 'string' || !r.path) throw new EditorRefusal('This file has no path to open.');
+  if (r.path.includes('\0')) throw new EditorRefusal('This file’s path is not valid.');
+  if (r.headSha !== undefined && (typeof r.headSha !== 'string' || !SHA.test(r.headSha)))
+    throw new EditorRefusal('This PR’s head commit is not valid.');
+  return {
+    repo: r.repo as string,
+    headRepo: r.headRepo as string | undefined,
+    path: r.path,
+    line: position(r.line, 'line'),
+    column: r.column === undefined ? 1 : position(r.column, 'column'),
+    headSha: r.headSha,
+    force: r.force === true,
+  };
+}
+
+/** Whether `child` is `root` itself or inside it. Both are resolved, absolute paths. */
+export function contains(root: string, child: string, path: typeof nodePath = nodePath): boolean {
+  const relative = path.relative(root, child);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+/**
+ * The file's real path inside the clone. Refuses absolute paths, `..` segments, NUL, a file that is not in the clone,
+ * and anything a symlink points outside it: both the clone and the file go through `realpath` before the check.
+ */
+export async function resolveInClone(
+  clone: string,
+  file: string,
+  realpath: (path: string) => Promise<string>,
+  path: typeof nodePath = nodePath
+): Promise<{ absolute: string; relative: string; root: string }> {
+  if (file.includes('\0')) throw new EditorRefusal('This file’s path is not valid.');
+  if (nodePath.posix.isAbsolute(file) || nodePath.win32.isAbsolute(file) || /^[a-z]:/i.test(file))
+    throw new EditorRefusal('Gnosis opens files inside your clone only.');
+  const segments = file.split(/[\\/]/);
+  if (segments.includes('..')) throw new EditorRefusal('Gnosis opens files inside your clone only.');
+  const root = await realpath(clone).catch(() => {
+    throw new EditorRefusal(`Cannot open your clone at ${clone}. Link it again in Repository settings.`);
+  });
+  const candidate = path.join(root, ...segments.filter((segment) => segment && segment !== '.'));
+  const absolute = await realpath(candidate).catch(() => {
+    throw new EditorRefusal(`${file} is not in your clone. Check out this PR first.`);
+  });
+  if (!contains(root, absolute, path) || absolute === root)
+    throw new EditorRefusal(`${file} points outside your clone, so Gnosis does not open it.`);
+  return { absolute, relative: path.relative(root, absolute).split(path.sep).join('/'), root };
+}
+
+/** A path as a URL path: `/`-separated, each segment percent-encoded, a Windows drive letter kept. */
+export function urlPath(absolute: string): string {
+  const slashed = absolute.replace(/\\/g, '/');
+  const segments = (slashed.startsWith('/') ? slashed : `/${slashed}`).split('/');
+  return segments.map((segment, i) => (i === 1 && /^[a-z]:$/i.test(segment) ? segment : encodeURIComponent(segment))).join('/');
+}
+
+/**
+ * A preset editor's URL.
+ * - VS Code, Cursor and Zed: `<scheme>://file/<absolute path>:<line>:<column>`, one-based, as VS Code documents and
+ *   Cursor (a VS Code fork) and Zed follow.
+ * - JetBrains, through Toolbox: `jetbrains://<ide>/navigate/reference?project=<name>&path=<relative path>:<line>:<column>`.
+ *   Toolbox's line and column are zero-based, as its browser extension writes them.
+ */
+export function editorUrl(
+  preference: EditorPreference,
+  target: { absolute: string; relative: string; root: string; line: number; column: number },
+  path: typeof nodePath = nodePath
+): string {
+  const { absolute, relative, root, line, column } = target;
+  switch (preference.kind) {
+    case 'vscode':
+    case 'cursor':
+    case 'zed':
+      return `${preference.kind}://file${urlPath(absolute)}:${line}:${column}`;
+    case 'jetbrains': {
+      const project = encodeURIComponent(path.basename(root));
+      const file = relative.split('/').map(encodeURIComponent).join('/');
+      return `jetbrains://${preference.jetbrainsIde ?? 'idea'}/navigate/reference?project=${project}&path=${file}:${line - 1}:${column - 1}`;
+    }
+    case 'custom':
+      throw new EditorRefusal('A custom command does not open through a URL.');
+  }
+}
+
+type ExecFile = (
+  file: string,
+  args: string[],
+  options: { shell: false; windowsHide: boolean; maxBuffer: number; env: NodeJS.ProcessEnv },
+  callback: (error: Error | null) => void
+) => { once(event: 'spawn' | 'error', listener: (error?: Error) => void): unknown; unref?(): void };
+
+/**
+ * Starts a custom editor command: `execFile` with an argument array and `shell: false`. It resolves once the program
+ * started (an editor may keep running) and rejects when it cannot start.
+ */
+export function launchCommand(file: string, args: string[], execFile: ExecFile = nodeExecFile as unknown as ExecFile) {
+  return new Promise<void>((resolve, reject) => {
+    const child = execFile(file, args, { shell: false, windowsHide: true, maxBuffer: 1024 * 1024, env: process.env }, () => {});
+    child.once('spawn', () => {
+      child.unref?.();
+      resolve();
+    });
+    child.once('error', (error) =>
+      reject(
+        (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+          ? new Error(`Cannot find ${file}. Check the command in Settings › Integrations.`)
+          : (error ?? new Error(`Cannot start ${file}.`))
+      )
+    );
+  });
+}
+
+/** The clone's checked-out commit and branch: `git rev-parse` and `git symbolic-ref`, both reads. */
+export function readCloneHead(clone: string, execFile = nodeExecFile): Promise<{ sha: string; branch?: string }> {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  const git = (args: string[]) =>
+    new Promise<string>((resolve, reject) =>
+      execFile('git', args, { cwd: clone, env, timeout: 10_000 }, (error, stdout) => {
+        if (error) reject(new Error(error.message));
+        else resolve(stdout.trim());
+      })
+    );
+  return Promise.all([git(['rev-parse', '--verify', 'HEAD']), git(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => '')]).then(
+    ([sha, branch]) => ({ sha, ...(branch ? { branch } : {}) })
+  );
+}
+
+export interface OpenInEditorDeps {
+  /** The linked clone's folder for `owner/name`, from Settings › Repositories › Local clone. */
+  clonePath: (repo: string) => string | undefined;
+  preference: () => EditorPreference;
+  realpath: (path: string) => Promise<string>;
+  cloneHead: (clone: string) => Promise<{ sha: string; branch?: string }>;
+  openExternal: (url: string) => Promise<void>;
+  run: (file: string, args: string[]) => Promise<void>;
+  path?: typeof nodePath;
+}
+
+export function createOpenInEditor(deps: OpenInEditorDeps) {
+  return async function openInEditor(raw: unknown): Promise<OpenInEditorResult> {
+    let request: ReturnType<typeof validateRequest>;
+    try {
+      request = validateRequest(raw);
+    } catch (error) {
+      if (error instanceof EditorRefusal) return { status: 'refused', message: error.message };
+      throw error;
+    }
+    const repo = [request.repo, request.headRepo].find((name) => name && deps.clonePath(name));
+    const clone = repo && deps.clonePath(repo);
+    if (!repo || !clone) return { status: 'no-clone', repo: request.repo };
+    const preference = deps.preference();
+    try {
+      if (request.headSha && !request.force) {
+        let head: { sha: string; branch?: string };
+        try {
+          head = await deps.cloneHead(clone);
+        } catch {
+          return { status: 'failed', message: `Cannot read which commit your clone at ${clone} is on.` };
+        }
+        if (head.sha.toLowerCase() !== request.headSha.toLowerCase())
+          return { status: 'not-at-head', repo, branch: head.branch, cloneHead: head.sha, headSha: request.headSha };
+      }
+      const target = await resolveInClone(clone, request.path, deps.realpath, deps.path);
+      if (preference.kind === 'custom') {
+        const { file, args } = customCommandArgs(preference.command ?? '', {
+          path: target.absolute,
+          line: request.line,
+          column: request.column,
+        });
+        await deps.run(file, args);
+      } else {
+        const url = editorUrl(preference, { ...target, line: request.line, column: request.column }, deps.path);
+        await deps.openExternal(url).catch(() => {
+          throw new Error(
+            `Cannot open ${editorName(preference)}. Check that it is installed, or choose another editor in Settings › Integrations.`
+          );
+        });
+      }
+      return { status: 'opened', editor: editorName(preference) };
+    } catch (error) {
+      if (error instanceof EditorRefusal) return { status: 'refused', message: error.message };
+      const name = editorName(preference);
+      return {
+        status: 'failed',
+        message: error instanceof Error && error.message ? error.message : `Cannot open ${name}.`,
+      };
+    }
+  };
+}
