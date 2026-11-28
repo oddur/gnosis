@@ -26,7 +26,9 @@ import {
   useAppliedSuggestion,
   usePushAccess,
   useSuggestionBatch,
+  useSuggestionScope,
   type PushAccess,
+  type SuggestionScope,
 } from '../lib/suggestion-batch';
 
 /**
@@ -35,7 +37,11 @@ import {
  * makes the commit; nothing here commits without the confirmation, and the confirmation has no single-key commit.
  */
 
-/** Gives a thread comment's suggestion blocks their actions, when this sign-in may commit to the PR's branch. */
+/**
+ * Gives a thread comment's suggestion blocks their actions, when this sign-in may commit to the PR's branch. The
+ * confirmation lives here, outside the Markdown, so neither a re-render of the comment nor a change in access closes
+ * it: a lost access shows inside it instead.
+ */
 export function ThreadSuggestionActions({
   prUrl,
   thread,
@@ -47,37 +53,62 @@ export function ThreadSuggestionActions({
   comment: GitHubReviewComment;
   children: ReactNode;
 }) {
-  const access = usePushAccess(prUrl);
+  const scope = useSuggestionScope(prUrl);
+  const access = usePushAccess(scope);
+  const [confirming, setConfirming] = useState<number>();
   const count = parseSuggestions(comment.body).length;
-  const render = useCallback(
-    (block: number) => (
-      <SuggestionActions prUrl={prUrl} thread={thread} comment={comment} block={block} count={count} access={access} />
-    ),
-    [prUrl, thread, comment, count, access]
-  );
   // Absent while access is unknown, and for anyone who could never commit here (a reader, a closed PR).
-  if (!access || (!access.canPush && !access.explain)) return <>{children}</>;
-  return <SuggestionActionsContext.Provider value={render}>{children}</SuggestionActionsContext.Provider>;
+  const shown = !!scope && !!access && (access.canPush || access.explain);
+  const render = useCallback(
+    (block: number) =>
+      scope && (
+        <SuggestionActions
+          scope={scope}
+          thread={thread}
+          comment={comment}
+          block={block}
+          count={count}
+          access={access}
+          onApply={() => setConfirming(block)}
+        />
+      ),
+    [scope, thread, comment, count, access]
+  );
+  return (
+    <SuggestionActionsContext.Provider value={shown ? render : undefined}>
+      {children}
+      {scope && confirming !== undefined && (
+        <SuggestionCommitDialog
+          prUrl={prUrl}
+          scope={scope}
+          access={access}
+          picks={[{ threadId: thread.id, commentId: comment.id, block: confirming }]}
+          onClose={() => setConfirming(undefined)}
+        />
+      )}
+    </SuggestionActionsContext.Provider>
+  );
 }
 
 function SuggestionActions({
-  prUrl,
+  scope,
   thread,
   comment,
   block,
   count,
   access,
+  onApply,
 }: {
-  prUrl: string;
+  scope: SuggestionScope;
   thread: GitHubReviewThread;
   comment: GitHubReviewComment;
   block: number;
   count: number;
   access: PushAccess | undefined;
+  onApply: () => void;
 }) {
-  const batch = useSuggestionBatch(prUrl);
-  const applied = useAppliedSuggestion({ commentId: comment.id, block });
-  const [confirming, setConfirming] = useState(false);
+  const batch = useSuggestionBatch(scope);
+  const applied = useAppliedSuggestion(scope, { commentId: comment.id, block });
   const label = count > 1 ? `Alternative ${block + 1} of ${count}` : undefined;
   if (applied)
     return (
@@ -105,14 +136,14 @@ function SuggestionActions({
         data-unavailable={problem ? '' : undefined}
         title={problem ?? 'Review the change, then commit it to the PR’s branch'}
         onClick={() => {
-          if (!problem) setConfirming(true);
+          if (!problem) onApply();
         }}
       >
         <GitCommitHorizontal size={14} aria-hidden="true" />
         Apply…
       </Button>
       {inBatch ? (
-        <Button size="sm" variant="ghost" data-suggestion-batch="remove" onClick={() => suggestionBatch.remove(prUrl, [pick])}>
+        <Button size="sm" variant="ghost" data-suggestion-batch="remove" onClick={() => suggestionBatch.remove(scope, [pick])}>
           <ListMinus size={14} aria-hidden="true" />
           Remove from batch
         </Button>
@@ -125,7 +156,7 @@ function SuggestionActions({
           data-unavailable={problem || batchReason ? '' : undefined}
           title={problem ?? batchReason ?? 'Collect it with other suggestions into one commit'}
           onClick={() => {
-            if (suggestion && !batchReason) suggestionBatch.add(prUrl, suggestion);
+            if (suggestion && !batchReason) suggestionBatch.add(scope, suggestion);
           }}
         >
           <ListPlus size={14} aria-hidden="true" />
@@ -136,9 +167,6 @@ function SuggestionActions({
         <p className="comment-suggestion-reason" data-suggestion-reason>
           {problem ?? batchReason}
         </p>
-      )}
-      {confirming && (
-        <SuggestionCommitDialog prUrl={prUrl} picks={[pick]} onClose={() => setConfirming(false)} />
       )}
     </div>
   );
@@ -155,13 +183,19 @@ type DialogState =
  */
 export function SuggestionCommitDialog({
   prUrl,
+  scope,
+  access,
   picks,
   onClose,
 }: {
   prUrl: string;
+  scope: SuggestionScope;
+  /** The latest push access. Lost while the dialog is open: it says why, and Commit stays disabled. */
+  access: PushAccess | undefined;
   picks: SuggestionPick[];
   onClose: () => void;
 }) {
+  const lost = access && !access.canPush ? (access.reason ?? 'You can’t commit to this PR’s branch.') : undefined;
   const [state, setState] = useState<DialogState>({ kind: 'loading' });
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -194,13 +228,13 @@ export function SuggestionCommitDialog({
   const preview = state.kind === 'ready' ? state.preview : undefined;
   const count = preview?.files.reduce((n, f) => n + f.suggestions.length, 0) ?? picks.length;
   async function commit() {
-    if (!preview || busy || !message.trim() || preview.needsWorkflow) return;
+    if (!preview || busy || !message.trim() || preview.needsWorkflow || lost) return;
     setBusy(true);
     setFailure(undefined);
     try {
       const result = await window.electronAPI.commitSuggestions({ prUrl, picks, headSha: preview.headSha, message, digest: preview.digest });
-      suggestionBatch.markApplied(prUrl, picks, result.oid);
-      pushAccess.expire(prUrl);
+      suggestionBatch.markApplied(scope, picks, result.oid);
+      pushAccess.expire(scope);
       toast.add({
         title: `Committed ${result.oid.slice(0, 7)} to ${preview.headBranch}`,
         description: result.unresolved.length
@@ -235,6 +269,11 @@ export function SuggestionCommitDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="review-submit-body suggestion-commit-body">
+          {lost && (
+            <div className="suggestion-commit-refusal" role="alert" data-suggestion-refusal="access">
+              <p>{lost}</p>
+            </div>
+          )}
           {shown && (
             <div className="suggestion-commit-refusal" role="alert" data-suggestion-refusal={shown.moved ? 'moved' : shown.workflow ? 'workflow' : ''}>
               {shown.workflow ? (
@@ -321,7 +360,7 @@ export function SuggestionCommitDialog({
             <Button
               size="sm"
               data-suggestion-commit
-              disabled={!preview || busy || !message.trim() || preview.needsWorkflow || !!shown?.moved}
+              disabled={!preview || busy || !message.trim() || preview.needsWorkflow || !!shown?.moved || !!lost}
               onClick={() => void commit()}
             >
               {busy ? 'Committing…' : preview ? `Commit to ${preview.headBranch}` : 'Commit'}
@@ -355,13 +394,17 @@ export function SuggestionBatchBar({ urls }: { urls: readonly string[] }) {
   );
 }
 function OneBatchBar({ prUrl, several }: { prUrl: string; several: boolean }) {
-  const batch = useSuggestionBatch(prUrl);
+  const scope = useSuggestionScope(prUrl);
+  const batch = useSuggestionBatch(scope);
+  const access = usePushAccess(batch.length ? scope : undefined);
   // The batch as it was when Commit… opened: the confirmation shows and commits that set.
   const [confirming, setConfirming] = useState<SuggestionPick[]>();
+  // Each bar registers its own command: another view unmounting never takes this one's away.
+  const commandScope = useId();
   const number = prUrl.split('/').pop();
   const open = () => setConfirming(batch.map(({ threadId, commentId, block }) => ({ threadId, commentId, block })));
   useCommandScope(
-    `suggestion-batch:${prUrl}`,
+    `suggestion-batch:${commandScope}`,
     batch.length
       ? [
           {
@@ -376,10 +419,10 @@ function OneBatchBar({ prUrl, several }: { prUrl: string; several: boolean }) {
         ]
       : []
   );
-  const dialog = confirming && (
-    <SuggestionCommitDialog prUrl={prUrl} picks={confirming} onClose={() => setConfirming(undefined)} />
+  const dialog = scope && confirming && (
+    <SuggestionCommitDialog prUrl={prUrl} scope={scope} access={access} picks={confirming} onClose={() => setConfirming(undefined)} />
   );
-  if (!batch.length) return dialog || null;
+  if (!scope || !batch.length) return dialog || null;
   return (
     <div className="suggestion-batch-bar" role="region" aria-label="Suggestion batch" data-suggestion-batch-bar={prUrl}>
       <span>
@@ -389,7 +432,7 @@ function OneBatchBar({ prUrl, several }: { prUrl: string; several: boolean }) {
       <Button size="sm" data-suggestion-batch-commit onClick={open}>
         Commit…
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => suggestionBatch.clear(prUrl)}>
+      <Button size="sm" variant="ghost" onClick={() => suggestionBatch.clear(scope)}>
         Clear
       </Button>
       {dialog}

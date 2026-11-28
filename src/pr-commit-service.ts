@@ -133,6 +133,26 @@ export function editableText(path: string, bytes: Buffer): string {
   return text;
 }
 
+/**
+ * The threads query. GitHub fails a `nodes(ids:)` lookup whose thread was deleted with NOT_FOUND under `nodes`, and still
+ * answers the rest: that partial answer is used, so the deleted thread is refused by name like any missing one.
+ */
+async function threadsAnswer(client: CommitGraphql, variables: Record<string, unknown>): Promise<ThreadsAnswer> {
+  try {
+    return await client.graphql<ThreadsAnswer>(THREADS_QUERY, variables);
+  } catch (error) {
+    const partial = error as { data?: ThreadsAnswer; errors?: { type?: string; path?: readonly (string | number)[] }[] };
+    if (
+      partial.data?.repository &&
+      Array.isArray(partial.data.nodes) &&
+      partial.errors?.length &&
+      partial.errors.every((e) => e.type === 'NOT_FOUND' && e.path?.[0] === 'nodes')
+    )
+      return partial.data;
+    throw error;
+  }
+}
+
 /** What a commit writes, as one hash: each file's path and new bytes, in order. The confirmation's copy must match. */
 function changesDigest(changes: readonly PreparedFile[]) {
   const hash = createHash('sha256');
@@ -149,12 +169,7 @@ export function createPrCommitService(deps: PrCommitDeps) {
     if (!state.headRepo) refuse('The PR’s branch is in a repository that no longer exists.');
     if (expectedHead && state.headSha !== expectedHead) refuse(SUGGESTION_HEAD_MOVED);
     const ids = [...new Set(req.picks.map((pick) => pick.threadId))];
-    const answer = await client.graphql<ThreadsAnswer>(THREADS_QUERY, {
-      owner: target.owner,
-      repo: target.repo,
-      number: target.pull_number,
-      ids,
-    });
+    const answer = await threadsAnswer(client, { owner: target.owner, repo: target.repo, number: target.pull_number, ids });
     const pr = answer.repository?.pullRequest;
     if (!pr) refuse('GitHub could not find this PR. Check your repository access.');
     const head = pr.headRefOid;
@@ -170,7 +185,9 @@ export function createPrCommitService(deps: PrCommitDeps) {
     for (const pick of req.picks) {
       const thread = threads.get(pick.threadId);
       if (!thread || thread.pullRequest?.url.toLowerCase() !== req.prUrl.toLowerCase())
-        refuse('A suggestion’s thread isn’t on this PR anymore. Refresh the comments.');
+        refuse(
+          `The thread of the suggestion${thread ? ` on ${thread.path}` : ''} was deleted or isn’t on this PR anymore. Refresh the comments.`
+        );
       const comment = thread.comments.nodes.find((c) => c.id === pick.commentId);
       if (!comment)
         refuse(

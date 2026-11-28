@@ -329,7 +329,7 @@ void test('overlapping suggestions, two alternatives of one comment, or a thread
     /one suggestion from each comment/
   );
   const elsewhere = fixture({ threads: [thread('T1', 'src/a.ts', { pullRequest: { url: 'https://github.com/o/r/pull/8' } })] });
-  await assert.rejects(elsewhere.service.commit(elsewhere.client, write()), /isn’t on this PR/);
+  await assert.rejects(elsewhere.service.commit(elsewhere.client, write()), /isn’t on this PR anymore/);
   for (const f of [overlap, alternatives, elsewhere]) assert.equal(f.mutations.length, 0);
 });
 
@@ -449,4 +449,24 @@ void test('a comment past the first 100 of its thread says the thread is too lon
   await assert.rejects(f.service.commit(f.client, write()), /more than 100 comments/);
   const gone = fixture({ threads: [thread('T1', 'src/a.ts', {}, [])] });
   await assert.rejects(gone.service.commit(gone.client, write()), /was deleted/);
+});
+
+void test('a deleted thread is refused by name, from GitHub’s partial answer', async () => {
+  const f = fixture();
+  const graphql = f.client.graphql;
+  f.client.graphql = async <T>(query: string, variables?: Record<string, unknown>): Promise<T> => {
+    if (query.startsWith('mutation')) return graphql<T>(query, variables);
+    // As Octokit's GraphqlResponseError carries it: the data GitHub sent, and its errors.
+    throw Object.assign(new Error('Could not resolve to a node with the global id of \'T1\''), {
+      data: { repository: { pullRequest: { url: PR, headRefOid: HEAD, headRefName: 'feature' } }, nodes: [null] },
+      errors: [{ type: 'NOT_FOUND', path: ['nodes', 0] }],
+    });
+  };
+  await assert.rejects(f.service.commit(f.client, write()), /thread of the suggestion was deleted or isn’t on this PR anymore/);
+  assert.equal(f.mutations.length, 0);
+  // Any other failure is GitHub's own.
+  f.client.graphql = async () => {
+    throw Object.assign(new Error('Something went wrong'), { errors: [{ type: 'INTERNAL' }] });
+  };
+  await assert.rejects(f.service.commit(f.client, write()), /Something went wrong/);
 });
