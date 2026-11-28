@@ -53,6 +53,8 @@ import { useCopyToClipboard } from '@/lib/use-copy';
 import { countRender } from '@/lib/render-count';
 import { extractShikiStyles, type CommentCallbacks } from '@/components/shared-diff-utils';
 import type { DiffHunk, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
+import { suggestTarget, type SelectionPlace, type SuggestionChat } from '@/lib/selection-suggest';
+import { useChatProviderProblem } from '@/lib/use-chat-available';
 
 export interface SlideViewProps {
   presentation?: 'narrative' | 'code';
@@ -76,6 +78,8 @@ export interface SlideViewProps {
   onAskQuestion?: () => void;
   onExplore?: () => void;
   onAskAboutSelection?: (quotedCode: string) => void;
+  /** The topic chat's model, for Suggest a change… on a selected line (#405, phase 5). Needs comments too. */
+  suggestionChat?: SuggestionChat;
   viewMode?: 'split' | 'focus';
   fileMetadataMap?: Map<string, FileMetadata>;
   gitFileUrlBase?: string | null;
@@ -449,6 +453,7 @@ export function SlideView({
   onAskQuestion,
   onExplore,
   onAskAboutSelection,
+  suggestionChat,
   viewMode = 'split',
   fileMetadataMap,
   gitFileUrlBase,
@@ -846,12 +851,24 @@ export function SlideView({
     </div>
   );
 
+  // Suggest a change… (#405, phase 5): the bar is the slide's; the file block the selection is in drafts it.
+  const suggestProvider = useChatProviderProblem(suggestionChat?.provider);
+  const selectionSuggest =
+    suggestionChat && commentCallbacks
+      ? {
+          problem: (place: SelectionPlace) =>
+            suggestProvider ?? suggestTarget(place.scope)?.problem(place) ?? 'Select new lines in one of this topic’s files.',
+          onSuggest: (place: SelectionPlace, instruction: string) =>
+            suggestTarget(place.scope)?.suggest(place, instruction),
+        }
+      : undefined;
   const diffContent = (
     <div ref={rightPanelRef} className="review-code relative px-6 py-10 flex flex-col gap-5">
       {onAskAboutSelection && (
         <ReviewSelectionActions
           containerRef={rightPanelRef}
           onAsk={onAskAboutSelection}
+          suggest={selectionSuggest}
           resetKey={JSON.stringify([slideNumber, diffLayout, fileExpansion, narrowPane, hasRightSlot])}
         />
       )}
@@ -1019,6 +1036,7 @@ export function SlideView({
             hiddenContext={context?.size ? context : undefined}
             onOpenHidden={openHidden}
             commentCallbacks={commentCallbacks}
+            suggestionChat={suggestionChat}
             stickyUnder={headerRef}
             fileViewed={viewed || !!part?.mixed}
             markFileLabel={partLabel === undefined ? undefined : 'Mark this part seen'}

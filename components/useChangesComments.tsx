@@ -230,6 +230,24 @@ export function useChangesComments({
     setError('');
     openComposer({ ...locationOf(range), ...(suggest ? { suggest: true as const } : {}) });
   }
+  /** The composer's draft key at a location: its text, and a chat-drafted suggestion for it (#405), are kept by it. */
+  const composerKey = (where: Location) =>
+    `${account}:${activeKey}:${where.startSide ?? ''}:${where.side}:${where.startLine ?? ''}:${where.line}`;
+  /**
+   * Opens the composer on the selected lines for a chat-drafted suggestion (#405, phase 5), and returns its key and the
+   * lines the suggestion replaces; or why the lines cannot take one. The composer starts without a suggestion: the
+   * drafted one goes in when it arrives, if the lines still read the same.
+   */
+  function beginDrafted(range: SelectedLineRange): { key: string; where: Location; lines: readonly string[] } | { problem: string } {
+    const problem = canComment ? suggestionProblem(range) : 'Connect GitHub and open a current, open PR to suggest a change.';
+    if (problem) return { problem };
+    const where = locationOf(range);
+    const lines = suggestionSource?.(where).lines;
+    if (!lines) return { problem: 'These lines can’t take a suggestion.' };
+    setError('');
+    openComposer(where);
+    return { key: composerKey(where), where, lines };
+  }
   const renderAnnotation = ({ metadata }: DiffLineAnnotation<Annotation>) => (
     <>
       {metadata.threads.map(renderThread)}
@@ -275,7 +293,7 @@ export function useChangesComments({
       {metadata.composer && path && (snapshot || brief) && (
         <ChangesCommentComposer
           key={`${activeKey}:${metadata.composer.startSide ?? ''}:${metadata.composer.side}:${metadata.composer.startLine ?? ''}:${metadata.composer.line}`}
-          draftKey={`${account}:${activeKey}:${metadata.composer.startSide ?? ''}:${metadata.composer.side}:${metadata.composer.startLine ?? ''}:${metadata.composer.line}`}
+          draftKey={composerKey(metadata.composer)}
           label={`Comment on ${briefLines(metadata.composer)} · ${brief?.pin.view === 'combined' ? 'Combined stack' : `PR #${(url || (brief?.pin.url ?? '')).split('/').pop()}`}`}
           onCancel={() => setComposer(null)}
           suggestionSource={suggestionSource?.(metadata.composer)}
@@ -399,6 +417,7 @@ export function useChangesComments({
     renderAnnotation,
     renderThread,
     begin,
+    beginDrafted,
     suggestionProblem,
     writable,
     canComment,

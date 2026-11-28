@@ -12,7 +12,12 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { File } from '@pierre/diffs/react';
 import { parseDiffFromFile, type DiffFileInput, type FileDiffMetadata, type FileDiffOptions, type SelectedLineRange } from '@pierre/diffs';
 import { Bot, CheckCheck, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
-import { suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
+import { selectionFitsLines, suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
+import { rememberedChatContextBudget, rememberedChatModel } from '../lib/chat-preferences';
+import { useChatProviderProblem } from '../lib/use-chat-available';
+import { draftSuggestion, offerSuggestion, takeChatSuggestion, useChatSuggestionOffer } from '../lib/use-suggestion-draft';
+import type { SelectionSuggest } from './ReviewSelectionActions';
+import type { SelectionPlace } from '../lib/selection-suggest';
 import { useCommandScope } from '../lib/command-center';
 import { toast } from './ui/toast';
 import { parsePatchValidLines } from '../lib/diff-lines';
@@ -538,6 +543,70 @@ export function PrFileInspection({
         ]
       : []
   );
+  // Suggest a change… (#405, phase 5): chat drafts replacement text for the selected new lines, with file chat's model.
+  const chatChoice = rememberedChatModel(prefs, 'file');
+  const providerProblem = useChatProviderProblem(chatChoice.provider);
+  const selectedRange = (place: SelectionPlace): SelectedLineRange | string => {
+    if (place.path && place.path !== entry.file.path) return 'Select lines in one file.';
+    if (!place.lines.length) return 'Select new lines in the diff to suggest a change.';
+    if (place.lines.some((row) => row.type === 'deletion')) return 'Suggestions replace new lines. Select lines on the new side.';
+    const numbers = place.lines.map((row) => row.line);
+    return { start: Math.min(...numbers), end: Math.max(...numbers), side: 'additions' };
+  };
+  const draftable = !commit && !combined && !compactMove && !contents?.lfs;
+  const selectionSuggest: SelectionSuggest | undefined = draftable
+    ? {
+        problem: (place) => {
+          if (providerProblem) return providerProblem;
+          const range = selectedRange(place);
+          return typeof range === 'string' ? range : comments.suggestionProblem(range);
+        },
+        onSuggest: (place, instruction) => {
+          const range = selectedRange(place);
+          const opened = typeof range === 'string' ? { problem: range } : comments.beginDrafted(range);
+          if ('problem' in opened) {
+            toast.add({ title: 'Can’t suggest a change here', description: opened.problem });
+            return;
+          }
+          void draftSuggestion(opened.key, {
+            url: entry.snapshot.url,
+            path: entry.file.path,
+            baseSha: entry.snapshot.metadata.baseSha,
+            headSha: entry.snapshot.metadata.headSha,
+            startLine: opened.where.startLine ?? opened.where.line,
+            line: opened.where.line,
+            lines: [...opened.lines],
+            ...(instruction ? { instruction } : {}),
+            provider: chatChoice.provider,
+            model: chatChoice.model,
+            effort: prefs.effort,
+            contextTokens: rememberedChatContextBudget(prefs),
+          });
+        },
+      }
+    : undefined;
+  // Use as suggestion (file chat): the answer's lines go into the composer on the selection, if they still read as
+  // selected at this head. Otherwise nothing is inserted, and the reader is told why.
+  const chatOffer = useChatSuggestionOffer(activeKey);
+  useEffect(() => {
+    // It waits for the file's text, which it checks the lines against.
+    if (!chatOffer || !contents) return;
+    takeChatSuggestion(activeKey, chatOffer.id);
+    const range: SelectedLineRange = { start: chatOffer.startLine, end: chatOffer.line, side: 'additions' };
+    const opened = draftable ? comments.beginDrafted(range) : { problem: 'Suggestions aren’t available in this view.' };
+    if ('problem' in opened) {
+      toast.add({ title: 'Can’t use this as a suggestion', description: opened.problem });
+      return;
+    }
+    if (!selectionFitsLines(chatOffer.code, opened.lines)) {
+      toast.add({
+        title: 'Can’t use this as a suggestion',
+        description: 'The selected lines changed since you asked, so the suggestion wasn’t inserted.',
+      });
+      return;
+    }
+    offerSuggestion(opened.key, { lines: chatOffer.lines, sent: opened.lines, label: chatOffer.label });
+  }, [chatOffer, contents]);
   // Focused sections (#564): which section of the PR's explanation shows each part of this file. One PR's own changes
   // only, at the explanation's head; markers never change the lines shown.
   const explainedSource = useContext(ExplainedChangesContext);
@@ -959,7 +1028,13 @@ export function PrFileInspection({
           )}
           {!showingPreview && (
             <div ref={code} className="changes-code">
-              <ReviewSelectionActions containerRef={code} resetKey={activeKey} onAsk={ask} path={entry.file.path} />
+              <ReviewSelectionActions
+                containerRef={code}
+                resetKey={activeKey}
+                onAsk={ask}
+                path={entry.file.path}
+                suggest={selectionSuggest}
+              />
               {parts && !unchangedMove && (
                 <ChangesDiff
                   key={activeKey}

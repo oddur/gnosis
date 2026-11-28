@@ -101,6 +101,7 @@ export function ChatConversation({
   onOpenTraceStep,
   citations,
   onAskAboutSelection,
+  answerActions,
   empty,
 }: {
   conversationId: string;
@@ -113,6 +114,8 @@ export function ChatConversation({
   citations?: ChatCitationSource;
   /** Code selected in an answer's diff, to quote in the next question. */
   onAskAboutSelection?: (selection: string) => void;
+  /** More actions on a finished answer, after Copy, such as file chat's Use as suggestion. */
+  answerActions?: (message: ChatMessage, index: number) => ReactNode;
   empty: ReactNode;
 }) {
   useEffect(() => void ChatMarkdown.preload(), []);
@@ -182,6 +185,7 @@ export function ChatConversation({
                         {message.role === 'assistant' && !message.isStreaming && (
                           <MessageFooter className="chat-message-actions">
                             {message.content && <AnswerCopy content={message.content} />}
+                            {answerActions?.(message, index)}
                             {(message.error || message.stopped) && index === messages.length - 1 && onRetry && (
                               <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRetry(message.id)}>
                                 <RotateCcw size={14} />

@@ -70,6 +70,7 @@ import type { ChatCitationSource } from './ChatCitation';
 import { DiffAppearanceMenu } from './DiffAppearanceMenu';
 import { useChangesComments } from './useChangesComments';
 import { PrFileChat } from './PrFileChat';
+import { offerChatSuggestion } from '../lib/use-suggestion-draft';
 import { Button } from './ui/button';
 import { changesRevision, type PrChanges } from '../lib/pr-changes';
 import { staleDiffRefresh } from '../lib/use-stale-diff-refresh';
@@ -1800,6 +1801,27 @@ export function PrChangesView({
               jumpToLines(target, { line: step.startLine, endLine: step.endLine, side: step.side });
             }}
             citations={chatCitations}
+            onUseSuggestion={(suggestion) => {
+              // The answer is about the revision its conversation is on; at another head its lines may differ.
+              const target = entries.find(
+                (e) =>
+                  !e.snapshot.comparison &&
+                  !e.snapshot.stackComparison &&
+                  e.snapshot.url === chatRequest.url &&
+                  e.file.path === chatRequest.path &&
+                  e.snapshot.metadata.headSha === chatRequest.headSha &&
+                  e.snapshot.metadata.baseSha === chatRequest.baseSha
+              );
+              if (!target) {
+                toast.add({
+                  title: 'Can’t use this as a suggestion',
+                  description: 'The PR changed since this answer, so the suggestion wasn’t inserted. Ask again on the current changes.',
+                });
+                return;
+              }
+              offerChatSuggestion(viewKey(target), { ...suggestion, label: 'chat' });
+              jumpToLines(target, { line: suggestion.startLine, endLine: suggestion.line, side: 'after' });
+            }}
           />
         )}
       </div>

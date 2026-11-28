@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  answerSuggestion,
   applySuggestions,
+  chatAnswerSuggestion,
+  draftedLinesCurrent,
+  parseDraftedSuggestion,
+  selectionFitsLines,
   hasSuggestion,
   draftSuggestionTarget,
   hunkTargetLines,
@@ -191,4 +196,73 @@ void test('a draft’s target lines are the lines saved with it, or a one-line s
   assert.deepEqual(draftSuggestionTarget({ side: 'RIGHT', line: 4, codeSnippet: 'x' }), ['x']);
   assert.equal(draftSuggestionTarget({ side: 'RIGHT', line: 4, codeSnippet: '' }), undefined, 'an empty snippet is not an empty line');
   assert.equal(draftSuggestionTarget({ side: 'RIGHT', line: 5, startLine: 4, codeSnippet: 'x' }), undefined);
+});
+
+void test('a drafted suggestion is the one block between the replacement tags, verbatim', () => {
+  assert.deepEqual(parseDraftedSuggestion('Guards the empty list.\n<replacement>\nif (!items.length) return [];\nreturn items;\n</replacement>\n'), {
+    ok: true,
+    lines: ['if (!items.length) return [];', 'return items;'],
+  });
+  // Fences inside the block are the replacement's own text, of any length.
+  assert.deepEqual(parseDraftedSuggestion('<replacement>\n```ts\nx();\n````\n</replacement>'), {
+    ok: true,
+    lines: ['```ts', 'x();', '````'],
+  });
+  // CRLF answers lose their carriage returns; indentation stays; tags may be indented.
+  assert.deepEqual(parseDraftedSuggestion('Done.\r\n  <replacement>\r\n    a();\r\n\r\n  </replacement>\r\n'), {
+    ok: true,
+    lines: ['    a();', ''],
+  });
+  // An empty block deletes the lines.
+  assert.deepEqual(parseDraftedSuggestion('<replacement>\n</replacement>'), { ok: true, lines: [] });
+});
+
+void test('a drafted suggestion fails closed: no block, several, or one cut off', () => {
+  const reason = (answer: string) => {
+    const result = parseDraftedSuggestion(answer);
+    return result.ok ? 'ok' : result.reason;
+  };
+  assert.equal(reason('I would leave this as it is.'), 'missing');
+  assert.equal(reason('```ts\nx();\n```'), 'missing', 'a fenced block is not the replacement');
+  assert.equal(reason('<replacement>\na\n</replacement>\nor\n<replacement>\nb\n</replacement>'), 'several');
+  assert.equal(reason('<replacement>\na\n<replacement>\nb\n</replacement>'), 'several');
+  assert.equal(reason('<replacement>\na();'), 'unclosed');
+  assert.equal(reason('</replacement>\na\n<replacement>'), 'unclosed');
+  // A tag inside a line of code is text, not a tag.
+  assert.equal(reason('<replacement>\nconst s = "<replacement>";\n</replacement>'), 'ok');
+});
+
+void test('a chat answer offers a suggestion only with exactly one closed suggestion block', () => {
+  assert.deepEqual(chatAnswerSuggestion('Try:\n```suggestion\nreturn retry();\n```\nThat keeps the backoff.'), ['return retry();']);
+  assert.deepEqual(chatAnswerSuggestion('````suggestion\n```js\nx\n```\n````'), ['```js', 'x', '```']);
+  assert.equal(chatAnswerSuggestion('```ts\nreturn retry();\n```'), undefined);
+  assert.equal(chatAnswerSuggestion('```suggestion\na\n```\n```suggestion\nb\n```'), undefined);
+  assert.equal(chatAnswerSuggestion('```suggestion\na\n'), undefined, 'an unclosed block may be cut off');
+});
+
+void test('a selection still fits its lines when each selected piece reads the same', () => {
+  const lines = ['  const items = load();', '  if (!items) return;', '  return items.map(f);'];
+  assert.equal(selectionFitsLines('items = load();\n  if (!items) return;\n  return items', lines), true);
+  assert.equal(selectionFitsLines('load()', [lines[0]]), true);
+  assert.equal(selectionFitsLines('items = load();\n  if (!items) throw;\n  return items', lines), false);
+  assert.equal(selectionFitsLines('items = load();\n  if (!items) return;', lines), false, 'a line count differs');
+  assert.equal(selectionFitsLines('a\r\nb', ['xa', 'by']), true);
+  assert.equal(selectionFitsLines('', []), false);
+  assert.equal(draftedLinesCurrent(['a', 'b\r'], ['a', 'b']), true);
+  assert.equal(draftedLinesCurrent(['a', 'b'], ['a', 'c']), false);
+  assert.equal(draftedLinesCurrent(['a'], undefined), false);
+  assert.equal(draftedLinesCurrent(['a'], ['a', 'b']), false);
+});
+
+void test('Use as suggestion needs a finished answer to a question about new lines of the file', () => {
+  const question = { role: 'user' as const, content: 'Handle empty?', selection: 'After lines 4–5 of src/a.ts:\nx\ny' };
+  const answer = { role: 'assistant' as const, content: 'Yes:\n```suggestion\nx ?? []\ny\n```' };
+  assert.deepEqual(answerSuggestion([question, answer], 1, 'src/a.ts'), { startLine: 4, line: 5, code: 'x\ny', lines: ['x ?? []', 'y'] });
+  assert.equal(answerSuggestion([question, answer], 1, 'src/b.ts'), undefined, 'another file');
+  assert.equal(answerSuggestion([{ ...question, selection: 'Before line 4 of src/a.ts:\nx' }, answer], 1, 'src/a.ts'), undefined);
+  assert.equal(answerSuggestion([{ ...question, selection: 'x' }, answer], 1, 'src/a.ts'), undefined, 'no location');
+  assert.equal(answerSuggestion([{ ...question, selection: undefined }, answer], 1, 'src/a.ts'), undefined);
+  assert.equal(answerSuggestion([question, { ...answer, isStreaming: true }], 1, 'src/a.ts'), undefined);
+  assert.equal(answerSuggestion([question, { ...answer, error: 'cut' }], 1, 'src/a.ts'), undefined);
+  assert.equal(answerSuggestion([question, { ...answer, content: 'No change needed.' }], 1, 'src/a.ts'), undefined);
 });

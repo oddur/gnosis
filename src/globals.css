@@ -2544,6 +2544,14 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .review-selection-actions button:hover { background:var(--accent); color:var(--accent-foreground); }
 .review-selection-actions .review-selection-ask { background:var(--primary); color:var(--primary-foreground); }
 .review-selection-actions .review-selection-ask:hover { background:var(--primary); color:var(--primary-foreground); filter:brightness(.93); }
+.review-selection-actions button[data-unavailable] { opacity:.5; cursor:not-allowed; }
+.review-selection-actions button[data-unavailable]:hover { background:transparent; color:inherit; }
+/* Suggest a change… (#405): the optional instruction replaces the actions, on one line. */
+.review-selection-suggest { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding-left:4px; }
+.review-selection-suggest > svg { color:var(--muted-foreground); flex:none; }
+.review-selection-suggest input { width:min(28ch, 60vw); min-width:0; padding:4px 6px; border:1px solid var(--input); border-radius:4px; background:var(--background); color:var(--foreground); font:inherit; }
+.review-selection-suggest input:focus-visible { outline:2px solid var(--ring); outline-offset:-1px; }
+.review-selection-note { flex-basis:100%; max-width:40ch; padding:2px 4px; color:var(--muted-foreground); font-size:var(--type-caption); }
 
 /* Failed settings writes retain their draft and expose a local recovery action. */
 .settings-save-error,.settings-load-error { border:1px solid var(--border); border-radius:5px; padding:12px; font-size:var(--type-control); line-height:1.6; overflow-wrap:anywhere; }
@@ -3021,6 +3029,12 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .changes-comment-composer label { display:block;font-weight:600;margin-bottom:8px;overflow-wrap:anywhere; }
 .changes-comment-composer textarea { display:block;width:100%;min-height:96px;resize:vertical;padding:10px;background:var(--background);border:1px solid var(--input);border-radius:var(--radius);font:var(--type-body)/1.6 var(--font-sans); }
 .changes-comment-help { color:var(--muted-foreground);margin-block:8px;font-size:var(--type-caption); }
+/* A chat-drafted suggestion in a composer (#405): drafting, its generated label, or why it wasn't inserted. Quiet: a caption line with the Bot icon. */
+.drafted-suggestion { display:flex; align-items:center; gap:6px; margin-block:8px 0; color:var(--muted-foreground); font-size:var(--type-caption); }
+.drafted-suggestion > svg { flex:none; }
+.drafted-suggestion > span { flex:1; min-width:0; }
+.drafted-suggestion strong { color:var(--foreground); font-weight:600; }
+.drafted-suggestion[role=alert] { color:var(--foreground); }
 .changes-comment-buttons { display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px; }
 .changes-pending-comment { padding-top:8px;white-space:normal;font-family:var(--font-sans); }
 .changes-pending-comment > span { padding-inline:12px;color:var(--muted-foreground);font-size:var(--type-caption); }
