@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -47,30 +47,46 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
+  // Clicks the visible button with this text or label, once it shows.
   const click = async (label: string) => {
-    await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
-    );
-    await sleep(60);
+    const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`);
+    await js(`(()=>{const e=${find};e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`);
   };
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
-  const settle = async () => {
-    await js(frames);
-    await sleep(200);
-    await js(frames);
+  // Settled signals (lib/test-settled.ts): Changes' stream is still with its rows drawn at their measured heights, and
+  // each diff has read its pinned headers for where the view is now. An Explanation topic has no stream.
+  const settle = async (stream = true) => {
+    if (stream) await waitSettled(win.webContents, 'diff-stream');
+    await waitSettled(win.webContents, 'pinned-headers');
+  };
+  // A file chosen in the tree is held in place for 1.5 s (components/CommitDiffStream.tsx): a scroll of the check's own
+  // waits until the stream lets go, or the hold would put the file back.
+  const released = () => waitSettled(win.webContents, 'diff-stream-hold');
+  // Input sent, and handled: input and scripts reach the page on separate channels, and input can come later on a busy
+  // runner, so a check made after input waits for the page to have handled it.
+  let sent = 0;
+  const handled = () => wait(`window.__inputs>=${sent}`);
+  const countInputs = () => js(`if(window.__inputs===undefined){window.__inputs=0;addEventListener('keyup',()=>window.__inputs++,true);addEventListener('mouseup',()=>window.__inputs++,true)}void 0`);
+  const typeKey = async (keyCode: string, char: string) => {
+    await countInputs();
+    sent = (await js<number>('window.__inputs')) + 1;
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
+    win.webContents.sendInputEvent({ type: 'char', keyCode: char });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
+    await handled();
   };
   const shots = !!process.env.GNOSIS_NOISE_SHOTS;
   const capture = async (name: string, rect: string) => {
     if (!shots) return;
     for (const dark of [false, true]) {
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
-      await settle();
+      await js(frames);
       const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
       const png = (await win.webContents.capturePage(r)).toPNG().toString('base64');
       console.log(`NOISESHOT ${name}-${dark ? 'dark' : 'light'} ${png}`);
     }
     await js(`document.documentElement.classList.toggle('dark',false)`);
-    await settle();
   };
   /** An element's box, padded and kept inside the window. */
   const box = (selector: string, pad = 8, extra = 0) =>
@@ -79,6 +95,7 @@ void app.whenReady().then(async () => {
   const row = (path: string) => `.commit-stream-row[data-file=${JSON.stringify(path)}]`;
   /** Scrolls the Changes stream so `selector` sits `offset` px below its top. */
   const scrollTo = async (selector: string, offset = 80) => {
+    await released();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing '+${JSON.stringify(selector)});s.scrollTop+=e.getBoundingClientRect().top-s.getBoundingClientRect().top-${offset}})()`);
     await settle();
   };
@@ -179,6 +196,8 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector(${JSON.stringify(row('src/noise/format.ts') + ' [data-noise-file] [data-noise-show]')}).click()`);
     await wait(`!document.querySelector(${JSON.stringify(row('src/noise/format.ts') + ' [data-noise-file]')})`);
     await settle();
+    // Its lines render as the diff draws them.
+    await wait(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/format.ts'))})).some(e=>e.textContent.includes('return total(values) / values.length;')&&e.getBoundingClientRect().height>0)`).catch(() => undefined);
     assert.equal(await shownText('src/noise/format.ts', 'return total(values) / values.length;'), true, 'Show changes shows the reformatted code');
     assert.equal(await js(`document.querySelectorAll(${JSON.stringify(row('src/noise/format.ts') + ' [data-noise-bar]')}).length`), 0, 'and no hunk stays hidden');
 
@@ -215,6 +234,8 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
     await wait(`![...document.querySelectorAll(${JSON.stringify(row('src/noise/mixed.ts') + ' [data-noise-bar]')})].some(e=>e.getAttribute('data-noise-bar')==='Formatting only')`);
     await settle();
+    // Its lines render as the diff draws them.
+    await wait(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).some(e=>e.textContent.includes("export const base = join('a', 'b');")&&e.getBoundingClientRect().height>0)`).catch(() => undefined);
     assert.equal(await shownText('src/noise/mixed.ts', "export const base = join('a', 'b');"), true, 'The shown hunk renders its lines');
     await scrollTo(row('src/noise/mixed.ts') + ' .diff-hunk', 60);
     await capture('expanded-bar', box(row('src/noise/mixed.ts') + ' .diff-hunk', 0, 40));
@@ -314,19 +335,17 @@ void app.whenReady().then(async () => {
     await closeMenu();
     await openFile('src/noise/indent.py');
     await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/indent.py') + ' [data-noise-bar]')})`);
-    // The stream may still be settling on the file it opened: place the line, then measure.
-    for (let i = 0; i < 3; i++) {
-      await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/indent.py'))})).find(e=>e.textContent.includes('return total'));s.scrollTop+=l.getBoundingClientRect().top-s.getBoundingClientRect().top-240})()`);
+    // The stream may still be settling on the file it opened: once it lets go, place the line until it holds still, then
+    // measure.
+    await released();
+    for (let i = 0, still = 0; i < 20 && still < 2; i++) {
+      const off = await js<number>(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/indent.py'))})).find(e=>e.textContent.includes('return total'));const off=l.getBoundingClientRect().top-s.getBoundingClientRect().top-240;if(Math.abs(off)>1)s.scrollTop+=off;return off})()`);
       await settle();
+      still = Math.abs(off) > 1 ? 0 : still + 1;
     }
     const top = await js<number>(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/indent.py'))})).find(e=>e.textContent.includes('return total'));return Math.round(l.getBoundingClientRect().top-s.getBoundingClientRect().top)})()`);
     await js('document.activeElement?.blur()');
-    const press = async () => {
-      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W' });
-      win.webContents.sendInputEvent({ type: 'char', keyCode: 'w' });
-      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'W' });
-      await sleep(100);
-    };
+    const press = () => typeKey('W', 'w');
     await press();
     await wait(`window.electronAPI.loadPreferences().then(p=>!p.diffAppearance?.hideWhitespace&&!p.diffAppearance?.hideFormatting&&!p.diffAppearance?.hideComments)`);
     await wait(`!document.querySelector(${JSON.stringify(row('src/noise/indent.py') + ' [data-noise-bar]')})`);
@@ -348,10 +367,8 @@ void app.whenReady().then(async () => {
     assert.deepEqual(split.map((h) => h.bar), (await hunks('src/noise/mixed.ts')).map((h) => h.bar));
     assert.equal(split.filter((h) => h.bar).length, 2, 'Split: the comment-only and whitespace hunks are bars; the opened one stays open');
     assert.ok((await js<number>(`window.deepAll('[data-noise-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).length`)) >= 2, 'Split: the quiet line is dimmed on both sides');
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'U' });
-    win.webContents.sendInputEvent({ type: 'char', keyCode: 'u' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'U' });
-    await sleep(200);
+    await typeKey('U', 'u');
+    await wait("document.querySelector('.pr-changes')?.dataset.diffLayout==='unified'");
 
     // ── The setting is saved and survives a reload ──
     assert.deepEqual(
@@ -372,11 +389,11 @@ void app.whenReady().then(async () => {
       await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))})).find(e=>e.textContent.includes('return a - b;')&&e.dataset.lineType!=='change-deletion');s.scrollTop+=l.getBoundingClientRect().top-s.getBoundingClientRect().top-100})()`);
       await settle();
     };
-    // The stream may still settle on the file it just opened: aim again until the header pins.
+    // The stream holds the file it just opened, and may still settle: once it lets go, aim again until the header pins.
+    await released();
     for (let i = 0; i < 8; i++) {
       await pin();
       if (await js<boolean>(`!!document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' .diff-gap[data-hunk-header][data-stuck][data-live=scope]')})`)) break;
-      await sleep(300);
     }
     await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/mixed.ts') + ' .diff-gap[data-hunk-header][data-stuck][data-live=scope]')})`, 300).catch(async (error: unknown) => {
       console.log('PIN DEBUG', JSON.stringify(await js(`(()=>{const r=document.querySelector(${JSON.stringify(row('src/noise/mixed.ts'))});const s=document.querySelector('.commit-diff-stream');
@@ -424,7 +441,7 @@ void app.whenReady().then(async () => {
       'The topic shows the same hunks, counts and bars as Changes'
     );
     await js(`(()=>{const s=document.querySelector('.explanation-document');const h=document.querySelector(${JSON.stringify(topic + ' [data-noise-bar]')});s.scrollTop+=h.getBoundingClientRect().top-s.getBoundingClientRect().top-120})()`);
-    await settle();
+    await settle(false);
     await capture('explanation-bar', `(()=>{const b=document.querySelector(${JSON.stringify(topic)}).getBoundingClientRect();const s=document.querySelector('.explanation-document').getBoundingClientRect();return {x:Math.round(b.left),y:Math.round(s.top),width:Math.round(b.width),height:Math.round(Math.min(420,s.height))}})()`);
     // A topic's few hunks read the file's old text: the same import is quiet, and the new package shows.
     await js(`window.selectOption('[aria-label="Explanation section"]', '2')`);
@@ -444,12 +461,8 @@ void app.whenReady().then(async () => {
     await openChanges('syntax-large');
     await js(`window.longTasks=[];new PerformanceObserver(l=>window.longTasks.push(...l.getEntries().map(e=>Math.round(e.duration)))).observe({type:'longtask'});void 0`);
     await wait(`window.deepAll('.diff-gap-scope:not([data-provisional])').length>0`, 750);
-    // Let prefetch and comparisons run for a while, then read the numbers.
-    for (let i = 0; i < 60; i++) {
-      const done = await js<boolean>(`import('/lib/syntax-scope-client.ts').then(m=>m.noiseClassifyTimings.length>=40)`);
-      if (done) break;
-      await sleep(500);
-    }
+    // Let prefetch and comparisons run until 40 files are compared (30 s at most), then read the numbers.
+    await wait(`import('/lib/syntax-scope-client.ts').then(m=>m.noiseClassifyTimings.length>=40)`, 750).catch(() => undefined);
     const perf = await js<{
       noise: { classify: number; wait?: number; characters: number; priority?: string }[];
       parses: { parse: number; wait?: number; priority?: string }[];

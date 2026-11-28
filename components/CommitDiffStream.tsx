@@ -1,7 +1,7 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
+import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
 import type { PrChangeFile } from '../lib/pr-changes';
-import { useVirtualizerSettled } from '../lib/test-settled';
+import { registerSettled, useVirtualizerSettled } from '../lib/test-settled';
 import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor } from '../lib/diff-layout';
 
 export interface CommitDiffStreamHandle {
@@ -55,6 +55,16 @@ export function CommitDiffStream({
   const initial = useRef(initialPosition);
   const pending = useRef<{ key: string; offset: number; until: number; focus?: boolean; placed?: string } | undefined>(
     initial.current.key ? { ...initial.current, until: Date.now() + 1500 } : undefined
+  );
+  // The browser checks scroll the stream themselves only once the hold below has let go, as it does after 1.5 s or on
+  // the reader's wheel, pointer or key.
+  useEffect(
+    () =>
+      registerSettled('diff-stream-hold', () => {
+        const left = pending.current ? pending.current.until - Date.now() : 0;
+        return left > 0 ? `holding ${pending.current?.key} in place for ${left} ms more` : true;
+      }),
+    []
   );
   const current = useRef({ files, onPosition });
   current.current = { files, onPosition };

@@ -60,12 +60,15 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
+  // Clicks the visible button with this text or label, once it shows.
   const click = async (label: string) => {
-    await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
-    );
-    await sleep(50);
+    const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`);
+    await js(`(()=>{const e=${find};e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`);
   };
+  // A PR overview tab the reader chose shows.
+  const tabShown = (label: string) =>
+    wait(`[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()===${JSON.stringify(label)}&&t.getAttribute('aria-selected')==='true')`);
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   // GNOSIS_SYNTAX_SCOPE_SHOT=1 prints PNGs of the scope file as base64 lines, since Docker keeps no files.
   const shot = async (name: string, selector: string) => {
@@ -101,11 +104,33 @@ void app.whenReady().then(async () => {
       window.toMiddle=(p,i)=>{const s=window.stream();const section=window.stickyRow(p).querySelectorAll('.diff-hunk')[i];const r=section.getBoundingClientRect();
         s.scrollTop+=r.top-s.getBoundingClientRect().top+r.height/2};
       void 0;`);
+  // Settled signals (lib/test-settled.ts): the stream is still with its rows drawn at their measured heights, and each
+  // diff has read its pinned headers for where the view is now.
   const settle = async () => {
-    await js(frames);
-    await sleep(150);
-    await js(frames);
+    await waitSettled(win.webContents, 'diff-stream');
+    await waitSettled(win.webContents, 'pinned-headers');
   };
+  // A file chosen in the tree is held in place for 1.5 s (components/CommitDiffStream.tsx): a scroll of the check's own
+  // waits until the stream lets go, or the hold would put the file back.
+  const released = () => waitSettled(win.webContents, 'diff-stream-hold');
+  // The window has its new size, the page has heard of it, and the stream has laid out at it.
+  const resized = async (width: number, height: number) => {
+    win.setContentSize(width, height);
+    // A CI desktop can clamp the window to its screen: the size it got is the one to wait for.
+    await wait(`(()=>{const [w,h]=${JSON.stringify(win.getContentSize())};return innerWidth===w&&innerHeight===h})()`);
+    await wait(`import('/lib/resize-activity.ts').then(m=>!m.isResizing())`);
+    await settle();
+  };
+  // Nothing is left to read or parse for structure: every file near the still view has asked for its read, no view read
+  // waits or runs, and no parse is pending. What a file shows now is what it will show.
+  const structureIdle = async () => {
+    await settle();
+    await waitSettled(win.webContents, 'structure-reads', 30_000);
+    await wait(`Promise.all([import('/lib/use-syntax-contents.ts'),import('/lib/syntax-scope-client.ts')]).then(([c,d])=>{const s=c.syntaxContents.stats();return !s.viewQueued&&!s.running&&d.definitionStats().parsing===0})`, 750);
+  };
+  // Queue preparation has nothing running: every job is done, or waiting to retry.
+  const preparedIdle = () =>
+    wait(`import('/lib/inspection-cache.ts').then(m=>{const a=m.inspectionData.activity();return !a||a.status==='paused'})`, 750);
   type Header = { offset: number; fileTop: number; height: number; stuck: boolean; label?: string; onTop: boolean; controls: string[] };
   const headers = (path: string) => js<(Header | null)[]>(`window.headers(${JSON.stringify(path)})`);
   /** Scrolls into the middle of each long hunk of `path` in turn and checks its header is pinned right under the file
@@ -147,7 +172,7 @@ void app.whenReady().then(async () => {
       `(()=>{const b=document.querySelector('.commit-diff-stream').getBoundingClientRect();return {x:Math.round(b.left),y:Math.round(b.top),width:Math.round(b.width),height:${height}}})()`;
     const select = async (name: string) => {
       await js(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${JSON.stringify(name)}).click()`);
-      await sleep(1700);
+      await released();
     };
     const toTop = (selector: string, offset: number) =>
       js(`(()=>{const s=document.querySelector('.commit-diff-stream');const b=document.querySelector(${JSON.stringify(selector)});s.scrollTop+=b.getBoundingClientRect().top-s.getBoundingClientRect().top-${offset}})()`);
@@ -165,8 +190,7 @@ void app.whenReady().then(async () => {
     const navmesh = '.commit-stream-row[data-file="src/Navmesh.cs"] [data-hunk-header]';
     const store = '.commit-stream-row[data-file="src/store.rs"] .diff-gap[data-gap]:has(.diff-gap-gutter button):has([data-show-definition])';
     for (const [width, label] of [[1280, '1280'], [760, '760']] as const) {
-      win.setContentSize(width, 800);
-      await sleep(400);
+      await resized(width, 800);
       // A long C# chain: whole where it fits, folded from the outside where it does not.
       await select('Navmesh.cs');
       await toTop(navmesh, 120);
@@ -211,7 +235,7 @@ void app.whenReady().then(async () => {
       js(`(()=>{const s=document.querySelector('.commit-diff-stream');const b=document.querySelector(${JSON.stringify(selector)});s.scrollTop+=b.getBoundingClientRect().top-s.getBoundingClientRect().top-${offset}})()`);
     const select = async (name: string) => {
       await js(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${JSON.stringify(name)}).click()`);
-      await sleep(1700);
+      await released();
     };
     const open = async (query: string) => {
       win.setContentSize(1280, 800);
@@ -246,7 +270,6 @@ void app.whenReady().then(async () => {
       await js(`(()=>{const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
         window.deepAll('[data-line]',section).find(e=>e.dataset.line==='${line}'&&e.dataset.lineType!=='change-deletion'&&e.getBoundingClientRect().height>0).scrollIntoView({block:'start',behavior:'instant'})})()`);
       await settle();
-      await sleep(150);
       await capture(name, streamTop(200));
     }
     // ── A hunk header with what it changes, and a top-level hunk ──
@@ -277,8 +300,7 @@ void app.whenReady().then(async () => {
     await metric('worker.ts');
     await js('document.activeElement.blur()');
     // ── Narrow, pinned, with the Ask icon ──
-    win.setContentSize(760, 800);
-    await sleep(400);
+    await resized(760, 800);
     await select('sticky.ts');
     await js(`window.toMiddle('src/sticky.ts',1)`);
     await settle();
@@ -301,11 +323,12 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.stack-changes-switch')", 500);
     await js("[...document.querySelectorAll('.stack-changes-switch button')].find(b=>b.textContent.trim()==='Combined').click()");
     await wait("!!document.querySelector('.stack-comparison-context')", 500);
-    await sleep(1500);
+    await released();
+    await settle();
     console.log('HHINFO combined:', JSON.stringify(await js(`({switch:document.querySelector('.stack-changes-switch')?.textContent,pressed:document.querySelector('.stack-changes-switch [aria-pressed=true]')?.textContent,
       rows:[...document.querySelectorAll('.commit-stream-row')].slice(0,3).map(r=>({file:r.dataset.file,context:r.querySelector('.changes-file-context')?.textContent??null}))})`)));
     await wait("!!document.querySelector('.changes-file-context .changes-source-pr')", 500);
-    await sleep(1700);
+    await released();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=document.querySelector('.commit-stream-row[data-file*="worker.ts"]')??document.querySelector('.commit-stream-row');s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top})()`);
     await settle();
     await capture('combined-chips', around('.commit-stream-row[data-file*="worker.ts"] .changes-file-context', 40, 90));
@@ -342,7 +365,8 @@ void app.whenReady().then(async () => {
       void 0;`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
     await click('Open PR overview');
-    await sleep(1500);
+    // Queue preparation tries the large files and is refused (blockPrepare); its reads are over before they are forgotten.
+    await preparedIdle();
     // About the 90th of 168 files in diff order (api, core, server, Services, tools, web): mid-PR, and C#.
     const MID = 'src/large/Services/f048.cs';
     // Reads refused while the queue prepared (the predicted next PR's warm-up among them) are forgotten, so every
@@ -383,7 +407,12 @@ void app.whenReady().then(async () => {
       await debug(MID);
       throw error;
     }
-    await sleep(Math.max(0, 10_500 - ((await js<number>('performance.now()')) - t0)));
+    // Prefetch done: nothing queued, read or parsed any more, however long a slow runner takes. The counts at 2, 5 and
+    // 10 s are read from the traces' own times, and the spread over frames from every file that resolved.
+    await wait(`Promise.all([import('/lib/use-syntax-contents.ts'),import('/lib/syntax-scope-client.ts')]).then(([c,d])=>{const s=c.syntaxContents.stats();return !s.queued&&!s.running&&d.definitionStats().parsing===0})`, 1500).catch(async (error: unknown) => {
+      await debug(MID);
+      throw error;
+    });
     type Trace = Record<string, number | string | undefined>;
     const data = await js<{ traces: Record<string, Trace>; appear: Record<string, number | undefined>; loading: Record<string, number> }>(
       `(async()=>({traces:(await import('/lib/structure-trace.ts')).structureTraces(),appear:window.appear,loading:window.loadingShown}))()`
@@ -515,7 +544,7 @@ void app.whenReady().then(async () => {
     await motion('no-preference');
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
       window.__longTasks=[];
-      new PerformanceObserver(l=>{for(const e of l.getEntries())window.__longTasks.push({start:e.startTime,duration:e.duration})}).observe({type:'longtask'});
+      window.__longTaskObserver=new PerformanceObserver(l=>{for(const e of l.getEntries())window.__longTasks.push({start:e.startTime,duration:e.duration})});window.__longTaskObserver.observe({type:'longtask'});
       window.row=p=>document.querySelector('.commit-stream-row[data-file="'+p+'"]');
       window.lineTexts=p=>window.deepAll('[data-line]',window.row(p)).map(e=>e.textContent);
       // Breadcrumbs from parsed definitions; provisional ones, from the patch's hunk headers, are listed apart.
@@ -575,11 +604,10 @@ void app.whenReady().then(async () => {
 
     // ── Scroll: scopes arrive and resolvePaths opens whole while the reader is further down the file ──
     // The tree's jump holds the file in place for 1.5 s; scroll after it lets go.
-    await sleep(1700);
+    await released();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const bar=${scope}.querySelector('.diff-gap[data-gap="1"]');
       s.scrollTop+=bar.getBoundingClientRect().top-s.getBoundingClientRect().top-10})()`);
-    await js(frames);
-    await sleep(300);
+    await settle();
     await js(`(()=>{const top=document.querySelector('.commit-diff-stream').getBoundingClientRect().top;
       window.anchor=window.firstLineInView(top+60);window.anchorTop=window.anchor.getBoundingClientRect().top;
       window.focused=document.activeElement})()`);
@@ -590,8 +618,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js('window.provisional("src/scope.ts")'), [], 'Parsed definitions replace the provisional crumbs');
     assert.deepEqual(await js('window.structureNote("src/scope.ts")'), [], 'Nothing is loading');
     await wait(`window.lineTexts('src/scope.ts').includes(${JSON.stringify(signature)})`);
-    await js(frames);
-    await sleep(600);
+    await settle();
     const shift = await js<number>(
       'window.anchor.isConnected?Math.round(window.anchor.getBoundingClientRect().top-window.anchorTop):NaN'
     );
@@ -695,7 +722,8 @@ void app.whenReady().then(async () => {
     await wait(
       `(${notes}?.querySelectorAll('.diff-gap[data-gap]').length??0)>=2&&window.lineTexts('src/notes.rb').length>0`
     );
-    await sleep(500);
+    // Nothing is read or parsed for it: once structure is idle, no breadcrumb is still on its way.
+    await structureIdle();
     assert.equal(await js<number>(`${notes}.querySelectorAll('.diff-gap-scope,[data-show-definition]').length`), 0);
     assert.deepEqual(
       await js(`[...${notes}.querySelectorAll('.diff-gap[data-gap]')].map(e=>e.getAttribute('aria-label'))`),
@@ -737,7 +765,7 @@ void app.whenReady().then(async () => {
       )
     );
     // A fresh parse of the large file, timed from the page, with nothing else running.
-    await sleep(500);
+    await structureIdle();
     const fresh = await js<{ elapsed: number; posting: number; definitions: number; worker: boolean; parserOnPage: string[]; tasks: number[] }>(`(async()=>{
       const client=await import('/lib/syntax-scope-client.ts');
       const text=(await window.electronAPI.getPrChangeFile({url:'x',path:'src/large.ts',baseSha:'a',headSha:'b'},true)).after.content;
@@ -745,7 +773,11 @@ void app.whenReady().then(async () => {
       const pending=client.readDefinitions({key:'fresh-large',url:'test:fresh',language:'typescript',text});
       const posting=performance.now()-t0;
       const definitions=await pending;const elapsed=performance.now()-t0;
-      await new Promise(r=>setTimeout(r,200));
+      // The task that delivered the parse, and what it set off for the next frame, have ended: their long tasks, if any,
+      // are in the observer's buffer.
+      const nextTask=()=>new Promise(r=>setTimeout(r));
+      await nextTask();await new Promise(r=>requestAnimationFrame(r));await nextTask();
+      for(const e of window.__longTaskObserver.takeRecords())window.__longTasks.push({start:e.startTime,duration:e.duration});
       client.forgetDefinitions(new Set(['test:fresh']));
       const timing=client.syntaxTimings.find(t=>t.key==='fresh-large');
       const parserOnPage=performance.getEntriesByType('resource').filter(e=>/tree-sitter/i.test(e.name)).map(e=>e.name);
@@ -767,7 +799,7 @@ void app.whenReady().then(async () => {
     const stickyCrumbs = ['function first()', 'function second()'];
     assert.deepEqual(await js('window.symbols("src/sticky.ts")'), stickyCrumbs);
     // The tree's jump holds the file in place for 1.5 s.
-    await sleep(1700);
+    await released();
     await checkPinned('Changes', 'src/sticky.ts', stickyCrumbs);
     await shot('sticky-mid-hunk', '.commit-diff-stream');
     // The breadcrumb starts at the code's text column, after the line numbers and the +/− signs.
@@ -801,12 +833,13 @@ void app.whenReady().then(async () => {
       assert.ok(!second.stuck && Math.abs(second.offset - 12) <= 1, `The second header is not pinned yet: ${JSON.stringify(second)}`);
     }
     // A line scrolled to the top of the view lands below the file header and the pinned header of its hunk.
-    const landed = await js<{ line: number; header: number; stuck: boolean }>(`(async()=>{const section=window.stickyRow('src/sticky.ts').querySelectorAll('.diff-hunk')[1];
-      const line=window.deepAll('[data-line]',section).find(e=>e.dataset.line==='210'&&e.getBoundingClientRect().height>0)??window.deepAll('[data-line]',section).find(e=>e.dataset.line==='210');
-      line.scrollIntoView({block:'start',behavior:'instant'});
-      await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));await new Promise(r=>setTimeout(r,150));
+    await js(`(()=>{const section=window.stickyRow('src/sticky.ts').querySelectorAll('.diff-hunk')[1];
+      window.landedLine=window.deepAll('[data-line]',section).find(e=>e.dataset.line==='210'&&e.getBoundingClientRect().height>0)??window.deepAll('[data-line]',section).find(e=>e.dataset.line==='210');
+      window.landedLine.scrollIntoView({block:'start',behavior:'instant'})})()`);
+    await settle();
+    const landed = await js<{ line: number; header: number; stuck: boolean }>(`(()=>{const section=window.stickyRow('src/sticky.ts').querySelectorAll('.diff-hunk')[1];
       const h=section.querySelector('[data-hunk-header]');
-      return {line:line.getBoundingClientRect().top,header:h.getBoundingClientRect().bottom,stuck:h.hasAttribute('data-stuck')}})()`);
+      return {line:window.landedLine.getBoundingClientRect().top,header:h.getBoundingClientRect().bottom,stuck:h.hasAttribute('data-stuck')}})()`);
     assert.ok(landed.stuck && landed.line >= landed.header - 1, `The line scrolled to shows below the headers: ${JSON.stringify(landed)}`);
     // Focus inside a pinned bar brings its controls back, so a keyboard reader can use them.
     const focused = await js<(string | boolean)[]>(`(()=>{const h=window.stickyRow('src/sticky.ts').querySelectorAll('.diff-hunk')[1].querySelector('[data-hunk-header]');
@@ -816,33 +849,35 @@ void app.whenReady().then(async () => {
     assert.ok(focused.length > 1 && focused.slice(1).every((v) => v === '1'), `Focus shows a pinned bar's controls: ${focused}`);
     await js('document.activeElement.blur()');
     // Scrolling costs no layout of its own: CSS sticky pins the headers, and pinning flips one attribute per header.
-    const scrolling = await js<{ frames: number; p50: number; max: number; flips: number; longTasks: number[] }>(`(async()=>{
-      const s=window.stream();const row=window.stickyRow('src/sticky.ts');s.scrollTop+=row.getBoundingClientRect().top-s.getBoundingClientRect().top;
-      await new Promise(r=>setTimeout(r,300));
-      let flips=0;const watch=new MutationObserver(l=>flips+=l.length);watch.observe(row,{subtree:true,attributeFilter:['data-stuck']});
+    await js(`(()=>{const s=window.stream();const row=window.stickyRow('src/sticky.ts');s.scrollTop+=row.getBoundingClientRect().top-s.getBoundingClientRect().top})()`);
+    await settle();
+    await js(`(async()=>{const s=window.stream();const row=window.stickyRow('src/sticky.ts');
+      window.__flips=0;window.__flipWatch=new MutationObserver(l=>window.__flips+=l.length);window.__flipWatch.observe(row,{subtree:true,attributeFilter:['data-stuck']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
       for(let i=0;i<150;i++){s.scrollTop+=40;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
-      await new Promise(r=>setTimeout(r,100));watch.disconnect();deltas.sort((a,b)=>a-b);
-      return {frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10,flips,longTasks:window.__longTasks.map(t=>Math.round(t.duration))}})()`);
+      deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
+    // The pins and lets-go the scroll's last frames make count too.
+    await settle();
+    const scrolling = await js<{ frames: number; p50: number; max: number; flips: number; longTasks: number[] }>(
+      `(()=>{window.__flips+=window.__flipWatch.takeRecords().length;window.__flipWatch.disconnect();return {...window.__scrollRun,flips:window.__flips,longTasks:window.__longTasks.map(t=>Math.round(t.duration))}})()`
+    );
     console.log('Scrolling sticky.ts 40 px a frame:', JSON.stringify(scrolling));
     assert.ok(scrolling.flips <= 8, `Pinning flips an attribute only as a header pins or lets go: ${scrolling.flips}`);
     // ── A file with no grammar pins its hunks' line ranges ──
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='sticky.rb').click()");
     await wait(`window.stickyRow('src/sticky.rb')?.querySelectorAll('[data-hunk-header]').length===2&&window.lineTexts('src/sticky.rb').length>0`);
     assert.equal(await js<number>(`window.stickyRow('src/sticky.rb').querySelectorAll('.diff-gap-scope').length`), 0, 'No breadcrumb without a grammar');
-    await sleep(1700);
+    await released();
     await checkPinned('Changes, no grammar', 'src/sticky.rb', ['L1–84', 'L99–181']);
     await shot('sticky-no-grammar', '.commit-diff-stream');
     // ── Narrow: the file header wraps taller, and the hunk header follows it ──
     const wide = win.getContentSize();
-    win.setContentSize(760, 800);
-    await sleep(400);
+    await resized(760, 800);
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='sticky.ts')?.click()");
-    await sleep(1700);
+    await released();
     await checkPinned('Changes, narrow', 'src/sticky.ts', stickyCrumbs);
     await shot('sticky-narrow', '.commit-diff-stream');
-    win.setContentSize(wide[0], wide[1]);
-    await sleep(400);
+    await resized(wide[0], wide[1]);
 
     // ── No reads for scopes ──
     assert.deepEqual(
@@ -905,7 +940,8 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
     await click('Open PR overview');
-    await sleep(1500);
+    // Queue preparation is refused these files: it has stopped trying before reads may succeed.
+    await preparedIdle();
     await js('window.blockPrepare=false');
     // h003.rs's read waits until released, then times out twice before it succeeds.
     await js("window.holdReads='src/lazy/h003.rs';window.failNext['src/lazy/h003.rs']=2");
@@ -968,8 +1004,8 @@ void app.whenReady().then(async () => {
     const WIDE = '1400px';
     const folds = async (width: string) => {
       await js(`window.row('src/lazy/h003.rs').querySelector('.changes-diff').style.width=${JSON.stringify(width)}`);
-      await js(frames);
-      await sleep(100);
+      // The breadcrumbs are fitted to the width just set (components/ChangesDiff.tsx).
+      await waitSettled(win.webContents, 'crumbs-fit');
       return js<{ folded: string[]; more: boolean; innermost: string; fits: boolean; bar: number }>(`(()=>{const s=window.row('src/lazy/h003.rs').querySelector('.diff-gap-symbol');
         return {folded:[...s.querySelectorAll(':scope > [data-collapsed]')].map(g=>g.textContent.replace('›','').trim()),more:getComputedStyle(s.querySelector('.diff-gap-more')).display!=='none',
           innermost:s.querySelector('[data-innermost]').textContent,fits:s.scrollWidth<=s.clientWidth+1,bar:Math.round(s.closest('.diff-gap').getBoundingClientRect().width)}})()`);
@@ -1074,20 +1110,27 @@ void app.whenReady().then(async () => {
 
     // ── Prefetch: every supported file in diff order, two at a time, pausing while the reader scrolls ──
     await js(`(async()=>{const s=document.querySelector('.commit-diff-stream');s.scrollTop=0})()`);
-    await sleep(300);
+    await settle();
     await js(`(async()=>{${contents}.setHidden(false)})()`);
     await wait(`window.lazyReads.length>=${scrolled + 2}`);
-    // Wheel turns every 100 ms for 1.2 s: prefetch starts nothing new until the reader stops.
-    const pause = await js<{ started: number; during: number }>(`(async()=>{const c=${contents};
+    // Wheel turns every 100 ms for 1.2 s: prefetch starts nothing new until the reader stops. Each wheel pauses it for
+    // 700 ms (INPUT_PAUSE_MS, lib/use-syntax-contents.ts). Starts are counted only between samples that the last wheel's
+    // pause still covers, so a busy runner whose timers run late cannot pass a real pause's end for a start in it.
+    const pause = await js<{ during: number; covered: number; samples: number; longest: number }>(`(async()=>{const c=${contents};
       const stream=document.querySelector('.commit-diff-stream');const prefetched=()=>c.stats().log.filter(e=>e.tier==='prefetch').length;
-      stream.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:1}));await new Promise(r=>setTimeout(r,20));
-      const started=prefetched();
-      for(let i=0;i<12;i++){stream.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:1}));await new Promise(r=>setTimeout(r,100))}
-      return {started,during:prefetched()-started}})()`);
+      const turn=()=>{stream.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:1}));return Date.now()};
+      let wheel=turn();await new Promise(r=>setTimeout(r,20));
+      let last=prefetched(),during=0,covered=0,longest=0;
+      for(let i=0;i<12;i++){const from=Date.now();wheel=turn();await new Promise(r=>setTimeout(r,100));const n=prefetched(),at=Date.now();
+        longest=Math.max(longest,at-from);if(at<wheel+650){covered++;during+=Math.max(0,n-last)}last=n}
+      return {during,covered,samples:12,longest}})()`);
+    console.log('Prefetch while the reader scrolls:', JSON.stringify(pause));
     assert.equal(pause.during, 0, 'Prefetch waits while the reader scrolls');
     const LAZY_FILES = 165;
     await wait(`(async()=>{const s=${contents}.stats();return !s.queued&&!s.running})()`, 500);
-    await sleep(500);
+    // Still idle once the view and every read it asks for have settled: no batch, such as the next PR's warm-up, starts
+    // after the first one ends.
+    await structureIdle();
     await wait(`(async()=>{const s=${contents}.stats();return !s.queued&&!s.running})()`, 500);
     const order = await js<[string, string][]>(
       `(async()=>${contents}.stats().log.slice(window.logStart).filter(e=>e.tier==='prefetch').map(e=>JSON.parse(e.key)).filter(k=>/^src\\/lazy\\/h\\d+\\.rs$/.test(k[1])).map(k=>[k[0],k[1]]))()`
@@ -1136,7 +1179,7 @@ void app.whenReady().then(async () => {
     await shot('ts-breadcrumb', '.commit-stream-row[data-file="src/lazy/panel.ts"] .diff-gap:has(.diff-gap-scope)');
     // Revisits: back to the overview and into Changes again, and through every file. Nothing is read again.
     await click('Summary');
-    await sleep(300);
+    await tabShown('Summary');
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').length>0");
     for (const name of ['h005.rs', 'h011.rs', 'h017.rs', 'h022.rs']) {
@@ -1160,7 +1203,10 @@ void app.whenReady().then(async () => {
     // Timings keep the last 50 parses: mark the newest, and look for Rust parses after it.
     await js("(async()=>{window.parseMark=(await import('/lib/syntax-scope-client.ts')).syntaxTimings.at(-1)})()");
     await js("window.treeClick('store.rs')");
-    await sleep(800);
+    // store.rs shows, and nothing is left to read or parse: no breadcrumb of it is still on its way.
+    await wait(`(window.row('src/store.rs')?.querySelectorAll('.diff-gap[data-gap]').length??0)>0&&window.lineTexts('src/store.rs').length>0`);
+    await released();
+    await structureIdle();
     assert.deepEqual(await js('window.symbols("src/store.rs")'), [], 'A Rust file shows no structure');
     assert.deepEqual(
       await js<string[]>(
@@ -1183,17 +1229,18 @@ void app.whenReady().then(async () => {
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='span.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='span.ts').click()");
     await wait(`window.symbols('src/span.ts').length>=1`);
-    await sleep(1700);
+    await released();
     assert.deepEqual(await js('window.symbols("src/span.ts")'), ['top level'], 'Unpinned, the header names the hunk: it spans two functions');
     type Live = { stuck: boolean; live?: string; crumb: string; line: string; own: string; height: number; shown: string };
-    const readerAt = (line: number) =>
-      js<Live>(`(async()=>{const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
-        const target=window.deepAll('[data-line]',section).find(e=>e.dataset.line==='${line}'&&e.dataset.lineType!=='change-deletion'&&e.getBoundingClientRect().height>0);
-        target.scrollIntoView({block:'start',behavior:'instant'});
-        for(let i=0;i<3;i++)await new Promise(r=>requestAnimationFrame(r));await new Promise(r=>setTimeout(r,120));
+    const readerAt = async (line: number) => {
+      await js(`(()=>{const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
+        window.deepAll('[data-line]',section).find(e=>e.dataset.line==='${line}'&&e.dataset.lineType!=='change-deletion'&&e.getBoundingClientRect().height>0).scrollIntoView({block:'start',behavior:'instant'})})()`);
+      await settle();
+      return js<Live>(`(()=>{const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
         const h=section.querySelector('[data-hunk-header]');
         return {stuck:h.hasAttribute('data-stuck'),live:h.dataset.live,crumb:h.querySelector('.diff-gap-live').textContent.trim(),line:h.querySelector('.diff-gap-live-line').textContent,
           own:window.headerLabel(h),height:Math.round(h.getBoundingClientRect().height),shown:getComputedStyle(h.querySelector('.diff-gap-live')).visibility}})()`);
+    };
     const inAlpha = await readerAt(30);
     console.log('Reader in alpha():', JSON.stringify(inAlpha));
     assert.ok(inAlpha.stuck && inAlpha.live === 'scope' && inAlpha.shown === 'visible', `The pinned header follows the reader: ${JSON.stringify(inAlpha)}`);
@@ -1211,14 +1258,19 @@ void app.whenReady().then(async () => {
       'Nothing is announced as the reader scrolls'
     );
     // Following costs one hit test a frame at most, only while a header is pinned.
-    const following = await js<{ frames: number; p50: number; max: number; longTasks: number[]; places: number }>(`(async()=>{
-      const s=window.stream();const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
-      s.scrollTop+=section.getBoundingClientRect().top-s.getBoundingClientRect().top+200;await new Promise(r=>setTimeout(r,300));
-      const h=section.querySelector('[data-hunk-header]');let places=0;const watch=new MutationObserver(l=>places+=l.length);watch.observe(h,{attributeFilter:['data-live-key']});
+    await js(`(()=>{const s=window.stream();const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
+      s.scrollTop+=section.getBoundingClientRect().top-s.getBoundingClientRect().top+200})()`);
+    await settle();
+    await js(`(async()=>{const s=window.stream();const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
+      const h=section.querySelector('[data-hunk-header]');window.__places=0;window.__placeWatch=new MutationObserver(l=>window.__places+=l.length);window.__placeWatch.observe(h,{attributeFilter:['data-live-key']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
       for(let i=0;i<120;i++){s.scrollTop+=20;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
-      await new Promise(r=>setTimeout(r,100));watch.disconnect();deltas.sort((a,b)=>a-b);
-      return {frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10,longTasks:window.__longTasks.map(t=>Math.round(t.duration)),places}})()`);
+      deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
+    // The place the header names after the last frame counts too.
+    await settle();
+    const following = await js<{ frames: number; p50: number; max: number; longTasks: number[]; places: number }>(
+      `(()=>{window.__places+=window.__placeWatch.takeRecords().length;window.__placeWatch.disconnect();return {...window.__scrollRun,longTasks:window.__longTasks.map(t=>Math.round(t.duration)),places:window.__places}})()`
+    );
     console.log('Scrolling span.ts 20 px a frame, following the reader:', JSON.stringify(following));
     assertPerf('syntax scope: long tasks while the header follows the reader', following.longTasks.length, 0, { unit: 'long tasks', detail: JSON.stringify(following.longTasks) });
     assert.ok(following.places > 10, `The header follows line by line: ${following.places}`);
@@ -1228,7 +1280,7 @@ void app.whenReady().then(async () => {
     // `src/runner.ts`: run() inside class ProductionRunner, whose first line is hidden in the gap above run()'s hunk.
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='runner.ts').click()");
     await wait(`window.symbols('src/runner.ts').length>=1`);
-    await sleep(1200);
+    await released();
     // The diff's own width, not the window's: Windows CI desktops are 1024 px wide.
     await js(`window.stickyRow('src/runner.ts').querySelector('.changes-diff').style.width='680px';void 0`);
     await js(`window.jumpState=p=>{const row=window.stickyRow(p);const file=row.querySelector('.changes-file-header').getBoundingClientRect();
@@ -1242,16 +1294,12 @@ void app.whenReady().then(async () => {
           ring:active?.matches?.(':focus-visible')?getComputedStyle(active).outlineStyle:null}};
       window.lineTop=(p,text,deleted)=>{const l=window.deepAll('[data-line]',window.stickyRow(p)).find(e=>e.textContent.includes(text)&&(e.dataset.lineType==='change-deletion')===!!deleted&&e.getBoundingClientRect().height>0);return l?Math.round(l.getBoundingClientRect().top):null};
       window.sectionTop=(p,i)=>Math.round(window.stickyRow(p).querySelectorAll('.diff-hunk')[i].getBoundingClientRect().top);
-      // Scrolls the line with \`text\` to right under the pinned file and hunk headers, where the pinned header names it.
-      window.pinAt=async(p,text,deleted)=>{const s=window.stream();let l;
-        // Files above mount and settle their heights as they come near: aim again until the line holds still.
-        // A wheel event ends any hold on the view, as the reader's own scrolling does.
-        for(let i=0,still=0;i<80&&still<5;i++){l=window.deepAll('[data-line]',window.stickyRow(p)).find(e=>e.textContent.includes(text)&&(e.dataset.lineType==='change-deletion')===!!deleted&&e.getBoundingClientRect().height>0);
-          if(!l)throw Error('No line '+text+' in '+p);const row=window.stickyRow(p);const under=row.querySelector('.changes-file-header').getBoundingClientRect().bottom-1+row.querySelector('[data-hunk-header]').offsetHeight;const off=l.getBoundingClientRect().top-under;
-          if(Math.abs(off)>1){s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop+=off;still=0}else still++;
-          for(let f=0;f<2;f++)await new Promise(r=>requestAnimationFrame(r));await new Promise(r=>setTimeout(r,40))}
-        await new Promise(r=>setTimeout(r,100));
-        return {line:Math.round(l.getBoundingClientRect().top-s.getBoundingClientRect().top),scrollTop:Math.round(s.scrollTop),max:s.scrollHeight-s.clientHeight}};
+      // One aim of the line with \`text\` at right under the pinned file and hunk headers, where the pinned header names it
+      // (pinAt below). A wheel event ends any hold on the view, as the reader's own scrolling does.
+      window.pinStep=(p,text,deleted)=>{const s=window.stream();const l=window.deepAll('[data-line]',window.stickyRow(p)).find(e=>e.textContent.includes(text)&&(e.dataset.lineType==='change-deletion')===!!deleted&&e.getBoundingClientRect().height>0);
+        if(!l)throw Error('No line '+text+' in '+p);const row=window.stickyRow(p);const under=row.querySelector('.changes-file-header').getBoundingClientRect().bottom-1+row.querySelector('[data-hunk-header]').offsetHeight;const off=l.getBoundingClientRect().top-under;
+        if(Math.abs(off)>1){s.dispatchEvent(new WheelEvent('wheel'));s.scrollTop+=off}
+        return {off,line:Math.round(l.getBoundingClientRect().top-s.getBoundingClientRect().top),scrollTop:Math.round(s.scrollTop),max:s.scrollHeight-s.clientHeight}};
       // Where a jump landed (#417): the line or gap bar marked "here" (lib/diff-here.ts), its band's animation and colour,
       // whether its gutter cell is marked too, the gutter's bar, and its box.
       window.hereMarks=root=>window.deepAll('[data-here]',root).filter(e=>!e.matches('[data-column-number],[data-gutter-buffer]')&&e.getAttribute('data-here-part')!=='body').map(e=>{const bar=e.matches('.diff-gap');const c=getComputedStyle(e,bar?'::before':'::after');const r=e.getBoundingClientRect();
@@ -1287,6 +1335,19 @@ void app.whenReady().then(async () => {
     };
     type Flash = { kind: string; text: string; anim: string; band: string; gutter: boolean | null; edge: string | null; top: number; height: number };
     const jumpState = (path: string) => js<Jump>(`window.jumpState(${JSON.stringify(path)})`);
+    // Scrolls the line with `text` to right under the pinned headers. Files above mount and settle their heights as they
+    // come near: it aims again, once the view has settled each time, until the line is in place three times running.
+    const pinAt = async (path: string, text: string, deleted = false) => {
+      type Step = { off: number; line: number; scrollTop: number; max: number };
+      let step: Step | undefined;
+      for (let i = 0, still = 0; i < 80 && still < 3; i++) {
+        const next = await js<Step>(`window.pinStep(${JSON.stringify(path)},${JSON.stringify(text)},${deleted})`);
+        await settle();
+        still = Math.abs(next.off) > 1 ? 0 : still + 1;
+        step = next;
+      }
+      return step;
+    };
     // A jump ends with its flash, once it has landed (lib/tree-symbol-sync.ts).
     const afterJump = async () => {
       await handled();
@@ -1308,11 +1369,11 @@ void app.whenReady().then(async () => {
       if (char) win.webContents.sendInputEvent({ type: 'char', keyCode: char, modifiers });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
       await handled();
-      await js(frames);
+      await settle();
     };
     const CLASS = 'Go to class ProductionRunner';
     const RUN = 'Go to function run';
-    console.log('Pinning inside run():', JSON.stringify(await js(`window.pinAt('src/runner.ts','value += 50 * 2;')`)));
+    console.log('Pinning inside run():', JSON.stringify(await pinAt('src/runner.ts', 'value += 50 * 2;')));
     await wait(`window.jumpState('src/runner.ts').crumbs.length===2`);
     const pinned = await jumpState('src/runner.ts');
     console.log('Pinned inside run():', JSON.stringify(pinned));
@@ -1341,7 +1402,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(classFlash.map((f) => [f.kind, f.anim, f.text, f.gutter]), [['line', 'gnosis-here-band', 'export class ProductionRunner {', true]], 'The class line is marked here, with its gutter cell');
     await shot('crumb-jump-after-class', '.commit-diff-stream');
     // From the keyboard: Enter on the innermost crumb goes to run()'s first line, under the pinned headers; focus stays.
-    await js(`window.pinAt('src/runner.ts','value += 60 * 2;')`);
+    await pinAt('src/runner.ts', 'value += 60 * 2;');
     await js('document.activeElement?.blur()');
     await wait(`window.jumpState('src/runner.ts').crumbs.length===2`);
     // Tab reaches the pinned crumbs: into the outer one, then on to the innermost.
@@ -1414,9 +1475,9 @@ void app.whenReady().then(async () => {
     // crumbs go to their first lines by their old numbers: prune()'s shows, Pruner's is revealed from the gap above.
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='pruner.ts').click()");
     await wait(`window.symbols('src/pruner.ts').length>=1`);
-    await sleep(1200);
+    await released();
     await js(`window.stickyRow('src/pruner.ts').querySelector('.changes-diff').style.width='680px';void 0`);
-    await js(`window.pinAt('src/pruner.ts','n += 50;',true)`);
+    await pinAt('src/pruner.ts', 'n += 50;', true);
     await wait(`window.jumpState('src/pruner.ts').crumbs.length===2`);
     const inOld = await jumpState('src/pruner.ts');
     console.log('Pinned on a deleted line in prune():', JSON.stringify(inOld.crumbs));
@@ -1430,7 +1491,7 @@ void app.whenReady().then(async () => {
     const pruneTop = await js<number>(`window.lineTop('src/pruner.ts','prune(): number {')`);
     assert.ok(toPrune.bottom !== null && Math.abs(pruneTop - toPrune.bottom) <= 2, `prune()'s first line sits right under the pinned header: ${pruneTop} vs ${toPrune.bottom}`);
     assert.equal(toPrune.lines, inOld.lines, 'Nothing was revealed');
-    await js(`window.pinAt('src/pruner.ts','n += 70;',true)`);
+    await pinAt('src/pruner.ts', 'n += 70;', true);
     await clickCrumb('src/pruner.ts', 'Go to class Pruner');
     const toPruner = await jumpState('src/pruner.ts');
     const prunerTop = await js<number>(`window.lineTop('src/pruner.ts','export class Pruner {')`);
@@ -1442,8 +1503,8 @@ void app.whenReady().then(async () => {
     // A sliced hunk (#353): the target's slice is far above, outside the viewport, and lands as exactly.
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='sticky.ts').click()");
     await wait(`window.symbols('src/sticky.ts').length>=2`);
-    await sleep(1200);
-    await js(`window.pinAt('src/sticky.ts','value -= 190 * 2;')`);
+    await released();
+    await pinAt('src/sticky.ts', 'value -= 190 * 2;');
     await wait(`window.jumpState('src/sticky.ts').crumbs.length>0`);
     const inSecond = await jumpState('src/sticky.ts');
     assert.ok(inSecond.crumbs.some((c) => c.label === 'Go to function second'), `Pinned in second(): ${JSON.stringify(inSecond.crumbs)}`);
@@ -1457,9 +1518,9 @@ void app.whenReady().then(async () => {
     // eases there over several frames, with no long task, and lands on the class line.
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='far.ts').click()");
     await wait(`window.symbols('src/far.ts').length>=1`);
-    await sleep(1200);
+    await released();
     await js(`window.stickyRow('src/far.ts').querySelector('.changes-diff').style.width='680px';void 0`);
-    await js(`window.pinAt('src/far.ts','total += 40 * 2;')`);
+    await pinAt('src/far.ts', 'total += 40 * 2;');
     await wait(`window.jumpState('src/far.ts').crumbs.length===2`);
     const inWork = await jumpState('src/far.ts');
     assert.match(inWork.hidden, /^231 lines hidden/, `The class line starts 231 lines into the hidden gap: ${inWork.hidden}`);
@@ -1486,7 +1547,7 @@ void app.whenReady().then(async () => {
     assertPerf('syntax scope: longest task revealing 230 lines and easing there', Math.max(0, ...longTasks.map((t) => Math.round(t.duration))), perfBudget(50), { detail: JSON.stringify(longTasks.map((t) => Math.round(t.duration))) });
     assert.deepEqual(await js<string[]>('window.__farFlash'), ['export class FarRunner {'], 'The class line flashes');
     // The reader's wheel stops the scroll part way.
-    await js(`window.pinAt('src/far.ts','total += 50 * 2;')`);
+    await pinAt('src/far.ts', 'total += 50 * 2;');
     await wait(`window.jumpState('src/far.ts').crumbs.length===2`);
     const beforeCancel = await js<number>('Math.round(window.stream().scrollTop)');
     const cancelAt = await js<{ x: number; y: number }>(`window.crumbCenter('src/far.ts','Go to class FarRunner')`);
@@ -1505,7 +1566,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js(`window.jumped('src/far.ts')`), [], 'A stopped jump does not flash');
     // Reduced motion: the jump lands in one frame.
     await motion('reduce');
-    await js(`window.pinAt('src/far.ts','total += 40 * 2;')`);
+    await pinAt('src/far.ts', 'total += 40 * 2;');
     await wait(`window.jumpState('src/far.ts').crumbs.length===2`);
     // Recording starts, with the place before the jump, and settles a frame before the click: a reduced-motion jump
     // lands within the click itself (as tests/breadcrumb-nav-browser.ts).
@@ -1534,7 +1595,7 @@ void app.whenReady().then(async () => {
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='sticky.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='sticky.ts').click()");
     await wait(`window.symbols('src/sticky.ts').length>=2`);
-    await sleep(1700);
+    await released();
     await checkPinned('Stack changes', 'src/sticky.ts', stickyCrumbs);
     await shot('stack-sticky-mid-hunk', '.commit-diff-stream');
     // A very long path keeps the file header on one row: the path shortens from the left, the actions stay beside it.
