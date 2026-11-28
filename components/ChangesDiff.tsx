@@ -43,7 +43,7 @@ import { blockKey, changeBlocks, hunkNoise, noiseLabel, quietKind, type HunkNois
 import type { DiffMoves, DiffNoise } from './useDiffFileModel';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
-import { READER_SCROLLS, jumpOutOfTime, readerScrolls } from '../lib/jump-retry';
+import { READER_SCROLLS, jumpPhase, readerScrolls } from '../lib/jump-retry';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
 
 type GapBarPart = Extract<GapPart, { kind: 'gap' }>;
@@ -1001,7 +1001,10 @@ const LOOK_MS = 250;
 /** Lines each of their two probes steps over, past a comment or a hunk header, before the look gives up. */
 const AUTO_PROBES = 6;
 
-/** A probe that finds no line (a slice still mounting, a comment) looks again on this many following frames. */
+/**
+ * A probe that finds no line (a slice still mounting, a comment) looks again on this many following frames; a jump that
+ * reached a place but never an exact one lands there best-effort after as many.
+ */
 const MISSED_PROBES = 30;
 
 /**
@@ -2251,7 +2254,9 @@ export function ChangesDiff<A>({
       let began = 0;
       let duration = 0;
       let still = 0;
-      // A jump looks for its place until it lands, however long its slices take to render, up to JUMP_CEILING_MS.
+      // Frames since the jump first stopped moving at a place it found: one never exact lands best-effort after
+      // MISSED_PROBES of them. A place not rendered yet is looked for until JUMP_CEILING_MS (lib/jump-retry.ts).
+      let placed = 0;
       const asked = performance.now();
       const step = (now: number) => {
         jumpFrame = 0;
@@ -2285,13 +2290,15 @@ export function ChangesDiff<A>({
           // Settled: on target, or as far as the view scrolls, two frames running.
           still = !moving && at.exact && Math.abs(target - current) < 1 ? still + 1 : 0;
         }
-        if (moving || (still < 2 && !jumpOutOfTime(now - asked))) {
+        if (placed || (at && !moving)) placed++;
+        const phase = jumpPhase({ moving, still, placed, settleFrames: MISSED_PROBES, elapsed: now - asked });
+        if (phase === 'on') {
           jumpFrame = requestAnimationFrame(step);
           return;
         }
         cancelFrames();
-        // Out of time with its place never found and held: no "here" mark on a place it did not land on.
-        if (still < 2) {
+        // Out of time with no place ever found: no "here" mark on a place it did not land on.
+        if (phase === 'over') {
           endFlight('over');
           return;
         }

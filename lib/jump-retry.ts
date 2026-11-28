@@ -10,6 +10,49 @@ export const JUMP_CEILING_MS = 15_000;
 /** A jump with its line not yet rendered, or not yet still in view, after JUMP_CEILING_MS has given up. */
 export const jumpOutOfTime = (elapsed: number) => elapsed >= JUMP_CEILING_MS;
 
+/**
+ * One frame of an eased jump to a place in a diff (ChangesDiff's `goTo`):
+ * - `on`: still scrolling, or its place is not rendered yet (no place found): look again next frame;
+ * - `landed`: on its place, exactly, two frames running;
+ * - `best`: it reached a place but never an exact one that holds, for `settleFrames` frames once there (an estimated
+ *   place, a place that keeps shifting): it lands there as best it can, as it always has;
+ * - `over`: JUMP_CEILING_MS passed with no place found.
+ */
+export type JumpPhase = 'on' | 'landed' | 'best' | 'over';
+export function jumpPhase({
+  moving,
+  still,
+  placed,
+  settleFrames,
+  elapsed,
+}: {
+  moving: boolean;
+  /** Frames running on its exact place. */
+  still: number;
+  /** Frames since it first stopped moving with a place found. */
+  placed: number;
+  settleFrames: number;
+  elapsed: number;
+}): JumpPhase {
+  if (moving) return 'on';
+  if (still >= 2) return 'landed';
+  if (placed >= settleFrames) return 'best';
+  if (placed === 0 && jumpOutOfTime(elapsed)) return 'over';
+  return 'on';
+}
+
+/**
+ * The line a jump to a range goes to, of the range's rendered lines: the first that shows (has a layout box). A line
+ * rendered hidden (a quiet row, a collapsed part) is the answer only when none shows, as not `shown`: the jump waits
+ * for a render that shows one rather than scrolling to nothing.
+ */
+export function firstShownLine<T extends { number: number }>(candidates: readonly T[], shows: (candidate: T) => boolean) {
+  const sorted = [...candidates].sort((a, b) => a.number - b.number);
+  const shown = sorted.find(shows);
+  if (shown) return { ...shown, shown: true };
+  return sorted.length ? { ...sorted[0], shown: false } : undefined;
+}
+
 /** What the reader does to scroll: any of these stops a jump from correcting the view (#417). */
 export const READER_SCROLLS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 /** The keys that scroll the diff, and so stop a jump on its way; any other key (V, Enter, n) leaves it to land. */

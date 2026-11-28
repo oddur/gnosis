@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JUMP_CEILING_MS, STREAM_HOLD_MS, jumpOutOfTime, lookForLine, streamHolds, type LineLook, type LineRead } from '../lib/jump-retry';
+import { JUMP_CEILING_MS, STREAM_HOLD_MS, firstShownLine, jumpOutOfTime, jumpPhase, lookForLine, streamHolds, type LineLook, type LineRead } from '../lib/jump-retry';
 
 /** A jump to a line retries until the line is rendered and still in view (#447): a slow render never ends it early. */
 
@@ -66,4 +66,28 @@ void test('the stream keeps holding a file a slow machine has not rendered, then
   // Never past the ceiling.
   assert.equal(streamHolds({ asked: 0 }, JUMP_CEILING_MS), false);
   assert.equal(streamHolds({ asked: 0, placedAt: JUMP_CEILING_MS - 10 }, JUMP_CEILING_MS), false);
+});
+
+void test('an eased jump lands exactly once it holds its place, and best-effort on a place never exact', () => {
+  const base = { moving: false, still: 0, placed: 0, settleFrames: 30, elapsed: 0 };
+  assert.equal(jumpPhase({ ...base, moving: true, placed: 40 }), 'on', 'still scrolling');
+  assert.equal(jumpPhase({ ...base, still: 2, placed: 3 }), 'landed');
+  assert.equal(jumpPhase({ ...base, placed: 29 }), 'on');
+  assert.equal(jumpPhase({ ...base, placed: 30 }), 'best', 'reached but never exact: lands as best it can, as before');
+  // No place found yet (its slice not rendered): it waits, however many frames, up to the ceiling only.
+  assert.equal(jumpPhase({ ...base, elapsed: JUMP_CEILING_MS - 1 }), 'on');
+  assert.equal(jumpPhase({ ...base, elapsed: JUMP_CEILING_MS }), 'over');
+  assert.equal(jumpPhase({ ...base, placed: 5, elapsed: JUMP_CEILING_MS }), 'on', 'a place found settles by frames, not time');
+});
+
+void test('a jump to a range goes to its first line that shows, not a hidden one before it', () => {
+  const lines = [
+    { number: 37, box: true },
+    { number: 35, box: false },
+    { number: 36, box: true },
+  ];
+  assert.deepEqual(firstShownLine(lines, (l) => l.box), { number: 36, box: true, shown: true });
+  // None shows: the first, as not shown, so the jump waits for a render instead of scrolling to it.
+  assert.deepEqual(firstShownLine(lines, () => false), { number: 35, box: false, shown: false });
+  assert.equal(firstShownLine([] as { number: number }[], () => true), undefined);
 });

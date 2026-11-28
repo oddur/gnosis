@@ -31,7 +31,7 @@ import { gapContaining, hunksFromDiff, shownSelection } from '../lib/diff-gaps';
 import { ChangesDiff, DIFF_SCROLLER } from './ChangesDiff';
 import { useDiffFileModel } from './useDiffFileModel';
 import { beginJump, isNewestJump, jumpEnds, jumpTakesOff, usePendingSymbolJump } from '../lib/tree-symbol-sync';
-import { JUMP_CEILING_MS, READER_SCROLLS, lookForLine, readerScrolls, type LineLook, type LineRead } from '../lib/jump-retry';
+import { JUMP_CEILING_MS, firstShownLine, lookForLine, readerScrolls, type LineLook, type LineRead } from '../lib/jump-retry';
 import { releaseHeld, useHeldOpen } from '../lib/symbol-file-sync';
 import { setLineSelection } from '../lib/review-comment';
 import { applyCodeIntelligence } from '../lib/use-syntax-contents';
@@ -64,6 +64,9 @@ export const changeFileKey = (entry: ChangeFileEntry) =>
 const isUnsupportedPreview = (message: string) =>
   /This file is too large to preview|This binary file has no text preview|This file is not UTF-8 text/.test(message);
 
+
+/** The reader's own scrolls that stop a jump to a source line, heard on the document (PrFileInspection's seek). */
+const SOURCE_JUMP_STOPS = ['wheel', 'touchmove', 'keydown'] as const;
 
 function isBeforeDiffLine(line: HTMLElement) {
   if (line.dataset.lineType === 'change-addition') return false;
@@ -513,9 +516,9 @@ export function PrFileInspection({
   }, [activeKey, unchangedMove, hasInlineDrafts]);
   // The rendered diff hosts (one per slice): a jump to a source line looks for it in them.
   const renderedDiffs = useRef(new Set<HTMLElement>());
-  /** The rendered line a jump goes to: the first of its range on its side, in any slice. */
+  /** The rendered line a jump goes to, of its range on its side, in any slice (lib/jump-retry.ts `firstShownLine`). */
   const findSourceLine = (location: MarkdownLocation) => {
-    let best: { host: HTMLElement; line: HTMLElement; number: number } | undefined;
+    const candidates: { host: HTMLElement; line: HTMLElement; number: number }[] = [];
     for (const host of renderedDiffs.current) {
       if (!host.isConnected) {
         renderedDiffs.current.delete(host);
@@ -523,11 +526,11 @@ export function PrFileInspection({
       }
       for (const line of host.shadowRoot?.querySelectorAll<HTMLElement>('[data-code] [data-line]') ?? []) {
         const number = Number(line.dataset.line);
-        if (number < location.start || number > location.end || (best && number >= best.number)) continue;
-        if (unchangedMove || (location.side === 'before') === isBeforeDiffLine(line)) best = { host, line, number };
+        if (number < location.start || number > location.end) continue;
+        if (unchangedMove || (location.side === 'before') === isBeforeDiffLine(line)) candidates.push({ host, line, number });
       }
     }
-    return best;
+    return firstShownLine(candidates, ({ line }) => line.getBoundingClientRect().height > 0);
   };
   const latestFind = useRef(findSourceLine);
   latestFind.current = findSourceLine;
@@ -553,15 +556,23 @@ export function PrFileInspection({
     let look: LineLook = { still: 0 };
     let frame = 0;
     let claimed = false;
-    const scroller = sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER) ?? undefined;
+    let ended = false;
+    // The reader's own scroll stops the jump, wherever it lands: listened for on the document, as the diff's scroller
+    // can be replaced (a remount, another file's section) while the jump waits for its line.
     const readerStops = (event: Event) => {
-      if (readerScrolls(event)) end('stopped');
+      const target = event.target instanceof Element ? event.target : undefined;
+      if (event.type === 'keydown') {
+        if (!readerScrolls(event) || target?.closest('input, textarea, [contenteditable]')) return;
+      } else if (!target?.closest(DIFF_SCROLLER)) return;
+      end('stopped');
     };
     const end = (how: 'landed' | 'stopped' | 'over') => {
+      if (ended) return;
+      ended = true;
       cancelAnimationFrame(frame);
       frame = 0;
       clearTimeout(ceiling);
-      for (const type of READER_SCROLLS) scroller?.removeEventListener(type, readerStops);
+      for (const type of SOURCE_JUMP_STOPS) document.removeEventListener(type, readerStops, { capture: true });
       if (seek.current?.location === location) seek.current = undefined;
       if (sourceJump.current === location) sourceJump.current = undefined;
       jumpEnds(jump, how);
@@ -579,16 +590,18 @@ export function PrFileInspection({
     };
     const step = () => {
       frame = 0;
+      if (ended) return;
       if (!alive.current || currentFile.current !== key || sourceJump.current !== location || !isNewestJump(jump)) {
         end('over');
         return;
       }
       const found = latestFind.current(location);
       let read: LineRead;
-      if (found) {
+      if (found?.shown) {
+        const scroller = found.host.closest<HTMLElement>(DIFF_SCROLLER) ?? sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER);
         const box = found.line.getBoundingClientRect();
         const view = scroller?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
-        read = { top: box.top, inView: box.height > 0 && box.top >= view.top && box.bottom <= view.bottom };
+        read = { top: box.top, inView: box.top >= view.top && box.bottom <= view.bottom };
       }
       const next = lookForLine(look, read, performance.now() - asked);
       look = next.look;
@@ -596,8 +609,8 @@ export function PrFileInspection({
         end('over');
         return;
       }
-      // Not rendered yet: the diff's next render looks again.
-      if (!found || next.action === 'wait') return;
+      // Not rendered yet, or rendered hidden: the diff's next render looks again.
+      if (!found?.shown || next.action === 'wait') return;
       if (next.action === 'scroll') found.line.scrollIntoView({ block: 'center', behavior: 'instant' });
       claim(found.host);
       if (next.action === 'landed') {
@@ -606,12 +619,12 @@ export function PrFileInspection({
       }
       frame = requestAnimationFrame(step);
     };
-    // A line that never renders: the jump ends once out of time, even if the diff renders nothing more.
-    const ceiling = setTimeout(step, JUMP_CEILING_MS + 50);
-    for (const type of READER_SCROLLS) scroller?.addEventListener(type, readerStops, { passive: true });
+    // A line that never shows: the jump ends once out of time, even if the diff renders nothing more.
+    const ceiling = setTimeout(() => end('over'), JUMP_CEILING_MS);
+    for (const type of SOURCE_JUMP_STOPS) document.addEventListener(type, readerStops, { capture: true, passive: true });
     const lookSoon = () => {
       // A frame later, once the render is laid out.
-      if (!frame) frame = requestAnimationFrame(step);
+      if (!ended && !frame) frame = requestAnimationFrame(step);
     };
     seek.current = { location, look: lookSoon, end };
     lookSoon();
@@ -708,7 +721,7 @@ export function PrFileInspection({
       if (sourceLine) {
         openMarkdownSource({ side: sourceSide, start: sourceLine, end: Math.max(sourceLine, sourceEndLine ?? sourceLine) });
         // Rendered already (cached contents): the jump looks in what is shown now, and in each render after.
-        if (sourceJump.current) seekSource(sourceJump.current);
+        if (sourceJump.current && !showingPreview) seekSource(sourceJump.current);
       }
     }
   }, [sourceLine, sourceEndLine, sourceSide, activeKey, focusThreadId]);

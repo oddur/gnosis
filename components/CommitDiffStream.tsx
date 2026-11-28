@@ -151,7 +151,11 @@ export function CommitDiffStream({
     const target = pending.current;
     if (!target) return;
     // A row a slow machine has not rendered yet is still waited for, not given up on after a fixed time.
-    if (!streamHolds(target, Date.now())) return;
+    if (!streamHolds(target, Date.now())) {
+      // Ended: later position captures (preservePosition) and the reader's place are no longer this hold's.
+      pending.current = undefined;
+      return;
+    }
     const index = files.findIndex((f) => f.key === target.key);
     if (index < 0) {
       pending.current = undefined;
