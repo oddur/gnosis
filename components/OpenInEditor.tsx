@@ -1,8 +1,9 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { Menu } from '@base-ui/react/menu';
 import { SquareArrowOutUpRight } from 'lucide-react';
 import { Button } from './ui/button';
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu';
 import { isBeforeDiffLine } from '../lib/diff-lines';
+import { reviewCodeSelection } from './ReviewDiff';
 import { openInEditor, useOpenInEditorLabel, type EditorTarget } from '../lib/open-in-editor';
 
 /** A file header's **Open in <editor>**: a quiet icon button, named for the editor and the line it opens. */
@@ -38,70 +39,86 @@ export function OpenInEditorThreadAction({ target, large }: { target: EditorTarg
 }
 
 /**
- * The diff row a context-menu click landed on: its own line and whether it is a deleted (old-side) line. Rows live in
- * the diff's shadow root, so this reads the composed path. Clicks in a comment, a field or a button are not on a line.
+ * The diff row a context-menu click landed on: the new-side line it opens, or that it is a deleted line. Rows live in
+ * the diff's shadow root, so this reads the composed path. A context row in a split diff's old column opens its new-side
+ * line (`data-alt-line`). Clicks in a comment, a field or a button are not on a line.
  */
 export function diffLineAt(event: Event): { line: number; deleted: boolean } | undefined {
   for (const node of event.composedPath()) {
     if (!(node instanceof HTMLElement)) continue;
     if (node.matches('textarea, input, button, a, [contenteditable], [data-line-annotation], [data-annotation-slot]'))
       return undefined;
-    const own = node.dataset.line ?? node.dataset.lineNumber;
+    // A code row carries `data-line`; its gutter cell `data-column-number`.
+    const own = node.dataset.line ?? node.dataset.columnNumber ?? node.dataset.lineNumber;
     if (own === undefined) continue;
-    const deleted = isBeforeDiffLine(node);
-    const line = Number(own);
-    return Number.isInteger(line) && line > 0 ? { line, deleted } : undefined;
+    if (node.dataset.lineType === 'change-deletion') return { line: Number(own), deleted: true };
+    const line = Number(isBeforeDiffLine(node) ? node.dataset.altLine : own);
+    return Number.isInteger(line) && line > 0 ? { line, deleted: false } : undefined;
   }
   return undefined;
 }
 
+/** Whether the reader has code selected (in the diff's shadow root or the page): then the menu is theirs, not ours. */
+function hasSelection(container: HTMLElement) {
+  const selection = reviewCodeSelection(container);
+  return !!selection && !selection.isCollapsed;
+}
+
 /**
- * A diff's line context menu (#405 phase 2): right-clicking a line offers **Open in <editor>** at that line. Deleted
- * lines are not in the PR's head, so the item says so instead. Clicks off the code keep their own behaviour.
+ * A diff line's context menu (#405 phase 2): right-clicking a line offers **Open in <editor>** at that line, at the
+ * pointer. Only a right-click on a line with nothing selected opens it; any other right-click is left alone. Deleted
+ * lines are not in the PR's head, so the item says so instead.
  */
 export function EditorLineMenu({
   target,
   children,
 }: {
-  /** Absent where the file cannot open (a deleted file, a combined stack view): the menu stays closed. */
+  /** Absent where the file cannot open (a deleted file, a commit view, a combined stack view). */
   target: ((line: number) => EditorTarget) | undefined;
   children: ReactNode;
 }) {
   const label = useOpenInEditorLabel();
-  const [row, setRow] = useState<{ line: number; deleted: boolean }>();
-  const [open, setOpen] = useState(false);
-  const at = useRef<{ line: number; deleted: boolean }>(undefined);
+  const [menu, setMenu] = useState<{ line: number; deleted: boolean; x: number; y: number }>();
+  const anchor = useMemo(
+    () =>
+      menu && {
+        getBoundingClientRect: () => DOMRect.fromRect({ x: menu.x, y: menu.y, width: 0, height: 0 }),
+      },
+    [menu]
+  );
   return (
-    // Controlled, so a right-click off the code opens nothing; menus inside the diff (an author badge) stop it first.
-    <ContextMenu
-      open={open}
-      onOpenChange={(next) => {
-        if (next && (!target || !at.current)) return;
-        if (next) setRow(at.current);
-        setOpen(next);
-      }}
-    >
-      <ContextMenuTrigger
+    <>
+      <div
         className="changes-code-menu"
-        onContextMenuCapture={(event) => {
-          at.current = diffLineAt(event.nativeEvent);
+        onContextMenu={(event) => {
+          if (!target || hasSelection(event.currentTarget)) return;
+          const at = diffLineAt(event.nativeEvent);
+          if (!at) return;
+          event.preventDefault();
+          setMenu({ ...at, x: event.clientX, y: event.clientY });
         }}
       >
         {children}
-      </ContextMenuTrigger>
-      <ContextMenuContent>
-        {row?.deleted ? (
-          <ContextMenuItem className="entry-menu-item" disabled>
-            <SquareArrowOutUpRight size={15} aria-hidden="true" />
-            {label} · deleted lines are not in the PR
-          </ContextMenuItem>
-        ) : (
-          <ContextMenuItem className="entry-menu-item" onClick={() => row && target && void openInEditor(target(row.line))}>
-            <SquareArrowOutUpRight size={15} aria-hidden="true" />
-            {label} at line {row?.line}
-          </ContextMenuItem>
-        )}
-      </ContextMenuContent>
-    </ContextMenu>
+      </div>
+      <Menu.Root open={!!menu} onOpenChange={(open) => !open && setMenu(undefined)}>
+        <Menu.Portal>
+          <Menu.Positioner className="entry-menu-positioner" anchor={anchor} side="bottom" align="start" collisionPadding={12}>
+            <Menu.Popup className="entry-menu">
+              {menu?.deleted ? (
+                <Menu.Item className="entry-menu-item" disabled>
+                  <SquareArrowOutUpRight size={15} aria-hidden="true" />
+                  {label} · deleted lines are not in the PR
+                </Menu.Item>
+              ) : (
+                <Menu.Item className="entry-menu-item" onClick={() => menu && target && void openInEditor(target(menu.line))}>
+                  <SquareArrowOutUpRight size={15} aria-hidden="true" />
+                  {label} at line {menu?.line}
+                </Menu.Item>
+              )}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </>
   );
 }

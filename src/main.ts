@@ -203,7 +203,7 @@ import { buildMenubarState, menubarSignalRequests, menubarTooltip, type MenubarS
 import { menubarBadge, menubarSettings } from '../lib/menubar-settings';
 import { codeIntelligenceSettings } from '../lib/code-intelligence';
 import { editorPreference } from '../lib/editor-preference';
-import { createCommandApprovals, createOpenInEditor, launchCommand, readCloneHead } from './open-in-editor';
+import { createCommandApprovals, createOpenInEditor, createProgramResolver, launchCommand, readCloneHead } from './open-in-editor';
 import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
 import { createConflictPrecompute } from './conflict-precompute';
@@ -1925,6 +1925,8 @@ const openInEditor = createOpenInEditor({
   cloneHead: (clone) => readCloneHead(clone),
   openExternal: (url) => shell.openExternal(url),
   run: (file, args) => launchCommand(file, args),
+  // Asynchronous and cached per program name: a login shell must not block the main process on every open.
+  resolveProgram: createProgramResolver(),
   // The command comes from preferences the renderer writes: main asks before running one it has not seen.
   approveCommand: createCommandApprovals({
     load: () => {

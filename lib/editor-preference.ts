@@ -128,6 +128,11 @@ export function splitCommand(command: string): string[] {
   return words;
 }
 
+/** A program named alone, looked up on the PATH: a plain word, with nothing a shell or a path would read. */
+export const PROGRAM_NAME = /^[\w.+-]+$/;
+/** An absolute program path, POSIX or Windows. A relative path would depend on the folder Gnosis started in. */
+export const isAbsoluteProgram = (program: string) => /^(\/|[a-z]:[\\/]|\\\\)/i.test(program);
+
 /** Whether a custom command can run: a program, and `{path}` somewhere in it. Settings shows the same message. */
 export function customCommandProblem(command: string | undefined): string | undefined {
   if (!command?.trim()) return 'Enter a command for your editor.';
@@ -138,7 +143,11 @@ export function customCommandProblem(command: string | undefined): string | unde
     return (error as Error).message;
   }
   if (!words.length) return 'Enter a command for your editor.';
-  if (!words.some((word) => word.includes('{path}'))) return 'Add {path} where the file’s path goes.';
+  const [program, ...args] = words;
+  if (/\{(path|line|column)\}/.test(program)) return 'The program cannot contain {path}, {line} or {column}.';
+  if (!PROGRAM_NAME.test(program) && !isAbsoluteProgram(program))
+    return 'Name the program alone, such as code, or give its full path.';
+  if (!args.some((word) => word.includes('{path}'))) return 'Add {path} where the file’s path goes.';
   return undefined;
 }
 

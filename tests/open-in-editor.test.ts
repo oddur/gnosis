@@ -11,7 +11,8 @@ import {
   createCommandApprovals,
   launchCommand,
   resolveInClone,
-  resolveProgram,
+  createProgramResolver,
+  lookupProgram,
   splitCommand,
   validateRequest,
   type OpenInEditorDeps,
@@ -72,7 +73,7 @@ function setup(options: { approve?: boolean; preference?: EditorPreference; head
       runs.push({ file, args });
       return Promise.resolve();
     },
-    resolveProgram: (file) => file,
+    resolveProgram: (file) => Promise.resolve(file),
     approveCommand: (command) => {
       approvals.push(command);
       return Promise.resolve(options.approve ?? true);
@@ -240,18 +241,77 @@ void test('launchCommand spawns detached with an argument array, shell off and n
   await assert.rejects(launchCommand('x', [], missing), /Cannot find x/);
 });
 
-void test('a bare program name is looked up like the CLI tools; paths are kept; odd names are refused', () => {
+void test('a bare program name is looked up once per session; absolute paths are kept; others are refused', async () => {
   const looked: string[] = [];
-  const detect = (name: string) => {
+  const resolve = createProgramResolver((name) => {
     looked.push(name);
-    return `/opt/homebrew/bin/${name}`;
-  };
-  assert.equal(resolveProgram('code', detect), '/opt/homebrew/bin/code');
-  assert.equal(resolveProgram('/usr/local/bin/subl', detect), '/usr/local/bin/subl');
-  assert.equal(resolveProgram('bin/ed', detect), 'bin/ed');
-  assert.throws(() => resolveProgram('code;id', detect), /full path/);
-  assert.throws(() => resolveProgram('$(id)', detect), /full path/);
-  assert.deepEqual(looked, ['code'], 'only a plain word reaches the lookup, which runs in a login shell');
+    return Promise.resolve(name === 'missing' ? undefined : `/opt/homebrew/bin/${name}`);
+  }, 'darwin');
+  assert.equal(await resolve('code'), '/opt/homebrew/bin/code');
+  assert.equal(await resolve('code'), '/opt/homebrew/bin/code');
+  assert.equal(await resolve('/usr/local/bin/subl'), '/usr/local/bin/subl');
+  await assert.rejects(resolve('bin/ed'), /full path/, 'a relative path is refused');
+  await assert.rejects(resolve('./ed'), /full path/);
+  await assert.rejects(resolve('code;id'), /full path/);
+  await assert.rejects(resolve('$(id)'), /full path/);
+  await assert.rejects(resolve('missing'), /Cannot find missing/);
+  assert.deepEqual(looked, ['code', 'missing'], 'cached per name; only plain words reach the lookup');
+
+  const windows = createProgramResolver((name) => Promise.resolve(`C:\\Tools\\${name}`), 'win32');
+  await assert.rejects(windows('code'), /Name the \.exe, such as code\.exe/);
+  assert.equal(await windows('Code.exe'), 'C:\\Tools\\Code.exe');
+  assert.equal(await windows('C:\\Program Files\\Zed\\zed.exe'), 'C:\\Program Files\\Zed\\zed.exe');
+});
+
+void test('the lookup passes the name to the login shell as an argument, never in the script', async () => {
+  const runs: string[][] = [];
+  const found = await lookupProgram(
+    'code',
+    'darwin',
+    (file, args) => {
+      runs.push([file, ...args]);
+      return Promise.resolve('/usr/local/bin/code\n');
+    },
+    (file) => Promise.resolve(file === '/bin/zsh')
+  );
+  assert.equal(found, '/usr/local/bin/code');
+  assert.deepEqual(runs, [['/bin/zsh', '-lc', 'command -v -- "$1"', 'gnosis', 'code']]);
+  const alias = await lookupProgram('code', 'darwin', () => Promise.resolve("alias code='x'"), (file) => Promise.resolve(file === '/bin/zsh'));
+  assert.equal(alias, undefined, 'an alias is not a program');
+  const windows = await lookupProgram('code.exe', 'win32', () => Promise.resolve('C:\\a\\code.cmd\r\nC:\\b\\code.exe\r\n'));
+  assert.equal(windows, 'C:\\b\\code.exe', 'only .exe matches on Windows');
+});
+
+void test('with both fork and base clones linked, the one at the PR head opens', async () => {
+  const heads: Record<string, string> = { '/work/base': OTHER, '/work/fork': HEAD };
+  const opened: string[] = [];
+  const open = createOpenInEditor({
+    clonePath: (repo) => ({ 'o/r': '/work/base', 'fork/r': '/work/fork' })[repo],
+    preference: () => ({ kind: 'vscode' }),
+    realpath: fakeFs(['/work/base/a.ts', '/work/fork/a.ts']),
+    cloneHead: (clone) => Promise.resolve({ sha: heads[clone] }),
+    openExternal: (url) => {
+      opened.push(url);
+      return Promise.resolve();
+    },
+    run: () => Promise.resolve(),
+    resolveProgram: (file) => Promise.resolve(file),
+    approveCommand: () => Promise.resolve(true),
+  });
+  assert.equal((await open({ repo: 'o/r', headRepo: 'fork/r', path: 'a.ts', line: 1, headSha: HEAD })).status, 'opened');
+  assert.deepEqual(opened, ['vscode://file/work/fork/a.ts:1:1']);
+  heads['/work/fork'] = OTHER;
+  const result = await open({ repo: 'o/r', headRepo: 'fork/r', path: 'a.ts', line: 1, headSha: HEAD });
+  assert.equal(result.status, 'not-at-head');
+  assert.equal((result as { repo: string }).repo, 'o/r', 'neither at head: the base clone is reported');
+});
+
+void test('custom command: the program holds no placeholder and {path} is an argument', () => {
+  assert.match(customCommandProblem('{path} -g') ?? '', /program cannot contain/);
+  assert.match(customCommandProblem('/usr/bin/{line}ed {path}') ?? '', /program cannot contain/);
+  assert.match(customCommandProblem('bin/ed {path}') ?? '', /full path/);
+  assert.equal(customCommandProblem('"C:\\Program Files\\Zed\\zed.exe" {path}'), undefined);
+  assert.equal(customCommandProblem('/Applications/Zed.app/Contents/MacOS/cli {path}:{line}'), undefined);
 });
 
 void test('a custom command runs only once main confirmed it; the renderer cannot approve one', async () => {
@@ -294,6 +354,7 @@ void test('an editor that will not open reports it', async () => {
     cloneHead: () => Promise.resolve({ sha: HEAD }),
     openExternal: () => Promise.reject(new Error('No application')),
     run: () => Promise.resolve(),
+    resolveProgram: (file) => Promise.resolve(file),
     approveCommand: () => Promise.resolve(true),
   });
   const result = await failing({ repo: 'o/r', path: 'a', line: 1 });

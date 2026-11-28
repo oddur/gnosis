@@ -57,7 +57,10 @@ export function EditorSettings({
               key={kind}
               type="button"
               aria-pressed={value.kind === kind}
-              onClick={() => onChange({ ...value, kind, ...(kind === 'jetbrains' ? { jetbrainsIde: value.jetbrainsIde ?? 'idea' } : {}) })}
+              onClick={() => {
+                if (kind !== 'custom') setTouched(false);
+                onChange({ ...value, kind, ...(kind === 'jetbrains' ? { jetbrainsIde: value.jetbrainsIde ?? 'idea' } : {}) });
+              }}
               className={`text-sm pb-0.5 border-b transition-colors ${
                 value.kind === kind
                   ? 'text-foreground border-[var(--ring)]'

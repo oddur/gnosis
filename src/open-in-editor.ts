@@ -11,12 +11,15 @@
  * Reading the clone's HEAD is a read: the clone's read-only contract (docs/github-sync.md) stays.
  */
 import { execFile as nodeExecFile, spawn as nodeSpawn } from 'node:child_process';
-import { detectBinaryPath } from '../lib/providers/shared';
+import fs from 'node:fs';
+import os from 'node:os';
 import { createHash } from 'node:crypto';
 import nodePath from 'node:path';
 import {
   EditorRefusal,
+  PROGRAM_NAME,
   customCommandArgs,
+  isAbsoluteProgram,
   editorName,
   type EditorPreference,
   type OpenInEditorRequest,
@@ -154,19 +157,70 @@ export function launchCommand(file: string, args: string[], spawn: Spawn = nodeS
   });
 }
 
-/** A bare program name that is safe to look up by name: no path, no shell metacharacters. */
-const PROGRAM_NAME = /^[\w.+-]+$/;
+/**
+ * Finds a bare program name the way a terminal would, without blocking: apps opened from the Finder do not get the
+ * login shell's PATH. The name goes to the shell as an argument (`command -v -- "$1"`), never into the script, then the
+ * Homebrew and user folders are tried. On Windows, `where.exe`.
+ */
+export async function lookupProgram(
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+  run: (file: string, args: string[]) => Promise<string> = (file, args) =>
+    new Promise((resolve, reject) =>
+      nodeExecFile(file, args, { timeout: 5000, windowsHide: true }, (error, stdout) => {
+        if (error) reject(new Error(error.message));
+        else resolve(stdout);
+      })
+    ),
+  exists: (file: string) => Promise<boolean> = (file) =>
+    fs.promises.access(file, fs.constants.X_OK).then(
+      () => true,
+      () => false
+    )
+): Promise<string | undefined> {
+  if (platform === 'win32') {
+    const found = await run('where.exe', [name]).catch(() => '');
+    return found.split(/\r?\n/).map((line) => line.trim()).find((line) => /\.exe$/i.test(line));
+  }
+  for (const shell of ['/bin/zsh', '/bin/bash']) {
+    if (!(await exists(shell))) continue;
+    const found = (await run(shell, ['-lc', 'command -v -- "$1"', 'gnosis', name]).catch(() => '')).trim();
+    if (nodePath.isAbsolute(found)) return found;
+  }
+  for (const folder of ['/opt/homebrew/bin', '/usr/local/bin', nodePath.join(os.homedir(), '.local/bin')]) {
+    const candidate = nodePath.join(folder, name);
+    if (await exists(candidate)) return candidate;
+  }
+  return undefined;
+}
 
 /**
- * The program to run. Apps opened from the Finder do not get the login shell's PATH, so a bare name such as `code` or
- * `nvim` is looked up as the CLI providers are (lib/providers/shared.ts `detectBinaryPath`: the login shell, then the
- * Homebrew and user folders). A name that is not a plain word is refused rather than handed to that lookup's shell; a
- * path is used as written.
+ * The program to run: an absolute path as written, or a bare name found by `lookup`, once per session. Relative paths
+ * are refused (customCommandProblem says so in Settings). On Windows a bare name must name the `.exe`: a `.cmd` file
+ * needs a shell, which Gnosis never uses.
  */
-export function resolveProgram(file: string, detect: (name: string) => string = detectBinaryPath): string {
-  if (nodePath.isAbsolute(file) || file.includes('/') || file.includes('\\')) return file;
-  if (!PROGRAM_NAME.test(file)) throw new EditorRefusal(`Use the full path to ${file}.`);
-  return detect(file);
+export function createProgramResolver(
+  lookup: (name: string) => Promise<string | undefined> = (name) => lookupProgram(name),
+  platform: NodeJS.Platform = process.platform
+) {
+  const found = new Map<string, Promise<string | undefined>>();
+  return async (file: string): Promise<string> => {
+    if (isAbsoluteProgram(file)) return file;
+    if (!PROGRAM_NAME.test(file)) throw new EditorRefusal('Name the program alone, such as code, or give its full path.');
+    if (platform === 'win32' && !/\.exe$/i.test(file)) throw new EditorRefusal(`Name the .exe, such as ${file}.exe.`);
+    const key = platform === 'win32' ? file.toLowerCase() : file;
+    let pending = found.get(key);
+    if (!pending) {
+      pending = lookup(file);
+      found.set(key, pending);
+    }
+    const resolved = await pending;
+    if (!resolved) {
+      found.delete(key);
+      throw new EditorRefusal(`Cannot find ${file}. Give its full path in Settings › Integrations.`);
+    }
+    return resolved;
+  };
 }
 
 /** The clone's checked-out commit and branch: `git rev-parse` and `git symbolic-ref`, both reads. */
@@ -217,7 +271,7 @@ export interface OpenInEditorDeps {
   openExternal: (url: string) => Promise<void>;
   run: (file: string, args: string[]) => Promise<void>;
   /** The program a custom command names, found the way the CLI providers are. */
-  resolveProgram?: (file: string) => string;
+  resolveProgram: (file: string) => Promise<string>;
   /**
    * Whether the reader confirmed this exact custom command in a dialog main shows. Preferences are written by the
    * renderer, so a command is never run on their word alone.
@@ -235,20 +289,25 @@ export function createOpenInEditor(deps: OpenInEditorDeps) {
       if (error instanceof EditorRefusal) return { status: 'refused', message: error.message };
       throw error;
     }
-    const repo = [request.repo, request.headRepo].find((name) => name && deps.clonePath(name));
-    const clone = repo && deps.clonePath(repo);
-    if (!repo || !clone) return { status: 'no-clone', repo: request.repo };
+    // A fork PR may have both clones linked: prefer the one already at the PR's head.
+    const linked = [request.repo, request.headRepo]
+      .filter((name): name is string => !!name)
+      .map((name) => ({ repo: name, clone: deps.clonePath(name) }))
+      .filter((entry): entry is { repo: string; clone: string } => !!entry.clone)
+      .filter((entry, i, all) => all.findIndex((other) => other.clone === entry.clone) === i);
+    if (!linked.length) return { status: 'no-clone', repo: request.repo };
     const preference = deps.preference();
+    let { repo, clone } = linked[0];
     try {
-      if (request.headSha && !request.force) {
-        let head: { sha: string; branch?: string };
-        try {
-          head = await deps.cloneHead(clone);
-        } catch {
-          return { status: 'failed', message: `Cannot read which commit your clone at ${clone} is on.` };
-        }
-        if (head.sha.toLowerCase() !== request.headSha.toLowerCase())
+      if (request.headSha && (!request.force || linked.length > 1)) {
+        const heads = await Promise.all(linked.map((entry) => deps.cloneHead(entry.clone).catch(() => undefined)));
+        const at = heads.findIndex((head) => head?.sha.toLowerCase() === request.headSha?.toLowerCase());
+        if (at >= 0) ({ repo, clone } = linked[at]);
+        else if (!request.force) {
+          const head = heads[0];
+          if (!head) return { status: 'failed', message: `Cannot read which commit your clone at ${clone} is on.` };
           return { status: 'not-at-head', repo, branch: head.branch, cloneHead: head.sha, headSha: request.headSha };
+        }
       }
       const target = await resolveInClone(clone, request.path, deps.realpath, deps.path);
       if (preference.kind === 'custom') {
@@ -260,7 +319,7 @@ export function createOpenInEditor(deps: OpenInEditorDeps) {
         });
         if (!(await deps.approveCommand(command)))
           return { status: 'refused', message: 'The custom command was not confirmed, so nothing ran.' };
-        await deps.run((deps.resolveProgram ?? resolveProgram)(file), args);
+        await deps.run(await deps.resolveProgram(file), args);
       } else {
         const url = editorUrl(preference, { ...target, line: request.line, column: request.column }, deps.path);
         await deps.openExternal(url).catch(() => {
