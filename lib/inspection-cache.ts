@@ -153,6 +153,7 @@ export const peekComparison = (selection: CommitSelection) => comparisons.get(co
 /** What the renderer's inspection caches hold, for the diagnostics export (#345). Bytes are estimates. */
 export const inspectionCacheStats = () => ({
   inventories: inspectionData.stats(),
+  preparation: inspectionData.preparation(),
   comparisons: { entries: comparisons.size, bytes: comparisons.bytes },
   files: inspectionFiles.stats(),
   previews: { entries: previews.size, bytes: previews.bytes },

@@ -2124,7 +2124,6 @@ export function ChangesDiff<A>({
             const top = entry.rootBounds?.top ?? 0;
             mark(entry.target, entry.isIntersecting && entry.intersectionRatio < 1 && entry.boundingClientRect.top < top);
           }
-          pinnedReadAt.current = scroller.scrollTop;
           settled();
         },
         // A threshold every 5%: a header is partly in view both while it enters at the bottom and while it is pinned,
@@ -2176,9 +2175,11 @@ export function ChangesDiff<A>({
       if (!element.isConnected || !element.checkVisibility() || !scroller.checkVisibility()) return true;
       if (!element.querySelector('[data-hunk-header]')) return true;
       if (height === undefined) return 'the file header is not measured yet';
+      // Not read since the last scroll that ended (`recheck`), or a new observer or new bars, or a scroll with no end
+      // event (clamping as content shrinks, scroll anchoring): the pinned state is read from the boxes now, as `recheck`
+      // reads it after any scroll.
       const readAt = pinnedReadAt.current;
-      if (readAt === undefined) return 'the pinned state is not read yet';
-      if (Math.abs(scroller.scrollTop - readAt) >= 1) return `scrollTop ${scroller.scrollTop} is not read yet (read at ${readAt})`;
+      if (readAt === undefined || Math.abs(scroller.scrollTop - readAt) >= 1) recheck();
       if (frame) return 'the pinned breadcrumb has not named the reader’s place yet';
       return true;
     });
@@ -2474,7 +2475,7 @@ export function ChangesDiff<A>({
       width = next;
       fitCrumbs(crumbLists(element));
     });
-    resize.observe(element);
+    resize.observe(element, { box: 'border-box' });
     const unsettled = registerSettled('crumbs-fit', () => {
       if (!element.isConnected || !element.checkVisibility()) return true;
       const now = element.offsetWidth;

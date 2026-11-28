@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
+import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
 import type { PrChangeFile } from '../lib/pr-changes';
 import { registerSettled, useVirtualizerSettled } from '../lib/test-settled';
 import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor } from '../lib/diff-layout';
@@ -58,7 +58,8 @@ export function CommitDiffStream({
   );
   // The browser checks scroll the stream themselves only once the hold below has let go, as it does after 1.5 s or on
   // the reader's wheel, pointer or key.
-  useEffect(
+  // A layout effect: the hold is visible from the commit that mounts the stream.
+  useLayoutEffect(
     () =>
       registerSettled('diff-stream-hold', () => {
         const left = pending.current ? pending.current.until - Date.now() : 0;

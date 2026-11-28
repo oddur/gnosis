@@ -179,7 +179,7 @@ export function PrChangesView({
   // A file chosen in the tree is scrolled to a frame later (select, below), and the stream then holds it in place: the
   // browser checks count that hold from the choice, not from the scroll.
   const fileJumps = useRef(0);
-  useEffect(() => registerSettled('diff-stream-hold', () => (fileJumps.current ? 'a jump to a file is on its way' : true)), []);
+  useLayoutEffect(() => registerSettled('diff-stream-hold', () => (fileJumps.current ? 'a jump to a file is on its way' : true)), []);
   const workspace = useRef<HTMLElement>(null);
   const [chatFocusRequest, setChatFocusRequest] = useState(0);
   const [chatEntry, setChatEntry] = useState<Entry>();

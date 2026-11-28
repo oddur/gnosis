@@ -438,7 +438,8 @@ void app.whenReady().then(async () => {
     await wait(`${tooltip}?.textContent.includes('klang/engine #321') && !!${tooltip}.querySelector('.pr-badge-preview')`);
     const preview = await js<{ atFocus: boolean; after: number }>('(()=>{window.__previewWatch.disconnect();return {atFocus:window.__openAtFocus,after:Math.round(window.__previewAt-window.__focusAt)}})()');
     assert.equal(preview.atFocus, false, 'focus waits before the preview opens: none is open when focus has moved');
-    assert.ok(preview.after > 0, `the preview opens after the focus (${preview.after} ms)`);
+    // Timed in the page from the focus, and timers never run early: a busy runner can only make this longer.
+    assert.ok(preview.after >= 120, `focus waits before the preview opens (${preview.after} ms)`);
     assertPerf('overview: PR preview after keyboard focus', preview.after, perfBudget(1000));
     assert.equal(await js(`document.querySelector('[role=tooltip]')?.textContent.includes('klang/engine #321')`), true, 'the same tooltip role as elsewhere');
     await capture('preview-focus-light');
