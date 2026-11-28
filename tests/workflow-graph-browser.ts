@@ -60,6 +60,24 @@ void app
         await wait(`!document.querySelector('.workflow-view-menu')`);
       }
     };
+    /**
+     * Waits until `code` reads the same over several frames in a row: the graph's layout or framing has stopped moving
+     * (a resize refit, a fit animation), so what is read next is where it came to rest, not a step on the way.
+     */
+    const steady = async (code: string, frames = 4) => {
+      const end = Date.now() + 15000;
+      let last: unknown = await js(code);
+      let same = 0;
+      while (same < frames) {
+        if (Date.now() > end) throw Error(`Never steady: ${code}: ${JSON.stringify(last)}\n${errors.join('\n')}`);
+        await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+        const next: unknown = await js(code);
+        same = JSON.stringify(next) === JSON.stringify(last) ? same + 1 : 0;
+        last = next;
+      }
+    };
+    const viewportTransform = `document.querySelector('.react-flow__viewport')?.style.transform`;
+    const graphLayout = `[${viewportTransform},...[...document.querySelectorAll('.react-flow__node')].map(n=>n.style.transform)]`;
     const capture = async (name: string) => {
       await new Promise((r) => setTimeout(r, 500));
       const dir = path.resolve('.impeccable/review/workflow-graph');
@@ -208,7 +226,8 @@ void app
       await wait(`document.querySelector('.checks-toolbar').getBoundingClientRect().height<=56`);
       await capture('wide-toolbar-light');
       win.setContentSize(1280, 800);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await wait(`innerWidth===1280`);
+      await steady(graphLayout);
       const positions = await js("[...document.querySelectorAll('.react-flow__node')].map(n=>n.style.transform)");
       const viewport = await js("document.querySelector('.react-flow__viewport').style.transform");
       await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
@@ -342,7 +361,7 @@ void app
       await js(`document.querySelector('[aria-label="Close job details"]').click()`);
       await js(`document.querySelector('[aria-label="Expand Platform tests"]')?.click()`);
       await wait(`document.querySelectorAll('.workflow-job').length===5`);
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await steady(graphLayout);
       const rememberedViewport = await js(`document.querySelector('.react-flow__viewport').style.transform`);
       await click('List');
       await click('Graph');
@@ -479,7 +498,8 @@ void app
       // A running job's elapsed time ticks every second; only its duration label re-renders, not the graph or cards.
       const runningDuration = `document.querySelector('[data-id="build-macos"] .workflow-job-duration')?.textContent ?? ''`;
       await wait(`!document.querySelector('.workflow-updating .animate-spin') && /\\d+s$/.test(${runningDuration})`);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Counting starts once the new graph has come to rest, so only the tick's renders are counted.
+      await steady(graphLayout);
       const durationBefore = await js<string>(runningDuration);
       await js('window.__renderCounts={};window.__countRenders=true');
       await new Promise((resolve) => setTimeout(resolve, 3200));
@@ -699,7 +719,7 @@ void app
       );
       // A visited workflow restores the user's framing instead of fitting again.
       await click('Fit entire workflow');
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await steady(viewportTransform);
       const savedWorkflowViewport = await js(`document.querySelector('.react-flow__viewport').style.transform`);
       await js(
         `[...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Build and test').click()`
@@ -711,13 +731,14 @@ void app
       await wait(
         `document.querySelector('.workflow-active-run').textContent==='Publish Gameplay gRPC Client Packages'`
       );
-      await js(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+      // Read once the framing has come to rest: a fit would come to rest elsewhere.
+      await steady(viewportTransform);
       assert.equal(await js(`document.querySelector('.react-flow__viewport').style.transform`), savedWorkflowViewport);
       // A slow selection keeps the current graph visible; a later selection wins.
       await js(`(()=>{
         const read=window.electronAPI.getWorkflowGraph;
         window.electronAPI.getWorkflowGraph=async(...args)=>{
-          if(args[0].runId===11)await new Promise(resolve=>{window.releaseWorkflowSwitch=resolve});
+          if(args[0].runId===11){await new Promise(resolve=>{window.releaseWorkflowSwitch=resolve});const graph=await read(...args);window.releasedWorkflowSwitch=true;return graph;}
           return read(...args);
         };
         [...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Check LFS Issues').click();
@@ -737,7 +758,9 @@ void app
       );
       await wait(`document.querySelector('.workflow-active-run').textContent==='Seed Test Pipeline'`);
       await js(`window.releaseWorkflowSwitch()`);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      // The slow answer has come back; it must not take over. Read after the app has had frames to apply it.
+      await wait(`window.releasedWorkflowSwitch===true`);
+      await steady(`document.querySelector('.workflow-active-run').textContent`);
       assert.equal(await js(`document.querySelector('.workflow-active-run').textContent`), 'Seed Test Pipeline');
       await js(
         `[...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Publish Gameplay gRPC Client Packages').click()`

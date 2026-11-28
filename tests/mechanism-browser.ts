@@ -20,12 +20,27 @@ void app.whenReady().then(async () => {
       throw error;
     }
   };
-  const wait = async (condition: string) => {
-    for (let i = 0; i < 100; i++) {
+  const wait = async (condition: string, tries = 100) => {
+    for (let i = 0; i < tries; i++) {
       if (await js(condition)) return;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw new Error(`Timeout: ${condition}`);
+  };
+  /** Waits until `code` reads the same (as JSON) over three frame pairs in a row, and returns it. */
+  const steady = async <T = unknown>(code: string): Promise<T> => {
+    let last: string | undefined;
+    let same = 0;
+    for (let i = 0; i < 250; i++) {
+      const value = await js<T>(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return ${code}})()`);
+      const now = JSON.stringify(value);
+      if (now === last && ++same >= 2) return value;
+      if (now !== last) {
+        last = now;
+        same = 0;
+      }
+    }
+    throw new Error(`Never steady: ${code}\nlast: ${last}`);
   };
   const click = async (label: string) =>
     js(
@@ -61,7 +76,9 @@ void app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
     });
-    await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    // The scene has heard the change once it no longer marks itself reduced; read it once its nodes hold still.
+    await wait("(d=>d.length>0&&d.every(e=>!e.dataset.reducedMotion))([...document.querySelectorAll('.mechanism-diagram')])");
+    await steady("[...document.querySelectorAll('[data-node]')].map(n=>[n.getAttribute('transform'),n.textContent])");
     const initial = await js('document.querySelector(\'[data-node="pending"]\').textContent');
     const initialGeometry = await js(
       "[...document.querySelectorAll('[data-node]')].map(n=>n.getAttribute('transform'))"
@@ -103,7 +120,14 @@ void app.whenReady().then(async () => {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         for (const width of [1280, 1000, 760]) {
           win.setSize(width, 900);
-          await new Promise((r) => setTimeout(r, 100));
+          // Read once the page has the new width and has laid out at it.
+          // The window's size is read on each try: a resize can land after setSize returns.
+          for (let i = 0; (await js<number>('innerWidth')) !== win.getContentSize()[0]; i++) {
+            if (i >= 100) throw new Error(`The page never took the window's width ${win.getContentSize()[0]}`);
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          // The scene has laid out at the new width once its nodes hold still.
+          await steady("[...document.querySelectorAll('.mechanism-node rect, .mechanism-scene')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})");
           await capture(`${example === 'Ordered batching' ? 'queue' : 'version'}-${dark ? 'dark' : 'light'}-${width}`);
           assert.deepEqual(await geometry(), []);
         }
@@ -137,7 +161,8 @@ void app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
     });
-    await new Promise((r) => setTimeout(r, 200));
+    // The scene has heard the change once it marks itself (data-reduced-motion); the clicks below must reach it after.
+    await wait("(d=>d.length>0&&d.every(e=>e.dataset.reducedMotion==='true'))([...document.querySelectorAll('.mechanism-diagram')])");
     await click('Restart animation');
     await click('Play animation');
     await new Promise((r) => setTimeout(r, 400));
@@ -160,8 +185,11 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.mechanism-diagram').scrollIntoView({block:'start'})");
     await capture('slide-integration');
     await click('Show supporting code');
+    // The code's rows are drawn off the main thread; a click made before they are waits for them (SlideView's
+    // handleCheckClick), so the mark can come several seconds later on a slow runner (#447). It then shows for 2 s.
     await wait(
-      "[...document.querySelectorAll('diffs-container')].some(el=>!!el.shadowRoot?.querySelector('[data-here]'))"
+      "[...document.querySelectorAll('diffs-container')].some(el=>!!el.shadowRoot?.querySelector('[data-here]'))",
+      300
     );
     console.log(`Mechanism browser checks passed. Captures: ${dir}`);
   } catch (error) {
