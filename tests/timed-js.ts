@@ -26,8 +26,18 @@ type Run = (code: string, userGesture?: boolean) => Promise<unknown>;
 interface PageWatch {
   /** Main-frame documents committed; the document that got a call is gone once this grows. */
   documents: number;
+  /** Why calls sent now cannot be answered. A crashed renderer's reason lasts until the page loads again. */
   gone?: string;
+  destroyed?: boolean;
   listeners: Set<() => void>;
+}
+
+/**
+ * A call that gave up. One nobody awaits any more (a lost Promise.race, a call left running at the end of a suite) is
+ * only logged by the shim, as such a call used to stay pending without failing anything.
+ */
+export class HarnessCallTimeout extends Error {
+  override name = 'HarnessCallTimeout';
 }
 
 const untimed = new WeakMap<WebContents, Run>();
@@ -57,7 +67,13 @@ function watch(contents: WebContents): PageWatch {
   const notify = () => {
     for (const listener of [...page.listeners]) listener();
   };
+  // Calls pending at a crash have already started their grace period; later calls go to the new renderer.
+  const recovered = () => {
+    if (!page.destroyed) page.gone = undefined;
+  };
+  contents.on('did-start-loading', recovered);
   contents.on('did-navigate', () => {
+    recovered();
     page.documents++;
     notify();
   });
@@ -66,7 +82,8 @@ function watch(contents: WebContents): PageWatch {
     notify();
   });
   contents.once('destroyed', () => {
-    page.gone ??= 'the page was destroyed';
+    page.destroyed = true;
+    page.gone = 'the page was destroyed';
     notify();
   });
   return page;
@@ -94,47 +111,41 @@ function timed(
   };
   if (!loaded) contents.once('did-stop-loading', onStop);
 
-  return new Promise((resolve, reject) => {
-    let grace: ReturnType<typeof setTimeout> | undefined;
-    const cleanup = () => {
-      clearTimeout(limit);
-      clearTimeout(grace);
-      page.listeners.delete(check);
-      if (!contents.isDestroyed()) contents.off('did-stop-loading', onStop);
-    };
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  let limit: ReturnType<typeof setTimeout> | undefined;
+  let check = () => {};
+  const cleanup = () => {
+    clearTimeout(limit);
+    clearTimeout(grace);
+    page.listeners.delete(check);
+    if (!contents.isDestroyed()) contents.off('did-stop-loading', onStop);
+  };
+  const failure = new Promise<never>((_, reject) => {
     const fail = (why: string) => {
       cleanup();
       void describePage(contents).then((state) => {
         const waited = ((Date.now() - started) / 1000).toFixed(1);
         const phase = sentAt === undefined ? 'waiting for the page to stop loading' : 'waiting for the page to answer';
         reject(
-          new Error(
+          new HarnessCallTimeout(
             `executeJavaScript did not return after ${waited}s (${phase}): ${why}.\n  Code: ${code.slice(0, 300)}${code.length > 300 ? '…' : ''}\n  Page: ${state}`
           )
         );
       });
     };
-    function check() {
+    check = () => {
       if (grace) return;
       const why =
         page.gone ??
         (sentAt !== undefined && page.documents > sentAt ? 'the page navigated away before it answered' : undefined);
       if (why) grace = setTimeout(() => fail(why), GONE_GRACE_MS);
-    }
-    const limit = setTimeout(() => fail(`it went past its ${limitMs / 1000}s limit`), limitMs);
-    page.listeners.add(check);
-    check();
-    result.then(
-      (value) => {
-        cleanup();
-        resolve(value);
-      },
-      (error: unknown) => {
-        cleanup();
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    );
+    };
+    limit = setTimeout(() => fail(`it went past its ${limitMs / 1000}s limit`), limitMs);
   });
+  page.listeners.add(check);
+  check();
+  // The page's own answer or error passes through as it is.
+  return Promise.race([result, failure]).finally(cleanup);
 }
 
 /** The page's URL and load state, and its document's state when the frame still answers within 2 s. */

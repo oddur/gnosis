@@ -5,7 +5,7 @@
 import * as electron from 'electron';
 import fs from 'node:fs';
 import { FIXTURE_CLOCK_OFFSET, shiftClock } from './fixture-clock';
-import { limitPageCalls } from './timed-js';
+import { HarnessCallTimeout, limitPageCalls } from './timed-js';
 
 // The fixture PRs carry fixed dates, so the suites run at a fixed moment (tests/fixture-clock.ts). The runner passes
 // the offset; fixture pages get the same one, so main and renderer agree on "now".
@@ -25,7 +25,11 @@ if (process.env.GNOSIS_BROWSER_TEST_PROFILE) {
 // - an exception or rejection outside the suite's try block is only logged.
 const app = electron.app;
 const resultFile = process.env.GNOSIS_TEST_RESULT_FILE;
+let recorded: number | undefined;
 const report = (code: number) => {
+  // The first result stands: an error after a suite ended must not turn its recorded pass into a failure.
+  if (recorded !== undefined) return;
+  recorded = code;
   if (resultFile) fs.writeFileSync(resultFile, String(code));
 };
 const exit = app.exit.bind(app);
@@ -35,7 +39,7 @@ let exiting = false;
 let exitCode = 0;
 app.exit = (code = 0) => {
   report(code);
-  exitCode = code;
+  exitCode = recorded ?? code;
   if (!exiting) {
     exiting = true;
     // app.exit destroys every window and quits once the last one is gone. On Windows CI that quit sometimes never came:
@@ -45,8 +49,10 @@ app.exit = (code = 0) => {
       const open = electron.BrowserWindow.getAllWindows().map((window) =>
         window.isDestroyed() || window.webContents.isDestroyed() ? 'destroyed' : window.webContents.getURL().slice(0, 200)
       );
-      console.error(
-        `Electron had not exited ${exitGraceMs / 1000}s after app.exit(${exitCode}); ending the process. Windows still open: ${open.length ? open.join(', ') : 'none'}.`
+      // Written synchronously: the process ends next, and a Windows pipe could drop a buffered line.
+      fs.writeSync(
+        2,
+        `Electron had not exited ${exitGraceMs / 1000}s after app.exit(${exitCode}); ending the process. Windows still open: ${open.length ? open.join(', ') : 'none'}.\n`
       );
       // Electron maps process.exit to app.exit; Node's reallyExit ends the process directly.
       const { reallyExit } = process as unknown as { reallyExit?: (code: number) => never };
@@ -54,7 +60,7 @@ app.exit = (code = 0) => {
       else process.kill(process.pid, 'SIGKILL');
     }, exitGraceMs);
   }
-  exit(code);
+  exit(exitCode);
 };
 const quit = app.quit.bind(app);
 app.quit = () => {
@@ -69,7 +75,13 @@ app.quit = () => {
 app.on('window-all-closed', () => {});
 for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
   process.on(event, (error: unknown) => {
+    // A page call nobody awaits any more used to stay pending; now that it gives up, it is only logged.
+    if (error instanceof HarnessCallTimeout) {
+      console.warn(`A page call nobody awaited gave up: ${error.message}`);
+      return;
+    }
     console.error(`${event}:`, error);
+    if (recorded !== undefined) console.error(`The suite had already recorded exit code ${recorded}; keeping it.`);
     app.exit(1);
   });
 }

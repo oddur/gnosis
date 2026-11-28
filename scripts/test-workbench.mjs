@@ -129,6 +129,11 @@ try {
     // one whose main thread no longer runs at all, and keeps the result the suite recorded.
     let reported;
     let stuck;
+    const killTree = () => {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
+      else child.kill('SIGKILL');
+    };
     const resultPoll = setInterval(() => {
       if (reported || !fs.existsSync(env[suiteResultVariable])) return;
       reported = fs.readFileSync(env[suiteResultVariable], 'utf8');
@@ -136,13 +141,13 @@ try {
       stuck = setTimeout(() => {
         console.error(`Electron had not exited 30s after the suite recorded exit code ${reported}; killing it.`);
         stuck = 'killed';
-        if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' });
-        else child.kill('SIGKILL');
+        killTree();
       }, 30_000);
     }, 500);
     const timer = setTimeout(
       () => {
-        child.kill();
+        stop();
+        killTree();
         reject(new Error('Workbench browser checks timed out'));
       },
       // Short suites still leave room for one stalled fixture load and its retry (tests/workbench-ready.ts).
@@ -164,6 +169,10 @@ try {
     });
   });
   if (suiteExitCode(code, env[suiteResultVariable]) !== 0) process.exitCode = 1;
+} catch (error) {
+  // The forced exit below must not hide this error behind an exit code of 0.
+  process.exitCode = 1;
+  throw error;
 } finally {
   // The suite's result is in; a dev server that does not close must not hold the runner until the suite's time limit.
   let closeTimer;
@@ -175,7 +184,12 @@ try {
   ]);
   clearTimeout(closeTimer);
   if (!closed) console.error('The dev server had not closed 15s after the suite ended; leaving it.');
-  // Helper processes of an Electron that was ended may hold the profile for a moment on Windows.
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  // Helper processes of an Electron that was ended may hold the profile for a moment on Windows. Cleanup does not
+  // decide the result.
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch (error) {
+    console.warn(`Could not remove ${dir}: ${error.message}`);
+  }
   if (!closed) process.exit(process.exitCode ?? 0);
 }
