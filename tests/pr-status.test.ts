@@ -10,6 +10,7 @@ import type { PrMetadata } from '../lib/types';
 import { getPrMetadata, getReviewStatus, summarizeReviews } from '../lib/github';
 import { readPrStatusGraph } from '../lib/pr-metadata-graphql';
 import { graphPr } from './fake-pr-graphql';
+import { requestBarrier } from './request-barrier';
 
 const url = 'https://github.com/o/r/pull/1';
 const head = 'a'.repeat(40);
@@ -508,11 +509,10 @@ void test('a preloaded copy carries the GraphQL state', async () => {
 });
 
 /** A GitHub stand-in for whole status reads: it records each request, how many run at once, and answers by shape. */
-function statusGraph(options: { head?: string; labels?: number; pullError?: boolean } = {}) {
+function statusGraph(options: { head?: string; labels?: number; pullError?: boolean; together?: number[] } = {}) {
   const reported = options.head ?? head;
   const requests: string[] = [];
-  let inFlight = 0,
-    peak = 0;
+  const hold = requestBarrier(options.together ?? []);
   const rest = {
     number: 1,
     title: 'Status',
@@ -559,10 +559,7 @@ function statusGraph(options: { head?: string; labels?: number; pullError?: bool
   });
   const pool = createGitHubClientPool({
     fetch: (async (input: string, init: RequestInit) => {
-      inFlight++;
-      peak = Math.max(peak, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      inFlight--;
+      await hold();
       const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
       if (init.method !== 'POST') {
         requests.push('rest pulls.get');
@@ -598,14 +595,14 @@ function statusGraph(options: { head?: string; labels?: number; pullError?: bool
     pull: readPrStatusGraph,
     now: () => savedAt,
   });
-  return { client, service, requests, peak: () => peak };
+  return { client, service, requests };
 }
 
-void test('opening a PR with its head reads the whole status in two requests at once', async () => {
-  const g = statusGraph();
+void test('opening a PR with its head reads the whole status in two requests at once', { timeout: 5_000 }, async () => {
+  // Both responses are held until both requests have started.
+  const g = statusGraph({ together: [2] });
   const { status, metadata } = await g.service.read(g.client, url, false, head);
   assert.deepEqual(g.requests.sort(), ['checks', 'signals+pull']);
-  assert.equal(g.peak(), 2, 'Both requests run at the same time');
   assert.equal(metadata.source, 'graphql');
   assert.equal(metadata.headSha, head);
   assert.deepEqual(
@@ -689,5 +686,23 @@ void test('a rate-limited PR read stops the status read instead of fanning out t
     now: () => savedAt,
   });
   await assert.rejects(status.read(h.client, url, true), GitHubBackoffError);
+  assert.deepEqual(started, []);
+});
+
+void test('a rate-limited signals query stops the opened status read instead of fanning out to REST', async () => {
+  const h = harness();
+  const started: string[] = [];
+  const status = createPrStatusService({
+    metadata: () => (started.push('metadata'), Promise.reject(new Error('not reached'))),
+    reviews: () => (started.push('reviews'), Promise.reject(new Error('not reached'))),
+    checks: () => Promise.resolve(undefined),
+    signals: (_client, _requests, options) => {
+      options.withPull?.({ pullRequest: null, failed: true, limited: new GitHubBackoffError(savedAt + 60_000) });
+      return Promise.resolve([]);
+    },
+    pull: () => Promise.reject(new Error('not reached')),
+    now: () => savedAt,
+  });
+  await assert.rejects(status.read(h.client, url, false, head), GitHubBackoffError);
   assert.deepEqual(started, []);
 });

@@ -1,6 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import { withGitHubPriority, createGitHubWork, joinGitHubWork, type GitHubWork } from '../lib/github-scheduler';
-import { githubCacheFor } from '../lib/github-client';
+import { githubCacheFor, githubRateLimit } from '../lib/github-client';
 import { isCacheRecord } from '../lib/github-cache';
 import {
   QUEUE_SIGNALS_TTL,
@@ -139,14 +139,13 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
       accounts.set(client, account);
     }
     // Functions never cross IPC, so only main can ask for the PR read.
-    const withPull = typeof options.withPull === 'function' && !options.cachedOnly ? options.withPull : undefined;
+    const askedPull = typeof options.withPull === 'function' && !options.cachedOnly ? options.withPull : undefined;
     const result: QueueSignals[] = [];
     const stale: QueueSignals[] = [];
-    const missing = parsed.filter(({ request }, index) => {
+    const missing = parsed.filter(({ request }) => {
       const saved = cache?.get(queueSignalsCacheKey(request), isSignals);
       if (
         !options.force &&
-        !(withPull && index === 0) &&
         saved &&
         !saved.revalidate &&
         now() - saved.value.checkedAt < (options.active ? ACTIVE_SIGNALS_TTL : QUEUE_SIGNALS_TTL) &&
@@ -159,6 +158,8 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
       return true;
     });
     if (options.cachedOnly || !missing.length || account.retryAt > now()) return [...result, ...stale];
+    // Fresh saved signals are not read again for the PR read: the caller reads the PR another way.
+    const withPull = askedPull && missing[0] === parsed[0] ? askedPull : undefined;
     const batchKey = missing
       .map(({ request }) => queueSignalKey(request))
       .sort()
@@ -340,7 +341,16 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
         for (const value of fresh)
           if (cache?.version() === version) cache?.set(queueSignalsCacheKey(value), value);
         return fresh;
-      } catch {
+      } catch (error) {
+        // A rate limit also stops the PR read: its caller must not answer it with more requests.
+        const limited = githubRateLimit(error);
+        if (withPull && limited) {
+          try {
+            withPull({ pullRequest: null, failed: true, limited });
+          } catch {
+            // As above.
+          }
+        }
         // The shared GitHub client owns Retry-After and rate-limit deadlines.
         // Also suppress repeated visible-row retries for other network failures.
         state.retryAt = now() + QUEUE_SIGNALS_TTL;

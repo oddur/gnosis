@@ -1,6 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import { getPrMetadata, parsePrUrl } from '../lib/github';
-import { settleInOrder } from '../lib/bounded';
+import { mapBounded, settleInOrder } from '../lib/bounded';
 import { parsePatchValidLines } from '../lib/diff-lines';
 import type { SubmitReviewRequest } from '../lib/types';
 import type { CreateReviewCommentRequest } from '../lib/review-threads';
@@ -70,17 +70,17 @@ async function lineInventory(
   if (last.length === FILE_PAGE) {
     const total = await count();
     if (total === null) return new Map<string, Set<string>>();
-    const complete = () => total !== undefined && files.length >= total;
+    // The count only chooses which pages load together. It can lag behind the list, so a full page is never the end.
     const known = total && total > FILE_PAGE ? Math.min(FILE_PAGES, Math.ceil(total / FILE_PAGE)) : 1;
-    const pages = await Promise.all(Array.from({ length: known - 1 }, (_, i) => read(i + 2)));
+    const pages = await mapBounded(Array.from({ length: known - 1 }, (_, i) => i + 2), 4, read);
     for (const data of pages) {
       last = data;
       files.push(...data);
       // A short page is the end. Later pages of a stale count are empty.
       if (data.length < FILE_PAGE) break;
     }
-    // A full last page short of the count, or of an unknown count, reads on one page at a time, as before.
-    for (let page = known + 1; last.length === FILE_PAGE && !complete() && page <= FILE_PAGES; page++) {
+    // A full last page reads on one page at a time, as before, until a short page.
+    for (let page = known + 1; last.length === FILE_PAGE && page <= FILE_PAGES; page++) {
       last = await read(page);
       files.push(...last);
     }

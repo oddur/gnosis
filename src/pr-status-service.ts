@@ -151,6 +151,8 @@ export function createPrStatusService({ metadata, reviews, checks, signals, pull
     };
     /** Whatever the GraphQL answer cannot give exactly, or at all, is read through REST and the reviews query. */
     const fill = (answer: PrStatusAnswer | undefined) => {
+      // A rate limit stops the read; it is never answered with more requests.
+      if (answer?.limited) throw answer.limited;
       const known = prStatusFromGraph(client, answer);
       return Promise.all([
         known.metadata ?? metadata(client, owner, repo, pullNumber, force),
@@ -162,14 +164,13 @@ export function createPrStatusService({ metadata, reviews, checks, signals, pull
     const answered = new Promise<PrStatusAnswer | undefined>((resolve) => {
       pulled = resolve;
     });
-    const speculative = expectedHead ? secondStage(expectedHead, pulled) : undefined;
+    const speculative = expectedHead ? secondStage(expectedHead, pull ? pulled : undefined) : undefined;
     void speculative?.all.catch(() => {});
     if (speculative) void speculative.signalRead.then(() => pulled(undefined), () => pulled(undefined));
     const [prData, reviewSummary] = await (speculative
       ? answered.then(fill)
       : pull
         ? pull(client, owner, repo, pullNumber).then(fill, (error: unknown) => {
-            // A rate limit stops the read; it is never answered with more requests.
             const limited = githubRateLimit(error);
             if (limited) throw limited;
             return fill(undefined);

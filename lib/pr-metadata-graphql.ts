@@ -159,6 +159,8 @@ export type GraphPrStatus = GraphPrMetadata & LatestReviews;
 export interface PrStatusAnswer {
   pullRequest: GraphPrStatus | null;
   failed: boolean;
+  /** The query hit a rate limit. The caller stops: it never answers a rate limit with more requests. */
+  limited?: Error;
 }
 
 /**

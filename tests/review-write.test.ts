@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGitHubClientPool } from '../lib/github-client';
 import { createReviewComment, submitPrReview } from '../src/review-write-service';
+import { requestBarrier } from './request-barrier';
 const request = {
   prUrl: 'https://github.com/o/r/pull/2',
   headSha: 'head',
@@ -176,10 +177,9 @@ void test('posting reads the revision and the changed lines together, and a move
 });
 
 /** A PR of `fileCount` files that records each request and how many run at once. */
-function pagedPr(fileCount: number, state = 'open') {
+function pagedPr(fileCount: number, options: { state?: string; count?: number; together?: number[] } = {}) {
   const log: string[] = [];
-  let inFlight = 0,
-    peak = 0;
+  const hold = requestBarrier(options.together ?? []);
   const client = createGitHubClientPool({
     fetch: (async (url: string, init: RequestInit) => {
       const path = new URL(url);
@@ -188,10 +188,7 @@ function pagedPr(fileCount: number, state = 'open') {
         log.push('POST');
         data = { html_url: 'https://github.com/o/r/pull/2#comment', node_id: 'C' };
       } else {
-        inFlight++;
-        peak = Math.max(peak, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        inFlight--;
+        await hold();
         if (path.pathname.endsWith('/files')) {
           const page = Number(path.searchParams.get('page'));
           log.push(`files:${page}`);
@@ -206,33 +203,35 @@ function pagedPr(fileCount: number, state = 'open') {
             user: { login: 'author' },
             base: { ref: 'main', sha: 'base', repo: { full_name: 'o/r' } },
             head: { ref: 'feature', sha: 'head', repo: { full_name: 'o/r' } },
-            state,
+            state: options.state ?? 'open',
             merged: false,
-            changed_files: fileCount,
+            changed_files: options.count ?? fileCount,
           };
         }
       }
       return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch,
   }).client('pages');
-  return { client, log, peak: () => peak };
+  return { client, log };
 }
 
-void test('posting checks the revision twice around the line inventory, and loads a large PR’s file pages together', async () => {
-  const p = pagedPr(250);
+void test('posting checks the revision twice around the line inventory, and loads a large PR’s file pages together', { timeout: 5_000 }, async () => {
+  // The check and page 1 are held until both have started; then pages 2 and 3, likewise.
+  const p = pagedPr(250, { together: [2, 2] });
   await createReviewComment(p.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined });
   assert.deepEqual(p.log.slice(0, 2).sort(), ['files:1', 'pull'], 'The first check and the first page run together');
   assert.deepEqual(p.log.slice(2, 4).sort(), ['files:2', 'files:3'], 'The other pages load together');
   assert.deepEqual(p.log.slice(4), ['pull', 'POST'], 'A last head check comes right before the write');
-  assert.equal(p.peak(), 2);
 });
 
-void test('the inventory stops at the known file count, and reads no more pages once the revision check fails', async () => {
-  const exact = pagedPr(200);
-  await createReviewComment(exact.client, { ...request, path: 'f199.ts', line: 3, startLine: undefined });
-  assert.deepEqual(exact.log.filter((entry) => entry.startsWith('files')).sort(), ['files:1', 'files:2'], 'No empty page after a full last one');
+void test('a lagging file count never leaves files out, and a failed revision check reads no more pages', async () => {
+  // GitHub counts 150 files but lists 250: a full page is never the end.
+  const lagging = pagedPr(250, { count: 150 });
+  await createReviewComment(lagging.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined });
+  assert.deepEqual(lagging.log.filter((entry) => entry.startsWith('files')).sort(), ['files:1', 'files:2', 'files:3']);
+  assert.equal(lagging.log.at(-1), 'POST');
 
-  const closed = pagedPr(250, 'closed');
+  const closed = pagedPr(250, { state: 'closed' });
   await assert.rejects(createReviewComment(closed.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined }), /no longer open/);
   assert.deepEqual(closed.log.sort(), ['files:1', 'pull']);
 });

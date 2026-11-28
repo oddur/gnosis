@@ -5445,7 +5445,8 @@ const githubWrites = createGitHubWriteRefresher({
     let metadata = restMetadata ?? (graph ? prStatusFromGraph(client, answer).metadata : undefined);
     // GraphQL could not give it exactly, or the query failed: REST, as `read` falls back. A failed fallback still
     // keeps the fresh signals.
-    if (!metadata && graph) metadata = await rest().catch(() => undefined);
+    // A rate limit is never answered with another request.
+    if (!metadata && graph && !answer?.limited) metadata = await rest().catch(() => undefined);
     if (token !== cachedToken) return {};
     return {
       ...(metadata ? { metadata: publishWriteMetadata(target.url, metadata, action) } : {}),

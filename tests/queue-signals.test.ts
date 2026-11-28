@@ -384,7 +384,12 @@ void test('a PR read rides along in the signals query, from main only, and its f
   await h.get(h.client, [request]);
   assert.equal(h.calls(), 1);
   const answers: unknown[] = [];
-  // Fresh saved signals do not answer a call that also reads the PR: the one query carries both.
+  // Fresh saved signals answer without a request; the caller reads the PR another way, from REST's ETag cache.
+  await h.get(h.client, [request], { withPull: (answer) => answers.push(answer) });
+  assert.equal(h.calls(), 1);
+  assert.equal(answers.length, 0);
+  // Saved signals past their freshness are read again, and the one query carries the PR read.
+  h.advance();
   const [value] = await h.get(h.client, [request], { withPull: (answer) => answers.push(answer) });
   assert.equal(h.calls(), 2);
   assert.match(h.queries[1], /pull: repository\(owner:\\"example\\",name:\\"repo\\"\) \{ pullRequest\(number:1\)/);
@@ -422,4 +427,13 @@ void test('a plain read of the same PR and head joins a read that carries the PR
   assert.equal(h.calls(), 1);
   assert.deepEqual(carrying, plain);
   assert.equal(answers.length, 1);
+});
+void test('a rate limit tells the PR read, so its caller stops instead of reading REST', async () => {
+  const h = harness();
+  h.fail();
+  const answers: { failed: boolean; limited?: Error }[] = [];
+  await h.get(h.client, [request], { withPull: (answer) => answers.push(answer) });
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0].failed, true);
+  assert.ok(answers[0].limited);
 });
