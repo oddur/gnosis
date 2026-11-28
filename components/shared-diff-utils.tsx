@@ -1,4 +1,5 @@
 import { CommentMarkdown } from './CommentMarkdown';
+import { draftSuggestionTarget } from '../lib/suggestions';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { useSessionDraft } from '../lib/session-drafts';
 import { useState, useRef, useEffect } from 'react';
@@ -137,7 +138,7 @@ export function CommentBubble({
   return (
     <div className="pending-comment-block mx-2 my-1 border rounded-md p-2 flex gap-2 group">
       {error && <p role="alert">{error}</p>}
-      <div className="pending-comment-block-text flex-1 min-w-0"><CommentMarkdown>{comment.body}</CommentMarkdown></div>
+      <div className="pending-comment-block-text flex-1 min-w-0"><CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown></div>
       <div className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
         <button
           onClick={() => setEditing(true)}

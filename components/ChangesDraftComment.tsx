@@ -12,6 +12,7 @@ export function ChangesDraftComment({
   onBusyChange,
   noun = 'draft',
   contextLabel,
+  suggestionTarget,
 }: {
   comment: Pick<PendingReviewComment, 'id' | 'body'>;
   noun?: 'draft' | 'comment' | 'note';
@@ -20,6 +21,8 @@ export function ChangesDraftComment({
   onRemove: (id: string) => void | Promise<void>;
   disabled?: boolean;
   onBusyChange?: (id: string, busy: boolean) => void;
+  /** The lines the comment is on, when known for certain: its suggestion renders as a diff against them (#405). */
+  suggestionTarget?: readonly string[];
 }) {
   const [editing, setEditing] = useSessionDraft(`changes-draft-editing:${comment.id}`, false);
   const [error, setError] = useState('');
@@ -74,6 +77,7 @@ export function ChangesDraftComment({
             value={body}
             disabled={disabled}
             onValueChange={setBody}
+            suggestionSource={suggestionTarget ? { lines: suggestionTarget } : undefined}
           />
           {error && <p role="alert">{error}</p>}
           <div className="changes-comment-buttons">
@@ -87,7 +91,7 @@ export function ChangesDraftComment({
         </form>
       ) : (
         <>
-          <CommentMarkdown>{comment.body}</CommentMarkdown>
+          <CommentMarkdown suggestion={suggestionTarget}>{comment.body}</CommentMarkdown>
           <div className="changes-comment-buttons">
             <Button
               ref={editButton}

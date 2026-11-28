@@ -359,6 +359,11 @@ export interface PendingReviewComment {
   hunkHeader: string;
   codeSnippet: string;
   slideIndex: number;
+  /**
+   * The new-side lines `startLine`..`line` exactly, at the head the comment was written on. Changes saves them with a
+   * comment on new lines, so a suggestion in it can render as a diff (lib/suggestions.ts `draftSuggestionTarget`).
+   */
+  targetLines?: string[];
 }
 
 export interface SubmitReviewRequest {

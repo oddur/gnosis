@@ -17,6 +17,7 @@ import {
 import type { PendingReviewComment, ReviewEvent } from '@/lib/types';
 import { writeErrorDetail } from '@/lib/write-failures';
 import { failureTitle } from '@/lib/optimistic-patches';
+import { draftSuggestionTarget } from '@/lib/suggestions';
 
 interface Props {
   open: boolean;
@@ -332,9 +333,10 @@ export function SubmitReviewDialog({
                           onRemove={onRemoveComment}
                           disabled={submitting}
                           onBusyChange={onDraftBusyChange}
+                          suggestionTarget={draftSuggestionTarget(comment)}
                         />
                       ) : (
-                        <CommentMarkdown>{comment.body}</CommentMarkdown>
+                        <CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown>
                       )}
                     </div>
                   ))}

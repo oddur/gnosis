@@ -1,5 +1,5 @@
 import { markdownHeadings } from './MarkdownHeadings';
-import { Children, isValidElement, memo } from 'react';
+import { Children, isValidElement, memo, useMemo } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -7,6 +7,8 @@ import rehypeSanitize from 'rehype-sanitize';
 import { MarkdownImage } from './Markdown';
 import { nameMarkdownTasks } from '../lib/markdown-tasks';
 import { countRender } from '../lib/render-count';
+import { parseSuggestions, type SuggestionBlock } from '../lib/suggestions';
+import { SuggestionDiff } from './SuggestionDiff';
 
 const REMARK = [remarkGfm];
 // GitHub renders the HTML comments carry, such as a bot's <details> disclosure, and drops what is unsafe. The same
@@ -27,36 +29,77 @@ const commentComponents: Components = {
     </a>
   ),
   img: ({ src, ...props }) => <MarkdownImage key={src} src={src} {...props} authenticate />,
-  pre: ({ children }) => {
-    const suggestion = Children.toArray(children).some(
-      (child) => isValidElement<{ className?: string }>(child) && child.props.className === 'language-suggestion'
-    );
-    return suggestion ? (
-      <div className="comment-suggestion">
-        <span>Suggested change</span>
-        <pre>{children}</pre>
-      </div>
-    ) : (
-      <pre>{children}</pre>
-    );
-  },
 };
+
+const codeText = (node: unknown): string =>
+  typeof node === 'string'
+    ? node
+    : Array.isArray(node)
+      ? node.map(codeText).join('')
+      : isValidElement<{ children?: unknown }>(node)
+        ? codeText(node.props.children)
+        : '';
+
+/**
+ * A ```suggestion block renders as a diff against `target` (components/SuggestionDiff.tsx) when lib/suggestions.ts
+ * parses a block with the same text, so the diff shows exactly the lines a suggestion holds; anything else keeps the
+ * plain box.
+ */
+function suggestionComponents(blocks: SuggestionBlock[], target: readonly string[] | undefined): Components {
+  return {
+    ...commentComponents,
+    pre: ({ children }) => {
+      const code = Children.toArray(children).find(
+        (child) => isValidElement<{ className?: string }>(child) && child.props.className === 'language-suggestion'
+      );
+      if (!code) return <pre>{children}</pre>;
+      const text = codeText(code).replace(/\r/g, '').replace(/\n$/, '');
+      // Markdown reads an empty block and a block of one empty line alike; the parser does not, so only blocks that
+      // agree on their lines count.
+      const matching = blocks.filter((b) => b.lines.join('\n') === text);
+      const block = matching.every((b) => b.lines.length === matching[0].lines.length) ? matching[0] : undefined;
+      return (
+        <SuggestionDiff
+          lines={block?.lines ?? (text ? text.split('\n') : [])}
+          target={block ? target : undefined}
+          fallback={<pre>{children}</pre>}
+        />
+      );
+    },
+  };
+}
+
+const sameLines = (a?: readonly string[], b?: readonly string[]) =>
+  a === b || (!!a && !!b && a.length === b.length && a.every((line, i) => line === b[i]));
 
 /**
  * The same rendering policy for a draft preview and a saved GitHub comment. react-markdown parses on
- * every render, so the comment renders only when its text changes.
+ * every render, so the comment renders only when its text, or its suggestion's target, changes.
+ *
+ * `suggestion` is the lines the comment is on, when they are known for certain: its suggestion blocks render as a diff
+ * against them. Without it they render as a box that says the change cannot be shown.
  */
-export const CommentMarkdown = memo(function CommentMarkdown({ children }: { children: string }) {
+export const CommentMarkdown = memo(function CommentMarkdown({
+  children,
+  suggestion,
+}: {
+  children: string;
+  suggestion?: readonly string[];
+}) {
   countRender('CommentMarkdown');
+  const components = useMemo(
+    () => (/^ {0,3}(`{3,}|~{3,})/m.test(children) ? suggestionComponents(parseSuggestions(children), suggestion) : commentComponents),
+    [children, suggestion]
+  );
   return (
     <div className="github-comment-body select-text">
       <ReactMarkdown
         remarkPlugins={REMARK}
         rehypePlugins={REHYPE}
-        components={commentComponents}
+        components={components}
       >
         {children}
       </ReactMarkdown>
     </div>
   );
-});
+}, (a, b) => a.children === b.children && sameLines(a.suggestion, b.suggestion));

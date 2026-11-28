@@ -18,7 +18,9 @@ import type {
 } from '../lib/review-threads';
 
 const bodyFields = 'id body createdAt updatedAt url isMinimized minimizedReason author { __typename login avatarUrl }';
-const commentFields = `${bodyFields} viewerCanUpdate viewerCanDelete diffHunk pullRequestReview { id state }`;
+// `originalLine`, `originalStartLine` and `originalCommit`: where the comment was written, which its `diffHunk` shows. A
+// suggestion's diff reads its target lines from there (lib/suggestions.ts `hunkTargetLines`).
+const commentFields = `${bodyFields} viewerCanUpdate viewerCanDelete diffHunk originalLine originalStartLine originalCommit { oid } pullRequestReview { id state }`;
 const reviewFields = `${bodyFields} state submittedAt`;
 type ReviewRequest = { requestedReviewer: { login?: string } | null };
 type Login = { login: string } | null;
@@ -59,7 +61,7 @@ interface FeedbackPage {
   state?: string;
 }
 const pageFields = 'pageInfo { hasNextPage endCursor }';
-const threadFields = `id path line startLine diffSide isResolved isOutdated viewerCanResolve viewerCanUnresolve resolvedBy { login } comments(first:20) { nodes { ${commentFields} } ${pageFields} }`;
+const threadFields = `id path line startLine originalLine originalStartLine diffSide startDiffSide isResolved isOutdated viewerCanResolve viewerCanUnresolve resolvedBy { login } comments(first:20) { nodes { ${commentFields} } ${pageFields} }`;
 interface Page<T> {
   nodes: T[];
   pageInfo: { hasNextPage: boolean; endCursor: string | null };

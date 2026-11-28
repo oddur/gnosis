@@ -14,13 +14,21 @@ import { ChangesDraftComment } from './ChangesDraftComment';
 import { SubmitReviewDialog } from './SubmitReviewDialog';
 import { Button } from './ui/button';
 import { WorkbenchIcon } from './WorkbenchIcon';
+import { draftSuggestionTarget, type SuggestionSource } from '../lib/suggestions';
 
 type Location = { line: number; startLine?: number; side: 'LEFT' | 'RIGHT'; startSide?: 'LEFT' };
+/** An open composer: its lines, and whether Suggest change opened it (#405), so it starts with a suggestion. */
+type ComposerLocation = Location & { suggest?: true };
+const placeOf = (composer: ComposerLocation): Location => {
+  const where = { ...composer };
+  delete where.suggest;
+  return where;
+};
 interface Annotation {
   threads: Thread[];
   drafts: ChangesReviewDraft[];
   brief: AgentBriefComment[];
-  composer?: Location;
+  composer?: ComposerLocation;
 }
 /** Where a comment goes when it is added to the agent brief of the subject under review. */
 export interface ChangesBriefTarget {
@@ -42,8 +50,14 @@ export function useChangesComments({
   onOpenFeedback,
   onSubmitted,
   onOpenChanges,
+  suggestionSource,
 }: {
   brief?: ChangesBriefTarget;
+  /**
+   * The new-side lines at a location, for a suggestion on them (#405), or why they cannot take one. Absent where the
+   * file's lines are not at hand: suggestions are then not offered.
+   */
+  suggestionSource?: (location: Location) => SuggestionSource;
   enabled?: boolean;
   renderThreadOverride?: (thread: Thread) => ReactNode;
   onOpenFeedback?: (url: string, threadId: string) => void;
@@ -79,7 +93,7 @@ export function useChangesComments({
   const url = snapshot?.url ?? '';
   const { drafts, update } = useChangesReviewDrafts(account, url);
   const agentBrief = useAgentBrief(brief?.subjectId ?? '');
-  const [composer, setComposer] = useSessionDraft<Location | null>(`changes-composer:${account}:${activeKey}`, null);
+  const [composer, setComposer] = useSessionDraft<ComposerLocation | null>(`changes-composer:${account}:${activeKey}`, null);
   const composerId = useSessionDraftId(`changes-composer:${account}:${activeKey}`);
   const [reviewOpen, setReviewOpen] = useState(false),
     [draftsOpen, setDraftsOpen] = useState(false),
@@ -178,35 +192,43 @@ export function useChangesComments({
    * hook's own state. Enter on the item under review begins it from Changes (PrChangesView), and the file's diff, which
    * draws the composer, must see it too.
    */
-  const openComposer = (where: Location) => {
+  const openComposer = (where: ComposerLocation) => {
     setComposer(where);
     writeSessionDraft(composerId, where);
   };
-  function begin(range: SelectedLineRange) {
-    if (!canComment) return;
-    if (range.endSide && range.endSide !== range.side) {
-      if (!brief) {
-        setError('Select lines on one side of the diff to comment.');
-        return;
-      }
-      // Dragging across a changed block is natural. Only GitHub requires a single side.
-      setError('');
-      openComposer({
+  /** Where a comment on the selected lines goes. Dragging across a changed block gives a two-sided local note. */
+  const locationOf = (range: SelectedLineRange): Location => {
+    if (range.endSide && range.endSide !== range.side)
+      return {
         line: range.side === 'additions' ? range.start : range.end,
         startLine: range.side === 'additions' ? range.end : range.start,
         side: 'RIGHT',
         startSide: 'LEFT',
-      });
-      return;
-    }
-    setError('');
+      };
     const start = Math.min(range.start, range.end),
       line = Math.max(range.start, range.end);
-    openComposer({
-      line,
-      ...(start !== line ? { startLine: start } : {}),
-      side: range.side === 'deletions' ? 'LEFT' : 'RIGHT',
-    });
+    return { line, ...(start !== line ? { startLine: start } : {}), side: range.side === 'deletions' ? 'LEFT' : 'RIGHT' };
+  };
+  /**
+   * Why the selected lines cannot take a suggestion (#405), or undefined when they can: a GitHub comment on new lines
+   * of the current diff, in one range (lib/suggestions.ts `suggestionRangeProblem`).
+   */
+  const suggestionProblem = (range: SelectedLineRange | null | undefined): string | undefined => {
+    if (!range) return 'Select new lines in the diff to suggest a change.';
+    if (!writable) return 'Connect GitHub and open a current, open PR to suggest a change.';
+    if (!suggestionSource) return 'Suggestions aren’t available in this view.';
+    return suggestionSource(locationOf(range)).problem;
+  };
+  function begin(range: SelectedLineRange, { suggest = false }: { suggest?: boolean } = {}) {
+    if (!canComment) return;
+    if (suggest && suggestionProblem(range)) return;
+    if (range.endSide && range.endSide !== range.side && !brief) {
+      setError('Select lines on one side of the diff to comment.');
+      return;
+    }
+    // Dragging across a changed block is natural. Only GitHub requires a single side.
+    setError('');
+    openComposer({ ...locationOf(range), ...(suggest ? { suggest: true as const } : {}) });
   }
   const renderAnnotation = ({ metadata }: DiffLineAnnotation<Annotation>) => (
     <>
@@ -214,7 +236,7 @@ export function useChangesComments({
       {metadata.drafts.map((d) => (
         <div className="changes-pending-comment" key={d.id}>
           <span>Pending review · Only you can see this</span>
-          <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} />
+          <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} />
         </div>
       ))}
       {metadata.brief.map((c) => (
@@ -256,6 +278,11 @@ export function useChangesComments({
           draftKey={`${account}:${activeKey}:${metadata.composer.startSide ?? ''}:${metadata.composer.side}:${metadata.composer.startLine ?? ''}:${metadata.composer.line}`}
           label={`Comment on ${briefLines(metadata.composer)} · ${brief?.pin.view === 'combined' ? 'Combined stack' : `PR #${(url || (brief?.pin.url ?? '')).split('/').pop()}`}`}
           onCancel={() => setComposer(null)}
+          suggestionSource={suggestionSource?.(metadata.composer)}
+          suggest={metadata.composer.suggest}
+          onSuggested={() => {
+            openComposer(placeOf(metadata.composer as ComposerLocation));
+          }}
           note={
             writable && metadata.composer.startSide
               ? 'GitHub comments need lines from one side of the diff, so save this selection as a local note.'
@@ -265,6 +292,7 @@ export function useChangesComments({
           onSave={
             writable && !metadata.composer.startSide
               ? async (body, now, restore) => {
+                  const where = placeOf(metadata.composer as ComposerLocation);
                   const req = {
                     prUrl: url,
                     headSha: snapshot.metadata.headSha,
@@ -272,11 +300,12 @@ export function useChangesComments({
                     baseBranch: snapshot.metadata.baseBranch,
                     path,
                     body,
-                    ...(metadata.composer as Location),
+                    ...where,
                   };
+                  // The lines it is on, as they read at this head, so a suggestion in the draft renders as a diff.
+                  const targetLines = suggestionSource?.(where).lines;
                   if (now) {
                     // The comment shows at once as a sending thread. On failure the composer reopens with the text.
-                    const where = metadata.composer as Location;
                     void optimisticWrite({
                       key: `review-comment:${url}:${path}:${where.side}:${where.startLine ?? ''}:${where.line}`,
                       action: 'review-comment',
@@ -294,7 +323,15 @@ export function useChangesComments({
                   } else
                     await change((list) => [
                       ...list,
-                      { id: crypto.randomUUID(), filePath: path, hunkHeader: '', codeSnippet: '', slideIndex: 0, ...req },
+                      {
+                        id: crypto.randomUUID(),
+                        filePath: path,
+                        hunkHeader: '',
+                        codeSnippet: '',
+                        slideIndex: 0,
+                        ...req,
+                        ...(targetLines ? { targetLines: [...targetLines] } : {}),
+                      },
                     ]);
                 }
               : undefined
@@ -302,7 +339,7 @@ export function useChangesComments({
           onAddToBrief={
             brief
               ? async (body) => {
-                  const where = metadata.composer as Location;
+                  const where = placeOf(metadata.composer as ComposerLocation);
                   const comment: AgentBriefComment = {
                     ...brief.pin,
                     ...where,
@@ -362,6 +399,7 @@ export function useChangesComments({
     renderAnnotation,
     renderThread,
     begin,
+    suggestionProblem,
     writable,
     canComment,
     composer,
@@ -419,7 +457,7 @@ export function useChangesComments({
                   {d.startLine ? `lines ${d.startLine}–${d.line}` : `line ${d.line}`}
                   {!current(d) ? ' · Earlier version — copy your text before removing' : ''}
                 </p>
-                <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} />
+                <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} />
               </div>
             ))}
           </section>
