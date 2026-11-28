@@ -43,6 +43,7 @@ import { blockKey, changeBlocks, hunkNoise, noiseLabel, quietKind, type HunkNois
 import type { DiffMoves, DiffNoise } from './useDiffFileModel';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
+import { READER_SCROLLS, jumpOutOfTime, readerScrolls } from '../lib/jump-retry';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
 
 type GapBarPart = Extract<GapPart, { kind: 'gap' }>;
@@ -1415,11 +1416,6 @@ export interface DiffNavigator {
   goTo(destination: DiffDestination): void;
 }
 
-/** What the reader does to scroll: any of these stops a pinned crumb's jump from correcting the view (#417). */
-const READER_SCROLLS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-/** The keys that scroll the diff, and so stop a jump on its way; any other key (V, Enter, n) leaves it to land. */
-const JUMP_STOPPING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
-
 /**
  * The diffs under `scope`, without a diff or an editor inside one's annotations, such as a conflict's in-place editor
  * (#445 item 11): marks and line lookups are for the diff's own rows, never for code in a card under them.
@@ -2188,8 +2184,7 @@ export function ChangesDiff<A>({
     };
     // A key that does not scroll (V, Enter) is no reader's scroll: one pressed meanwhile waits for the landing.
     const readerStops = (event: Event) => {
-      if (event instanceof KeyboardEvent && !JUMP_STOPPING_KEYS.has(event.key)) return;
-      stopJump('stopped');
+      if (readerScrolls(event)) stopJump('stopped');
     };
     const goTo = ({ side, line: start, reveal, here = [start, start], section, onLanded }: DiffDestination & { onLanded?: () => void }) => {
       // A new jump takes over from one on its way, and a V waiting for that one waits for this one.
@@ -2255,8 +2250,9 @@ export function ChangesDiff<A>({
       let origin: number | undefined;
       let began = 0;
       let duration = 0;
-      let settling = 0;
       let still = 0;
+      // A jump looks for its place until it lands, however long its slices take to render, up to JUMP_CEILING_MS.
+      const asked = performance.now();
       const step = (now: number) => {
         jumpFrame = 0;
         // Taken over by a newer jump: this one is over (a no-op when the newer one is in this diff, already flying).
@@ -2289,11 +2285,16 @@ export function ChangesDiff<A>({
           // Settled: on target, or as far as the view scrolls, two frames running.
           still = !moving && at.exact && Math.abs(target - current) < 1 ? still + 1 : 0;
         }
-        if (moving || (still < 2 && settling++ < MISSED_PROBES)) {
+        if (moving || (still < 2 && !jumpOutOfTime(now - asked))) {
           jumpFrame = requestAnimationFrame(step);
           return;
         }
         cancelFrames();
+        // Out of time with its place never found and held: no "here" mark on a place it did not land on.
+        if (still < 2) {
+          endFlight('over');
+          return;
+        }
         where();
         if (landed?.isConnected && section && landed.matches('[data-line]')) {
           // A definition is marked whole, in both columns of a split diff, with the gap bars inside it.

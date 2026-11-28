@@ -1,0 +1,68 @@
+/**
+ * How long a jump to a line keeps trying (#447): a move note's link to another file, a chat trace chip, a pinned crumb,
+ * a tree symbol row. A jump retries until its line has rendered and holds still in view. It ends sooner only for a
+ * real reason: the reader scrolls, another jump starts, or its file leaves the diff. On a slow machine the file, its
+ * slice or its highlighted lines can take seconds to render, so no short time or frame count ends it. This ceiling
+ * only keeps a jump to a line that never renders (in a hunk the view keeps collapsed) from running on for good.
+ */
+export const JUMP_CEILING_MS = 15_000;
+
+/** A jump with its line not yet rendered, or not yet still in view, after JUMP_CEILING_MS has given up. */
+export const jumpOutOfTime = (elapsed: number) => elapsed >= JUMP_CEILING_MS;
+
+/** What the reader does to scroll: any of these stops a jump from correcting the view (#417). */
+export const READER_SCROLLS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+/** The keys that scroll the diff, and so stop a jump on its way; any other key (V, Enter, n) leaves it to land. */
+export const JUMP_STOPPING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+/** Whether an event of READER_SCROLLS is the reader's own scroll. */
+export const readerScrolls = (event: Event) =>
+  !(typeof KeyboardEvent !== 'undefined' && event instanceof KeyboardEvent && !JUMP_STOPPING_KEYS.has(event.key));
+
+/** Where a jump's line was on the last frame it was read in view, and on how many frames running. */
+export interface LineLook {
+  top?: number;
+  still: number;
+}
+/** The jump's line on this frame: its top, and whether it is in view. Undefined while it is not rendered. */
+export type LineRead = { top: number; inView: boolean } | undefined;
+/**
+ * - `wait`: the line is not rendered yet; look again when the diff renders more.
+ * - `scroll`: the line is rendered but out of view; scroll to it, then look again next frame.
+ * - `hold`: in view, but it moved since the last frame (late rows above it); look again next frame.
+ * - `landed`: in view at the same place two frames running.
+ * - `over`: JUMP_CEILING_MS passed first.
+ */
+export type LineAction = 'wait' | 'scroll' | 'hold' | 'landed' | 'over';
+
+/** One look of a jump for its line (PrFileInspection's source jump): what to do next, and what to remember. */
+export function lookForLine(look: LineLook, read: LineRead, elapsed: number): { action: LineAction; look: LineLook } {
+  if (read?.inView) {
+    const same = look.top !== undefined && Math.abs(read.top - look.top) < 1;
+    const still = same ? look.still + 1 : 1;
+    if (still >= 2) return { action: 'landed', look: { top: read.top, still } };
+    if (jumpOutOfTime(elapsed)) return { action: 'over', look: { top: read.top, still } };
+    return { action: 'hold', look: { top: read.top, still } };
+  }
+  if (jumpOutOfTime(elapsed)) return { action: 'over', look: { still: 0 } };
+  return { action: read ? 'scroll' : 'wait', look: { still: 0 } };
+}
+
+/**
+ * The stream holds a file's top in place after it scrolls to the file (CommitDiffStream), while rows above it measure:
+ * STREAM_HOLD_MS from the request, as long as the row was placed by then. A row a slow machine has not rendered by
+ * then keeps the hold until it has been placed, and for STREAM_HOLD_MS after that, up to JUMP_CEILING_MS in all. The
+ * reader's own scroll, and another jump, end the hold at once (the stream drops it).
+ */
+export const STREAM_HOLD_MS = 1_500;
+export interface StreamHold {
+  /** When the stream was asked to go to the file. */
+  asked: number;
+  /** When it first placed the row. */
+  placedAt?: number;
+}
+export function streamHolds(hold: StreamHold, now: number): boolean {
+  if (jumpOutOfTime(now - hold.asked)) return false;
+  if (hold.placedAt === undefined) return true;
+  const from = hold.placedAt - hold.asked > STREAM_HOLD_MS ? hold.placedAt : hold.asked;
+  return now - from < STREAM_HOLD_MS;
+}

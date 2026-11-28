@@ -28,9 +28,10 @@ import { diffContextLines } from '../lib/review-diff';
 import { useNoiseFilter } from '../lib/use-semantic-noise';
 import { quietHeader } from '../lib/quiet-changes-header';
 import { gapContaining, hunksFromDiff, shownSelection } from '../lib/diff-gaps';
-import { ChangesDiff } from './ChangesDiff';
+import { ChangesDiff, DIFF_SCROLLER } from './ChangesDiff';
 import { useDiffFileModel } from './useDiffFileModel';
-import { usePendingSymbolJump } from '../lib/tree-symbol-sync';
+import { beginJump, isNewestJump, jumpEnds, jumpTakesOff, usePendingSymbolJump } from '../lib/tree-symbol-sync';
+import { JUMP_CEILING_MS, READER_SCROLLS, lookForLine, readerScrolls, type LineLook, type LineRead } from '../lib/jump-retry';
 import { releaseHeld, useHeldOpen } from '../lib/symbol-file-sync';
 import { setLineSelection } from '../lib/review-comment';
 import { applyCodeIntelligence } from '../lib/use-syntax-contents';
@@ -395,6 +396,8 @@ export function PrFileInspection({
     setSourceLocation(undefined);
     sourceJump.current = undefined;
     previewJump.current = undefined;
+    // A jump into the file that was shown before is over.
+    seek.current?.end('over');
   }, [activeKey]);
   // A jump into a gap reveals the gap, so the line can be shown.
   useEffect(() => {
@@ -508,33 +511,115 @@ export function PrFileInspection({
   useEffect(() => {
     if (unchangedMove && hasInlineDrafts) setRevealedMove(activeKey);
   }, [activeKey, unchangedMove, hasInlineDrafts]);
-  // The rendered diff hosts (one per slice): a jump that arrives after they rendered (cached contents) reveals in them.
+  // The rendered diff hosts (one per slice): a jump to a source line looks for it in them.
   const renderedDiffs = useRef(new Set<HTMLElement>());
+  /** The rendered line a jump goes to: the first of its range on its side, in any slice. */
+  const findSourceLine = (location: MarkdownLocation) => {
+    let best: { host: HTMLElement; line: HTMLElement; number: number } | undefined;
+    for (const host of renderedDiffs.current) {
+      if (!host.isConnected) {
+        renderedDiffs.current.delete(host);
+        continue;
+      }
+      for (const line of host.shadowRoot?.querySelectorAll<HTMLElement>('[data-code] [data-line]') ?? []) {
+        const number = Number(line.dataset.line);
+        if (number < location.start || number > location.end || (best && number >= best.number)) continue;
+        if (unchangedMove || (location.side === 'before') === isBeforeDiffLine(line)) best = { host, line, number };
+      }
+    }
+    return best;
+  };
+  const latestFind = useRef(findSourceLine);
+  latestFind.current = findSourceLine;
+  /**
+   * A jump to a source line (a move note's link, a chat trace chip, a Markdown location) looks for its line whenever
+   * the diff renders more, scrolls it into view, and lands once it holds still there (lib/jump-retry.ts
+   * `lookForLine`). On a slow machine the file and its slices can take seconds to render: no short time or frame count
+   * ends it. The reader's own scroll, another jump, or the file going away does; and JUMP_CEILING_MS at most. It is a
+   * jump like a crumb's (lib/tree-symbol-sync.ts): a V pressed meanwhile waits for it, and the browser checks too.
+   */
+  const seek = useRef<{ location: MarkdownLocation; look: () => void; end: (how: 'stopped' | 'over') => void }>(undefined);
+  useEffect(() => () => seek.current?.end('over'), []);
+  const seekSource = (location: MarkdownLocation) => {
+    if (seek.current?.location === location) {
+      seek.current.look();
+      return;
+    }
+    seek.current?.end('over');
+    const key = activeKey;
+    const jump = beginJump();
+    jumpTakesOff(jump);
+    const asked = performance.now();
+    let look: LineLook = { still: 0 };
+    let frame = 0;
+    let claimed = false;
+    const scroller = sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER) ?? undefined;
+    const readerStops = (event: Event) => {
+      if (readerScrolls(event)) end('stopped');
+    };
+    const end = (how: 'landed' | 'stopped' | 'over') => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      clearTimeout(ceiling);
+      for (const type of READER_SCROLLS) scroller?.removeEventListener(type, readerStops);
+      if (seek.current?.location === location) seek.current = undefined;
+      if (sourceJump.current === location) sourceJump.current = undefined;
+      jumpEnds(jump, how);
+    };
+    // The stream stops holding the file's top once the line shows (CommitDiffStream's onFocusCapture).
+    const claim = (host: HTMLElement) => {
+      if (claimed) return;
+      claimed = true;
+      // The highlighter may replace line nodes. Keep keyboard focus on its stable host.
+      host.tabIndex = -1;
+      host.setAttribute('aria-label', `Source at ${location.side === 'before' ? 'old' : 'new'} line ${location.start}`);
+      host.dataset.jumpTarget = '';
+      host.focus({ preventScroll: true });
+      delete host.dataset.jumpTarget;
+    };
+    const step = () => {
+      frame = 0;
+      if (!alive.current || currentFile.current !== key || sourceJump.current !== location || !isNewestJump(jump)) {
+        end('over');
+        return;
+      }
+      const found = latestFind.current(location);
+      let read: LineRead;
+      if (found) {
+        const box = found.line.getBoundingClientRect();
+        const view = scroller?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+        read = { top: box.top, inView: box.height > 0 && box.top >= view.top && box.bottom <= view.bottom };
+      }
+      const next = lookForLine(look, read, performance.now() - asked);
+      look = next.look;
+      if (next.action === 'over') {
+        end('over');
+        return;
+      }
+      // Not rendered yet: the diff's next render looks again.
+      if (!found || next.action === 'wait') return;
+      if (next.action === 'scroll') found.line.scrollIntoView({ block: 'center', behavior: 'instant' });
+      claim(found.host);
+      if (next.action === 'landed') {
+        end('landed');
+        return;
+      }
+      frame = requestAnimationFrame(step);
+    };
+    // A line that never renders: the jump ends once out of time, even if the diff renders nothing more.
+    const ceiling = setTimeout(step, JUMP_CEILING_MS + 50);
+    for (const type of READER_SCROLLS) scroller?.addEventListener(type, readerStops, { passive: true });
+    const lookSoon = () => {
+      // A frame later, once the render is laid out.
+      if (!frame) frame = requestAnimationFrame(step);
+    };
+    seek.current = { location, look: lookSoon, end };
+    lookSoon();
+  };
   const revealSource = (node: HTMLElement) => {
-    for (const host of renderedDiffs.current) if (!host.isConnected) renderedDiffs.current.delete(host);
     renderedDiffs.current.add(node);
     const location = sourceJump.current;
-    if (!location || showingPreview) return;
-    requestAnimationFrame(() => {
-      if (!node.isConnected || currentFile.current !== activeKey || sourceJump.current !== location) return;
-      const lines = [...(node.shadowRoot?.querySelectorAll<HTMLElement>('[data-code] [data-line]') ?? [])];
-      const target = lines.find(
-        (line) =>
-          Number(line.dataset.line) >= location.start &&
-          Number(line.dataset.line) <= location.end &&
-          (unchangedMove || (location.side === 'before') === isBeforeDiffLine(line))
-      );
-      if (!target) return;
-      sourceJump.current = undefined;
-      target.scrollIntoView({ block: 'center', behavior: 'instant' });
-      // The highlighter may replace line nodes. Keep keyboard focus on its stable host.
-      node.tabIndex = -1;
-      node.setAttribute('aria-label', `Source at ${location.side === 'before' ? 'old' : 'new'} line ${location.start}`);
-      // The stream stops holding the file's top once the line is shown (CommitDiffStream's onFocusCapture).
-      node.dataset.jumpTarget = '';
-      node.focus({ preventScroll: true });
-      delete node.dataset.jumpTarget;
-    });
+    if (location && !showingPreview) seekSource(location);
   };
   const options: FileDiffOptions<(typeof annotations)[number]['metadata'], undefined> = {
     preferredHighlighter: DIFF_HIGHLIGHTER,
@@ -622,9 +707,8 @@ export function PrFileInspection({
       setJumpedOpen(true);
       if (sourceLine) {
         openMarkdownSource({ side: sourceSide, start: sourceLine, end: Math.max(sourceLine, sourceEndLine ?? sourceLine) });
-        // A frame later, after the view scrolls to the selected file.
-        const rendered = [...renderedDiffs.current].filter((node) => node.isConnected);
-        if (rendered.length) requestAnimationFrame(() => rendered.forEach(revealSource));
+        // Rendered already (cached contents): the jump looks in what is shown now, and in each render after.
+        if (sourceJump.current) seekSource(sourceJump.current);
       }
     }
   }, [sourceLine, sourceEndLine, sourceSide, activeKey, focusThreadId]);
