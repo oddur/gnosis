@@ -41,9 +41,19 @@ void app.whenReady().then(async () => {
     await js('document.fonts.ready');
     fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
   };
-  const key = async (keyCode: string, modifiers: ('meta' | 'control')[] = []) => {
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
+  // Keys go through the DevTools input domain, which delivers to the focused element without OS window focus (Linux CI
+  // may not give it). Only a plain Enter types its text.
+  const key = async (name: 'Escape' | 'Enter', modifiers: ('meta' | 'control')[] = []) => {
+    const bits = modifiers.reduce((sum, m) => sum + (m === 'meta' ? 4 : 2), 0);
+    for (const type of ['keyDown', 'keyUp'] as const)
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+        type,
+        key: name,
+        code: name,
+        windowsVirtualKeyCode: name === 'Enter' ? 13 : 27,
+        modifiers: bits,
+        ...(type === 'keyDown' && name === 'Enter' && !bits ? { text: '\r' } : {}),
+      });
     await new Promise((r) => setTimeout(r, 50));
   };
   const q = (section: string, selector: string) => `document.querySelector('#${section} ${selector}')`;
@@ -108,7 +118,7 @@ void app.whenReady().then(async () => {
     for (const section of ['worker', 'readme']) {
       await js(`${q(section, '[data-quick-edit-file]')}.click()`);
       await type(section, `// ${section}\n`);
-      await key('Return', [process.platform === 'darwin' ? 'meta' : 'control']);
+      await key('Enter', [process.platform === 'darwin' ? 'meta' : 'control']);
       await wait(`!!${q(section, '[data-staged-edit=current]')}`);
     }
     await wait(`${bar}?.textContent.startsWith('Edits in 3 files')`);
@@ -141,9 +151,8 @@ void app.whenReady().then(async () => {
     await wait(`document.activeElement===${dialog}.querySelector('textarea')`);
     await capture('confirm');
     // No single-key commit: Enter in the message is a new line.
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
-    win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    await js(`(t=>{t.focus();t.setSelectionRange(t.value.length,t.value.length)})(${dialog}.querySelector('textarea'))`);
+    await key('Enter');
     await wait(`${dialog}.querySelector('textarea').value.endsWith('\\n')`);
     assert.equal(await js('window.fixture.commits.length'), 0, 'Enter commits nothing');
     await js(`${commitButton}.click()`);
