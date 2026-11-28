@@ -41,7 +41,10 @@ void app.whenReady().then(async () => {
   const workbenchUrl = process.env.GNOSIS_WORKBENCH_URL ?? '';
   const open = async (query = '') => {
     // A stalled load on the Windows runner is loaded once more and explains itself (tests/workbench-ready.ts).
-    await loadWorkbenchPage(win, workbenchUrl.replace('workbench.html', 'explanation-options.html') + query);
+    // The setup dialog renders in a portal, so #root stays empty.
+    await loadWorkbenchPage(win, workbenchUrl.replace('workbench.html', 'explanation-options.html') + query, {
+      ready: "document.querySelector('.explanation-setup-dialog')",
+    });
     await js('sessionStorage.clear()');
     await wait("!!document.querySelector('.explanation-setup-dialog')");
   };

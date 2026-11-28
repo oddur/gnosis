@@ -51,19 +51,30 @@ class LoadStalled extends Error {}
  * while the same load normally takes a few seconds. The stalled attempt's diagnostics are printed
  * either way, so a stall that recovers still shows which requests were pending.
  */
-export async function loadWorkbenchPage(window: BrowserWindow, url: string): Promise<void> {
+export async function loadWorkbenchPage(
+  window: BrowserWindow,
+  url: string,
+  options: {
+    /**
+     * Page expression that is true once the fixture has rendered. The default is a first child in `#root`; a fixture
+     * that renders into a portal (a dialog, say) leaves `#root` empty and passes its own.
+     */
+    ready?: string;
+  } = {}
+): Promise<void> {
+  const ready = options.ready ?? "document.querySelector('#root')?.firstElementChild";
   const diagnostics = await watchPage(window);
   try {
     try {
       // A fixture renders in a few seconds even on Windows CI. The first attempt gives up sooner, so a
       // stalled dev server leaves the retry time inside each suite's own timeout.
-      await loadAndRender(window, url, 30_000);
+      await loadAndRender(window, url, ready, 30_000);
     } catch (error) {
       if (!(error instanceof LoadStalled)) throw error;
       console.warn(`${error.message}; loading it once more.\n${await diagnostics.report()}`);
       diagnostics.mark('loading the page once more');
       await abandon(window.webContents);
-      await loadAndRender(window, url, 60_000);
+      await loadAndRender(window, url, ready, 60_000);
     }
   } catch (error) {
     throw new Error(`${(error as Error).message}\n${await diagnostics.report()}`);
@@ -122,7 +133,7 @@ async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: numb
   );
 }
 
-async function loadAndRender(window: BrowserWindow, url: string, renderTimeoutMs: number): Promise<void> {
+async function loadAndRender(window: BrowserWindow, url: string, ready: string, renderTimeoutMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loading = window.loadURL(url);
   // A stalled load is abandoned; its later rejection must not become an unhandled rejection.
@@ -152,7 +163,7 @@ async function loadAndRender(window: BrowserWindow, url: string, renderTimeoutMs
   const deadline = Date.now() + renderTimeoutMs;
   while (Date.now() < deadline) {
     // A page that stops answering while it renders is a stalled load too, and is loaded once more.
-    const rendered = await timedJs(window.webContents, "Boolean(document.querySelector('#root')?.firstElementChild)", pollLimitMs).catch(
+    const rendered = await timedJs(window.webContents, `Boolean(${ready})`, pollLimitMs).catch(
       (error: unknown) => {
         throw new LoadStalled(`The fixture stopped answering while it rendered: ${(error as Error).message}`);
       }
@@ -170,7 +181,7 @@ async function loadAndRender(window: BrowserWindow, url: string, renderTimeoutMs
   }
   // The load event can fire while the dev server still holds the fixture's module requests. On Windows CI
   // over a thousand stayed pending for a minute and the page never rendered, so this is retried as a stall.
-  throw new LoadStalled(`Fixture did not render after loading ${url}`);
+  throw new LoadStalled(`Fixture did not render after loading ${url}: ${ready} stayed false`);
 }
 
 /**
