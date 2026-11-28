@@ -87,9 +87,16 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${commitButton}.textContent`), 'Commit to feature/drain');
     await capture('confirm-one');
     // No single-key commit: Enter in the message is a new line.
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
-    win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
+    // A real Enter, through the DevTools input domain, which delivers to the focused element without window focus.
+    await js(`(t=>{t.focus();t.setSelectionRange(t.value.length,t.value.length)})(${dialog}.querySelector('textarea'))`);
+    for (const type of ['keyDown', 'keyUp'] as const)
+      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+        type,
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+        ...(type === 'keyDown' ? { text: '\r' } : {}),
+      });
     await wait(`${dialog}.querySelector('textarea').value.endsWith('\\n')`);
     assert.equal(await js('window.commits.length'), 0, 'Enter commits nothing');
     await js(`${commitButton}.click()`);

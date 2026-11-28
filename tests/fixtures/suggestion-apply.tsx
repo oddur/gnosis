@@ -121,6 +121,8 @@ function preview(req: SuggestionCommitRequest): SuggestionCommitPreview {
 Object.assign(window, {
   electronAPI: {
     openExternal: async () => {},
+    // Shared startup preferences (lib/startup-preferences.ts), which parts of the dialog read: the defaults.
+    loadPreferences: () => Promise.resolve({}),
     loadPrImage: () => Promise.resolve(''),
     getGitHubProfile: () => Promise.resolve(null),
     getAuthState: () => Promise.resolve({ authenticated: true, login: 'author', scopes: ['repo', 'read:org'], tokenKind: 'oauth' }),
