@@ -132,6 +132,7 @@ export function PrFileInspection({
   const viewed = progress.isFileViewed(activeKey);
   // Jumping to a line must show it, without changing the reviewer's viewed progress.
   const [jumpedOpen, setJumpedOpen] = useState(false);
+  const [focusedFile, setFocusedFile] = useState(false);
   // A file its last symbol tick marked Viewed stays open while the reader is on it (lib/symbol-file-sync.ts), and
   // collapses once they move on. A file marked Viewed by hand collapses at once, as always.
   const heldOpen = useHeldOpen(activeKey);
@@ -550,6 +551,8 @@ export function PrFileInspection({
     theme: diffThemeName(prefs.codeTheme),
     enabled: !commit && !combined && !entry.snapshot.comparison,
     commandKey: activeKey,
+    // The palette lists the file's actions only for the file you're in: focused, or with lines selected.
+    active: focusedFile || !!range,
   });
   // Focused sections (#564): which section of the PR's explanation shows each part of this file. One PR's own changes
   // only, at the explanation's head; markers never change the lines shown.
@@ -955,7 +958,6 @@ export function PrFileInspection({
               <button onClick={() => openMarkdownSource()}>Use source</button>
             </div>
           )}
-          {quickEdit.pane}
           {showingPreview && (
             <MarkdownReviewPreview
               key={markdownKey}
@@ -1096,6 +1098,10 @@ export function PrFileInspection({
   return (
     <section
       ref={sectionRef}
+      onFocusCapture={() => setFocusedFile(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedFile(false);
+      }}
       className="commit-stream-file"
       aria-label={entry.file.path}
       data-code-theme={options.theme as string}
@@ -1103,6 +1109,8 @@ export function PrFileInspection({
     >
       {fileHeader}
       {!commit && comments.feedback}
+      {/* Outside the collapsible body: the editor and a staged edit show on a viewed, collapsed file too. */}
+      {!compactMove && quickEdit.pane}
       {/* Keep editor state and pending-write guards alive when the file collapses. */}
       <div className="commit-stream-file-body" hidden={collapsed}>
         {opened.current && fileContent}

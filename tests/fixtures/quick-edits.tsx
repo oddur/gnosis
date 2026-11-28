@@ -184,6 +184,7 @@ function FileCard({ id, path, head, status = 'modified', file }: { id: string; p
     theme,
     enabled: true,
     commandKey: id,
+    active: !!range,
   });
   return (
     <section id={id} aria-label={path} style={{ border: '1px solid var(--border)', borderRadius: 6 }}>

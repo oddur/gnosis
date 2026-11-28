@@ -4303,7 +4303,22 @@ async function editableAt(headRepo: string, path: string, ref: string) {
 }
 /** The PR's edits for `account`, moved to `head` where their files are unchanged there (lib/staged-edits.ts carryEdit). */
 const carriedEdits = (account: string, prUrl: string, head: string, headRepo: string) =>
-  stagedEdits.carry(account, prUrl, head, path => editableAt(headRepo, path, head).catch(() => undefined));
+  stagedEdits.carry(account, prUrl, head, async path => {
+    const [owner, repo] = headRepo.split('/');
+    let bytes: Buffer;
+    try {
+      bytes = await readGitHubFile(discussionClient(), { owner, repo, path, ref: head });
+    } catch (error) {
+      // Gone from the new head: the edit is stale. Any other failure leaves it as it was (the store keeps it).
+      if ((error as { status?: unknown }).status === 404) return undefined;
+      throw error;
+    }
+    try {
+      return editableText(path, bytes, EDIT_ELSEWHERE);
+    } catch {
+      return undefined;
+    }
+  });
 async function editAccount() {
   const token = getResolvedToken();
   if (!token) throw new Error('Connect GitHub before editing a PR.');
@@ -4316,7 +4331,10 @@ const suggestionCommits = createPrCommitService({
   onCommitted: (url, oid) => { noteHeadSha(url, oid, { source: 'write' }); },
   resolveThread: async (prUrl, threadId) => { await changeThreadResolution({ prUrl, threadId, action: 'resolve' }); },
   stagedEdits: carriedEdits,
-  onEditsCommitted: (account, prUrl, edits) => { stagedEdits.committed(account, prUrl, edits); },
+  onEditsCommitted: (account, prUrl, edits) => {
+    stagedEdits.committed(account, prUrl, edits);
+    void appData.flush().catch((error: unknown) => console.warn('[commit] Could not save the staged edits after the commit:', error instanceof Error ? error.message : error));
+  },
 });
 /**
  * Opens a file in the editor: only on the head the reader sees, read again from GitHub, and only with push access. A

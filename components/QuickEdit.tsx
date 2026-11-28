@@ -51,6 +51,7 @@ export function useQuickEdit({
   theme,
   enabled,
   commandKey,
+  active,
 }: {
   prUrl: string;
   /** The head the reader sees: the editor opens on it, and main refuses any other. */
@@ -63,6 +64,8 @@ export function useQuickEdit({
   /** The PR's own diff: not a single commit, a comparison or a stack's combined view. */
   enabled: boolean;
   commandKey: string;
+  /** This is the file you're in (focused, or with lines selected): only then does the palette list its actions. */
+  active: boolean;
 }): { actions: ReactNode; pane: ReactNode } {
   const scope = useSuggestionScope(enabled ? prUrl : undefined);
   const access = usePushAccess(scope);
@@ -127,7 +130,7 @@ export function useQuickEdit({
 
   useCommandScope(
     `quick-edit:${commandKey}`,
-    shown && !editor
+    shown && active && !editor
       ? [
           {
             id: `quick-edit-file:${commandKey}`,

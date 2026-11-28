@@ -31,6 +31,17 @@ async function track(scope: SuggestionScope, read: () => Promise<StagedEdit[]>) 
   if (epochs.get(scope) === epoch) set(scope, list);
   return list;
 }
+/**
+ * A save or a discard: its answer is main's state after the write, so it always wins. Refreshes still in flight may
+ * have read before it, so they are dropped, and the next read asks main again.
+ */
+async function write(scope: SuggestionScope, run: () => Promise<StagedEdit[]>) {
+  const list = await run();
+  epochs.set(scope, (epochs.get(scope) ?? 0) + 1);
+  reads.delete(scope);
+  set(scope, list);
+  return list;
+}
 
 /** The last read per scope, so the many files of one PR on screen ask main once per head. */
 const reads = new Map<SuggestionScope, { head: string; at: number; read: Promise<StagedEdit[]> }>();
@@ -42,9 +53,9 @@ export const stagedEdits = {
   refresh: (scope: SuggestionScope, headSha?: string) =>
     track(scope, () => window.electronAPI.stagedEdits({ prUrl: urlOf(scope), ...(headSha ? { headSha } : {}) })),
   save: (scope: SuggestionScope, req: Omit<StagedEditSaveRequest, 'prUrl'>) =>
-    track(scope, () => window.electronAPI.saveStagedEdit({ ...req, prUrl: urlOf(scope) })),
+    write(scope, () => window.electronAPI.saveStagedEdit({ ...req, prUrl: urlOf(scope) })),
   discard: (scope: SuggestionScope, paths?: string[]) =>
-    track(scope, () => window.electronAPI.discardStagedEdits({ prUrl: urlOf(scope), ...(paths ? { paths } : {}) })),
+    write(scope, () => window.electronAPI.discardStagedEdits({ prUrl: urlOf(scope), ...(paths ? { paths } : {}) })),
   /** `refresh`, once per scope and head for a short while. */
   ensure(scope: SuggestionScope, headSha?: string) {
     const last = reads.get(scope);

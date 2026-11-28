@@ -63,8 +63,9 @@ export function createStagedEditStore(storage: Pick<StateStorage, 'read' | 'writ
     },
     /**
      * Moves the PR's edits to `head` (lib/staged-edits.ts `carryEdit`): `readAt` is a file's text there, undefined when
-     * it's gone or can't be edited. Only edits made on another head are read. An edit saved again while the reads ran
-     * keeps its newer state.
+     * it's gone or can't be edited. A read that throws (offline, a GitHub error) leaves the edit as it was, to be
+     * checked again later. Only edits made on another head are read. An edit saved again while the reads ran keeps its
+     * newer state.
      */
     async carry(
       account: string,
@@ -77,13 +78,11 @@ export function createStagedEditStore(storage: Pick<StateStorage, 'read' | 'writ
       if (!moving.length) return before;
       const carried = new Map<string, StagedEdit>();
       for (const edit of moving) {
-        let text: string | undefined;
         try {
-          text = await readAt(edit.path);
+          carried.set(edit.path, carryEdit(edit, head, await readAt(edit.path)));
         } catch {
-          text = undefined;
+          // Not known: neither moved nor marked.
         }
-        carried.set(edit.path, carryEdit(edit, head, text));
       }
       const now = list(account, prUrl);
       const next = now.map((edit) => {

@@ -212,13 +212,14 @@ export function SuggestionCommitDialog({
   const [failure, setFailure] = useState<DialogState & { kind: 'refused' }>();
   const messageId = useId();
   const epoch = useRef(0);
-  const picksKey = JSON.stringify([picks, edits]);
+  const [editPaths, setEditPaths] = useState(edits);
+  const picksKey = JSON.stringify([picks, editPaths]);
   const load = useCallback(() => {
     const run = ++epoch.current;
     setState({ kind: 'loading' });
     setFailure(undefined);
     window.electronAPI
-      .previewSuggestionCommit({ prUrl, picks, ...(edits?.length ? { edits } : {}) })
+      .previewSuggestionCommit({ prUrl, picks, ...(editPaths?.length ? { edits: editPaths } : {}) })
       .then((preview) => {
         if (run !== epoch.current) return;
         setState({ kind: 'ready', preview });
@@ -235,9 +236,24 @@ export function SuggestionCommitDialog({
       epoch.current++;
     };
   }, [load]);
+  /** Check again: with edits, from main's staged list as it is now, not the set the confirmation opened with. */
+  async function recheck() {
+    if (!editPaths?.length) {
+      load();
+      return;
+    }
+    try {
+      const list = await stagedEdits.refresh(scope);
+      const next = list.filter((edit) => !edit.stale).map((edit) => edit.path);
+      if (JSON.stringify(next) === JSON.stringify(editPaths)) load();
+      else setEditPaths(next);
+    } catch (error) {
+      setState(refusal(error));
+    }
+  }
   const preview = state.kind === 'ready' ? state.preview : undefined;
   const count = preview?.files.reduce((n, f) => n + f.suggestions.length, 0) ?? picks.length;
-  const editCount = preview?.files.filter((f) => f.edit).length ?? edits?.length ?? 0;
+  const editCount = preview?.files.filter((f) => f.edit).length ?? editPaths?.length ?? 0;
   const title = editCount
     ? count
       ? 'Review and commit'
@@ -255,14 +271,14 @@ export function SuggestionCommitDialog({
       const result = await window.electronAPI.commitSuggestions({
         prUrl,
         picks,
-        ...(edits?.length ? { edits } : {}),
+        ...(editPaths?.length ? { edits: editPaths } : {}),
         headSha: preview.headSha,
         message,
         digest: preview.digest,
       });
       if (picks.length) suggestionBatch.markApplied(scope, picks, result.oid);
       // Main removed the committed edits; the rest are on the old head now.
-      if (edits?.length) void stagedEdits.refresh(scope).catch(() => undefined);
+      if (editPaths?.length) void stagedEdits.refresh(scope).catch(() => undefined);
       pushAccess.expire(scope);
       toast.add({
         title: `Committed ${result.oid.slice(0, 7)} to ${preview.headBranch}`,
@@ -310,12 +326,12 @@ export function SuggestionCommitDialog({
               ) : (
                 <p>
                   {shown.moved
-                    ? `${shown.message.includes(EDIT_CHANGED) ? EDIT_CHANGED : shown.message.includes(SUGGESTION_CHANGED) ? SUGGESTION_CHANGED : SUGGESTION_HEAD_MOVED}${edits?.length ? ' Your edits are kept.' : picks.length > 1 ? ' Your batch is kept.' : ''}`
+                    ? `${shown.message.includes(EDIT_CHANGED) ? EDIT_CHANGED : shown.message.includes(SUGGESTION_CHANGED) ? SUGGESTION_CHANGED : SUGGESTION_HEAD_MOVED}${editPaths?.length ? ' Your edits are kept.' : picks.length > 1 ? ' Your batch is kept.' : ''}`
                     : shown.message}
                 </p>
               )}
               {shown.moved && (
-                <Button size="sm" variant="outline" disabled={busy} onClick={load}>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void recheck()}>
                   Check again
                 </Button>
               )}

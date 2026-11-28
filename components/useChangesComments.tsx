@@ -149,23 +149,34 @@ export function useChangesComments({
   const commitInstead = async (d: ChangesReviewDraft) => {
     const target = draftSuggestionTarget(d);
     if (!draftScope || !snapshot || !target || commitInsteadProblem(d)) return;
+    const cleaned = (failure: unknown) =>
+      (failure instanceof Error ? failure.message : String(failure)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
     try {
       const opened = await window.electronAPI.openStagedEdit({ prUrl: url, path: d.filePath, headSha: snapshot.metadata.headSha });
-      if (opened.previous !== undefined) throw new Error(`Your edit to ${d.filePath} needs re-applying first. Open it from the file.`);
-      const applied = applySuggestions(opened.text, [
+      // The draft's lines are the head's: on your edited text they may be other lines, so it never applies there.
+      if (opened.previous !== undefined || opened.text !== opened.base)
+        throw new Error('This file has your uncommitted edit. Commit or discard it first, or edit it directly.');
+      const applied = applySuggestions(opened.base, [
         { startLine: d.startLine ?? d.line, line: d.line, lines: parseSuggestions(d.body)[0].lines, expected: target },
       ]);
       if (!applied.ok)
-        throw new Error(
-          applied.reason === 'changed' ? 'The lines changed since you wrote the suggestion, or your edit of the file changed them.' : applied.message
-        );
+        throw new Error(applied.reason === 'changed' ? 'The lines changed since you wrote the suggestion.' : applied.message);
       await stagedEdits.save(draftScope, { path: d.filePath, headSha: opened.headSha, text: applied.text });
-      await change((list) => list.filter((x) => x.id !== d.id));
-      toast.add({ title: `Staged as an edit to ${d.filePath}`, description: 'The comment draft is gone. Nothing is pushed until you review and commit it.' });
     } catch (failure) {
       toast.add({
         title: 'Couldn’t turn the suggestion into an edit',
-        description: `${(failure instanceof Error ? failure.message : String(failure)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')} Your draft is kept.`,
+        description: `${cleaned(failure)} Your draft is kept.`,
+        type: 'error',
+      });
+      return;
+    }
+    try {
+      await change((list) => list.filter((x) => x.id !== d.id));
+      toast.add({ title: `Staged as an edit to ${d.filePath}`, description: 'The comment draft is gone. Nothing is pushed until you review and commit it.' });
+    } catch {
+      toast.add({
+        title: 'Staged your edit, but couldn’t remove the comment draft',
+        description: `The edit to ${d.filePath} is staged. Remove the draft yourself so it isn’t also posted with your review.`,
         type: 'error',
       });
     }

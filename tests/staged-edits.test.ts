@@ -94,22 +94,29 @@ void test('when the head moves: an unchanged file keeps its edit on the new head
   store.save('author', PR, edit('same.ts'));
   store.save('author', PR, edit('moved.ts'));
   store.save('author', PR, edit('gone.ts'));
+  store.save('author', PR, edit('offline.ts'));
   const reads: string[] = [];
   const at = { 'same.ts': 'one\ntwo\nthree\n', 'moved.ts': 'zero\none\ntwo\nthree\n' } as Record<string, string>;
   const carried = await store.carry('author', PR, NEW, async (path) => {
     reads.push(path);
-    if (path === 'gone.ts') throw new Error('Not Found');
+    if (path === 'offline.ts') throw new Error('Network error');
     return at[path];
   });
   assert.deepEqual(carried.map((e) => [e.path, e.headSha === NEW, !!e.stale]), [
     ['same.ts', true, false],
     ['moved.ts', false, true],
     ['gone.ts', false, true],
+    // A read that failed (not a file that's gone) keeps the edit as it was: it's checked again next time.
+    ['offline.ts', false, false],
   ]);
   assert.deepEqual(store.list('author', PR), carried, 'Saved');
+  store.discard('author', PR, ['offline.ts']);
   reads.length = 0;
-  await store.carry('author', PR, NEW, async (path) => at[path]);
-  assert.deepEqual(reads, [], 'Only edits on another head, or stale ones, are read again');
+  await store.carry('author', PR, NEW, async (path) => {
+    reads.push(path);
+    return at[path];
+  });
+  assert.deepEqual(reads, ['moved.ts', 'gone.ts'], 'Only edits on another head, or stale ones, are read again');
   // An edit saved again while the reads ran keeps its newer state.
   const racing = createStagedEditStore(createMemoryStorage());
   racing.save('author', PR, edit('a.ts'));
@@ -139,6 +146,8 @@ void test('the edited text keeps the file’s line endings, final newline and by
   // The byte order mark stays, whether the editor kept it or not.
   assert.equal(preserveFormat('\uFEFFa\nb\n', 'a\nB\n'), '\uFEFFa\nB\n');
   assert.equal(preserveFormat('\uFEFFa\nb\n', '\uFEFFa\nB\n'), '\uFEFFa\nB\n');
+  // Deleting the final newline works, in the file's own style otherwise.
+  assert.equal(preserveFormat('a\r\nb\r\n', 'a\nb'), 'a\r\nb');
   assert.equal(preserveFormat('', 'new\n'), 'new\n');
   assert.equal(preserveFormat('a\n', ''), '');
 });

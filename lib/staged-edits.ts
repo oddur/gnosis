@@ -185,8 +185,9 @@ export function preserveFormat(base: string, edited: string): string {
         b++;
         continue;
       }
-      // Kept: its own ending, unless it was the file's last line and you added lines after it.
-      out.push({ content: before[a].content, ending: before[a].ending || (after[b].ending ? usual : '') });
+      // Kept: its own ending, or none when it ends your text without one (you deleted the final newline). The last
+      // line of the file gains one when you added lines after it.
+      out.push({ content: before[a].content, ending: after[b].ending ? before[a].ending || usual : '' });
       a++;
       b++;
     }
