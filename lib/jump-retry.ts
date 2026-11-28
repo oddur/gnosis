@@ -114,7 +114,7 @@ export const STREAM_HOLD_MS = 1_500;
 export interface StreamHold {
   /** When the stream was asked to go to the file. */
   asked: number;
-  /** When it first placed the row where it was asked to (not short of it). */
+  /** When it first placed the row (where asked, or as far as the stream scrolls). */
   placedAt?: number;
 }
 export function streamHolds(hold: StreamHold, now: number): boolean {

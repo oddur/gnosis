@@ -151,11 +151,9 @@ export function CommitDiffStream({
     const target = pending.current;
     if (!target) return;
     // A row a slow machine has not rendered yet is still waited for, not given up on after a fixed time.
-    if (!streamHolds(target, Date.now())) {
-      // Ended: later position captures (preservePosition) and the reader's place are no longer this hold's.
-      pending.current = undefined;
-      return;
-    }
+    // An ended hold stays the remembered place until the reader moves (as before #447): dropping it made the stream
+    // report the row at its top instead, which re-rendered the view on every scroll frame and lost a file placed short.
+    if (!streamHolds(target, Date.now())) return;
     const index = files.findIndex((f) => f.key === target.key);
     if (index < 0) {
       pending.current = undefined;
@@ -177,8 +175,9 @@ export function CommitDiffStream({
       // Landed: done until the row moves. Short, because the stream is not yet tall enough (rows below still at their
       // estimates), or at its end: tried again once the stream's height changes, not on every render.
       const landed = Math.abs(el.scrollTop - wanted) <= 1;
-      // The hold's time after placing counts from a placement that landed, not one that fell short.
-      if (landed) target.placedAt ??= Date.now();
+      // A placement that fell short is at the stream's end, as far as it scrolls: that counts as placed too, or a file
+      // near the end would be held for JUMP_CEILING_MS, undoing later scrolls whenever a row moves.
+      target.placedAt ??= Date.now();
       target.placed = landed ? placement : `${placement}:${el.scrollHeight}`;
     }
     if (el) {
