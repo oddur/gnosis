@@ -653,3 +653,105 @@ void test('a preload rate limit does not fail a PR whose read was already in fli
   assert.equal(second.status, 'rejected');
   await inFlight;
 });
+
+void test('feedback lists page together: each request reads the next page of every list that still has one', async () => {
+  const feedbackQueries: string[] = [];
+  const submitted = { ...comment, state: 'COMMENTED', submittedAt: comment.createdAt };
+  const pages: Record<string, Record<string, ReturnType<typeof page>>> = {
+    comments: { c1: page([{ ...comment, id: 'IC2' }], 'c2'), c2: page([{ ...comment, id: 'IC3' }]) },
+    reviews: { r1: page([{ ...submitted, id: 'R2' }]) },
+  };
+  const h = harness((query) => {
+    if (query.includes('query FeedbackPage')) {
+      feedbackQueries.push(query);
+      const pullRequest = Object.fromEntries(
+        [...query.matchAll(/(\w+)\(first:100,after:"([^"]+)"\)/g)].map(([, field, after]) => [field, pages[field][after]])
+      );
+      return response({ data: { repository: { pullRequest } } });
+    }
+    return response({
+      data: {
+        repository: {
+          pullRequest: {
+            headRefOid: 'head',
+            baseRefOid: 'base',
+            viewerCanUpdate: true,
+            state: 'OPEN',
+            comments: page([{ ...comment, id: 'IC1' }], 'c1'),
+            reviews: page([{ ...submitted, id: 'R1' }], 'r1'),
+            reviewRequests: page([{ requestedReviewer: { login: 'maya' } }]),
+            reviewThreads: page([{ ...thread, comments: page([comment]) }]),
+          },
+        },
+      },
+    });
+  });
+  const service = createReviewThreadService(() => 0);
+  const result = await service.list(h.pool.client('one'), 'https://github.com/o/r/pull/1');
+  // Before: comments and reviews paged in separate requests, 2 + 1. Now the slowest list sets the count.
+  assert.equal(feedbackQueries.length, 2);
+  assert.equal(h.calls.length, 3);
+  assert.match(feedbackQueries[0], /comments\(first:100,after:"c1"\).*reviews\(first:100,after:"r1"\)/);
+  assert.doesNotMatch(feedbackQueries[0], /reviewRequests\(/, 'a list without more pages is not read again');
+  assert.doesNotMatch(feedbackQueries[1], /reviews\(/);
+  assert.deepEqual(result.feedback?.comments.map((c) => c.id), ['IC1', 'IC2', 'IC3']);
+  assert.deepEqual(result.feedback.reviews.map((r) => r.id), ['R1', 'R2']);
+  assert.deepEqual(result.feedback.requestedReviewers, ['maya']);
+});
+
+void test('a missing feedback page fails the read; nothing incomplete is saved', async () => {
+  const h = harness((query) =>
+    query.includes('query FeedbackPage')
+      ? response({ data: { repository: { pullRequest: { comments: page([]) } } } })
+      : response({
+          data: {
+            repository: {
+              pullRequest: {
+                headRefOid: 'head',
+                baseRefOid: 'base',
+                comments: page([comment], 'c1'),
+                reviews: page([], 'r1'),
+                reviewRequests: page([]),
+                reviewThreads: page([{ ...thread, comments: page([comment]) }]),
+              },
+            },
+          },
+        })
+  );
+  const service = createReviewThreadService(() => 0);
+  const client = h.pool.client('one');
+  await assert.rejects(service.list(client, review.prUrl), /Some feedback is unavailable/);
+  assert.equal(service.cached(client, review.prUrl), undefined);
+});
+
+void test('long threads from every thread page share one reply query', async () => {
+  const replies: string[] = [];
+  const h = harness((query, vars) => {
+    if (query.includes('ThreadReplies')) {
+      const aliases = [...query.matchAll(/(t\d+): node\(id:"([^"]+)"\)/g)];
+      replies.push(aliases.map(([, , id]) => id).join(','));
+      return response({
+        data: Object.fromEntries(
+          aliases.map(([, alias, id]) => [alias, { comments: page([{ ...comment, id: `${id}-reply`, databaseId: 200 }]) }])
+        ),
+      });
+    }
+    const long = (id: string) => ({ ...thread, id, comments: page([comment], 'more') });
+    return response(
+      pr(
+        vars.cursor
+          ? page([long('T3'), { ...thread, id: 'T4', comments: page([comment]) }])
+          : page([long('T1'), long('T2')], 'thread-page')
+      )
+    );
+  });
+  const service = createReviewThreadService(() => 0);
+  const result = await service.list(h.pool.client('one'), review.prUrl);
+  // 3 long threads over 2 thread pages: before 2 pages + 2 reply queries, now 2 pages + 1 reply query.
+  assert.equal(h.calls.length, 3);
+  assert.deepEqual(replies, ['T1,T2,T3']);
+  assert.deepEqual(
+    result.threads.map((t) => t.comments.map((c) => c.id)),
+    [['C1', 'T1-reply'], ['C1', 'T2-reply'], ['C1', 'T3-reply'], ['C1']]
+  );
+});
