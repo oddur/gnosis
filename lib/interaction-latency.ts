@@ -345,11 +345,17 @@ export function representative<T extends { duration: number; processingStart: nu
  * handlers: the work it waited behind has been reported, so its record can name it.
  */
 export function delayCovered(entries: readonly { startTime: number; duration: number }[], input: number, handlers: number): boolean {
-  const overlapping = entries.filter((f) => f.startTime < handlers && f.startTime + f.duration > input);
-  if (!overlapping.length) return false;
-  const start = Math.min(...overlapping.map((f) => f.startTime));
-  const end = Math.max(...overlapping.map((f) => f.startTime + f.duration));
-  return start <= input + 1 && end >= handlers - 1;
+  const overlapping = entries
+    .filter((f) => f.startTime < handlers && f.startTime + f.duration > input)
+    .sort((a, b) => a.startTime - b.startTime);
+  // They must meet, with no gap of more than 1 ms, from the input to the handlers.
+  let reached = input + 1;
+  for (const f of overlapping) {
+    if (f.startTime > reached) return false;
+    reached = Math.max(reached, f.startTime + f.duration + 1);
+    if (reached >= handlers) return true;
+  }
+  return false;
 }
 
 /**

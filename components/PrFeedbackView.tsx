@@ -1296,6 +1296,7 @@ export function PrFeedbackView({
                     gap={row.type === 'day' && !!row.gap}
                     measure={virtual.measureElement}
                     root={scrollRef}
+                    view={root}
                     onRead={() => (isMarker(row) ? undefined : entryItems(row).forEach(markRead))}
                     onHidden={() => (isMarker(row) ? undefined : entryItems(row).forEach(release))}
                     onActivate={() => !isMarker(row) && setActiveKey(row.key)}
@@ -1470,6 +1471,7 @@ function TimelineRowShell({
   onRead,
   onHidden,
   onActivate,
+  view,
   children,
 }: {
   index: number;
@@ -1482,8 +1484,10 @@ function TimelineRowShell({
   measure: (element: Element | null) => void;
   root: React.RefObject<HTMLElement | null>;
   onRead: () => void;
-  /** It left the screen: scrolled out of the timeline, or unmounted while the timeline stays. */
+  /** It left the screen: scrolled out of the timeline, or unmounted while this view stays mounted. */
   onHidden: () => void;
+  /** This view's own element. The scroller can be the page around it, which stays when the view remounts. */
+  view: React.RefObject<HTMLElement | null>;
   onActivate: () => void;
   children: ReactNode;
 }) {
@@ -1508,14 +1512,15 @@ function TimelineRowShell({
       { root: root.current, threshold: [0, 0.25, 0.5, 0.6, 0.75, 1] }
     );
     observer.observe(node);
-    const scroller = root.current;
+    const workspace = view.current;
     return () => {
       observer.disconnect();
       window.clearTimeout(timer);
-      // The list scrolled it away (the timeline is still on the page), not the whole view unmounting.
-      if (scroller?.isConnected) latestHidden.current();
+      // The list scrolled it away while this view stays. A view that unmounts (PrSummary remounts it on a new key,
+      // inside a page that stays) is gone from the document first, so its rows keep their marks (#447).
+      if (workspace?.isConnected) latestHidden.current();
     };
-  }, [readable, root]);
+  }, [readable, root, view]);
   const items = row.type === 'item' ? [row.item] : row.type === 'bots' ? row.items : [];
   return (
     <TimelineItem

@@ -606,8 +606,13 @@ export function SlideView({
         return;
       }
       const filePath = check.filePath;
+      // Read again on each try: the code pane can be replaced while a jump waits for its rows.
       const container = rightPanelRef.current;
-      if (!container) return;
+      if (!container?.isConnected) {
+        // A waiting jump whose pane went away says so, rather than dropping the click.
+        if (waiting) setAnchorMiss({ filePath, line: check.startLine, at: Date.now() });
+        return;
+      }
 
       const target = findReviewLine(container, check.filePath, check.startLine);
 
@@ -629,7 +634,7 @@ export function SlideView({
         const since = waiting?.since ?? performance.now();
         if (reviewLinesPending(container, filePath, check.startLine) && performance.now() - since < LINES_PENDING_MS) {
           requestAnimationFrame(() => {
-            if (container.isConnected && current()) handleCheckClickRef.current(check, { token, since });
+            if (current()) handleCheckClickRef.current(check, { token, since });
           });
           return;
         }
@@ -1065,6 +1070,8 @@ export function SlideView({
             data-file-run={run}
             data-new-ranges={ranges?.new}
             data-old-ranges={ranges?.old}
+            // A rename-only or binary change draws no rows: a jump into it doesn't wait for them (reviewLinesPending).
+            data-no-lines={hunks.some((hunk) => hunk.content.trim()) ? undefined : ''}
             data-code-theme={codeTheme}
             style={{
               containIntrinsicBlockSize: `auto ${expanded ? (fileEstimates.get(key) ?? 48) : 48}px`,

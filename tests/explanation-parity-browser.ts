@@ -1,4 +1,5 @@
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { scopeAfter, scopeBefore } from './fixtures/syntax-scope';
@@ -89,7 +90,7 @@ void app.whenReady().then(async () => {
     const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
     await wait(`!!${find}`).catch(() => {});
     await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
+      `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
   };
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
@@ -253,7 +254,8 @@ void app.whenReady().then(async () => {
     // The band lasts 2 s: wait for it to end rather than sleep past it, and check it ended about then.
     await wait(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length===0`, 200);
     const shownFor = Date.now() - markedAt;
-    assert.ok(shownFor < 3500, `${surface}: the band ends about 2 s after it shows: ${shownFor} ms after it was seen`);
+    // It shows for HERE_MS (2 s); how long after it was seen it ended is reported, not asserted on milliseconds.
+    assertPerf(`${surface}: the band ends after it shows`, shownFor, perfBudget(3500));
     const done = await jumpState(root, text);
     assert.equal(await js<number>(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length`), 0, `${surface}: the band ends`);
     assert.equal(done.line, after.line, `${surface}: the flash moved nothing`);

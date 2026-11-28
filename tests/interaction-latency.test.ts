@@ -101,6 +101,10 @@ void test('a delay is covered once the reported frames reach from the input to i
   assert.equal(delayCovered([{ startTime: 1000, duration: 350 }], 1300, 1400), false);
   assert.equal(delayCovered([{ startTime: 1320, duration: 200 }], 1300, 1400), false);
   assert.equal(delayCovered([{ startTime: 0, duration: 50 }], 1300, 1400), false, 'An unrelated frame does not count');
+  // Two frames with a gap between them leave part of the delay unreported, in either order.
+  assert.equal(delayCovered([{ startTime: 1000, duration: 320 }, { startTime: 1360, duration: 60 }], 1300, 1400), false);
+  assert.equal(delayCovered([{ startTime: 1360, duration: 60 }, { startTime: 1000, duration: 320 }], 1300, 1400), false);
+  assert.equal(delayCovered([{ startTime: 1350, duration: 60 }, { startTime: 1000, duration: 350 }], 1300, 1400), true);
 });
 
 void test('an interaction is the event whose handlers did its work, with the slowest event as its duration', () => {
