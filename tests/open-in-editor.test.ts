@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import path from 'node:path';
+import nodePath from 'node:path';
 import {
   contains,
   createOpenInEditor,
@@ -19,6 +19,8 @@ import {
 } from '../src/open-in-editor';
 import { editorName, editorPreference, type EditorPreference } from '../lib/editor-preference';
 
+// The fake file system is POSIX on every platform, so the code under test gets POSIX path functions too.
+const path = nodePath.posix;
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 
@@ -60,6 +62,7 @@ function setup(options: { approve?: boolean; preference?: EditorPreference; head
     clonePath: (repo) => (options.clones ?? { 'o/r': '/work/r' })[repo],
     preference: () => options.preference ?? { kind: 'vscode' },
     realpath: fakeFs(options.files ?? ['/work/r/src/a b.ts', '/work/r/README.md'], options.links),
+    path,
     cloneHead: (clone) => {
       heads.push(clone);
       if (options.head instanceof Error) return Promise.reject(options.head);
@@ -97,7 +100,7 @@ void test('Cursor and Zed use the same file URL under their own schemes', () => 
 void test('JetBrains opens through Toolbox with the project name, the relative path and a zero-based line', () => {
   const target = { absolute: '/work/my repo/src/a.kt', relative: 'src/a.kt', root: '/work/my repo', line: 10, column: 2 };
   assert.equal(
-    editorUrl({ kind: 'jetbrains', jetbrainsIde: 'web-storm' }, target),
+    editorUrl({ kind: 'jetbrains', jetbrainsIde: 'web-storm' }, target, path),
     'jetbrains://web-storm/navigate/reference?project=my%20repo&path=src/a.kt:9:1'
   );
 });
@@ -159,12 +162,12 @@ void test('containment: a symlink out of the clone is refused, one inside it is 
 
 void test('containment: a clone that is itself a symlink resolves on both sides', async () => {
   const realpath = fakeFs(['/Volumes/data/r/a.ts'], { '/work': '/Volumes/data' });
-  assert.deepEqual(await resolveInClone('/work/r', 'a.ts', realpath), { absolute: '/Volumes/data/r/a.ts', relative: 'a.ts', root: '/Volumes/data/r' });
+  assert.deepEqual(await resolveInClone('/work/r', 'a.ts', realpath, path), { absolute: '/Volumes/data/r/a.ts', relative: 'a.ts', root: '/Volumes/data/r' });
   // A sibling whose name starts with the clone's is outside it.
   const sibling = fakeFs(['/work/r/a', '/work/r-evil/a.ts'], { '/work/r/a': '/work/r-evil/a.ts' });
-  await assert.rejects(resolveInClone('/work/r', 'a', sibling), /outside your clone/);
-  assert.equal(contains('/work/r', '/work/r-evil/a.ts'), false);
-  assert.equal(contains('/work/r', '/work/r/..a/b'), true, 'a name starting with dots is still inside');
+  await assert.rejects(resolveInClone('/work/r', 'a', sibling, path), /outside your clone/);
+  assert.equal(contains('/work/r', '/work/r-evil/a.ts', path), false);
+  assert.equal(contains('/work/r', '/work/r/..a/b', path), true, 'a name starting with dots is still inside');
 });
 
 void test('the line and column must be positive integers, and the head a full SHA', () => {
@@ -289,6 +292,7 @@ void test('with both fork and base clones linked, the one at the PR head opens',
     clonePath: (repo) => ({ 'o/r': '/work/base', 'fork/r': '/work/fork' })[repo],
     preference: () => ({ kind: 'vscode' }),
     realpath: fakeFs(['/work/base/a.ts', '/work/fork/a.ts']),
+    path,
     cloneHead: (clone) => Promise.resolve({ sha: heads[clone] }),
     openExternal: (url) => {
       opened.push(url);
@@ -351,6 +355,7 @@ void test('an editor that will not open reports it', async () => {
     clonePath: () => '/work/r',
     preference: () => ({ kind: 'zed' }),
     realpath: fakeFs(['/work/r/a']),
+    path,
     cloneHead: () => Promise.resolve({ sha: HEAD }),
     openExternal: () => Promise.reject(new Error('No application')),
     run: () => Promise.resolve(),

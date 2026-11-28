@@ -41,6 +41,9 @@ void app.whenReady().then(async () => {
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary`);
+    // Native window bounds include platform chrome; emulate one viewport on every platform.
+    win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
     await waitForWorkbenchQueue(win.webContents);
     await mock(`window.editorCalls=[];window.editorAnswer=r=>({status:'no-clone',repo:r.repo});
       window.electronAPI.openInEditor=async r=>{window.editorCalls.push(r);return window.editorAnswer(r)};
@@ -51,6 +54,9 @@ void app.whenReady().then(async () => {
     await click('Open PR overview');
     await wait("[...document.querySelectorAll('[role=tab],button')].some(b=>b.textContent.trim()==='Changes'&&b.checkVisibility())");
     await click('Changes');
+    // The diff stream is virtualized: on a shorter window (Windows CI) a later file is not mounted until it is opened.
+    await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='worker.ts')");
+    await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='worker.ts').click()");
     await wait("document.querySelector('.commit-stream-row[data-file=\"src/worker.ts\"] [data-open-in-editor]')");
 
     // File header: named for the editor; deleted files have none.

@@ -1799,7 +1799,6 @@ function readPreferencesFile(): Preferences {
     stored.githubCacheSizeMB = normalizeGitHubCacheMB(stored.githubCacheSizeMB);
     stored.prInactivityDays = normalizePrInactivityDays(stored.prInactivityDays);
     stored.codeIntelligence = codeIntelligenceSettings(stored);
-    stored.editor = editorPreference(stored);
     stored.updateChannel = normalizeUpdateChannel(stored.updateChannel);
     Object.assign(stored, normalizePreloadPreferences(stored));
     const selection = normalizeModelSelection(stored.provider, stored.model);
