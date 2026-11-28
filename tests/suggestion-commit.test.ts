@@ -52,6 +52,8 @@ void test('Apply is offered only on a current thread whose original lines are kn
   assert.match(suggestionApplyProblem({ ...thread, startLine: 1 }, comment, 0) ?? '', /lines changed/);
   assert.match(suggestionApplyProblem(thread, { ...comment, pullRequestReview: { id: 'R', state: 'PENDING' } }, 0) ?? '', /isn’t on GitHub yet/);
   assert.match(suggestionApplyProblem(thread, { ...comment, sending: true }, 0) ?? '', /isn’t on GitHub yet/);
+  assert.match(suggestionApplyProblem(thread, { ...comment, body: '```suggestion\none' }, 0) ?? '', /isn’t closed/);
+  assert.match(suggestionApplyProblem(thread, { ...comment, body: '```suggestion\nsecond\nthird\n```' }, 0) ?? '', /nothing to apply/);
   assert.deepEqual(threadSuggestion(thread, comment, 1), at({ block: 1 }));
   assert.equal(threadSuggestion({ ...thread, isOutdated: true }, comment, 0), undefined);
 });
@@ -97,5 +99,6 @@ void test('requests are checked where they cross into main', () => {
   assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [pick, { ...pick, block: 1 }] }), /one suggestion from each comment/);
   assert.throws(() => validateSuggestionWrite({ prUrl: 'x', picks: [pick], headSha: 'abc', message: 'm' }), /head commit/);
   assert.throws(() => validateSuggestionWrite({ prUrl: 'x', picks: [pick], headSha: 'a'.repeat(40), message: '  ' }), /commit message/);
-  validateSuggestionWrite({ prUrl: 'x', picks: [pick], headSha: 'a'.repeat(40), message: 'Apply' });
+  assert.throws(() => validateSuggestionWrite({ prUrl: 'x', picks: [pick], headSha: 'a'.repeat(40), message: 'Apply' }), /confirmed change/);
+  validateSuggestionWrite({ prUrl: 'x', picks: [pick], headSha: 'a'.repeat(40), message: 'Apply', digest: 'b'.repeat(64) });
 });

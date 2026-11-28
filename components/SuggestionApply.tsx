@@ -15,6 +15,7 @@ import {
   batchSummary,
   suggestionApplyProblem,
   threadSuggestion,
+  SUGGESTION_CHANGED,
   SUGGESTION_HEAD_MOVED,
   type SuggestionCommitPreview,
   type SuggestionPick,
@@ -197,9 +198,9 @@ export function SuggestionCommitDialog({
     setBusy(true);
     setFailure(undefined);
     try {
-      const result = await window.electronAPI.commitSuggestions({ prUrl, picks, headSha: preview.headSha, message });
+      const result = await window.electronAPI.commitSuggestions({ prUrl, picks, headSha: preview.headSha, message, digest: preview.digest });
       suggestionBatch.markApplied(prUrl, picks, result.oid);
-      pushAccess.forget(prUrl);
+      pushAccess.expire(prUrl);
       toast.add({
         title: `Committed ${result.oid.slice(0, 7)} to ${preview.headBranch}`,
         description: result.unresolved.length
@@ -239,7 +240,7 @@ export function SuggestionCommitDialog({
               {shown.workflow ? (
                 <GitHubScopePrompt message={WORKFLOW_WRITE_MESSAGE} disabled={busy} />
               ) : (
-                <p>{shown.moved ? `${SUGGESTION_HEAD_MOVED}${picks.length > 1 ? ' Your batch is kept.' : ''}` : shown.message}</p>
+                <p>{shown.moved ? `${shown.message.includes(SUGGESTION_CHANGED) ? SUGGESTION_CHANGED : SUGGESTION_HEAD_MOVED}${picks.length > 1 ? ' Your batch is kept.' : ''}` : shown.message}</p>
               )}
               {shown.moved && (
                 <Button size="sm" variant="outline" disabled={busy} onClick={load}>
@@ -337,7 +338,8 @@ function refusal(error: unknown): DialogState & { kind: 'refused' } {
   return {
     kind: 'refused',
     message: mapped.message,
-    moved: mapped.message.includes(SUGGESTION_HEAD_MOVED),
+    // Either way nothing was committed, and Check again shows the PR as it is now.
+    moved: mapped.message.includes(SUGGESTION_HEAD_MOVED) || mapped.message.includes(SUGGESTION_CHANGED),
     workflow: mapped.workflowPermission || mapped.message === WORKFLOW_WRITE_MESSAGE,
   };
 }

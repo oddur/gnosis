@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createPrCommitService, editableText } from '../src/pr-commit-service';
 import { createPrActionsService } from '../src/pr-actions-service';
 import { headPushAccess, type HeadPushInput, type PrActionState } from '../lib/pr-actions';
-import { SUGGESTION_HEAD_MOVED, type SuggestionCommitWrite } from '../lib/suggestion-commit';
+import { SUGGESTION_CHANGED, SUGGESTION_HEAD_MOVED, type SuggestionCommitWrite } from '../lib/suggestion-commit';
 import { WORKFLOW_WRITE_MESSAGE } from '../lib/github-access';
 import type { Octokit } from '@octokit/rest';
 
@@ -109,7 +109,7 @@ function fixture(
       } as T;
     },
   };
-  const service = createPrCommitService({
+  const raw = createPrCommitService({
     readState: async () => state(options.state),
     readFile: async ({ owner, repo, path, ref }) => {
       reads.push({ path, ref, repo: `${owner}/${repo}` });
@@ -123,12 +123,19 @@ function fixture(
       resolved.push(id);
     },
   });
-  return { client, service, mutations, reads, committed, resolved };
+  // As the renderer does: Commit sends back the digest of the confirmation it showed, unless a test gives its own.
+  const service = {
+    preview: (c: typeof client, req: Parameters<typeof raw.preview>[1]) => raw.preview(c, req),
+    commit: async (c: typeof client, req: SuggestionCommitWrite) =>
+      raw.commit(c, { ...req, digest: req.digest || (await raw.preview(c, req)).digest }),
+  };
+  return { client, service, raw, mutations, reads, committed, resolved, threads };
 }
 const write = (overrides: Partial<SuggestionCommitWrite> = {}): SuggestionCommitWrite => ({
   prUrl: PR,
   picks: [{ threadId: 'T1', commentId: 'T1-c', block: 0 }],
   headSha: HEAD,
+  digest: '',
   message: 'Apply suggestion from @reviewer\n\nCo-authored-by: reviewer <42+reviewer@users.noreply.github.com>',
   ...overrides,
 });
@@ -407,4 +414,39 @@ void test('the PR read asks for the fork fields and exposes canPushToHead, not c
     [(await service.read(client, PR, true)).canPushToHead, (await service.read(client, PR, true)).pushBlockedReason],
     [false, 'This PR is merged.']
   );
+});
+
+void test('Commit writes only what the confirmation showed: an edited suggestion commits nothing', async () => {
+  const f = fixture();
+  const shown = await f.raw.preview(f.client, { prUrl: PR, picks: write().picks });
+  assert.match(shown.digest, /^[a-f\d]{64}$/);
+  // The reviewer edits the suggestion while the confirmation is open; the head stays where it was.
+  const node = f.threads[0].comments.nodes[0] as { body: string };
+  node.body = 'Tighter:\n\n```suggestion\nsomething else\n```';
+  await assert.rejects(f.raw.commit(f.client, write({ digest: shown.digest })), { message: SUGGESTION_CHANGED });
+  assert.equal(f.mutations.length, 0);
+  // Unchanged, the same digest commits.
+  const g = fixture();
+  const again = await g.raw.preview(g.client, { prUrl: PR, picks: write().picks });
+  await g.raw.commit(g.client, write({ digest: again.digest }));
+  assert.equal(g.mutations.length, 1);
+});
+
+void test('only GitHub’s stale-head refusal reads as a moved head', async () => {
+  const f = fixture({
+    mutation: () => {
+      throw new Error('Variable $input of type CreateCommitOnBranchInput! was provided invalid value for expectedHeadOid');
+    },
+  });
+  await assert.rejects(f.service.commit(f.client, write()), (error: Error) => !error.message.includes(SUGGESTION_HEAD_MOVED));
+  assert.deepEqual(f.committed, []);
+});
+
+void test('a comment past the first 100 of its thread says the thread is too long, not that it was deleted', async () => {
+  const long = thread('T1', 'src/a.ts', {}, []);
+  (long.comments as { pageInfo?: { hasNextPage: boolean } }).pageInfo = { hasNextPage: true };
+  const f = fixture({ threads: [long] });
+  await assert.rejects(f.service.commit(f.client, write()), /more than 100 comments/);
+  const gone = fixture({ threads: [thread('T1', 'src/a.ts', {}, [])] });
+  await assert.rejects(gone.service.commit(gone.client, write()), /was deleted/);
 });

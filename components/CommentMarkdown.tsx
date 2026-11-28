@@ -49,7 +49,7 @@ function suggestionComponents(body: string, target: readonly string[] | undefine
   let parsed: SuggestionBlock[] | undefined;
   return {
     ...commentComponents,
-    pre: ({ children }) => {
+    pre: ({ children, node }) => {
       const code = Children.toArray(children).find(
         (child) => isValidElement<{ className?: string }>(child) && child.props.className === 'language-suggestion'
       );
@@ -64,12 +64,21 @@ function suggestionComponents(body: string, target: readonly string[] | undefine
         <SuggestionDiff
           lines={block?.lines ?? (text ? text.split('\n') : [])}
           target={block ? target : undefined}
-          block={block ? parsed.indexOf(block) : undefined}
+          // Actions go by the block's own place in the body: a top-level block that starts on this line. Same-text
+          // alternatives each get their own; a quoted or nested copy, which the parser doesn't see, gets none.
+          block={blockAt(parsed, node?.position?.start.line, text)}
           fallback={<pre>{children}</pre>}
         />
       );
     },
   };
+}
+
+/** The index of the parsed block that opens on Markdown line `line` (1-based) with this text, or undefined. */
+function blockAt(parsed: readonly SuggestionBlock[], line: number | undefined, text: string) {
+  if (line === undefined) return undefined;
+  const index = parsed.findIndex((b) => b.start === line - 1 && b.lines.join('\n') === text);
+  return index < 0 ? undefined : index;
 }
 
 const sameLines = (a?: readonly string[], b?: readonly string[]) =>

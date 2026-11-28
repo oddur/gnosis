@@ -1,5 +1,5 @@
 import type { SuggestionDiffRow } from './suggestions';
-import { parseSuggestions, threadSuggestionTarget } from './suggestions';
+import { parseSuggestions, suggestionDiff, threadSuggestionTarget } from './suggestions';
 import type { GitHubReviewComment, GitHubReviewThread } from './review-threads';
 import { isPendingComment } from './review-threads';
 
@@ -24,6 +24,8 @@ export interface SuggestionCommitWrite extends SuggestionCommitRequest {
   /** The head the confirmation showed. GitHub refuses the commit when the branch is anywhere else. */
   headSha: string;
   message: string;
+  /** The confirmation's `digest`: main refuses a commit whose changes differ from what it showed. */
+  digest: string;
 }
 
 /** One suggestion as the confirmation shows it: its lines at the head, and its diff. */
@@ -48,6 +50,8 @@ export interface SuggestionCommitPreview {
   workflowFiles: string[];
   /** The sign-in lacks `workflow` and the commit changes workflow files: Commit stays disabled. */
   needsWorkflow: boolean;
+  /** A hash of exactly what the commit writes (each file's path and new contents). */
+  digest: string;
 }
 export interface SuggestionCommitResult {
   oid: string;
@@ -59,6 +63,8 @@ export interface SuggestionCommitResult {
 
 /** The head moved between the confirmation and the write: nothing was committed. Main and the renderer share it. */
 export const SUGGESTION_HEAD_MOVED = 'The PR changed since you opened this. Nothing was committed.';
+/** A suggestion was edited between the confirmation and the write: nothing was committed. */
+export const SUGGESTION_CHANGED = 'The suggestion changed since you opened this. Nothing was committed.';
 /** The most suggestions one commit takes. */
 export const SUGGESTION_BATCH_LIMIT = 50;
 export const SUGGESTION_MESSAGE_LIMIT = 10_000;
@@ -128,6 +134,9 @@ export function suggestionApplyProblem(thread: Thread, comment: Comment, block: 
   if (!target) return 'The lines it was written against aren’t available, so it can’t be checked.';
   const start = thread.startLine ?? thread.line;
   if (thread.line - start + 1 !== target.length) return 'The lines changed since the suggestion was written.';
+  if (!blocks[block].closed) return 'The suggestion block isn’t closed, so where it ends isn’t certain.';
+  if (suggestionDiff(target, blocks[block].lines).every((row) => row.kind === 'context'))
+    return 'It’s the same as the lines it was written against. There’s nothing to apply.';
   return undefined;
 }
 
@@ -194,4 +203,6 @@ export function validateSuggestionWrite(req: unknown): asserts req is Suggestion
     throw new Error('The confirmed head commit is missing. Open the confirmation again.');
   if (typeof r.message !== 'string' || !splitCommitMessage(r.message).headline || r.message.length > SUGGESTION_MESSAGE_LIMIT)
     throw new Error(`Enter a commit message of at most ${SUGGESTION_MESSAGE_LIMIT.toLocaleString('en-US')} characters.`);
+  if (typeof r.digest !== 'string' || !/^[a-f\d]{64}$/.test(r.digest))
+    throw new Error('The confirmed change is missing. Open the confirmation again.');
 }

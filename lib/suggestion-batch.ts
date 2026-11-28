@@ -45,7 +45,12 @@ export const suggestionBatch = {
   appliedIn: (pick: Pick<SuggestionPick, 'commentId' | 'block'>) => applied.get(pickKey(pick)),
   markApplied(prUrl: string, picks: readonly SuggestionPick[], oid: string) {
     for (const pick of picks) applied.set(pickKey(pick), oid);
-    suggestionBatch.remove(prUrl, picks);
+    // The comment's other alternatives no longer apply to these lines either.
+    const comments = new Set(picks.map((pick) => pick.commentId));
+    suggestionBatch.remove(
+      prUrl,
+      suggestionBatch.get(prUrl).filter((s) => comments.has(s.commentId))
+    );
   },
 };
 
@@ -64,46 +69,73 @@ export interface PushAccess {
   explain: boolean;
 }
 const ACCESS_TTL_MS = 30_000;
-const access = new Map<string, { at: number; value?: PushAccess; read?: Promise<void> }>();
+const RETRY_MS = 2_000;
+interface AccessEntry {
+  at: number;
+  value?: PushAccess;
+  read?: Promise<void>;
+  /** Failed reads in a row: the next one waits longer, up to the TTL. */
+  failures: number;
+  timer?: ReturnType<typeof setTimeout>;
+}
+const access = new Map<string, AccessEntry>();
+/** Mounted readers per PR: only a PR on screen is read again when its answer expires. */
+const readers = new Map<string, number>();
 const accessOf = (state: PrActionState): PushAccess => ({
   canPush: state.canPushToHead === true,
   reason: state.canPushToHead ? undefined : (state.pushBlockedReason ?? 'You can’t commit to this PR’s branch.'),
   explain: state.state === 'OPEN' && !state.archived && (state.canWrite || state.headRepoCanWrite === true),
 });
+const nextReadIn = (entry: AccessEntry) =>
+  entry.failures ? Math.min(ACCESS_TTL_MS, RETRY_MS * 2 ** (entry.failures - 1)) : ACCESS_TTL_MS;
 function readAccess(prUrl: string) {
-  const saved = access.get(prUrl);
-  if (saved && (saved.read || Date.now() - saved.at < ACCESS_TTL_MS)) return;
-  const entry: { at: number; value?: PushAccess; read?: Promise<void> } = { at: Date.now(), value: saved?.value };
+  const entry: AccessEntry = access.get(prUrl) ?? { at: 0, failures: 0 };
+  access.set(prUrl, entry);
+  if (entry.read || Date.now() - entry.at < nextReadIn(entry)) return;
+  clearTimeout(entry.timer);
   entry.read = Promise.resolve()
     .then(() => window.electronAPI.getPrActionState(prUrl))
     .then(
       (state) => {
         entry.value = accessOf(state);
+        entry.failures = 0;
       },
-      // Unknown access shows no controls: fail closed.
+      // Unknown access shows no controls: fail closed, and ask again soon.
       () => {
         entry.value = undefined;
+        entry.failures++;
       }
     )
     .finally(() => {
       entry.at = Date.now();
       entry.read = undefined;
       emit();
+      // Read again when the answer expires, while the PR is on screen.
+      entry.timer = setTimeout(() => {
+        if ((readers.get(prUrl) ?? 0) > 0) readAccess(prUrl);
+      }, nextReadIn(entry));
     });
-  access.set(prUrl, entry);
 }
 export const pushAccess = {
-  /** After a commit, or a head change: read it again. */
-  forget(prUrl: string) {
-    access.delete(prUrl);
-    emit();
+  /** After a commit, or a head change: read it again. The last answer shows until the new one arrives. */
+  expire(prUrl: string) {
+    const entry = access.get(prUrl);
+    if (!entry) return;
+    entry.at = 0;
+    if ((readers.get(prUrl) ?? 0) > 0) readAccess(prUrl);
   },
 };
 export function usePushAccess(prUrl: string | undefined): PushAccess | undefined {
   const value = useSyncExternalStore(subscribe, () => (prUrl ? access.get(prUrl)?.value : undefined));
-  const forgotten = useSyncExternalStore(subscribe, () => !!prUrl && !access.has(prUrl));
   useEffect(() => {
-    if (prUrl) readAccess(prUrl);
-  }, [prUrl, forgotten]);
+    if (!prUrl) return;
+    readers.set(prUrl, (readers.get(prUrl) ?? 0) + 1);
+    readAccess(prUrl);
+    return () => {
+      const left = (readers.get(prUrl) ?? 1) - 1;
+      if (left > 0) readers.set(prUrl, left);
+      else readers.delete(prUrl);
+    };
+  }, [prUrl]);
   return value;
 }

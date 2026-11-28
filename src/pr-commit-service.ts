@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { PrActionState } from '../lib/pr-actions';
 import { CONFLICT_FILE_LIMIT } from '../lib/conflict-resolution';
 import { lacksWorkflow, workflowPaths, WORKFLOW_WRITE_MESSAGE } from '../lib/github-access';
@@ -14,6 +15,7 @@ import {
   splitCommitMessage,
   suggestionApplyProblem,
   suggestionCommitMessage,
+  SUGGESTION_CHANGED,
   SUGGESTION_HEAD_MOVED,
   validateSuggestionRequest,
   validateSuggestionWrite,
@@ -78,6 +80,7 @@ interface ThreadNode {
       pullRequestReview?: { id: string; state?: string };
       author: { login: string; databaseId?: number | null } | null;
     }[];
+    pageInfo?: { hasNextPage: boolean };
   };
 }
 interface ThreadsAnswer {
@@ -87,12 +90,12 @@ interface ThreadsAnswer {
 const THREADS_QUERY = `query($owner:String!,$repo:String!,$number:Int!,$ids:[ID!]!){
   repository(owner:$owner,name:$repo){ pullRequest(number:$number){ url headRefOid headRefName } }
   nodes(ids:$ids){ __typename ... on PullRequestReviewThread { id path line startLine diffSide startDiffSide isOutdated isResolved viewerCanResolve pullRequest { url }
-    comments(first:100){ nodes { id body diffHunk originalLine originalStartLine pullRequestReview { id state } author { login ... on User { databaseId } } } } } }
+    comments(first:100){ nodes { id body diffHunk originalLine originalStartLine pullRequestReview { id state } author { login ... on User { databaseId } } } pageInfo { hasNextPage } } } }
 }`;
 const COMMIT_MUTATION = `mutation($input:CreateCommitOnBranchInput!){ createCommitOnBranch(input:$input){ commit { oid url } } }`;
 
 /** GitHub's refusal of `expectedHeadOid`: the branch is not at the head the confirmation showed. */
-const HEAD_REFUSAL = /expected branch to point to|expectedHeadOid|is at [a-f\d]{7,} but expected|not the (?:current )?head|was updated/i;
+const HEAD_REFUSAL = /\bExpected branch to point to\b/i;
 
 class CommitRefusal extends Error {}
 function refuse(message: string): never {
@@ -130,6 +133,13 @@ export function editableText(path: string, bytes: Buffer): string {
   return text;
 }
 
+/** What a commit writes, as one hash: each file's path and new bytes, in order. The confirmation's copy must match. */
+function changesDigest(changes: readonly PreparedFile[]) {
+  const hash = createHash('sha256');
+  for (const change of changes) hash.update(`${change.path}\0${change.contents.length}\0`).update(change.contents);
+  return hash.digest('hex');
+}
+
 export function createPrCommitService(deps: PrCommitDeps) {
   async function prepare(client: CommitGraphql, req: SuggestionCommitRequest, expectedHead?: string): Promise<Prepared> {
     validateSuggestionRequest(req);
@@ -162,7 +172,12 @@ export function createPrCommitService(deps: PrCommitDeps) {
       if (!thread || thread.pullRequest?.url.toLowerCase() !== req.prUrl.toLowerCase())
         refuse('A suggestion’s thread isn’t on this PR anymore. Refresh the comments.');
       const comment = thread.comments.nodes.find((c) => c.id === pick.commentId);
-      if (!comment) refuse('A suggestion’s comment was deleted. Refresh the comments.');
+      if (!comment)
+        refuse(
+          thread.comments.pageInfo?.hasNextPage
+            ? 'This thread has more than 100 comments, too many for Gnosis to read. Apply this suggestion on GitHub.'
+            : 'A suggestion’s comment was deleted. Refresh the comments.'
+        );
       const problem = suggestionApplyProblem(thread, comment, pick.block);
       if (problem) refuse(problem);
       const block = parseSuggestions(comment.body)[pick.block];
@@ -222,6 +237,7 @@ export function createPrCommitService(deps: PrCommitDeps) {
         message: suggestionCommitMessage(authors, state.account),
         workflowFiles,
         needsWorkflow: workflowFiles.length > 0 && lacksWorkflow(deps.scopes()),
+        digest: changesDigest(changes),
       },
     };
   }
@@ -240,6 +256,8 @@ export function createPrCommitService(deps: PrCommitDeps) {
       const prepared = await prepare(client, req, req.headSha);
       // Blocked before the write, as the conflict push is: GitHub would refuse it.
       if (prepared.preview.needsWorkflow) refuse(WORKFLOW_WRITE_MESSAGE);
+      // Exactly what the confirmation showed: a suggestion edited since, at the same head, is not committed unseen.
+      if (prepared.preview.digest !== req.digest) refuse(SUGGESTION_CHANGED);
       const { headline, body } = splitCommitMessage(req.message);
       let commit: { oid: string; url: string };
       try {

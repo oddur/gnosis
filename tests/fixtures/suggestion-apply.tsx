@@ -115,6 +115,7 @@ function preview(req: SuggestionCommitRequest): SuggestionCommitPreview {
     message: suggestionCommitMessage(authors, 'author'),
     workflowFiles,
     needsWorkflow: workflowFiles.length > 0,
+    digest: 'f'.repeat(64),
   };
 }
 Object.assign(window, {
