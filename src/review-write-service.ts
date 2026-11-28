@@ -81,7 +81,8 @@ export async function createReviewComment(client: Octokit, req: CreateReviewComm
   validateBody(req.body);
   if (hasSuggestion(req.body) && req.side !== 'RIGHT') throw new Error(SUGGESTION_SIDE);
   const { target, lines } = await revisionAndLines(client, req);
-  if (!validCommentRange(req, lines.get(req.path)))
+  const valid = hasSuggestion(req.body) ? validSuggestionRange : validCommentRange;
+  if (!valid(req, lines.get(req.path)))
     throw new Error('These lines are outside GitHub’s current diff. Select lines in a changed section.');
   await assertRevision(client, req);
   const { data } = await client.pulls.createReviewComment({ ...target, commit_id: req.headSha, ...coordinates(req) });
@@ -95,6 +96,13 @@ export async function submitPrReview(client: Octokit, req: SubmitReviewRequest, 
   // A suggestion folded into the review's body (below) would lose its lines, so one on the wrong side stops the review.
   if (req.comments.some((c) => hasSuggestion(c.body) && c.side !== 'RIGHT')) throw new Error(SUGGESTION_SIDE);
   const { target, lines } = await revisionAndLines(client, req, req.comments.length > 0);
+  // A suggestion folded into the body would read as broken text and lose its lines: one that left the diff stops the
+  // review instead, and its draft is kept.
+  const lost = req.comments.filter((c) => hasSuggestion(c.body) && !validSuggestionRange(c, lines.get(c.path)));
+  if (lost.length)
+    throw new Error(
+      `${lost.length === 1 ? 'A suggestion is' : `${lost.length} suggestions are`} on lines outside GitHub’s current diff (${lost.map((c) => `${c.path}:${c.startLine ? `${c.startLine}–` : ''}${c.line}`).join(', ')}). Move or remove ${lost.length === 1 ? 'it' : 'them'} in Drafts. Your drafts are kept.`
+    );
   const valid = req.comments.filter((c) => validCommentRange(c, lines.get(c.path)));
   const dropped = req.comments.filter((c) => !valid.includes(c));
   let body = req.body;

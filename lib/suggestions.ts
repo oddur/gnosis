@@ -24,27 +24,29 @@ export interface SuggestionBlock {
   closed: boolean;
 }
 
-const OPENING = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+// A tilde fence's info string may hold anything; a backtick fence's may not hold a backtick (CommonMark).
+const TILDE_OPENING = /^ {0,3}(~{3,})[ \t]*(\S*).*$/;
+const BACKTICK_OPENING = /^ {0,3}(`{3,})[ \t]*([^\s`]*)[^`]*$/;
 
 /**
  * The suggestion blocks of a comment body, in order, as GitHub-flavoured Markdown parses them: a fence of three or more
  * backticks (or tildes) whose info string is `suggestion`, closed by a fence of the same character at least as long.
- * Other fenced blocks are skipped whole, so a suggestion shown inside a longer ```` fence is not one.
+ * Other fenced blocks are skipped whole, so a suggestion shown inside a longer ```` fence is not one. The info string
+ * must be `suggestion` exactly, as the renderer's `language-suggestion` class is.
  */
 export function parseSuggestions(body: string): SuggestionBlock[] {
   const lines = body.split(/\r?\n/);
   const blocks: SuggestionBlock[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const open = OPENING.exec(lines[i]);
+    const open = TILDE_OPENING.exec(lines[i]) ?? BACKTICK_OPENING.exec(lines[i]);
     if (!open) continue;
     const fence = open[1];
-    // A backtick fence's info string may not hold a backtick (the regex), a tilde fence's may.
-    const info = fence[0] === '~' ? (/^ {0,3}~{3,}[ \t]*(\S*)/.exec(lines[i])?.[1] ?? '') : open[2];
+    const info = open[2];
     const closing = new RegExp(`^ {0,3}${fence[0] === '`' ? '`' : '~'}{${fence.length},}[ \\t]*$`);
     let end = i + 1;
     while (end < lines.length && !closing.test(lines[end])) end++;
     const closed = end < lines.length;
-    if (info.toLowerCase() === 'suggestion') {
+    if (info === 'suggestion') {
       // A fence's content is unindented by as much as the opening fence was indented.
       const indent = /^ */.exec(lines[i])?.[0].length ?? 0;
       const content = lines.slice(i + 1, end).map((line) => line.replace(new RegExp(`^ {0,${indent}}`), ''));
