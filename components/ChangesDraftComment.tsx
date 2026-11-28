@@ -13,6 +13,8 @@ export function ChangesDraftComment({
   noun = 'draft',
   contextLabel,
   suggestionTarget,
+  onCommitInstead,
+  commitInsteadProblem,
 }: {
   comment: Pick<PendingReviewComment, 'id' | 'body'>;
   noun?: 'draft' | 'comment' | 'note';
@@ -23,6 +25,12 @@ export function ChangesDraftComment({
   onBusyChange?: (id: string, busy: boolean) => void;
   /** The lines the comment is on, when known for certain: its suggestion renders as a diff against them (#405). */
   suggestionTarget?: readonly string[];
+  /**
+   * Commit instead (#405): turns the draft's suggestion into a staged edit of its file and drops the draft. Offered with
+   * push access only; `commitInsteadProblem` says why it can't be done here.
+   */
+  onCommitInstead?: () => Promise<void>;
+  commitInsteadProblem?: string;
 }) {
   const [editing, setEditing] = useSessionDraft(`changes-draft-editing:${comment.id}`, false);
   const [error, setError] = useState('');
@@ -128,7 +136,40 @@ export function ChangesDraftComment({
             >
               Remove {noun}
             </Button>
+            {onCommitInstead && (
+              <Button
+                variant="ghost"
+                size="sm"
+                data-commit-instead=""
+                disabled={disabled}
+                aria-disabled={commitInsteadProblem ? true : undefined}
+                data-unavailable={commitInsteadProblem ? '' : undefined}
+                title={
+                  commitInsteadProblem ??
+                  'Stage this suggestion as an edit of the file and drop the comment. Nothing is pushed until you commit.'
+                }
+                aria-label={contextLabel ? `Commit instead · ${contextLabel}` : undefined}
+                onClick={async () => {
+                  if (commitInsteadProblem || pending.current) return;
+                  pending.current = true;
+                  setSaving(true);
+                  try {
+                    await onCommitInstead();
+                  } finally {
+                    pending.current = false;
+                    setSaving(false);
+                  }
+                }}
+              >
+                Commit instead
+              </Button>
+            )}
           </div>
+          {onCommitInstead && commitInsteadProblem && (
+            <p className="comment-suggestion-reason" data-commit-instead-reason="">
+              {commitInsteadProblem}
+            </p>
+          )}
           {error && <p role="alert">{error}</p>}
         </>
       )}

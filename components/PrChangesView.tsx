@@ -1432,7 +1432,12 @@ export function PrChangesView({
           </Button>
         )}
       </div>
-      {!commit && !combined && <SuggestionBatchBar urls={snapshots.map((snapshot) => snapshot.url)} />}
+      {!commit && !combined && (
+        <SuggestionBatchBar
+          urls={snapshots.map((snapshot) => snapshot.url)}
+          heads={Object.fromEntries(snapshots.filter((snapshot) => !snapshot.comparison).map((snapshot) => [snapshot.url, snapshot.metadata.headSha]))}
+        />
+      )}
       {snapshots.filter(s => s.filesTruncated && !s.stackComparison).map(snapshot => (
         <div className="changes-notice" role="status" key={snapshot.url}>
           <span>

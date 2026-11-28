@@ -11,10 +11,12 @@ import {
   threadSuggestionTarget,
   type SuggestionEdit,
 } from '../lib/suggestions';
+import { editablePath, editDiff, STAGED_EDIT_STALE, type EditDiff, type StagedEdit } from '../lib/staged-edits';
 import {
+  commitMessage,
+  EDIT_CHANGED,
   splitCommitMessage,
   suggestionApplyProblem,
-  suggestionCommitMessage,
   SUGGESTION_CHANGED,
   SUGGESTION_HEAD_MOVED,
   validateSuggestionRequest,
@@ -28,7 +30,8 @@ import {
 import { prActionTarget } from './pr-actions-service';
 
 /**
- * Commits to a PR's head branch from Gnosis (#405): applying review suggestions, one or a batch, as one commit.
+ * Commits to a PR's head branch from Gnosis (#405): applying review suggestions, one or a batch, and staged quick edits
+ * (lib/staged-edits.ts), together as one commit.
  *
  * GitHub's GraphQL `createCommitOnBranch` makes the commit: one atomic commit for any number of files, attributed to the
  * signed-in user and signed by GitHub, with no Git process. `expectedHeadOid` is the head the confirmation showed, so a
@@ -56,6 +59,13 @@ export interface PrCommitDeps {
   onCommitted?: (url: string, oid: string) => void;
   /** Resolves an applied thread through the existing mutation. A failure leaves it open and is reported. */
   resolveThread?: (url: string, threadId: string) => Promise<void>;
+  /**
+   * The PR's staged quick edits for `account` (src/staged-edit-store.ts), first moved to `head` where their files are
+   * unchanged: `headRepo` is where those files are read. Without it, a request with edits is refused.
+   */
+  stagedEdits?: (account: string, prUrl: string, head: string, headRepo: string) => Promise<readonly StagedEdit[]>;
+  /** The commit landed with these edits: they leave the store, unless saved again since. */
+  onEditsCommitted?: (account: string, prUrl: string, edits: { path: string; savedAt: number }[]) => void;
 }
 
 interface ThreadNode {
@@ -102,11 +112,12 @@ function refuse(message: string): never {
   throw new CommitRefusal(message);
 }
 
-/** A file the commit changes: its new bytes, and the suggestions it holds. */
+/** A file the commit changes: its new bytes, and the suggestions or the staged edit it holds. */
 interface PreparedFile {
   path: string;
   contents: Buffer;
   suggestions: PreparedSuggestion[];
+  edit?: { diff: EditDiff; savedAt: number };
 }
 interface Prepared {
   preview: SuggestionCommitPreview;
@@ -115,23 +126,29 @@ interface Prepared {
   threads: Map<string, { isResolved: boolean; viewerCanResolve: boolean }>;
 }
 
-/** The text of a file the commit may change, or the reason it can't. */
-export function editableText(path: string, bytes: Buffer): string {
-  if (bytes.length > CONFLICT_FILE_LIMIT) refuse(`${path} is larger than 1 MB. Apply this suggestion on GitHub.`);
-  if (bytes.includes(0)) refuse(`${path} is a binary file. Apply this suggestion on GitHub.`);
+/**
+ * The text of a file the commit may change, or the reason it can't: UTF-8 text up to 1 MB (`CONFLICT_FILE_LIMIT`), not
+ * binary, not in Git LFS and not generated. `elsewhere` says where to make the change instead. The quick-edit editor
+ * opens a file only through this check too.
+ */
+export function editableText(path: string, bytes: Buffer, elsewhere = 'Apply this suggestion on GitHub.'): string {
+  if (bytes.length > CONFLICT_FILE_LIMIT) refuse(`${path} is larger than 1 MB. ${elsewhere}`);
+  if (bytes.includes(0)) refuse(`${path} is a binary file. ${elsewhere}`);
   let text = '';
   try {
     // The byte order mark stays in the text, so the file is written back as it was.
     text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
-    refuse(`${path} isn’t UTF-8 text. Apply this suggestion on GitHub.`);
+    refuse(`${path} isn’t UTF-8 text. ${elsewhere}`);
   }
-  if (parseLfsPointer(text)) refuse(`${path} is stored in Git LFS. Apply this suggestion on GitHub.`);
+  if (parseLfsPointer(text)) refuse(`${path} is stored in Git LFS. ${elsewhere}`);
   if (generatedHeader(text)) refuse(`${path} is a generated file. Change what generates it instead.`);
   // Only text that encodes back to the same bytes is edited: what the suggestion leaves alone stays byte for byte.
-  if (!Buffer.from(text, 'utf8').equals(bytes)) refuse(`${path} can’t be read back exactly. Apply this suggestion on GitHub.`);
+  if (!Buffer.from(text, 'utf8').equals(bytes)) refuse(`${path} can’t be read back exactly. ${elsewhere}`);
   return text;
 }
+/** Where to change a file Gnosis can't edit. */
+export const EDIT_ELSEWHERE = 'Edit it on GitHub or in your editor.';
 
 /**
  * The threads query. GitHub fails a `nodes(ids:)` lookup whose thread was deleted with NOT_FOUND under `nodes`, and still
@@ -216,7 +233,11 @@ export function createPrCommitService(deps: PrCommitDeps) {
       byPath.set(thread.path, file);
       authors.push(comment.author);
     }
-    const workflowFiles = workflowPaths([...byPath.keys()]);
+    const editPaths = req.edits ?? [];
+    for (const path of editPaths)
+      if (byPath.has(path))
+        refuse(`${path} has a staged edit and a suggestion. Make the suggestion’s change in your edit, or commit them separately.`);
+    const workflowFiles = workflowPaths([...byPath.keys(), ...editPaths]);
     const [headOwner, headName] = state.headRepo.split('/');
     const changes: PreparedFile[] = [];
     for (const [path, file] of byPath) {
@@ -238,6 +259,25 @@ export function createPrCommitService(deps: PrCommitDeps) {
       if (contents.length > CONFLICT_FILE_LIMIT) refuse(`${path} would be larger than 1 MB. Apply this suggestion on GitHub.`);
       changes.push({ path, contents, suggestions: file.suggestions });
     }
+    if (editPaths.length) {
+      if (!deps.stagedEdits || !state.account) refuse('Your staged edits aren’t available. Nothing was committed.');
+      // Main's own copy, moved to this head where the file is unchanged: never the renderer's text.
+      const staged = await deps.stagedEdits(state.account, req.prUrl, head, state.headRepo);
+      for (const path of editPaths) {
+        const edit = staged.find((e) => e.path === path);
+        if (!edit) refuse(`Your edit to ${path} isn’t staged anymore. ${EDIT_CHANGED}`);
+        if (!editablePath(path)) refuse('An edit is on a path Gnosis can’t write.');
+        // Never an edit made on a head you haven't seen: it must be on this head, with the file as it was when you edited.
+        if (edit.stale || edit.headSha !== head) refuse(`${path}: ${STAGED_EDIT_STALE}`);
+        const text = editableText(path, await deps.readFile({ owner: headOwner, repo: headName, path, ref: head }), EDIT_ELSEWHERE);
+        if (text !== edit.base) refuse(`${path}: ${STAGED_EDIT_STALE}`);
+        if (edit.text === text) refuse(`Your edit to ${path} matches the file. There’s nothing to commit.`);
+        if (edit.text.includes('\0')) refuse(`Your edit to ${path} holds a NUL character, so it would be a binary file.`);
+        const contents = Buffer.from(edit.text, 'utf8');
+        if (contents.length > CONFLICT_FILE_LIMIT) refuse(`Your edit to ${path} is larger than 1 MB.`);
+        changes.push({ path, contents, suggestions: [], edit: { diff: editDiff(text, edit.text), savedAt: edit.savedAt } });
+      }
+    }
     return {
       state,
       changes,
@@ -250,8 +290,8 @@ export function createPrCommitService(deps: PrCommitDeps) {
         headBranch: state.headBranch,
         headRepo: state.headRepo,
         repository: state.repository,
-        files: changes.map((c) => ({ path: c.path, suggestions: c.suggestions })),
-        message: suggestionCommitMessage(authors, state.account),
+        files: changes.map((c) => ({ path: c.path, suggestions: c.suggestions, ...(c.edit ? { edit: c.edit.diff } : {}) })),
+        message: commitMessage(authors, editPaths, state.account),
         workflowFiles,
         needsWorkflow: workflowFiles.length > 0 && lacksWorkflow(deps.scopes()),
         digest: changesDigest(changes),
@@ -273,8 +313,9 @@ export function createPrCommitService(deps: PrCommitDeps) {
       const prepared = await prepare(client, req, req.headSha);
       // Blocked before the write, as the conflict push is: GitHub would refuse it.
       if (prepared.preview.needsWorkflow) refuse(WORKFLOW_WRITE_MESSAGE);
-      // Exactly what the confirmation showed: a suggestion edited since, at the same head, is not committed unseen.
-      if (prepared.preview.digest !== req.digest) refuse(SUGGESTION_CHANGED);
+      // Exactly what the confirmation showed: a suggestion or an edit changed since, at the same head, is not committed
+      // unseen.
+      if (prepared.preview.digest !== req.digest) refuse(req.edits?.length ? EDIT_CHANGED : SUGGESTION_CHANGED);
       const { headline, body } = splitCommitMessage(req.message);
       let commit: { oid: string; url: string };
       try {
@@ -301,6 +342,15 @@ export function createPrCommitService(deps: PrCommitDeps) {
         throw error;
       }
       deps.onCommitted?.(req.prUrl, commit.oid);
+      const edits = prepared.changes.flatMap((c) => (c.edit ? [{ path: c.path, savedAt: c.edit.savedAt }] : []));
+      if (edits.length && prepared.state.account) {
+        try {
+          deps.onEditsCommitted?.(prepared.state.account, req.prUrl, edits);
+        } catch (error) {
+          // The commit landed; the edits on the old head are stale against the new one and can be discarded.
+          console.warn('[commit] Committed edits could not be removed from saved work:', error instanceof Error ? error.message : error);
+        }
+      }
       const resolved: string[] = [],
         unresolved: string[] = [];
       for (const threadId of new Set(req.picks.map((pick) => pick.threadId))) {
@@ -317,7 +367,7 @@ export function createPrCommitService(deps: PrCommitDeps) {
           unresolved.push(threadId);
         }
       }
-      return { oid: commit.oid, url: commit.url, resolved, unresolved };
+      return { oid: commit.oid, url: commit.url, resolved, unresolved, ...(edits.length ? { edits: edits.map((e) => e.path) } : {}) };
     },
   };
 }

@@ -14,7 +14,9 @@ import { ChangesDraftComment } from './ChangesDraftComment';
 import { SubmitReviewDialog } from './SubmitReviewDialog';
 import { Button } from './ui/button';
 import { WorkbenchIcon } from './WorkbenchIcon';
-import { draftSuggestionTarget, type SuggestionSource } from '../lib/suggestions';
+import { applySuggestions, draftSuggestionTarget, hasSuggestion, parseSuggestions, type SuggestionSource } from '../lib/suggestions';
+import { usePushAccess, useSuggestionScope } from '../lib/suggestion-batch';
+import { stagedEdits } from '../lib/staged-edits-client';
 
 type Location = { line: number; startLine?: number; side: 'LEFT' | 'RIGHT'; startSide?: 'LEFT' };
 /** An open composer: its lines, and whether Suggest change opened it (#405), so it starts with a suggestion. */
@@ -125,6 +127,51 @@ export function useChangesComments({
     }
   };
   const edit = (id: string, body: string) => change((list) => list.map((d) => (d.id === id ? { ...d, body } : d)));
+  /**
+   * Commit instead (#405, section 4): a draft suggestion becomes a staged quick edit of its file (components/QuickEdit.tsx)
+   * and the comment draft goes. Only with push access, on the head the draft was written on, for one closed suggestion
+   * whose lines are known; the edit is staged, never pushed, until you review and commit it from the bar.
+   */
+  const suggestionDrafts = enabled && !!account && !snapshot?.comparison && !snapshot?.stackComparison && drafts.some((d) => hasSuggestion(d.body));
+  const draftScope = useSuggestionScope(suggestionDrafts ? url : undefined);
+  const draftAccess = usePushAccess(draftScope);
+  const commitInsteadShown = (d: ChangesReviewDraft) =>
+    !!draftScope && !!draftAccess && (draftAccess.canPush || draftAccess.explain) && hasSuggestion(d.body);
+  const commitInsteadProblem = (d: ChangesReviewDraft): string | undefined => {
+    if (!draftAccess?.canPush) return draftAccess?.reason ?? 'You can’t commit to this PR’s branch.';
+    if (!current(d)) return 'This draft is on an earlier version of the PR.';
+    const blocks = parseSuggestions(d.body);
+    if (blocks.length !== 1) return 'Only a draft with one suggestion can become an edit.';
+    if (!blocks[0].closed) return 'The suggestion block isn’t closed, so where it ends isn’t certain.';
+    if (!draftSuggestionTarget(d)) return 'The lines it was written against aren’t known, so it can’t be checked.';
+    return undefined;
+  };
+  const commitInstead = async (d: ChangesReviewDraft) => {
+    const target = draftSuggestionTarget(d);
+    if (!draftScope || !snapshot || !target || commitInsteadProblem(d)) return;
+    try {
+      const opened = await window.electronAPI.openStagedEdit({ prUrl: url, path: d.filePath, headSha: snapshot.metadata.headSha });
+      if (opened.previous !== undefined) throw new Error(`Your edit to ${d.filePath} needs re-applying first. Open it from the file.`);
+      const applied = applySuggestions(opened.text, [
+        { startLine: d.startLine ?? d.line, line: d.line, lines: parseSuggestions(d.body)[0].lines, expected: target },
+      ]);
+      if (!applied.ok)
+        throw new Error(
+          applied.reason === 'changed' ? 'The lines changed since you wrote the suggestion, or your edit of the file changed them.' : applied.message
+        );
+      await stagedEdits.save(draftScope, { path: d.filePath, headSha: opened.headSha, text: applied.text });
+      await change((list) => list.filter((x) => x.id !== d.id));
+      toast.add({ title: `Staged as an edit to ${d.filePath}`, description: 'The comment draft is gone. Nothing is pushed until you review and commit it.' });
+    } catch (failure) {
+      toast.add({
+        title: 'Couldn’t turn the suggestion into an edit',
+        description: `${(failure instanceof Error ? failure.message : String(failure)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')} Your draft is kept.`,
+        type: 'error',
+      });
+    }
+  };
+  const draftActions = (d: ChangesReviewDraft) =>
+    commitInsteadShown(d) ? { onCommitInstead: () => commitInstead(d), commitInsteadProblem: commitInsteadProblem(d) } : {};
   const changeBrief = async (fn: (list: AgentBriefComment[]) => AgentBriefComment[]) => {
     try {
       await agentBrief.update(fn);
@@ -239,7 +286,7 @@ export function useChangesComments({
       {metadata.drafts.map((d) => (
         <div className="changes-pending-comment" key={d.id}>
           <span>Pending review · Only you can see this</span>
-          <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} />
+          <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} {...draftActions(d)} />
         </div>
       ))}
       {metadata.brief.map((c) => (
@@ -460,7 +507,7 @@ export function useChangesComments({
                   {d.startLine ? `lines ${d.startLine}–${d.line}` : `line ${d.line}`}
                   {!current(d) ? ' · Earlier version — copy your text before removing' : ''}
                 </p>
-                <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} />
+                <ChangesDraftComment comment={d} onRemove={remove} onEdit={edit} suggestionTarget={draftSuggestionTarget(d)} {...draftActions(d)} />
               </div>
             ))}
           </section>

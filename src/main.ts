@@ -56,7 +56,7 @@ import { openReviewCheckpoint, reviewFingerprint, collectReviewTopics } from './
 import { createExplanationBuilds } from './explanation-builds';
 import { stackDependencyOrder } from '../lib/stack-overview';
 import { createConflictResolutionService } from './conflict-resolution-service';
-import { validateConflictRequest, type ConflictRequest } from '../lib/conflict-resolution';
+import { CONFLICT_FILE_LIMIT, validateConflictRequest, type ConflictRequest } from '../lib/conflict-resolution';
 import { parseGitHubSyncInterest } from '../lib/github-sync';
 import { createGitHubSyncService, type GitHubSyncRead } from './github-sync-service';
 import { getPrMetadataBatch, readMetadataLike } from '../lib/pr-metadata-graphql';
@@ -97,6 +97,21 @@ import { createPrActionsService } from './pr-actions-service';
 import { createPrCommitService } from './pr-commit-service';
 import { readGitHubFile } from './github-file-content';
 import { validateSuggestionRequest, validateSuggestionWrite, type SuggestionCommitRequest, type SuggestionCommitWrite } from '../lib/suggestion-commit';
+import { editableText, EDIT_ELSEWHERE } from './pr-commit-service';
+import { createStagedEditStore } from './staged-edit-store';
+import {
+  preserveFormat,
+  reapplyEdit,
+  validateStagedEditDiscard,
+  validateStagedEditList,
+  validateStagedEditOpen,
+  validateStagedEditSave,
+  type StagedEditDiscardRequest,
+  type StagedEditListRequest,
+  type StagedEditOpenRequest,
+  type StagedEditOpened,
+  type StagedEditSaveRequest,
+} from '../lib/staged-edits';
 import { createPrMergeMonitor } from './pr-merge-monitor';
 import type { PrActionRequest, PrActionResult, PrActionState } from '../lib/pr-actions';
 import { requestGitHubCacheClear, applyPendingGitHubCacheClear, hasPendingGitHubCacheClear } from './github-cache-reset';
@@ -4278,12 +4293,81 @@ async function changeThreadResolution(req: ReviewThreadAction) {
 // One commit on the PR's head branch through GitHub's createCommitOnBranch (src/pr-commit-service.ts). Everything it
 // holds is read again from GitHub first; the confirmed head is `expectedHeadOid`. After it lands, the PR moves to its
 // new head at once (lib/pr-heads.ts), the write refresh reads it again, and each applied thread is resolved.
+// Quick edits (#405, phase 6): staged on this computer in saved work, per account, PR and head commit, and committed
+// with any suggestions through the same service. The clone stays untouched: edits go to GitHub only (open question 4).
+const stagedEdits = createStagedEditStore(appData);
+/** A file's text at `ref` of the PR's head repository, if Gnosis can edit it there; otherwise the reason is thrown. */
+async function editableAt(headRepo: string, path: string, ref: string) {
+  const [owner, repo] = headRepo.split('/');
+  return editableText(path, await readGitHubFile(discussionClient(), { owner, repo, path, ref }), EDIT_ELSEWHERE);
+}
+/** The PR's edits for `account`, moved to `head` where their files are unchanged there (lib/staged-edits.ts carryEdit). */
+const carriedEdits = (account: string, prUrl: string, head: string, headRepo: string) =>
+  stagedEdits.carry(account, prUrl, head, path => editableAt(headRepo, path, head).catch(() => undefined));
+async function editAccount() {
+  const token = getResolvedToken();
+  if (!token) throw new Error('Connect GitHub before editing a PR.');
+  return cachedLogin ?? await resolveGitHubLogin(token);
+}
 const suggestionCommits = createPrCommitService({
   readState: url => prActions.read(discussionClient(), url, true),
   readFile: source => readGitHubFile(discussionClient(), source),
   scopes: () => (cachedToken ? githubClients.oauthScopes(cachedToken) : undefined),
   onCommitted: (url, oid) => { noteHeadSha(url, oid, { source: 'write' }); },
   resolveThread: async (prUrl, threadId) => { await changeThreadResolution({ prUrl, threadId, action: 'resolve' }); },
+  stagedEdits: carriedEdits,
+  onEditsCommitted: (account, prUrl, edits) => { stagedEdits.committed(account, prUrl, edits); },
+});
+/**
+ * Opens a file in the editor: only on the head the reader sees, read again from GitHub, and only with push access. A
+ * staged edit of the file opens with your text; a stale one is re-applied to the new version where its lines still
+ * read the same.
+ */
+handleInteractive('staged-edit-open', async (_event, req: StagedEditOpenRequest): Promise<StagedEditOpened> => {
+  validateStagedEditOpen(req);
+  const account = await editAccount();
+  const state = await prActions.read(discussionClient(), req.prUrl, true);
+  if (!state.canPushToHead) throw new Error(state.pushBlockedReason ?? 'You can’t commit to this PR’s branch.');
+  if (!state.headRepo) throw new Error('The PR’s branch is in a repository that no longer exists.');
+  if (state.headSha !== req.headSha) throw new Error('This PR has new commits. Refresh Changes, then edit the latest version.');
+  const base = await editableAt(state.headRepo, req.path, state.headSha);
+  const staged = (await carriedEdits(account, req.prUrl, state.headSha, state.headRepo)).find(edit => edit.path === req.path);
+  if (!staged) return { headSha: state.headSha, base, text: base };
+  if (!staged.stale) return { headSha: state.headSha, base, text: staged.text };
+  const reapplied = reapplyEdit(staged, base);
+  return { headSha: state.headSha, base, text: reapplied ?? base, reapplied: reapplied !== undefined, previous: staged.text };
+});
+/** Stages your text against the head it was opened on, in the file's own line endings. Nothing is pushed. */
+handleInteractive('staged-edit-save', async (_event, req: StagedEditSaveRequest) => {
+  validateStagedEditSave(req);
+  const account = await editAccount();
+  const state = await prActions.read(discussionClient(), req.prUrl, false);
+  if (!state.canPushToHead) throw new Error(state.pushBlockedReason ?? 'You can’t commit to this PR’s branch.');
+  if (!state.headRepo) throw new Error('The PR’s branch is in a repository that no longer exists.');
+  // The file at the head the editor opened on: a commit's files never change, so this is the text you edited.
+  const base = await editableAt(state.headRepo, req.path, req.headSha);
+  const text = preserveFormat(base, req.text);
+  if (Buffer.byteLength(text, 'utf8') > CONFLICT_FILE_LIMIT) throw new Error('The edited file is larger than 1 MB.');
+  stagedEdits.save(account, req.prUrl, { path: req.path, headSha: req.headSha, base, text, savedAt: Date.now() });
+  await appData.flush();
+  return state.headSha === req.headSha ? carriedEdits(account, req.prUrl, state.headSha, state.headRepo) : stagedEdits.list(account, req.prUrl);
+});
+/** The PR's staged edits. With the head the reader sees, edits on another head are checked against it first. */
+handleInteractive('staged-edits', async (_event, req: StagedEditListRequest) => {
+  validateStagedEditList(req);
+  const account = await editAccount();
+  const edits = stagedEdits.list(account, req.prUrl);
+  if (!req.headSha || !edits.some(edit => edit.headSha !== req.headSha || edit.stale)) return edits;
+  // Moved only to the head GitHub reports now, never to one the renderer names alone.
+  const state = await prActions.read(discussionClient(), req.prUrl, true);
+  if (state.headSha !== req.headSha || !state.headRepo) return edits;
+  return carriedEdits(account, req.prUrl, state.headSha, state.headRepo);
+});
+handleInteractive('staged-edit-discard', async (_event, req: StagedEditDiscardRequest) => {
+  validateStagedEditDiscard(req);
+  const edits = stagedEdits.discard(await editAccount(), req.prUrl, req.paths);
+  await appData.flush();
+  return edits;
 });
 handleInteractive('suggestion-commit-preview', (_event, req: SuggestionCommitRequest) => {
   validateSuggestionRequest(req);
@@ -4296,7 +4380,8 @@ handleInteractive('suggestion-commit', async (_event, req: SuggestionCommitWrite
   const login = cachedLogin ?? await resolveGitHubLogin(token);
   const id = `pr-action:${crypto.randomUUID()}`;
   const several = req.picks.length > 1;
-  activities.start({ id, kind: 'pr-action', account: login, title: several ? 'Applying suggestions' : 'Applying a suggestion', detail: 'Checking the PR’s head, the threads and the files on GitHub.' }, {});
+  const title = req.edits?.length ? (req.picks.length ? 'Committing suggestions and edits' : 'Committing edits') : several ? 'Applying suggestions' : 'Applying a suggestion';
+  activities.start({ id, kind: 'pr-action', account: login, title, detail: 'Checking the PR’s head, the threads and the files on GitHub.' }, {});
   try {
     const result = await gitHubWrite('push', [req.prUrl], () => suggestionCommits.commit(discussionClient(), req));
     activities.finish(id, 'completed', `Committed ${result.oid.slice(0, 7)}. GitHub checks will run for the new commit.`);

@@ -93,7 +93,12 @@ void test('GitHub’s default messages, with one noreply trailer per author whos
 void test('requests are checked where they cross into main', () => {
   const pick = { threadId: 'PRRT_kwDO1', commentId: 'PRRC_kwDO2', block: 0 };
   validateSuggestionRequest({ prUrl: 'https://github.com/o/r/pull/1', picks: [pick] });
-  assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [] }), /1–50/);
+  assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [] }), /a suggestion or an edit/);
+  assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: Array.from({ length: 51 }, () => pick) }), /1–50/);
+  // Quick edits (#405, phase 6): files only, never contents, and each once.
+  validateSuggestionRequest({ prUrl: 'x', picks: [], edits: ['src/a.ts'] });
+  assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [], edits: ['../a.ts'] }), /edits in this request/);
+  assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [], edits: ['a.ts', 'a.ts'] }), /listed once/);
   assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [{ ...pick, block: -1 }] }), /not valid/);
   assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [{ ...pick, threadId: 'a b' }] }), /not valid/);
   assert.throws(() => validateSuggestionRequest({ prUrl: 'x', picks: [pick, { ...pick, block: 1 }] }), /one suggestion from each comment/);

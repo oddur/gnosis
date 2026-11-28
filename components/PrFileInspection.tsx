@@ -52,6 +52,7 @@ import { DiffFileHeader } from './DiffFileHeader';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
+import { useQuickEdit } from './QuickEdit';
 import { Button } from './ui/button';
 
 export interface ChangeFileEntry {
@@ -538,6 +539,18 @@ export function PrFileInspection({
         ]
       : []
   );
+  // Quick edits (#405, phase 6): Edit file and Edit here, with push access, on the PR's own diff only.
+  const quickEdit = useQuickEdit({
+    prUrl: entry.snapshot.url,
+    headSha: entry.snapshot.metadata.headSha,
+    path: entry.file.path,
+    status: entry.file.status,
+    contents,
+    range,
+    theme: diffThemeName(prefs.codeTheme),
+    enabled: !commit && !combined && !entry.snapshot.comparison,
+    commandKey: activeKey,
+  });
   // Focused sections (#564): which section of the PR's explanation shows each part of this file. One PR's own changes
   // only, at the explanation's head; markers never change the lines shown.
   const explainedSource = useContext(ExplainedChangesContext);
@@ -834,6 +847,7 @@ export function PrFileInspection({
               <MessageSquareCode size={14} /> <span className="changes-file-action-label">Suggest change</span>
             </Button>
           )}
+          {!compactMove && quickEdit.actions}
           {combined && (
             <SearchableSelect
               label="Comment in source PR"
@@ -941,6 +955,7 @@ export function PrFileInspection({
               <button onClick={() => openMarkdownSource()}>Use source</button>
             </div>
           )}
+          {quickEdit.pane}
           {showingPreview && (
             <MarkdownReviewPreview
               key={markdownKey}

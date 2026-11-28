@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import { suggestionDiff } from '../lib/suggestions';
+import { suggestionDiff, type SuggestionDiffRow } from '../lib/suggestions';
+import type { EditDiff } from '../lib/staged-edits';
 
 /**
  * A GitHub thread's comment gives its suggestions actions (#405: Apply, Add to batch), by the block's index in the
@@ -50,32 +51,63 @@ export function SuggestionDiff({
         Suggested change
         {empty ? <span className="comment-suggestion-detail"> · Deletes these lines</span> : unchanged ? <span className="comment-suggestion-detail"> · Same as the current lines</span> : null}
       </span>
-      <pre className="comment-suggestion-diff">
-        {rows.map((row, index) => {
-          const text = row.text || ' ';
-          if (row.kind === 'removed')
-            return (
-              <del key={index} data-row="removed">
-                <span aria-hidden="true">-</span>
-                {text}
-              </del>
-            );
-          if (row.kind === 'added')
-            return (
-              <ins key={index} data-row="added">
-                <span aria-hidden="true">+</span>
-                {text}
-              </ins>
-            );
-          return (
-            <span key={index} data-row="context">
-              <span aria-hidden="true"> </span>
-              {text}
-            </span>
-          );
-        })}
-      </pre>
+      <DiffRows rows={rows} />
       {actions && block !== undefined && actions(block)}
+    </div>
+  );
+}
+
+/**
+ * The rows of a small diff, as every suggestion and quick edit shows them (#405): removed lines struck through with
+ * `-`, added lines with `+`, kept lines as context. One component, so threads, drafts, previews, the confirmation and
+ * the staged edits in Changes read the same.
+ */
+export function DiffRows({ rows }: { rows: readonly SuggestionDiffRow[] }) {
+  return (
+    <pre className="comment-suggestion-diff">
+      {rows.map((row, index) => {
+        const text = row.text || ' ';
+        if (row.kind === 'removed')
+          return (
+            <del key={index} data-row="removed">
+              <span aria-hidden="true">-</span>
+              {text}
+            </del>
+          );
+        if (row.kind === 'added')
+          return (
+            <ins key={index} data-row="added">
+              <span aria-hidden="true">+</span>
+              {text}
+            </ins>
+          );
+        return (
+          <span key={index} data-row="context">
+            <span aria-hidden="true"> </span>
+            {text}
+          </span>
+        );
+      })}
+    </pre>
+  );
+}
+
+const hunkLabel = (hunk: EditDiff['hunks'][number]) => {
+  const added = hunk.rows.filter((row) => row.kind !== 'removed').length;
+  const end = hunk.newStart + Math.max(added, 1) - 1;
+  return end === hunk.newStart ? `Line ${hunk.newStart}` : `Lines ${hunk.newStart}–${end}`;
+};
+
+/** A quick edit's change (#405, phase 6): each changed run with a few lines around it, by its lines in your text. */
+export function EditDiffView({ diff }: { diff: EditDiff }) {
+  return (
+    <div className="quick-edit-diff" data-edit-diff="">
+      {diff.hunks.map((hunk) => (
+        <div key={`${hunk.oldStart}:${hunk.newStart}`} className="comment-suggestion" data-suggestion="diff">
+          <span>{hunkLabel(hunk)}</span>
+          <DiffRows rows={hunk.rows} />
+        </div>
+      ))}
     </div>
   );
 }
