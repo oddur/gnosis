@@ -420,7 +420,7 @@ function Player({
     </div>
   );
   return (
-    <figure ref={container} className="mechanism-diagram" aria-label={scene.title}>
+    <figure ref={container} className="mechanism-diagram" aria-label={scene.title} data-reduced-motion={reduced || undefined}>
       <div className="mechanism-intro">
         <p>{scene.takeaway}</p>
         <Button

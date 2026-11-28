@@ -68,7 +68,7 @@ import {
 import { BIG_GROUP, GROUP_PREVIEW, INDEX_FILES, botSummary, buildTimeline, commitLines, entryItems, summarizeCommits, threadIndex, type TimelineEntry } from '../lib/feedback-timeline';
 import { readReviewState, writeReviewState } from '../lib/renderer-review-state';
 import { replaceDiscussionThread, refreshDiscussion } from '../lib/review-discussion-cache';
-import { useSessionDraft, ReviewDraftBoundary } from '../lib/session-drafts';
+import { useSessionDraft, useSessionDraftId, readSessionDraft, writeSessionDraft, ReviewDraftBoundary } from '../lib/session-drafts';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
 import type { ReviewMember, ReviewSubject } from '../lib/workbench';
 import { timeAgo } from '../lib/utils';
@@ -158,6 +158,8 @@ const isBot = (login?: string, type?: string) => type === 'Bot' || /\[bot\]$/i.t
 const short = (sha?: string) => sha?.slice(0, 7) ?? '';
 /** How long an item stays mostly on screen before it counts as read. */
 const READ_DWELL_MS = 1200;
+/** Read writes on their way, by read key (PrFeedbackView's markRead). */
+const feedbackReadWrites = new Map<string, Promise<unknown>>();
 
 /** A review's verdict in words and a symbol, never colour alone. */
 function Verdict({ state }: { state?: string }) {
@@ -250,10 +252,21 @@ export function PrFeedbackView({
   const complete = useRef<HTMLHeadingElement>(null);
   const writeLock = useRef(false);
   const readPending = useRef(new Set<string>());
-  // Each item's read write while it is on its way, so a Mark unread made meanwhile lands after it, not before.
-  const readWrites = useRef(new Map<string, Promise<unknown>>());
-  /** Marked unread in this visit: stays unread while on screen, until the reader acts on it. */
-  const keptUnread = useRef(new Set<string>());
+  // Each item's read write while it is on its way, so a Mark unread made meanwhile lands after it, not before. Shared
+  // by every instance (keys name the account and PR), so a write sent before a remount is still waited for.
+  const readWrites = useRef(feedbackReadWrites);
+  /**
+   * Marked unread in this tab: each read key with the fingerprint it had. It stays unread while on screen, until the
+   * reader acts on it (`release`: it leaves the screen, or they reply or resolve) or it changes (a new reply can be
+   * read). Kept in the tab's session drafts, not in this component, so a remount of the view does not forget it and
+   * let the read dwell mark it read again (#447).
+   */
+  const keptUnreadId = useSessionDraftId(`feedback-kept-unread:${scope}`);
+  const keptUnread = () => {
+    let kept = readSessionDraft(keptUnreadId) as Map<string, string> | undefined;
+    if (!kept) writeSessionDraft(keptUnreadId, (kept = new Map()));
+    return kept;
+  };
   const stack = subject.kind === 'stack';
   const members = subject.members.filter((member) => !prUrl || member.url === prUrl);
   const all = useMemo(
@@ -465,7 +478,7 @@ export function PrFeedbackView({
     if (!account || document.visibilityState === 'hidden') return;
     const key = feedbackReadKey(account, item);
     const fingerprint = feedbackFingerprint(item, account);
-    if (!fingerprint || keptUnread.current.has(key) || readReviewState(key) === fingerprint) return;
+    if (!fingerprint || keptUnread().get(key) === fingerprint || readReviewState(key) === fingerprint) return;
     if (readPending.current.has(key + fingerprint)) return;
     readPending.current.add(key + fingerprint);
     const write = writeReviewState(key, fingerprint);
@@ -483,17 +496,22 @@ export function PrFeedbackView({
         if (readWrites.current.get(key) === write) readWrites.current.delete(key);
       });
   }
+  /** The reader is done with a kept-unread item: it left the screen, or they replied or resolved. A dwell may read it. */
+  function release(item: FeedbackItem) {
+    if (account) keptUnread().delete(feedbackReadKey(account, item));
+  }
   async function markUnread(item: FeedbackItem) {
     if (!account) return;
     const key = feedbackReadKey(account, item);
+    const kept = keptUnread();
     try {
-      keptUnread.current.add(key);
+      kept.set(key, feedbackFingerprint(item, account));
       // A read on its way (its dwell ended just before) must not land after this and mark it read again.
       await readWrites.current.get(key)?.catch(() => undefined);
       await writeReviewState(key, null);
       rerender((n) => n + 1);
     } catch {
-      keptUnread.current.delete(key);
+      kept.delete(key);
       setReadError('Could not save unread status. Try again.');
     }
   }
@@ -1006,6 +1024,7 @@ export function PrFeedbackView({
               onResolved={(next) => {
                 if (next.viewerCanUnresolve) setLastResolved(item);
               }}
+              onActed={() => release(item)}
               onReopened={() => setLastResolved((current) => (current?.id === item.id ? undefined : current))}
             />
           ),
@@ -1015,6 +1034,7 @@ export function PrFeedbackView({
   };
   async function replyToFeedback(item: FeedbackItem, body: string) {
     await window.electronAPI.feedbackAction({ prUrl: item.member.url, action: 'reply', sourceId: item.id, body });
+    release(item);
     void refreshDiscussion(item.member.url).catch(() =>
       setWriteError('Reply posted. Could not refresh feedback; your reply was sent.')
     );
@@ -1276,7 +1296,9 @@ export function PrFeedbackView({
                     gap={row.type === 'day' && !!row.gap}
                     measure={virtual.measureElement}
                     root={scrollRef}
+                    view={root}
                     onRead={() => (isMarker(row) ? undefined : entryItems(row).forEach(markRead))}
+                    onHidden={() => (isMarker(row) ? undefined : entryItems(row).forEach(release))}
                     onActivate={() => !isMarker(row) && setActiveKey(row.key)}
                   >
                     <MemoRow
@@ -1447,7 +1469,9 @@ function TimelineRowShell({
   measure,
   root,
   onRead,
+  onHidden,
   onActivate,
+  view,
   children,
 }: {
   index: number;
@@ -1460,12 +1484,18 @@ function TimelineRowShell({
   measure: (element: Element | null) => void;
   root: React.RefObject<HTMLElement | null>;
   onRead: () => void;
+  /** It left the screen: scrolled out of the timeline, or unmounted while this view stays mounted. */
+  onHidden: () => void;
+  /** This view's own element. The scroller can be the page around it, which stays when the view remounts. */
+  view: React.RefObject<HTMLElement | null>;
   onActivate: () => void;
   children: ReactNode;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const latestRead = useRef(onRead);
   latestRead.current = onRead;
+  const latestHidden = useRef(onHidden);
+  latestHidden.current = onHidden;
   const readable = row.type === 'item' || row.type === 'bots';
   useEffect(() => {
     const node = element.current;
@@ -1477,15 +1507,20 @@ function TimelineRowShell({
         const seen = entry.intersectionRatio >= 0.6 || entry.intersectionRect.height >= view * 0.5;
         window.clearTimeout(timer);
         if (seen) timer = window.setTimeout(() => latestRead.current(), READ_DWELL_MS);
+        else if (!entry.isIntersecting) latestHidden.current();
       },
       { root: root.current, threshold: [0, 0.25, 0.5, 0.6, 0.75, 1] }
     );
     observer.observe(node);
+    const workspace = view.current;
     return () => {
       observer.disconnect();
       window.clearTimeout(timer);
+      // The list scrolled it away while this view stays. A view that unmounts (PrSummary remounts it on a new key,
+      // inside a page that stays) is gone from the document first, so its rows keep their marks (#447).
+      if (workspace?.isConnected) latestHidden.current();
     };
-  }, [readable, root]);
+  }, [readable, root, view]);
   const items = row.type === 'item' ? [row.item] : row.type === 'bots' ? row.items : [];
   return (
     <TimelineItem
@@ -1527,6 +1562,7 @@ function ThreadEntry({
   onResolving,
   onResolved,
   onReopened,
+  onActed,
 }: {
   item: FeedbackItem;
   thread: NonNullable<FeedbackItem['thread']>;
@@ -1539,6 +1575,8 @@ function ThreadEntry({
   onResolving: () => void;
   onResolved: (next: NonNullable<FeedbackItem['thread']>) => void;
   onReopened: () => void;
+  /** A reply or a resolve went through. */
+  onActed: () => void;
 }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   return (
@@ -1573,6 +1611,7 @@ function ThreadEntry({
                 replaceDiscussionThread(item.member.url, next);
                 if (action === 'resolve') onResolved(next);
                 if (action === 'unresolve') onReopened();
+                else onActed();
               }}
               onCommentAction={async (commentId, action, body) => {
                 const next = await window.electronAPI.reviewCommentAction({ prUrl: item.member.url, threadId: item.id, commentId, action, body });
