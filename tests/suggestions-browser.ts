@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, setViewport, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -117,6 +117,9 @@ void app.whenReady().then(async () => {
 
     // 2. Changes in the workbench.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary`);
+    // CI desktops may be narrower than the window (Windows: 1024 px), and a narrow PR header moves Drafts into its ⋯
+    // menu: lay the page out at the size the steps below assume, whatever the screen.
+    await setViewport(win, 1280, 860);
     await waitForWorkbenchQueue(win.webContents);
     await js(`(()=>{
       window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].flatMap(e=>e.shadowRoot?window.deepAll(selector,e.shadowRoot):[])];
