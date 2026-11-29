@@ -1,172 +1,102 @@
 # Gnosis
 
-_Gnosis_ is an ancient Greek word for knowledge — not the surface kind, but the deep, direct understanding of something. The Gnostics used it to mean insight that comes from within, from truly comprehending a thing rather than just observing it from the outside. That's what's missing from most code reviews: you see the diff, but you don't get the understanding. Gnosis tries to close that gap — to give the reviewer not just the changes, but the story behind them.
+Gnosis is a desktop app for reviewing GitHub pull requests. I built it because I couldn't keep up with the PRs coming my way: we write code much faster than we used to, and reviewing it hasn't sped up. Gnosis collects the PRs that need me in one place and tells me what to do next. When a PR is big or unfamiliar, it explains the change in a sensible reading order, with the prose right next to the code it describes.
 
-We've gotten fast at writing code. Reviewing it hasn't kept up.
+The name is Greek for knowledge that comes from understanding, not from looking. That's what I want from a review: to finish it knowing what changed and why.
 
-Pull requests are still reviewed the same way they always have been — scrolling through a list of file diffs in whatever order GitHub decides to show them, with no grouping, no context, and no sense of which changes depend on which. It works, but it's slow and it's easy to miss things.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/docs/screenshots/overview-dark.webp">
+  <img src="site/public/docs/screenshots/overview-light.webp" alt="The Gnosis Overview. A briefing sentence says who is waiting on your replies and how many PRs wait on your review, can merge, or have conflicts. Below it, Next up lists five PRs with a Review or Reply button each, then a Waiting on you section grouped by author.">
+</picture>
 
-Gnosis is an experiment in changing that. Paste a PR URL and it reads the diff, groups related changes together, and presents them as an ordered slideshow — foundation changes first, then the features built on top, then tests and config. Each slide has a short explanation of _why_ the change is there, the relevant diff, and optionally a diagram. The goal is to walk the reviewer through the change the way the author understands it, not the way the filesystem happens to order it.
+The full documentation is at [gnosis.to/docs](https://gnosis.to/docs/).
 
-It runs locally. AI features use the [Claude Code CLI](https://claude.ai/code) or [Codex CLI](https://learn.chatgpt.com/docs/cli).
+## What it does
 
-## Features
+Gnosis follows the order I review in: decide what needs me, understand the change, read the code, then act on it.
 
-- **Guided setup** — choose review goals, create saved views, and pick separate explanation and briefing models from installed Claude Code or Codex tools. Defaults are Opus/Sonnet for Claude and Sol/Terra for Codex. Preview your choices before applying them, pause setup, or replay it anytime.
-- **Guided slideshow** — changes are grouped by theme and ordered by dependency (foundations first, then implementations, then tests and config), not by filename
-- **Model choice** — use Claude or Codex for reviews, slide chat, and smart imports. Codex supports GPT-6.1 Sol, GPT-6 Astra, GPT-6.1 Terra, and GPT-6 Luna. Terra requires Codex CLI 0.159.0 or later.
-- **Deeper reasoning** — use more reasoning effort (slower, more thorough)
-- **Custom instructions** — steer the review with free-text prompts (e.g. _focus on security_, _explain the auth flow_)
-- **Inline review comments** — add comments on specific diff lines and submit directly to GitHub as an approval, request for changes, or comment
-- **Local notes** — collect private notes on lines or regions while reviewing a stack (Combined or By PR) or a single PR, then copy them as Markdown for any agent. The export records the file, lines and view of each note and explains how you reviewed
-- **Split diff view** — toggle between unified and side-by-side diff layout; preference persists across sessions
-- **Slide chat** — ask follow-up questions about any slide in an inline resizable side panel, with tool call indicators shown as pills during streaming
-- **Web research** — optionally allow the AI to search the web and fetch pages during review generation and slide chat (Claude only)
-- **MCP tool support** — optionally allow the AI to query GitHub context (issues, PRs, file contents) during reviews via MCP (Claude only)
-- **Signal boost** — filters out trivial changes (whitespace, import reordering, boilerplate) and focuses on design decisions, complexity, and API surface changes
-- **Smart imports** — uses a fast model to detect local file imports across all languages (C#, Rust, Python, Go, etc.), giving reviewers context beyond just JS/TS `import` statements
-- **PR browser** — browse your open PRs and review requests instead of pasting URLs
-- **Stale review detection** — if a PR receives new commits after your review was generated, a banner shows what changed and offers to re-generate
-- **Background generation** — reviews generate in the background with live phase indicators; submit multiple PRs and keep browsing while they run
-- **Review history** — past reviews are saved locally and grouped by PR on the home screen
-- **Clickable review checks** — click a "what to check" item to scroll directly to the relevant code in the diff
-- **Large file filtering** — automatically detects and excludes large generated files (lockfiles, bundles) from the review to keep the AI focused on meaningful changes
-- **D2 diagrams and walkthroughs** — explanations can include architecture maps, annotated sequences, algorithm states, and animated paths with step-by-step playback. Saved Mermaid diagrams remain readable. [Diagram generation and evaluation](docs/d2-explanations.md).
-- **Interactive explanations** — select **Explore** on a slide to generate an animated SVG example. Step through an algorithm, adjust its inputs, and inspect the supporting code.
-- **Risk assessment** — each review is rated low/medium/high risk based on what changed
-- **Clickable file paths** — diff header file paths link directly to the file on GitHub
-- **Configurable CLI paths** — if the CLI isn't auto-detected (e.g. Finder/Dock launch), set the path manually in Settings
-- **Code appearance** — pick your code font and syntax theme in Settings
-- **Auto-update** — automatically downloads and installs new releases; falls back to an in-app banner on platforms without auto-update support
-- **Cross-platform** — builds for macOS, Windows, and Linux (deb/rpm)
+### Triage
 
-## Requirements
+- **Overview and Review Queue.** The Overview opens with what needs you now: replies you owe, PRs waiting on your review, merges that are ready, failing checks and conflicts. The queue lists every PR you watch, with filters, sorting, grouping, saved views, stars, snooze and mute. Optional AI briefings summarize each PR, within daily limits you set. [Queue & Overview](https://gnosis.to/docs/queue-and-overview/)
+- **Guided session.** Press **Start** on the Overview to go through what needs you one PR at a time. Each card shows the briefing, the checks, what's new since you last looked and what blocks the merge. You can approve, request changes, reply, merge, snooze or skip from the keyboard.
+- **Stacks.** Gnosis finds chains of dependent PRs and treats each stack as one review, with its own overview, changes and merge plan. You can switch to a single PR of the stack at any time. [Stacks](https://gnosis.to/docs/stacks/)
+- **Notifications and the menu bar.** Gnosis notifies you when a PR needs you. On macOS you can reply to a comment from the notification, and the menu bar icon shows your queue. [Notifications & menu bar](https://gnosis.to/docs/notifications-and-menu-bar/)
 
-You can browse PRs and inspect diffs without an AI CLI. Local reviews also work without GitHub sign-in.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/guided-session-dark.webp">
+  <img src="docs/images/readme/guided-session-light.webp" alt="A guided session on the Overview, step 1 of 11. The card for PR #321 shows its briefing, a facts row with checks, waiting time and the changed file, a New to you section, a Blocking the merge section, and buttons for Approve, Request changes, Summary, Deep review, Snooze, Mute and Skip with their keys.">
+</picture>
 
-For AI explanations, briefings, and chat, install and authenticate at least one CLI:
+### Understand
 
-- [Claude Code CLI](https://claude.ai/code) 2.1.293 or later: run `claude update` to upgrade. Authenticate with `claude auth`.
-- [Codex CLI](https://learn.chatgpt.com/docs/cli) 0.163.0 or later: install with `npm install -g @openai/codex`, then authenticate with `codex login`.
+- **Explanations.** When you ask for one, Claude Code or Codex writes a walkthrough of the PR: an overview with a section outline, then one section per idea, each with its prose beside the diff it explains. Sections can include diagrams and interactive explanations you step through. You choose the style, the model and the reasoning effort. [Explanations](https://gnosis.to/docs/explanations/)
+- **Chat.** Ask about the whole PR, an explanation section, a file, or lines you select. The chat panel docks beside what you're reading. [Chat](https://gnosis.to/docs/chat/)
 
-Claude offers Fable 5.1, Opus 5.5, Sonnet 5.5, and Haiku 5.5. Model access depends on your Claude account.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/explanation-dark.webp">
+  <img src="docs/images/readme/explanation-light.webp" alt="The Explanation tab of a three-PR stack. The Change overview paragraph sits beside an outline of three sections. Below it, the first section's prose is on the left and the diff of src/command-queue.ts is on the right, with an inline note under the changed lines.">
+</picture>
 
-Codex uses its saved CLI login. Gnosis does not require a separate OpenAI API key.
-Model access depends on your Codex account.
+### Inspect
 
-In the model menu, select a model under **Codex**.
-If Gnosis cannot find the CLI, set **Codex CLI path** in Settings.
+- **Changes with code intelligence.** The file tree can show the functions and classes each file changes, and **V** walks you through the PR one symbol at a time. Breadcrumbs show where you are in the code, **Show whole function** expands a hunk to its function, moved code is found and counted once, and **Quiet** hides changes that only touch whitespace, formatting, comments or imports. [Code intelligence](https://gnosis.to/docs/code-intelligence/)
+- **Summary, Commits and Checks.** The Summary tab has the PR description and one timeline of pushes, reviews and comments. Commits shows each commit's diff, and Checks shows CI runs with their logs. [Reviewing a PR](https://gnosis.to/docs/reviewing-a-pr/)
+- **Open in your editor.** Open a PR file at a line in VS Code, Cursor, Zed, a JetBrains IDE or a custom command, from a linked local clone.
 
-To pass environment variables to either tool, open **Settings → Integrations → AI environment variables**. Add name/value pairs for Claude or Codex, then save that tool's variables. New jobs use the saved overrides; running jobs keep their existing environment.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/docs/screenshots/review-with-v-dark.webp">
+  <img src="site/public/docs/screenshots/review-with-v-light.webp" alt="The Changes tab with Symbols on. The file tree lists each changed file with its changed functions nested under it and a viewed count such as 2/4. The diff shows each file as a card with Viewed and Viewed and next buttons.">
+</picture>
 
-Values are masked by default and encrypted locally with the operating system's secure storage. Values are literal text: `$HOME` and shell commands are not expanded. An empty value is an explicit override. Remove a variable and save to restore its inherited value. Gnosis manages Claude's effort variables through its model and thinking settings.
+### Act
 
+- **Comments and reviews.** Comment on lines, reply to and resolve threads, keep drafts, and submit an approval, a change request or a comment to GitHub. Private local notes can be copied for your coding agent. [Comments & reviews](https://gnosis.to/docs/comments-and-reviews/)
+- **Suggestions and quick edits.** Write suggested changes and see them as diffs, or let chat draft one. If you can push to the branch, you can apply one suggestion or a batch as a single commit, or edit a file yourself and commit it after a confirmation.
+- **Merge and PR actions.** Merge, update the branch, toggle draft and auto-merge, and edit reviewers, assignees, labels and the milestone. [Merging & PR actions](https://gnosis.to/docs/merging-and-pr-actions/)
+- **Resolve conflicts.** Gnosis merges a conflict for you only when it can prove the result. Everything else waits for your decision, and nothing is pushed until you confirm. [Resolving conflicts](https://gnosis.to/docs/resolving-conflicts/)
 
-Codex supports GitHub PRs, local Git diffs, background reviews, slide chat, and smart imports.
-Codex reviews the context supplied by Gnosis in a read-only session.
-Gnosis disables Codex shell tools, apps, plugins, hooks, and web search for these sessions.
-Gnosis does not load user CLI settings or project instructions automatically.
-The **Apply project's Claude conventions** option still adds those files to the supplied review context.
-Web research, GitHub MCP, and local project tools require Claude.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/docs/screenshots/conflicts-dark.webp">
+  <img src="site/public/docs/screenshots/conflicts-light.webp" alt="The Conflicts tab for src/retry.ts. Two conflicts are marked Decide, each showing the PR line and the main line, with Keep PR change, Keep main's change, Keep both and Edit buttons.">
+</picture>
 
-**Deeper reasoning** selects high reasoning effort for Claude and Codex. With this option off, both providers use low effort.
-Models can still reason at low effort. Slide chat and smart imports always request low effort.
+### Get around
+
+Gnosis has tabs, back and forward, a command palette (<kbd>⌘K</kbd>) and keyboard shortcuts for most actions. `gnosis://` links and the **Open in Gnosis** browser extension for Chrome, Edge and Firefox open a PR from GitHub, a terminal or a script. See [Tabs & navigation](https://gnosis.to/docs/tabs-and-navigation/), [Keyboard shortcuts](https://gnosis.to/docs/keyboard-shortcuts/) and [Browser extension](https://gnosis.to/docs/browser-extension/).
 
 ## Install
 
-```bash
+On macOS, install with Homebrew:
+
+```sh
 brew tap oddur/gnosis
 brew install --cask gnosis
 ```
 
-Or download manually from [GitHub Releases](https://github.com/oddur/gnosis/releases). The macOS build is code-signed and notarized.
+Or download it from [GitHub Releases](https://github.com/oddur/gnosis/releases). The macOS build is for Apple silicon, and it's signed and notarized. Each release also has a Windows installer and Linux `.deb` and `.rpm` packages. Gnosis updates itself. To get pre-releases, change the update channel in Settings › Updates.
 
-## Update
+## Requirements
 
-```bash
-brew update && brew upgrade --cask gnosis
-```
+- **GitHub.** Sign in on first launch, in the browser, with a device code, or with a personal access token. To review only local Git changes, choose **Use local reviews without GitHub** in setup.
+- **Claude Code or Codex (optional).** Explanations, briefings and chat run through the [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli/) CLI on your computer, with that tool's own sign-in. Gnosis doesn't need an API key, and everything else works without these tools. The code and text an AI feature reads go to Anthropic or OpenAI. [Getting started](https://gnosis.to/docs/getting-started/#set-up-an-ai-tool) lists what is sent.
 
-## First launch and setup
+## Build from source
 
-Choose one or more goals in setup:
+You need Node.js 24 or later (`engines` in package.json). The repository's devbox config provides it; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- **Review PRs assigned to me** creates **Needs my review** for review requests and PRs where you are an assignee.
-- **Follow repository work** creates **Repository activity** across the repositories you choose.
-- **Track my own PRs** creates **My PRs** for PRs you authored.
-
-Your own PRs and review requests need no repository selection. **Use local reviews without GitHub** skips the GitHub and repository steps.
-
-New installations include PRs updated within 30 days and hide Dependabot PRs. You can change these defaults and refine labels, authors, or target branches.
-
-AI setup is optional. The tool check detects the CLI binary, but does not check authentication or model access.
-Automatic briefings require opt-in and have a daily limit. Full explanations start only when you request them.
-
-Review the preview, name your views, and choose which view opens first. Select **Apply setup** to save these choices.
-Replay updates the views that setup created. It preserves other saved views, reviews, and drafts.
-
-**Finish later** saves your progress. **Resume setup** continues from that point.
-**Run setup again** and **Show walkthrough** are separate actions in Help, Settings, and the command palette (Cmd/Ctrl+K).
-
-The walkthrough highlights the queue, PR summary, Changes, and Explanation. Local mode highlights **Local changes**.
-You can close the walkthrough and resume it with **Show walkthrough**. After completion, the same action starts it again.
-The walkthrough does not generate AI content or submit reviews.
-
-## Usage
-
-1. Paste a GitHub PR URL — or click **Browse** to pick from your open PRs and review requests
-2. Choose a Claude or Codex model
-3. Optionally enable **Deeper reasoning** for deeper analysis (slower)
-4. Optionally add custom instructions — e.g. _focus on security_, _explain the auth flow_
-5. Hit **Generate Review** — the review generates in the background so you can submit more PRs or browse existing reviews while it runs
-
-Navigate slides with **← →** or the Prev/Next buttons. Drag the divider between the narrative and diff panels to resize.
-
-Past reviews are saved locally and grouped by PR on the home screen — click any to reload without re-generating.
-
-For suitable topics, **Explore** builds an interactive example when you request it. Generation uses your selected Claude or Codex model.
-
-New explanations animate items between states during Play or Step. Pause freezes transitions; Reset returns to the initial state. Reduced-motion settings show state changes immediately. For a saved example, open **Details & refine → Add animated transitions** to generate a version with item movement.
-Use **Play**, **Step**, and **Reset** to follow the example. Read its assumptions and select a source file to inspect the saved diff.
-**Try another scenario** generates a refined version from your instructions. Explainers are saved with the review and included in exported review archives.
-The examples illustrate code behavior. Their displayed timings are model inputs unless the supplied evidence establishes measured values.
-
-## Screenshots
-
-<img width="1512" height="1012" alt="image" src="https://github.com/user-attachments/assets/3264f9b2-8595-4233-8e9c-f736238f7185" />
-
-<img width="1512" height="1012" alt="image" src="https://github.com/user-attachments/assets/db3f28af-5a64-489f-b5d8-55fab109c103" />
-
-<img width="1512" height="1012" alt="image" src="https://github.com/user-attachments/assets/f5e0f4aa-bf81-4817-a68d-a478f9030778" />
-<img width="1512" height="1012" alt="image" src="https://github.com/user-attachments/assets/f83e2731-9e62-4072-9a84-ff1c6ca54c6c" />
-
-## Development
-
-Prerequisites: [devbox](https://www.jetify.com/docs/devbox/installing_devbox/) and [direnv](https://direnv.net/docs/installation.html).
-
-```bash
+```sh
 git clone https://github.com/oddur/gnosis.git
 cd gnosis
-direnv allow   # activates devbox automatically on cd
-task setup     # installs npm deps
-task dev       # starts the Electron dev server
+npm ci
+npm run prepare:mergiraf   # downloads Mergiraf, which the conflict resolver uses
+npm start                  # runs the app in development
+npm run make               # builds a distributable in out/
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the full development guide.
+## Contributing
 
-### Performance trace
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup and the pre-commit hooks. [AGENTS.md](AGENTS.md) explains how tests run: the type check, lint and unit tests run locally, and the browser and performance suites run in CI.
 
-Set `GNOSIS_PERF_TRACE` to any non-empty value to log timings for main-process work, such as queue rebuilds:
+## License
 
-```bash
-GNOSIS_PERF_TRACE=1 npm start
-# [perf] view 9.3ms items=400 muted=649 history=512
-```
-
-The trace covers queue rebuilds (`view`), tray rebuilds (`tray`), and reads of `preferences.json` and the saved-review index after they change. Without the variable, nothing is timed. `npm run benchmark:queue` times queue rebuilds on generated data; see [Queue rebuild benchmark](docs/benchmarks/queue-rebuild.md).
-
-## Build
-
-```bash
-task make      # produces a distributable in out/
-```
+[MIT](LICENSE)
