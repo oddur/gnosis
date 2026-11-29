@@ -722,17 +722,9 @@ export function createWorkbenchService(deps: Deps) {
       // Queue state replaces members rather than editing them, so member hashes are reused.
     }, visible.history, { reuseMembers: true });
   }
-  async function fetchMember(
-    octokit: Octokit,
-    url: string,
-    role: ReviewMember['role'] = 'watched'
-  ): Promise<ReviewMember> {
-    const { owner, repo, pullNumber } = parsePrUrl(url);
-    return memberFrom(url, await getPrMetadata(octokit, owner, repo, pullNumber), role);
-  }
   /**
-   * `fetchMember` for many PRs, through aliased GraphQL queries (25 PRs each) with REST for anything they cannot answer
-   * exactly. Keyed by the requested URL, as `fetchMember` is.
+   * Members for many PRs, through aliased GraphQL queries (25 PRs each) with REST for anything they cannot answer
+   * exactly. Keyed by the requested URL.
    */
   async function fetchMembers(
     octokit: Octokit,
@@ -749,6 +741,37 @@ export function createWorkbenchService(deps: Deps) {
         return [url, { member: memberFrom(url, result.metadata, role) }];
       })
     );
+  }
+  /**
+   * Current metadata for every PR in `requests`, in order, from one aliased query per 25 PRs instead of one read per
+   * PR, or through REST when GraphQL is rate limited. Fails closed: any PR that could not be read throws its error,
+   * the first in request order.
+   */
+  async function readMembers(
+    octokit: Octokit,
+    requests: readonly { url: string; role?: ReviewMember['role'] }[]
+  ): Promise<ReviewMember[]> {
+    if (!requests.length) return [];
+    let read: Awaited<ReturnType<typeof fetchMembers>>;
+    try {
+      read = await fetchMembers(octokit, requests);
+    } catch (error) {
+      if (!githubRateLimit(error)) throw error;
+      // GraphQL's budget is not REST's. These few reads still answer through REST, and still fail closed.
+      return Promise.all(
+        requests.map(async ({ url, role = 'watched' }) => {
+          const { owner, repo, pullNumber } = parsePrUrl(url);
+          return memberFrom(url, await getPrMetadata(octokit, owner, repo, pullNumber), role);
+        })
+      );
+    }
+    // Each member keeps its own request's role, even when two requests name the same PR.
+    return requests.map(({ url, role = 'watched' }) => {
+      const result = read.get(url);
+      if (!result) throw new Error(`Could not read ${url}.`);
+      if ('error' in result) throw result.error;
+      return { ...result.member, role };
+    });
   }
   function memberFrom(url: string, meta: PrMetadata, role: ReviewMember['role']): ReviewMember {
     const { owner, repo, pullNumber } = parsePrUrl(url);
@@ -1591,7 +1614,7 @@ export function createWorkbenchService(deps: Deps) {
         controller.signal.throwIfAborted();
         const assertRevision = async () => {
           const current = await abortable(withGitHubPriority(manualItem ? 'foreground' : 'background',
-            () => Promise.all(subject.members.map((m) => fetchMember(octokit, m.url, m.role)))));
+            () => readMembers(octokit, subject.members)));
           if (fingerprint({ ...subject, members: current }) !== fingerprint(subject))
             throw new Error('This change updated during briefing. Refresh the queue for a new briefing.');
         };
@@ -2161,7 +2184,7 @@ export function createWorkbenchService(deps: Deps) {
         const octokit = deps.client?.() ?? getGitHubClient(deps.auth().token);
         const members = new Map(s.subjects.flatMap((sub) => sub.members.map((m) => [m.url, m] as const)));
         const missing = [override.parent, override.child].filter((url) => !members.has(url));
-        for (const [i, member] of (await Promise.all(missing.map((url) => fetchMember(octokit, url)))).entries())
+        for (const [i, member] of (await readMembers(octokit, missing.map((url) => ({ url })))).entries())
           members.set(missing[i], member);
         if (
           groupSubjects([...members.values()], proposed, s.subjects).some((sub) =>
@@ -2198,11 +2221,16 @@ export function createWorkbenchService(deps: Deps) {
       const token = deps.auth().token;
       if (!token) throw new Error('Connect GitHub to refresh this review.');
       const octokit = deps.client?.() ?? getGitHubClient(token);
-      const memberOf = (client: Octokit, url: string, role: ReviewMember['role']) => {
-        const known = verified?.get(url);
-        return known ? Promise.resolve(memberFrom(url, known, role)) : fetchMember(client, url, role);
+      // Members the caller did not just verify share aliased queries.
+      const membersOf = async (list: readonly ReviewMember[]) => {
+        const read = await readMembers(octokit, list.filter((m) => !verified?.has(m.url)));
+        let next = 0;
+        return list.map((m) => {
+          const known = verified?.get(m.url);
+          return known ? memberFrom(m.url, known, m.role) : read[next++];
+        });
       };
-      const members = await Promise.all(subject.members.map((m) => memberOf(octokit, m.url, m.role)));
+      const members = await membersOf(subject.members);
       const discovered =
         subject.scope !== 'single'
           ? (load().subjects.find((s) => s.id === subject.id) ??
@@ -2215,7 +2243,7 @@ export function createWorkbenchService(deps: Deps) {
       ) {
         return {
           ...discovered,
-          members: await Promise.all(discovered.members.map((m) => memberOf(octokit, m.url, m.role))),
+          members: await membersOf(discovered.members),
         };
       }
       return { ...subject, members, edges: discovered?.edges ?? subject.edges };
