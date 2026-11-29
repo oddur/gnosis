@@ -7,7 +7,7 @@ import {
   hunkSlices,
   type DiffSlice,
   hunkCounts,
-  hunkFingerprint,
+  sliceCacheId,
   hunkRange,
   placeOfLine,
   newLineAt,
@@ -24,6 +24,7 @@ import { HERE_CSS, WRITTEN_CSS, clearHere, markHere, markSection, markWritten, r
 import { LoadingIndicator } from './LoadingState';
 import { KeptFileDiff } from './KeptFileDiff';
 import { FLAT_TOKEN_CSS, FLAT_TOKENS } from '../lib/diff-token-flatten';
+import { diffRenderCacheKey } from '../lib/diff-render-key';
 import { definitionNoun, jumpLabel, revealLabel, spokenChain, type HunkScope, type LinePoint } from '../lib/hunk-scopes';
 import type { ScopeRail } from '../lib/show-scope';
 import type { ChangedSymbol } from '../lib/symbol-outline';
@@ -148,9 +149,27 @@ const SliceDiff = memo(function SliceDiff<A>({
   renderAnnotation: (annotation: DiffLineAnnotation<A>) => ReactNode;
   style: CSSProperties;
 }) {
+  // Under a worker pool (lib/diff-worker-pool.tsx), Pierre keeps each keyed diff's highlighted lines, so a slice that
+  // mounts again with the same lines draws without tokenizing them again. The key names everything those lines depend
+  // on (lib/diff-render-key.ts); Pierre also treats diffs with one key as the same diff.
+  const flatTokens = !!(options as Record<string, unknown>)[FLAT_TOKENS];
+  const fileDiff = useMemo(
+    () => ({
+      ...slice.diff,
+      cacheKey: diffRenderCacheKey({
+        digest: slice.digest,
+        name: slice.diff.name,
+        prevName: slice.diff.prevName,
+        lang: slice.diff.lang,
+        flatTokens,
+        overflow: options.overflow,
+      }),
+    }),
+    [slice.diff, slice.digest, flatTokens, options.overflow]
+  );
   return (
     <KeptFileDiff
-      fileDiff={slice.diff}
+      fileDiff={fileDiff}
       options={options}
       lineAnnotations={annotations}
       renderAnnotation={renderAnnotation}
@@ -1713,9 +1732,8 @@ export function ChangesDiff<A>({
     const result = parts.map((part) => {
       if (part.kind === 'gap') return part;
       const { hunk } = part;
-      // The rows' fingerprint is part of the id: a hunk whose lines changed but not their count (a conflict's Keep or
-      // proposal in the Conflicts view) must never reuse slices that show the old text.
-      const id = `${part.key}|${hunk.oldStart}|${hunk.newStart}|${hunk.rows.length}|${hunk.noEofOld}|${hunk.noEofNew}|${hunkFingerprint(hunk.rows)}`;
+      // Slices are reused only for the same rows of the same file (sliceCacheId).
+      const id = sliceCacheId(part.key, hunk, file);
       const slices = cache.current.get(id) ?? hunkSlices(part.key, hunk, file, parse);
       next.set(id, slices);
       return {
