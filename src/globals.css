@@ -5589,6 +5589,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-section .interactive-explanation-prompt { margin-block:4px;padding-block:12px; }
 .explanation-section .review-narrative > div:last-child > button { width:auto; }
 .explanation-code-link { display:inline-flex;align-items:center;gap:6px;max-width:100%;color:var(--ring);text-align:left;overflow-wrap:anywhere;white-space:normal; }
+.slide-file-list > summary { cursor:pointer;width:fit-content;color:var(--muted-foreground); }
+.slide-file-list > summary:hover { color:var(--foreground); }
+.slide-file-list > summary:focus-visible { outline:2px solid var(--ring);outline-offset:2px;border-radius:3px; }
+.slide-file-list[open] > summary { margin-bottom:8px; }
 .explanation-code-link:hover { text-decoration:underline;text-underline-offset:3px; }
 .explanation-section-code > [hidden] { display:none; }
 .explanation-section-code .review-tool-slot { height:560px;max-height:none; }
