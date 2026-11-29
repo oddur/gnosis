@@ -142,23 +142,23 @@ void app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 4200));
     assert.equal(await js('window.privateImageReads'), 1, 'Background queue polls preserve authenticated images');
     await js("document.querySelector('.pr-summary-content').scrollTop = 0");
-    await wait("!!document.querySelector('.pr-description .mermaid-preview > div > svg')");
+    await wait("!!document.querySelector('.pr-description .mermaid-diagram .diagram-canvas svg')");
     assert.equal(await js("!!document.querySelector('.pr-description pre .mermaid-diagram')"), false);
-    assert.match(await js<string>("document.querySelector('.mermaid-preview').textContent"), /Outbox/);
-    const lightDiagram = await js<string>("document.querySelector('.mermaid-preview > div > svg').outerHTML");
+    assert.match(await js<string>("document.querySelector('.mermaid-diagram .diagram-canvas').textContent"), /Outbox/);
+    const lightDiagram = await js<string>("document.querySelector('.mermaid-diagram .diagram-canvas svg').outerHTML");
     if (process.platform === 'darwin') app.show();
     window.show();
     window.focus();
-    await js("document.querySelector('.mermaid-preview').click()");
-    await wait("!!document.querySelector('[role=dialog] .mermaid-fullscreen svg')");
+    await js("document.querySelector('.mermaid-diagram [aria-label=\"Expand diagram\"]').click()");
+    await wait("!!document.querySelector('[role=dialog] .diagram-canvas svg')");
     await js("document.querySelector('[role=dialog] [data-slot=dialog-close]').click()");
     await wait("!document.querySelector('[role=dialog]')");
-    await wait("document.activeElement === document.querySelector('.mermaid-preview')");
+    await wait("document.activeElement === document.querySelector('.mermaid-diagram [aria-label=\"Expand diagram\"]')");
     await js("document.querySelector('.pr-summary-content').scrollTop = 0");
     await capture('pr-summary-light');
     await js("document.documentElement.classList.add('dark')");
-    await wait("!!document.querySelector('.mermaid-diagram[data-theme=dark] .mermaid-preview > div > svg')");
-    assert.notEqual(await js<string>("document.querySelector('.mermaid-preview > div > svg').outerHTML"), lightDiagram);
+    await wait("!!document.querySelector('.mermaid-diagram[data-theme=dark] .diagram-canvas svg')");
+    assert.notEqual(await js<string>("document.querySelector('.mermaid-diagram .diagram-canvas svg').outerHTML"), lightDiagram);
     await js("document.querySelector('.mermaid-diagram').scrollIntoView({block:'center'})");
     await capture('pr-summary-mermaid-dark');
     await js("document.querySelector('.pr-summary-content').scrollTop = 0");
@@ -193,7 +193,7 @@ void app.whenReady().then(async () => {
       member.description += '\\n\\n'+fence+'mermaid\\n%%{init: {"securityLevel":"loose"}}%%\\nflowchart LR\\n  A[Safe label] --> B[Still renders]\\n  click A "javascript:window.unsafeMermaid=true"\\n'+fence;
     })()`);
     await wait("document.querySelectorAll('.pr-description .mermaid-diagram').length===3");
-    await wait("document.querySelectorAll('.pr-description .mermaid-preview > div > svg').length===2");
+    await wait("document.querySelectorAll('.pr-description .mermaid-diagram .diagram-canvas svg').length===2");
     assert.match(
       await js<string>("document.querySelectorAll('.mermaid-diagram')[1].textContent"),
       /Could not render this diagram/
@@ -204,7 +204,7 @@ void app.whenReady().then(async () => {
     );
     assert.equal(
       await js(
-        "!!document.querySelector('.mermaid-preview a[href^=javascript], .mermaid-preview [onclick], .mermaid-preview script')"
+        "!!document.querySelector('.mermaid-diagram svg a[href^=javascript], .mermaid-diagram svg [onclick], .mermaid-diagram script')"
       ),
       false
     );
@@ -218,7 +218,7 @@ void app.whenReady().then(async () => {
       window.dispatchEvent(new Event('gnosis-pr-action-completed'));
     })()`);
     await wait("document.querySelectorAll('.pr-description .mermaid-diagram').length===1");
-    await wait("!!document.querySelector('.pr-description .mermaid-preview > div > svg')");
+    await wait("!!document.querySelector('.pr-description .mermaid-diagram .diagram-canvas svg')");
     await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
     await js("document.querySelector('.pr-summary-content').scrollTop = 420");
     await js('document.querySelector(\'[aria-label="Next change"]\').click()');

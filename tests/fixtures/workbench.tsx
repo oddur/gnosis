@@ -676,6 +676,66 @@ The outbox owns the pending messages, so replacing the socket does not clear the
   items[1].briefing = undefined;
   items[2].subject.members[0].description = '';
 }
+// ?pr-summary&mermaid-large: a wide and a tall graph, shaped like a module split's before and after.
+if (new URLSearchParams(location.search).has('mermaid-large')) {
+  items[1].subject.members[0].description += `
+## Before and after
+
+Before:
+
+\`\`\`mermaid
+flowchart LR
+  subgraph operation.rs
+    errors --> runner --> participants --> requests[requests: Write, PinnedWrite, write_pinned]
+  end
+  record[workbench/record.rs]
+  subgraph workbench.rs
+    bench --> handles[handles: Mut Ref Hold Parked Reopen]
+    handles --> incarnation[Incarnation]
+    group[group save] --> many[many-handles] --> benchreq[bench requests] --> open[open path] --> incarnation
+    into[IntoEntity] --> direct[direct reads]
+  end
+  requests -.->|BenchRequests::Handles| handles
+  handles -.->|impl RecordTarget for Parked| requests
+  incarnation -.->|impl RecordTarget for Incarnation| requests
+  bench --> deadline[deadline.rs] --> manyrs[many.rs]
+  record -->|IntoEntity| into
+  manyrs -.->|Incarnation| incarnation
+\`\`\`
+
+After (a file uses only files below it in the picture):
+
+\`\`\`mermaid
+flowchart BT
+  participants[participants.rs] --> operror[operation_error.rs]
+  requests[requests.rs] --> participants
+  selection[selection.rs]
+  manyrs[many.rs] --> selection
+  manyrs --> requests
+  deadline[deadline.rs] --> incarnation[incarnation.rs: Incarnation, Pinned]
+  runner[runner.rs] --> requests
+  runner --> deadline
+  observed[observed.rs] --> requests
+  pinned[impl RecordTarget for P: Pinned] --> incarnation
+  subgraph workbench/
+    bench[bench.rs]
+    groupsave[group_save.rs] --> bench
+    takewait[take_wait.rs] --> bench
+    directreads[direct_reads.rs] --> bench
+    handles[handles.rs] --> groupsave
+    handles --> takewait
+    manyhandles[many_handles.rs] --> handles
+    benchreq[bench_requests.rs] --> manyhandles
+    anchor[anchor.rs] --> benchreq
+    openrs[open.rs] --> benchreq
+    record[record.rs] --> openrs
+  end
+  bench --> runner
+  benchreq --> requests
+  directreads --> pinned
+\`\`\`
+`;
+}
 if (new URLSearchParams(location.search).has('target-branch')) {
   items[0].subject.members[0].baseBranch = 'release/1.2';
   items[1].subject.members[0].baseBranch = 'release/2.1';
