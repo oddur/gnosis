@@ -46,7 +46,7 @@ import { useSlideChat } from '../../lib/use-slide-chat';
 import { useKeyboardShortcuts, type ShortcutMap } from '../../lib/use-keyboard-shortcuts';
 import { buildFileUrlBase } from '../../lib/github-url';
 import { isLocalUrl } from '../../lib/local-url';
-import type { ReviewGuide, FreshnessResult, Preferences, Slide } from '../../lib/types';
+import type { DiffSide, ReviewGuide, FreshnessResult, Preferences, Slide } from '../../lib/types';
 import {
   rememberChatContextBudget,
   rememberChatModel,
@@ -530,14 +530,14 @@ function ReviewPageContent({
   const handlePrev = useCallback(() => handleJumpTo(readingSection.current - 1), [handleJumpTo]);
   const handleNext = useCallback(() => handleJumpTo(readingSection.current + 1), [handleJumpTo]);
   useReviewBreadcrumbs('explanation', []);
-  function inspectCode(section: number, filePath?: string, line?: number) {
+  function inspectCode(section: number, filePath?: string, line?: number, side?: DiffSide) {
     setCurrentSlide(section);
     setExploreOpen(false);
     reader.current?.showCode(section);
     if (!filePath) return;
-    setCodeTarget({ section, filePath, line, nonce: Date.now() });
+    setCodeTarget({ section, filePath, line, side, nonce: Date.now() });
   }
-  const [codeTarget, setCodeTarget] = useState<{ section: number; filePath: string; line?: number; nonce: number }>();
+  const [codeTarget, setCodeTarget] = useState<{ section: number; filePath: string; line?: number; side?: DiffSide; nonce: number }>();
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
@@ -545,16 +545,16 @@ function ReviewPageContent({
     const timer = setInterval(() => {
       // A section can show a file in more than one block (lib/slide-file-groups.ts): the one that holds the line.
       const section = activeWorkspaceRoot().querySelector(`[data-explanation-section="${codeTarget.section}"]`);
-      const file = section && findReviewBlock(section, codeTarget.filePath, { line: codeTarget.line });
+      const file = section && findReviewBlock(section, codeTarget.filePath, { line: codeTarget.line, side: codeTarget.side });
       if (file) {
         const collapsed = file.querySelector<HTMLButtonElement>(COLLAPSED_BLOCK);
         if (collapsed) {
           collapsed.click();
           return;
         }
-        const target = codeTarget.line ? findReviewLine(file, codeTarget.filePath, codeTarget.line) : file;
+        const target = codeTarget.line ? findReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side) : file;
         // A line inside a quiet change (#396): open it, and look again next time.
-        if (!target && codeTarget.line && openReviewLine(file, codeTarget.filePath, codeTarget.line)) return;
+        if (!target && codeTarget.line && openReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side)) return;
         if (target) {
           inspectedTarget.current = codeTarget.nonce;
           target.scrollIntoView({ block: 'center' });
@@ -1111,7 +1111,7 @@ function ReviewPageContent({
                 presentation="narrative"
                 slide={slide}
                 slideNumber={index}
-                onInspectCode={(path, line) => inspectCode(index, path, line)}
+                onInspectCode={(path, line, side) => inspectCode(index, path, line, side)}
                 onExplore={review.reviewId && !review.draft ? () => openExplainer(index) : undefined}
               />
               )

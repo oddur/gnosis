@@ -797,6 +797,35 @@ void app.whenReady().then(async () => {
     await capture('conflicts-pinned', region('.conflict-scroll', 0, 260));
     await js("[...document.querySelectorAll('.conflict-heading button')].find(b=>b.textContent.trim()==='Close').click()");
     await wait("!document.querySelector('.conflict-workspace')");
+
+    // ── Section symbols: the line under a section's prose lists its outlines' symbols, modified first ──
+    // `?explanation-symbols` adds an added file of many definitions and a deleted file to the first topic.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&explanation-symbols`);
+    await waitForWorkbenchQueue(win.webContents);
+    await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await wait("!!document.querySelector('.briefing-panel')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    const symbolLine = '[data-explanation-section="1"] .section-symbols';
+    // Every block of the section has its outline: no file is left unread.
+    await wait(`!!document.querySelector(${JSON.stringify(symbolLine)})&&!document.querySelector(${JSON.stringify(symbolLine)}+' .section-symbols-unread')`, 500);
+    const names = await steady<string[]>(`[...document.querySelectorAll(${JSON.stringify(symbolLine)}+' .section-symbol-go')].map(b=>b.textContent)`);
+    assert.deepEqual(
+      names,
+      ['resolvePaths', 'StoreBridge.flush', 'CommandBus', 'createBus', 'drainQueue', 'retryCommand'],
+      'Modified symbols first, then added, folded after six'
+    );
+    assert.equal(await js(`document.querySelector(${JSON.stringify(symbolLine)}+' .section-symbols-more').textContent`), '+7 more');
+    await js(`document.querySelector(${JSON.stringify(symbolLine)}+' .section-symbols-more').click()`);
+    await wait(`[...document.querySelectorAll(${JSON.stringify(symbolLine)}+' .section-symbol-go')].some(b=>b.textContent==='runDirect')`);
+    // A removed symbol lands on its old line, in the deleted file's block.
+    await js(`[...document.querySelectorAll(${JSON.stringify(symbolLine)}+' .section-symbol-go')].find(b=>b.textContent==='runDirect').click()`);
+    await wait(
+      `window.deepAll('[data-line][data-here]',document.querySelector('[data-explanation-section="1"] .review-file-group[data-file-path$="/src/legacy-dispatch.ts"]')??document.createElement('div')).some(e=>e.textContent.includes('export function runDirect'))`,
+      500
+    );
     assert.deepEqual(errors, []);
     if (shots) await sideBySide();
     console.log('Explanation parity checks passed');
