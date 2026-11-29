@@ -1,11 +1,11 @@
 import type { Octokit } from '@octokit/rest';
-import { getPrMetadata, parsePrUrl, sortedNames } from './github';
+import { getPrMetadata, LATEST_REVIEW_FIELDS, parsePrUrl, sortedNames, summarizeLatestReviews, type LatestReviews } from './github';
 import { chunked, mapBounded } from './bounded';
 import { aliasedGraphql, type AliasedAnswer } from './github-graphql-batch';
 import { githubRateLimit } from './github-client';
 import { parseGitHubLabels } from './github-labels';
 import { reportPrHead } from './pr-heads';
-import type { PrMetadata } from './types';
+import type { PrMetadata, ReviewSummary } from './types';
 
 /**
  * The fields of `getPrMetadata` (one REST `pulls.get`) as a GraphQL selection, so many PRs can share one query.
@@ -149,6 +149,47 @@ export function prMetadataFromGraph(pr: GraphPrMetadata): PrMetadata | undefined
     // Comment counts from GraphQL can differ from REST's lagging counters; a comparison must stay with one source.
     source: 'graphql',
   };
+}
+
+/** Everything a PR status read takes from the PR itself: `PR_METADATA_FIELDS` and the reviews that count. */
+export const PR_STATUS_FIELDS = `${PR_METADATA_FIELDS}
+      ${LATEST_REVIEW_FIELDS}`;
+export type GraphPrStatus = GraphPrMetadata & LatestReviews;
+/** One PR's answer to a `PR_STATUS_FIELDS` selection. `failed`: GitHub reported an error at or under it. */
+export interface PrStatusAnswer {
+  pullRequest: GraphPrStatus | null;
+  failed: boolean;
+  /** The query hit a rate limit. The caller stops: it never answers a rate limit with more requests. */
+  limited?: Error;
+}
+
+/**
+ * The metadata and review summary in a status answer. A failed answer gives neither, since a field GitHub nulled
+ * with an error is never trusted. Metadata is absent when only REST can give it exactly (`prMetadataFromGraph`),
+ * and reviews when the answer has no review fields. The caller reads what is absent another way.
+ */
+export function prStatusFromGraph(
+  octokit: Octokit,
+  answer: PrStatusAnswer | undefined
+): { metadata?: PrMetadata; reviewSummary?: ReviewSummary } {
+  const pr = answer && !answer.failed ? answer.pullRequest : null;
+  if (!pr) return {};
+  const metadata = prMetadataFromGraph(pr);
+  // Every PR read reports its head: a new one invalidates what belonged to the old one (lib/pr-heads.ts).
+  if (metadata) reportPrHead(octokit, metadata.url, metadata.headSha, { updatedAt: metadata.updatedAt, source: 'metadata' });
+  return {
+    ...(metadata ? { metadata } : {}),
+    ...(pr.latestOpinionatedReviews && pr.latestReviews ? { reviewSummary: summarizeLatestReviews(pr) } : {}),
+  };
+}
+
+/** A PR's metadata and latest reviews in one GraphQL request. A failed request throws, as a rate limit does. */
+export async function readPrStatusGraph(octokit: Octokit, owner: string, repo: string, pullNumber: number): Promise<PrStatusAnswer> {
+  const answer = await aliasedGraphql<{ pull: { pullRequest: GraphPrStatus | null } | null }>(
+    octokit,
+    `query { rateLimit { cost } pull: repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(repo)}) { pullRequest(number:${pullNumber}) { ${PR_STATUS_FIELDS} } } }`
+  );
+  return { pullRequest: answer.data.pull?.pullRequest ?? null, failed: answer.failed('pull') };
 }
 
 /** PRs per metadata query. Each carries four connections of up to 100 nodes; 25 PRs cost 1 point, as measured. */

@@ -363,6 +363,17 @@ export interface GitHubWriteRefresherDeps {
     action: GitHubWriteAction,
     before?: WriteObservation
   ) => Promise<WriteObservation[WriteProbe] | undefined>;
+  /**
+   * Both probes in one aliased query: the metadata, and the signals for `target.headSha`, the head before the write.
+   * Bypasses saved copies and publishes, as `read` does. Either part may be missing; `signals` is missing, or for
+   * another head, when the head moved.
+   */
+  readBoth?: (
+    target: { url: string; headSha: string },
+    phase: 'immediate' | 'follow-up',
+    action: GitHubWriteAction,
+    before?: WriteObservation
+  ) => Promise<Pick<WriteObservation, 'metadata' | 'signals'>>;
   /** When GitHub reads are paused for the budget or a rate limit, the time they resume. */
   blockedUntil?: () => number | undefined;
   /** Tells every window, including the menu bar panel. */
@@ -411,7 +422,29 @@ export function createGitHubWriteRefresher(deps: GitHubWriteRefresherDeps) {
 
   async function observe(job: Job, phase: 'immediate' | 'follow-up'): Promise<WriteObservation> {
     const seen: WriteObservation = {};
-    for (const probe of job.effect.probes) {
+    const baselineHead = job.details.before?.metadata?.headSha;
+    const { probes } = job.effect;
+    if (deps.readBoth && baselineHead && probes.includes('metadata') && probes.includes('signals')) {
+      // One request when the head has not moved. Signals are kept only for the head the metadata reports.
+      try {
+        const both = await deps.readBoth({ url: job.url, headSha: baselineHead }, phase, job.action, job.details.before);
+        seen.metadata = both.metadata;
+        const head = both.metadata?.headSha ?? baselineHead;
+        if (both.signals?.headSha === head) seen.signals = both.signals;
+      } catch {
+        // A failed read counts as an attempt, as below.
+      }
+      const head = seen.metadata?.headSha;
+      if (!seen.signals && head && head !== baselineHead) {
+        try {
+          seen.signals = (await deps.read('signals', { url: job.url, headSha: head }, phase, job.action)) as WriteObservation['signals'];
+        } catch {
+          // As below.
+        }
+      }
+      return seen;
+    }
+    for (const probe of probes) {
       try {
         if (probe === 'metadata') {
           seen.metadata = (await deps.read('metadata', { url: job.url }, phase, job.action, job.details.before)) as WriteObservation['metadata'];

@@ -419,3 +419,54 @@ void test('the optimistic patch and the write go out before the pre-write REST c
   await startRestBaselines('thread-reply', new Map([[URL, { metadata: metadata({ source: 'rest' }) }]]), read);
   assert.equal(reads, 0);
 });
+
+/** A refresher whose GitHub answers both probes in one query, with the head `moved` to after the write. */
+function bothFixture(moved?: string, fail = false) {
+  const calls: string[] = [];
+  const refresher = createGitHubWriteRefresher({
+    setTimer: () => undefined,
+    clearTimer: () => {},
+    active: () => true,
+    account: () => 'token',
+    baseline: () => ({ metadata: metadata(), signals: signals() }),
+    invalidate: () => {},
+    read: (probe, target) => {
+      calls.push(`${probe}:${target.headSha?.[0] ?? '-'}`);
+      return Promise.resolve(probe === 'metadata' ? metadata() : signals({ headSha: target.headSha, checks: { state: 'pending', passed: 0, running: 1, total: 1 } }));
+    },
+    readBoth: (target) => {
+      calls.push(`both:${target.headSha[0]}`);
+      if (fail) return Promise.reject(new Error('offline'));
+      // The service drops signals for a head GitHub no longer reports.
+      return Promise.resolve({
+        metadata: metadata(moved ? { headSha: moved } : {}),
+        ...(moved ? {} : { signals: signals({ checks: { state: 'pending', passed: 0, running: 1, total: 1 } }) }),
+      });
+    },
+  });
+  return { refresher, calls };
+}
+
+void test('writes that probe both read them in one request, and a moved head reads its signals once more', async () => {
+  for (const action of ['rerun-checks', 'merge-queue', 'submit-review', 'external'] as const)
+    assert.deepEqual(GITHUB_WRITE_EFFECTS[action].probes, ['metadata', 'signals'], action);
+  const same = bothFixture();
+  await same.refresher.after('rerun-checks', [URL]);
+  assert.deepEqual(same.calls, ['both:a'], 'One aliased query; the running checks settle the rerun');
+  assert.deepEqual(same.refresher.pending(), []);
+
+  const moved = bothFixture(head('b'));
+  await moved.refresher.after('rerun-checks', [URL]);
+  assert.deepEqual(moved.calls, ['both:a', 'signals:b'], 'Signals are read for the head the metadata reports');
+  assert.deepEqual(moved.refresher.pending(), []);
+
+  const failed = bothFixture(undefined, true);
+  await failed.refresher.after('rerun-checks', [URL]);
+  assert.deepEqual(failed.calls, ['both:a'], 'A failed read counts as the attempt');
+  assert.equal(failed.refresher.pending().length, 1, 'The follow-up tries again');
+
+  // Writes that probe only metadata, such as comment writes that compare counts, keep their own read.
+  const single = bothFixture();
+  await single.refresher.after('review-comment', [URL]);
+  assert.deepEqual(single.calls, ['metadata:-']);
+});
