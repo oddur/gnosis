@@ -119,21 +119,28 @@ void app.whenReady().then(async () => {
   };
   const toggles = () =>
     js<{ hideWhitespace: boolean; hideFormatting: boolean; hideComments: boolean }>(`(()=>{const q=k=>document.querySelector('[data-noise-toggle='+k+']');return {hideWhitespace:q('hideWhitespace').checked,hideFormatting:q('hideFormatting').checked,hideComments:q('hideComments').checked}})()`);
+  // Diff appearance, open: its popover is open, not closing. A popover closing (Radix keeps it, data-state=closed, until
+  // it unmounts) still has its toggles for a moment: it is let go, then opened again.
+  const menuOpen = `!!document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-toggle]')`;
   const openMenu = async () => {
-    if (!(await js<boolean>(`!!document.querySelector('[data-noise-toggle]')`))) await click('Diff appearance');
-    await wait(`!!document.querySelector('[data-noise-toggle]')`);
+    if (await js<boolean>(menuOpen)) return;
+    await wait(`!document.querySelector('[role=dialog][aria-label="Diff appearance"]')`);
+    await click('Diff appearance');
+    await wait(menuOpen);
   };
   const closeMenu = async () => {
     await js(`document.querySelector('[role=dialog]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await wait(`!document.querySelector('[data-noise-toggle]')`);
   };
   const setToggle = async (key: 'hideWhitespace' | 'hideFormatting' | 'hideComments' | 'hideImports', on: boolean) => {
+    const toggle = `document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-toggle=${key}]')`;
     await openMenu();
-    await wait(`!!document.querySelector('[data-noise-toggle=${key}]')`);
-    const checked = () => js<boolean>(`document.querySelector('[data-noise-toggle=${key}]').checked`);
-    if ((await checked()) !== on) await js(`document.querySelector('[data-noise-toggle=${key}]').click()`);
+    await wait(`!!${toggle}`);
+    const checked = () => js<boolean>(`${toggle}.checked`);
+    if ((await checked()) !== on) await js(`${toggle}.click()`);
     await wait(`window.electronAPI.loadPreferences().then(p=>(p.diffAppearance?.${key}??${key === 'hideWhitespace' || key === 'hideFormatting'})===${on})`);
     await openMenu();
+    await wait(`!!${toggle}`);
     assert.equal(await checked(), on, `${key} is ${on ? 'on' : 'off'}`);
   };
   /** Each hunk of a file: its header's counts, and whether it is a quiet bar and of what. */
