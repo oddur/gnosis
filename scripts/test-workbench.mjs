@@ -186,11 +186,31 @@ try {
   clearTimeout(closeTimer);
   if (!closed) console.error('The dev server had not closed 15s after the suite ended; leaving it.');
   // Helper processes of an Electron that was ended may hold the profile for a moment on Windows. Cleanup does not
-  // decide the result.
-  try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (error) {
-    console.warn(`Could not remove ${dir}: ${error.message}`);
-  }
-  if (!closed) process.exit(process.exitCode ?? 0);
+  // decide the result. It runs off the main thread and has a limit: a synchronous rmSync that never returned would
+  // also stop the timer below.
+  let removeTimer;
+  const removed = await Promise.race([
+    fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).then(
+      () => true,
+      (error) => {
+        console.warn(`Could not remove ${dir}: ${error.message}`);
+        return true;
+      }
+    ),
+    new Promise((resolve) => {
+      removeTimer = setTimeout(() => resolve(false), 15_000);
+    }),
+  ]);
+  clearTimeout(removeTimer);
+  if (!removed) console.warn(`Could not remove ${dir} within 15s; leaving it.`);
+  if (!closed || !removed) process.exit(process.exitCode ?? 0);
+  // The result is decided, Electron has exited and the dev server is closed, so the runner ends once nothing else holds
+  // it. On Windows CI something sometimes still did: comment-editor printed its pass line, Electron exited (neither the
+  // shim's kill nor the result poll's kill fired), and the runner stayed alive until the suite's time limit (#447).
+  // Name what is still open and end with the decided code. Unref'd, so a runner that ends by itself is not delayed.
+  setTimeout(() => {
+    const open = process.getActiveResourcesInfo().filter((resource) => resource !== 'Timeout');
+    console.error(`The runner had not exited 5s after the suite ended; ending it. Still open: ${open.join(', ') || 'nothing named'}.`);
+    process.exit(process.exitCode ?? 0);
+  }, 5_000).unref();
 }

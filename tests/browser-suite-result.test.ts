@@ -34,3 +34,15 @@ void test('every Electron browser runner checks the reported suite result', () =
     assert.match(source, /\[suiteResultVariable\]/, `${runner} must give the suite a result file`);
   }
 });
+
+void test('the workbench runner ends after a suite even when something still holds it (#447)', () => {
+  const source = fs.readFileSync(path.join('scripts', 'test-workbench.mjs'), 'utf8');
+  // A synchronous removal that never returns would also stop the timer that ends the runner.
+  assert.doesNotMatch(source, /\brmSync\(/, 'Remove the suite directory asynchronously, with a limit');
+  assert.match(source, /getActiveResourcesInfo\(\)/, 'Name what still holds the runner');
+  assert.match(
+    source,
+    /\}, 5_000\)\.unref\(\);/,
+    'End a runner that does not exit by itself, without delaying one that does'
+  );
+});
