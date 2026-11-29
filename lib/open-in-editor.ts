@@ -74,12 +74,13 @@ export function firstChangedLine(patch: string | undefined): number {
 export async function openInEditor(target: EditorTarget, force = false): Promise<OpenInEditorResult> {
   let result: OpenInEditorResult;
   try {
+    // Only the keys that are set: the request crosses IPC as it is.
     result = await window.electronAPI.openInEditor({
       repo: target.repo,
-      headRepo: target.headRepo && target.headRepo !== target.repo ? target.headRepo : undefined,
+      ...(target.headRepo && target.headRepo !== target.repo ? { headRepo: target.headRepo } : {}),
       path: target.path,
       line: target.line,
-      column: target.column,
+      ...(target.column !== undefined ? { column: target.column } : {}),
       headSha: target.headSha,
       force,
     });
