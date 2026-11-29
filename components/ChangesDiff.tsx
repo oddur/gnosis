@@ -2054,9 +2054,13 @@ export function ChangesDiff<A>({
   latestGoToSymbol.current = goToSymbol;
   const latestSymbolKey = useRef(symbolKey);
   latestSymbolKey.current = symbolKey;
+  // The scroller's scrollTop when the pinned state was last read (the observer's entries or `recheck`), for the browser
+  // checks' 'pinned-headers' signal. A new observer, or new bars observed, have read nothing yet.
+  const pinnedReadAt = useRef<number | undefined>(undefined);
   const observeHeaders = () => {
     const observer = stuck.current;
     if (!observer || !root.current) return;
+    pinnedReadAt.current = undefined;
     observer.disconnect();
     for (const header of root.current.querySelectorAll('[data-hunk-header]')) observer.observe(header);
   };
@@ -2112,6 +2116,7 @@ export function ChangesDiff<A>({
       air = parseFloat(getComputedStyle(element).getPropertyValue('--diff-hunk-air')) || 0;
       if (next !== written) element.style.setProperty('--diff-file-header-height', `${(written = next)}px`);
       stuck.current?.disconnect();
+      pinnedReadAt.current = undefined;
       stuck.current = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -2146,20 +2151,48 @@ export function ChangesDiff<A>({
     // Once any scroll ends, however the reader arrived (a jump, a review check, a deep link, the outline), the pinned
     // state is read from the headers' boxes, for the one case the thresholds cannot see: a header partly in view by
     // exactly as much before a jump as after it. One read of this diff's box, and of its headers' when it is in view.
-    const recheck = () => {
+    // Each bar whose pinned state its box says is not the one marked; undefined while this diff is out of view.
+    const misread = () => {
       if (height === undefined) return;
       const view = scroller.getBoundingClientRect();
       const box = element.getBoundingClientRect();
       if (box.bottom <= view.top || box.top >= view.bottom) return;
       const line = view.top + height - air;
-      for (const bar of element.querySelectorAll('[data-hunk-header]')) {
+      return [...element.querySelectorAll('[data-hunk-header]')].flatMap((bar) => {
         const r = bar.getBoundingClientRect();
         const stuckNow = r.bottom > line && r.top < view.bottom && r.top < line;
-        if (stuckNow !== bar.hasAttribute('data-stuck')) mark(bar, stuckNow);
-      }
+        return stuckNow !== bar.hasAttribute('data-stuck') ? [{ bar, stuckNow }] : [];
+      });
+    };
+    const recheck = () => {
+      if (height === undefined) return;
+      pinnedReadAt.current = scroller.scrollTop;
+      const wrong = misread();
+      if (!wrong) return;
+      for (const { bar, stuckNow } of wrong) mark(bar, stuckNow);
       settled();
     };
     scroller.addEventListener('scrollend', recheck, { passive: true });
+    // The browser checks read pinned headers once this diff has read them for where the view is now: a scroll since
+    // the last read has ended and been read, and the pinned breadcrumb has named the reader's place. The scrollTop is
+    // compared as the check runs, so a scroll the test just made counts before its events arrive.
+    const unregisterPinned = registerSettled('pinned-headers', () => {
+      // A diff out of the layout, skipped by content-visibility (an Explanation's file groups off screen: its observers
+      // deliver nothing there), or without a hunk header or a file header with a size, has nothing to pin.
+      if (!element.isConnected || !element.checkVisibility({ contentVisibilityAuto: true }) || !scroller.checkVisibility()) return true;
+      if (!element.querySelector('[data-hunk-header]')) return true;
+      const fileHeader = stickyUnder.current ?? header;
+      if (!fileHeader.isConnected || !fileHeader.offsetHeight) return true;
+      if (height === undefined) return 'the file header is not measured yet';
+      // Not read since the last scroll that ended (`recheck`), or a new observer or new bars, or a scroll with no end
+      // event (clamping as content shrinks, scroll anchoring): settled when the marks are what the boxes say now, as
+      // `recheck` would leave them. The check only reads: it never marks a bar itself.
+      const readAt = pinnedReadAt.current;
+      if ((readAt === undefined || Math.abs(scroller.scrollTop - readAt) >= 1) && misread()?.length)
+        return 'a bar is not marked as its box says yet';
+      if (frame) return 'the pinned breadcrumb has not named the reader’s place yet';
+      return true;
+    });
 
     // Going to a line (#417): a pinned crumb, or a symbol of the file's outline (#394). Whatever must show is revealed
     // first; then the line scrolls right under the pinned headers, with an eased move. A line that stays hidden (a topic
@@ -2417,6 +2450,7 @@ export function ChangesDiff<A>({
     return () => {
       resize.disconnect();
       scroller.removeEventListener('scrollend', recheck);
+      unregisterPinned();
       stuck.current?.disconnect();
       stuck.current = undefined;
       listen(false);
@@ -2457,14 +2491,29 @@ export function ChangesDiff<A>({
     const element = root.current;
     if (!element) return;
     let width: number | undefined;
+    // The diff's width as the last fit saw it, for the browser checks: they read the folds once the diff's width now is
+    // the one its breadcrumbs were fitted to.
+    let fitted: number | undefined;
     const resize = new ResizeObserver((entries) => {
-      const next = Math.round(entries[entries.length - 1].contentRect.width);
+      const entry = entries[entries.length - 1];
+      fitted = entry.borderBoxSize[0].inlineSize;
+      const next = Math.round(entry.contentRect.width);
       if (next === width) return;
       width = next;
       fitCrumbs(crumbLists(element));
     });
-    resize.observe(element);
-    return () => resize.disconnect();
+    resize.observe(element, { box: 'border-box' });
+    const unsettled = registerSettled('crumbs-fit', () => {
+      // Skipped by content-visibility, the diff's resize observer delivers nothing: off screen, nothing to read.
+      if (!element.isConnected || !element.checkVisibility({ contentVisibilityAuto: true })) return true;
+      const now = element.offsetWidth;
+      // offsetWidth is rounded; the observer's size is not.
+      return fitted !== undefined && Math.abs(now - fitted) < 1 ? true : `the breadcrumbs were fitted to ${fitted ?? 'no'} px, and the diff is ${now} px wide`;
+    });
+    return () => {
+      resize.disconnect();
+      unsettled();
+    };
   }, []);
   // Revealed lines re-create bars: watch the current ones.
   useEffect(observeHeaders, [blocks, structure]);
