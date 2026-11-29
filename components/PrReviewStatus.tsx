@@ -7,7 +7,8 @@ import {
   GitPullRequestDraft,
   MessageSquareWarning,
 } from 'lucide-react';
-import { prReviewStatus, subjectReviewStatuses, type PrReviewStatus } from '../lib/pr-review-status';
+import { prReviewStatus, subjectReviewStatuses, type PrReviewStatus, type ReviewStatusGroup } from '../lib/pr-review-status';
+import { reviewStatusLabel } from '../lib/queue-status';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { ReviewMember, ReviewSubject } from '../lib/workbench';
 
@@ -44,14 +45,10 @@ export function StatusBadge({
       </span>
     );
   const Icon = icons[status.kind];
-  const label = count === undefined ? status.label : `${count} ${count === 1 ? 'PR' : 'PRs'} · ${status.label}`;
   return (
     <span className={`pr-review-status is-${status.tone}`} data-review-status={status.kind} title={details}>
       <Icon size={14} aria-hidden="true" />
-      <span>
-        {label}
-        {status.stale && ` · ${staleLabel}`}
-      </span>
+      <span>{reviewStatusLabel(status, count, staleLabel)}</span>
     </span>
   );
 }
@@ -89,14 +86,21 @@ export function SubjectReviewStatus({
   return (
     <span className="pr-review-statuses" role="group" aria-label={stacked ? 'Stack review status' : 'Review status'}>
       {subjectReviewStatuses(subject, signals, checking, now).map((group) => (
-        <StatusBadge
-          key={`${group.status.kind}:${group.status.stale}`}
-          status={group.status}
-          staleLabel={subject.kind === 'stack' ? 'Status needs refresh' : undefined}
-          count={stacked ? group.members.length : undefined}
-          details={group.members.map((m) => `#${m.number}: ${m.status.details}`).join('\n')}
-        />
+        <ReviewGroupBadge key={`${group.status.kind}:${group.status.stale}`} group={group} subject={subject} />
       ))}
     </span>
+  );
+}
+
+/** One group of a subject's review statuses: "Approved", or "3 PRs · Approved" in a stack. `note` ends the tooltip. */
+export function ReviewGroupBadge({ group, subject, note }: { group: ReviewStatusGroup; subject: ReviewSubject; note?: string }) {
+  const stacked = subject.kind === 'stack' && subject.members.length > 1;
+  return (
+    <StatusBadge
+      status={group.status}
+      staleLabel={subject.kind === 'stack' ? 'Status needs refresh' : undefined}
+      count={stacked ? group.members.length : undefined}
+      details={[group.members.map((m) => `#${m.number}: ${m.status.details}`).join('\n'), note].filter(Boolean).join('\n')}
+    />
   );
 }

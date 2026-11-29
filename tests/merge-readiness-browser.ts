@@ -284,7 +284,11 @@ void app.whenReady().then(async () => {
     await wait("[...document.querySelectorAll('.queue-item')].find(e=>e.textContent.includes('Fix reconnect'))?.querySelector('.pr-review-status')?.textContent==='Checking review status'");
     await capture('new-revision');
     await js('window.confirmNewRevision()');
-    await wait("[...document.querySelectorAll('.queue-item')].find(e=>e.textContent.includes('Fix reconnect'))?.querySelector('.pr-review-status')?.textContent==='Approved'");
+    // The row shows one status, the next step: Ready to merge. Approved is read out after it and ends its tooltip.
+    const fixReconnect = "[...document.querySelectorAll('.queue-item')].find(e=>e.textContent.includes('Fix reconnect'))";
+    await wait(`${fixReconnect}?.querySelector('.queue-status-line .merge-readiness-badge')?.textContent==='Ready to merge'`);
+    assert.equal(await js(`${fixReconnect}.querySelector('.queue-status-line .sr-only').textContent`), 'Also: Approved.');
+    assert.match(await js<string>(`${fixReconnect}.querySelector('.queue-status-line .merge-readiness-badge').title`), /Also: Approved\.$/);
 
 
     console.log(

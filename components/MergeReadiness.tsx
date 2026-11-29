@@ -6,8 +6,7 @@ import { conflictIcon } from '../lib/interface-icons';
 import type { MergeReadiness } from '../lib/merge-readiness';
 import { timeAgo } from '../lib/utils';
 
-/** The review status chip already says these: the readiness slot keeps to merge eligibility. */
-const REVIEW_LABELS = ['Changes requested', 'Approval required', 'Draft PR', 'Merged', 'Closed'];
+import { READINESS_REVIEW_LABELS as REVIEW_LABELS } from '../lib/queue-status';
 function readinessIcon(readiness: MergeReadiness) {
   return readiness.label === 'Merge conflicts'
     ? conflictIcon
@@ -24,13 +23,20 @@ function readinessIcon(readiness: MergeReadiness) {
 const readinessLabel = (readiness: MergeReadiness, staleLabel: string) =>
   `${readiness.label}${readiness.stale && readiness.label !== 'Readiness out of date' ? ` · ${staleLabel}` : ''}`;
 
-export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabel = 'Out of date' }: { readiness: MergeReadiness; reviewStatusShown?: boolean; staleLabel?: string }) {
+export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabel = 'Out of date', note }: {
+  readiness: MergeReadiness;
+  reviewStatusShown?: boolean;
+  staleLabel?: string;
+  /** A last sentence for the tooltip, such as the statuses a queue row does not show. */
+  note?: string;
+}) {
   if (reviewStatusShown && REVIEW_LABELS.includes(readiness.label)) return null;
   const Icon = readinessIcon(readiness);
   const description = [
     ...readiness.details,
     readiness.checkedAt ? `Last checked ${new Date(readiness.checkedAt).toLocaleString()}.` : '',
-  ].join(' ');
+    note ?? '',
+  ].filter(Boolean).join(' ');
   return (
     <><span className={`merge-readiness-badge is-${readiness.tone}`} title={description}>
       <Icon size={14} aria-hidden="true" />
