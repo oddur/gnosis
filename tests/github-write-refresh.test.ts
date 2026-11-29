@@ -295,6 +295,8 @@ void test('every GitHub write in the app is in the inventory', () => {
     'src/pr-actions-service.ts: .issues.createComment(',
     // Includes Reopen and Delete branch (#542), which deletes with one updateRefs mutation.
     'src/pr-actions-service.ts: mutation',
+    // Applying suggestions (#405): one createCommitOnBranch commit on the head branch, through gitHubWrite('push').
+    'src/pr-commit-service.ts: mutation',
     'src/pr-checks-service.ts: .actions.reRunWorkflow(',
     'src/pr-checks-service.ts: .actions.reRunWorkflowFailedJobs(',
     // Reviewers, assignees, labels and the milestone, from the Summary details column.
@@ -312,7 +314,7 @@ void test('every GitHub write in the app is in the inventory', () => {
     'src/review-write-service.ts: .pulls.createReviewComment(',
   ].sort());
   const main = fs.readFileSync(path.join(root, 'src/main.ts'), 'utf8');
-  for (const handler of ['feedback-action', 'review-thread-action', 'review-comment-action', 'create-review-comment', 'submit-review', 'rerun-checks']) {
+  for (const handler of ['feedback-action', 'review-thread-action', 'review-comment-action', 'create-review-comment', 'submit-review', 'rerun-checks', 'suggestion-commit']) {
     const body = main.slice(main.indexOf(`handleInteractive('${handler}'`), main.indexOf('\n});', main.indexOf(`handleInteractive('${handler}'`)));
     assert.match(body, /gitHubWrite\(/, `${handler} refreshes through gitHubWrite`);
   }

@@ -13,6 +13,7 @@
   "commands": 20,
   "comment-editor": 9,
   "suggestions": 30,
+  "suggestion-apply": 30,
   "comment-typing": 19,
   "commits": 38,
   "conflict-resolution": 236,

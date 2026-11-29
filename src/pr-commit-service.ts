@@ -1,0 +1,323 @@
+import { createHash } from 'node:crypto';
+import type { PrActionState } from '../lib/pr-actions';
+import { CONFLICT_FILE_LIMIT } from '../lib/conflict-resolution';
+import { lacksWorkflow, workflowPaths, WORKFLOW_WRITE_MESSAGE } from '../lib/github-access';
+import { generatedHeader } from '../lib/file-kinds';
+import { parseLfsPointer } from '../lib/git-lfs';
+import {
+  applySuggestions,
+  parseSuggestions,
+  suggestionDiff,
+  threadSuggestionTarget,
+  type SuggestionEdit,
+} from '../lib/suggestions';
+import {
+  splitCommitMessage,
+  suggestionApplyProblem,
+  suggestionCommitMessage,
+  SUGGESTION_CHANGED,
+  SUGGESTION_HEAD_MOVED,
+  validateSuggestionRequest,
+  validateSuggestionWrite,
+  type PreparedSuggestion,
+  type SuggestionCommitPreview,
+  type SuggestionCommitRequest,
+  type SuggestionCommitResult,
+  type SuggestionCommitWrite,
+} from '../lib/suggestion-commit';
+import { prActionTarget } from './pr-actions-service';
+
+/**
+ * Commits to a PR's head branch from Gnosis (#405): applying review suggestions, one or a batch, as one commit.
+ *
+ * GitHub's GraphQL `createCommitOnBranch` makes the commit: one atomic commit for any number of files, attributed to the
+ * signed-in user and signed by GitHub, with no Git process. `expectedHeadOid` is the head the confirmation showed, so a
+ * branch that moved since is refused and nothing is committed.
+ *
+ * Everything the commit holds comes from GitHub, read again right before the write: the PR's permissions and head,
+ * the threads and comments (never the renderer's copy), and each file's text at that head. It fails closed: an outdated
+ * thread, lines that no longer read as the suggestion was written against, overlapping suggestions, a file that is not
+ * UTF-8 text up to 1 MB, in Git LFS or generated, a workflow file without the `workflow` permission, or a head that moved
+ * between those reads, and nothing is written.
+ */
+
+/** The GitHub client's one method this service uses. Tests pass a fake. */
+export interface CommitGraphql {
+  graphql: <T>(query: string, variables?: Record<string, unknown>) => Promise<T>;
+}
+export interface PrCommitDeps {
+  /** The PR's state and permissions, read again from GitHub (`force`). */
+  readState: (url: string) => Promise<PrActionState>;
+  /** A file's bytes at a commit of the head repository (src/github-file-content.ts `readGitHubFile`). */
+  readFile: (source: { owner: string; repo: string; path: string; ref: string }) => Promise<Buffer>;
+  /** The scopes GitHub reported for the sign-in: undefined or null when it reported none (never blocks). */
+  scopes: () => readonly string[] | null | undefined;
+  /** The commit landed: main moves the PR to its new head at once (lib/pr-heads.ts). */
+  onCommitted?: (url: string, oid: string) => void;
+  /** Resolves an applied thread through the existing mutation. A failure leaves it open and is reported. */
+  resolveThread?: (url: string, threadId: string) => Promise<void>;
+}
+
+interface ThreadNode {
+  __typename?: string;
+  id: string;
+  path: string;
+  line: number | null;
+  startLine: number | null;
+  diffSide: 'LEFT' | 'RIGHT';
+  startDiffSide: 'LEFT' | 'RIGHT' | null;
+  isOutdated: boolean;
+  isResolved: boolean;
+  viewerCanResolve: boolean;
+  pullRequest: { url: string } | null;
+  comments: {
+    nodes: {
+      id: string;
+      body: string;
+      diffHunk?: string;
+      originalLine: number | null;
+      originalStartLine: number | null;
+      pullRequestReview?: { id: string; state?: string };
+      author: { login: string; databaseId?: number | null } | null;
+    }[];
+    pageInfo?: { hasNextPage: boolean };
+  };
+}
+interface ThreadsAnswer {
+  repository: { pullRequest: { url: string; headRefOid: string; headRefName: string } | null } | null;
+  nodes: (ThreadNode | Record<string, never> | null)[];
+}
+const THREADS_QUERY = `query($owner:String!,$repo:String!,$number:Int!,$ids:[ID!]!){
+  repository(owner:$owner,name:$repo){ pullRequest(number:$number){ url headRefOid headRefName } }
+  nodes(ids:$ids){ __typename ... on PullRequestReviewThread { id path line startLine diffSide startDiffSide isOutdated isResolved viewerCanResolve pullRequest { url }
+    comments(first:100){ nodes { id body diffHunk originalLine originalStartLine pullRequestReview { id state } author { login ... on User { databaseId } } } pageInfo { hasNextPage } } } }
+}`;
+const COMMIT_MUTATION = `mutation($input:CreateCommitOnBranchInput!){ createCommitOnBranch(input:$input){ commit { oid url } } }`;
+
+/** GitHub's refusal of `expectedHeadOid`: the branch is not at the head the confirmation showed. */
+const HEAD_REFUSAL = /\bExpected branch to point to\b/i;
+
+class CommitRefusal extends Error {}
+function refuse(message: string): never {
+  throw new CommitRefusal(message);
+}
+
+/** A file the commit changes: its new bytes, and the suggestions it holds. */
+interface PreparedFile {
+  path: string;
+  contents: Buffer;
+  suggestions: PreparedSuggestion[];
+}
+interface Prepared {
+  preview: SuggestionCommitPreview;
+  state: PrActionState;
+  changes: PreparedFile[];
+  threads: Map<string, { isResolved: boolean; viewerCanResolve: boolean }>;
+}
+
+/** The text of a file the commit may change, or the reason it can't. */
+export function editableText(path: string, bytes: Buffer): string {
+  if (bytes.length > CONFLICT_FILE_LIMIT) refuse(`${path} is larger than 1 MB. Apply this suggestion on GitHub.`);
+  if (bytes.includes(0)) refuse(`${path} is a binary file. Apply this suggestion on GitHub.`);
+  let text = '';
+  try {
+    // The byte order mark stays in the text, so the file is written back as it was.
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    refuse(`${path} isn’t UTF-8 text. Apply this suggestion on GitHub.`);
+  }
+  if (parseLfsPointer(text)) refuse(`${path} is stored in Git LFS. Apply this suggestion on GitHub.`);
+  if (generatedHeader(text)) refuse(`${path} is a generated file. Change what generates it instead.`);
+  // Only text that encodes back to the same bytes is edited: what the suggestion leaves alone stays byte for byte.
+  if (!Buffer.from(text, 'utf8').equals(bytes)) refuse(`${path} can’t be read back exactly. Apply this suggestion on GitHub.`);
+  return text;
+}
+
+/**
+ * The threads query. GitHub fails a `nodes(ids:)` lookup whose thread was deleted with NOT_FOUND under `nodes`, and still
+ * answers the rest: that partial answer is used, so the deleted thread is refused by name like any missing one.
+ */
+async function threadsAnswer(client: CommitGraphql, variables: Record<string, unknown>): Promise<ThreadsAnswer> {
+  try {
+    return await client.graphql<ThreadsAnswer>(THREADS_QUERY, variables);
+  } catch (error) {
+    const partial = error as { data?: ThreadsAnswer; errors?: { type?: string; path?: readonly (string | number)[] }[] };
+    if (
+      partial.data?.repository &&
+      Array.isArray(partial.data.nodes) &&
+      partial.errors?.length &&
+      partial.errors.every((e) => e.type === 'NOT_FOUND' && e.path?.[0] === 'nodes')
+    )
+      return partial.data;
+    throw error;
+  }
+}
+
+/** What a commit writes, as one hash: each file's path and new bytes, in order. The confirmation's copy must match. */
+function changesDigest(changes: readonly PreparedFile[]) {
+  const hash = createHash('sha256');
+  for (const change of changes) hash.update(`${change.path}\0${change.contents.length}\0`).update(change.contents);
+  return hash.digest('hex');
+}
+
+export function createPrCommitService(deps: PrCommitDeps) {
+  async function prepare(client: CommitGraphql, req: SuggestionCommitRequest, expectedHead?: string): Promise<Prepared> {
+    validateSuggestionRequest(req);
+    const target = prActionTarget(req.prUrl);
+    const state = await deps.readState(req.prUrl);
+    if (!state.canPushToHead) refuse(state.pushBlockedReason ?? 'You can’t commit to this PR’s branch.');
+    if (!state.headRepo) refuse('The PR’s branch is in a repository that no longer exists.');
+    if (expectedHead && state.headSha !== expectedHead) refuse(SUGGESTION_HEAD_MOVED);
+    const ids = [...new Set(req.picks.map((pick) => pick.threadId))];
+    const answer = await threadsAnswer(client, { owner: target.owner, repo: target.repo, number: target.pull_number, ids });
+    const pr = answer.repository?.pullRequest;
+    if (!pr) refuse('GitHub could not find this PR. Check your repository access.');
+    const head = pr.headRefOid;
+    // The threads and the PR answered together; the state was read just before. Any disagreement is a PR in motion.
+    if (head !== state.headSha || pr.headRefName !== state.headBranch || (expectedHead && head !== expectedHead))
+      refuse(SUGGESTION_HEAD_MOVED);
+    const threads = new Map<string, ThreadNode>();
+    for (const node of answer.nodes)
+      if (node && 'id' in node && node.__typename !== undefined && node.__typename === 'PullRequestReviewThread')
+        threads.set(node.id, node as ThreadNode);
+    const byPath = new Map<string, { edits: SuggestionEdit[]; suggestions: PreparedSuggestion[] }>();
+    const authors: ({ login: string; databaseId?: number | null } | null)[] = [];
+    for (const pick of req.picks) {
+      const thread = threads.get(pick.threadId);
+      if (!thread || thread.pullRequest?.url.toLowerCase() !== req.prUrl.toLowerCase())
+        refuse(
+          `The thread of the suggestion${thread ? ` on ${thread.path}` : ''} was deleted or isn’t on this PR anymore. Refresh the comments.`
+        );
+      const comment = thread.comments.nodes.find((c) => c.id === pick.commentId);
+      if (!comment)
+        refuse(
+          thread.comments.pageInfo?.hasNextPage
+            ? 'This thread has more than 100 comments, too many for Gnosis to read. Apply this suggestion on GitHub.'
+            : 'A suggestion’s comment was deleted. Refresh the comments.'
+        );
+      const problem = suggestionApplyProblem(thread, comment, pick.block);
+      if (problem) refuse(problem);
+      const block = parseSuggestions(comment.body)[pick.block];
+      if (!block.closed) refuse('The suggestion block isn’t closed, so where it ends isn’t certain.');
+      const expected = threadSuggestionTarget(thread, comment);
+      if (!expected || thread.line == null) refuse('The lines it was written against aren’t available.');
+      const startLine = thread.startLine ?? thread.line;
+      const line = thread.line;
+      const file = byPath.get(thread.path) ?? { edits: [], suggestions: [] };
+      file.edits.push({ startLine, line, lines: block.lines, expected });
+      file.suggestions.push({
+        ...pick,
+        path: thread.path,
+        startLine,
+        line,
+        author: comment.author?.login ?? null,
+        rows: suggestionDiff(expected, block.lines, startLine),
+      });
+      byPath.set(thread.path, file);
+      authors.push(comment.author);
+    }
+    const workflowFiles = workflowPaths([...byPath.keys()]);
+    const [headOwner, headName] = state.headRepo.split('/');
+    const changes: PreparedFile[] = [];
+    for (const [path, file] of byPath) {
+      if (!path || path.startsWith('/') || path.split('/').some((part) => part === '..' || part === '.' || part === ''))
+        refuse('A suggestion is on a path Gnosis can’t write.');
+      // Read at the head commit itself, right before the write: the same bytes GitHub will apply the commit on top of.
+      const text = editableText(path, await deps.readFile({ owner: headOwner, repo: headName, path, ref: head }));
+      const applied = applySuggestions(text, file.edits);
+      if (!applied.ok)
+        refuse(
+          applied.reason === 'overlap'
+            ? `Two suggestions in ${path} change the same lines. Apply one of them.`
+            : applied.reason === 'changed'
+              ? `The lines in ${path} changed since the suggestion was written.`
+              : `A suggestion in ${path} is on lines the file doesn’t have at the PR’s head.`
+        );
+      if (applied.text === text) refuse(`The suggestion in ${path} matches the current lines. There’s nothing to commit.`);
+      const contents = Buffer.from(applied.text, 'utf8');
+      if (contents.length > CONFLICT_FILE_LIMIT) refuse(`${path} would be larger than 1 MB. Apply this suggestion on GitHub.`);
+      changes.push({ path, contents, suggestions: file.suggestions });
+    }
+    return {
+      state,
+      changes,
+      threads: new Map(
+        [...threads.values()].map((t) => [t.id, { isResolved: t.isResolved, viewerCanResolve: t.viewerCanResolve }])
+      ),
+      preview: {
+        prUrl: req.prUrl,
+        headSha: head,
+        headBranch: state.headBranch,
+        headRepo: state.headRepo,
+        repository: state.repository,
+        files: changes.map((c) => ({ path: c.path, suggestions: c.suggestions })),
+        message: suggestionCommitMessage(authors, state.account),
+        workflowFiles,
+        needsWorkflow: workflowFiles.length > 0 && lacksWorkflow(deps.scopes()),
+        digest: changesDigest(changes),
+      },
+    };
+  }
+
+  return {
+    /** What the confirmation shows. Reads only. */
+    async preview(client: CommitGraphql, req: SuggestionCommitRequest): Promise<SuggestionCommitPreview> {
+      return (await prepare(client, req)).preview;
+    },
+    /**
+     * Checks everything again at the confirmed head, then makes one commit. A head that moved, at any of the reads or at
+     * GitHub, commits nothing and says the PR changed.
+     */
+    async commit(client: CommitGraphql, req: SuggestionCommitWrite): Promise<SuggestionCommitResult> {
+      validateSuggestionWrite(req);
+      const prepared = await prepare(client, req, req.headSha);
+      // Blocked before the write, as the conflict push is: GitHub would refuse it.
+      if (prepared.preview.needsWorkflow) refuse(WORKFLOW_WRITE_MESSAGE);
+      // Exactly what the confirmation showed: a suggestion edited since, at the same head, is not committed unseen.
+      if (prepared.preview.digest !== req.digest) refuse(SUGGESTION_CHANGED);
+      const { headline, body } = splitCommitMessage(req.message);
+      let commit: { oid: string; url: string };
+      try {
+        const answer = await client.graphql<{ createCommitOnBranch: { commit: { oid: string; url: string } | null } | null }>(
+          COMMIT_MUTATION,
+          {
+            input: {
+              branch: { repositoryNameWithOwner: prepared.state.headRepo, branchName: prepared.state.headBranch },
+              expectedHeadOid: req.headSha,
+              message: body ? { headline, body } : { headline },
+              fileChanges: {
+                additions: prepared.changes.map((c) => ({ path: c.path, contents: c.contents.toString('base64') })),
+              },
+            },
+          }
+        );
+        const made = answer.createCommitOnBranch?.commit;
+        if (!made || !/^(?:[a-f\d]{40}|[a-f\d]{64})$/.test(made.oid))
+          throw new Error('GitHub didn’t confirm the commit. Check the PR on GitHub before trying again.');
+        commit = made;
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (HEAD_REFUSAL.test(text)) throw new CommitRefusal(SUGGESTION_HEAD_MOVED);
+        throw error;
+      }
+      deps.onCommitted?.(req.prUrl, commit.oid);
+      const resolved: string[] = [],
+        unresolved: string[] = [];
+      for (const threadId of new Set(req.picks.map((pick) => pick.threadId))) {
+        const thread = prepared.threads.get(threadId);
+        if (!thread || thread.isResolved) continue;
+        if (!thread.viewerCanResolve || !deps.resolveThread) {
+          unresolved.push(threadId);
+          continue;
+        }
+        try {
+          await deps.resolveThread(req.prUrl, threadId);
+          resolved.push(threadId);
+        } catch {
+          unresolved.push(threadId);
+        }
+      }
+      return { oid: commit.oid, url: commit.url, resolved, unresolved };
+    },
+  };
+}

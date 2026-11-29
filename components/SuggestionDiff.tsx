@@ -1,5 +1,11 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { suggestionDiff } from '../lib/suggestions';
+
+/**
+ * A GitHub thread's comment gives its suggestions actions (#405: Apply, Add to batch), by the block's index in the
+ * comment. Drafts and previews have none.
+ */
+export const SuggestionActionsContext = createContext<((block: number) => ReactNode) | undefined>(undefined);
 
 /** Shown in place of a diff when the lines a suggestion replaces are not known for certain (#405, fail closed). */
 export const SUGGESTION_UNKNOWN = 'Can’t show the change: the original lines aren’t available';
@@ -13,7 +19,10 @@ export function SuggestionDiff({
   lines,
   target,
   fallback,
+  block,
 }: {
+  /** The block's index among the comment's suggestion blocks (lib/suggestions.ts `parseSuggestions`), when certain. */
+  block?: number;
   /** The suggestion's lines. Empty: it deletes the lines it is on. */
   lines: readonly string[];
   /** The lines it replaces, when known for certain. */
@@ -22,6 +31,7 @@ export function SuggestionDiff({
   fallback: ReactNode;
 }) {
   const empty = lines.length === 0;
+  const actions = useContext(SuggestionActionsContext);
   if (!target)
     return (
       <div className="comment-suggestion" data-suggestion="unavailable">
@@ -65,6 +75,7 @@ export function SuggestionDiff({
           );
         })}
       </pre>
+      {actions && block !== undefined && actions(block)}
     </div>
   );
 }

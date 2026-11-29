@@ -94,6 +94,9 @@ import { createRendererFlush, saveWorkBeforeQuit } from './quit-flush';
 import { createUpdateController, supportsAutoUpdate, type AppUpdateStatus, type UpdateController, type UpdateMarker } from './update-state';
 import type { MarkPrReadRequest } from '../lib/pr-read-state';
 import { createPrActionsService } from './pr-actions-service';
+import { createPrCommitService } from './pr-commit-service';
+import { readGitHubFile } from './github-file-content';
+import { validateSuggestionRequest, validateSuggestionWrite, type SuggestionCommitRequest, type SuggestionCommitWrite } from '../lib/suggestion-commit';
 import { createPrMergeMonitor } from './pr-merge-monitor';
 import type { PrActionRequest, PrActionResult, PrActionState } from '../lib/pr-actions';
 import { requestGitHubCacheClear, applyPendingGitHubCacheClear, hasPendingGitHubCacheClear } from './github-cache-reset';
@@ -4307,6 +4310,46 @@ handleInteractive('review-thread-action', async (_event, req: ReviewThreadAction
   const result = await gitHubWrite(action, [req.prUrl],
     () => optimistic.run(req.prUrl, change, () => reviewThreads.act(discussionClient(), req), thread => ({ thread })));
   return optimistic.thread(req.prUrl, result);
+});
+/** Resolve or reopen a thread through the optimistic path, as the thread's buttons do: for applied suggestions. */
+async function changeThreadResolution(req: ReviewThreadAction) {
+  const action = req.action === 'unresolve' ? 'thread-unresolve' : 'thread-resolve';
+  const change: OptimisticChange = { action, threadId: req.threadId };
+  const result = await gitHubWrite(action, [req.prUrl],
+    () => optimistic.run(req.prUrl, change, () => reviewThreads.act(discussionClient(), req), thread => ({ thread })));
+  return optimistic.thread(req.prUrl, result);
+}
+// ── Applying suggestions (#405) ──
+// One commit on the PR's head branch through GitHub's createCommitOnBranch (src/pr-commit-service.ts). Everything it
+// holds is read again from GitHub first; the confirmed head is `expectedHeadOid`. After it lands, the PR moves to its
+// new head at once (lib/pr-heads.ts), the write refresh reads it again, and each applied thread is resolved.
+const suggestionCommits = createPrCommitService({
+  readState: url => prActions.read(discussionClient(), url, true),
+  readFile: source => readGitHubFile(discussionClient(), source),
+  scopes: () => (cachedToken ? githubClients.oauthScopes(cachedToken) : undefined),
+  onCommitted: (url, oid) => { noteHeadSha(url, oid, { source: 'write' }); },
+  resolveThread: async (prUrl, threadId) => { await changeThreadResolution({ prUrl, threadId, action: 'resolve' }); },
+});
+handleInteractive('suggestion-commit-preview', (_event, req: SuggestionCommitRequest) => {
+  validateSuggestionRequest(req);
+  return suggestionCommits.preview(discussionClient(), req);
+});
+handleInteractive('suggestion-commit', async (_event, req: SuggestionCommitWrite) => {
+  validateSuggestionWrite(req);
+  const token = getResolvedToken();
+  if (!token) throw new Error('Connect GitHub before committing to a PR.');
+  const login = cachedLogin ?? await resolveGitHubLogin(token);
+  const id = `pr-action:${crypto.randomUUID()}`;
+  const several = req.picks.length > 1;
+  activities.start({ id, kind: 'pr-action', account: login, title: several ? 'Applying suggestions' : 'Applying a suggestion', detail: 'Checking the PR’s head, the threads and the files on GitHub.' }, {});
+  try {
+    const result = await gitHubWrite('push', [req.prUrl], () => suggestionCommits.commit(discussionClient(), req));
+    activities.finish(id, 'completed', `Committed ${result.oid.slice(0, 7)}. GitHub checks will run for the new commit.`);
+    return result;
+  } catch (error) {
+    activities.finish(id, 'failed', error instanceof Error ? error.message : String(error));
+    throw error;
+  }
 });
 
 handleInteractive('review-comment-action', async (_event, req: ReviewCommentAction) => {

@@ -1,3 +1,4 @@
+import { SuggestionBatchBar } from './SuggestionApply';
 import { useRenderSpan } from '../lib/perf-spans';
 import { markSessionFinished } from '../lib/session-store';
 import { LoadingState, LoadingIndicator } from './LoadingState';
@@ -1493,6 +1494,7 @@ export function PrChangesView({
           </Button>
         )}
       </div>
+      {!commit && !combined && <SuggestionBatchBar urls={snapshots.map((snapshot) => snapshot.url)} />}
       {snapshots.filter(s => s.filesTruncated && !s.stackComparison).map(snapshot => (
         <div className="changes-notice" role="status" key={snapshot.url}>
           <span>

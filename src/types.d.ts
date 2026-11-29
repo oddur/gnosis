@@ -292,6 +292,12 @@ declare global {
       createReviewComment: (req: CreateReviewCommentRequest) => Promise<void>;
       reviewCommentAction: (req: ReviewCommentAction) => Promise<GitHubReviewThread>;
       reviewThreadAction: (req: ReviewThreadAction) => Promise<GitHubReviewThread>;
+      previewSuggestionCommit: (
+        req: import('../lib/suggestion-commit').SuggestionCommitRequest
+      ) => Promise<import('../lib/suggestion-commit').SuggestionCommitPreview>;
+      commitSuggestions: (
+        req: import('../lib/suggestion-commit').SuggestionCommitWrite
+      ) => Promise<import('../lib/suggestion-commit').SuggestionCommitResult>;
       onUpdateAvailable: (callback: (info: UpdateInfo) => void) => void;
       offUpdateAvailable: () => void;
       onUpdateStatus: (callback: (status: AppUpdateStatus) => void) => void;

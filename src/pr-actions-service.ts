@@ -10,7 +10,7 @@ import type {
 import { chunked, mapBounded, settleInOrder } from '../lib/bounded';
 import { githubRateLimit } from '../lib/github-client';
 import { aliasedGraphql } from '../lib/github-graphql-batch';
-import { singleMergePlan, draftActionBlockedReason, branchUpdateBlockedReason, closeBlockedReason, reopenBlockedReason, deleteBranchBlockedReason } from '../lib/pr-actions';
+import { headPushAccess, singleMergePlan, draftActionBlockedReason, branchUpdateBlockedReason, closeBlockedReason, reopenBlockedReason, deleteBranchBlockedReason } from '../lib/pr-actions';
 
 const METHODS: MergeMethod[] = ['MERGE', 'SQUASH', 'REBASE'];
 const memberFields =
@@ -29,7 +29,13 @@ interface GraphMember {
 }
 interface GraphPr extends GraphMember {
   id: string;
-  headRepository: { nameWithOwner: string; viewerPermission?: string | null; defaultBranchRef?: { name: string } | null } | null;
+  headRepository: {
+    nameWithOwner: string;
+    viewerPermission?: string | null;
+    isArchived?: boolean;
+    defaultBranchRef?: { name: string } | null;
+  } | null;
+  isCrossRepository?: boolean;
   headRef?: { id: string } | null;
   maintainerCanModify?: boolean;
   mergeable: string;
@@ -66,7 +72,7 @@ interface GraphRepo {
 const PRS_PER_QUERY = 20;
 const repoFields =
   'nameWithOwner isArchived viewerPermission viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed';
-const prFields = `${memberFields} id headRepository{nameWithOwner viewerPermission defaultBranchRef{name}} headRef{id} maintainerCanModify mergeable mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}
+const prFields = `${memberFields} id headRepository{nameWithOwner viewerPermission isArchived defaultBranchRef{name}} headRef{id} maintainerCanModify isCrossRepository mergeable mergeStateStatus reviewDecision commits(last:1){nodes{commit{statusCheckRollup{state}}}}
         viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanUpdateBranch viewerDidAuthor autoMergeRequest{mergeMethod} mergeQueue{id} isInMergeQueue
         stack{number baseRefName entries(first:100){totalCount nodes{position pullRequest{${memberFields} mergeQueue{id}}}}}`;
 const writePermissions = ['WRITE', 'MAINTAIN', 'ADMIN'];
@@ -96,6 +102,19 @@ function normalize(repo: GraphRepo, checkedAt: number, account: string): PrActio
     m === 'MERGE' ? repo.mergeCommitAllowed : m === 'SQUASH' ? repo.squashMergeAllowed : repo.rebaseMergeAllowed
   );
   const entries = pr.stack?.entries.nodes.filter((e) => e.pullRequest).sort((a, b) => a.position - b.position) ?? [];
+  // Committing to the head branch (#405): the head repository's own permission, or a fork's maintainer edits.
+  const push = headPushAccess({
+    state: pr.state,
+    archived: repo.isArchived,
+    repository: repo.nameWithOwner,
+    canWrite: writePermissions.includes(repo.viewerPermission ?? ''),
+    headRepo: pr.headRepository?.nameWithOwner ?? null,
+    headRepoArchived: pr.headRepository?.isArchived,
+    headBranchExists: pr.headRef !== undefined ? !!pr.headRef : undefined,
+    isCrossRepository: pr.isCrossRepository,
+    headRepoPermission: pr.headRepository ? pr.headRepository.viewerPermission : undefined,
+    maintainerCanModify: pr.maintainerCanModify,
+  });
   return {
     ...member(pr),
     id: pr.id,
@@ -106,6 +125,9 @@ function normalize(repo: GraphRepo, checkedAt: number, account: string): PrActio
       ? { headRepoCanWrite: writePermissions.includes(pr.headRepository.viewerPermission ?? '') }
       : {}),
     ...(pr.maintainerCanModify !== undefined ? { maintainerCanModify: pr.maintainerCanModify } : {}),
+    ...(pr.isCrossRepository !== undefined ? { isCrossRepository: pr.isCrossRepository } : {}),
+    canPushToHead: push.canPush,
+    ...(push.reason ? { pushBlockedReason: push.reason } : {}),
     ...(pr.headRef !== undefined ? { headBranchExists: !!pr.headRef } : {}),
     ...(pr.headRepository?.defaultBranchRef !== undefined ? { headIsDefaultBranch: pr.headRepository.defaultBranchRef?.name === pr.headRefName } : {}),
     canTriage: [...writePermissions, 'TRIAGE'].includes(repo.viewerPermission ?? ''),

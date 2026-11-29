@@ -12,7 +12,8 @@ import { MessageSquare, Check, ChevronRight } from 'lucide-react';
 import { CommentMarkdown } from './CommentMarkdown';
 import { replyDraftSent, useKeptReplyDraft } from '../lib/notification-drafts';
 import { timeAgo } from '../lib/utils';
-import { threadSuggestionTarget } from '../lib/suggestions';
+import { hasSuggestion, threadSuggestionTarget } from '../lib/suggestions';
+import { ThreadSuggestionActions } from './SuggestionApply';
 import {
   isPendingComment,
   minimizedLabel,
@@ -47,6 +48,8 @@ export function HiddenComment({ comment }: { comment: Pick<GitHubReviewComment, 
 
 interface Props {
   thread: Thread;
+  /** The PR the thread is on. With it, a suggestion offers Apply and Add to batch when you can commit to its branch (#405). */
+  prUrl?: string;
   expanded?: boolean;
   reason?: string;
   onResolvedNext?: () => void;
@@ -58,6 +61,7 @@ interface Props {
 
 export function GitHubReviewThread({
   thread,
+  prUrl,
   reason,
   onAction,
   onCommentAction,
@@ -275,6 +279,10 @@ export function GitHubReviewThread({
               </form>
             ) : comment.isMinimized ? (
               <HiddenComment comment={comment} />
+            ) : prUrl && onAction && hasSuggestion(comment.body) ? (
+              <ThreadSuggestionActions prUrl={prUrl} thread={thread} comment={comment}>
+                <CommentMarkdown suggestion={threadSuggestionTarget(thread, comment)}>{comment.body}</CommentMarkdown>
+              </ThreadSuggestionActions>
             ) : (
               <CommentMarkdown suggestion={threadSuggestionTarget(thread, comment)}>{comment.body}</CommentMarkdown>
             )}
