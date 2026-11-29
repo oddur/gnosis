@@ -5632,6 +5632,17 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .slide-file-list > summary:focus-visible { outline:2px solid var(--ring);outline-offset:2px;border-radius:3px; }
 .slide-file-list[open] > summary { margin-bottom:8px; }
 .explanation-code-link:hover { text-decoration:underline;text-underline-offset:3px; }
+/* A code excerpt in a section's narrative (ExplanationExcerpt): the section's own lines between paragraphs, framed as its
+   code column frames a file, with the name only (the full path is its title) and nothing pinned in the prose. */
+.explanation-excerpt { border:1px solid var(--border); border-radius:6px; overflow:clip; background:var(--card); }
+.slide-prose .explanation-excerpt { margin:1em 0; overflow-wrap:normal; text-wrap:initial; }
+.slide-prose .explanation-excerpt:first-child { margin-top:0; }
+.slide-prose .explanation-excerpt:last-child { margin-bottom:0; }
+.explanation-excerpt > .changes-file-header { position:static; min-height:36px; padding-block:4px; }
+.explanation-excerpt .changes-file-dir { display:none; }
+.explanation-excerpt .changes-diff :is(.diff-gap, [data-hunk-header]) { position:static !important; top:auto !important; }
+/* One run of lines: its hunk bar would repeat the header's line numbers. */
+.explanation-excerpt .changes-diff [data-hunk-header] { display:none; }
 /* The symbols a section changes, under its prose (components/SectionSymbols.tsx): one quiet wrapping line, marked as
    the file outline marks them (.diff-outline-marker). */
 .section-symbols { display:flex;align-items:baseline;gap:4px 12px;min-width:0; }

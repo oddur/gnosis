@@ -190,6 +190,22 @@ const review: ReviewGuide = {
     },
   ],
 };
+// Code excerpts in a narrative (lib/explanation-excerpts.ts), with `?excerpts`: two resolve against the first topic's
+// hunk (one clamped to it), one names lines no hunk holds and shows nothing. Opt-in: other suites read the first diff.
+if (new URLSearchParams(location.search).has('excerpts')) {
+  const path = prefix + 'src/command-queue.ts';
+  review.slides[0] = {
+    ...review.slides[0],
+    narrative: [
+      'The queue puts an explicit limit on pending commands. Producers wait for a slot before they run, so a traffic spike cannot grow memory without bound.',
+      '```excerpt\n' + path + ':1-3\n```',
+      '**Ordering remains local to each worker.** The dispatcher drains a batch before accepting the next one. The slot is released in `finally`, so a failed or cancelled command lets the next producer continue.',
+      '```excerpt\n' + path + ':5-40\n```',
+      '```excerpt\n' + path + ':90-96\n```',
+      'Callers see the same result as before: `dispatch` still returns what the worker returns.',
+    ].join('\n\n'),
+  };
+}
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
   const path = prefix + 'docs/retry.md';
   review.changedFiles = [{ filename: path, status: 'modified', additions: 2, deletions: 2 }];
