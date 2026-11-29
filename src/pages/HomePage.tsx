@@ -65,6 +65,7 @@ import type { VirtualItem } from '@tanstack/react-virtual';
 import { VirtualReviewQueue, VirtualSavedReviews, SavedRow, type SavedRowActions } from '../../components/VirtualReviewQueue';
 import { QueueRow, type QueueRowActions } from '../../components/QueueRow';
 import { useReviewHistory, useWorkbenchQueue, useWorkbenchStatus, workbenchStore } from '../../lib/workbench-store';
+import { registerSettled } from '../../lib/test-settled';
 import { conflictIcon as ConflictIcon, workbenchIcons, workspaceSections } from '../../lib/interface-icons';
 import { WorkbenchIcon } from '../../components/WorkbenchIcon';
 import { PrLabels } from '../../components/PrLabels';
@@ -227,6 +228,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   useEffect(() => { if (auth) setSnoozeAccount(auth.authenticated ? auth.login ?? null : null); }, [auth]);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const storeQueue = useWorkbenchQueue();
+  // The browser checks wait until the page has committed the store's newest queue: the store publishes in a transition,
+  // so a check that nothing re-renders must not read before the render it is about.
+  const committedQueue = useRef(storeQueue);
+  const shownHidden = useRef(hidden);
+  shownHidden.current = hidden;
+  useLayoutEffect(() => {
+    committedQueue.current = storeQueue;
+  });
+  useEffect(
+    () =>
+      registerSettled('queue-shown', () =>
+        shownHidden.current || committedQueue.current === workbenchStore.getQueue() ? true : 'the newest workbench queue has not rendered yet'
+      ),
+    []
+  );
   const history = useReviewHistory();
   const storeStatus = useWorkbenchStatus();
   // Until the window knows who is signed in, rows read saved status for the account the shown queue belongs to.

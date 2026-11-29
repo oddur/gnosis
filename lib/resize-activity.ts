@@ -94,6 +94,16 @@ const activity = () =>
     createObserver: (callback) => new ResizeObserver(callback),
   }));
 
+/** The window's size at the last `resize` event, for the browser checks: a resize has reached the page at this size. */
+let resizedTo: { width: number; height: number } | undefined;
+// Listening from the start, so a resize before anything asks is still seen.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  activity().isResizing();
+  window.addEventListener('resize', () => {
+    resizedTo = { width: window.innerWidth, height: window.innerHeight };
+  });
+}
+export const lastResize = () => resizedTo;
 export const isResizing = () => activity().isResizing();
 export const onResizeSettled = (callback: () => void) => activity().onResizeSettled(callback);
 export const settledObserver = (callback: ResizeObserverCallback) => activity().settledObserver(callback);

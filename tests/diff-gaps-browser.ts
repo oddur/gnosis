@@ -263,6 +263,9 @@ void app.whenReady().then(async () => {
     await wait(painted);
     await js(frames);
     const firstPaint = await js<number>('performance.now()-window.__t0');
+    // A tree click places the file a frame after it paints, and holds it there (#601): the anchor is taken once it is
+    // placed, so the check measures the file filling in, not the jump that brings it into view.
+    await waitSettled(win.webContents, 'diff-stream-hold');
     // The first line in view must stay where it is while the rest of the file fills in.
     // By its number, type and text too: a re-render can replace the line's element while the line stays put.
     await js(`(()=>{const top=document.querySelector('.commit-diff-stream').getBoundingClientRect().top;

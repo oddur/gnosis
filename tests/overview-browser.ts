@@ -24,7 +24,8 @@
  * 1440×1000, the screenshot-37 shape at 1440×1000 and 760, the screenshot-39 volume at 1440×1000 and 760 with a stack
  * expanded, a light day, and the PR preview.
  */
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, waitSettled } from './workbench-ready';
+import { assertPerf, perfBudget } from './perf-budget';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -84,9 +85,23 @@ void app.whenReady().then(async () => {
     await capture(`${name}-dark`);
     await js("document.documentElement.classList.remove('dark')");
   };
+  // The window has its new size, and the page has heard of it and settled after it (lib/resize-activity.ts).
   const resize = async (width: number, height = 800) => {
+    // lib/resize-activity.ts listens from when it loads: load it before the resize, so its event is seen.
+    await js(`import('/lib/resize-activity.ts').then(()=>true)`);
+    const before = win.getContentSize();
     win.setContentSize(width, height);
-    await new Promise((r) => setTimeout(r, 400));
+    // A CI desktop can clamp the window to its screen, and X11 may do so later: the size to wait for is the one Electron
+    // reports now, polled. The page has it, has had a resize event at it (unless the size did not change), and that
+    // resize has settled.
+    for (let i = 0; ; i++) {
+      const [w, h] = win.getContentSize();
+      const moved = w !== before[0] || h !== before[1];
+      const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
+      if (done) break;
+      if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
+      await new Promise((r) => setTimeout(r, 40));
+    }
   };
   const cdp = win.webContents.debugger;
   const attach = () => { if (!cdp.isAttached()) cdp.attach('1.3'); };
@@ -95,8 +110,8 @@ void app.whenReady().then(async () => {
     const code = name.length === 1 ? `Key${name.toUpperCase()}` : name;
     const vk = name.length === 1 ? name.toUpperCase().charCodeAt(0) : ({ Enter: 13, ArrowDown: 40, ArrowUp: 38, Escape: 27, Tab: 9, Home: 36, End: 35, F10: 121 } as Record<string, number>)[name];
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code, modifiers, ...(name.length === 1 ? { text: name } : name === 'Enter' ? { text: '\r' } : {}), windowsVirtualKeyCode: vk });
+    // The page has handled both by the time each command returns.
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, modifiers, windowsVirtualKeyCode: vk });
-    await new Promise((r) => setTimeout(r, 80));
   };
   const hover = async (selector: string) => {
     attach();
@@ -112,8 +127,28 @@ void app.whenReady().then(async () => {
   const click = async (selector: string) => {
     await wait(`!!document.querySelector(${JSON.stringify(selector)})`);
     await js(`document.querySelector(${JSON.stringify(selector)}).click()`);
-    await new Promise((r) => setTimeout(r, 80));
   };
+  // Workbench snapshot reads, counted as they start and end, so a check can wait until the queue it changed (a sync tick,
+  // setSync) has been read again and shown: the store commits a read as it ends, and the page renders it at once.
+  const countSnapshots = () =>
+    js(`if(!window.__snapshots){window.__snapshots={started:0,running:0};for(const name of ['workbenchSnapshot','workbenchSnapshotDelta']){const read=window.electronAPI[name];if(!read)continue;
+      window.electronAPI[name]=(...args)=>{window.__snapshots.started++;window.__snapshots.running++;const p=Promise.resolve(read(...args));p.finally(()=>window.__snapshots.running--).catch(()=>{});return p}}}void 0`);
+  /** Runs `change` in the page, then waits until the queue has been read again after it and every read has ended. */
+  const afterSnapshot = async (change: string) => {
+    await countSnapshots();
+    const before = await js<number>('window.__snapshots.started');
+    await js(change);
+    await wait(`window.__snapshots.started>${before}&&window.__snapshots.running===0`);
+    // The store publishes the read in a transition: the page has committed it (src/pages/HomePage.tsx).
+    await waitSettled(win.webContents, 'queue-shown');
+  };
+  // Pointer moves, focus changes and key presses, each restarting a quiet window of 400 ms by the page's own timers: longer
+  // than PR_PREVIEW_DELAY (350 ms, components/EntityBadge.tsx), and set before the app's timer for the same event, so a
+  // preview that event would open has opened by the time the page is quiet.
+  const watchQuiet = () =>
+    js(`if(!window.__quiet){let t;window.__quiet={done:false,restart(){window.__quiet.done=false;clearTimeout(t);t=setTimeout(()=>{window.__quiet.done=true},400)}};
+      for(const type of ['pointermove','mousemove','pointerdown','focusin','keydown'])addEventListener(type,()=>window.__quiet.restart(),true)}window.__quiet.restart();void 0`);
+  const quiet = () => wait('window.__quiet.done');
   const sidebar = (label: string) => `${P} [data-sidebar-destination][aria-label="${label}"]`;
   const section = (name: string) => `${P} .morning-section[data-section="${name}"]`;
   const count = (name: string) => js<string>(`document.querySelector('${section(name)} [data-section-count]').textContent`);
@@ -387,18 +422,25 @@ void app.whenReady().then(async () => {
 
     step = 'renders';
     // A sync tick that changes nothing renders no row.
-    await js('window.__countRenders = true; window.__overviewRowRenders = 0; window.__overviewRenderedRows = []; window.dispatchEvent(new Event("fixture-workbench-change"))');
-    await new Promise((r) => setTimeout(r, 1500));
+    // The tick has been read and shown once the queue it announced has been read again.
+    await js('window.__countRenders = true; window.__overviewRowRenders = 0; window.__overviewRenderedRows = []');
+    await afterSnapshot('window.dispatchEvent(new Event("fixture-workbench-change"))');
     assert.equal(await js('window.__overviewRowRenders'), 0, `unchanged rows do not render again: ${await js<string>('JSON.stringify(window.__overviewRenderedRows)')}`);
     await js('window.__countRenders = false');
 
     step = 'preview';
     // A PR title previews the PR with the PR badge's tooltip: on keyboard focus after the badge's delay, and on hover.
     const first = row(`next|review|${url('klang/engine', 321)}`);
-    await js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));document.querySelector('${first}').focus()`);
-    await new Promise((r) => setTimeout(r, 120));
-    assert.equal(await js(`!!${tooltip}`), false, 'focus waits before the preview opens');
+    // When the preview opens is timed in the page, from the focus: a busy runner's late script cannot pass for an early preview.
+    await js(`(()=>{window.__previewAt=undefined;const seen=()=>{if(window.__previewAt===undefined&&${tooltip})window.__previewAt=performance.now()};
+      window.__previewWatch?.disconnect();window.__previewWatch=new MutationObserver(seen);window.__previewWatch.observe(document.body,{childList:true,subtree:true});
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));window.__focusAt=performance.now();document.querySelector('${first}').focus();seen();window.__openAtFocus=!!${tooltip}})()`);
     await wait(`${tooltip}?.textContent.includes('klang/engine #321') && !!${tooltip}.querySelector('.pr-badge-preview')`);
+    const preview = await js<{ atFocus: boolean; after: number }>('(()=>{window.__previewWatch.disconnect();return {atFocus:window.__openAtFocus,after:Math.round(window.__previewAt-window.__focusAt)}})()');
+    assert.equal(preview.atFocus, false, 'focus waits before the preview opens: none is open when focus has moved');
+    // Timed in the page from the focus, and timers never run early: a busy runner can only make this longer.
+    assert.ok(preview.after >= 120, `focus waits before the preview opens (${preview.after} ms)`);
+    assertPerf('overview: PR preview after keyboard focus', preview.after, perfBudget(1000));
     assert.equal(await js(`document.querySelector('[role=tooltip]')?.textContent.includes('klang/engine #321')`), true, 'the same tooltip role as elsewhere');
     await capture('preview-focus-light');
     await key('Escape');
@@ -421,15 +463,22 @@ void app.whenReady().then(async () => {
       await hover(`${item} .morning-title-text`);
       await wait(`${tooltip}?.textContent.includes('klang/engine #321')`);
       const box = await js<{ x: number; y: number }>(`(()=>{const it=document.querySelector(${JSON.stringify(item)}).closest('[data-overview-row-item]');const b=it.querySelector('.morning-actions button:not([aria-label^="Actions for"])');const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
+      await watchQuiet();
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
-      await new Promise((r) => setTimeout(r, 900));
+      // The PR has opened in another tab, and a preview that the pointer's last move (Chromium's, with no movement) would
+      // open has had its delay.
+      await wait(`(()=>{const ov=document.querySelector('${section('next')}');return !ov||!ov.getClientRects().length})()`);
+      await watchQuiet();
+      await quiet();
       assert.equal(await js(`!!${tooltip}`), false, 'no PR preview opens under the still pointer once the PR opens: ' + (await js<string>(`(()=>{const t=${tooltip};const tabs=[...document.querySelectorAll('.workspace-tab-select')].map(b=>(b.getAttribute('aria-selected')==='true'?'*':'')+b.textContent.trim().slice(0,30));const ov=document.querySelector('${section('next')}');return JSON.stringify({text:t?.textContent.slice(0,60),state:t?.getAttribute('data-state'),rect:t?JSON.stringify(t.getBoundingClientRect()):null,tabs,overviewShown:!!ov&&ov.getClientRects().length>0,trigger:document.querySelector('[data-state=delayed-open],[data-state=instant-open]')?.outerHTML.slice(0,160)})})()`)));
       await unhover();
       await js("document.querySelector('.workspace-tab-select').click()");
-      await wait(`!!document.querySelector('${section('next')}')`);
-      await new Promise((r) => setTimeout(r, 500));
+      await wait(`!!document.querySelector('${section('next')}')&&document.querySelector('${section('next')}').getClientRects().length>0`);
+      // A preview the return's focus or pointer would open has had its delay.
+      await watchQuiet();
+      await quiet();
       assert.equal(await js(`!!${tooltip}`), false, 'no PR preview left over on returning to the Overview');
     }
 
@@ -579,7 +628,7 @@ void app.whenReady().then(async () => {
     softOk((await js<string>(`document.querySelector('${P} [data-overview-since]')?.textContent ?? ''`)).length > 0, 'the Since line is always there once a visit is known');
     soft(await js(`document.querySelector('${section('decide')} .morning-empty')?.textContent`), 'Nothing to decide. None of your PRs has been stuck for over a week.');
     await dismissToasts();
-    await new Promise((r) => setTimeout(r, 400));
+    await wait("!document.querySelector('.app-toast')");
     await both('light-day-1280');
     await resize(760);
     await both('light-day-760');
@@ -888,8 +937,8 @@ void app.whenReady().then(async () => {
     for (const { key: name, count: expected } of counts) {
       await js(`document.querySelectorAll('${P} [data-overview-highlight]').forEach(e=>e.removeAttribute('data-overview-highlight')); document.activeElement?.blur()`);
       await js(`document.querySelector('${P} [data-briefing-count="${name}"]').click()`);
+      // The rows are marked together, in one frame after the groups open, and focus goes to the first (OverviewPage).
       await wait(`document.querySelectorAll('${P} [data-overview-highlight]').length > 0 && !!document.activeElement?.closest('[data-overview-row-item]')`);
-      await new Promise((r) => setTimeout(r, 200));
       const shown = await js<{ prs: number; line: number }>(`(()=>{const rows=[...document.querySelectorAll('${P} [data-overview-highlight]')];const prs=new Set(rows.flatMap(r=>(r.dataset.overviewPrs ?? '').split(' ').filter(Boolean)));const q=rows.find(r=>r.hasAttribute('data-overview-more-unreviewed'));return {prs:prs.size,line:q?Number(q.textContent.match(/^\\d+/)?.[0] ?? 0):0}})()`);
       soft(shown.prs + shown.line, expected, `briefing "${name}" = the rows it links to`);
     }
@@ -1116,8 +1165,8 @@ void app.whenReady().then(async () => {
     await click(`${P} [aria-label="Refresh overview"]`);
     await wait(`${spinners} === 1 && ${statusLine}.textContent === 'Refreshing…'`);
     softOk(await js<boolean>(`window.fixtureOverview.discoveries.slice(${asked}).includes(true)`), 'Refresh forces a pass');
-    await js("window.fixtureOverview.setSync(60000, 'checking', { requested: true, progress: { done: 0, total: 273 } })");
-    await new Promise((r) => setTimeout(r, 300));
+    // The pass's progress has been read and shown: the spinner is still there.
+    await afterSnapshot("window.fixtureOverview.setSync(60000, 'checking', { requested: true, progress: { done: 0, total: 273 } })");
     soft(await js(spinners), 1, 'the spinner stays until the first results');
     await js("window.fixtureOverview.setSync(60000, 'checking', { requested: true, progress: { done: 5, total: 273 } })");
     await wait(`${spinners} === 0 && document.querySelector('${P} [data-overview-progress]')?.textContent === 'Refreshing PR list · 5 of 273'`);
