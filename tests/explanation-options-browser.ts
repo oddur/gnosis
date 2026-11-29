@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
+import { loadWorkbenchPage } from './workbench-ready';
 import fs from 'node:fs';
 import path from 'node:path';
 void app.whenReady().then(async () => {
@@ -37,8 +38,13 @@ void app.whenReady().then(async () => {
     await new Promise((r) => setTimeout(r, 200));
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
+  const workbenchUrl = process.env.GNOSIS_WORKBENCH_URL ?? '';
   const open = async (query = '') => {
-    await win.loadURL(process.env.GNOSIS_WORKBENCH_URL!.replace('workbench.html', 'explanation-options.html') + query);
+    // A stalled load on the Windows runner is loaded once more and explains itself (tests/workbench-ready.ts).
+    // The setup dialog renders in a portal, so #root stays empty.
+    await loadWorkbenchPage(win, workbenchUrl.replace('workbench.html', 'explanation-options.html') + query, {
+      ready: "document.querySelector('.explanation-setup-dialog')",
+    });
     await js('sessionStorage.clear()');
     await wait("!!document.querySelector('.explanation-setup-dialog')");
   };
@@ -214,7 +220,7 @@ void app.whenReady().then(async () => {
       'educational',
     ]);
     // A saved local explanation must reopen setup directly and preserve its identity.
-    await win.loadURL(process.env.GNOSIS_WORKBENCH_URL + '?pr-summary');
+    await loadWorkbenchPage(win, workbenchUrl + '?pr-summary');
     await wait("!!document.querySelector('.queue-row-main')");
     await js(`(async()=>{
       const guide = await window.electronAPI.loadReview('workbench-review');
@@ -234,7 +240,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.setupRequest.prUrl'), 'local:/tmp/project#main');
     await click('Cancel');
     // A level change in the repository's settings marks an explanation that followed the old level out of date.
-    await win.loadURL(process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&noise-outdated');
+    await loadWorkbenchPage(win, workbenchUrl + '?pr-summary&noise-outdated');
     await wait("!!document.querySelector('.queue-row-main')");
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')");

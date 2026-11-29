@@ -1,14 +1,21 @@
 import type { BrowserWindow, WebContents } from 'electron';
+import { timedJs } from './timed-js';
+
+export { describePage, timedJs } from './timed-js';
+
+/** One poll of a condition answers at once on a live page; a page that does not is gone or stalled. */
+const pollLimitMs = 30_000;
 
 /** Dev-page compilation is separate from interaction latency; queue rows are virtualized. */
 export async function waitForWorkbenchQueue(contents: WebContents, expectedItems = 7): Promise<void> {
   const ready = `Boolean(document.querySelector('.queue-item')) && Boolean(window.electronAPI) && window.electronAPI.workbenchQueue().then(queue => queue.items.length === ${expectedItems})`;
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (await contents.executeJavaScript(ready)) return;
+    if (await timedJs(contents, ready, pollLimitMs)) return;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  const state: unknown = await contents.executeJavaScript(
+  const state: unknown = await timedJs(
+    contents,
     `({readyState:document.readyState,rows:document.querySelectorAll('.queue-item').length,api:!!window.electronAPI,text:document.body.innerText.slice(0,4000)})`
   );
   throw new Error(`Workbench queue did not become ready: ${JSON.stringify(state)}`);
@@ -23,7 +30,7 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
   const deadline = Date.now() + timeoutMs;
   let reason: unknown;
   while (Date.now() < deadline) {
-    reason = await contents.executeJavaScript(check);
+    reason = await timedJs(contents, check, pollLimitMs);
     if (reason === true) return;
     if (reason === null) throw new Error(`waitSettled('${key}'): the page did not install the settled registry`);
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -44,19 +51,30 @@ class LoadStalled extends Error {}
  * while the same load normally takes a few seconds. The stalled attempt's diagnostics are printed
  * either way, so a stall that recovers still shows which requests were pending.
  */
-export async function loadWorkbenchPage(window: BrowserWindow, url: string): Promise<void> {
+export async function loadWorkbenchPage(
+  window: BrowserWindow,
+  url: string,
+  options: {
+    /**
+     * Page expression that is true once the fixture has rendered. The default is a first child in `#root`; a fixture
+     * that renders into a portal (a dialog, say) leaves `#root` empty and passes its own.
+     */
+    ready?: string;
+  } = {}
+): Promise<void> {
+  const ready = options.ready ?? "document.querySelector('#root')?.firstElementChild";
   const diagnostics = await watchPage(window);
   try {
     try {
       // A fixture renders in a few seconds even on Windows CI. The first attempt gives up sooner, so a
       // stalled dev server leaves the retry time inside each suite's own timeout.
-      await loadAndRender(window, url, 30_000);
+      await loadAndRender(window, url, ready, 30_000);
     } catch (error) {
       if (!(error instanceof LoadStalled)) throw error;
       console.warn(`${error.message}; loading it once more.\n${await diagnostics.report()}`);
       diagnostics.mark('loading the page once more');
       await abandon(window.webContents);
-      await loadAndRender(window, url, 60_000);
+      await loadAndRender(window, url, ready, 60_000);
     }
   } catch (error) {
     throw new Error(`${(error as Error).message}\n${await diagnostics.report()}`);
@@ -93,7 +111,7 @@ export async function reloadWorkbenchPage(window: BrowserWindow, ready: string):
 async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: number): Promise<void> {
   const contents = window.webContents;
   // The old document can still answer for a moment after reload(); the marker tells the two apart.
-  await contents.executeJavaScript('window.__gnosisBeforeReload = true');
+  await timedJs(contents, 'window.__gnosisBeforeReload = true', pollLimitMs);
   contents.reload();
   const check = `!window.__gnosisBeforeReload && Boolean(${ready})`;
   const deadline = Date.now() + timeoutMs;
@@ -115,7 +133,7 @@ async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: numb
   );
 }
 
-async function loadAndRender(window: BrowserWindow, url: string, renderTimeoutMs: number): Promise<void> {
+async function loadAndRender(window: BrowserWindow, url: string, ready: string, renderTimeoutMs: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const loading = window.loadURL(url);
   // A stalled load is abandoned; its later rejection must not become an unhandled rejection.
@@ -144,10 +162,17 @@ async function loadAndRender(window: BrowserWindow, url: string, renderTimeoutMs
   if (!new URL(url).pathname.startsWith('/tests/fixtures/')) return;
   const deadline = Date.now() + renderTimeoutMs;
   while (Date.now() < deadline) {
-    if (await window.webContents.executeJavaScript("Boolean(document.querySelector('#root')?.firstElementChild)")) {
+    // A page that stops answering while it renders is a stalled load too, and is loaded once more.
+    const rendered = await timedJs(window.webContents, `Boolean(${ready})`, pollLimitMs).catch(
+      (error: unknown) => {
+        throw new LoadStalled(`The fixture stopped answering while it rendered: ${(error as Error).message}`);
+      }
+    );
+    if (rendered) {
       // Screens load on first use. In production that is a local chunk; here the dev server compiles it,
       // which is separate from interaction latency. Fixtures without the app skip this.
-      await window.webContents.executeJavaScript(
+      await timedJs(
+        window.webContents,
         `import('/src/lazy-screens.ts').then(m => Promise.all([m.PrSummary.preload(), m.ReviewPage.preload(), m.SettingsDialog.preload()])).then(() => true, () => false)`
       );
       return;
@@ -156,7 +181,7 @@ async function loadAndRender(window: BrowserWindow, url: string, renderTimeoutMs
   }
   // The load event can fire while the dev server still holds the fixture's module requests. On Windows CI
   // over a thousand stayed pending for a minute and the page never rendered, so this is retried as a stall.
-  throw new LoadStalled(`Fixture did not render after loading ${url}`);
+  throw new LoadStalled(`Fixture did not render after loading ${url}: ${ready} stayed false`);
 }
 
 /**
@@ -349,7 +374,7 @@ export async function setViewport(window: BrowserWindow, width: number, height: 
   if (!contents.debugger.isAttached()) contents.debugger.attach('1.3');
   if (!viewportNotes.has(contents)) {
     viewportNotes.add(contents);
-    const [innerWidth, innerHeight] = await contents.executeJavaScript('[innerWidth, innerHeight]') as [number, number];
+    const [innerWidth, innerHeight] = await timedJs<[number, number]>(contents, '[innerWidth, innerHeight]', pollLimitMs);
     const { screen } = await import('electron');
     const area = screen.getDisplayMatching(window.getBounds()).workAreaSize;
     if (innerWidth < width || innerHeight < height)
@@ -358,7 +383,7 @@ export async function setViewport(window: BrowserWindow, width: number, height: 
   await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    if (await contents.executeJavaScript(`innerWidth===${width} && innerHeight===${height}`)) return;
+    if (await timedJs(contents, `innerWidth===${width} && innerHeight===${height}`, pollLimitMs)) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error(`The page did not lay out at ${width}×${height}`);
