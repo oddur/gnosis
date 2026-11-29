@@ -71,6 +71,8 @@ export function createSnapshotFileLoader(lfs = lfsResources, clones = localClone
         if (saved && (!req.downloadLfs || ![saved.value.before, saved.value.after].some((s) => s.kind === 'lfs')))
           { void fileClassifications.observe(client,snapshot,file,saved.value).catch(() => {}); return saved.value; }
         const lfsSides = new Set<boolean>();
+        // Set when the before side fails: the after side then skips an LFS download nobody will see.
+        let beforeFailed = false;
         async function side(before: boolean): Promise<PrFileSide> {
           if ((before && file.status === 'added') || (!before && file.status === 'deleted')) return { kind: 'absent' };
           const path = before ? (file.previousPath ?? file.path) : file.path;
@@ -108,6 +110,7 @@ export function createSnapshotFileLoader(lfs = lfsResources, clones = localClone
           }
           if (!pointer && bytes) pointer = parseLfsPointer(bytes.toString('utf8'));
           if (pointer) {
+            if (!before && beforeFailed) return { kind: 'lfs', pointer };
             lfsSides.add(before);
             const resource = await lfs.remote(client, repoName, pointer, req.downloadLfs === true);
             if (!resource) return { kind: 'lfs', pointer };
@@ -128,8 +131,26 @@ export function createSnapshotFileLoader(lfs = lfsResources, clones = localClone
         // Context gaps need only the after side: one read, none when its blob is cached (#299, #297). Both sides stay
         // the prepared entry's job, so this result is not saved under its key.
         if (req.afterOnly) return { before: { kind: 'absent' as const }, after: await side(false) };
-        const before = await side(true),
-          after = await side(false);
+        // The two sides are separate reads, so they run together. A before-side failure fails the file at once, and is
+        // the error reported even when the after side also fails, as when the sides were read in turn.
+        // - A rename whose after side names a full blob SHA waits for the before side: unchanged content is then one
+        //   read, answered for the after side from the blob cache.
+        // - Each side calls `beforeRequest` (main's prefetch guard) just before its own request, so both sides of a
+        //   prefetch pass the guard together, before any reader can join them.
+        // - An after-side read still in flight when the file fails is shared: a retry joins it in `readGitHubFile`.
+        const sameBlobPossible =
+          !!file.previousPath && file.previousPath !== file.path && !!file.blobSha && FULL_SHA.test(file.blobSha);
+        const beforeRead = side(true),
+          afterRead = sameBlobPossible ? beforeRead.then(() => side(false)) : side(false);
+        void afterRead.catch(() => {});
+        let before: PrFileSide;
+        try {
+          before = await beforeRead;
+        } catch (error) {
+          beforeFailed = true;
+          throw error;
+        }
+        const after = await afterRead;
         const result = { before, after, ...(lfsSides.size ? { lfs: true } : {}) };
         if (cache?.version() === version) {
           const current = cache?.get(

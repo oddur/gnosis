@@ -110,7 +110,7 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'diff-stream');
     await waitSettled(win.webContents, 'pinned-headers');
   };
-  // A file chosen in the tree is held in place for 1.5 s (components/CommitDiffStream.tsx): a scroll of the check's own
+  // A file chosen in the tree is held in place a while (components/CommitDiffStream.tsx, lib/jump-retry.ts): a scroll of the check's own
   // waits until the stream lets go, or the hold would put the file back.
   const released = () => waitSettled(win.webContents, 'diff-stream-hold');
   // The window has its new size, the page has heard of it, and the stream has laid out at it.
@@ -625,7 +625,7 @@ void app.whenReady().then(async () => {
     );
 
     // ── Scroll: scopes arrive and resolvePaths opens whole while the reader is further down the file ──
-    // The tree's jump holds the file in place for 1.5 s; scroll after it lets go.
+    // The tree's jump holds the file in place a while; scroll after it lets go.
     await released();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const bar=${scope}.querySelector('.diff-gap[data-gap="1"]');
       s.scrollTop+=bar.getBoundingClientRect().top-s.getBoundingClientRect().top-10})()`);
@@ -819,7 +819,7 @@ void app.whenReady().then(async () => {
     await wait(`window.symbols('src/sticky.ts').length>=2`);
     const stickyCrumbs = ['function first()', 'function second()'];
     assert.deepEqual(await js('window.symbols("src/sticky.ts")'), stickyCrumbs);
-    // The tree's jump holds the file in place for 1.5 s.
+    // The tree's jump holds the file in place a while.
     await released();
     await checkPinned('Changes', 'src/sticky.ts', stickyCrumbs);
     await shot('sticky-mid-hunk', '.commit-diff-stream');

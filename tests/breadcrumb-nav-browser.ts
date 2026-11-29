@@ -71,7 +71,7 @@ void app.whenReady().then(async () => {
     if (!onTopic) await waitSettled(win.webContents, 'diff-stream');
     await waitSettled(win.webContents, 'pinned-headers');
   };
-  // A file chosen in the tree is held in place for 1.5 s (components/CommitDiffStream.tsx): a scroll of the check's own
+  // A file chosen in the tree is held in place a while (components/CommitDiffStream.tsx, lib/jump-retry.ts): a scroll of the check's own
   // waits until the stream lets go, or the hold would put the file back.
   const released = () => waitSettled(win.webContents, 'diff-stream-hold');
   // The window has its new size, the page has heard of it, and the diffs have laid out at it.
@@ -222,6 +222,9 @@ void app.whenReady().then(async () => {
     for (let i = 0, still = 0; i < tries && still < 3; i++) {
       const off = await js<number>(step);
       await settle();
+      // A topic's file groups are content-visibility: auto, and one that comes near takes its real height at the next
+      // rendering update, moving what is below it: a still read comes after one.
+      if (onTopic) await js('new Promise(r=>requestAnimationFrame(()=>r(true)))');
       still = Math.abs(off) > 1 ? 0 : still + 1;
     }
   };

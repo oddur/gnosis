@@ -59,7 +59,7 @@ void app.whenReady().then(async () => {
     if (stream) await waitSettled(win.webContents, 'diff-stream');
     await waitSettled(win.webContents, 'pinned-headers');
   };
-  // A file chosen in the tree is held in place for 1.5 s (components/CommitDiffStream.tsx): a scroll of the check's own
+  // A file chosen in the tree is held in place a while (components/CommitDiffStream.tsx, lib/jump-retry.ts): a scroll of the check's own
   // waits until the stream lets go, or the hold would put the file back.
   const released = () => waitSettled(win.webContents, 'diff-stream-hold');
   // Input sent, and handled: input and scripts reach the page on separate channels, and input can come later on a busy
