@@ -371,6 +371,8 @@ export function createPrInspectionCache(deps: Dependencies) {
   return {
     /** Entries and estimated bytes, for the diagnostics export. */
     stats: () => ({ entries: values.size, bytes: values.bytes }),
+    /** Queue preparation's jobs still queued and done, for the diagnostics export and the browser checks. */
+    preparation: () => ({ queued: jobs.size, completed: completed.size }),
     /** The last use of each PR's inventories, merged into `into` (the latest wins). */
     lastUses(into: Map<string, number>) {
       for (const [entry, at] of values.uses()) {

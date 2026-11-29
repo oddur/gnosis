@@ -11,6 +11,7 @@ import { hiddenByFileFilters, hiddenByFileExtensions } from '../lib/file-kinds';
 import { RawFileFilters, FileKindControl } from './RawFileFilters';
 import { usePrReadVisit } from '../lib/pr-read-context';
 import { CommitDiffStream, type CommitDiffStreamHandle } from './CommitDiffStream';
+import { registerSettled } from '../lib/test-settled';
 import { useReviewBreadcrumbs, type ReviewCrumb } from '../lib/review-breadcrumbs';
 import { PrFileInspection, changeFileKey as viewKey, type ChangeFileEntry as Entry } from './PrFileInspection';
 import { useDiffAppearance } from '../lib/use-diff-appearance';
@@ -175,6 +176,10 @@ export function PrChangesView({
   countRender('PrChangesView');
   const positionId = combined ? `combined:${subject.id}` : commit ? commitPositionId(subject.id, commit.snapshot) : subject.id;
   const stream = useRef<CommitDiffStreamHandle>(null);
+  // A file chosen in the tree is scrolled to a frame later (select, below), and the stream then holds it in place: the
+  // browser checks count that hold from the choice, not from the scroll.
+  const fileJumps = useRef(0);
+  useLayoutEffect(() => registerSettled('diff-stream-hold', () => (fileJumps.current ? 'a jump to a file is on its way' : true)), []);
   const workspace = useRef<HTMLElement>(null);
   const [chatFocusRequest, setChatFocusRequest] = useState(0);
   const [chatEntry, setChatEntry] = useState<Entry>();
@@ -590,10 +595,20 @@ export function PrChangesView({
     dropWaitingKey();
     // The reader moves on: a file its ticks marked Viewed, held open while they were on it, collapses.
     releaseHeld({ except: viewKey(target) });
-    if (!allowed.some((e) => e.key === key)) await reveal();
-    if (unviewed && progress.isFileViewed(viewKey(target))) setUnviewed(false);
-    setSelected(key);
-    requestAnimationFrame(() => stream.current?.scrollToFile(key));
+    fileJumps.current++;
+    let scheduled = false;
+    try {
+      if (!allowed.some((e) => e.key === key)) await reveal();
+      if (unviewed && progress.isFileViewed(viewKey(target))) setUnviewed(false);
+      setSelected(key);
+      requestAnimationFrame(() => {
+        fileJumps.current--;
+        stream.current?.scrollToFile(key);
+      });
+      scheduled = true;
+    } finally {
+      if (!scheduled) fileJumps.current--;
+    }
     if (window.innerWidth <= 700) setTreeOpen(false);
   }
   /**
