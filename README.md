@@ -13,12 +13,12 @@ The full documentation is at [gnosis.to/docs](https://gnosis.to/docs/).
 
 ## What it does
 
-Gnosis follows the order I review in: decide what needs me, understand the change, read the code, then act on it.
+Gnosis follows the order I review in: decide what needs me, understand the change, read the code, then act on it. Features marked (beta) are in the pre-releases so far; switch the update channel in Settings › Updates to get them.
 
 ### Triage
 
 - **Overview and Review Queue.** The Overview opens with what needs you now: replies you owe, PRs waiting on your review, merges that are ready, failing checks and conflicts. The queue lists every PR you watch, with filters, sorting, grouping, saved views, stars, snooze and mute. Optional AI briefings summarize each PR, within daily limits you set. [Queue & Overview](https://gnosis.to/docs/queue-and-overview/)
-- **Guided session.** Press **Start** on the Overview to go through what needs you one PR at a time. Each card shows the briefing, the checks, what's new since you last looked and what blocks the merge. You can approve, request changes, reply, merge, snooze or skip from the keyboard.
+- **Guided session** (beta). Press **Start** on the Overview to go through what needs you one PR at a time. Each card shows the briefing, the checks, what's new since you last looked and what blocks the merge. You can approve, request changes, reply, merge, snooze or skip from the keyboard.
 - **Stacks.** Gnosis finds chains of dependent PRs and treats each stack as one review, with its own overview, changes and merge plan. You can switch to a single PR of the stack at any time. [Stacks](https://gnosis.to/docs/stacks/)
 - **Notifications and the menu bar.** Gnosis notifies you when a PR needs you. On macOS you can reply to a comment from the notification, and the menu bar icon shows your queue. [Notifications & menu bar](https://gnosis.to/docs/notifications-and-menu-bar/)
 
@@ -41,7 +41,7 @@ Gnosis follows the order I review in: decide what needs me, understand the chang
 
 - **Changes with code intelligence.** The file tree can show the functions and classes each file changes, and **V** walks you through the PR one symbol at a time. Breadcrumbs show where you are in the code, **Show whole function** expands a hunk to its function, moved code is found and counted once, and **Quiet** hides changes that only touch whitespace, formatting, comments or imports. [Code intelligence](https://gnosis.to/docs/code-intelligence/)
 - **Summary, Commits and Checks.** The Summary tab has the PR description and one timeline of pushes, reviews and comments. Commits shows each commit's diff, and Checks shows CI runs with their logs. [Reviewing a PR](https://gnosis.to/docs/reviewing-a-pr/)
-- **Open in your editor.** Open a PR file at a line in VS Code, Cursor, Zed, a JetBrains IDE or a custom command, from a linked local clone.
+- **Open in your editor** (beta). Open a PR file at a line in VS Code, Cursor, Zed, a JetBrains IDE or a custom command, from a linked local clone.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/public/docs/screenshots/review-with-v-dark.webp">
@@ -51,7 +51,7 @@ Gnosis follows the order I review in: decide what needs me, understand the chang
 ### Act
 
 - **Comments and reviews.** Comment on lines, reply to and resolve threads, keep drafts, and submit an approval, a change request or a comment to GitHub. Private local notes can be copied for your coding agent. [Comments & reviews](https://gnosis.to/docs/comments-and-reviews/)
-- **Suggestions and quick edits.** Write suggested changes and see them as diffs, or let chat draft one. If you can push to the branch, you can apply one suggestion or a batch as a single commit, or edit a file yourself and commit it after a confirmation.
+- **Suggestions and quick edits** (beta). Write suggested changes and see them as diffs, or let chat draft one. If you can push to the branch, you can apply one suggestion or a batch as a single commit, or edit a file yourself and commit it after a confirmation.
 - **Merge and PR actions.** Merge, update the branch, toggle draft and auto-merge, and edit reviewers, assignees, labels and the milestone. [Merging & PR actions](https://gnosis.to/docs/merging-and-pr-actions/)
 - **Resolve conflicts.** Gnosis merges a conflict for you only when it can prove the result. Everything else waits for your decision, and nothing is pushed until you confirm. [Resolving conflicts](https://gnosis.to/docs/resolving-conflicts/)
 
