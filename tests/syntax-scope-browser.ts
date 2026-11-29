@@ -1365,6 +1365,9 @@ void app.whenReady().then(async () => {
     const pinAt = async (path: string, text: string, deleted = false) => {
       type Step = { off: number; line: number; scrollTop: number; max: number };
       let step: Step | undefined;
+      // A long hunk mounts its rows over a few tasks after the file shows (ROWS_PER_TASK, components/ChangesDiff.tsx):
+      // the line is aimed at once it is drawn.
+      await wait(`window.deepAll('[data-line]',window.stickyRow(${JSON.stringify(path)})).some(e=>e.textContent.includes(${JSON.stringify(text)})&&(e.dataset.lineType==='change-deletion')===${deleted}&&e.getBoundingClientRect().height>0)`);
       for (let i = 0, still = 0; i < 80 && still < 3; i++) {
         const next = await js<Step>(`window.pinStep(${JSON.stringify(path)},${JSON.stringify(text)},${deleted})`);
         await settle();

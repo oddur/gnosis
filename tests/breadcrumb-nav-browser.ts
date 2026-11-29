@@ -235,6 +235,8 @@ void app.whenReady().then(async () => {
   /** Scrolls the line with `text` to right under the pinned headers, until it holds still. */
   const pinAt = async (root: string, scroller: string, text: string, deleted = false) => {
     const args = `${JSON.stringify(root)},${JSON.stringify(scroller)},${JSON.stringify(text)},${deleted}`;
+    // A long hunk mounts its rows over a few tasks after the file shows: the line is aimed at once it is drawn.
+    await wait(`!!window.lineRow(${JSON.stringify(root)},${JSON.stringify(text)},${deleted})`);
     await js(`window.pinNear(${args})`);
     await settle();
     await aim(`window.pinStep(${args})`);
