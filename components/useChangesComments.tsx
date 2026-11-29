@@ -18,6 +18,7 @@ import { WorkbenchIcon } from './WorkbenchIcon';
 import { applySuggestions, draftSuggestionTarget, hasSuggestion, parseSuggestions, type SuggestionSource } from '../lib/suggestions';
 import { usePushAccess, useSuggestionScope } from '../lib/suggestion-batch';
 import { stagedEdits } from '../lib/staged-edits-client';
+import { commentPlaceOf } from '../lib/review-comment';
 
 type Location = { line: number; startLine?: number; side: 'LEFT' | 'RIGHT'; startSide?: 'LEFT' };
 /** An open composer: its lines, and whether Suggest change opened it (#405), so it starts with a suggestion. */
@@ -259,18 +260,7 @@ export function useChangesComments({
     writeSessionDraft(composerId, where);
   };
   /** Where a comment on the selected lines goes. Dragging across a changed block gives a two-sided local note. */
-  const locationOf = (range: SelectedLineRange): Location => {
-    if (range.endSide && range.endSide !== range.side)
-      return {
-        line: range.side === 'additions' ? range.start : range.end,
-        startLine: range.side === 'additions' ? range.end : range.start,
-        side: 'RIGHT',
-        startSide: 'LEFT',
-      };
-    const start = Math.min(range.start, range.end),
-      line = Math.max(range.start, range.end);
-    return { line, ...(start !== line ? { startLine: start } : {}), side: range.side === 'deletions' ? 'LEFT' : 'RIGHT' };
-  };
+  const locationOf = (range: SelectedLineRange): Location => commentPlaceOf(range);
   /**
    * Why the selected lines cannot take a suggestion (#405), or undefined when they can: a GitHub comment on new lines
    * of the current diff, in one range (lib/suggestions.ts `suggestionRangeProblem`).

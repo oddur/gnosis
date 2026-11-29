@@ -7,7 +7,8 @@ import { registerSuggestTarget, type SelectionPlace, type SuggestionChat, type S
 import { draftSuggestion, useSuggestionKey } from '../lib/use-suggestion-draft';
 import { toast } from './ui/toast';
 import type { GitHubReviewThread } from '../lib/review-threads';
-import type { DiffLineAnnotation, FileDiffOptions } from '@pierre/diffs';
+import type { DiffLineAnnotation, FileDiffOptions, SelectedLineRange } from '@pierre/diffs';
+import { commentPlaceOf } from '@/lib/review-comment';
 import { DIFF_HIGHLIGHTER } from '@/lib/diff-highlighter';
 import { CODE_THEMES } from '@/lib/constants';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, prepareReviewHunk, type DiffAppearance } from '@/lib/review-diff';
@@ -25,7 +26,8 @@ import { ChangesDiff } from './ChangesDiff';
 import { useDiffFileModel } from './useDiffFileModel';
 import { CommentBubble, InlineCommentForm, extractShikiStyles, type CommentCallbacks } from './shared-diff-utils';
 
-type Location = { line: number; side: DiffSide };
+/** A line, or a range on one side (`startLine`..`line`): a comment is placed at its last line, as GitHub places it. */
+type Location = { line: number; startLine?: number; side: DiffSide };
 
 /** Where a topic's file is on GitHub, so its gaps and structure read the same after side as Changes. */
 export interface ReviewDiffSource {
@@ -258,6 +260,19 @@ export function ReviewDiff({
   const [active_, setActive] = useSessionDraft<Location | null>(`comment-location:${slideIndex}:${commentScope ?? filePath}`, null);
   const single = fileStatus === 'added' || fileStatus === 'deleted';
   const unified = single || diffLayout === 'unified';
+  /**
+   * A comment on the selected lines, as Changes begins one (components/useChangesComments.tsx): a drag over the gutter's
+   * button or the line numbers covers its lines. A topic's comments are GitHub review drafts, so a drag across a
+   * changed block, from old lines to new ones, is refused as GitHub refuses it.
+   */
+  const begin = (range: SelectedLineRange) => {
+    const place = commentPlaceOf(range);
+    if (place.startSide) {
+      toast.add({ title: 'Can’t comment on these lines', description: 'Select lines on one side of the diff to comment.' });
+      return;
+    }
+    setActive({ line: place.line, ...(place.startLine ? { startLine: place.startLine } : {}), side: place.side });
+  };
   const options: FileDiffOptions<Location, undefined> = {
     theme: theme ?? reviewDiffTheme(hunks),
     preferredHighlighter: DIFF_HIGHLIGHTER,
@@ -271,12 +286,13 @@ export function ReviewDiff({
     overflow: appearance.wrap ? 'wrap' : 'scroll',
     lineDiffType: appearance.inline,
     enableGutterUtility: !!commentCallbacks,
-    onGutterUtilityClick: commentCallbacks
-      ? (range) => setActive({ line: range.start, side: range.side === 'deletions' ? 'LEFT' : 'RIGHT' })
-      : undefined,
+    onGutterUtilityClick: commentCallbacks ? begin : undefined,
     onLineNumberClick: commentCallbacks
-      ? (event) => setActive({ line: event.lineNumber, side: event.annotationSide === 'deletions' ? 'LEFT' : 'RIGHT' })
+      ? (event) => begin({ start: event.lineNumber, end: event.lineNumber, side: event.annotationSide })
       : undefined,
+    // Dragging over line numbers selects them, with Changes' highlight; a range of them begins a comment on it.
+    enableLineSelection: !!commentCallbacks,
+    onLineSelected: commentCallbacks ? (range) => range && range.start !== range.end && begin(range) : undefined,
     onPostRender(node) {
       // Review checks jump to a line by these (findReviewLine): `data-file-path` is the topic's path, `data-line-number`
       // the new line where the row has one, and `data-base-line` the old line: on deleted rows, on the old column of a
@@ -335,13 +351,18 @@ export function ReviewDiff({
   const suggestionSource = (location: Location): SuggestionSource => {
     const problem = suggestionRangeProblem(location, diffLines);
     if (problem) return { problem };
-    const text = model.shown?.after.get(location.line);
-    return text === undefined ? { problem: 'This line’s text isn’t available here.' } : { lines: [text.replace(/\r$/, '')] };
+    const lines: string[] = [];
+    for (let n = location.startLine ?? location.line; n <= location.line; n++) {
+      const text = model.shown?.after.get(n);
+      if (text === undefined) return { problem: 'These lines’ text isn’t available here.' };
+      lines.push(text.replace(/\r$/, ''));
+    }
+    return { lines };
   };
   // The composer's draft key at a line: its text, and a chat-drafted suggestion for it, are kept by it.
   // The PR is in it too: a drafted suggestion is kept by it (components/DraftedSuggestion.tsx).
   const draftKeyOf = (location: Location) =>
-    `${source?.url ?? keyScope}:${filePath}:${slideIndex}:${location.side}:${location.line}`;
+    `${source?.url ?? keyScope}:${filePath}:${slideIndex}:${location.side}:${location.startLine ? `${location.startLine}-` : ''}${location.line}`;
   const suggestionKey = useSuggestionKey();
   /**
    * Suggest a change… from the slide's selection bar (#405, phase 5). A topic's composer is on one line, so a drafted
@@ -406,21 +427,31 @@ export function ReviewDiff({
         .map((note) => (
           <InlineCodeExplanation key={`${note.side}:${note.line}:${note.text}`} explanation={note} />
         ))}
-      {commentCallbacks && active_?.line === location.line && active_.side === location.side && (
+      {commentCallbacks && active_ && active_.line === location.line && active_.side === location.side && (
         <InlineCommentForm
-          draftKey={draftKeyOf(location)}
+          key={draftKeyOf(active_)}
+          draftKey={draftKeyOf(active_)}
+          label={
+            active_.startLine
+              ? `Comment on ${active_.side === 'LEFT' ? 'old' : 'new'} lines ${active_.startLine}–${active_.line}`
+              : undefined
+          }
           onCancel={() => setActive(null)}
-          suggestionSource={suggestionSource(location)}
+          suggestionSource={suggestionSource(active_)}
           onSubmit={async (body) => {
-            const lines = location.side === 'LEFT' ? model.shown?.before : model.shown?.after;
-            const target = suggestionSource(location).lines;
+            const where = active_;
+            const lines = where.side === 'LEFT' ? model.shown?.before : model.shown?.after;
+            const target = suggestionSource(where).lines;
+            const snippet: string[] = [];
+            for (let n = where.startLine ?? where.line; n <= where.line; n++)
+              snippet.push(lines?.get(n)?.replace(/\r$/, '') ?? '');
             await commentCallbacks.onAddComment({
               filePath,
-              ...location,
+              ...where,
               body,
               slideIndex,
-              hunkHeader: saved.headers.get(`${location.side}:${location.line}`) ?? (hunks.at(0)?.hunkHeader ?? ''),
-              codeSnippet: lines?.get(location.line)?.replace(/\r$/, '') ?? '',
+              hunkHeader: saved.headers.get(`${where.side}:${where.line}`) ?? (hunks.at(0)?.hunkHeader ?? ''),
+              codeSnippet: snippet.join('\n'),
               ...(target ? { targetLines: [...target] } : {}),
             });
             setActive(null);

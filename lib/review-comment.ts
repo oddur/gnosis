@@ -51,6 +51,26 @@ export function commentAnchor({ lines, first, hunks }: { lines?: readonly string
   return { line: end, ...(start !== end ? { startLine: start } : {}), side: side === 'b' ? 'LEFT' : 'RIGHT' };
 }
 
+/** A comment's place from a gutter selection: one side (`CommentAnchor`), or, dragged across a changed block, old to new. */
+export type CommentPlace = CommentAnchor & { startSide?: 'LEFT' };
+/**
+ * Where a comment on the selected lines goes, as Changes and Explanation diffs both place it: the selection's last line,
+ * with `startLine` for more than one. A drag from deleted lines to added ones (either way) is a two-sided range, from
+ * the old line to the new one, which only a local note can take: GitHub comments need lines from one side.
+ */
+export function commentPlaceOf(range: LineSelection): CommentPlace {
+  if (range.endSide && range.endSide !== range.side)
+    return {
+      line: range.side === 'additions' ? range.start : range.end,
+      startLine: range.side === 'additions' ? range.end : range.start,
+      side: 'RIGHT',
+      startSide: 'LEFT',
+    };
+  const start = Math.min(range.start, range.end),
+    line = Math.max(range.start, range.end);
+  return { line, ...(start !== line ? { startLine: start } : {}), side: range.side === 'deletions' ? 'LEFT' : 'RIGHT' };
+}
+
 /** How a composer opened for an item closed: saved, saved and on to the next item (⌘⇧↩), or cancelled. */
 export type CommentClose = 'saved' | 'next' | 'cancelled';
 let session: ((how: CommentClose) => void) | undefined;

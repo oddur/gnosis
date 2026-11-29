@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { closeReviewComment, commentAnchor, openReviewComment, reviewCommentOpen } from '../lib/review-comment';
+import { closeReviewComment, commentAnchor, commentPlaceOf, openReviewComment, reviewCommentOpen } from '../lib/review-comment';
 
 /** Enter comments on the item under review (lib/review-comment.ts). */
 
@@ -36,4 +36,19 @@ void test('a composer opened for the item under review hands back how it closed,
   closeReviewComment('next');
   closeReviewComment('cancelled');
   assert.deepEqual(closed, ['next'], 'A composer opened elsewhere closes without it');
+});
+
+void test('a gutter selection places its comment at its last line, as Changes and Explanation diffs both do', () => {
+  // One line: no range.
+  assert.deepEqual(commentPlaceOf({ start: 7, end: 7, side: 'additions' }), { line: 7, side: 'RIGHT' });
+  // Dragged down or up: the same range, ending at its last line.
+  assert.deepEqual(commentPlaceOf({ start: 3, end: 6, side: 'additions' }), { line: 6, startLine: 3, side: 'RIGHT' });
+  assert.deepEqual(commentPlaceOf({ start: 6, end: 3, side: 'additions', endSide: 'additions' }), { line: 6, startLine: 3, side: 'RIGHT' });
+  // Deleted lines: the old side.
+  assert.deepEqual(commentPlaceOf({ start: 10, end: 12, side: 'deletions' }), { line: 12, startLine: 10, side: 'LEFT' });
+  // A context line with no side reads as the new side.
+  assert.deepEqual(commentPlaceOf({ start: 4, end: 4 }), { line: 4, side: 'RIGHT' });
+  // Across a changed block, either way: old line to new line, which only a local note takes.
+  assert.deepEqual(commentPlaceOf({ start: 3, end: 5, side: 'deletions', endSide: 'additions' }), { line: 5, startLine: 3, side: 'RIGHT', startSide: 'LEFT' });
+  assert.deepEqual(commentPlaceOf({ start: 5, end: 3, side: 'additions', endSide: 'deletions' }), { line: 5, startLine: 3, side: 'RIGHT', startSide: 'LEFT' });
 });
