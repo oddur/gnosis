@@ -582,6 +582,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('create-review-comment', req),
   reviewCommentAction: (req: ReviewCommentAction): Promise<GitHubReviewThread> =>
     ipcRenderer.invoke('review-comment-action', req),
+  previewSuggestionCommit: (
+    req: import('../lib/suggestion-commit').SuggestionCommitRequest
+  ): Promise<import('../lib/suggestion-commit').SuggestionCommitPreview> => ipcRenderer.invoke('suggestion-commit-preview', req),
+  commitSuggestions: (
+    req: import('../lib/suggestion-commit').SuggestionCommitWrite
+  ): Promise<import('../lib/suggestion-commit').SuggestionCommitResult> => ipcRenderer.invoke('suggestion-commit', req),
   reviewThreadAction: (req: ReviewThreadAction): Promise<GitHubReviewThread> =>
     ipcRenderer.invoke('review-thread-action', req),
   onUpdateAvailable: (callback: (info: UpdateInfo) => void): void => {
@@ -609,6 +615,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('open-external', url),
   openLogsDirectory: (): Promise<void> => ipcRenderer.invoke('open-logs-directory'),
+  openInEditor: (
+    request: import('../lib/editor-preference').OpenInEditorRequest
+  ): Promise<import('../lib/editor-preference').OpenInEditorResult> => ipcRenderer.invoke('open-in-editor', request),
   openReviewPrompt: (id: string): Promise<void> => ipcRenderer.invoke('open-review-prompt', id),
   detectBinaryPath: (name: string): Promise<string> => ipcRenderer.invoke('detect-binary-path', name),
   checkCliInstalled: (provider: string, refresh = false): Promise<{ installed: boolean; resolvedPath: string }> =>

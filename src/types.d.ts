@@ -294,6 +294,12 @@ declare global {
       createReviewComment: (req: CreateReviewCommentRequest) => Promise<void>;
       reviewCommentAction: (req: ReviewCommentAction) => Promise<GitHubReviewThread>;
       reviewThreadAction: (req: ReviewThreadAction) => Promise<GitHubReviewThread>;
+      previewSuggestionCommit: (
+        req: import('../lib/suggestion-commit').SuggestionCommitRequest
+      ) => Promise<import('../lib/suggestion-commit').SuggestionCommitPreview>;
+      commitSuggestions: (
+        req: import('../lib/suggestion-commit').SuggestionCommitWrite
+      ) => Promise<import('../lib/suggestion-commit').SuggestionCommitResult>;
       onUpdateAvailable: (callback: (info: UpdateInfo) => void) => void;
       offUpdateAvailable: () => void;
       onUpdateStatus: (callback: (status: AppUpdateStatus) => void) => void;
@@ -308,6 +314,10 @@ declare global {
       onUpdateChannelChanged: (callback: (info: UpdateChannelInfo) => void) => () => void;
       openExternal: (url: string) => Promise<void>;
       openLogsDirectory: () => Promise<void>;
+      /** Open in editor (#405): a PR file at a line, from the repository's linked local clone. */
+      openInEditor: (
+        request: import('../lib/editor-preference').OpenInEditorRequest
+      ) => Promise<import('../lib/editor-preference').OpenInEditorResult>;
       openReviewPrompt: (id: string) => Promise<void>;
       detectBinaryPath: (name: string) => Promise<string>;
       checkCliInstalled: (provider: string, refresh?: boolean) => Promise<{ installed: boolean; resolvedPath: string }>;

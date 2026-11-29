@@ -230,3 +230,10 @@ export function parsePatchValidLines(patch: string): Set<string> {
 
   return valid;
 }
+
+/** Whether a rendered diff row is a before-side (old) line: a deletion, or a row in a split diff's old column only. */
+export function isBeforeDiffLine(line: HTMLElement) {
+  if (line.dataset.lineType === 'change-addition') return false;
+  if (line.dataset.lineType === 'change-deletion') return true;
+  return !!line.closest('[data-deletions]') && !line.closest('[data-additions]');
+}

@@ -2812,6 +2812,11 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
    ring's blue with a dark check when checked. */
 .changes-file-actions label { display:inline-flex; align-items:center; gap:6px; height:32px; padding-inline:6px; border-radius:6px; color:var(--file-fg); line-height:1; white-space:nowrap; cursor:pointer; }
 .changes-file-actions label:hover { background:var(--file-hover); }
+/* Open in editor (#405 phase 2): the line menu wraps the code without a box of its own. */
+.changes-code-menu { display:contents; }
+.open-in-editor-dialog { max-width:480px; }
+.open-in-editor-dialog code { font-family:var(--font-mono); font-size:inherit; overflow-wrap:anywhere; }
+.open-in-editor-hint { margin:0; font-size:var(--type-caption); color:var(--muted-foreground); }
 .changes-file-actions input[type=checkbox] { appearance:none; display:inline-grid; place-content:center; flex:none; width:15px; height:15px; margin:0; border:1.5px solid var(--file-control-line); border-radius:4px; background:transparent; cursor:pointer; }
 .changes-file-actions input[type=checkbox]::before { content:''; width:9px; height:9px; background:var(--file-bg); clip-path:polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%); transform:scale(0); }
 .changes-file-actions input[type=checkbox]:checked { border-color:var(--code-ring); background:var(--code-ring); }
@@ -4017,6 +4022,23 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .comment-suggestion-diff > ins { background:oklch(from var(--color-success) l c h / 12%); }
 .comment-suggestion-diff > ins > [aria-hidden] { color:var(--color-success); }
 .comment-suggestion-note { margin:0;padding:4px 8px;border-top:1px solid var(--border);font-size:var(--type-caption);color:var(--muted-foreground); }
+/* Applying a suggestion (#405): its actions under the diff, the reason when it can't, the batch bar and the confirmation. */
+.comment-suggestion-actions { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:6px 8px;border-top:1px solid var(--border);font-size:var(--type-caption);color:var(--muted-foreground); }
+.comment-suggestion-actions code { font-size:inherit; }
+/* Thread buttons read as links; these are the suggestion's own controls. */
+.comment-suggestion-actions [data-slot=button] { color:var(--foreground);text-decoration:none; }
+.comment-suggestion-label { margin-right:4px; }
+.comment-suggestion-reason { flex-basis:100%;margin:0;line-height:1.5; }
+.suggestion-batch-bar { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 16px;border-bottom:1px solid var(--border);background:var(--secondary);font-size:var(--type-control); }
+.suggestion-batch-bar > span { margin-right:auto;font-variant-numeric:tabular-nums; }
+.suggestion-commit-dialog { max-width:720px; }
+.suggestion-commit-body { gap:16px; }
+.suggestion-commit-file { display:flex;flex-direction:column;gap:8px;min-width:0; }
+.suggestion-commit-file > h3 { margin:0;font-size:var(--type-control);font-weight:600;overflow-wrap:anywhere; }
+.suggestion-commit-file .comment-suggestion { margin:0; }
+.suggestion-commit-file pre.comment-suggestion-diff { margin:0;padding:0;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--type-code);line-height:1.5; }
+.suggestion-commit-refusal { display:flex;flex-direction:column;align-items:flex-start;gap:8px;font-size:var(--type-control);line-height:1.5; }
+.suggestion-commit-refusal > p { margin:0;color:var(--color-danger); }
 
 .github-comment-body { overflow-wrap:anywhere; }
 .github-comment-body>:first-child { margin-top:0; }
