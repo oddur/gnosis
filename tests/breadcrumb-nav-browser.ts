@@ -939,12 +939,12 @@ void app.whenReady().then(async () => {
       assert.ok(pinned.stuck && pinned.live === 'scope', `${w.file}: the one hunk's header pins and follows the reader`);
       assert.equal(pinned.crumbs.at(-1), w.innermost, `${w.file}: the pinned breadcrumb names where the reader is`);
     }
-    // Every read of these paths, by PR, for the log. The check is on the PR under review (#150, "Fix reconnect"): how
-    // many other PRs the queue prepares in the background depends on how many rows fit on screen.
+    // Every read of these paths, by PR: the PR under review and the PRs the queue prepares in the background, which in
+    // this fixture list the same added and deleted files.
     const wholeReads = await js<string[]>(`window.navReadUrls.filter(r=>${JSON.stringify(wholeFiles.map((w) => w.path))}.includes(r.split(' ')[1]))`);
     console.log('Reads of added and deleted files, by PR:', JSON.stringify(wholeReads));
     assert.deepEqual(
-      wholeReads.filter((read) => read.startsWith('https://github.com/klang/engine/pull/150 ')).map((read) => read.split(' ')[1]),
+      wholeReads,
       [],
       'Added and deleted files read nothing: the patch is the file'
     );

@@ -17,6 +17,7 @@ import {
 } from './inspection-limits';
 import { inTreeOrder } from './tree-file-order';
 import { isMarkdownFile } from './markdown-review';
+import { patchWholeSide } from './syntax-contents';
 import { imageMimeType } from './review-images';
 
 /** IPC options for a read mode: queue preparation is `background`, a prediction carries its destination kind. */
@@ -48,7 +49,8 @@ export const inspectionData = createPrInspectionCache({
   restore: revisions => window.electronAPI.getPreparedInventories(revisions),
   changes: (r, refresh, mode, signal, recheck) => inventory(signal, requestId => window.electronAPI.getPrChanges(r.url, refresh, { revision: r, ...loadMode(mode), requestId, ...(recheck ? { recheck } : {}) })),
   commits: (r, refresh, mode, signal) => inventory(signal, requestId => window.electronAPI.getPrCommits(r.url, refresh, { revision: r, ...loadMode(mode), requestId })),
-  file: (snapshot, file, mode = true) => inspectionFiles.read(inspectionFileRequest(snapshot, file), mode),
+  // An added or deleted file whose patch is the whole file is ready as it is: Changes parses it from the patch.
+  file: (snapshot, file, mode = true) => (patchIsFile(file) ? Promise.resolve() : inspectionFiles.read(inspectionFileRequest(snapshot, file), mode)),
   // A patch preview shows code at once; Markdown needs its contents to render.
   fileReady: (snapshot, file) =>
     !!inspectionFiles.peek(inspectionFileRequest(snapshot, file)) || (!isMarkdownFile(file.path) && fileIsReady(snapshot, file)),
@@ -131,8 +133,14 @@ export function previewFor(key: string, file: PrChangeFile, contextLines = 3) {
   }
   return saved.value ?? undefined;
 }
+/**
+ * An added or deleted file whose patch is the whole side needs no read (lib/syntax-contents.ts `patchWholeSide`), as
+ * in Changes. Markdown is read anyway: its rendered view needs the contents.
+ */
+export const patchIsFile = (file: PrChangeFile) => !isMarkdownFile(file.path) && !!patchWholeSide(file);
 export function fileIsReady(snapshot: PrChanges, file: PrChangeFile) {
   return (
+    patchIsFile(file) ||
     !!inspectionFiles.peek(inspectionFileRequest(snapshot, file)) ||
     !!previewFor(
       `${snapshot.stackComparison ? `stack:${snapshot.stackComparison.key}:` : snapshot.comparison ? 'commit:' : ''}${fileRevisionKey(snapshot.url, file.path, snapshot.metadata.baseSha, snapshot.metadata.headSha)}`,
