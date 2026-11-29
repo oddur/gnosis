@@ -94,6 +94,39 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.mermaid-fullscreen svg')");
     await capture('legacy-mermaid');
     await click('Close');
+    // Code excerpts in a narrative (lib/explanation-excerpts.ts): the fixture's two resolvable fences show the PR's
+    // lines, the second clamped to its hunk, through the shared diff; the fence naming lines no hunk holds shows nothing.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&excerpts`);
+    await wait("document.querySelectorAll('.queue-item').length===7");
+    await js("window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:{kind:'review',reviewId:'workbench-review'}}))");
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    const excerptRows = `[...document.querySelectorAll('.review-narrative .explanation-excerpt')].map(e=>({head:e.querySelector('.changes-file-header .changes-file-stats').textContent,rows:[...(e.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-code] [data-line]')??[])].map(l=>l.getAttribute('data-line')+' '+l.getAttribute('data-line-type')+' '+l.textContent.trim())}))`;
+    await wait(`(${excerptRows}).length===2&&(${excerptRows}).every(e=>e.rows.length===4)`);
+    assert.deepEqual(await js(excerptRows), [
+      {
+        head: 'Lines 1–3 · +2−1',
+        rows: [
+          '1 context export async function dispatch(command) {',
+          '2 change-deletion return worker.run(command);',
+          '2 change-addition const slot = await queue.acquire();',
+          '3 change-addition try {',
+        ],
+      },
+      {
+        head: 'Lines 5–8 · +3−0',
+        rows: ['5 change-addition } finally {', '6 change-addition slot.release();', '7 change-addition }', '8 context }'],
+      },
+    ]);
+    assert.equal(
+      await js("document.querySelectorAll('.review-narrative pre.markdown-code-block').length"),
+      0,
+      'the unresolvable fence shows nothing, not its text'
+    );
+    assert.equal(
+      await js("document.querySelector('.review-narrative').textContent.includes('src/command-queue.ts:90')"),
+      false
+    );
     const galleryURL = (process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'd2.html');
     await loadWorkbenchPage(win, galleryURL);
     await wait("!!document.querySelector('.d2-preview svg')");
