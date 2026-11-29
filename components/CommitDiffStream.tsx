@@ -3,6 +3,7 @@ import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, useCallba
 import type { PrChangeFile } from '../lib/pr-changes';
 import { useVirtualizerSettled } from '../lib/test-settled';
 import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor } from '../lib/diff-layout';
+import { streamHolds } from '../lib/jump-retry';
 
 export interface CommitDiffStreamHandle {
   scrollToFile: (key: string) => void;
@@ -53,9 +54,10 @@ export function CommitDiffStream({
     return () => observer.disconnect();
   }, [!!header]);
   const initial = useRef(initialPosition);
-  const pending = useRef<{ key: string; offset: number; until: number; focus?: boolean; placed?: string } | undefined>(
-    initial.current.key ? { ...initial.current, until: Date.now() + 1500 } : undefined
-  );
+  // The file whose top the stream holds in place, until the hold ends (lib/jump-retry.ts `streamHolds`).
+  const pending = useRef<
+    { key: string; offset: number; asked: number; placedAt?: number; focus?: boolean; placed?: string } | undefined
+  >(initial.current.key ? { ...initial.current, asked: Date.now() } : undefined);
   const current = useRef({ files, onPosition });
   current.current = { files, onPosition };
   const [focused, setFocused] = useState<string>();
@@ -109,7 +111,7 @@ export function CommitDiffStream({
     const index = current.current.files.findIndex((f) => f.key === key);
     if (index < 0) return;
     stopFollowing.current?.();
-    pending.current = { key, offset, focus, until: Date.now() + 1500 };
+    pending.current = { key, offset, focus, asked: Date.now() };
     // Publish the target even if scrolling does not move the viewport. A layout
     // effect may have restored the previous position before this deferred jump.
     current.current.onPosition(key, offset);
@@ -143,14 +145,15 @@ export function CommitDiffStream({
     if (pending.current) return;
     const top = viewport.current?.scrollTop ?? 0;
     const item = virtual.getVirtualItems().find(row => row.end > top + 2);
-    if (item) pending.current = { key: String(item.key), offset: top - item.start, until: Date.now() + 1500 };
+    if (item) pending.current = { key: String(item.key), offset: top - item.start, asked: Date.now() };
   } }));
   useLayoutEffect(() => {
     const target = pending.current;
     if (!target) return;
-    if (Date.now() > target.until) {
-      return;
-    }
+    // A row a slow machine has not rendered yet is still waited for, not given up on after a fixed time.
+    // An ended hold stays the remembered place until the reader moves (as before #447): dropping it made the stream
+    // report the row at its top instead, which re-rendered the view on every scroll frame and lost a file placed short.
+    if (!streamHolds(target, Date.now())) return;
     const index = files.findIndex((f) => f.key === target.key);
     if (index < 0) {
       pending.current = undefined;
@@ -171,7 +174,11 @@ export function CommitDiffStream({
       el.scrollTop = wanted;
       // Landed: done until the row moves. Short, because the stream is not yet tall enough (rows below still at their
       // estimates), or at its end: tried again once the stream's height changes, not on every render.
-      target.placed = Math.abs(el.scrollTop - wanted) <= 1 ? placement : `${placement}:${el.scrollHeight}`;
+      const landed = Math.abs(el.scrollTop - wanted) <= 1;
+      // A placement that fell short is at the stream's end, as far as it scrolls: that counts as placed too, or a file
+      // near the end would be held for JUMP_CEILING_MS, undoing later scrolls whenever a row moves.
+      target.placedAt ??= Date.now();
+      target.placed = landed ? placement : `${placement}:${el.scrollHeight}`;
     }
     if (el) {
       if (target.focus) {

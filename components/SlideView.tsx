@@ -14,7 +14,7 @@ import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from 'reac
 import { ArrowRight, Check, Copy, CopyX } from 'lucide-react';
 import { WorkbenchIcon } from './WorkbenchIcon';
 import { Button } from '@/components/ui/button';
-import { findReviewLine, openReviewLine, reviewDiffTheme } from './ReviewDiff';
+import { findReviewLine, openReviewLine, reviewDiffTheme, reviewLinesPending } from './ReviewDiff';
 import { markHere } from '@/lib/diff-here';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
 import { ReviewFileDiscussion } from './ReviewFileDiscussion';
@@ -159,6 +159,8 @@ function formatFileAge(lastModified: string | null | undefined): string | null {
 
 // Inline click affordance for a single anchored check — dotted
 // underline in brand claret so it reads as a quiet link.
+/** How long a jump to a line waits for its file's diff to draw its rows before it says the line is missing. */
+const LINES_PENDING_MS = 3_000;
 const clickableCheckClass =
   'cursor-pointer underline decoration-dotted decoration-[var(--ring)]/50 underline-offset-4 hover:decoration-[var(--ring)]';
 
@@ -589,16 +591,33 @@ export function SlideView({
   // never render a clickable-looking check that will silently fail.
   const anchorable = useMemo(() => buildAnchorableSet(slide.diffHunks), [slide.diffHunks]);
 
+  // The latest jump to a check's line. A jump still waiting for its line stops once a newer one starts, the slide
+  // changes or the view unmounts, so an older click can't scroll and mark after a newer one.
+  const checkJump = useRef(0);
+  useEffect(
+    () => () => {
+      checkJump.current++;
+    },
+    [slide.id]
+  );
   const handleCheckClick = useCallback(
-    (check: ReviewCheck) => {
+    (check: ReviewCheck, waiting?: { token: number; since: number }) => {
       if (!check.filePath || !check.startLine) return;
+      const token = waiting?.token ?? ++checkJump.current;
+      const current = () => checkJump.current === token;
+      if (!current()) return;
       if (onInspectCode) {
         onInspectCode(check.filePath, check.startLine);
         return;
       }
       const filePath = check.filePath;
+      // Read again on each try: the code pane can be replaced while a jump waits for its rows.
       const container = rightPanelRef.current;
-      if (!container) return;
+      if (!container?.isConnected) {
+        // A waiting jump whose pane went away says so, rather than dropping the click.
+        if (waiting) setAnchorMiss({ filePath, line: check.startLine, at: Date.now() });
+        return;
+      }
 
       const target = findReviewLine(container, check.filePath, check.startLine);
 
@@ -607,11 +626,21 @@ export function SlideView({
         if (openReviewLine(container, check.filePath, check.startLine)) {
           let frames = 0;
           const retry = () => {
-            if (findReviewLine(container, filePath, check.startLine as number)) handleCheckClickRef.current(check);
+            if (!current()) return;
+            if (findReviewLine(container, filePath, check.startLine as number)) handleCheckClickRef.current(check, { token, since: performance.now() });
             else if (frames++ < 30) requestAnimationFrame(retry);
             else setAnchorMiss({ filePath, line: check.startLine as number, at: Date.now() });
           };
           requestAnimationFrame(retry);
+          return;
+        }
+        // The file's diff is still drawing its rows (#447: a mechanism's Show supporting code, clicked as the code
+        // opened, found no line and marked nothing). Try again once it has drawn them, not after a fixed number of frames.
+        const since = waiting?.since ?? performance.now();
+        if (reviewLinesPending(container, filePath, check.startLine) && performance.now() - since < LINES_PENDING_MS) {
+          requestAnimationFrame(() => {
+            if (current()) handleCheckClickRef.current(check, { token, since });
+          });
           return;
         }
         setAnchorMiss({ filePath: check.filePath, line: check.startLine, at: Date.now() });
@@ -626,7 +655,7 @@ export function SlideView({
       requestAnimationFrame(() => {
         // Expanding a file can replace the diff's line nodes. Resolve after that render.
         const line = findReviewLine(container, filePath, check.startLine as number);
-        if (!line?.isConnected) return;
+        if (!line?.isConnected || !current()) return;
         line.scrollIntoView({ behavior: 'smooth', block: 'center' });
         // The same "here" as a pinned crumb's jump in Changes (lib/diff-here.ts).
         markHere([line]);
@@ -1063,6 +1092,8 @@ export function SlideView({
             data-file-run={run}
             data-new-ranges={ranges?.new}
             data-old-ranges={ranges?.old}
+            // A rename-only or binary change draws no rows: a jump into it doesn't wait for them (reviewLinesPending).
+            data-no-lines={hunks.some((hunk) => hunk.content.trim()) ? undefined : ''}
             data-code-theme={codeTheme}
             style={{
               containIntrinsicBlockSize: `auto ${expanded ? (fileEstimates.get(key) ?? 48) : 48}px`,

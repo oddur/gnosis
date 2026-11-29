@@ -79,6 +79,42 @@ const info = (run: ApiRun): WorkflowRunInfo => ({
   url: run.html_url,
   event: run.event,
 });
+/**
+ * Runs from each network listing, kept briefly in memory so the graph can use a run the list just returned instead of
+ * reading it again. Only runs that report `referenced_workflows` are kept: without that field the graph cannot know
+ * which reusable workflows the run used, so it reads the run. An empty list is checked against the workflow's jobs.
+ */
+const LISTED_RUN_MS = 5_000;
+interface Listed {
+  headSha: string;
+  /** When the list request started, and the cache generation then: the copy is no newer than either. */
+  at: number;
+  version: number | undefined;
+  runs: Map<number, ApiRun>;
+}
+/** One listing per PR, and none older than five seconds once another listing arrives. */
+const listings = new WeakMap<Octokit, Map<string, Listed>>();
+function remember(client: Octokit, input: CheckTarget, started: Omit<Listed, 'headSha' | 'runs'>, runs: readonly unknown[]) {
+  let byUrl = listings.get(client);
+  if (!byUrl) listings.set(client, (byUrl = new Map<string, Listed>()));
+  for (const [url, listed] of byUrl) if (Date.now() - listed.at > LISTED_RUN_MS) byUrl.delete(url);
+  const usable = (runs as ApiRun[]).filter((run) => Array.isArray(run.referenced_workflows));
+  byUrl.set(input.url, { ...started, headSha: input.headSha, runs: new Map(usable.map((run) => [run.id, run])) });
+}
+/** The run as a listing at most five seconds old returned it, from this cache generation. */
+function listedRun(client: Octokit, input: CheckTarget, runId: number): ApiRun | undefined {
+  const listed = listings.get(client)?.get(input.url);
+  if (
+    !listed ||
+    listed.headSha !== input.headSha ||
+    Date.now() - listed.at > LISTED_RUN_MS ||
+    listed.version !== githubCacheFor(client)?.version()
+  )
+    return;
+  return listed.runs.get(runId);
+}
+const callsReusable = (jobs: readonly WorkflowDefinitionJob[]): boolean =>
+  jobs.some((job) => !!job.uses || callsReusable(job.children ?? []));
 const jobCountKey = (input: CheckTarget, run: WorkflowRunInfo) =>
   `workflow-job-count:v1:${input.url}@${input.headSha}:${run.id}:${run.attempt}`;
 interface JobCount {
@@ -110,6 +146,7 @@ export async function readWorkflowRuns(
         key,
         25_000,
         async () => {
+          const started = { at: Date.now(), version: cache?.version() };
           const { data } = await client.actions.listWorkflowRunsForRepo({
             owner,
             repo,
@@ -117,6 +154,7 @@ export async function readWorkflowRuns(
             per_page: 100,
             headers: { 'cache-control': 'no-cache' },
           });
+          remember(client, input, started, data.workflow_runs);
           const runs = data.workflow_runs.filter(
             (run) =>
               run.head_sha === input.headSha &&
@@ -406,12 +444,19 @@ async function readGraph(
       dataKey,
       finished ? Infinity : 25_000,
       async () => {
-        const { data: run } = await client.actions.getWorkflowRun({
-          owner,
-          repo,
-          run_id: input.runId,
-          headers: { 'cache-control': 'no-cache' },
-        });
+        // The list read above usually returned this run moments ago. Read it again when that copy is older, or when
+        // the reader asked for fresh data: the list read above is not forced, so its copy can predate the request.
+        const readRun = async () =>
+          (
+            await client.actions.getWorkflowRun({
+              owner,
+              repo,
+              run_id: input.runId,
+              headers: { 'cache-control': 'no-cache' },
+            })
+          ).data;
+        const listed = options.force ? undefined : listedRun(client, input, input.runId);
+        const run = listed ?? (await readRun());
         if (run.head_sha !== input.headSha)
           throw Error('This workflow belongs to another commit. Open its current results.');
         const runInfo = info(run);
@@ -452,10 +497,18 @@ async function readGraph(
             if (page === 5) warnings.push('Showing the first 500 jobs. Open GitHub for the full run.');
           }
         };
-        const [, resolved] = await Promise.all([
+        let [, resolved] = await Promise.all([
           loadJobs(),
           resolvedDefinitions(client, owner, repo, runInfo, run.referenced_workflows ?? []),
         ]);
+        // A listed run that reports no reusable-workflow pins is trusted only for a workflow that calls none. Otherwise
+        // the run itself says which pins it used: a wrong graph for a finished run would be cached for good.
+        if (listed && !listed.referenced_workflows?.length && callsReusable(resolved.jobs)) {
+          const fresh = await readRun();
+          if (fresh.head_sha !== input.headSha)
+            throw Error('This workflow belongs to another commit. Open its current results.');
+          resolved = await resolvedDefinitions(client, owner, repo, runInfo, fresh.referenced_workflows ?? []);
+        }
         return {
           run: runInfo,
           jobs,

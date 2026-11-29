@@ -59,7 +59,7 @@ import { createConflictResolutionService } from './conflict-resolution-service';
 import { validateConflictRequest, type ConflictRequest } from '../lib/conflict-resolution';
 import { parseGitHubSyncInterest } from '../lib/github-sync';
 import { createGitHubSyncService, type GitHubSyncRead } from './github-sync-service';
-import { getPrMetadataBatch, readMetadataLike } from '../lib/pr-metadata-graphql';
+import { getPrMetadataBatch, prStatusFromGraph, readMetadataLike, readPrStatusGraph, type PrStatusAnswer } from '../lib/pr-metadata-graphql';
 import { mapBounded } from '../lib/bounded';
 import { createOptimisticService } from './optimistic-service';
 import { createPrMetadataWriteService } from './pr-metadata-write-service';
@@ -2318,6 +2318,7 @@ const prStatus = createPrStatusService({
   reviews: getReviewStatus,
   checks: readPrChecks,
   signals: (client, requests, options) => getQueueSignals(client, requests, options),
+  pull: readPrStatusGraph,
 });
 
 async function fetchPrStatus(prUrl: string, force = false, expectedHead?: string): Promise<PrStatus | null> {
@@ -5378,6 +5379,21 @@ function invalidateAfterGitHubWrite(urls: string[], kinds: GitHubSyncKind[], fol
   if (followUpKinds.length) githubSync.invalidate(urls, followUpKinds, { followUp: true });
   void githubSync.tick();
 }
+/** A write follow-up's fresh metadata read, published. The reader's own change is read, not news. */
+function publishWriteMetadata(url: string, value: PrMetadata, action: GitHubWriteAction) {
+  // No notification and no unread mark for the reader's own change. Changes made on GitHub are news.
+  if (action !== 'external') workbench.updatePrMetadata(value, true);
+  publishGitHubUpdates([{ kind: 'metadata', url, value }]);
+  return value;
+}
+/** A write follow-up's signals, published when they were read after `startedAt`. */
+function publishWriteSignals(value: QueueSignals | undefined, startedAt: number) {
+  // The service answers a failed read with the saved copy. That is not news from GitHub.
+  if (!value || value.checkedAt < startedAt) return;
+  if (cachedLogin && workbench.observeReadSignals(cachedLogin, [value])) readStateChanged();
+  publishGitHubUpdates([{ kind: 'signals', url: value.url, value }]);
+  return value;
+}
 const githubWrites = createGitHubWriteRefresher({
   active: () => !!cachedToken && syncEnabled(),
   account: () => cachedToken,
@@ -5399,22 +5415,45 @@ const githubWrites = createGitHubWriteRefresher({
       // new comment or a deletion.
       const value = await withGitHubPriority(priority, () => readMetadataLike(client, target.url, before?.metadata,
         () => getPrMetadata(client, owner, repo, pullNumber, true)), { automatic: false });
-      if (token !== cachedToken) return;
-      // The reader's own change is read, not news: no notification and no unread mark. Changes made on GitHub are news.
-      if (action !== 'external') workbench.updatePrMetadata(value, true);
-      publishGitHubUpdates([{ kind: 'metadata', url: target.url, value }]);
-      return value;
+      return token === cachedToken ? publishWriteMetadata(target.url, value, action) : undefined;
     }
     if (!target.headSha) return;
     const startedAt = Date.now();
     const headSha = target.headSha;
     const value = (await withGitHubPriority(priority,
       () => getQueueSignals(client, [{ url: target.url, headSha }], { force: true, active: true }), { automatic: false })).at(0);
-    // The service answers a failed read with the saved copy. That is not news from GitHub.
-    if (token !== cachedToken || !value || value.checkedAt < startedAt) return;
-    if (cachedLogin && workbench.observeReadSignals(cachedLogin, [value])) readStateChanged();
-    publishGitHubUpdates([{ kind: 'signals', url: target.url, value }]);
-    return value;
+    return token === cachedToken ? publishWriteSignals(value, startedAt) : undefined;
+  },
+  // Writes that probe both read them in one step. Metadata must come from the baseline's API, since a comment count
+  // compares only with a count from the same API (`seenInMetadata`). With a GraphQL baseline the signals query also
+  // reads the PR (`withPull`): one request. With a REST baseline, REST metadata and the signals load side by side.
+  readBoth: async (target, phase, action, before) => {
+    const token = cachedToken;
+    if (!token) return {};
+    const client = getGitHubClient(token);
+    const priority = phase === 'immediate' ? 'interactive' : 'foreground';
+    const { owner, repo, pullNumber } = parsePrUrl(target.url);
+    const rest = () => withGitHubPriority(priority, () => getPrMetadata(client, owner, repo, pullNumber, true), { automatic: false });
+    const graph = before?.metadata?.source === 'graphql';
+    const startedAt = Date.now();
+    let answer: PrStatusAnswer | undefined;
+    const [signals, restMetadata] = await Promise.all([
+      withGitHubPriority(priority, () => getQueueSignals(client, [target], {
+        force: true, active: true, ...(graph ? { withPull: (value: PrStatusAnswer) => { answer = value; } } : {}),
+      }), { automatic: false }).then((values) => values.at(0), () => undefined),
+      graph ? Promise.resolve(undefined) : rest().catch(() => undefined),
+    ]);
+    if (token !== cachedToken) return {};
+    let metadata = restMetadata ?? (graph ? prStatusFromGraph(client, answer).metadata : undefined);
+    // GraphQL could not give it exactly, or the query failed: REST, as `read` falls back. A failed fallback still
+    // keeps the fresh signals.
+    // A rate limit is never answered with another request.
+    if (!metadata && graph && !answer?.limited) metadata = await rest().catch(() => undefined);
+    if (token !== cachedToken) return {};
+    return {
+      ...(metadata ? { metadata: publishWriteMetadata(target.url, metadata, action) } : {}),
+      signals: publishWriteSignals(signals, startedAt),
+    };
   },
   blockedUntil: () => (cachedToken ? githubClients.backoff(cachedToken, false, ['core', 'graphql'])?.retryAt : undefined),
   refreshed: event => {

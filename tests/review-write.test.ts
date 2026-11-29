@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createGitHubClientPool } from '../lib/github-client';
 import { createReviewComment, submitPrReview, validCommentRange, validSuggestionRange } from '../src/review-write-service';
 import { parsePatchValidLines } from '../lib/diff-lines';
+import { requestBarrier } from './request-barrier';
 const request = {
   prUrl: 'https://github.com/o/r/pull/2',
   headSha: 'head',
@@ -228,4 +229,64 @@ void test('a suggestion that left the diff stops the review instead of folding i
   // Alone, the same suggestion on lines outside the diff is refused too.
   await assert.rejects(createReviewComment(h.client, { ...request, line: 99, startLine: undefined, body: '```suggestion\nx\n```' }), /outside/);
   assert.equal(h.writes.length, 0);
+});
+
+/** A PR of `fileCount` files that records each request and how many run at once. */
+function pagedPr(fileCount: number, options: { state?: string; count?: number; together?: number[] } = {}) {
+  const log: string[] = [];
+  const hold = requestBarrier(options.together ?? []);
+  const client = createGitHubClientPool({
+    fetch: (async (url: string, init: RequestInit) => {
+      const path = new URL(url);
+      let data: unknown;
+      if (init.method === 'POST') {
+        log.push('POST');
+        data = { html_url: 'https://github.com/o/r/pull/2#comment', node_id: 'C' };
+      } else {
+        await hold();
+        if (path.pathname.endsWith('/files')) {
+          const page = Number(path.searchParams.get('page'));
+          log.push(`files:${page}`);
+          data = Array.from({ length: Math.max(0, Math.min(100, fileCount - (page - 1) * 100)) }, (_, i) => ({
+            filename: `f${(page - 1) * 100 + i}.ts`,
+            patch: '@@ -2,3 +2,3 @@\n context\n-old\n+new\n end',
+          }));
+        } else {
+          log.push('pull');
+          data = {
+            title: 'Test',
+            user: { login: 'author' },
+            base: { ref: 'main', sha: 'base', repo: { full_name: 'o/r' } },
+            head: { ref: 'feature', sha: 'head', repo: { full_name: 'o/r' } },
+            state: options.state ?? 'open',
+            merged: false,
+            changed_files: options.count ?? fileCount,
+          };
+        }
+      }
+      return new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch,
+  }).client('pages');
+  return { client, log };
+}
+
+void test('posting checks the revision twice around the line inventory, and loads a large PR’s file pages together', { timeout: 5_000 }, async () => {
+  // The check and page 1 are held until both have started; then pages 2 and 3, likewise.
+  const p = pagedPr(250, { together: [2, 2] });
+  await createReviewComment(p.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined });
+  assert.deepEqual(p.log.slice(0, 2).sort(), ['files:1', 'pull'], 'The first check and the first page run together');
+  assert.deepEqual(p.log.slice(2, 4).sort(), ['files:2', 'files:3'], 'The other pages load together');
+  assert.deepEqual(p.log.slice(4), ['pull', 'POST'], 'A last head check comes right before the write');
+});
+
+void test('a lagging file count never leaves files out, and a failed revision check reads no more pages', async () => {
+  // GitHub counts 150 files but lists 250: a full page is never the end.
+  const lagging = pagedPr(250, { count: 150 });
+  await createReviewComment(lagging.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined });
+  assert.deepEqual(lagging.log.filter((entry) => entry.startsWith('files')).sort(), ['files:1', 'files:2', 'files:3']);
+  assert.equal(lagging.log.at(-1), 'POST');
+
+  const closed = pagedPr(250, { state: 'closed' });
+  await assert.rejects(createReviewComment(closed.client, { ...request, path: 'f249.ts', line: 3, startLine: undefined }), /no longer open/);
+  assert.deepEqual(closed.log.sort(), ['files:1', 'pull']);
 });
