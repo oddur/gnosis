@@ -57,6 +57,8 @@ function harness(
   });
   return { calls, pool };
 }
+/** The PR's revision, which every reply query reads beside the threads. */
+const replyRevision = { pr: { pullRequest: { headRefOid: 'head', baseRefOid: 'base' } } };
 const pr = (threads: unknown) => ({
   data: { repository: { pullRequest: { headRefOid: 'head', baseRefOid: 'base', reviewThreads: threads } } },
 });
@@ -66,9 +68,12 @@ void test('threads and replies paginate fully, coalesce file reads, cache briefl
     // Long threads read their next reply page together, one alias per thread.
     if (query.includes('ThreadReplies'))
       return response({
-        data: Object.fromEntries(
+        data: {
+          ...replyRevision,
+          ...Object.fromEntries(
           [...query.matchAll(/(t\d+): node\(/g)].map(([, alias]) => [alias, { comments: page([{ ...comment, id: 'C2', databaseId: 102 }]) }])
         ),
+        },
       });
     return response(
       pr(
@@ -556,9 +561,12 @@ void test('long threads read their remaining replies in one aliased query', asyn
       const aliases = [...query.matchAll(/(t\d+): node\(id:"([^"]+)"\)/g)];
       replies.push(aliases.map(([, , id]) => id).join(','));
       return response({
-        data: Object.fromEntries(
+        data: {
+          ...replyRevision,
+          ...Object.fromEntries(
           aliases.map(([, alias, id]) => [alias, { comments: page([{ ...comment, id: `${id}-reply`, databaseId: 200 }]) }])
         ),
+        },
       });
     }
     return response(
@@ -652,4 +660,199 @@ void test('a preload rate limit does not fail a PR whose read was already in fli
   assert.equal(first.status, 'fulfilled', 'the in-flight read answers it');
   assert.equal(second.status, 'rejected');
   await inFlight;
+});
+
+void test('feedback lists page together: each request reads the next page of every list that still has one', async () => {
+  const feedbackQueries: string[] = [];
+  const submitted = { ...comment, state: 'COMMENTED', submittedAt: comment.createdAt };
+  const pages: Record<string, Record<string, ReturnType<typeof page>>> = {
+    comments: { c1: page([{ ...comment, id: 'IC2' }], 'c2'), c2: page([{ ...comment, id: 'IC3' }]) },
+    reviews: { r1: page([{ ...submitted, id: 'R2' }]) },
+  };
+  const h = harness((query) => {
+    if (query.includes('query FeedbackPage')) {
+      feedbackQueries.push(query);
+      const pullRequest = Object.fromEntries(
+        [...query.matchAll(/(\w+)\(first:100,after:"([^"]+)"\)/g)].map(([, field, after]) => [field, pages[field][after]])
+      );
+      return response({ data: { repository: { pullRequest: { headRefOid: 'head', baseRefOid: 'base', ...pullRequest } } } });
+    }
+    return response({
+      data: {
+        repository: {
+          pullRequest: {
+            headRefOid: 'head',
+            baseRefOid: 'base',
+            viewerCanUpdate: true,
+            state: 'OPEN',
+            comments: page([{ ...comment, id: 'IC1' }], 'c1'),
+            reviews: page([{ ...submitted, id: 'R1' }], 'r1'),
+            reviewRequests: page([{ requestedReviewer: { login: 'maya' } }]),
+            reviewThreads: page([{ ...thread, comments: page([comment]) }]),
+          },
+        },
+      },
+    });
+  });
+  const service = createReviewThreadService(() => 0);
+  const result = await service.list(h.pool.client('one'), 'https://github.com/o/r/pull/1');
+  // Before: comments and reviews paged in separate requests, 2 + 1. Now the slowest list sets the count.
+  assert.equal(feedbackQueries.length, 2);
+  assert.equal(h.calls.length, 3);
+  assert.match(feedbackQueries[0], /comments\(first:100,after:"c1"\).*reviews\(first:100,after:"r1"\)/);
+  assert.doesNotMatch(feedbackQueries[0], /reviewRequests\(/, 'a list without more pages is not read again');
+  assert.doesNotMatch(feedbackQueries[1], /reviews\(/);
+  assert.ok(result.feedback);
+  assert.deepEqual(result.feedback.comments.map((c) => c.id), ['IC1', 'IC2', 'IC3']);
+  assert.deepEqual(result.feedback.reviews.map((r) => r.id), ['R1', 'R2']);
+  assert.deepEqual(result.feedback.requestedReviewers, ['maya']);
+});
+
+void test('a missing feedback page fails the read; nothing incomplete is saved', async () => {
+  const h = harness((query) =>
+    query.includes('query FeedbackPage')
+      ? response({ data: { repository: { pullRequest: { headRefOid: 'head', baseRefOid: 'base', comments: page([]) } } } })
+      : response({
+          data: {
+            repository: {
+              pullRequest: {
+                headRefOid: 'head',
+                baseRefOid: 'base',
+                comments: page([comment], 'c1'),
+                reviews: page([], 'r1'),
+                reviewRequests: page([]),
+                reviewThreads: page([{ ...thread, comments: page([comment]) }]),
+              },
+            },
+          },
+        })
+  );
+  const service = createReviewThreadService(() => 0);
+  const client = h.pool.client('one');
+  await assert.rejects(service.list(client, review.prUrl), /Some feedback is unavailable/);
+  assert.equal(service.cached(client, review.prUrl), undefined);
+});
+
+void test('long threads from every thread page share one reply query', async () => {
+  const replies: string[] = [];
+  const h = harness((query, vars) => {
+    if (query.includes('ThreadReplies')) {
+      const aliases = [...query.matchAll(/(t\d+): node\(id:"([^"]+)"\)/g)];
+      replies.push(aliases.map(([, , id]) => id).join(','));
+      return response({
+        data: {
+          ...replyRevision,
+          ...Object.fromEntries(
+          aliases.map(([, alias, id]) => [alias, { comments: page([{ ...comment, id: `${id}-reply`, databaseId: 200 }]) }])
+        ),
+        },
+      });
+    }
+    const long = (id: string) => ({ ...thread, id, comments: page([comment], 'more') });
+    return response(
+      pr(
+        vars.cursor
+          ? page([long('T3'), { ...thread, id: 'T4', comments: page([comment]) }])
+          : page([long('T1'), long('T2')], 'thread-page')
+      )
+    );
+  });
+  const service = createReviewThreadService(() => 0);
+  const result = await service.list(h.pool.client('one'), review.prUrl);
+  // 3 long threads over 2 thread pages: before 2 pages + 2 reply queries, now 2 pages + 1 reply query.
+  assert.equal(h.calls.length, 3);
+  assert.deepEqual(replies, ['T1,T2,T3']);
+  assert.deepEqual(
+    result.threads.map((t) => t.comments.map((c) => c.id)),
+    [['C1', 'T1-reply'], ['C1', 'T2-reply'], ['C1', 'T3-reply'], ['C1']]
+  );
+});
+
+
+/** A client whose GraphQL answers come straight from `answer`, with no request pipeline between them and the service. */
+function rawClient(answer: (query: string) => unknown) {
+  const queries: string[] = [];
+  const client = {
+    request: async (_route: string, input: { query: string }) => {
+      queries.push(input.query);
+      return { data: await answer(input.query) };
+    },
+  } as unknown as Parameters<ReturnType<typeof createReviewThreadService>['list']>[0];
+  return { client, queries };
+}
+const feedbackFirstPage = (threads: unknown, reviews = page<unknown>([])) => ({
+  data: {
+    repository: {
+      pullRequest: {
+        headRefOid: 'head',
+        baseRefOid: 'base',
+        comments: page([comment], 'c1'),
+        reviews,
+        reviewRequests: page([]),
+        reviewThreads: threads,
+      },
+    },
+  },
+});
+const kind = (query: string) => /query (\w+)/.exec(query)?.[1];
+
+void test('feedback pages fail the read when the head moved or the PR is unreadable, but not when only the base moved', async () => {
+  const read = (pullRequest: unknown) => {
+    const service = createReviewThreadService(() => 0);
+    const { client } = rawClient((query) =>
+      query.includes('query FeedbackPage')
+        ? { data: { repository: { pullRequest } } }
+        : feedbackFirstPage(page([{ ...thread, comments: page([comment]) }]))
+    );
+    return { result: service.list(client, review.prUrl), cached: () => service.cached(client, review.prUrl) };
+  };
+  for (const [pullRequest, message] of [
+    [{ headRefOid: 'pushed', comments: page([]) }, /PR changed while loading/],
+    [null, /Some feedback is unavailable/],
+  ] as const) {
+    const failed = read(pullRequest);
+    await assert.rejects(failed.result, message);
+    assert.equal(failed.cached(), undefined, 'nothing incomplete is saved');
+  }
+  // Comments, reviews and requests do not depend on the base: a busy base branch does not fail the read.
+  const based = read({ headRefOid: 'head', comments: page([{ ...comment, id: 'C9' }]) });
+  assert.deepEqual((await based.result).feedback?.comments.map((c) => c.id), ['C1', 'C9']);
+});
+
+void test('a push while the long threads load their replies fails the read', async () => {
+  const service = createReviewThreadService(() => 0);
+  const { client, queries } = rawClient((query) =>
+    query.includes('ThreadReplies')
+      ? {
+          data: {
+            pr: { pullRequest: { headRefOid: 'pushed', baseRefOid: 'base' } },
+            t0: { comments: page([{ ...comment, id: 'C2' }]) },
+          },
+        }
+      : pr(page([{ ...thread, comments: page([comment], 'more') }]))
+  );
+  await assert.rejects(service.list(client, review.prUrl), /PR changed while loading/);
+  assert.deepEqual(queries.map(kind), ['ReviewThreads', 'ThreadReplies']);
+  assert.match(queries[1], /pr: repository\(owner:\$owner,name:\$repo\) \{ pullRequest\(number:\$number\) \{ headRefOid baseRefOid \} \}/);
+  assert.equal(service.cached(client, review.prUrl), undefined);
+});
+
+void test('a failed side stops the other side before its next request', async () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const { client, queries } = rawClient(async (query) => {
+    if (query.includes('ThreadReplies')) return { errors: [{ message: 'Could not resolve to a node' }] };
+    if (query.includes('query FeedbackPage')) {
+      // Held until the reply query has failed. It reports another page, which a running loop would read next.
+      await held;
+      return { data: { repository: { pullRequest: { headRefOid: 'head', comments: page([], 'c2') } } } };
+    }
+    return feedbackFirstPage(page([{ ...thread, comments: page([comment], 'more') }]));
+  });
+  await assert.rejects(createReviewThreadService(() => 0).list(client, review.prUrl), /Could not resolve/);
+  assert.deepEqual(queries.map(kind), ['ReviewThreads', 'ThreadReplies', 'FeedbackPage']);
+  release();
+  // No request pipeline sits between the mock and the service, so one macrotask turn drains the feedback loop.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(queries.map(kind), ['ReviewThreads', 'ThreadReplies', 'FeedbackPage'], 'no request after the failure');
 });

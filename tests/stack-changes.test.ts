@@ -461,3 +461,55 @@ void test('an earlier pair that lacks its parent commits is reported before a la
   });
   await assert.rejects(service.read(pool.client('order'), stack), /PR #2 does not include the current commits from PR #1/);
 });
+
+void test('each pair’s merge base is read at the same time as the others', { timeout: 5000 }, async () => {
+  const three = [1, 2, 3].map(
+    (n) =>
+      ({
+        ...members[0],
+        url: `https://github.com/o/r/pull/${n}`,
+        number: n,
+        baseBranch: n === 1 ? 'main' : `b${n - 1}`,
+        headBranch: `b${n}`,
+        baseSha: n === 1 ? 'base' : `head${n - 1}`,
+        headSha: `head${n}`,
+      }) as ReviewMember
+  );
+  const stack: ReviewSubject = {
+    ...subject,
+    members: three,
+    edges: [
+      { parent: three[0].url, child: three[1].url, evidence: 'branch' },
+      { parent: three[1].url, child: three[2].url, evidence: 'branch' },
+    ],
+  };
+  // Each merge-base read is held until both have arrived: reads sent one after another never answer.
+  const held: (() => void)[] = [];
+  const pairs: string[] = [];
+  const pool = createGitHubClientPool({
+    fetch: (async (input: string) => {
+      const u = new URL(input);
+      const pair = /\/compare\/(head\d)\.\.\.(head\d)$/.exec(u.pathname);
+      let sha = 'ancestor';
+      if (pair) {
+        pairs.push(pair[0]);
+        await new Promise<void>((resolve) => {
+          held.push(resolve);
+          if (held.length >= 2) for (const release of held) release();
+        });
+        sha = pair[1];
+      }
+      return new Response(JSON.stringify({ merge_base_commit: { sha }, files: [] }), {
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch,
+  });
+  const service = createStackChangesService({
+    manifest: (_client, url) => {
+      const n = Number(url.split('/').pop());
+      return Promise.resolve({ ...source(0), url, metadata: three[n - 1], comparisonBase: n === 1 ? 'ancestor' : `head${n - 1}` });
+    },
+  });
+  await service.read(pool.client('pairs'), stack);
+  assert.deepEqual([...new Set(pairs)].sort(), ['/compare/head1...head2', '/compare/head2...head3']);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RingBuffer, attributeFrames, attributeInputDelay, slowestInteractions, splitDuration, type SlowInteraction } from '../lib/interaction-latency';
+import { RingBuffer, attributeFrames, attributeInputDelay, delayCovered, representative, slowestInteractions, splitDuration, type SlowInteraction } from '../lib/interaction-latency';
 import { diagnosticsSections, sanitizeRendererDiagnostics } from '../lib/diagnostics';
 
 void test('the ring buffer keeps the newest entries, oldest first', () => {
@@ -89,6 +89,36 @@ void test('input delay names the work that was already running when the input ar
   assert.deepEqual(tasks, { frames: 0, longTasks: 1, startedBefore: 100, blocking: 200, scripts: [] });
   assert.equal(attributeInputDelay(frames, [], 1300, 1310), undefined, 'Short delays are not attributed');
   assert.equal(attributeInputDelay(frames, [], 2000, 2100), undefined, 'Nothing overlapped the delay');
+});
+
+void test('a delay is covered once the reported frames reach from the input to its handlers', () => {
+  // The busy frame began before the input at 1,300 and ran past the handlers at 1,400.
+  assert.equal(delayCovered([{ startTime: 1000, duration: 420 }], 1300, 1400), true);
+  // Two frames that meet across the delay cover it together.
+  assert.equal(delayCovered([{ startTime: 1000, duration: 350 }, { startTime: 1350, duration: 60 }], 1300, 1400), true);
+  // Not yet: nothing reported, a frame that ended mid-delay, or one that started after the input.
+  assert.equal(delayCovered([], 1300, 1400), false);
+  assert.equal(delayCovered([{ startTime: 1000, duration: 350 }], 1300, 1400), false);
+  assert.equal(delayCovered([{ startTime: 1320, duration: 200 }], 1300, 1400), false);
+  assert.equal(delayCovered([{ startTime: 0, duration: 50 }], 1300, 1400), false, 'An unrelated frame does not count');
+  // Two frames with a gap between them leave part of the delay unreported, in either order.
+  assert.equal(delayCovered([{ startTime: 1000, duration: 320 }, { startTime: 1360, duration: 60 }], 1300, 1400), false);
+  assert.equal(delayCovered([{ startTime: 1360, duration: 60 }, { startTime: 1000, duration: 320 }], 1300, 1400), false);
+  assert.equal(delayCovered([{ startTime: 1350, duration: 60 }, { startTime: 1000, duration: 350 }], 1300, 1400), true);
+});
+
+void test('an interaction is the event whose handlers did its work, with the slowest event as its duration', () => {
+  const pointerdown = { name: 'pointerdown', duration: 240, processingStart: 38, processingEnd: 39 };
+  const click = { name: 'click', duration: 232, processingStart: 40, processingEnd: 220 };
+  assert.deepEqual(representative([pointerdown, click]), { entry: click, duration: 240 });
+  assert.deepEqual(representative([click, pointerdown]), { entry: click, duration: 240 });
+  // More than a rounding faster, an event does not stand for it, however much its handlers did.
+  const slow = { name: 'keydown', duration: 300, processingStart: 0, processingEnd: 1 };
+  assert.deepEqual(representative([click, slow]), { entry: slow, duration: 300 });
+  // Equal work: the slower one.
+  const a = { name: 'a', duration: 232, processingStart: 0, processingEnd: 1 };
+  const b = { name: 'b', duration: 236, processingStart: 0, processingEnd: 1 };
+  assert.equal(representative([a, b]).entry, b);
 });
 
 const interaction = (duration: number, extra: Partial<SlowInteraction> = {}): SlowInteraction => ({

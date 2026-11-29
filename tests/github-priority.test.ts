@@ -164,16 +164,16 @@ void test('opening a preloading file promotes its queued request and both sides 
   await settle(() => calls.length === 2);
   const preload = renderer.read(request, true);
   await turn();
-  const opened = renderer.read(request, false);
   await turn();
+  assert.equal(calls.filter((call) => call.includes('/contents/')).length, 0, 'Both sides wait behind the background reads');
+  const opened = renderer.read(request, false);
+  await settle(() => calls.filter((call) => call.includes('/contents/')).length === 2);
   gate.resolve();
   const [, , prepared, displayed] = await Promise.all([...blockers, preload, opened]);
   assert.deepEqual(prepared, displayed);
-  assert.deepEqual(
-    guards,
-    ['background', 'interactive'],
-    'The second side inherits the click priority after awaiting the first'
-  );
+  // Both sides are requested together, so both pass the preload's guard before the click. The click still promotes
+  // their queued requests: they ran past the two background reads holding the background slots.
+  assert.deepEqual(guards, ['background', 'background'], 'Both sides are requested at once');
   assert.equal(calls.filter((call) => call.includes('/contents/')).length, 2, 'Exactly one download per side');
   assert.equal(renderer.peek(request), displayed);
 });
@@ -724,12 +724,13 @@ void test('a user opening a file during a predicted download joins it: one downl
       ? withGitHubPriority('foreground', () => loader(client, req, snapshot, file), { automatic: false, predicted: mode.predicted })
       : withGitHubPriority(mode ? 'background' : 'interactive', () => loader(client, req, snapshot, file)));
   const prediction = renderer.read(request, { predicted: 'pr-tab:changes' });
-  await settle(() => calls.length === 1);
+  // Both sides start together, as the prediction's.
+  await settle(() => calls.length === 2);
   const opened = renderer.read(request, false);
   await turn();
   gate.resolve();
   const [predictedFile, displayed] = await Promise.all([prediction, opened]);
   assert.deepEqual(predictedFile, displayed);
   assert.equal(calls.filter((call) => call.includes('/contents/')).length, 2, 'Exactly one download per side');
-  assert.deepEqual(calls.map((call) => call.split(' ')[1]), ['foreground', 'interactive'], 'The second side runs as the user\'s');
+  assert.deepEqual(calls.map((call) => call.split(' ')[1]), ['foreground', 'foreground'], 'The user joins both downloads in flight');
 });

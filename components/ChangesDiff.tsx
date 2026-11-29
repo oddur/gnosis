@@ -43,6 +43,7 @@ import { blockKey, changeBlocks, hunkNoise, noiseLabel, quietKind, type HunkNois
 import type { DiffMoves, DiffNoise } from './useDiffFileModel';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
+import { READER_SCROLLS, jumpPhase, readerScrolls } from '../lib/jump-retry';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
 
 type GapBarPart = Extract<GapPart, { kind: 'gap' }>;
@@ -1000,7 +1001,10 @@ const LOOK_MS = 250;
 /** Lines each of their two probes steps over, past a comment or a hunk header, before the look gives up. */
 const AUTO_PROBES = 6;
 
-/** A probe that finds no line (a slice still mounting, a comment) looks again on this many following frames. */
+/**
+ * A probe that finds no line (a slice still mounting, a comment) looks again on this many following frames; a jump that
+ * reached a place but never an exact one lands there best-effort after as many.
+ */
 const MISSED_PROBES = 30;
 
 /**
@@ -1414,11 +1418,6 @@ export interface DiffDestination {
 export interface DiffNavigator {
   goTo(destination: DiffDestination): void;
 }
-
-/** What the reader does to scroll: any of these stops a pinned crumb's jump from correcting the view (#417). */
-const READER_SCROLLS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
-/** The keys that scroll the diff, and so stop a jump on its way; any other key (V, Enter, n) leaves it to land. */
-const JUMP_STOPPING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 /**
  * The diffs under `scope`, without a diff or an editor inside one's annotations, such as a conflict's in-place editor
@@ -2188,8 +2187,7 @@ export function ChangesDiff<A>({
     };
     // A key that does not scroll (V, Enter) is no reader's scroll: one pressed meanwhile waits for the landing.
     const readerStops = (event: Event) => {
-      if (event instanceof KeyboardEvent && !JUMP_STOPPING_KEYS.has(event.key)) return;
-      stopJump('stopped');
+      if (readerScrolls(event)) stopJump('stopped');
     };
     const goTo = ({ side, line: start, reveal, here = [start, start], section, onLanded }: DiffDestination & { onLanded?: () => void }) => {
       // A new jump takes over from one on its way, and a V waiting for that one waits for this one.
@@ -2210,6 +2208,8 @@ export function ChangesDiff<A>({
       if (revealing && reveal) latestShow.current?.({ kind: 'whole', start: reveal[0], end: reveal[1] });
       // What the jump lands on, for the "here" mark.
       let landed: HTMLElement | undefined;
+      // The quiet hunks this jump has asked to open.
+      const openedQuiet = new Set<string>();
       // Where the place is (`y`) and where it should be (`to`), in viewport pixels, found anew each frame: the reveal
       // and late slices move it.
       const where = (): { y: number; to: number; exact: boolean } | undefined => {
@@ -2233,7 +2233,11 @@ export function ChangesDiff<A>({
         if (block?.kind !== 'hunk' || !block.slices.length) return undefined;
         // The line is in a hunk collapsed as a quiet change: it opens, and the jump aims again once it renders.
         if (block.quiet?.hidden) {
-          latestNoise.current?.show(block.blockKeys, false);
+          // Once per jump: a hunk that stays collapsed is not asked again every frame.
+          if (!openedQuiet.has(block.key)) {
+            openedQuiet.add(block.key);
+            latestNoise.current?.show(block.blockKeys, false);
+          }
           return undefined;
         }
         const index = Math.min(block.slices.length - 1, Math.floor(place.row / HUNK_SLICE_SIZE));
@@ -2255,8 +2259,11 @@ export function ChangesDiff<A>({
       let origin: number | undefined;
       let began = 0;
       let duration = 0;
-      let settling = 0;
       let still = 0;
+      // Frames since the jump first stopped moving at a place it found: one never exact lands best-effort after
+      // MISSED_PROBES of them. A place not rendered yet is looked for until JUMP_CEILING_MS (lib/jump-retry.ts).
+      let placed = 0;
+      const asked = performance.now();
       const step = (now: number) => {
         jumpFrame = 0;
         // Taken over by a newer jump: this one is over (a no-op when the newer one is in this diff, already flying).
@@ -2289,11 +2296,20 @@ export function ChangesDiff<A>({
           // Settled: on target, or as far as the view scrolls, two frames running.
           still = !moving && at.exact && Math.abs(target - current) < 1 ? still + 1 : 0;
         }
-        if (moving || (still < 2 && settling++ < MISSED_PROBES)) {
+        if (placed || (at && !moving)) placed++;
+        const phase = jumpPhase({ moving, still, placed, settleFrames: MISSED_PROBES, elapsed: now - asked });
+        if (phase === 'on') {
           jumpFrame = requestAnimationFrame(step);
           return;
         }
         cancelFrames();
+        // Out of time with no place ever found: no "here" mark on a place it did not land on. Focus from the keyboard
+        // still goes back to the breadcrumb (onLanded, given only then).
+        if (phase === 'over') {
+          onLanded?.();
+          endFlight('over');
+          return;
+        }
         where();
         if (landed?.isConnected && section && landed.matches('[data-line]')) {
           // A definition is marked whole, in both columns of a split diff, with the gap bars inside it.

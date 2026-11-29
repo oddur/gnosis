@@ -5,6 +5,7 @@
 import * as electron from 'electron';
 import fs from 'node:fs';
 import { FIXTURE_CLOCK_OFFSET, shiftClock } from './fixture-clock';
+import { HarnessCallTimeout, limitPageCalls } from './timed-js';
 
 // The fixture PRs carry fixed dates, so the suites run at a fixed moment (tests/fixture-clock.ts). The runner passes
 // the offset; fixture pages get the same one, so main and renderer agree on "now".
@@ -24,13 +25,42 @@ if (process.env.GNOSIS_BROWSER_TEST_PROFILE) {
 // - an exception or rejection outside the suite's try block is only logged.
 const app = electron.app;
 const resultFile = process.env.GNOSIS_TEST_RESULT_FILE;
+let recorded: number | undefined;
 const report = (code: number) => {
+  // The first result stands: an error after a suite ended must not turn its recorded pass into a failure.
+  if (recorded !== undefined) return;
+  recorded = code;
   if (resultFile) fs.writeFileSync(resultFile, String(code));
 };
 const exit = app.exit.bind(app);
+// How long app.exit may take to close the windows before the process ends without them.
+const exitGraceMs = 10_000;
+let exiting = false;
+let exitCode = 0;
 app.exit = (code = 0) => {
   report(code);
-  exit(code);
+  exitCode = recorded ?? code;
+  if (!exiting) {
+    exiting = true;
+    // app.exit destroys every window and quits once the last one is gone. On Windows CI that quit sometimes never came:
+    // comment-editor and harness-environment printed their pass line, and Electron then ran until the suite's time limit
+    // (#447, #554). The result is recorded above, so the process ends without them.
+    setTimeout(() => {
+      const open = electron.BrowserWindow.getAllWindows().map((window) =>
+        window.isDestroyed() || window.webContents.isDestroyed() ? 'destroyed' : window.webContents.getURL().slice(0, 200)
+      );
+      // Written synchronously: the process ends next, and a Windows pipe could drop a buffered line.
+      fs.writeSync(
+        2,
+        `Electron had not exited ${exitGraceMs / 1000}s after app.exit(${exitCode}); ending the process. Windows still open: ${open.length ? open.join(', ') : 'none'}.\n`
+      );
+      // Electron maps process.exit to app.exit; Node's reallyExit ends the process directly.
+      const { reallyExit } = process as unknown as { reallyExit?: (code: number) => never };
+      if (typeof reallyExit === 'function') reallyExit.call(process, exitCode);
+      else process.kill(process.pid, 'SIGKILL');
+    }, exitGraceMs);
+  }
+  exit(exitCode);
 };
 const quit = app.quit.bind(app);
 app.quit = () => {
@@ -45,7 +75,14 @@ app.quit = () => {
 app.on('window-all-closed', () => {});
 for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
   process.on(event, (error: unknown) => {
+    // After a suite recorded its result, a page call left running (a lost Promise.race, a call nobody awaited) used to
+    // stay pending; now that it gives up, it is only logged. Before that, it fails the suite like any other error.
+    if (error instanceof HarnessCallTimeout && recorded !== undefined) {
+      console.warn(`A page call left running after the suite ended gave up: ${error.message}`);
+      return;
+    }
     console.error(`${event}:`, error);
+    if (recorded !== undefined) fs.writeSync(2, `The suite had already recorded exit code ${recorded}; keeping it.\n`);
     app.exit(1);
   });
 }
@@ -76,6 +113,8 @@ export class BrowserWindow extends electron.BrowserWindow {
   constructor(options: Electron.BrowserWindowConstructorOptions = {}) {
     super({ enableLargerThanScreen: true, ...options, ...openingSize(options) });
     const contents = this.webContents;
+    // Each call into the page fails fast when the page is gone, rather than hanging the suite (tests/timed-js.ts).
+    limitPageCalls(contents);
     const capturePage = contents.capturePage.bind(contents) as (...args: unknown[]) => Promise<Electron.NativeImage>;
     contents.capturePage = (async (...args: unknown[]) => {
       for (let attempt = 1; ; attempt++) {

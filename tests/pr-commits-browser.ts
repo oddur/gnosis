@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -26,7 +26,23 @@ void app.whenReady().then(async () => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 40));
+  };
+  /** Leaves for Summary and comes back, once Summary has shown: a round trip, not two clicks in one render. */
+  const summaryAndBack = async () => {
+    await click('Summary');
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.textContent.trim().startsWith('Summary')");
+    await click('Commits');
+  };
+  /** Clicks the first "Viewed & next" in the stream and waits until its file is viewed or gone. False when none is left. */
+  const viewedAndNext = async () => {
+    const clicked = await js<boolean>(
+      "(()=>{const b=[...document.querySelectorAll('.commit-stream-row button')].find(b=>b.textContent.trim()==='Viewed & next');if(!b)return false;window.__viewedRow=b.closest('.commit-stream-row');b.click();return true})()"
+    );
+    if (clicked)
+      await wait(
+        "!window.__viewedRow?.isConnected||!!window.__viewedRow.querySelector('.changes-file-actions input[type=checkbox]')?.checked"
+      );
+    return clicked;
   };
   const input = async (selector: string, value: string) =>
     js(
@@ -103,12 +119,10 @@ void app.whenReady().then(async () => {
     // Opening a commit does not mark it viewed; all its files must be viewed.
     assert.equal(await js("document.querySelectorAll('.commit-row.is-unviewed .pr-unread-dot').length"), 3);
     await js("document.querySelector('.changes-tree-controls input').click()");
-    for (let i = 0; i < 5; i++) {
-      await js("[...document.querySelectorAll('.commit-stream-row button')].find(b=>b.textContent.trim()==='Viewed & next').click()");
-      await new Promise(r => setTimeout(r, 120));
-    }
+    for (let i = 0; i < 5; i++) assert.ok(await viewedAndNext(), `"Viewed & next" ${i + 1} of 5`);
     await wait("!document.querySelector('.commit-row[aria-pressed=true] .pr-unread-dot')");
     await click('Show all files');
+    await wait("document.querySelectorAll('.commit-row.is-unviewed').length===2").catch(() => {});
     assert.equal(await js("document.querySelectorAll('.commit-row.is-unviewed').length"), 2);
     assert.equal(await js("getComputedStyle(document.querySelector('.commit-row[aria-pressed=true] .commit-row-title')).fontWeight"), '500');
     assert.equal(await js("getComputedStyle(document.querySelector('.commit-row.is-unviewed .commit-row-title')).fontWeight"), '650');
@@ -119,8 +133,7 @@ void app.whenReady().then(async () => {
     await capture('viewed-narrow');
     window.setSize(1280, 800);
     await js("document.documentElement.classList.remove('dark')");
-    await click('Summary');
-    await click('Commits');
+    await summaryAndBack();
     // The panel shows in the render after the click (PrSummary's deferred tab); hidden rows exist before that.
     await wait("!!document.querySelector('.commit-row[aria-pressed=true]')?.checkVisibility() && !document.querySelector('.commit-row[aria-pressed=true] .pr-unread-dot')");
     // The completion marker uses the existing durable Viewed store.
@@ -140,10 +153,10 @@ void app.whenReady().then(async () => {
     assert.ok(await js<number>('window.commitScrollBefore') > 0, 'The regression starts with a scrolled history');
     assert.equal(await js("document.querySelector('.commit-list').scrollTop"), await js('window.commitScrollBefore'), 'Selecting a commit must not jump the history back to the top');
     assert.equal(await js("document.activeElement===document.querySelector('.commit-row[aria-pressed=true]')"), true, 'Keyboard focus stays on the chosen commit');
-    await click('Summary');
-    await click('Commits');
+    await summaryAndBack();
     await wait("document.querySelector('.commit-detail-title')?.textContent.includes('Keep retry boundaries')");
-    await new Promise(r => setTimeout(r, 200));
+    await waitSettled(window.webContents, 'diff-stream');
+    await wait("Math.abs(document.querySelector('.commit-diff-stream').scrollTop)<5").catch(() => {});
     assert.ok(await js("Math.abs(document.querySelector('.commit-diff-stream').scrollTop)<5"), 'Returning to a message restores the top, not the first file');
 
     await js("document.querySelectorAll('.commit-row')[0].click()");
@@ -201,10 +214,10 @@ void app.whenReady().then(async () => {
     await js(
       "(document.querySelector('.commit-stream-row[data-active=true] .changes-file-actions input[type=checkbox]') ?? document.querySelector('.changes-file-actions input[type=checkbox]')).click()"
     );
+    await wait("/1 \\/ 5/.test(document.querySelector('.changes-progress')?.textContent)").catch(() => {});
     assert.match(await js<string>("document.querySelector('.changes-progress').textContent"), /1 \/ 5/);
     // Persistent selection, file, and Viewed state when returning from Summary.
-    await click('Summary');
-    await click('Commits');
+    await summaryAndBack();
     await wait(
       "(document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2') ?? document.querySelector('.changes-file-header h2'))?.textContent==='src/worker.ts'"
     );
@@ -232,8 +245,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.commit-detail') && !!document.querySelector('.changes-file-header')");
     // New pushes are announced without replacing an open historical diff.
     await js("window.electronAPI.checkPrChanges=async()=>({headSha:'moved',baseSha:'base-0'});void 0;");
-    await click('Summary');
-    await click('Commits');
+    await summaryAndBack();
     await wait("document.querySelector('.pr-commits .changes-notice')?.textContent.includes('New commits')");
     assert.equal(await js('document.querySelector(\'[aria-label="Compare with parent"]\').value'), 'f'.repeat(40));
     await click('Update commits');
@@ -248,7 +260,7 @@ void app.whenReady().then(async () => {
       const height = width === 1616 ? 1200 : 800;
       window.setContentSize(width, height);
       await wait(`innerWidth === ${width} && innerHeight === ${height}`);
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await waitSettled(window.webContents, 'diff-stream');
       if (width === 640) await js("document.querySelector('.pr-changes-tab[data-state=active] .changes-toolbar button').click()");
       if (width === 1024)
         assert.ok(
@@ -265,10 +277,13 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     // Stack grouping omits inherited identical SHAs but keeps sibling/unique work.
     await click('Review queue');
+    await wait("[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes('Introduce a bounded')&&b.checkVisibility())");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack overview'&&b.checkVisibility())");
     await click('Open stack overview');
+    await wait("[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].some(t=>t.textContent.trim()==='Commits'&&t.checkVisibility())");
     await click('Commits');
     await wait(
       "document.querySelectorAll('.commit-list section').length===3 && !!document.querySelector('.changes-file-header')"
@@ -316,20 +331,21 @@ void app.whenReady().then(async () => {
     await js(
       "const el=document.querySelector('.commit-diff-stream');el.dispatchEvent(new WheelEvent('wheel',{deltaY:150,bubbles:true}));el.scrollTop+=150"
     );
-    await new Promise((r) => setTimeout(r, 200));
+    await waitSettled(window.webContents, 'diff-stream');
+    const stuck =
+      "Math.abs(document.querySelector('.commit-stream-row[data-active=true] .changes-file-header').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top)<3";
+    await wait(stuck).catch(() => {});
     assert.ok(
-      await js<boolean>(
-        "Math.abs(document.querySelector('.commit-stream-row[data-active=true] .changes-file-header').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top)<3"
-      ),
+      await js<boolean>(stuck),
       'File header sticks while scrolling its code'
     );
     await capture('stream-scrolled');
     const readingOffset = "document.querySelector('.commit-stream-row[data-active=true]').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top";
     const savedScroll = await js<number>(readingOffset);
-    await click('Summary');
-    await click('Commits');
+    await summaryAndBack();
     await wait("document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file==='src/new.ts'");
-    await new Promise((r) => setTimeout(r, 400));
+    await waitSettled(window.webContents, 'diff-stream');
+    await wait(`Math.abs((${readingOffset})-${savedScroll})<5`).catch(() => {});
     assert.ok(
       Math.abs((await js<number>(readingOffset)) - savedScroll) < 5,
       'Restore reading offset in the comparison'
@@ -342,13 +358,7 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.changes-tree-controls input').click()");
     await wait('!document.querySelector(\'.commit-stream-row[data-file="src/new.ts"]\')');
     await capture('unviewed');
-    for (let i = 0; i < 5; i++) {
-      const next = await js<boolean>(
-        "(()=>{const b=[...document.querySelectorAll('.commit-stream-row button')].find(b=>b.textContent.trim()==='Viewed & next');if(!b)return false;b.click();return true})()"
-      );
-      if (!next) break;
-      await new Promise((r) => setTimeout(r, 120));
-    }
+    for (let i = 0; i < 5; i++) if (!(await viewedAndNext())) break;
     await wait("document.querySelector('.commit-viewed-complete')?.textContent.includes('All files viewed')");
     await capture('all-viewed');
     await click('Show all files');
@@ -378,6 +388,8 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('#large-stream-test .commit-stream-row[data-active=true]')?.dataset.file==='src/file119.ts'"
     );
+    await waitSettled(window.webContents, 'diff-stream');
+    // Also the time a full-content read per file would have to start in: the second check is that none does.
     await new Promise((r) => setTimeout(r, 500));
     assert.ok(
       (await js<number>("document.querySelectorAll('#large-stream-test .commit-stream-row').length")) < 15,
