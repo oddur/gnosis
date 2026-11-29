@@ -51,6 +51,20 @@ export function commentAnchor({ lines, first, hunks }: { lines?: readonly string
   return { line: end, ...(start !== end ? { startLine: start } : {}), side: side === 'b' ? 'LEFT' : 'RIGHT' };
 }
 
+/**
+ * Whether GitHub takes a comment on these lines: every line `startLine`..`line` is in the patch's diff on its side
+ * (`lines`: `${line}:${side}` keys, lib/diff-lines.ts `parsePatchValidLines`). A range may not span an omitted section
+ * of the patch. The main process checks every comment so before posting; Explanation diffs check a range so first.
+ */
+export function validCommentRange(comment: CommentAnchor, lines?: ReadonlySet<string>) {
+  const start = comment.startLine ?? comment.line;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(comment.line) || start < 1 || start > comment.line)
+    return false;
+  if (!lines || comment.line - start >= lines.size) return false;
+  for (let n = start; n <= comment.line; n++) if (!lines.has(`${n}:${comment.side}`)) return false;
+  return true;
+}
+
 /** A comment's place from a gutter selection: one side (`CommentAnchor`), or, dragged across a changed block, old to new. */
 export type CommentPlace = CommentAnchor & { startSide?: 'LEFT' };
 /**

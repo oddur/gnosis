@@ -1,6 +1,6 @@
 import type { MarkdownLocation } from '../lib/markdown-review';
 import { suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
-import { contentHasDiffMarkers, parseDiffLines } from '../lib/diff-lines';
+import { contentHasDiffMarkers, parsePatchValidLines } from '../lib/diff-lines';
 import { useSessionDraft } from '../lib/session-drafts';
 import { useEffect, useId, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { registerSuggestTarget, type SelectionPlace, type SuggestionChat, type SuggestTarget } from '../lib/selection-suggest';
@@ -8,7 +8,7 @@ import { draftSuggestion, useSuggestionKey } from '../lib/use-suggestion-draft';
 import { toast } from './ui/toast';
 import type { GitHubReviewThread } from '../lib/review-threads';
 import type { DiffLineAnnotation, FileDiffOptions, SelectedLineRange } from '@pierre/diffs';
-import { commentPlaceOf } from '@/lib/review-comment';
+import { commentPlaceOf, validCommentRange } from '@/lib/review-comment';
 import { DIFF_HIGHLIGHTER } from '@/lib/diff-highlighter';
 import { CODE_THEMES } from '@/lib/constants';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, prepareReviewHunk, type DiffAppearance } from '@/lib/review-diff';
@@ -153,13 +153,13 @@ export function ReviewDiff({
     return prepared.every((p) => p?.lines.every((line) => line.type === 'add')) ? 'added' : 'deleted';
   }, [knownStatus, hunks]);
   const fileComments = useMemo(() => pendingComments.filter((c) => c.filePath === filePath), [pendingComments, filePath]);
-  // The new lines of GitHub's diff the topic's saved hunks show, for suggestions. Hunks without diff markers are guesses.
+  // The lines of GitHub's diff the topic's saved hunks show, by side, as the main process reads a PR's patch: a range
+  // comment and a suggestion go only on these. Hunks without diff markers are guesses.
   const diffLines = useMemo(() => {
     const lines = new Set<string>();
     for (const hunk of hunks)
       if (contentHasDiffMarkers(hunk.content))
-        for (const row of parseDiffLines(hunk.hunkHeader, hunk.content))
-          if (row.headLineNumber !== null) lines.add(`${row.headLineNumber}:RIGHT`);
+        for (const key of parsePatchValidLines(`${hunk.hunkHeader}\n${hunk.content}`)) lines.add(key);
     return lines;
   }, [hunks]);
   const notes = useMemo(() => inlineExplanations.filter((note) => note.filePath === filePath), [inlineExplanations, filePath]);
@@ -271,8 +271,21 @@ export function ReviewDiff({
       toast.add({ title: 'Can’t comment on these lines', description: 'Select lines on one side of the diff to comment.' });
       return;
     }
+    // A range is checked as GitHub checks it (lib/review-comment.ts `validCommentRange`): not across a gap, nor over
+    // context lines revealed around the topic's hunks. One line is checked when the review is submitted.
+    if (place.startLine && !validCommentRange(place, diffLines)) {
+      toast.add({
+        title: 'Can’t comment on these lines',
+        description: 'These lines are outside GitHub’s current diff. Select lines in a changed section.',
+      });
+      return;
+    }
     setActive({ line: place.line, ...(place.startLine ? { startLine: place.startLine } : {}), side: place.side });
   };
+  // A gutter drag reports its range twice, as a gutter click and then as the selection: it begins one comment.
+  const gutterRange = useRef<SelectedLineRange | null>(null);
+  const sameRange = (a: SelectedLineRange, b: SelectedLineRange) =>
+    a.start === b.start && a.end === b.end && a.side === b.side && (a.endSide ?? a.side) === (b.endSide ?? b.side);
   const options: FileDiffOptions<Location, undefined> = {
     theme: theme ?? reviewDiffTheme(hunks),
     preferredHighlighter: DIFF_HIGHLIGHTER,
@@ -286,13 +299,26 @@ export function ReviewDiff({
     overflow: appearance.wrap ? 'wrap' : 'scroll',
     lineDiffType: appearance.inline,
     enableGutterUtility: !!commentCallbacks,
-    onGutterUtilityClick: commentCallbacks ? begin : undefined,
+    onGutterUtilityClick: commentCallbacks
+      ? (range) => {
+          gutterRange.current = range;
+          begin(range);
+        }
+      : undefined,
     onLineNumberClick: commentCallbacks
       ? (event) => begin({ start: event.lineNumber, end: event.lineNumber, side: event.annotationSide })
       : undefined,
     // Dragging over line numbers selects them, with Changes' highlight; a range of them begins a comment on it.
     enableLineSelection: !!commentCallbacks,
-    onLineSelected: commentCallbacks ? (range) => range && range.start !== range.end && begin(range) : undefined,
+    onLineSelected: commentCallbacks
+      ? (range) => {
+          const gutter = gutterRange.current;
+          gutterRange.current = null;
+          if (!range || (gutter && sameRange(gutter, range))) return;
+          // One line is a click, which begins its comment (onLineNumberClick). A drag across sides is a range.
+          if (range.start !== range.end || (range.endSide && range.endSide !== range.side)) begin(range);
+        }
+      : undefined,
     onPostRender(node) {
       // Review checks jump to a line by these (findReviewLine): `data-file-path` is the topic's path, `data-line-number`
       // the new line where the row has one, and `data-base-line` the old line: on deleted rows, on the old column of a
@@ -365,9 +391,9 @@ export function ReviewDiff({
     `${source?.url ?? keyScope}:${filePath}:${slideIndex}:${location.side}:${location.startLine ? `${location.startLine}-` : ''}${location.line}`;
   const suggestionKey = useSuggestionKey();
   /**
-   * Suggest a change… from the slide's selection bar (#405, phase 5). A topic's composer is on one line, so a drafted
-   * suggestion is too: a range is for Changes. It needs the PR revision the topic was written at, which the model reads
-   * the file at; the main process checks the line still reads so there.
+   * Suggest a change… from the slide's selection bar (#405, phase 5): on the selected new lines, one or a range, as the
+   * composer takes them. It needs the PR revision the topic was written at, which the model reads the file at; the
+   * main process checks the lines still read so there.
    */
   // Per instance: the same file and block may be drawn twice (narrative and code), each with its own composer.
   const instance = useId();
@@ -375,11 +401,13 @@ export function ReviewDiff({
   const target = useRef<SuggestTarget | undefined>(undefined);
   const lineOf = (place: SelectionPlace): Location | string => {
     if (place.path && place.path !== filePath) return 'Select lines in one file.';
-    if (!place.lines.length) return 'Select a new line in the diff to suggest a change.';
+    if (!place.lines.length) return 'Select new lines in the diff to suggest a change.';
     if (place.lines.some((row) => row.type === 'deletion')) return 'Suggestions replace new lines. Select lines on the new side.';
-    const numbers = new Set(place.lines.map((row) => row.line));
-    if (numbers.size > 1) return 'Here a suggestion goes on one line. Select one line, or use Changes for a range.';
-    return { line: place.lines[0].line, side: 'RIGHT' };
+    const numbers = place.lines.map((row) => row.line);
+    const start = Math.min(...numbers),
+      line = Math.max(...numbers);
+    // Whether the range is all in GitHub's diff is the suggestion's check (suggestionSource).
+    return { line, ...(start !== line ? { startLine: start } : {}), side: 'RIGHT' };
   };
   target.current =
     commentCallbacks && suggestionChat
@@ -403,7 +431,7 @@ export function ReviewDiff({
               path: source.path,
               baseSha: source.baseSha,
               headSha: source.headSha,
-              startLine: location.line,
+              startLine: location.startLine ?? location.line,
               line: location.line,
               lines: [...lines],
               ...(instruction ? { instruction } : {}),
@@ -442,9 +470,12 @@ export function ReviewDiff({
             const where = active_;
             const lines = where.side === 'LEFT' ? model.shown?.before : model.shown?.after;
             const target = suggestionSource(where).lines;
+            // The lines as shown; a line not shown is left out rather than written blank.
             const snippet: string[] = [];
-            for (let n = where.startLine ?? where.line; n <= where.line; n++)
-              snippet.push(lines?.get(n)?.replace(/\r$/, '') ?? '');
+            for (let n = where.startLine ?? where.line; n <= where.line; n++) {
+              const text = lines?.get(n);
+              if (text !== undefined) snippet.push(text.replace(/\r$/, ''));
+            }
             await commentCallbacks.onAddComment({
               filePath,
               ...where,

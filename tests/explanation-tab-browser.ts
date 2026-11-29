@@ -347,7 +347,10 @@ void app.whenReady().then(async () => {
         `window.deepAll('[data-column-number="${line}"][data-line-type="change-addition"]').find(e=>e.getRootNode().host?.closest('.explanation-reader'))`;
       await wait(`!!${number(5)}&&!!${number(7)}`);
       await js(`${number(5)}.scrollIntoView({block:'center',behavior:'instant'});null`);
-      await new Promise((r) => setTimeout(r, 300));
+      // Read once both lines are in view and hold still between two reads.
+      await wait(
+        `(()=>{const r=[${number(5)},${number(7)}].map(e=>e.getBoundingClientRect());const key=r.map(b=>b.top+','+b.left).join(';');const still=window.rangeRects===key;window.rangeRects=key;return still&&r.every(b=>b.top>=0&&b.bottom<=innerHeight)})()`
+      );
       const points = await js<{ x: number; y: number }[]>(
         `[${number(5)},${number(7)}].map(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})`
       );
