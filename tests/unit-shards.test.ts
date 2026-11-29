@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { DURATION_FILES, NATIVE_PR_SHARDS, NATIVE_SHARDS, browserSuites, shardSuites } from '../scripts/run-browser-suites.mjs';
@@ -23,6 +23,13 @@ void test('the unit shards run every npm test file, and split the long ones by t
   for (let index = 1; index <= count; index++)
     for (const file of unitShard(files, index, count).files) runs.set(file, (runs.get(file) ?? 0) + 1);
   for (const file of files) assert.equal(runs.get(file), usesTestPart(file) ? count : 1, file);
+});
+
+// A test file missing from the `test` script never runs, locally or in CI (five did, unnoticed, until the test sweep).
+void test('every unit test file on disk is in the npm test script', () => {
+  const listed = new Set(unitTestFiles(scripts));
+  const onDisk = readdirSync('tests').filter(name => /\.test\.tsx?$/.test(name)).map(name => `tests/${name}`);
+  assert.deepEqual(onDisk.filter(file => !listed.has(file)), []);
 });
 
 void test('the parts of a split file run each of its tests exactly once', () => {
