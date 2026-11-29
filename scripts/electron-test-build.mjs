@@ -1,6 +1,9 @@
+import { spawn } from 'node:child_process';
 import console from 'node:console';
 import fs from 'node:fs';
 import path from 'node:path';
+import process from 'node:process';
+import { setTimeout } from 'node:timers';
 
 const shim = path.resolve('tests/electron-test-shim.ts');
 
@@ -31,4 +34,48 @@ export function suiteExitCode(code, resultFile) {
       : `Electron exited 0, but the suite reported exit code ${reported}.`
   );
   return 1;
+}
+
+/**
+ * Removes a suite's temporary directory in a detached process, so the runner never waits on it. Helper processes of
+ * an Electron that was ended may hold the profile on Windows, and a removal that waits on them, even off the main
+ * thread, could hold the runner's exit (#447). Cleanup does not decide the result.
+ */
+export function removeDetached(dir, spawnProcess = spawn) {
+  const script =
+    "require('node:fs').rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })";
+  const warn = (error) => console.warn(`Could not start removing ${dir}: ${error.message}`);
+  try {
+    const child = spawnProcess(process.execPath, ['-e', script, dir], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.on('error', warn);
+    child.unref();
+    return child;
+  } catch (error) {
+    warn(error);
+    return undefined;
+  }
+}
+
+/**
+ * Ends a runner that has not exited by itself `ms` after its suite ended, with the exit code already decided. On
+ * Windows CI a runner sometimes stayed alive after Electron had exited, until the suite's time limit (#447). The
+ * timer is unref'd, so a runner that ends by itself is not delayed. It names what still held the runner.
+ */
+export function exitWhenHeld(
+  ms = 5_000,
+  { exit = process.exit, resources = () => process.getActiveResourcesInfo() } = {}
+) {
+  const timer = setTimeout(() => {
+    const open = resources();
+    console.error(
+      `The runner had not exited ${ms / 1000}s after the suite ended; ending it. Still open (${open.length}): ${open.join(', ') || 'nothing named'}.`
+    );
+    exit(process.exitCode ?? 0);
+  }, ms);
+  timer.unref();
+  return timer;
 }

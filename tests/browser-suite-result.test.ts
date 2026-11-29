@@ -3,9 +3,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { suiteExitCode } from '../scripts/electron-test-build.mjs';
+import {
+  exitWhenHeld as exitWhenHeldUntyped,
+  removeDetached as removeDetachedUntyped,
+  suiteExitCode,
+} from '../scripts/electron-test-build.mjs';
 
 const exitCode = suiteExitCode as (code: number | null, resultFile: string) => number;
+const exitWhenHeld = exitWhenHeldUntyped as (
+  ms?: number,
+  options?: { exit?: (code: number) => void; resources?: () => string[] }
+) => NodeJS.Timeout;
+const runners = ['test-workbench.mjs', 'test-explainer.mjs', 'test-electron-smoke.mjs'];
+const removeDetached = removeDetachedUntyped as (dir: string) => import('node:child_process').ChildProcess | undefined;
 
 void test('a browser suite passes only when Electron exits 0 and the suite reported success', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-suite-result-'));
@@ -28,21 +38,54 @@ void test('a browser suite passes only when Electron exits 0 and the suite repor
 });
 
 void test('every Electron browser runner checks the reported suite result', () => {
-  for (const runner of ['test-workbench.mjs', 'test-explainer.mjs', 'test-electron-smoke.mjs']) {
+  for (const runner of runners) {
     const source = fs.readFileSync(path.join('scripts', runner), 'utf8');
     assert.match(source, /suiteExitCode\(/, `${runner} must not trust Electron's exit code alone`);
     assert.match(source, /\[suiteResultVariable\]/, `${runner} must give the suite a result file`);
   }
 });
 
-void test('the workbench runner ends after a suite even when something still holds it (#447)', () => {
-  const source = fs.readFileSync(path.join('scripts', 'test-workbench.mjs'), 'utf8');
-  // A synchronous removal that never returns would also stop the timer that ends the runner.
-  assert.doesNotMatch(source, /\brmSync\(/, 'Remove the suite directory asynchronously, with a limit');
-  assert.match(source, /getActiveResourcesInfo\(\)/, 'Name what still holds the runner');
-  assert.match(
-    source,
-    /\}, 5_000\)\.unref\(\);/,
-    'End a runner that does not exit by itself, without delaying one that does'
-  );
+void test('every Electron browser runner ends after its suite, without waiting on cleanup (#447)', () => {
+  for (const runner of runners) {
+    const source = fs.readFileSync(path.join('scripts', runner), 'utf8');
+    assert.match(source, /removeDetached\(/, `${runner} must remove its directory in a detached process`);
+    assert.doesNotMatch(source, /\brmSync\(|\.rm\(/, `${runner} must not wait on removing its directory`);
+    assert.match(source, /exitWhenHeld\(/, `${runner} must end when something still holds it`);
+  }
+});
+
+void test('a held runner ends with the decided code and names what held it', async () => {
+  const errors: unknown[] = [];
+  const quiet = console.error;
+  console.error = (...args: unknown[]) => errors.push(args.join(' '));
+  const previous = process.exitCode;
+  process.exitCode = 1;
+  try {
+    const code = await new Promise<number>((resolve) => {
+      // A ref'd timer stands in for whatever held the runner; the backstop's own timer is unref'd.
+      const held = setTimeout(() => resolve(-1), 2_000);
+      const timer = exitWhenHeld(10, {
+        exit: (exitCode: number) => {
+          clearTimeout(held);
+          resolve(exitCode);
+        },
+        resources: () => ['TCPSocketWrap', 'Timeout'],
+      });
+      assert.equal(timer.hasRef(), false, 'A runner that ends by itself is not delayed');
+    });
+    assert.equal(code, 1);
+    assert.match(String(errors[0]), /Still open \(2\): TCPSocketWrap, Timeout/);
+  } finally {
+    console.error = quiet;
+    process.exitCode = previous;
+  }
+});
+
+void test('a suite directory is removed by a detached process the runner does not wait on', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-suite-remove-'));
+  fs.writeFileSync(path.join(dir, 'result'), '0');
+  const child = removeDetached(dir);
+  assert.ok(child, 'The removal started');
+  for (let i = 0; i < 100 && fs.existsSync(dir); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(fs.existsSync(dir), false);
 });
