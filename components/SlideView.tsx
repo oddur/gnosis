@@ -782,6 +782,7 @@ export function SlideView({
 
       {slide.affectedFiles.length > 0 && (
         <SlideFileList
+          key={slide.id}
           files={slide.affectedFiles}
           review={review}
           excludedFiles={excludedFiles}
@@ -1305,18 +1306,24 @@ function SlideFileList({
   const paths = sources.map((source) => source.path);
   const folded = files.length > OPEN_FILE_LIST_LIMIT;
   const numbers = new Set(origins.map((origin) => origin?.number));
-  const onePr = numbers.size === 1 ? origins[0] : undefined;
-  const directory = folded ? commonDirectory(paths) : '';
+  const stack = (review?.snapshot?.subject.members.length ?? 0) > 1;
+  // In a stack the summary names the PR when every file comes from one; files from several PRs (possibly several
+  // repositories) share no directory worth naming, so their rows keep the PR and the full path.
+  const onePr = stack && numbers.size === 1 ? origins[0] : undefined;
+  const directory = folded && numbers.size === 1 ? commonDirectory(paths) : '';
   const rows = (
     <ul className="slide-meta flex flex-col gap-1 select-text">
       {files.map((f, i) => {
         const origin = origins[i];
-        const prefix = origin && !(folded && onePr) ? `#${origin.number} · ` : '';
+        const prefix = origin && stack && !(folded && onePr) ? `#${origin.number} · ` : '';
         const label = pathUnder(directory, paths[i]);
         return (
-          <li key={f} className="truncate" title={label === paths[i] ? undefined : paths[i]}>
+          <li key={f} className="truncate" title={label === paths[i] || !onInspectCode ? undefined : paths[i]}>
             {excludedFiles?.has(f) ? (
-              <span className="italic opacity-70">{label} (excluded)</span>
+              <span className="italic opacity-70">
+                {prefix}
+                {label} (excluded)
+              </span>
             ) : onInspectCode ? (
               <button className="explanation-code-link" onClick={() => onInspectCode(f)}>
                 <FileTypeIcon filePath={f} />
@@ -1326,6 +1333,7 @@ function SlideFileList({
             ) : (
               <FilePathLink
                 filePath={f}
+                label={label === paths[i] ? undefined : label}
                 gitFileUrlBase={origin ? buildFileUrlBase(origin.url, origin.headSha) : gitFileUrlBase}
               />
             )}
