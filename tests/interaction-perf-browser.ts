@@ -647,7 +647,8 @@ void app.whenReady().then(async () => {
     // and are skipped). Not the whole metadata block, whose middle can be the row's Checks button, which opens the PR
     // and leaves no queue for the next click (main's Windows run, and #436). The rows are chosen once, after every
     // status on screen has loaded, and each click looks its row's cell up again by the row's id.
-    const statusCells = `[...document.querySelectorAll('[data-workspace-active=true] .queue-list .queue-metadata .queue-status-line:not(.is-quiet)')].filter(e=>e.checkVisibility()&&e.getBoundingClientRect().width>1)`;
+    // Only rows on screen: status reads are visible-only, so a row below the fold stays "Checking review status".
+    const statusCells = `(list=>[...list.querySelectorAll('.queue-metadata .queue-status-line:not(.is-quiet)')].filter(e=>{const r=e.getBoundingClientRect(),l=list.getBoundingClientRect();return e.checkVisibility()&&r.width>1&&r.top>=l.top&&r.bottom<=l.bottom}))(document.querySelector('[data-workspace-active=true] .queue-list'))`;
     // The same inputs with no sync event in flight: what this machine takes anyway.
     const idle = (prepare: () => Promise<() => void>) => async () => (await prepare())();
     await wait(`${statusCells}.length>=2&&!${statusCells}.some(e=>e.textContent.includes('Checking review status'))`);
