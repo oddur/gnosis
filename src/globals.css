@@ -3998,6 +3998,16 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .comment-suggestion { margin-block:8px;border:1px solid var(--border);border-radius:4px;overflow:hidden; }
 .comment-suggestion>span { display:block;padding:4px 8px;font-size:var(--type-caption);color:var(--muted-foreground); }
 .github-comment-body .comment-suggestion pre { margin:0;border-radius:0; }
+/* A suggestion as a diff (#405): the lines it removes and adds, one row each, the sign in its own column. */
+.comment-suggestion-detail { color:var(--muted-foreground); }
+.github-comment-body .comment-suggestion pre.comment-suggestion-diff { padding:0;white-space:pre-wrap;overflow-wrap:anywhere; }
+.comment-suggestion-diff > * { display:block;padding:0 12px 0 calc(2ch + 8px);text-indent:-2ch;text-decoration:none; }
+.comment-suggestion-diff > * > [aria-hidden] { display:inline-block;width:2ch;text-indent:0;user-select:none; }
+.comment-suggestion-diff > del { background:oklch(from var(--color-danger) l c h / 12%); }
+.comment-suggestion-diff > del > [aria-hidden] { color:var(--color-danger); }
+.comment-suggestion-diff > ins { background:oklch(from var(--color-success) l c h / 12%); }
+.comment-suggestion-diff > ins > [aria-hidden] { color:var(--color-success); }
+.comment-suggestion-note { margin:0;padding:4px 8px;border-top:1px solid var(--border);font-size:var(--type-caption);color:var(--muted-foreground); }
 
 .github-comment-body { overflow-wrap:anywhere; }
 .github-comment-body>:first-child { margin-top:0; }

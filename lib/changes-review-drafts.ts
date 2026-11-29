@@ -37,6 +37,13 @@ export function readReviewDrafts(account: string, url: string): ChangesReviewDra
                 ['LEFT', 'RIGHT'].includes(d.side)
               );
             })
+            // Lines that do not read as lines are dropped, never the draft: its suggestion then shows without a diff.
+            .map((d) =>
+              d.targetLines === undefined ||
+              (Array.isArray(d.targetLines) && d.targetLines.every((line) => typeof line === 'string'))
+                ? d
+                : { ...d, targetLines: undefined }
+            )
           : []
       );
     } catch {

@@ -4,6 +4,7 @@ import { mapBounded, settleInOrder } from '../lib/bounded';
 import { parsePatchValidLines } from '../lib/diff-lines';
 import type { SubmitReviewRequest } from '../lib/types';
 import type { CreateReviewCommentRequest } from '../lib/review-threads';
+import { hasSuggestion, suggestionRangeProblem } from '../lib/suggestions';
 
 type Comment = SubmitReviewRequest['comments'][number];
 export function validCommentRange(comment: Comment, lines?: Set<string>) {
@@ -15,6 +16,15 @@ export function validCommentRange(comment: Comment, lines?: Set<string>) {
   for (let n = start; n <= comment.line; n++) if (!lines.has(`${n}:${comment.side}`)) return false;
   return true;
 }
+/**
+ * The rule for a comment that holds a suggestion (#405), on top of `validCommentRange`: GitHub applies suggestions to
+ * the new (RIGHT) side only, so a suggestion on deleted lines is refused before anything is posted. The composer reads
+ * the same rule, with its reason, from lib/suggestions.ts `suggestionRangeProblem`.
+ */
+export function validSuggestionRange(comment: Comment, lines?: Set<string>) {
+  return validCommentRange(comment, lines) && !suggestionRangeProblem(comment, lines);
+}
+const SUGGESTION_SIDE = 'Suggestions replace new lines. Move the suggestion to lines on the new side. Your drafts are kept.';
 function validateBody(body: string) {
   if (typeof body !== 'string' || !body.trim() || body.length > 65536)
     throw new Error('Enter a comment of at most 65,536 characters.');
@@ -97,8 +107,10 @@ const coordinates = (c: Comment) => ({
 
 export async function createReviewComment(client: Octokit, req: CreateReviewCommentRequest) {
   validateBody(req.body);
+  if (hasSuggestion(req.body) && req.side !== 'RIGHT') throw new Error(SUGGESTION_SIDE);
   const { target, lines } = await revisionAndLines(client, req);
-  if (!validCommentRange(req, lines.get(req.path)))
+  const valid = hasSuggestion(req.body) ? validSuggestionRange : validCommentRange;
+  if (!valid(req, lines.get(req.path)))
     throw new Error('These lines are outside GitHub’s current diff. Select lines in a changed section.');
   // The file list can belong to a newer head than the first check saw. This check, just before the write, rules that out.
   await assertRevision(client, req);
@@ -110,7 +122,16 @@ export async function createReviewComment(client: Octokit, req: CreateReviewComm
 export async function submitPrReview(client: Octokit, req: SubmitReviewRequest, signature: boolean) {
   if (!['COMMENT', 'APPROVE', 'REQUEST_CHANGES'].includes(req.event)) throw new Error('Unknown review action.');
   for (const comment of req.comments) validateBody(comment.body);
+  // A suggestion folded into the review's body (below) would lose its lines, so one on the wrong side stops the review.
+  if (req.comments.some((c) => hasSuggestion(c.body) && c.side !== 'RIGHT')) throw new Error(SUGGESTION_SIDE);
   const { target, lines } = await revisionAndLines(client, req, req.comments.length > 0);
+  // A suggestion folded into the body would read as broken text and lose its lines: one that left the diff stops the
+  // review instead, and its draft is kept.
+  const lost = req.comments.filter((c) => hasSuggestion(c.body) && !validSuggestionRange(c, lines.get(c.path)));
+  if (lost.length)
+    throw new Error(
+      `${lost.length === 1 ? 'A suggestion is' : `${lost.length} suggestions are`} on lines outside GitHub’s current diff (${lost.map((c) => `${c.path}:${c.startLine ? `${c.startLine}–` : ''}${c.line}`).join(', ')}). Move or remove ${lost.length === 1 ? 'it' : 'them'} in Drafts. Your drafts are kept.`
+    );
   const valid = req.comments.filter((c) => validCommentRange(c, lines.get(c.path)));
   const dropped = req.comments.filter((c) => !valid.includes(c));
   let body = req.body;

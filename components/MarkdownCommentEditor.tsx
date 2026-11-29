@@ -24,11 +24,18 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/button';
 import { CommentMarkdown } from './CommentMarkdown';
+import { insertSuggestion, type SuggestionSource } from '../lib/suggestions';
 
 type Props = Omit<ComponentProps<'textarea'>, 'value' | 'onChange' | 'onInput' | 'ref'> & {
   value: string;
   onValueChange: (value: string) => void;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  /**
+   * The lines the comment is attached to (#405). With them, Suggested change on an empty selection inserts a suggestion
+   * holding those lines, and the preview shows suggestions as a diff against them. With a `problem`, the lines cannot
+   * take a suggestion and the button says why.
+   */
+  suggestionSource?: SuggestionSource;
 };
 const commands = [
   ['bold', 'Bold', Bold],
@@ -51,6 +58,7 @@ export function MarkdownCommentEditor({
   rows = 4,
   maxLength = 65536,
   onKeyDown,
+  suggestionSource,
   ...props
 }: Props) {
   const generatedId = useId();
@@ -84,11 +92,31 @@ export function MarkdownCommentEditor({
         if (field) field.scrollTop = selection.current.scroll;
       });
   }
+  /** Inserts `text` over `start`..`end` as one undoable edit. */
+  function insertText(field: HTMLTextAreaElement, text: string, start: number, end: number) {
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(start, end);
+    // Chromium's native edit command keeps formatting in the textarea undo history.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Native edits preserve undo; setRangeText does not.
+    if (!document.execCommand('insertText', false, text)) {
+      field.setRangeText(text, start, end, 'end');
+    }
+    onValueChange(field.value);
+  }
   function insertFence(language: string) {
     const field = input.current;
     if (!field || unavailable) return;
     const start = field.selectionStart,
       end = field.selectionEnd;
+    if (language === 'suggestion' && suggestionSource?.problem) return;
+    // Attached to lines and nothing selected: the suggestion starts as those lines, the caret at the end of the last.
+    if (language === 'suggestion' && suggestionSource?.lines && start === end) {
+      const next = insertSuggestion(field.value, suggestionSource.lines, start, end);
+      if (next.text.length > maxLength) return;
+      insertText(field, next.inserted, start, end);
+      field.setSelectionRange(next.caret, next.caret);
+      return;
+    }
     // Use a fence longer than any backticks in the selection.
     const selected = field.value.slice(start, end);
     const ticks = '`'.repeat(Math.max(3, ...[...selected.matchAll(/`+/g)].map((match) => match[0].length + 1)));
@@ -96,13 +124,7 @@ export function MarkdownCommentEditor({
     const suffix = `\n${ticks}${field.value[end] === '\n' ? '' : '\n'}`;
     const text = prefix + selected + suffix;
     if (field.value.length - (end - start) + text.length > maxLength) return;
-    field.focus({ preventScroll: true });
-    // Chromium's native edit command keeps formatting in the textarea undo history.
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- Native edits preserve undo; setRangeText does not.
-    if (!document.execCommand('insertText', false, text)) {
-      field.setRangeText(text, start, end, 'end');
-    }
-    onValueChange(field.value);
+    insertText(field, text, start, end);
     field.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
   }
   return (
@@ -159,8 +181,11 @@ export function MarkdownCommentEditor({
               data-md-button=""
               tabIndex={-1}
               aria-label="Suggested change"
-              title="Suggested change"
+              title={suggestionSource?.problem ?? 'Suggested change'}
               disabled={unavailable}
+              // aria-disabled, not disabled: the reason stays in its tooltip.
+              aria-disabled={suggestionSource?.problem ? true : undefined}
+              data-unavailable={suggestionSource?.problem ? '' : undefined}
               onClick={() => insertFence('suggestion')}
             >
               <MessageSquareCode className="size-3.5" aria-hidden="true" />
@@ -206,7 +231,7 @@ export function MarkdownCommentEditor({
       >
         {mode === 'preview' &&
           (value.trim() ? (
-            <CommentMarkdown>{value}</CommentMarkdown>
+            <CommentMarkdown suggestion={suggestionSource?.lines}>{value}</CommentMarkdown>
           ) : (
             <p className="comment-editor-empty">Nothing to preview yet.</p>
           ))}

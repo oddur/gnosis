@@ -1,4 +1,6 @@
 import type { MarkdownLocation } from '../lib/markdown-review';
+import { suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
+import { contentHasDiffMarkers, parseDiffLines } from '../lib/diff-lines';
 import { useSessionDraft } from '../lib/session-drafts';
 import { useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import type { GitHubReviewThread } from '../lib/review-threads';
@@ -140,6 +142,15 @@ export function ReviewDiff({
     return prepared.every((p) => p?.lines.every((line) => line.type === 'add')) ? 'added' : 'deleted';
   }, [knownStatus, hunks]);
   const fileComments = useMemo(() => pendingComments.filter((c) => c.filePath === filePath), [pendingComments, filePath]);
+  // The new lines of GitHub's diff the topic's saved hunks show, for suggestions. Hunks without diff markers are guesses.
+  const diffLines = useMemo(() => {
+    const lines = new Set<string>();
+    for (const hunk of hunks)
+      if (contentHasDiffMarkers(hunk.content))
+        for (const row of parseDiffLines(hunk.hunkHeader, hunk.content))
+          if (row.headLineNumber !== null) lines.add(`${row.headLineNumber}:RIGHT`);
+    return lines;
+  }, [hunks]);
   const notes = useMemo(() => inlineExplanations.filter((note) => note.filePath === filePath), [inlineExplanations, filePath]);
   // Lines the topic points at stay in view, with context around them: checks, threads, notes and drafts.
   const pins = useMemo<ReviewPin[]>(
@@ -307,6 +318,17 @@ export function ReviewDiff({
       return [{ lineNumber: location.line, side: location.side === 'LEFT' ? 'deletions' : 'additions', metadata: location }];
     });
   }, [fileComments, active_, threads, notes, model.shown]);
+  /**
+   * A suggestion on a topic's line (#405), as Changes offers one: the topic's comments are the PR's review drafts
+   * (lib/use-explanation-comments.ts), posted with the review. Only new lines of the topic's saved hunks, which are
+   * GitHub's diff of the PR, take one; extra context lines revealed around them do not.
+   */
+  const suggestionSource = (location: Location): SuggestionSource => {
+    const problem = suggestionRangeProblem(location, diffLines);
+    if (problem) return { problem };
+    const text = model.shown?.after.get(location.line);
+    return text === undefined ? { problem: 'This line’s text isn’t available here.' } : { lines: [text.replace(/\r$/, '')] };
+  };
   const renderAnnotation = ({ metadata: location }: DiffLineAnnotation<Location>) => (
     <div className="font-sans text-foreground text-sm">
       {notes
@@ -318,8 +340,10 @@ export function ReviewDiff({
         <InlineCommentForm
           draftKey={`${filePath}:${slideIndex}:${location.side}:${location.line}`}
           onCancel={() => setActive(null)}
+          suggestionSource={suggestionSource(location)}
           onSubmit={async (body) => {
             const lines = location.side === 'LEFT' ? model.shown?.before : model.shown?.after;
+            const target = suggestionSource(location).lines;
             await commentCallbacks.onAddComment({
               filePath,
               ...location,
@@ -327,6 +351,7 @@ export function ReviewDiff({
               slideIndex,
               hunkHeader: saved.headers.get(`${location.side}:${location.line}`) ?? (hunks.at(0)?.hunkHeader ?? ''),
               codeSnippet: lines?.get(location.line)?.replace(/\r$/, '') ?? '',
+              ...(target ? { targetLines: [...target] } : {}),
             });
             setActive(null);
           }}

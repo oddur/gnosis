@@ -12,6 +12,7 @@ import { MessageSquare, Check, ChevronRight } from 'lucide-react';
 import { CommentMarkdown } from './CommentMarkdown';
 import { replyDraftSent, useKeptReplyDraft } from '../lib/notification-drafts';
 import { timeAgo } from '../lib/utils';
+import { threadSuggestionTarget } from '../lib/suggestions';
 import {
   isPendingComment,
   minimizedLabel,
@@ -20,6 +21,13 @@ import {
   type ReviewThreadAction,
   type ReviewCommentAction,
 } from '../lib/review-threads';
+
+/**
+ * What a reply or an edit may start a suggestion from: the thread's lines, unless the thread is outdated, when the lines
+ * it was written on may no longer be in the file. Rendering still uses them: that diff is what the suggestion said.
+ */
+const suggestionSourceOf = (thread: Thread, lines: readonly string[] | undefined) =>
+  lines && !thread.isOutdated ? { lines } : undefined;
 
 /** Outside a background workspace tab: the reader sees this box, or it is not in a workspace panel at all. */
 export const inFrontPanel = (element: Element | null) => {
@@ -253,7 +261,7 @@ export function GitHubReviewThread({
                   id={`${inputId}-edit`}
                   value={editBody}
                   onValueChange={setEditBody}
-                 
+                  suggestionSource={suggestionSourceOf(thread, threadSuggestionTarget(thread, comment))}
                   maxLength={65536}
                   rows={3}
                   autoFocus
@@ -268,7 +276,7 @@ export function GitHubReviewThread({
             ) : comment.isMinimized ? (
               <HiddenComment comment={comment} />
             ) : (
-              <CommentMarkdown>{comment.body}</CommentMarkdown>
+              <CommentMarkdown suggestion={threadSuggestionTarget(thread, comment)}>{comment.body}</CommentMarkdown>
             )}
             <WriteFailureNotice failureKey={`comment-change:${comment.id}`} className="github-thread-error" />
             {onCommentAction && !editing && !comment.sending && (
@@ -323,7 +331,8 @@ export function GitHubReviewThread({
             onValueChange={setDraft}
             rows={3}
             maxLength={65536}
-           
+            // A reply's suggestion applies to the thread's lines, which its first comment was written on.
+            suggestionSource={suggestionSourceOf(thread, thread.comments[0] && threadSuggestionTarget(thread, thread.comments[0]))}
             autoFocus
           />
           {!actionContainer && (

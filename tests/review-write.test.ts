@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGitHubClientPool } from '../lib/github-client';
-import { createReviewComment, submitPrReview } from '../src/review-write-service';
+import { createReviewComment, submitPrReview, validCommentRange, validSuggestionRange } from '../src/review-write-service';
+import { parsePatchValidLines } from '../lib/diff-lines';
 import { requestBarrier } from './request-barrier';
 const request = {
   prUrl: 'https://github.com/o/r/pull/2',
@@ -174,6 +175,60 @@ void test('posting reads the revision and the changed lines together, and a move
   assert.equal(peak, 2, 'the first revision check and the file list run at the same time');
   head = 'moved';
   await assert.rejects(createReviewComment(client, { ...request, line: 3, startLine: undefined }), /changed/);
+});
+
+void test('suggestions go on new lines only: the RIGHT-side rule beside the diff range', () => {
+  const lines = parsePatchValidLines('@@ -2,3 +2,3 @@\n context\n-old\n+new\n end');
+  const comment = { path: 'queue.ts', body: '```suggestion\nx\n```', side: 'RIGHT' as const, line: 4, startLine: 2 };
+  assert.equal(validSuggestionRange(comment, lines), true);
+  // A deleted line takes a comment, never a suggestion.
+  assert.equal(validCommentRange({ ...comment, side: 'LEFT', line: 3, startLine: undefined }, lines), true);
+  assert.equal(validSuggestionRange({ ...comment, side: 'LEFT', line: 3, startLine: undefined }, lines), false);
+  // Outside the diff, or not one range, neither does.
+  assert.equal(validSuggestionRange({ ...comment, line: 9, startLine: undefined }, lines), false);
+  assert.equal(validSuggestionRange({ ...comment, startLine: 5 }, lines), false);
+  assert.equal(validSuggestionRange(comment, undefined), false);
+});
+void test('a suggestion on deleted lines is refused before anything is posted, alone or in a review', async () => {
+  const suggestion = { ...request, side: 'LEFT' as const, line: 3, startLine: undefined, body: '```suggestion\nnew\n```' };
+  const h = harness();
+  await assert.rejects(createReviewComment(h.client, suggestion), /new lines/);
+  await assert.rejects(
+    submitPrReview(h.client, { ...request, event: 'COMMENT', body: '', comments: [request, suggestion] }, false),
+    /new lines/
+  );
+  assert.equal(h.writes.length, 0);
+  // The same text as a plain comment on that line still posts, and a RIGHT-side suggestion posts as written.
+  await createReviewComment(h.client, { ...suggestion, body: 'Why was this removed?' });
+  await createReviewComment(h.client, { ...request, body: '```suggestion\nnew\n```' });
+  assert.deepEqual(
+    h.writes.map((w) => [w.side, w.body]),
+    [
+      ['LEFT', 'Why was this removed?'],
+      ['RIGHT', '```suggestion\nnew\n```'],
+    ]
+  );
+});
+
+void test('a suggestion that left the diff stops the review instead of folding into its body', async () => {
+  const h = harness();
+  await assert.rejects(
+    submitPrReview(
+      h.client,
+      {
+        ...request,
+        event: 'COMMENT',
+        body: 'Summary',
+        comments: [request, { ...request, line: 99, startLine: undefined, body: '```suggestion\nx\n```' }],
+      },
+      false
+    ),
+    /queue\.ts:99.*Your drafts are kept/
+  );
+  assert.equal(h.writes.length, 0);
+  // Alone, the same suggestion on lines outside the diff is refused too.
+  await assert.rejects(createReviewComment(h.client, { ...request, line: 99, startLine: undefined, body: '```suggestion\nx\n```' }), /outside/);
+  assert.equal(h.writes.length, 0);
 });
 
 /** A PR of `fileCount` files that records each request and how many run at once. */

@@ -1,6 +1,7 @@
 import { closeReviewComment, reviewCommentOpen } from '../lib/review-comment';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { hasSuggestion, insertSuggestion, type SuggestionSource } from '../lib/suggestions';
 import { useSessionDraft, useSessionDraftId, writeSessionDraft } from '../lib/session-drafts';
 import { WriteFailureNotice } from './WriteFailureNotice';
 import { Button } from './ui/button';
@@ -13,6 +14,9 @@ export function ChangesCommentComposer({
   onCancel,
   note,
   failureKey,
+  suggestionSource,
+  suggest,
+  onSuggested,
 }: {
   draftKey: string;
   label: string;
@@ -27,6 +31,15 @@ export function ChangesCommentComposer({
   onAddToBrief?: (body: string) => Promise<void>;
   onCancel: () => void;
   note?: string;
+  /** The lines the comment is on, for a suggestion (components/MarkdownCommentEditor.tsx). */
+  suggestionSource?: SuggestionSource;
+  /**
+   * Opened by Suggest change (#405): the text starts with a suggestion holding `suggestionSource`'s lines, the caret
+   * inside it. Text already typed here is kept, and a suggestion already in it is not added again. `onSuggested` runs
+   * once it is in, so a later remount does not add it again.
+   */
+  suggest?: boolean;
+  onSuggested?: () => void;
 }) {
   const id = useId();
   const [body, setBody] = useSessionDraft(`changes-comment:${draftKey}`, '');
@@ -39,6 +52,31 @@ export function ChangesCommentComposer({
     [error, setError] = useState('');
   const pending = useRef(false);
   const actions = useRef<HTMLDivElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const caret = useRef<{ at: number; text: string } | undefined>(undefined);
+  const lines = suggestionSource?.lines;
+  const linesKey = lines?.join('\n');
+  // Whenever Suggest change asks (on opening, or again while this composer is open on the same lines), the text gains
+  // a suggestion of the lines, unless it already holds one; the request is always cleared.
+  useLayoutEffect(() => {
+    if (!suggest) return;
+    const next = lines && !hasSuggestion(body) ? insertSuggestion(body.trimEnd(), lines) : undefined;
+    // The editor's limit, as the toolbar's insert checks it.
+    if (next && next.text.length <= 65536) {
+      caret.current = { at: next.caret, text: next.text };
+      setBody(next.text);
+    } else field.current?.focus({ preventScroll: true });
+    onSuggested?.();
+    // On the request only: typing must not run it again.
+  }, [suggest, linesKey]);
+  // The editor wrote the text into its field first (its own layout effect), so the caret can go inside the suggestion.
+  useLayoutEffect(() => {
+    const textarea = field.current;
+    if (!caret.current || !textarea || textarea.value !== caret.current.text) return;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(caret.current.at, caret.current.at);
+    caret.current = undefined;
+  });
   useEffect(() => {
     const frame = requestAnimationFrame(() => actions.current?.scrollIntoView({ block: 'nearest' }));
     return () => cancelAnimationFrame(frame);
@@ -116,6 +154,8 @@ export function ChangesCommentComposer({
         id={id}
         value={body}
         onValueChange={setBody}
+        textareaRef={field}
+        suggestionSource={suggestionSource}
         rows={4}
         maxLength={65536}
         disabled={busy}

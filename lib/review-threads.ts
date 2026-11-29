@@ -12,6 +12,13 @@ export interface GitHubReviewComment {
   minimizedReason?: string | null;
   viewerCanUpdate?: boolean;
   viewerCanDelete?: boolean;
+  /**
+   * Where the comment was written: its lines in `originalCommit`, which `diffHunk` shows, so a suggestion's target lines
+   * can be read (lib/suggestions.ts `hunkTargetLines`). Absent in older saved discussions.
+   */
+  originalLine?: number | null;
+  originalStartLine?: number | null;
+  originalCommit?: { oid: string } | null;
   id: string;
   body: string;
   createdAt: string;
@@ -37,6 +44,11 @@ export interface GitHubReviewThread {
   line: number | null;
   startLine: number | null;
   diffSide: DiffSide;
+  /** The side of `startLine`, for a range. Absent in older saved discussions. */
+  startDiffSide?: DiffSide | null;
+  /** The thread's lines where it was written (its first comment's). Absent in older saved discussions. */
+  originalLine?: number | null;
+  originalStartLine?: number | null;
   isResolved: boolean;
   isOutdated: boolean;
   viewerCanResolve: boolean;

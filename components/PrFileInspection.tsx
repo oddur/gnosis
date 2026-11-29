@@ -11,7 +11,11 @@ import { CommitBadge } from './EntityBadge';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { File } from '@pierre/diffs/react';
 import { parseDiffFromFile, type DiffFileInput, type FileDiffMetadata, type FileDiffOptions, type SelectedLineRange } from '@pierre/diffs';
-import { Bot, CheckCheck, MessageSquare, ExternalLink } from 'lucide-react';
+import { Bot, CheckCheck, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
+import { suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
+import { useCommandScope } from '../lib/command-center';
+import { toast } from './ui/toast';
+import { parsePatchValidLines } from '../lib/diff-lines';
 import { inspectionFiles as fileCache, previewFor } from '../lib/inspection-cache';
 import {
   isUnchangedMove,
@@ -487,7 +491,24 @@ export function PrFileInspection({
     // The comment already says which lines these are, so shown lines are not numbered.
     return briefCode(shownSelection(side === 'LEFT' ? shown.before : shown.after, start, line, false));
   };
+  // The lines a suggestion may go on: new lines of GitHub's current diff of this file (#405). A comparison view's patch is
+  // between two commits, not the PR's diff, so it offers no suggestions.
+  const patch = entry.snapshot.comparison ? undefined : entry.file.patch;
+  const validLines = useMemo(() => (patch ? parsePatchValidLines(patch) : undefined), [patch]);
+  const afterText = contents?.after.kind === 'text' ? contents.after.content : undefined;
+  const afterLines = useMemo(() => afterText?.split('\n'), [afterText]);
+  const suggestionSource = (where: AgentBriefLocation): SuggestionSource => {
+    if (entry.snapshot.comparison) return { problem: 'Suggestions go on the PR’s own diff. Leave the commit comparison to suggest a change.' };
+    const problem = suggestionRangeProblem(where, validLines);
+    if (problem) return { problem };
+    const lines = afterLines;
+    if (!lines) return { problem: 'This file’s new text isn’t available, so it can’t take a suggestion.' };
+    const start = where.startLine ?? where.line;
+    if (where.line > lines.length) return { problem: 'These lines are past the end of the file.' };
+    return { lines: lines.slice(start - 1, where.line).map((line) => line.replace(/\r$/, '')) };
+  };
   const comments = useChangesComments({
+    suggestionSource: contents?.lfs ? undefined : suggestionSource,
     brief: briefSubject && {
       subjectId: briefSubject.id,
       pin: briefPin(briefSubject, entry.snapshot, entry.file),
@@ -506,6 +527,32 @@ export function PrFileInspection({
     replaceThread: discussion.replace,
   });
   const annotations = comments.annotations;
+  // Suggest change (#405): the selected new lines start a comment holding a suggestion of them, or say why they can't.
+  const suggestProblem = contents?.lfs
+    ? 'This file is stored in Git LFS, so it can’t take a suggestion.'
+    : comments.suggestionProblem(range);
+  const suggestChange = () => {
+    if (range && !suggestProblem) comments.begin(range, { suggest: true });
+  };
+  useCommandScope(
+    `suggest-change:${activeKey}`,
+    range && !commit && !combined && !showingPreview && !compactMove
+      ? [
+          {
+            id: `suggest-change:${activeKey}`,
+            icon: MessageSquareCode,
+            label: 'Suggest change',
+            keywords: 'suggestion suggest edit selected lines review comment',
+            group: entry.file.path,
+            afterClose: true,
+            perform: () => {
+              if (suggestProblem) toast.add({ title: 'Can’t suggest a change here', description: suggestProblem });
+              else suggestChange();
+            },
+          },
+        ]
+      : []
+  );
   // Focused sections (#564): which section of the PR's explanation shows each part of this file. One PR's own changes
   // only, at the explanation's head; markers never change the lines shown.
   const explainedSource = useContext(ExplainedChangesContext);
@@ -883,6 +930,20 @@ export function PrFileInspection({
               title="Select lines in the diff to comment"
             >
               <MessageSquare size={14} /> <span className="changes-file-action-label">Comment</span>
+            </Button>
+          )}
+          {!commit && !combined && !showingPreview && !compactMove && (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-suggest-change
+              // aria-disabled, not disabled: the reason stays in its tooltip and the button keeps its place in the tab order.
+              aria-disabled={suggestProblem ? true : undefined}
+              data-unavailable={suggestProblem ? '' : undefined}
+              title={suggestProblem ?? 'Suggest a change to the selected lines'}
+              onClick={suggestChange}
+            >
+              <MessageSquareCode size={14} /> <span className="changes-file-action-label">Suggest change</span>
             </Button>
           )}
           {combined && (
