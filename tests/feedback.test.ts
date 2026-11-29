@@ -61,7 +61,7 @@ function harness({ paginate = false, denied = false, requested = false, approved
       await Promise.resolve();
       reads.push(input.query);
       const pr = input.query.includes('query FeedbackPage')
-        ? { comments: page([{ ...comment, id: 'C2' }]) }
+        ? { headRefOid: 'head', baseRefOid: 'base', comments: page([{ ...comment, id: 'C2' }]) }
         : {
             headRefOid: 'head',
             baseRefOid: 'base',

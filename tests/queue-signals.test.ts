@@ -379,3 +379,61 @@ void test('held fork runs and the author association come from the same read (#5
   assert.equal(none.checks.awaitingApproval, undefined, 'None held: absent');
   assert.equal(none.authorAssociation, undefined);
 });
+void test('a PR read rides along in the signals query, from main only, and its failure never costs the signals', async () => {
+  const h = harness();
+  await h.get(h.client, [request]);
+  assert.equal(h.calls(), 1);
+  const answers: unknown[] = [];
+  // Fresh saved signals answer without a request; the caller reads the PR another way, from REST's ETag cache.
+  await h.get(h.client, [request], { withPull: (answer) => answers.push(answer) });
+  assert.equal(h.calls(), 1);
+  assert.equal(answers.length, 0);
+  // Saved signals past their freshness are read again, and the one query carries the PR read.
+  h.advance();
+  const [value] = await h.get(h.client, [request], { withPull: (answer) => answers.push(answer) });
+  assert.equal(h.calls(), 2);
+  assert.match(h.queries[1], /pull: repository\(owner:\\"example\\",name:\\"repo\\"\) \{ pullRequest\(number:1\)/);
+  assert.match(h.queries[1], /latestReviews\(first:100\)/);
+  assert.deepEqual(answers, [{ pullRequest: null, failed: false }]);
+  assert.equal(value.headSha, 'abc123');
+
+  // An option sent over IPC cannot hold a function, so it adds nothing to the query.
+  await h.get(h.client, [request], { force: true, withPull: 'injected' as unknown as () => void });
+  assert.doesNotMatch(h.queries[2], /pull: repository/);
+
+  // GitHub nulls a field of the PR read with an error: that read fails, the signals stand.
+  const base = { p0: { pullRequest: { headRefOid: 'abc123', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: null, baseRefName: 'main', baseRefOid: 'b', baseRef: null, mergeQueue: null, mergeQueueEntry: null, comments: { totalCount: 2 }, commits: { nodes: [{ commit: { statusCheckRollup: null } }] } } } };
+  const pool = createGitHubClientPool({
+    fetch: (() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ data: { ...base, pull: { pullRequest: { title: 'x', headRepository: null } } }, errors: [{ message: 'Bad', path: ['pull', 'pullRequest', 'headRepository'] }] }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      )) as typeof fetch,
+  });
+  const failed: { failed: boolean }[] = [];
+  const [signals] = await createQueueSignalsService(() => 1_000_000)(pool.client('partial'), [request], { withPull: (answer) => failed.push(answer) });
+  assert.equal(signals.comments, 2);
+  assert.deepEqual(failed.map((answer) => answer.failed), [true]);
+});
+void test('a plain read of the same PR and head joins a read that carries the PR read', async () => {
+  const h = harness();
+  const answers: unknown[] = [];
+  const [carrying, plain] = await Promise.all([
+    h.get(h.client, [request], { withPull: (answer) => answers.push(answer) }),
+    h.get(h.client, [request]),
+  ]);
+  assert.equal(h.calls(), 1);
+  assert.deepEqual(carrying, plain);
+  assert.equal(answers.length, 1);
+});
+void test('a rate limit tells the PR read, so its caller stops instead of reading REST', async () => {
+  const h = harness();
+  h.fail();
+  const answers: { failed: boolean; limited?: Error }[] = [];
+  await h.get(h.client, [request], { withPull: (answer) => answers.push(answer) });
+  assert.equal(answers.length, 1);
+  assert.equal(answers[0].failed, true);
+  assert.ok(answers[0].limited);
+});
