@@ -2496,7 +2496,7 @@ export function ChangesDiff<A>({
     let fitted: number | undefined;
     const resize = new ResizeObserver((entries) => {
       const entry = entries[entries.length - 1];
-      fitted = Math.round(element.offsetWidth);
+      fitted = entry.borderBoxSize[0].inlineSize;
       const next = Math.round(entry.contentRect.width);
       if (next === width) return;
       width = next;
@@ -2507,7 +2507,8 @@ export function ChangesDiff<A>({
       // Skipped by content-visibility, the diff's resize observer delivers nothing: off screen, nothing to read.
       if (!element.isConnected || !element.checkVisibility({ contentVisibilityAuto: true })) return true;
       const now = element.offsetWidth;
-      return now === fitted ? true : `the breadcrumbs were fitted to ${fitted ?? 'no'} px, and the diff is ${now} px wide`;
+      // offsetWidth is rounded; the observer's size is not.
+      return fitted !== undefined && Math.abs(now - fitted) < 1 ? true : `the breadcrumbs were fitted to ${fitted ?? 'no'} px, and the diff is ${now} px wide`;
     });
     return () => {
       resize.disconnect();

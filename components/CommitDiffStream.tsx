@@ -58,13 +58,21 @@ export function CommitDiffStream({
   const pending = useRef<
     { key: string; offset: number; asked: number; placedAt?: number; focus?: boolean; placed?: string } | undefined
   >(initial.current.key ? { ...initial.current, asked: Date.now() } : undefined);
-  // The browser checks scroll the stream themselves only once the hold has let go (`streamHolds`), as it does on its
-  // own or on the reader's wheel, pointer or key. A layout effect: the hold shows from the commit that mounts the stream.
+  // For the browser checks: a jump to a file has put the file where it was asked, as far as the stream scrolls. The hold
+  // (`streamHolds`) may last past that, and only puts the file back there if a row moves; a check that scrolls on its
+  // own ends it first, as the reader's wheel does. A layout effect: the jump shows from the commit that mounts the stream.
   useLayoutEffect(
     () =>
       registerSettled('diff-stream-hold', () => {
         const hold = pending.current;
-        return hold && streamHolds(hold, Date.now()) ? `holding ${hold.key} in place` : true;
+        const el = viewport.current;
+        if (!hold || !el || !streamHolds(hold, Date.now()) || !el.checkVisibility()) return true;
+        const index = current.current.files.findIndex((f) => f.key === hold.key);
+        const item = latestVirtual.current.getVirtualItems().find((row) => row.index === index);
+        if (!item) return `${hold.key} is not rendered yet`;
+        const wanted = Math.max(0, item.start + Math.min(hold.offset, Math.max(0, item.size - 60)));
+        const reach = Math.min(wanted, el.scrollHeight - el.clientHeight);
+        return Math.abs(el.scrollTop - reach) <= 1 ? true : `${hold.key} is not placed yet: scrollTop ${el.scrollTop}, asked ${wanted}`;
       }),
     []
   );
@@ -100,6 +108,8 @@ export function CommitDiffStream({
       ].sort((a, b) => a - b),
   });
   useVirtualizerSettled('diff-stream', virtual);
+  const latestVirtual = useRef(virtual);
+  latestVirtual.current = virtual;
   const items = virtual.getVirtualItems();
   // A filter can hide an edited file while its reply or save is still in flight.
   // Keep the same keyed row (and editor instances) mounted outside the measured list.

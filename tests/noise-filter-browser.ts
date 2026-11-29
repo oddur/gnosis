@@ -59,9 +59,13 @@ void app.whenReady().then(async () => {
     if (stream) await waitSettled(win.webContents, 'diff-stream');
     await waitSettled(win.webContents, 'pinned-headers');
   };
-  // A file chosen in the tree is held in place a while (components/CommitDiffStream.tsx, lib/jump-retry.ts): a scroll of the check's own
-  // waits until the stream lets go, or the hold would put the file back.
-  const released = () => waitSettled(win.webContents, 'diff-stream-hold');
+  // A file chosen in the tree is scrolled to and then held in place a while (components/CommitDiffStream.tsx,
+  // lib/jump-retry.ts). Once the jump has put the file where it was asked, a wheel event ends the hold, as the reader's
+  // own scrolling does, so a scroll of the check's own is not put back.
+  const released = async () => {
+    await waitSettled(win.webContents, 'diff-stream-hold');
+    await js(`document.querySelector('.commit-diff-stream')?.dispatchEvent(new WheelEvent('wheel',{bubbles:true}));void 0`);
+  };
   // Input sent, and handled: input and scripts reach the page on separate channels, and input can come later on a busy
   // runner, so a check made after input waits for the page to have handled it.
   let sent = 0;
