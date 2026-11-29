@@ -996,15 +996,20 @@ void app.whenReady().then(async () => {
     await wait(`${selected('Checks')}&&document.querySelectorAll('.check-row').length>=3`);
     const openedAt: number[] = [];
     for (let i = 0; i < 4; i++) {
-      const name = i % 2 ? 'TypeScript' : 'Tests / macOS';
-      const shown = `document.querySelector('.check-detail-header h2')?.textContent===${JSON.stringify(name)}&&!!document.querySelector('.check-steps')`;
+      // The fixture's job ids are the check numbers: Tests / macOS is check:1, TypeScript check:2.
+      const [name, job] = i % 2 ? ['TypeScript', 2] : ['Tests / macOS', 1];
+      const shown = `document.querySelector('.check-detail-header h2')?.textContent===${JSON.stringify(name)}&&!!document.querySelector('.check-detail .check-job-steps[data-job-id="${job}"] .check-steps')`;
       if (await js<boolean>(shown)) continue;
-      await js(`(()=>{window.__checkOpen={};addEventListener('pointerdown',e=>{window.__checkOpen.at=e.timeStamp},{capture:true,once:true});
-        const seen=()=>{if(${shown}){window.__checkOpen.shown=performance.now();observer.disconnect()}};
-        const observer=new MutationObserver(seen);observer.observe(document.body,{subtree:true,childList:true,characterData:true})})()`);
-      await measure('open check', () => mouse(`[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes(${JSON.stringify(name)}))`), shown);
-      const open = await js<{ at?: number; shown?: number }>('window.__checkOpen');
-      if (open.at !== undefined && open.shown !== undefined) openedAt.push(open.shown - open.at);
+      await js(`(()=>{const open=window.__checkOpen={};addEventListener('pointerdown',e=>{open.at=e.timeStamp},{capture:true,once:true});
+        open.observer=new MutationObserver(()=>{if(${shown}){open.shown=performance.now();open.observer.disconnect()}});
+        open.observer.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true})})()`);
+      try {
+        await measure('open check', () => mouse(`[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes(${JSON.stringify(name)}))`), shown);
+        const open = await js<{ at?: number; shown?: number }>('({at:window.__checkOpen.at,shown:window.__checkOpen.shown})');
+        if (open.at !== undefined && open.shown !== undefined) openedAt.push(open.shown - open.at);
+      } finally {
+        await js('window.__checkOpen?.observer?.disconnect()');
+      }
     }
     assert.ok(openedAt.length >= 2, `Opening checks was timed: ${JSON.stringify(openedAt)}`);
     assertPerf('interaction: open check, click to its steps', Math.max(...openedAt), scaledBudget(OPEN_CHECK_MS));

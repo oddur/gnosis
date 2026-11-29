@@ -12,7 +12,10 @@ import {
   readCheckDetails,
   readCheckLog,
   readPrChecks,
+  rerunChecks,
+  withCachedCheckDetails,
 } from '../src/pr-checks-service';
+import { cachedPushAccess } from '../src/repo-push-access';
 
 const sha = 'a'.repeat(40);
 let prNumber = 0;
@@ -28,6 +31,8 @@ interface Job {
   annotations?: number;
   /** A check from another provider, without an Actions job URL. */
   external?: boolean;
+  /** A check run of another app whose details URL names this Actions job instead of its own. */
+  urlJob?: number;
 }
 interface Scenario {
   repo: string;
@@ -41,12 +46,20 @@ interface Scenario {
   missingRuns?: number[];
   /** Jobs the run query leaves out, as past its first 100. */
   hidden?: number[];
+  /** The run's attempt (1 by default), and each job's own attempt as REST lists it. */
+  attempt?: number;
+  jobAttempts?: Record<number, number>;
+  /** GraphQL error type for the run query. */
+  runError?: string;
+  rerunStatus?: number;
 }
 const started = '2026-11-20T10:00:00Z',
   finished = '2026-11-20T10:02:00Z';
 function harness(scenario: Scenario) {
   const url = `https://github.com/o/${scenario.repo}/pull/${++prNumber}`;
   const calls: { path: string; kind: string; priority: string }[] = [];
+  const link = (job: Job) =>
+    job.external ? `https://ci.example/${job.id}` : jobUrl(scenario.repo, job.run, job.urlJob ?? job.id);
   const state = (job: Job) => ({ ...job, ...scenario.live?.[job.id] });
   const json = (value: unknown) =>
     new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
@@ -91,12 +104,8 @@ function harness(scenario: Scenario) {
                                       ? null
                                       : (job.conclusion ?? 'failure').toUpperCase(),
                                   isRequired: true,
-                                  detailsUrl: job.external
-                                    ? `https://ci.example/${job.id}`
-                                    : jobUrl(scenario.repo, job.run, job.id),
-                                  url: job.external
-                                    ? `https://ci.example/${job.id}`
-                                    : jobUrl(scenario.repo, job.run, job.id),
+                                  detailsUrl: link(job),
+                                  url: link(job),
                                   startedAt: started,
                                   completedAt: job.status && job.status !== 'completed' ? null : finished,
                                   checkSuite: { app: { name: 'GitHub Actions' } },
@@ -115,6 +124,8 @@ function harness(scenario: Scenario) {
         );
       if (kind === 'run') {
         const runId = Number(/\/actions\/runs\/(\d+)$/.exec(body?.variables?.runUrl ?? '')?.[1]);
+        if (scenario.runError)
+          return respond(json({ data: null, errors: [{ type: scenario.runError, message: 'Run query failed' }] }));
         if (scenario.missingRuns?.includes(runId))
           return respond(json({ data: { rateLimit: { cost: 1 }, resource: null } }));
         const jobs = scenario.jobs.filter((job) => job.run === runId && !scenario.hidden?.includes(job.id)).map(state);
@@ -125,7 +136,7 @@ function harness(scenario: Scenario) {
               resource: {
                 __typename: 'WorkflowRun',
                 databaseId: runId,
-                runAttempt: 2,
+                runAttempt: scenario.attempt ?? 1,
                 checkSuite: {
                   app: { slug: 'github-actions' },
                   commit: { oid: scenario.runHead ?? sha },
@@ -183,8 +194,8 @@ function harness(scenario: Scenario) {
             status: job.status ?? 'completed',
             conclusion: job.conclusion ?? 'failure',
             head_sha: sha,
-            app: { slug: job.external ? 'depot' : 'github-actions' },
-            html_url: job.external ? `https://ci.example/${job.id}` : jobUrl(scenario.repo, job.run, job.id),
+            app: { slug: job.external || job.urlJob ? 'depot' : 'github-actions' },
+            html_url: link(job),
             output: { title: `${job.name} failed`, summary: 'One failure', text: '' },
             started_at: started,
             completed_at: finished,
@@ -227,6 +238,28 @@ function harness(scenario: Scenario) {
           })
         );
       }
+      const listed = /\/actions\/runs\/(\d+)\/jobs\?/.exec(path);
+      if (listed)
+        return respond(
+          json({
+            total_count: 0,
+            jobs: Object.entries(scenario.jobAttempts ?? {}).map(([id, attempt]) => ({
+              id: Number(id),
+              run_attempt: attempt,
+            })),
+          })
+        );
+      if (path === `/repos/o/${scenario.repo}/pulls/${url.split('/').pop()}`) return respond(json({ head: { sha } }));
+      if (/\/actions\/runs\/\d+$/.test(path)) return respond(json({ head_sha: sha, status: 'completed' }));
+      if (path.endsWith('/rerun-failed-jobs') || path.endsWith('/rerun'))
+        return respond(
+          scenario.rerunStatus
+            ? new Response(JSON.stringify({ message: 'Must have admin rights' }), {
+                status: scenario.rerunStatus,
+                headers: { 'content-type': 'application/json' },
+              })
+            : new Response(null, { status: 201 })
+        );
       if (path === `/repos/o/${scenario.repo}`) return respond(json({ permissions: { push: true } }));
       if (path.endsWith('/logs'))
         return respond(
@@ -283,7 +316,7 @@ void test('the first check of an uncached run makes one request; its other jobs 
   assert.deepEqual(detail.job, {
     id: 11,
     runId: 9,
-    attempt: 2,
+    attempt: 1,
     status: 'completed',
     canRerun: true,
     steps: [1, 2].map((number) => ({
@@ -524,4 +557,112 @@ void test('selecting a completed job starts its log read without checks.get, and
   } finally {
     globalThis.fetch = original;
   }
+});
+
+void test('a check run whose details URL names another Actions job is not that job', async () => {
+  const h = harness(
+    failing('linked', {
+      jobs: [
+        { id: 11, run: 9, name: 'Tests' },
+        { id: 81, run: 9, name: 'Coverage', urlJob: 11 },
+      ],
+    })
+  );
+  await h.list();
+  const linked = await readCheckDetails(h.client, h.select(81));
+  assert.equal(linked.job, undefined, 'No attempt, steps or rerun from job 11');
+  assert.equal(h.count('run'), 0, 'No run query for it');
+  assert.equal(h.calls.filter((call) => call.path === '/repos/o/linked/check-runs/81').length, 1);
+  await readCheckDetails(h.client, h.select(11));
+  assert.equal(h.count('run'), 1);
+  assert.equal(
+    (await readCheckDetails(h.client, h.select(81))).job,
+    undefined,
+    'The run query of job 11 does not save details for check 81'
+  );
+  const before = h.calls.length;
+  await prefetchCheckLog(h.client, h.select(81));
+  assert.equal(h.calls.length, before, 'No log prefetch for it');
+});
+
+void test('after "Re-run failed jobs", each job shows its own attempt', async () => {
+  const h = harness(failing('attempts', { attempt: 2, jobAttempts: { 11: 2, 13: 1 } }));
+  await h.list();
+  assert.equal((await readCheckDetails(h.client, h.select(11))).job?.attempt, 2, 'The rerun job');
+  assert.equal(
+    h.count('rest', '/actions/runs/9/jobs?'),
+    1,
+    'One REST listing for the run, only when the attempt is above 1'
+  );
+  const before = h.calls.length;
+  assert.equal((await readCheckDetails(h.client, h.select(13))).job?.attempt, 1, 'A job carried over from attempt 1');
+  assert.equal(h.calls.length, before);
+  // Job 12 is missing from the listing: its attempt is unknown, so it reads REST.
+  assert.equal((await readCheckDetails(h.client, h.select(12))).job?.attempt, 2);
+  assert.equal(h.count('rest', '/actions/jobs/12'), 1);
+  const first = harness(failing('first'));
+  await first.list();
+  assert.equal((await readCheckDetails(first.client, first.select(11))).job?.attempt, 1);
+  assert.equal(first.count('rest'), 0, 'A first attempt needs no listing');
+});
+
+void test('only NOT_FOUND or FORBIDDEN turns the run query off; other GraphQL errors are not remembered', async () => {
+  for (const [type, off] of [
+    ['INTERNAL', false],
+    ['FORBIDDEN', true],
+    ['NOT_FOUND', true],
+  ] as const) {
+    const scenario = failing(`error-${type}`, {
+      jobs: [
+        { id: 11, run: 9, name: 'A' },
+        { id: 12, run: 10, name: 'B' },
+      ],
+      runError: type,
+    });
+    const h = harness(scenario);
+    await h.list();
+    assert.equal((await readCheckDetails(h.client, h.select(11))).title, 'A failed', `${type}: REST answers`);
+    scenario.runError = undefined;
+    await readCheckDetails(h.client, h.select(12));
+    assert.equal(
+      h.count('run'),
+      off ? 1 : 2,
+      `${type}: ${off ? 'REST for a while' : 'the next check asks GraphQL again'}`
+    );
+  }
+});
+
+void test('check lists carry saved sibling details only for jobs that need attention', async () => {
+  const h = harness(failing('payload'));
+  const snapshot = await h.list();
+  assert.ok(snapshot);
+  await readCheckDetails(h.client, h.select(13));
+  const details = withCachedCheckDetails(h.client, snapshot).details ?? {};
+  assert.ok(details['check:13'], 'The job that was read');
+  assert.ok(details['check:11'], 'A failed sibling');
+  assert.equal(details['check:12']?.job?.id, 12);
+  const passed = harness(failing('payload-passed'));
+  const list = await passed.list();
+  assert.ok(list);
+  await readCheckDetails(passed.client, passed.select(11));
+  const carried = withCachedCheckDetails(passed.client, list).details ?? {};
+  assert.equal(carried['check:13'], undefined, 'A passed sibling stays local');
+  const before = passed.calls.length;
+  assert.equal((await readCheckDetails(passed.client, passed.select(13))).job?.id, 13);
+  assert.equal(passed.calls.length, before, 'and still opens without a request');
+});
+
+void test('a passed job starts no log prefetch', async () => {
+  const h = harness(failing('passed-log'));
+  await h.list();
+  await prefetchCheckLog(h.client, h.select(13));
+  assert.equal(h.count('rest', '/logs'), 0);
+});
+
+void test('a rerun GitHub refuses with 403 forgets the saved push access', async () => {
+  const h = harness(failing('refused', { rerunStatus: 403 }));
+  await h.list();
+  assert.equal(cachedPushAccess(h.client, 'o', 'refused'), true);
+  await assert.rejects(rerunChecks(h.client, { ...h.select(11), mode: 'failed' }));
+  assert.equal(cachedPushAccess(h.client, 'o', 'refused'), undefined);
 });

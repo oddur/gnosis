@@ -51,3 +51,8 @@ export function readPushAccess(client: Octokit, owner: string, repo: string): Pr
   work.set(key, read);
   return read;
 }
+
+/** GitHub refused a write that needs push access: the next read asks again. */
+export function forgetPushAccess(client: Octokit, owner: string, repo: string) {
+  known.get(client)?.delete(repoKey(owner, repo));
+}

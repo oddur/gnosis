@@ -37,7 +37,7 @@ export function CheckJobSteps({
   countRender('CheckJobSteps');
   const finished = job.steps.filter((step) => step.status === 'completed').length;
   return (
-    <section className="check-job-steps" aria-label="Job steps">
+    <section className="check-job-steps" aria-label="Job steps" data-job-id={job.id}>
       <div className="check-steps-heading">
         <h3>
           Job steps{' '}

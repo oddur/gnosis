@@ -5767,13 +5767,14 @@ ipcMain.handle('workflow-graph', (_event, input: WorkflowGraphInput, options?: C
 ipcMain.handle('cached-check-details', (_event, input: CheckSelection) => checkAccount(client => Promise.resolve(cachedCheckDetails(client, input))));
 handleInteractive('check-details', (_event, input: CheckSelection, options?: { force?: boolean }) => checkAccount(client => readCheckDetails(client, input, { force: options?.force === true })));
 handleInteractive('check-log', (_event, input: CheckSelection) => checkAccount(client => readCheckLog(client, input)));
-// Selecting a completed Actions job starts its log read beside its details; "Load log" then joins it (#431).
+// Selecting a failed, completed Actions job starts its log read beside its details, at background priority so it
+// queues behind predicted logs; "Load log" then joins it (#431).
 ipcMain.on('prefetch-check-log', (event, input: unknown) => {
   if (event.senderFrame !== event.sender.mainFrame || !cachedToken || !syncEnabled() || githubClients.backoff(cachedToken, false, ['core'])) return;
   if (!input || typeof input !== 'object') return;
   const { url, headSha, id } = input as Partial<CheckSelection>;
   if (typeof url !== 'string' || typeof headSha !== 'string' || typeof id !== 'string') return;
-  void withGitHubPriority('foreground', () => prefetchCheckLog(getGitHubClient(cachedToken), { url, headSha, id }));
+  void withGitHubPriority('background', () => prefetchCheckLog(getGitHubClient(cachedToken), { url, headSha, id }));
 });
 handleInteractive('rerun-checks', async (_event, input: CheckSelection & { mode: 'failed' | 'all' }) => {
   await gitHubWrite('rerun-checks', [input.url], () => checkAccount(client => rerunChecks(client, input)));

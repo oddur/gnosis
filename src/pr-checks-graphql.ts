@@ -188,6 +188,8 @@ export interface RunJob {
   steps: CheckStep[];
   /** False when the job has more steps or annotations than one query reads; REST reads that job instead. */
   complete: boolean;
+  /** The job's own attempt, set by the caller; GraphQL reads only the run's. */
+  attempt?: number;
   annotations: CheckDetails['annotations'];
 }
 export interface WorkflowRunJobs {

@@ -176,9 +176,13 @@ export function PrChecksView({
       operation.current++;
     };
   }, [selected]);
-  // A selected, completed Actions job starts its log read beside its details, so "Load log" opens at once (#431).
+  // A selected, failed Actions job starts its log read beside its details, so "Load log" opens at once (#431). Only
+  // a check run whose URL names its own job is that job.
   const logTarget =
-    selected && selected.check.status === 'completed' && actionsRunId(selected.check) !== undefined
+    selected &&
+    checkGroup(selected.check) === 'attention' &&
+    actionsRunId(selected.check) !== undefined &&
+    /\/job\/(\d+)(?:[?#]|$)/.exec(selected.check.url ?? '')?.[1] === String(selected.check.databaseId)
       ? JSON.stringify([selected.snapshot.url, selected.snapshot.headSha, selected.check.id])
       : undefined;
   useEffect(() => {

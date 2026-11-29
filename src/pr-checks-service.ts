@@ -7,7 +7,7 @@ import {
   type RunJob,
   type WorkflowRunJobs,
 } from './pr-checks-graphql';
-import { readPushAccess } from './repo-push-access';
+import { forgetPushAccess, readPushAccess } from './repo-push-access';
 import {
   checkKey,
   prChecksCacheKey,
@@ -161,6 +161,8 @@ interface SavedCheckDetails {
   value: CheckDetails;
   version?: string;
   checkedAt: number;
+  /** Saved from another job's run query, not read for this job. Check lists carry it only when it needs attention. */
+  sibling?: boolean;
 }
 const detailWork = new WeakMap<Octokit, Map<string, GitHubWork<CheckDetails>>>();
 const detailCacheKey = (input: CheckSelection) => `check-details:v1:${checkKey(input)}:${input.id}`;
@@ -179,6 +181,9 @@ export function cachedCheckDetails(
   check = currentCheck(client, input),
   freshOnly = false
 ) {
+  return savedCheckDetails(client, input, check, freshOnly)?.value;
+}
+function savedCheckDetails(client: Octokit, input: CheckSelection, check: PrCheck | undefined, freshOnly: boolean) {
   const saved = githubCacheFor(client)?.get(
     detailCacheKey(input),
     (value): value is SavedCheckDetails =>
@@ -198,15 +203,18 @@ export function cachedCheckDetails(
   const complete = check?.status === 'completed' && value.state?.status === 'completed' && !value.warning;
   const ttl = check?.status === 'completed' && value.warning ? 60_000 : 15_000;
   if (freshOnly && !complete && (saved.revalidate || Date.now() - checkedAt >= ttl)) return;
-  return value;
+  return { value, sibling: saved.value.sibling === true };
 }
 /** Hydrate from local memory/SQLite only; never fetch on the renderer thread. */
 export function withCachedCheckDetails(client: Octokit, snapshot: PrChecks): PrChecks {
   const details: Partial<Record<string, CheckDetails>> = {};
   let bytes = 0;
   for (const check of snapshot.checks) {
-    const value = cachedCheckDetails(client, { ...snapshot, id: check.id }, check);
-    if (!value) continue;
+    const saved = savedCheckDetails(client, { ...snapshot, id: check.id }, check, false);
+    // Jobs saved from another job's run query stay local unless they need attention; opening one reads them from
+    // the cache without a request (#431).
+    if (!saved || (saved.sibling && checkGroup(check) !== 'attention')) continue;
+    const value = saved.value;
     bytes += Buffer.byteLength(JSON.stringify(value));
     if (bytes > 4_000_000) break;
     details[check.id] = value;
@@ -249,6 +257,12 @@ export function readCheckDetails(
     .catch(() => {});
   return job.promise;
 }
+/** The Actions job a check run is, by its job URL: only when the URL names this check run's own job. */
+function ownJob(check: PrCheck | undefined, owner: string, repo: string) {
+  if (check?.kind !== 'check' || !/^check:[1-9]\d*$/.test(check.id)) return;
+  const job = actionJob(check.url, owner, repo);
+  return job && job.jobId === Number(check.id.slice('check:'.length)) ? job : undefined;
+}
 const stateOf = (status: string | null | undefined): PrCheck['status'] =>
   status === 'completed' ? 'completed' : status === 'in_progress' ? 'in_progress' : 'queued';
 // Repositories whose workflow-run URLs GraphQL did not resolve. Their checks read REST for a while (#431).
@@ -258,6 +272,35 @@ const runWork = new WeakMap<Octokit, Map<string, GitHubWork<WorkflowRunJobs | un
 // Jobs a run query could not answer in full (more steps or annotations than it reads, or past its first 100 jobs),
 // by run. They read REST without asking for the run again.
 const runRest = new WeakMap<Octokit, Map<string, { at: number; ids: Set<string> }>>();
+/**
+ * Each job's own attempt. GraphQL has only the run's attempt; after "Re-run failed jobs" the jobs carried over from
+ * an earlier attempt keep theirs. A first attempt needs no request. A later one lists the run's latest jobs from REST
+ * once per run read; a job it does not list reads REST on its own (#431).
+ */
+async function noteAttempts(client: Octokit, owner: string, repo: string, run: WorkflowRunJobs) {
+  if (run.attempt <= 1) {
+    for (const job of run.jobs.values()) job.attempt = 1;
+    return;
+  }
+  const attempts = new Map<number, number>();
+  try {
+    const { data } = await client.actions.listJobsForWorkflowRun({
+      owner,
+      repo,
+      run_id: run.runId,
+      filter: 'latest',
+      per_page: 100,
+      headers: { 'cache-control': 'no-cache' },
+    });
+    for (const job of data.jobs) attempts.set(job.id, job.run_attempt ?? 1);
+  } catch {
+    // Every job of this run then reads REST.
+  }
+  for (const job of run.jobs.values()) {
+    job.attempt = attempts.get(job.id);
+    if (job.attempt === undefined) job.complete = false;
+  }
+}
 function runDetails(selection: CheckSelection, run: WorkflowRunJobs, job: RunJob, canRerun: boolean): CheckDetails {
   return {
     ...selection,
@@ -272,7 +315,14 @@ function runDetails(selection: CheckSelection, run: WorkflowRunJobs, job: RunJob
     summary: job.summary,
     text: job.text,
     annotations: job.annotations,
-    job: { id: job.id, runId: run.runId, attempt: run.attempt, status: job.status, canRerun, steps: job.steps },
+    job: {
+      id: job.id,
+      runId: run.runId,
+      attempt: job.attempt ?? run.attempt,
+      status: job.status,
+      canRerun,
+      steps: job.steps,
+    },
   };
 }
 /**
@@ -301,9 +351,10 @@ function readRunJobs(client: Octokit, target: CheckTarget, owner: string, repo: 
     try {
       run = await readWorkflowRunJobs(client, owner, repo, runId);
     } catch (error) {
-      // GitHub answered with GraphQL errors, such as a token that cannot read the run: REST reads this repository's
-      // checks for a while. A network error is not remembered.
-      if (Array.isArray((error as { errors?: unknown }).errors)) turnOff();
+      // GitHub says the run cannot be read (NOT_FOUND or FORBIDDEN, such as a token without Actions access): REST
+      // reads this repository's checks for a while. Other errors, like network errors, are not remembered.
+      const errors = (error as { errors?: { type?: string }[] }).errors;
+      if (Array.isArray(errors) && errors.some((e) => e.type === 'NOT_FOUND' || e.type === 'FORBIDDEN')) turnOff();
       throw error;
     }
     if (!run) {
@@ -311,6 +362,7 @@ function readRunJobs(client: Octokit, target: CheckTarget, owner: string, repo: 
       return;
     }
     if (run.app !== 'github-actions' || run.headSha !== target.headSha) return run;
+    await noteAttempts(client, owner, repo, run);
     const canRerun = await readPushAccess(client, owner, repo);
     const checkedAt = Date.now(),
       rest = new Set<string>();
@@ -322,10 +374,18 @@ function readRunJobs(client: Octokit, target: CheckTarget, owner: string, repo: 
       const match = /^check:(\d+)$/.exec(id);
       const found = match && run.jobs.get(Number(match[1]));
       const latest = currentCheck(client, { ...target, id });
-      if (match && latest && actionJob(latest.url, owner, repo)?.runId === runId && !found?.complete) rest.add(id);
-      if (!found?.complete || generation !== cache?.version() || !latest || checkVersion(latest) !== version) continue;
+      const own = ownJob(latest, owner, repo);
+      if (own?.runId === runId && !found?.complete) rest.add(id);
+      if (
+        own?.runId !== runId ||
+        !found?.complete ||
+        generation !== cache?.version() ||
+        !latest ||
+        checkVersion(latest) !== version
+      )
+        continue;
       const value = { ...runDetails({ ...target, id }, run, found, canRerun), checkedAt };
-      cache?.set(detailCacheKey({ ...target, id }), { value, version, checkedAt });
+      cache?.set(detailCacheKey({ ...target, id }), { value, version, checkedAt, sibling: true });
     }
     return run;
   });
@@ -340,8 +400,8 @@ function readRunJobs(client: Octokit, target: CheckTarget, owner: string, repo: 
 async function fetchCheckDetails(client: Octokit, input: CheckSelection): Promise<CheckDetails> {
   const { owner, repo } = target(input);
   const check = currentCheck(client, input);
-  const action =
-    check?.kind === 'check' && /^check:[1-9]\d*$/.test(input.id) ? actionJob(check.url, owner, repo) : undefined;
+  // A check run whose details URL points at some other Actions job is not that job: it reads REST.
+  const action = ownJob(check, owner, repo);
   const off = runQueryOff.get(client)?.get(`${owner}/${repo}`.toLowerCase());
   const rest = action && runRest.get(client)?.get(`${checkKey(input)}:${action.runId}`);
   if (
@@ -500,10 +560,10 @@ export function readCheckLog(client: Octokit, input: CheckSelection): Promise<Ch
  */
 export function prefetchCheckLog(client: Octokit, input: CheckSelection): Promise<void> {
   const check = currentCheck(client, input);
-  if (check?.kind !== 'check' || check.status !== 'completed' || cachedCheckLog(client, input))
+  if (check?.status !== 'completed' || checkGroup(check) !== 'attention' || cachedCheckLog(client, input))
     return Promise.resolve();
   const { owner, repo } = target(input);
-  if (!actionJob(check.url, owner, repo)) return Promise.resolve();
+  if (!ownJob(check, owner, repo)) return Promise.resolve();
   return readCheckLog(client, input).then(
     () => {},
     () => {}
@@ -595,8 +655,15 @@ export async function rerunChecks(client: Octokit, input: CheckSelection & { mod
   if (pr.head.sha !== input.headSha || workflow.head_sha !== input.headSha)
     throw Error('New commits arrived. Open the latest results before rerunning jobs.');
   if (workflow.status !== 'completed') throw Error('This workflow is already queued or running.');
-  if (input.mode === 'failed') await client.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: job.runId });
-  else await client.actions.reRunWorkflow({ owner, repo, run_id: job.runId });
+  try {
+    if (input.mode === 'failed') await client.actions.reRunWorkflowFailedJobs({ owner, repo, run_id: job.runId });
+    else await client.actions.reRunWorkflow({ owner, repo, run_id: job.runId });
+  } catch (error) {
+    // GitHub refused the rerun: the saved push access is wrong, so the next read asks again.
+    const status = (error as { status?: unknown }).status;
+    if (status === 403 || status === 404) forgetPushAccess(client, owner, repo);
+    throw error;
+  }
   githubCacheFor(client)?.delete(prChecksCacheKey(input));
   githubCacheFor(client)?.delete(detailCacheKey(input));
 }
