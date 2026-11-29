@@ -22,7 +22,7 @@ After this, every time you `cd` into the repo, devbox activates and puts the cor
 
 | Tool       | Version | Purpose                               |
 | ---------- | ------- | ------------------------------------- |
-| Node.js    | 20.x    | Matches Electron 34's bundled Node    |
+| Node.js    | 24.x    | The project needs Node 24 or newer (`node:sqlite`) |
 | go-task    | latest  | Runs `Taskfile.yml` commands          |
 | pre-commit | latest  | Git hook framework                    |
 | trufflehog | latest  | Secret detection (used by pre-commit) |
