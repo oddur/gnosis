@@ -19,6 +19,8 @@ interface FakeCommit {
   date: string;
   touched: string[];
   files?: string[];
+  /** Paths this commit deletes. GitHub's history of a path missing from the starting tree may read empty; so does this one. */
+  deletes?: string[];
 }
 
 function fakeHistory(commits: FakeCommit[], prCommits: string[]) {
@@ -39,12 +41,17 @@ function fakeHistory(commits: FakeCommit[], prCommits: string[]) {
       const at = JSON.parse(/at: object\(expression:("(?:[^"\\]|\\.)*")\)/.exec(query)?.[1] ?? '""') as string;
       const commit = bySha.get(at);
       const fields: Record<string, unknown> = {};
-      for (const [, alias, path, first] of query.matchAll(/(h\d+): history\(path:("(?:[^"\\]|\\.)*"), first:(\d+)\)/g))
+      for (const [, alias, quoted, first] of query.matchAll(
+        /(h\d+): history\(path:("(?:[^"\\]|\\.)*"), first:(\d+)\)/g
+      )) {
+        const path = JSON.parse(quoted) as string;
+        const history = walk(at, path);
         fields[alias] = {
-          nodes: walk(at, JSON.parse(path) as string)
-            .slice(0, Number(first))
-            .map((c) => ({ oid: c.sha, committedDate: c.date })),
+          nodes: history.some((c) => c.deletes?.includes(path))
+            ? []
+            : history.slice(0, Number(first)).map((c) => ({ oid: c.sha, committedDate: c.date })),
         };
+      }
       return Promise.resolve({ rateLimit: { cost: 1 }, repository: { at: commit ? fields : null } });
     },
     pulls: {
@@ -130,7 +137,7 @@ function examplePr() {
   return { commits, pr, changed };
 }
 
-void test('age and churn from history match the REST reads, in 1 REST call and 8 queries instead of 226 calls', async () => {
+void test('age and churn from history match the REST reads, in 1 REST call and 14 queries instead of 226 calls', async () => {
   const { commits, pr, changed } = examplePr();
   const old = fakeHistory(commits, pr);
   const expected = await getFileMetadata(restOnly(old.octokit), 'o', 'r', 1, 'b39', changed);
@@ -140,8 +147,8 @@ void test('age and churn from history match the REST reads, in 1 REST call and 8
   const batched = fakeHistory(commits, pr);
   const actual = await getFileMetadata(batched.octokit, 'o', 'r', 1, 'b39', changed);
   assert.deepEqual(actual, expected);
-  // After: the commit list, then ⌈195/50⌉ = 4 queries for the dates and ⌈200/50⌉ = 4 for churn.
-  assert.deepEqual(batched.counts, { graphql: 8, pullsListCommits: 1, getCommit: 0, listCommitsPath: 0 });
+  // After: the commit list, then ⌈195/20⌉ = 10 queries for the dates and ⌈200/50⌉ = 4 for churn.
+  assert.deepEqual(batched.counts, { graphql: 14, pullsListCommits: 1, getCommit: 0, listCommitsPath: 0 });
   // The fixture exercises churn above 1, files no PR commit touches (1), and dates from the base and none at all.
   assert.ok(actual.some((m) => (m.prCommitCount ?? 0) > 5));
   assert.ok(actual.some((m) => m.status === 'renamed' && m.lastModified === null));
@@ -219,38 +226,74 @@ void test('known differences: a rename away from a path, and commits over 300 fi
   );
 });
 
-void test('a failed history alias reads that date through REST, and failed churn reads the commit file lists', async () => {
-  const { commits, pr, changed } = examplePr();
-  const expected = await getFileMetadata(restOnly(fakeHistory(commits, pr).octokit), 'o', 'r', 1, 'b39', changed);
-  const repo = fakeHistory(commits, pr);
-  const octokit = Object.assign(Object.create(repo.octokit) as Octokit, {
+/**
+ * `repo` with the queries that `fail` picks answered as GitHub answers a failed history alias: `Commit.history` is
+ * non-null, so the error nulls the whole commit object, with the error's path at the alias.
+ */
+function failing(repo: ReturnType<typeof fakeHistory>, fail: (query: string) => unknown) {
+  return Object.assign(Object.create(repo.octokit) as Octokit, {
     graphql: async (query: string, variables: unknown) => {
-      const data = await repo.octokit.graphql<{ repository: { at: Record<string, unknown> } }>(
-        query,
-        variables as never
-      );
-      // The first query of each kind loses its alias h3.
-      if (!query.includes('"f3"')) return data;
-      data.repository.at.h3 = null;
+      const data = await repo.octokit.graphql<{ repository: { at: unknown } }>(query, variables as never);
+      const error = fail(query);
+      if (!error) return data;
+      if (error instanceof Error) throw error;
+      data.repository.at = null;
       throw Object.assign(new Error('partial'), {
         data,
         errors: [{ message: 'Timeout', path: ['repository', 'at', 'h3'] }],
       });
     },
   });
+}
+
+void test('a failed history alias sends its whole query to REST for dates, and to the commit file lists for churn', async () => {
+  const { commits, pr, changed } = examplePr();
+  const expected = await getFileMetadata(restOnly(fakeHistory(commits, pr).octokit), 'o', 'r', 1, 'b39', changed);
+  const repo = fakeHistory(commits, pr);
+  // The first query of each kind (dates f0–f19, churn f0–f49) has an alias error, which nulls the commit.
+  const octokit = failing(repo, (query) => query.includes('"f3"'));
   assert.deepEqual(await getFileMetadata(octokit, 'o', 'r', 1, 'b39', changed), expected);
-  assert.deepEqual(repo.counts, { graphql: 8, pullsListCommits: 1, getCommit: 30, listCommitsPath: 1 });
+  assert.deepEqual(repo.counts, { graphql: 14, pullsListCommits: 1, getCommit: 30, listCommitsPath: 20 });
 });
 
-void test('a GraphQL rate limit leaves dates and churn unknown without turning into REST reads', async () => {
+void test('a GraphQL rate limit keeps the answers already read and sends no more queries', async () => {
   const { commits, pr, changed } = examplePr();
+  const expected = await getFileMetadata(restOnly(fakeHistory(commits, pr).octokit), 'o', 'r', 1, 'b39', changed);
   const repo = fakeHistory(commits, pr);
-  const octokit = Object.assign(Object.create(repo.octokit) as Octokit, {
-    graphql: () => Promise.reject(new GitHubBackoffError(Date.now() + 60_000)),
-  });
+  // The first query of each kind is rate-limited; the second, already running beside it, answers.
+  const octokit = failing(repo, (query) => query.includes('"f3"') && new GitHubBackoffError(Date.now() + 60_000));
   const metadata = await getFileMetadata(octokit, 'o', 'r', 1, 'b39', changed);
-  assert.ok(metadata.every((m) => m.lastModified === null && m.prCommitCount === 1));
-  assert.deepEqual(repo.counts, { graphql: 0, pullsListCommits: 1, getCommit: 0, listCommitsPath: 0 });
+  const second = new Set(Array.from({ length: 20 }, (_, j) => `f${20 + j}`));
+  for (const [i, m] of metadata.entries())
+    assert.equal(m.lastModified, second.has(m.filename) ? expected[i].lastModified : null, m.filename);
+  assert.ok(metadata.some((m) => second.has(m.filename) && m.lastModified !== null));
+  // Churn for the limited paths comes from the commit file lists, so it matches throughout.
+  assert.deepEqual(
+    metadata.map((m) => m.prCommitCount),
+    expected.map((m) => m.prCommitCount)
+  );
+  assert.deepEqual(repo.counts, { graphql: 4, pullsListCommits: 1, getCommit: 30, listCommitsPath: 0 });
+});
+
+void test('a file the PR deletes counts its churn from the commit file lists', async () => {
+  // p0 and p1 edit d.ts, p2 deletes it.
+  const commits: FakeCommit[] = [
+    { sha: 'b0', parents: [], date: date(0), touched: ['d.ts', 'k.ts'] },
+    { sha: 'p0', parents: ['b0'], date: date(1), touched: ['d.ts', 'k.ts'] },
+    { sha: 'p1', parents: ['p0'], date: date(2), touched: ['d.ts'] },
+    { sha: 'p2', parents: ['p1'], date: date(3), touched: ['d.ts'], deletes: ['d.ts'] },
+  ];
+  const pr = ['p0', 'p1', 'p2'];
+  const changed = [file('d.ts', 'deleted'), file('k.ts')];
+  const expected = await getFileMetadata(restOnly(fakeHistory(commits, pr).octokit), 'o', 'r', 1, 'b0', changed);
+  const batched = fakeHistory(commits, pr);
+  const actual = await getFileMetadata(batched.octokit, 'o', 'r', 1, 'b0', changed);
+  assert.deepEqual(actual, expected);
+  assert.deepEqual(
+    actual.map((m) => m.prCommitCount),
+    [3, 1]
+  );
+  assert.deepEqual(batched.counts, { graphql: 2, pullsListCommits: 1, getCommit: 3, listCommitsPath: 0 });
 });
 
 void test('an absent base commit reads as no dates, as the REST 422 did', async () => {

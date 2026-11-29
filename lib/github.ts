@@ -16,6 +16,7 @@ import {
   aliasedGraphql,
   readBlobs,
   readPathHistories,
+  type PathHistoryAnswer,
   REGULAR_FILE_MODES,
   TREE_MODE,
   type AliasedAnswer,
@@ -766,31 +767,12 @@ async function listPrCommits(octokit: Octokit, owner: string, repo: string, pull
 const isLinearChain = (commits: readonly PrCommit[]) =>
   commits.every((c, i) => c.parents?.length === 1 && (i === 0 || c.parents[0].sha === commits[i - 1].sha));
 
-/** Churn for `paths` from their history on the last PR commit, or undefined when any history could not be read. */
-async function churnFromHistory(
-  octokit: Octokit,
-  owner: string,
-  repo: string,
-  commits: readonly PrCommit[],
-  paths: readonly string[],
-  signal?: AbortSignal
-): Promise<Map<string, number> | undefined> {
-  const ours = new Set(commits.map((c) => c.sha));
-  const tip = commits[commits.length - 1].sha;
-  // The PR's commits come first in the walk, so `commits.length` nodes hold every one that touches a path.
-  const histories = await readPathHistories(octokit, owner, repo, tip, paths, commits.length, signal);
-  const churn = new Map<string, number>();
-  for (const [i, history] of histories.entries()) {
-    if (typeof history === 'string') return undefined;
-    const count = history.filter((node) => ours.has(node.oid)).length;
-    if (count) churn.set(paths[i], count);
-  }
-  return churn;
-}
+/** Date reads per query: a `first:1` walk on a long-untouched path can be slow, so a query keeps 20. */
+const DATE_PATHS_PER_QUERY = 20;
 
 /**
- * Last-modified dates before `baseSha` from aliased `history(path:, first:1)` reads; a path the batch could not
- * answer is read through REST, as before.
+ * Last-modified dates before `baseSha` from aliased `history(path:, first:1)` reads. A path the batch could not
+ * answer is read through REST, as before; a rate-limited one stays null, as the REST read under that limit gave.
  */
 async function lastModifiedDates(
   octokit: Octokit,
@@ -800,19 +782,11 @@ async function lastModifiedDates(
   baseSha: string,
   signal?: AbortSignal
 ): Promise<(string | null)[]> {
-  let histories: Awaited<ReturnType<typeof readPathHistories>>;
-  try {
-    histories = await readPathHistories(octokit, owner, repo, baseSha, paths, 1, signal);
-  } catch (error) {
-    signal?.throwIfAborted();
-    // Rate-limited: the REST reads it would become fail too, and they gave null, so the dates stay unknown.
-    if (error instanceof GitHubBackoffError) return paths.map(() => null);
-    throw error;
-  }
+  const histories = await readPathHistories(octokit, owner, repo, baseSha, paths, 1, signal, DATE_PATHS_PER_QUERY);
   // An absent base commit is the REST read's 404 or 422: null.
   return mapBounded(paths, 10, async (path, i) => {
     const history = histories[i];
-    if (history === 'absent') return null;
+    if (history === 'absent' || history === 'limited') return null;
     if (history !== 'failed') return history[0]?.committedDate ?? null;
     signal?.throwIfAborted();
     return getFileLastModified(octokit, owner, repo, path, baseSha, signal);
@@ -820,8 +794,9 @@ async function lastModifiedDates(
 }
 
 /**
- * Churn for `paths`: from history when the PR's commits are one linear chain, else from each commit's file list.
- * A failed history read falls back to the file lists; a rate limit leaves churn empty, as the REST reads would.
+ * Churn for `paths`. When the PR's commits are one linear chain, each path's count is its `history(path:)` from the
+ * last listed commit, intersected with the listed commits. Paths the PR deletes, paths whose history could not be read,
+ * and every path of a PR that is not one chain count from each commit's file list instead, as before.
  */
 async function getPrFileChurn(
   octokit: Octokit,
@@ -829,21 +804,42 @@ async function getPrFileChurn(
   repo: string,
   pullNumber: number,
   paths: readonly string[],
+  removed: ReadonlySet<string>,
   signal?: AbortSignal
 ): Promise<Map<string, number>> {
   const commits = await listPrCommits(octokit, owner, repo, pullNumber, signal);
   if (!commits.length) return new Map();
-  if (isLinearChain(commits)) {
+  const churn = new Map<string, number>();
+  // A deleted path is not in the last commit's tree, where its history may read empty.
+  const linear = isLinearChain(commits);
+  const historyPaths = linear ? paths.filter((path) => !removed.has(path)) : [];
+  const rest = linear ? paths.filter((path) => removed.has(path)) : [...paths];
+  if (historyPaths.length) {
+    const ours = new Set(commits.map((c) => c.sha));
+    let histories: PathHistoryAnswer[];
     try {
-      const churn = await churnFromHistory(octokit, owner, repo, commits, paths, signal);
-      if (churn) return churn;
-    } catch (error) {
+      // The PR's commits come first in the walk, so `commits.length` nodes hold every one that touches a path.
+      histories = await readPathHistories(octokit, owner, repo, commits[commits.length - 1].sha, historyPaths, commits.length, signal);
+    } catch {
       signal?.throwIfAborted();
-      if (error instanceof GitHubBackoffError) return new Map();
-      throw error;
+      histories = historyPaths.map(() => 'failed');
+    }
+    for (const [i, history] of histories.entries()) {
+      if (typeof history === 'string') rest.push(historyPaths[i]);
+      else {
+        const count = history.filter((node) => node && ours.has(node.oid)).length;
+        if (count) churn.set(historyPaths[i], count);
+      }
     }
   }
-  return churnFromCommitFiles(octokit, owner, repo, commits, signal);
+  if (rest.length) {
+    const lists = await churnFromCommitFiles(octokit, owner, repo, commits, signal);
+    for (const path of rest) {
+      const count = lists.get(path);
+      if (count) churn.set(path, count);
+    }
+  }
+  return churn;
 }
 
 // Build FileMetadata[] for all changed files in a PR. Fetches file
@@ -851,9 +847,9 @@ async function getPrFileChurn(
 // the PR) in parallel. Designed to be called during review
 // generation and stored in ReviewGuide.changedFiles.
 //
-// Both come from aliased GraphQL `history(path:)` reads, 50 paths per
-// query: one PR with 30 commits and 200 files takes 1 REST call and 8
-// queries instead of about 230 REST calls.
+// Both come from aliased GraphQL `history(path:)` reads, 20 dates or 50
+// churn paths per query: one PR with 30 commits and 200 files takes 1 REST
+// call and 14 queries instead of about 230 REST calls.
 export async function getFileMetadata(
   octokit: Octokit,
   owner: string,
@@ -868,7 +864,15 @@ export async function getFileMetadata(
   const dated = [...new Set(changedFiles.filter((f) => f.status !== 'added').map((f) => f.filename))];
   // Churn (once for the whole PR) and every file's last-modified date are independent reads, so they run together.
   const [churnMap, dates] = await Promise.all([
-    getPrFileChurn(octokit, owner, repo, pullNumber, [...new Set(changedFiles.map((f) => f.filename))], signal),
+    getPrFileChurn(
+      octokit,
+      owner,
+      repo,
+      pullNumber,
+      [...new Set(changedFiles.map((f) => f.filename))],
+      new Set(changedFiles.filter((f) => f.status === 'deleted').map((f) => f.filename)),
+      signal
+    ),
     lastModifiedDates(octokit, owner, repo, dated, baseSha, signal),
   ]);
   const lastModified = new Map(dated.map((path, i) => [path, dates[i]]));
