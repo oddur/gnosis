@@ -643,23 +643,26 @@ void app.whenReady().then(async () => {
     // ── Queue rows under background sync ──
     const row = (i: number) =>
       `document.querySelector('[data-workspace-active=true] .queue-list').querySelectorAll('.queue-row-main')[${i}]`;
-    // A row's status cell: the status it shows (rows with only default statuses have none, and are skipped). Not the whole metadata block, whose middle can be the
-    // row's Checks button, which opens the PR and leaves no queue for the next click (main's Windows run, and #436).
-    const badge = (i: number) =>
-      `[...document.querySelectorAll('[data-workspace-active=true] .queue-metadata .merge-readiness-badge, [data-workspace-active=true] .queue-metadata .queue-status-line')].filter(e=>e.checkVisibility()&&e.getBoundingClientRect().width>1)[${i}]`;
+    // One target per row: the status the row shows, never its empty cell (rows with only default statuses show none,
+    // and are skipped). Not the whole metadata block, whose middle can be the row's Checks button, which opens the PR
+    // and leaves no queue for the next click (main's Windows run, and #436). Wraps over however many rows show one.
+    const statusCells = `[...document.querySelectorAll('[data-workspace-active=true] .queue-list .queue-metadata .queue-status-line:not(.is-quiet)')].filter(e=>e.checkVisibility()&&e.getBoundingClientRect().width>1)`;
+    const badge = (i: number) => `(cells=>cells[${i}%Math.max(cells.length,1)])(${statusCells})`;
     // The same inputs with no sync event in flight: what this machine takes anyway.
     const idle = (prepare: () => Promise<() => void>) => async () => (await prepare())();
+    await wait(`${statusCells}.length>=2`);
+    assert.ok((await js<number>(`${statusCells}.length`)) >= 2, 'Several queue rows show a status to click');
     await js('window.__perfQueue={clicks:0,onAim:0,held:[]}');
     for (let i = 0; i < 8; i++) {
       await measure('idle queue row', idle(click(row(i % 8))), 'true');
       await sleep(120);
-      await measure('idle queue badge', idle(click(badge(i % 6))), 'true');
+      await measure('idle queue badge', idle(click(badge(i))), 'true');
       await sleep(120);
     }
     for (let i = 0; i < 16; i++) {
       await measure('bg queue row', synced(click(row(i % 8))), 'true');
       await sleep(120);
-      await measure('bg queue badge', synced(click(badge(i % 6))), 'true');
+      await measure('bg queue badge', synced(click(badge(i))), 'true');
       await sleep(120);
     }
     const queueClicks = await js<{ clicks: number; onAim: number; held: string[] }>('window.__perfQueue');

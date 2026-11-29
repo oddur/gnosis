@@ -42,7 +42,7 @@ const rows: Row[] = [
   { number: 622, title: 'Resolve the merge conflict markers the resolver left in package.json', author: 'owen', age: 300, attention: 'updated' },
   { number: 623, title: 'Run the five unit test files CI never ran, and guard the list', author: 'maya', age: 60 * 5, attention: 'requested' },
   {
-    number: 624, repo: 'klanggames/service-payment-bridge', title: 'Retry refund webhooks with backoff', author: 'lena', age: 45, attention: 'requested',
+    number: 624, repo: 'klanggames/service-payment-bridge', title: 'Retry refund webhooks with backoff', author: 'maximilian-vonderheide', age: 45, attention: 'requested',
   },
 ];
 

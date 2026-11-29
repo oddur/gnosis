@@ -122,16 +122,6 @@ export function backoffUntil(error: unknown, now = Date.now()): number | undefin
  * that side is in the patch's one hunk, so nothing needs reading. Undefined when the patch is not the whole side:
  * GitHub leaves the patch out of large files, and a topic's patch has only some of the lines.
  */
-/**
- * The side an added or deleted file's patch holds whole (`wholeFileText`), so nothing about that file needs reading;
- * undefined for other files and for patches that are not the whole side. Changes parses that side from the patch, and
- * background preparation skips the read, by this one rule.
- */
-export function patchWholeSide(file: Pick<PrChangeFile, 'status' | 'patch'>): 'after' | 'before' | undefined {
-  const side = file.status === 'added' ? 'after' : file.status === 'deleted' ? 'before' : undefined;
-  return side && file.patch && wholeFileText(file.patch, side) !== undefined ? side : undefined;
-}
-
 export function wholeFileText(patch: string, side: 'after' | 'before'): string | undefined {
   const lines = patch.split('\n');
   const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[0] ?? '');
@@ -151,6 +141,16 @@ export function wholeFileText(patch: string, side: 'after' | 'before'): string |
   }
   if (text.length !== (count === undefined ? 1 : Number(count))) return;
   return text.join('\n') + (newline ? '\n' : '');
+}
+
+/**
+ * The side an added or deleted file's patch holds whole (`wholeFileText`), so nothing about that file needs reading;
+ * undefined for other files and for patches that are not the whole side. Changes parses that side from the patch, and
+ * background preparation skips the read, by this one rule.
+ */
+export function patchWholeSide(file: Pick<PrChangeFile, 'status' | 'patch'>): 'after' | 'before' | undefined {
+  const side = file.status === 'added' ? 'after' : file.status === 'deleted' ? 'before' : undefined;
+  return side && file.patch && wholeFileText(file.patch, side) !== undefined ? side : undefined;
 }
 
 /**

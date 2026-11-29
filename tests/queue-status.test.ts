@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { subjectReviewStatuses } from '../lib/pr-review-status';
-import { subjectReadiness } from '../lib/merge-readiness';
+import { readinessLabel, subjectReadiness } from '../lib/merge-readiness';
 import { queueStatusLead, queueStatusRest, reviewStatusLabel } from '../lib/queue-status';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { ReviewMember, ReviewSubject } from '../lib/workbench';
@@ -36,7 +36,7 @@ function row(members: ReviewMember[], values: QueueSignals[], checking = false) 
     lead?.kind === 'review'
       ? reviewStatusLabel(groups[lead.index].status, stacked ? groups[lead.index].members.length : undefined)
       : lead?.kind === 'readiness'
-        ? readiness.label
+        ? readinessLabel(readiness)
         : null;
   return { shown, rest: queueStatusRest(groups, readiness, lead, stacked) };
 }
@@ -114,6 +114,24 @@ void test('a stack never speaks its review decision twice', () => {
 void test('out-of-date statuses read as their badges word them', () => {
   const a = pr(1);
   const old = { ...signals(a, 'APPROVED', 'UNSTABLE'), checkedAt: now - 60 * 60_000 };
-  // Both are stale and muted: the review leads; readiness keeps the readiness badge's "Out of date".
-  assert.deepEqual(row([a], [old]), { shown: 'Approved · Out of date', rest: ['Checks need attention · Out of date'] });
+  // Both are out of date: they rank by the tones GitHub reported, so the warning still leads the approval.
+  assert.deepEqual(row([a], [old]), { shown: 'Checks need attention · Out of date', rest: ['Approved · Out of date'] });
+  // A stale default never leads a stale blocker.
+  const conflicts = { ...signals(a, null, 'DIRTY', undefined, 'CONFLICTING'), checkedAt: now - 60 * 60_000 };
+  assert.deepEqual(row([a], [conflicts]), { shown: 'Merge conflicts · Out of date', rest: ['Not reviewed · Out of date'] });
+  // Only stale defaults: no status shows.
+  const quiet = { ...signals(a, null, 'HAS_HOOKS'), checkedAt: now - 60 * 60_000 };
+  assert.equal(row([a], [quiet]).shown, null);
+});
+
+void test('a stack that says nothing to act on leads nothing, and merged stacks are not said twice', () => {
+  const [a, b] = [pr(376), pr(377)];
+  // GitHub has not finished evaluating either PR: "Stack readiness unknown" is a default, like "Readiness unknown".
+  assert.deepEqual(row([a, b], [signals(a, null, 'HAS_HOOKS'), signals(b, null, 'HAS_HOOKS')]), {
+    shown: null,
+    rest: ['2 PRs · No review required', 'Stack readiness unknown'],
+  });
+  const merged = [{ ...a, merged: true }, { ...b, merged: true }] as ReviewMember[];
+  // The review status already says "2 PRs · Merged": no "Also: Stack merged".
+  assert.deepEqual(row(merged, merged.map((m) => signals(m, null, 'CLEAN'))), { shown: '2 PRs · Merged', rest: [] });
 });

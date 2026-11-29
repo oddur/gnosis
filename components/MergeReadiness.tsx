@@ -33,7 +33,7 @@ export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabe
   if (reviewStatusShown && REVIEW_LABELS.includes(readiness.label)) return null;
   const Icon = readinessIcon(readiness);
   const description = [
-    labelInTitle ? `${readinessLabel(readiness, staleLabel)}.` : '',
+    labelInTitle ? `${readinessLabel(readiness, staleLabel)}${readiness.blockedCount ? ` · ${readiness.blockedCount} blocked` : ''}.` : '',
     ...readiness.details,
     readiness.checkedAt ? `Last checked ${new Date(readiness.checkedAt).toLocaleString()}.` : '',
     note ?? '',

@@ -11,6 +11,8 @@ export interface MergeReadiness {
   details: string[];
   checkedAt?: number;
   stale: boolean;
+  /** The tone GitHub's last answer had; `tone` turns muted once that answer is out of date. Undefined means `tone`. */
+  reportedTone?: 'success' | 'danger' | 'warning' | 'muted';
   blockedCount?: number;
   /**
    * GitHub reports BLOCKED, yet every requirement Gnosis can see is met: GitHub evaluates merge rules per account and
@@ -69,6 +71,7 @@ export function mergeReadiness(
     ...extra,
     label: stale && ready ? 'Readiness out of date' : label,
     tone: stale ? 'muted' : tone,
+    reportedTone: tone,
     ready: ready && !stale,
     details: stale ? [`Last reported: ${label}. Refresh status before relying on it.`, ...details] : details,
     checkedAt,

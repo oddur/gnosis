@@ -3,6 +3,8 @@ import type { PrReviewStatus, ReviewStatusGroup } from './pr-review-status';
 
 /** The review status badge already says these: the readiness slot keeps to merge eligibility. */
 export const READINESS_REVIEW_LABELS = ['Changes requested', 'Approval required', 'Draft PR', 'Merged', 'Closed'];
+/** In a queue row, a stack's review groups ("2 PRs · Merged") also say these. */
+const SAID_BY_REVIEW = [...READINESS_REVIEW_LABELS, 'Stack merged', 'Stack closed'];
 
 /** A review status as its badge words it: "Approved", or "3 PRs · Approved" for a stack's group. */
 export function reviewStatusLabel(status: PrReviewStatus, count?: number, staleLabel = 'Out of date') {
@@ -15,26 +17,38 @@ export type QueueStatusLead = { kind: 'review'; index: number } | { kind: 'readi
 
 const urgency: Record<string, number> = { danger: 0, warning: 1, success: 2, info: 3, muted: 4 };
 
+/** The tone a review status had before it went out of date (an out-of-date status is muted). */
+const reviewTones: Partial<Record<PrReviewStatus['kind'], PrReviewStatus['tone']>> = {
+  'changes-requested': 'danger',
+  'awaiting-review': 'warning',
+  approved: 'success',
+  merged: 'info',
+};
+
 /**
  * A queue row shows one status: the one that most needs action. Problems lead (danger, then warning), then good
  * news, then neutral states such as Draft. On a tie, a person's decision (Changes requested, Awaiting review) leads a
- * merge blocker, and "Ready to merge" leads "Approved", since merging is the next step.
+ * merge blocker, and "Ready to merge" leads "Approved", since merging is the next step. An out-of-date status ranks by
+ * the tone it had when GitHub reported it, so a stale conflict still leads a stale default.
  *
- * The defaults most rows share lead nothing: a current "No review required", "Not reviewed" or unknown decision, and
- * an unknown readiness. When only those remain, the row shows no status; the row still names them to assistive
- * technology and in the lead's tooltip.
+ * Defaults lead nothing, out of date or not: an unknown review decision ("No review required", "Not reviewed"), and a
+ * readiness that says nothing to act on (muted, such as "Readiness unknown" or "Stack readiness unknown"). When only
+ * those remain, the row shows no status; the row still names them to assistive technology and in the lead's tooltip.
  */
 export function queueStatusLead(groups: readonly ReviewStatusGroup[], readiness: MergeReadiness): QueueStatusLead {
   const candidates: { lead: NonNullable<QueueStatusLead>; tone: string; review: boolean }[] = [];
   groups.forEach((group, index) => {
-    if (group.status.kind === 'unknown' && !group.status.stale) return;
-    candidates.push({ lead: { kind: 'review', index }, tone: group.status.tone, review: true });
+    const { kind, stale, tone } = group.status;
+    if (kind === 'unknown') return;
+    candidates.push({
+      lead: { kind: 'review', index },
+      tone: stale ? (reviewTones[kind] ?? 'muted') : tone,
+      review: true,
+    });
   });
-  if (
-    !READINESS_REVIEW_LABELS.includes(readiness.label) &&
-    !(readiness.label === 'Readiness unknown' && !readiness.stale)
-  )
-    candidates.push({ lead: { kind: 'readiness' }, tone: readiness.tone, review: false });
+  const reported = readiness.stale ? (readiness.reportedTone ?? readiness.tone) : readiness.tone;
+  if (!SAID_BY_REVIEW.includes(readiness.label) && reported !== 'muted')
+    candidates.push({ lead: { kind: 'readiness' }, tone: reported, review: false });
   if (!candidates.length) return null;
   const rank = (c: (typeof candidates)[number]) =>
     (urgency[c.tone] ?? 4) * 2 + (c.tone === 'success' ? Number(c.review) : Number(!c.review));
@@ -56,6 +70,6 @@ export function queueStatusRest(
       : [reviewStatusLabel(group.status, stacked ? group.members.length : undefined, reviewStaleLabel)]
   );
   const merge =
-    lead?.kind === 'readiness' || READINESS_REVIEW_LABELS.includes(readiness.label) ? [] : [readinessLabel(readiness)];
+    lead?.kind === 'readiness' || SAID_BY_REVIEW.includes(readiness.label) ? [] : [readinessLabel(readiness)];
   return [...review, ...merge];
 }

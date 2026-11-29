@@ -135,9 +135,10 @@ export function previewFor(key: string, file: PrChangeFile, contextLines = 3) {
 }
 /**
  * An added or deleted file whose patch is the whole side needs no read (lib/syntax-contents.ts `patchWholeSide`), as
- * in Changes. Markdown is read anyway: its rendered view needs the contents.
+ * in Changes. Markdown and images are read anyway: their rendered views need the contents.
  */
-export const patchIsFile = (file: PrChangeFile) => !isMarkdownFile(file.path) && !!patchWholeSide(file);
+export const patchIsFile = (file: PrChangeFile) =>
+  !isMarkdownFile(file.path) && !imageMimeType(file.path) && !!patchWholeSide(file);
 export function fileIsReady(snapshot: PrChanges, file: PrChangeFile) {
   return (
     patchIsFile(file) ||
