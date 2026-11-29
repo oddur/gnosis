@@ -148,6 +148,26 @@ export function ExplanationReader({
       }),
     [review, viewedFiles]
   );
+  const hasOutline = outline.length > 1;
+  const overviewContext = (
+    <>
+      <details className="explanation-context explanation-reading-help">
+        <summary>How to use this explanation</summary>
+        <ul>
+          <li>Scroll to read each section alongside its code. Use Next section to skip ahead.</li>
+          <li>Mark files Viewed as you inspect them. Progress and comments are shared with Changes.</li>
+          <li>Use Ask a question or press C for help with the current section.</li>
+        </ul>
+      </details>
+      {!!review.riskRationale.trim() && (
+        <details className="explanation-context">
+          <summary>Review context</summary>
+          <Markdown className="reading-prose">{review.riskRationale}</Markdown>
+        </details>
+      )}
+      <ExplanationLeftOut review={review} onOpen={onOpenChangesFile} />
+    </>
+  );
   const remaining = files.filter((f) => !viewedFiles.has(f));
   const uncovered = files.filter((f) => !covered.has(f));
   const unknownFiles = Math.max(0, review.totalFilesChanged - files.length);
@@ -238,57 +258,47 @@ export function ExplanationReader({
       <section
         className="explanation-introduction"
         data-explanation-section="0"
-        data-has-outline={outline.length > 1 || undefined}
+        data-has-outline={hasOutline || undefined}
         tabIndex={-1}
       >
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
           <Markdown className="reading-prose">{review.summary}</Markdown>
-          <details className="explanation-context explanation-reading-help">
-            <summary>How to use this explanation</summary>
-            <ul>
-              <li>Scroll to read each section alongside its code. Use Next section to skip ahead.</li>
-              <li>Mark files Viewed as you inspect them. Progress and comments are shared with Changes.</li>
-              <li>Use Ask a question or press C for help with the current section.</li>
-            </ul>
-          </details>
-          {!!review.riskRationale.trim() && (
-            <details className="explanation-context">
-              <summary>Review context</summary>
-              <Markdown className="reading-prose">{review.riskRationale}</Markdown>
-            </details>
-          )}
-          <ExplanationLeftOut review={review} onOpen={onOpenChangesFile} />
+          {!hasOutline && overviewContext}
         </div>
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
-            route through the explanation, so the first screen says what comes next and how much is left. */}
-        {outline.length > 1 && (
-          <nav className="explanation-outline" aria-labelledby="explanation-outline-heading">
-            <h3 id="explanation-outline-heading">In this explanation</h3>
-            <ol>
-              {outline.map((row, i) => (
-                <li key={row.id}>
-                  <button type="button" onClick={() => navigate(i + 1)} data-viewed={row.done || undefined}>
-                    <span className="explanation-outline-index">{i + 1}</span>
-                    <span className="explanation-outline-title">{row.title}</span>
-                    <span className="explanation-outline-meta">
-                      {row.done ? (
-                        <>
-                          <Check size={14} aria-hidden="true" /> Viewed
-                        </>
-                      ) : row.files === 0 ? (
-                        'No code'
-                      ) : row.viewed > 0 ? (
-                        `${row.viewed} of ${row.files} viewed`
-                      ) : (
-                        `${row.files} ${row.files === 1 ? 'file' : 'files'}`
-                      )}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </nav>
+            route through the explanation, so the first screen says what comes next and how much is left. The
+            reading help and review context follow the outline there. */}
+        {hasOutline && (
+          <div className="explanation-overview-aside">
+            <nav className="explanation-outline" aria-labelledby="explanation-outline-heading">
+              <h3 id="explanation-outline-heading">In this explanation</h3>
+              <ol>
+                {outline.map((row, i) => (
+                  <li key={row.id}>
+                    <button type="button" onClick={() => navigate(i + 1)} data-viewed={row.done || undefined}>
+                      <span className="explanation-outline-index">{i + 1}</span>
+                      <span className="explanation-outline-title">{row.title}</span>
+                      <span className="explanation-outline-meta">
+                        {row.done ? (
+                          <>
+                            <Check size={14} aria-hidden="true" /> Viewed
+                          </>
+                        ) : row.files === 0 ? (
+                          'No code'
+                        ) : row.viewed > 0 ? (
+                          `${row.viewed} of ${row.files} viewed`
+                        ) : (
+                          `${row.files} ${row.files === 1 ? 'file' : 'files'}`
+                        )}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+            {overviewContext}
+          </div>
         )}
       </section>
       {review.slides.map((s, i) => (

@@ -5549,6 +5549,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-introduction-text > * { max-width:72ch; }
 /* The overview shares the sections' prose/code grid, so its summary lines up with every section's prose below. */
 .explanation-introduction[data-has-outline] { display:grid;grid-template-columns:minmax(0, 2fr) minmax(0, 3fr);gap:32px;align-items:start; }
+.explanation-overview-aside { min-width:0; }
+.explanation-overview-aside .reading-prose { max-width:72ch; }
 .explanation-outline { font-size:var(--type-control); }
 .explanation-outline h3 { margin:6px 0 8px;font-size:var(--type-control);font-weight:600;color:var(--muted-foreground); }
 .explanation-outline ol { display:flex;flex-direction:column;border-top:1px solid var(--border); }
