@@ -340,6 +340,35 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[aria-label=\"Explanation section\"]').value==='1'");
     await wait("!!document.querySelector('.review-narrative')");
     await wait("document.querySelector('.pending-comment-block')?.textContent.includes('Keep the queue slot')");
+    // Dragging over line numbers in an explanation diff selects a range and begins a comment on it, as in Changes.
+    {
+      // The section's new lines, in the reader's first diff that shows them.
+      const number = (line: number) =>
+        `window.deepAll('[data-column-number="${line}"][data-line-type="change-addition"]').find(e=>e.getRootNode().host?.closest('.explanation-reader'))`;
+      await wait(`!!${number(5)}&&!!${number(7)}`);
+      await js(`${number(5)}.scrollIntoView({block:'center',behavior:'instant'});null`);
+      // Read once both lines are in view and hold still between two reads.
+      await wait(
+        `(()=>{const r=[${number(5)},${number(7)}].map(e=>e.getBoundingClientRect());const key=r.map(b=>b.top+','+b.left).join(';');const still=window.rangeRects===key;window.rangeRects=key;return still&&r.every(b=>b.top>=0&&b.bottom<=innerHeight)})()`
+      );
+      const points = await js<{ x: number; y: number }[]>(
+        `[${number(5)},${number(7)}].map(e=>{const r=e.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})`
+      );
+      if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+      const mouse = (type: string, { x, y }: { x: number; y: number }, extra = {}) =>
+        win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
+      await mouse('mouseMoved', points[0], { button: 'none' });
+      await mouse('mousePressed', points[0], { clickCount: 1, buttons: 1 });
+      await mouse('mouseMoved', points[1], { buttons: 1 });
+      await mouse('mouseReleased', points[1], { clickCount: 1 });
+      await wait("[...document.querySelectorAll('textarea[aria-label=Comment]')].some(t=>t.closest('.border')?.textContent.includes('Comment on new lines 5–7'))");
+      assert.deepEqual(
+        await js("[...new Set(window.deepAll('[data-column-number][data-selected-line][data-line-type=change-addition]').map(e=>e.getAttribute('data-column-number')))]"),
+        ['5', '6', '7']
+      );
+      await js("document.querySelector('textarea[aria-label=Comment]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+      await wait("!document.querySelector('textarea[aria-label=Comment]')");
+    }
     // Interrupted output remains visibly incomplete and can retry without duplicating the question.
     await click('Ask a question');
     await wait("!!document.querySelector('.chat-sheet textarea')");
