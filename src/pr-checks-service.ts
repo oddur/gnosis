@@ -1,6 +1,13 @@
 import type { Octokit } from '@octokit/rest';
 import { githubCacheFor } from '../lib/github-client';
-import { CheckHeadChanged, readChecksGraphQL } from './pr-checks-graphql';
+import {
+  CheckHeadChanged,
+  readChecksGraphQL,
+  readWorkflowRunJobs,
+  type RunJob,
+  type WorkflowRunJobs,
+} from './pr-checks-graphql';
+import { readPushAccess } from './repo-push-access';
 import {
   checkKey,
   prChecksCacheKey,
@@ -11,6 +18,7 @@ import {
   type CheckSelection,
   type CheckDetails,
   type CheckLog,
+  type PrCheck,
 } from '../lib/pr-checks';
 import { prActionTarget } from './pr-actions-service';
 import { createGitHubWork, joinGitHubWork, type GitHubWork } from '../lib/github-scheduler';
@@ -56,7 +64,12 @@ export function savedPrChecks(client: Octokit, input: CheckTarget) {
   const saved = githubCacheFor(client)?.get(
     prChecksCacheKey(input),
     (v): v is PrChecks =>
-      !!v && typeof v === 'object' && 'checks' in v && Array.isArray(v.checks) && 'checkedAt' in v && typeof v.checkedAt === 'number'
+      !!v &&
+      typeof v === 'object' &&
+      'checks' in v &&
+      Array.isArray(v.checks) &&
+      'checkedAt' in v &&
+      typeof v.checkedAt === 'number'
   );
   return saved && { value: saved.value, revalidate: saved.revalidate };
 }
@@ -236,12 +249,128 @@ export function readCheckDetails(
     .catch(() => {});
   return job.promise;
 }
+const stateOf = (status: string | null | undefined): PrCheck['status'] =>
+  status === 'completed' ? 'completed' : status === 'in_progress' ? 'in_progress' : 'queued';
+// Repositories whose workflow-run URLs GraphQL did not resolve. Their checks read REST for a while (#431).
+const RUN_QUERY_RETRY_MS = 10 * 60_000;
+const runQueryOff = new WeakMap<Octokit, Map<string, number>>();
+const runWork = new WeakMap<Octokit, Map<string, GitHubWork<WorkflowRunJobs | undefined>>>();
+// Jobs a run query could not answer in full (more steps or annotations than it reads, or past its first 100 jobs),
+// by run. They read REST without asking for the run again.
+const runRest = new WeakMap<Octokit, Map<string, { at: number; ids: Set<string> }>>();
+function runDetails(selection: CheckSelection, run: WorkflowRunJobs, job: RunJob, canRerun: boolean): CheckDetails {
+  return {
+    ...selection,
+    // The run query is newer than the check-list snapshot, as the REST job read was.
+    state: {
+      status: stateOf(job.status),
+      conclusion: job.conclusion,
+      startedAt: job.startedAt,
+      completedAt: job.completedAt,
+    },
+    title: job.title ?? job.name,
+    summary: job.summary,
+    text: job.text,
+    annotations: job.annotations,
+    job: { id: job.id, runId: run.runId, attempt: run.attempt, status: job.status, canRerun, steps: job.steps },
+  };
+}
+/**
+ * Every job of one workflow run in one GraphQL request, shared by every reader of that run. When it lands, the
+ * details of the run's other jobs in the saved check list are saved too, so opening them needs no request. Each is
+ * saved under its job's check-list version, with the same TTL and revalidation as a single check (#431).
+ */
+function readRunJobs(client: Octokit, target: CheckTarget, owner: string, repo: string, runId: number) {
+  let work = runWork.get(client);
+  if (!work) runWork.set(client, (work = new Map<string, GitHubWork<WorkflowRunJobs | undefined>>()));
+  const key = `${checkKey(target)}:${runId}`;
+  const existing = work.get(key);
+  if (existing) return joinGitHubWork(existing);
+  const cache = githubCacheFor(client),
+    generation = cache?.version();
+  const versions = new Map(
+    (savedPrChecks(client, target)?.value.checks ?? []).map((check) => [check.id, checkVersion(check)])
+  );
+  const turnOff = () => {
+    let off = runQueryOff.get(client);
+    if (!off) runQueryOff.set(client, (off = new Map<string, number>()));
+    off.set(`${owner}/${repo}`.toLowerCase(), Date.now());
+  };
+  const job = createGitHubWork(async () => {
+    let run: WorkflowRunJobs | undefined;
+    try {
+      run = await readWorkflowRunJobs(client, owner, repo, runId);
+    } catch (error) {
+      // GitHub answered with GraphQL errors, such as a token that cannot read the run: REST reads this repository's
+      // checks for a while. A network error is not remembered.
+      if (Array.isArray((error as { errors?: unknown }).errors)) turnOff();
+      throw error;
+    }
+    if (!run) {
+      turnOff();
+      return;
+    }
+    if (run.app !== 'github-actions' || run.headSha !== target.headSha) return run;
+    const canRerun = await readPushAccess(client, owner, repo);
+    const checkedAt = Date.now(),
+      rest = new Set<string>();
+    let restRuns = runRest.get(client);
+    if (!restRuns) runRest.set(client, (restRuns = new Map<string, { at: number; ids: Set<string> }>()));
+    restRuns.set(key, { at: checkedAt, ids: rest });
+    while (restRuns.size > 200) restRuns.delete(restRuns.keys().next().value as string);
+    for (const [id, version] of versions) {
+      const match = /^check:(\d+)$/.exec(id);
+      const found = match && run.jobs.get(Number(match[1]));
+      const latest = currentCheck(client, { ...target, id });
+      if (match && latest && actionJob(latest.url, owner, repo)?.runId === runId && !found?.complete) rest.add(id);
+      if (!found?.complete || generation !== cache?.version() || !latest || checkVersion(latest) !== version) continue;
+      const value = { ...runDetails({ ...target, id }, run, found, canRerun), checkedAt };
+      cache?.set(detailCacheKey({ ...target, id }), { value, version, checkedAt });
+    }
+    return run;
+  });
+  work.set(key, job);
+  void job.promise
+    .finally(() => {
+      if (work.get(key) === job) work.delete(key);
+    })
+    .catch(() => {});
+  return job.promise;
+}
 async function fetchCheckDetails(client: Octokit, input: CheckSelection): Promise<CheckDetails> {
+  const { owner, repo } = target(input);
+  const check = currentCheck(client, input);
+  const action =
+    check?.kind === 'check' && /^check:[1-9]\d*$/.test(input.id) ? actionJob(check.url, owner, repo) : undefined;
+  const off = runQueryOff.get(client)?.get(`${owner}/${repo}`.toLowerCase());
+  const rest = action && runRest.get(client)?.get(`${checkKey(input)}:${action.runId}`);
+  if (
+    action &&
+    (off === undefined || Date.now() - off >= RUN_QUERY_RETRY_MS) &&
+    !(rest && rest.ids.has(input.id) && Date.now() - rest.at < RUN_QUERY_RETRY_MS)
+  ) {
+    let run: WorkflowRunJobs | undefined;
+    try {
+      run = await readRunJobs(client, input, owner, repo, action.runId);
+    } catch {
+      // REST reads the check below and reports its own errors.
+    }
+    if (run?.app === 'github-actions') {
+      if (run.headSha !== input.headSha)
+        throw Error('This check belongs to a different commit. Open its results again.');
+      const found = run.jobs.get(Number(input.id.slice('check:'.length)));
+      // A job past the first 100, or with more steps or annotations than one query reads, comes from REST.
+      if (found?.complete) return runDetails(input, run, found, await readPushAccess(client, owner, repo));
+    }
+  }
+  return fetchRestCheckDetails(client, input);
+}
+async function fetchRestCheckDetails(client: Octokit, input: CheckSelection): Promise<CheckDetails> {
   const { owner, repo, run } = await checkedRun(client, input);
   const result: CheckDetails = {
     ...input,
     state: {
-      status: run.status === 'completed' ? 'completed' : run.status === 'in_progress' ? 'in_progress' : 'queued',
+      status: stateOf(run.status),
       conclusion: run.conclusion,
       startedAt: run.started_at,
       completedAt: run.completed_at,
@@ -272,21 +401,22 @@ async function fetchCheckDetails(client: Octokit, input: CheckSelection): Promis
   const job = run.app?.slug === 'github-actions' ? actionJob(run.html_url ?? run.details_url, owner, repo) : undefined;
   if (job) {
     try {
-      const [{ data: details }, { data: repository }] = await Promise.all([
+      // Rerun permission is read once per repository (src/repo-push-access.ts), not per check.
+      const [{ data: details }, canRerun] = await Promise.all([
         client.actions.getJobForWorkflowRun({
           owner,
           repo,
           job_id: job.jobId,
           headers: { 'cache-control': 'no-cache' },
         }),
-        client.repos.get({ owner, repo }),
+        readPushAccess(client, owner, repo),
       ]);
       result.job = {
         id: details.id,
         runId: details.run_id,
         attempt: details.run_attempt ?? 1,
         status: details.status,
-        canRerun: !!repository.permissions?.push,
+        canRerun,
         steps: (details.steps ?? []).map((s) => ({
           name: s.name,
           number: s.number,
@@ -298,8 +428,7 @@ async function fetchCheckDetails(client: Octokit, input: CheckSelection): Promis
       };
       // The job response is newer than the check-list snapshot (and can be newer than checks.get).
       result.state = {
-        status:
-          details.status === 'completed' ? 'completed' : details.status === 'in_progress' ? 'in_progress' : 'queued',
+        status: stateOf(details.status),
         conclusion: details.conclusion,
         startedAt: details.started_at,
         completedAt: details.completed_at,
@@ -365,20 +494,51 @@ export function readCheckLog(client: Octokit, input: CheckSelection): Promise<Ch
   return job.promise;
 }
 /**
+ * Starts the log read of a completed Actions job when Checks selects it, beside its details, so "Load log" then opens
+ * from memory or joins the read (#431). Nothing is shown until the reader asks. Running jobs are skipped: their logs
+ * are not kept.
+ */
+export function prefetchCheckLog(client: Octokit, input: CheckSelection): Promise<void> {
+  const check = currentCheck(client, input);
+  if (check?.kind !== 'check' || check.status !== 'completed' || cachedCheckLog(client, input))
+    return Promise.resolve();
+  const { owner, repo } = target(input);
+  if (!actionJob(check.url, owner, repo)) return Promise.resolve();
+  return readCheckLog(client, input).then(
+    () => {},
+    () => {}
+  );
+}
+/**
  * Failing, completed Actions jobs of one workflow run, from a check list: the logs an Eager prediction reads.
  * Their check ids are what Checks passes to "Job log".
  */
 export function failingRunJobs(snapshot: PrChecks, runId: number, limit: number): CheckSelection[] {
   const { owner, repo } = target(snapshot);
   return snapshot.checks
-    .filter((check) => check.kind === 'check' && check.status === 'completed' && checkGroup(check) === 'attention' &&
-      actionJob(check.url, owner, repo)?.runId === runId)
+    .filter(
+      (check) =>
+        check.kind === 'check' &&
+        check.status === 'completed' &&
+        checkGroup(check) === 'attention' &&
+        actionJob(check.url, owner, repo)?.runId === runId
+    )
     .slice(0, Math.max(0, limit))
     .map((check) => ({ url: snapshot.url, headSha: snapshot.headSha, id: check.id }));
 }
-async function downloadCheckLog(client: Octokit, input: CheckSelection): Promise<CheckLog> {
-  const { owner, repo, run } = await checkedRun(client, input);
+/** The Actions job of a check, from the saved check list (pinned to its head) or else from `checks.get`. */
+async function logJob(client: Octokit, input: CheckSelection) {
+  const { owner, repo } = target(input);
+  const check = currentCheck(client, input);
+  const saved =
+    check?.kind === 'check' && /^check:[1-9]\d*$/.test(input.id) ? actionJob(check.url, owner, repo) : undefined;
+  if (saved && saved.jobId === Number(input.id.slice('check:'.length))) return { owner, repo, job: saved };
+  const { run } = await checkedRun(client, input);
   const job = run.app?.slug === 'github-actions' ? actionJob(run.html_url ?? run.details_url, owner, repo) : undefined;
+  return { owner, repo, job };
+}
+async function downloadCheckLog(client: Octokit, input: CheckSelection): Promise<CheckLog> {
+  const { owner, repo, job } = await logJob(client, input);
   if (!job) throw Error('Logs for this check are available from its provider.');
   const response = await client.actions.downloadJobLogsForWorkflowRun({
     owner,

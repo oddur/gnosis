@@ -59,9 +59,14 @@ const budgets: Record<string, number> = {
   // About 75 ms of it is one style recalculation per keystroke; see the report in #346.
   'comment keystroke': 150,
   'feedback next item': 120,
+  // Clicking a job in Checks, input to next paint (#431). Not yet calibrated in Docker.
+  'open check': 200,
   // Keyboard "Viewed & next" on the 600-file PR, pressed about 250 ms apart as a reader moving through files does.
   'viewed next key': 250,
 };
+
+/** Click on a job in Checks to its steps on screen (#431), from details main already has. Not yet calibrated in Docker. */
+const OPEN_CHECK_MS = 250;
 
 /** Input delay (ms) at the 90th percentile of clicks and key presses in Settings and on queue rows while background
  * sync runs: 540 rows with PR descriptions, five PR tabs, and sync, queue and change-signal events every 2 s. Calibrated in Docker.
@@ -982,6 +987,27 @@ void app.whenReady().then(async () => {
           await sleep(500);
         }
       }
+
+    // ── Checks: open a check (#431) ───────────────────────────────
+    // Each click is timed twice: input to next paint, and click to the job's steps on screen. Main reads a workflow
+    // run's jobs in one query and keeps them, so a job opens from saved details; the fixture answers at once, so this
+    // times the renderer's part.
+    await mouse(tab('Checks'));
+    await wait(`${selected('Checks')}&&document.querySelectorAll('.check-row').length>=3`);
+    const openedAt: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const name = i % 2 ? 'TypeScript' : 'Tests / macOS';
+      const shown = `document.querySelector('.check-detail-header h2')?.textContent===${JSON.stringify(name)}&&!!document.querySelector('.check-steps')`;
+      if (await js<boolean>(shown)) continue;
+      await js(`(()=>{window.__checkOpen={};addEventListener('pointerdown',e=>{window.__checkOpen.at=e.timeStamp},{capture:true,once:true});
+        const seen=()=>{if(${shown}){window.__checkOpen.shown=performance.now();observer.disconnect()}};
+        const observer=new MutationObserver(seen);observer.observe(document.body,{subtree:true,childList:true,characterData:true})})()`);
+      await measure('open check', () => mouse(`[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes(${JSON.stringify(name)}))`), shown);
+      const open = await js<{ at?: number; shown?: number }>('window.__checkOpen');
+      if (open.at !== undefined && open.shown !== undefined) openedAt.push(open.shown - open.at);
+    }
+    assert.ok(openedAt.length >= 2, `Opening checks was timed: ${JSON.stringify(openedAt)}`);
+    assertPerf('interaction: open check, click to its steps', Math.max(...openedAt), scaledBudget(OPEN_CHECK_MS));
 
     // ── Feedback: move through the timeline ──────────────────────
     await mouse(tab('Summary'));
