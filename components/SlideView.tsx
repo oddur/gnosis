@@ -37,6 +37,7 @@ import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { normalizeInlineExplanations } from '@/lib/inline-explanations';
 import { FileTypeIcon } from './FileTypeIcon';
+import { OPEN_FILE_LIST_LIMIT, commonDirectory, fileListSummary, pathUnder } from '@/lib/file-list-summary';
 import { FilePathLink } from '@/components/FilePathLink';
 import { Markdown } from '@/components/Markdown';
 import { MermaidDiagram } from '@/components/MermaidDiagram';
@@ -492,12 +493,11 @@ export function SlideView({
   // Hunks keep their reading order: a file the order returns to gets another block (lib/slide-file-groups.ts). A
   // block's slices show only their ranges (#563), with the changes left out between them hidden in labelled gaps.
   const groupedHunks = useMemo(() => {
-    const groups: (SlideFileGroup & { entries: DiffHunk[]; hidden: HiddenChange[]; context?: Map<number, string> })[] = groupSlideHunks(
-      slide.diffHunks
-    ).map((group) => {
-      const ranged = rangeBlockHunks(group.hunks, { context: contextLines, owners, section: sectionNumber });
-      return { ...group, hunks: ranged.hunks, entries: group.hunks, hidden: ranged.hidden, context: ranged.context };
-    });
+    const groups: (SlideFileGroup & { entries: DiffHunk[]; hidden: HiddenChange[]; context?: Map<number, string> })[] =
+      groupSlideHunks(slide.diffHunks).map((group) => {
+        const ranged = rangeBlockHunks(group.hunks, { context: contextLines, owners, section: sectionNumber });
+        return { ...group, hunks: ranged.hunks, entries: group.hunks, hidden: ranged.hidden, context: ranged.context };
+      });
     for (const filePath of slide.affectedFiles) {
       if (imageMimeType(filePath) && !groups.some((group) => group.filePath === filePath))
         groups.push({ filePath, hunks: [], run: 0, key: filePath, entries: [], hidden: [] });
@@ -627,7 +627,8 @@ export function SlideView({
           let frames = 0;
           const retry = () => {
             if (!current()) return;
-            if (findReviewLine(container, filePath, check.startLine as number)) handleCheckClickRef.current(check, { token, since: performance.now() });
+            if (findReviewLine(container, filePath, check.startLine as number))
+              handleCheckClickRef.current(check, { token, since: performance.now() });
             else if (frames++ < 30) requestAnimationFrame(retry);
             else setAnchorMiss({ filePath, line: check.startLine as number, at: Date.now() });
           };
@@ -780,29 +781,14 @@ export function SlideView({
       )}
 
       {slide.affectedFiles.length > 0 && (
-        <ul className="slide-meta flex flex-col gap-1 select-text">
-          {slide.affectedFiles.map((f) => {
-            const origin = review ? sourceForPath(review, f).member : undefined;
-            return (
-              <li key={f} className="truncate">
-                {excludedFiles?.has(f) ? (
-                  <span className="italic opacity-70">{f} (excluded)</span>
-                ) : onInspectCode ? (
-                  <button className="explanation-code-link" onClick={() => onInspectCode(f)}>
-                    <FileTypeIcon filePath={f} />
-                    {origin ? `#${origin.number} · ` : ''}
-                    {f}
-                  </button>
-                ) : (
-                  <FilePathLink
-                    filePath={f}
-                    gitFileUrlBase={origin ? buildFileUrlBase(origin.url, origin.headSha) : gitFileUrlBase}
-                  />
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        <SlideFileList
+          key={slide.id}
+          files={slide.affectedFiles}
+          review={review}
+          excludedFiles={excludedFiles}
+          gitFileUrlBase={gitFileUrlBase}
+          onInspectCode={onInspectCode}
+        />
       )}
 
       {showReviewSuggestions && (!!slide.reviewChecks?.length || !!slide.reviewFocus?.trim()) && (
@@ -984,12 +970,13 @@ export function SlideView({
         const part = viewedParts?.checkbox(filePath, sectionNumber);
         const partLabel = part?.label;
         const expanded = fileExpansion[key] ?? !(viewed || !!part?.mixed);
-        const changeViewed = onFileViewedChange && !part?.readOnly
-          ? (next: boolean) => {
-              if (viewedParts) viewedParts.onChange(filePath, sectionNumber, next);
-              else onFileViewedChange(filePath, next);
-            }
-          : undefined;
+        const changeViewed =
+          onFileViewedChange && !part?.readOnly
+            ? (next: boolean) => {
+                if (viewedParts) viewedParts.onChange(filePath, sectionNumber, next);
+                else onFileViewedChange(filePath, next);
+              }
+            : undefined;
         const contentId = `${fileContentId}-${index}`;
         const file = files.get(filePath);
         const split = (file?.blocks ?? 1) > 1;
@@ -1032,7 +1019,9 @@ export function SlideView({
             });
           };
         };
-        const moves = [...new Map(entries.filter((e) => e.movedFrom).map((e) => [e.sliceId ?? e.hunkHeader, e])).values()];
+        const moves = [
+          ...new Map(entries.filter((e) => e.movedFrom).map((e) => [e.sliceId ?? e.hunkHeader, e])).values(),
+        ];
         const setFileGroupsExpanded = (value: boolean) =>
           setFileExpansion((current) => ({
             ...current,
@@ -1111,9 +1100,7 @@ export function SlideView({
               viewed={viewed}
               viewedReadOnly={!!part?.readOnly}
               viewedParts={
-                partLabel === undefined
-                  ? undefined
-                  : { mixed: !!part?.mixed, label: partLabel, outside: part?.outside }
+                partLabel === undefined ? undefined : { mixed: !!part?.mixed, label: partLabel, outside: part?.outside }
               }
               onViewedChange={
                 changeViewed
@@ -1124,7 +1111,9 @@ export function SlideView({
                   : undefined
               }
               filePath={origin?.path ?? filePath}
-              previousPath={fm?.previousFilename && review ? sourceForPath(review, fm.previousFilename).path : fm?.previousFilename}
+              previousPath={
+                fm?.previousFilename && review ? sourceForPath(review, fm.previousFilename).path : fm?.previousFilename
+              }
               hunks={hunks}
               gitFileUrlBase={sourceUrl}
               metadata={fm}
@@ -1291,5 +1280,76 @@ export function SlideView({
       {narrativeContent}
       <div className="border-t border-border">{diffContent}</div>
     </div>
+  );
+}
+
+/**
+ * The files a section covers. A long list folds into one line ("18 files in services/seed-api/src", plus the PR when
+ * they all come from one) that opens to the paths, written under that directory; a short list stays open.
+ */
+function SlideFileList({
+  files,
+  review,
+  excludedFiles,
+  gitFileUrlBase,
+  onInspectCode,
+}: {
+  files: string[];
+  review?: ReviewGuide;
+  excludedFiles?: Set<string>;
+  gitFileUrlBase?: string | null;
+  onInspectCode?: (filePath: string) => void;
+}) {
+  // Stack members' paths carry their member's folder; the row names the PR, so it reads the repository path.
+  const sources = files.map((f) => (review ? sourceForPath(review, f) : { member: undefined, path: f }));
+  const origins = sources.map((source) => source.member);
+  const paths = sources.map((source) => source.path);
+  const folded = files.length > OPEN_FILE_LIST_LIMIT;
+  const numbers = new Set(origins.map((origin) => origin?.number));
+  const stack = (review?.snapshot?.subject.members.length ?? 0) > 1;
+  // In a stack the summary names the PR when every file comes from one; files from several PRs (possibly several
+  // repositories) share no directory worth naming, so their rows keep the PR and the full path.
+  const onePr = stack && numbers.size === 1 ? origins[0] : undefined;
+  const directory = folded && numbers.size === 1 ? commonDirectory(paths) : '';
+  const rows = (
+    <ul className="slide-meta flex flex-col gap-1 select-text">
+      {files.map((f, i) => {
+        const origin = origins[i];
+        const prefix = origin && stack && !(folded && onePr) ? `#${origin.number} · ` : '';
+        const label = pathUnder(directory, paths[i]);
+        return (
+          <li key={f} className="truncate" title={label === paths[i] || !onInspectCode ? undefined : paths[i]}>
+            {excludedFiles?.has(f) ? (
+              <span className="italic opacity-70">
+                {prefix}
+                {label} (excluded)
+              </span>
+            ) : onInspectCode ? (
+              <button className="explanation-code-link" onClick={() => onInspectCode(f)}>
+                <FileTypeIcon filePath={f} />
+                {prefix}
+                {label}
+              </button>
+            ) : (
+              <FilePathLink
+                filePath={f}
+                label={label === paths[i] ? undefined : label}
+                gitFileUrlBase={origin ? buildFileUrlBase(origin.url, origin.headSha) : gitFileUrlBase}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  if (!folded) return rows;
+  return (
+    <details className="slide-file-list">
+      <summary className="slide-meta">
+        {fileListSummary(paths)}
+        {onePr ? ` · #${onePr.number}` : ''}
+      </summary>
+      {rows}
+    </details>
   );
 }
