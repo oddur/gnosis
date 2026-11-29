@@ -6,16 +6,10 @@ import type { SubmitReviewRequest } from '../lib/types';
 import type { CreateReviewCommentRequest } from '../lib/review-threads';
 import { hasSuggestion, suggestionRangeProblem } from '../lib/suggestions';
 
+import { validCommentRange } from '../lib/review-comment';
+
 type Comment = SubmitReviewRequest['comments'][number];
-export function validCommentRange(comment: Comment, lines?: Set<string>) {
-  const start = comment.startLine ?? comment.line;
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(comment.line) || start < 1 || start > comment.line)
-    return false;
-  // A range may not span an omitted section of the patch.
-  if (!lines || comment.line - start >= lines.size) return false;
-  for (let n = start; n <= comment.line; n++) if (!lines.has(`${n}:${comment.side}`)) return false;
-  return true;
-}
+export { validCommentRange };
 /**
  * The rule for a comment that holds a suggestion (#405), on top of `validCommentRange`: GitHub applies suggestions to
  * the new (RIGHT) side only, so a suggestion on deleted lines is refused before anything is posted. The composer reads
