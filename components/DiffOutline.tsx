@@ -57,7 +57,7 @@ const useExpanded = () =>
     () => expanded
   );
 
-export const MARKERS: Record<SymbolChange, { Icon: typeof SquarePlus; label: string }> = {
+const MARKERS: Record<SymbolChange, { Icon: typeof SquarePlus; label: string }> = {
   added: { Icon: SquarePlus, label: 'Added' },
   modified: { Icon: SquareDot, label: 'Modified' },
   removed: { Icon: SquareMinus, label: 'Removed' },

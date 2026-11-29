@@ -1,81 +1,81 @@
-import type { DiffHunk, FileMetadata } from './types';
-import { reviewGapHunks } from './review-gap-hunks';
-import { reviewFileStatus } from './review-diff';
-import { changedSymbolLines, changedSymbols, type ChangedSymbol, type SymbolChange } from './symbol-outline';
-import type { SyntaxDefinition } from './syntax-scope';
-import { definitionNoun } from './hunk-scopes';
+import type { DiffHunk } from './types';
+import { isBody, isTopLevel, type ChangedSymbol, type SymbolChange } from './symbol-outline';
 
 /**
- * The symbols an Explanation section changes, for the line under its prose: each named and marked added, modified or
- * removed, as the file outline above the section's code marks them (components/DiffOutline.tsx). Only what
- * `changedSymbols()` finds in the section's own hunks, from the definitions its code column parsed: nothing is
- * guessed, and a file whose definitions are not known yet (or never will be) adds nothing.
+ * The symbols an Explanation section changes, for the line under its prose: exactly the entries the outlines above
+ * its code list (components/DiffOutline.tsx, from lib/outline-listing.ts), marked added, modified or removed as they
+ * mark them. The section's diffs publish their outlines here once they have them, so the line waits for the same
+ * parses, hides the same quiet changes and lists a moved symbol once, as the outlines do; nothing is parsed twice and
+ * nothing is guessed. A file without an outline adds nothing.
  */
 export interface SectionSymbol {
-  /** Unique in the section: the file and the symbol's id. */
+  /** Unique in the section: the file and the outline entry's id. */
   key: string;
   filePath: string;
   change: SymbolChange;
   /** The symbol with the definitions around it: `Store.flush`, `resolvePaths › joins names`. */
   name: string;
-  /** What it is, in words: "function flush in Store, added". */
-  spoken: string;
-  /** The first new-side line of its change, to go to; undefined for a removed symbol, or one that only deletes. */
-  line?: number;
+  /** Where its change starts, to go to: the first new-side line, else (a removed symbol) the first old-side line. */
+  goTo: { line: number; side: 'after' | 'before' };
 }
 
-/** Definitions of one file revision's two sides, as the syntax-scope cache keeps them (`${fileKey}:after|before`). */
-export interface KnownDefinitions {
-  after?: readonly SyntaxDefinition[];
-  before?: readonly SyntaxDefinition[];
+/** An outline as a diff publishes it: its entries and their changed lines, for the hunks it was made from. */
+export interface PublishedOutline {
+  /** `outlineSignature()` of the block's hunks: an outline of other hunks (a regenerated section) is not this one. */
+  signature: string;
+  symbols: readonly ChangedSymbol[];
+  lines?: ReadonlyMap<string, readonly string[]>;
 }
 
-const NONE: readonly SyntaxDefinition[] = [];
+/** What a block's outline is for: its hunks, as the code column and the prose both have them. */
+export const outlineSignature = (hunks: readonly Pick<DiffHunk, 'hunkHeader' | 'content'>[]) =>
+  hunks.map((hunk) => `${hunk.hunkHeader}\n${hunk.content}`).join('\u0001');
+
+const outlines = new Map<string, PublishedOutline>();
+/** Blocks whose outline is kept, newest last. */
+const KEPT_OUTLINES = 1_000;
+const listeners = new Set<() => void>();
+let version = 0;
+let notifying = false;
 
 /**
- * The two sides' definitions as the code column's outline reads them (components/useDiffFileModel.tsx): an added file
- * has no old side, so every symbol in it is added, and a deleted file no new side. A modified file whose hunks delete
- * lines waits for the old side, as the outline does, so a removed symbol is never first listed as modified. Undefined
- * while what is needed is not known.
+ * Keeps a diff block's outline under `key` (its section and block), for the section's Symbols line. An outline that
+ * is not known yet keeps nothing. Kept after the diff unmounts: the code column mounts near the view only.
  */
-export function outlineDefinitions(
-  status: FileMetadata['status'] | undefined,
-  known: KnownDefinitions,
-  deletes: boolean
-): KnownDefinitions | undefined {
-  if (status === 'added') return known.after ? { after: known.after, before: NONE } : undefined;
-  if (status === 'deleted') return known.before ? { after: NONE, before: known.before } : undefined;
-  if (!known.after || (deletes && !known.before)) return undefined;
-  return known;
-}
-
-/** A changed symbol of a section's file, with the first new-side line of its change to go to, if any. */
-export type SectionFileSymbol = ChangedSymbol & { goTo?: number };
-
-/**
- * One file's changed symbols in a section: `hunks` are the file's hunks the section shows (cut to its ranges, so a
- * change another section owns is not here), over every block of the file. Undefined while its definitions are not
- * known; an empty list when they are and nothing resolves.
- */
-export function sectionFileSymbols(
-  hunks: readonly DiffHunk[],
-  status: FileMetadata['status'] | undefined,
-  known: KnownDefinitions
-): SectionFileSymbol[] | undefined {
-  if (!hunks.length) return [];
-  const fileStatus = reviewFileStatus(status, hunks);
-  const gapHunks = reviewGapHunks([...hunks], { status: fileStatus }).hunks;
-  const deletes = gapHunks.some((hunk) => hunk.rows.some((row) => row.type === '-'));
-  const definitions = outlineDefinitions(fileStatus, known, deletes);
-  if (!definitions) return undefined;
-  const symbols = changedSymbols(gapHunks, definitions) ?? [];
-  const lines = changedSymbolLines(gapHunks, definitions);
-  return symbols.map((symbol) => {
-    // A removed symbol's lines are old ones: the code shows its file.
-    const added = symbol.change === 'removed' ? undefined : lines?.get(symbol.id)?.find((key) => key[0] === 'a');
-    return added ? { ...symbol, goTo: Number(added.slice(1)) } : symbol;
+export function publishOutline(key: string, outline: PublishedOutline | undefined) {
+  if (!outline) return;
+  const last = outlines.get(key);
+  if (last && last.signature === outline.signature && last.symbols === outline.symbols && last.lines === outline.lines)
+    return;
+  outlines.delete(key);
+  outlines.set(key, outline);
+  for (const old of outlines.keys()) {
+    if (outlines.size <= KEPT_OUTLINES) break;
+    outlines.delete(old);
+  }
+  version++;
+  // One render for the outlines a render publishes together.
+  if (notifying) return;
+  notifying = true;
+  queueMicrotask(() => {
+    notifying = false;
+    for (const listener of listeners) listener();
   });
 }
+
+/** The block's outline, if one is kept for these hunks. */
+export function peekOutline(key: string, signature: string): PublishedOutline | undefined {
+  const outline = outlines.get(key);
+  return outline?.signature === signature ? outline : undefined;
+}
+
+/** Calls `listener` when outlines are published; the return stops it. */
+export function onOutlines(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+/** Changes with each published outline, for `useSyncExternalStore`. */
+export const outlinesVersion = () => version;
 
 /** The symbol with the definitions around it: `Store.flush`; tests read as their describe blocks, `parser › reads`. */
 export function qualifiedSymbolName(symbol: Pick<ChangedSymbol, 'definition' | 'parents'>): string {
@@ -84,32 +84,53 @@ export function qualifiedSymbolName(symbol: Pick<ChangedSymbol, 'definition' | '
   return parts.map((part) => part.name).join(separator);
 }
 
+/**
+ * One block's outline entries as the line names them. The top level (imports, statements) is no symbol. A container's
+ * Body item (its own changed lines, beside its changed members) is the container: `Store`, modified.
+ */
+export function outlineEntries(
+  outline: Pick<PublishedOutline, 'symbols' | 'lines'>,
+  filePath: string
+): SectionSymbol[] {
+  return outline.symbols
+    .filter((symbol) => !isTopLevel(symbol))
+    .map((symbol) => {
+      const lines = outline.lines?.get(symbol.id) ?? [];
+      const after = lines.find((key) => key[0] === 'a');
+      const before = lines.find((key) => key[0] === 'b');
+      const goTo = after
+        ? { line: Number(after.slice(1)), side: 'after' as const }
+        : before
+          ? { line: Number(before.slice(1)), side: 'before' as const }
+          : symbol.first;
+      const named = isBody(symbol)
+        ? { definition: symbol.parents.at(-1) ?? symbol.definition, parents: symbol.parents.slice(0, -1) }
+        : symbol;
+      return {
+        key: `${filePath}\u0000${symbol.id}`,
+        filePath,
+        change: symbol.change,
+        name: qualifiedSymbolName(named),
+        goTo,
+      };
+    });
+}
+
 // Changes to existing code come first: they are what a reviewer checks, and a big new file must not fold them away.
 const ORDER: Record<SymbolChange, number> = { modified: 0, added: 1, removed: 2 };
 
 /**
- * The section's symbols over its files, in the section's file order: modified first, then added, then removed, each
- * in reading order, so a reader sees what is new before what changed and what went.
+ * The section's symbols over its blocks, in the section's reading order: modified first, then added, then removed,
+ * each in reading order. A symbol two blocks of a file list is named once, at the first.
  */
-export function sectionSymbols(
-  files: readonly { filePath: string; symbols: readonly SectionFileSymbol[] }[]
-): SectionSymbol[] {
+export function sectionSymbols(blocks: readonly (readonly SectionSymbol[])[]): SectionSymbol[] {
   const out: SectionSymbol[] = [];
   const seen = new Set<string>();
-  for (const { filePath, symbols } of files)
+  for (const symbols of blocks)
     for (const symbol of symbols) {
-      const key = `${filePath}\u0000${symbol.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const parent = symbol.parents.at(-1);
-      out.push({
-        key,
-        filePath,
-        change: symbol.change,
-        name: qualifiedSymbolName(symbol),
-        spoken: `${definitionNoun(symbol.definition)} ${symbol.definition.name}${parent ? ` in ${parent.name}` : ''}, ${symbol.change}`,
-        line: symbol.goTo,
-      });
+      if (seen.has(symbol.key)) continue;
+      seen.add(symbol.key);
+      out.push(symbol);
     }
   // A stable sort: reading order within each change.
   return out.sort((a, b) => ORDER[a.change] - ORDER[b.change]);
@@ -127,9 +148,9 @@ export function foldSymbols<T>(symbols: readonly T[], shown = SHOWN_SYMBOLS): { 
   return { shown: symbols.slice(0, shown), rest: symbols.slice(shown) };
 }
 
-/** The counts in words, for the line's accessible name: "2 added, 1 modified". */
+/** The counts in words, for the line's accessible name: "2 modified, 1 added". */
 export function symbolCounts(symbols: readonly Pick<SectionSymbol, 'change'>[]): string {
-  return (['added', 'modified', 'removed'] as const)
+  return (['modified', 'added', 'removed'] as const)
     .map((change) => [change, symbols.filter((symbol) => symbol.change === change).length] as const)
     .filter(([, n]) => n > 0)
     .map(([change, n]) => `${n} ${change}`)

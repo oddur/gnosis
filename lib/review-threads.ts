@@ -119,7 +119,7 @@ export function threadSource(review: ReviewGuide, filePath: string) {
 
 /**
  * The revision a topic's file was written against, for its diff (ReviewDiffSource): its gaps and structure read the
- * after side Changes reads, and its parsed definitions are kept under that revision's key. Null without one.
+ * after side Changes reads, and its parsed definitions are kept under that revision's key. Undefined without one.
  */
 export function reviewDiffSource(review: ReviewGuide, filePath: string) {
   const source = threadSource(review, filePath);

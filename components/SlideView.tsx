@@ -52,15 +52,16 @@ import {
 import { useCopyToClipboard } from '@/lib/use-copy';
 import { countRender } from '@/lib/render-count';
 import { SectionSymbols } from '@/components/SectionSymbols';
+import { outlineSignature } from '@/lib/section-symbols';
 import { extractShikiStyles, type CommentCallbacks } from '@/components/shared-diff-utils';
-import type { DiffHunk, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
+import type { DiffHunk, DiffSide, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
 import { suggestTarget, type SelectionPlace, type SuggestionChat } from '@/lib/selection-suggest';
 import { useChatProviderProblem } from '@/lib/use-chat-available';
 
 export interface SlideViewProps {
   presentation?: 'narrative' | 'code';
   showDiffControls?: boolean;
-  onInspectCode?: (filePath?: string, line?: number) => void;
+  onInspectCode?: (filePath?: string, line?: number, side?: DiffSide) => void;
   review?: ReviewGuide;
   chatOpen?: boolean;
   rightSlot?: ReactNode;
@@ -505,16 +506,17 @@ export function SlideView({
     }
     return groups;
   }, [slide.diffHunks, slide.affectedFiles, contextLines, owners, sectionNumber]);
-  // The section's files as its code column shows them, for the symbols it changes (SectionSymbols): every block's
-  // hunks of a file, cut to the section's ranges.
+  // Where each block's outline is kept for the Symbols line under the prose (SectionSymbols), and what it is for: the
+  // code column's diffs publish their outlines under these keys.
+  const outlineKey = useCallback((key: string) => `${slide.id}\u0000${key}`, [slide.id]);
   const inspects = !!onInspectCode;
-  const symbolFiles = useMemo(() => {
-    if (presentation !== 'narrative' || !inspects) return [];
-    const byFile = new Map<string, DiffHunk[]>();
-    for (const { filePath, hunks } of groupedHunks) byFile.set(filePath, [...(byFile.get(filePath) ?? []), ...hunks]);
-    return [...byFile].map(([filePath, hunks]) => ({ filePath, hunks }));
-  }, [presentation, inspects, groupedHunks]);
-  const symbolFileStatus = useCallback((filePath: string) => fileMetadataMap?.get(filePath)?.status, [fileMetadataMap]);
+  const symbolBlocks = useMemo(
+    () =>
+      presentation === 'narrative' && inspects
+        ? groupedHunks.map(({ key, filePath, hunks }) => ({ key: outlineKey(key), filePath, signature: outlineSignature(hunks) }))
+        : [],
+    [presentation, inspects, groupedHunks, outlineKey]
+  );
   // Per file: its blocks' keys and all of its hunks; per block: the changes its file's other blocks show.
   const files = useMemo(() => slideFiles(groupedHunks), [groupedHunks]);
   const elsewhere = useMemo(
@@ -700,8 +702,8 @@ export function SlideView({
 
       <Markdown className="slide-prose select-text">{slide.narrative}</Markdown>
 
-      {onInspectCode && symbolFiles.length > 0 && (
-        <SectionSymbols review={review} files={symbolFiles} fileStatus={symbolFileStatus} onGo={onInspectCode} />
+      {onInspectCode && symbolBlocks.length > 0 && (
+        <SectionSymbols blocks={symbolBlocks} onGo={onInspectCode} />
       )}
 
       {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (
@@ -1076,6 +1078,7 @@ export function SlideView({
             pendingComments={pendingComments}
             slideIndex={slideNumber}
             commentScope={key}
+            outlineKey={outlineKey(key)}
             fileHunks={split ? file?.hunks : undefined}
             firstBlock={run === 0}
             elsewhere={elsewhere.get(key)}
