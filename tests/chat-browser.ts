@@ -441,7 +441,7 @@ void app.whenReady().then(async () => {
       'The flow:\n\n```mermaid\nflowchart LR\n  Queue --> Worker\n```\n\nThe same as D2:\n\n```d2\nqueue -> worker: dispatch\n```';
     const open = drawn.indexOf('worker: dispatch');
     await emit(drawn.slice(0, open));
-    await wait(`!!${diagrams}?.querySelector('.mermaid-diagram svg')`, 600);
+    await wait(`!!${diagrams}?.querySelector('.mermaid-diagram .diagram-canvas-svg > svg')`, 600);
     assert.equal(
       await js(`!!${diagrams}.querySelector('[data-markdown=code-block][data-language=d2]')`),
       true,
@@ -450,7 +450,7 @@ void app.whenReady().then(async () => {
     await emit(drawn.slice(open));
     await finish(drawn);
     await wait(
-      `!!${diagrams}?.querySelector('.d2-diagram svg') && !!${diagrams}.querySelector('.mermaid-diagram svg')`,
+      `!!${diagrams}?.querySelector('.d2-diagram svg') && !!${diagrams}.querySelector('.mermaid-diagram .diagram-canvas-svg > svg')`,
       600
     );
     assert.equal(

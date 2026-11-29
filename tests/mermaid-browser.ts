@@ -82,7 +82,7 @@ void app.whenReady().then(async () => {
     await click('Open AI explanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
-    await wait("!!document.querySelector('.review-narrative .mermaid-diagram .diagram-canvas svg')");
+    await wait("!!document.querySelector('.review-narrative .mermaid-diagram .diagram-canvas-svg > svg')");
     assert.equal(await js("!!document.querySelector('.review-code .mermaid-diagram')"), false);
     assert.equal(await js("!!document.querySelector('.review-code .review-file-group')"), true);
     assert.equal(await previewWhole(), true, 'A tall graph shows its whole height in the page, at a readable scale');
@@ -104,14 +104,21 @@ void app.whenReady().then(async () => {
       [640, 740, 'mobile'],
     ] as const) {
       win.setSize(width, height);
-      await wait("!!document.querySelector('.mermaid-diagram .diagram-canvas svg')");
+      await wait(`innerWidth===${win.getContentSize()[0]}`);
+      // The canvas lays out again once the resize settles: wait until its view was computed for its current width.
+      await wait(
+        "(()=>{const c=document.querySelector('.mermaid-diagram .diagram-canvas');return !!c?.querySelector('.diagram-canvas-svg > svg')&&c.clientWidth>0&&Number(c.dataset.width)===c.clientWidth})()"
+      );
       await js("document.querySelector('.mermaid-diagram').scrollIntoView({block:'center'})");
       await capture(name);
-      await wait("document.querySelector('.mermaid-diagram .diagram-canvas').clientWidth>0");
       assert.equal(await previewWhole(), true, `${width}px preview shows the whole height at a readable scale`);
       assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     }
     win.setSize(1280, 800);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await wait(
+      "(()=>{const c=document.querySelector('.mermaid-diagram .diagram-canvas');return c.clientWidth>0&&Number(c.dataset.width)===c.clientWidth})()"
+    );
     // Zooming in inside the box pans; 0 resets to the whole height.
     const initial = await scale();
     await click('Zoom in');
@@ -120,12 +127,12 @@ void app.whenReady().then(async () => {
     await wait(`Number(document.querySelector('.mermaid-diagram .diagram-canvas').dataset.scale)===${initial}`);
     assert.equal(await previewWhole(), true);
     await click('Expand diagram');
-    await wait("!!document.querySelector('[role=dialog] .diagram-canvas svg')");
+    await wait("!!document.querySelector('[role=dialog] .diagram-canvas-svg > svg')");
     assert.equal(
       await js("document.querySelector('[role=dialog]').textContent.includes('Deployment conversion')"),
       true
     );
-    await capture('expanded-mobile');
+    await capture('expanded');
     await click('Fit diagram');
     await wait(
       "(()=>{const c=document.querySelector('[role=dialog] .diagram-canvas').getBoundingClientRect(),a=document.querySelector('[role=dialog] .diagram-canvas-art').getBoundingClientRect();return a.top>=c.top&&a.bottom<=c.bottom+0.5&&a.left>=c.left&&a.right<=c.right+0.5})()"
@@ -164,7 +171,7 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('[role=dialog]')");
     await wait("document.activeElement===document.querySelector('.mermaid-diagram [aria-label=\"Expand diagram\"]')");
     await js("document.documentElement.classList.add('dark')");
-    await wait("!!document.querySelector('.mermaid-diagram[data-theme=dark] svg')");
+    await wait("!!document.querySelector('.mermaid-diagram[data-theme=dark] .diagram-canvas-svg > svg')");
     await capture('dark');
     section++;
     await js(`window.selectOption('[aria-label="Explanation section"]', '${section}')`);
@@ -208,7 +215,7 @@ void app.whenReady().then(async () => {
     await wait("Number(document.querySelector('.mermaid-diagram .diagram-canvas').dataset.scale)===1");
     await capture('wide');
     await click('Expand diagram');
-    await wait("!!document.querySelector('[role=dialog] .diagram-canvas svg')");
+    await wait("!!document.querySelector('[role=dialog] .diagram-canvas-svg > svg')");
     await click('Fit diagram');
     await wait(
       "(()=>{const c=document.querySelector('[role=dialog] .diagram-canvas').getBoundingClientRect(),a=document.querySelector('[role=dialog] .diagram-canvas-art').getBoundingClientRect();return a.left>=c.left&&a.right<=c.right+0.5})()"

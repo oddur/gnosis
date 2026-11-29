@@ -142,6 +142,7 @@ export function DiagramCanvas({
       className="diagram-canvas"
       data-mode={mode}
       data-scale={view.scale.toFixed(3)}
+      data-width={width}
       data-dragging={dragging}
       style={preview ? { height: preview.height } : undefined}
     >
@@ -160,8 +161,12 @@ export function DiagramCanvas({
           if ('pan' in action) {
             const current = latest.current.view;
             const next = panBy(current, action.pan.dx, action.pan.dy, art, box);
-            // At an edge the key goes back to the page, so arrows still scroll it.
-            if (next.x === current.x && next.y === current.y) return;
+            // The focused canvas owns ←/→ even at an edge, so they never fall through to page shortcuts such as the
+            // explanation's previous/next section. ↑/↓ at an edge go back to the page, so they still scroll it.
+            if (next.x === current.x && next.y === current.y) {
+              if (action.pan.dx) event.preventDefault();
+              return;
+            }
             move(next);
           } else if ('zoom' in action) zoom(action.zoom);
           else move(undefined);

@@ -87,11 +87,11 @@ void app.whenReady().then(async () => {
       true,
       'the diagram starts below the fold'
     );
-    await wait("!!document.querySelector('.mermaid-diagram .diagram-canvas svg')");
+    await wait("!!document.querySelector('.mermaid-diagram .diagram-canvas-svg > svg')");
     await js("document.getElementById('below-fold').remove()");
     assert.match(await js<string>("document.querySelector('.mermaid-diagram .diagram-canvas').textContent"), /Saved Mermaid/);
     await click('Expand diagram');
-    await wait("!!document.querySelector('[role=dialog] .diagram-canvas svg')");
+    await wait("!!document.querySelector('[role=dialog] .diagram-canvas-svg > svg')");
     await capture('legacy-mermaid');
     await click('Close');
     // Code excerpts in a narrative (lib/explanation-excerpts.ts): the fixture's two resolvable fences show the PR's

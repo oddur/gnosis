@@ -45,12 +45,11 @@ export function fitWidthScale(art: Size, width: number, padding = DIAGRAM_PADDIN
   return Math.min(1, Math.max(1, width - 2 * padding) / art.width);
 }
 
-/** Keeps the art reachable: art larger than the box can pan until its far edge meets the padding; smaller art can
- * move only within the box. */
+/** Keeps the art reachable: art larger than the box (with its padding) pans until its far edge meets the padding;
+ * art that fits stays centered on that axis, so there is nothing to pan. */
 export function clampOffset(offset: number, size: number, box: number, padding = DIAGRAM_PADDING) {
-  const a = padding;
-  const b = box - size - padding;
-  return clamp(offset, Math.min(a, b), Math.max(a, b));
+  if (size + 2 * padding <= box) return (box - size) / 2;
+  return clamp(offset, box - size - padding, padding);
 }
 
 export function clampView(view: View, art: Size, box: Size, padding = DIAGRAM_PADDING): View {
@@ -164,10 +163,10 @@ export function wheelZoomFactor(deltaY: number, deltaMode = 0) {
 
 /** Reads the natural size from a rendered SVG's viewBox. */
 export function svgSize(svg: string): Size {
-  const match = /<svg\b[^>]*\bviewBox="([^"]+)"/.exec(svg);
+  const match = /<svg\b[^>]*\bviewBox\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(svg);
   const parts =
-    match?.[1]
-      .trim()
+    (match?.[1] ?? match?.[2])
+      ?.trim()
       .split(/[\s,]+/)
       .map(Number) ?? [];
   const valid = Number.isFinite(parts[2]) && parts[2] > 0 && Number.isFinite(parts[3]) && parts[3] > 0;

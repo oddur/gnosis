@@ -67,14 +67,16 @@ void test('the expanded view fits the whole diagram only when its labels stay re
   assert.deepEqual(expandedView({ width: 3000, height: 3000 }, box), { scale: 1, x: 16, y: 16 });
 });
 
-void test('offsets keep art reachable: large art pans to its far edge, small art stays inside', () => {
+void test('offsets keep art reachable: large art pans to its far edge, art that fits stays centered', () => {
   // 1000 of art in a 400 box: from 16 (left edge in) to 400 − 1000 − 16 = −616 (right edge in).
   assert.equal(clampOffset(100, 1000, 400), 16);
   assert.equal(clampOffset(-900, 1000, 400), -616);
   assert.equal(clampOffset(-300, 1000, 400), -300);
-  // 100 of art in a 400 box: between 16 and 284.
-  assert.equal(clampOffset(-50, 100, 400), 16);
-  assert.equal(clampOffset(500, 100, 400), 284);
+  // 100 of art in a 400 box fits: it stays centered at 150 whatever the requested offset, so there is nothing to pan.
+  assert.equal(clampOffset(-50, 100, 400), 150);
+  assert.equal(clampOffset(500, 100, 400), 150);
+  // Exactly filling the box (art + padding) also counts as fitting.
+  assert.equal(clampOffset(-40, 368, 400), 16);
 });
 
 void test('zooming keeps the point under the pointer still and stays within limits', () => {
@@ -97,6 +99,9 @@ void test('panning stops at the edges', () => {
   assert.deepEqual(panBy(view, -100, 0, art, box), { scale: 1, x: -84, y: 16 });
   // A box exactly as tall as the art has no vertical travel.
   assert.deepEqual(panBy(view, 0, -40, art, box), view);
+  // Art narrower than the box stays centered: a sideways pan does nothing.
+  const narrow = { width: 200, height: 100 };
+  assert.deepEqual(panBy({ scale: 1, x: 100, y: 16 }, -60, 0, narrow, box), { scale: 1, x: 100, y: 16 });
 });
 
 void test('keys: arrows pan against their direction, + and − zoom, 0 resets, others pass', () => {
@@ -122,5 +127,6 @@ void test('wheel zoom: up zooms in, down zooms out, one mouse notch is about one
 void test('svgSize reads the viewBox, with a fallback', () => {
   assert.deepEqual(svgSize('<svg id="m" style="max-width: 524px;" viewBox="0 0 524.5 70">'), { width: 524.5, height: 70 });
   assert.deepEqual(svgSize('<svg viewBox="-8 -8 100,40">'), { width: 100, height: 40 });
+  assert.deepEqual(svgSize("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 120'>"), { width: 300, height: 120 });
   assert.deepEqual(svgSize('<svg width="10">'), { width: 640, height: 480 });
 });
