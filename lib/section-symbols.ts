@@ -84,10 +84,11 @@ export function qualifiedSymbolName(symbol: Pick<ChangedSymbol, 'definition' | '
   return parts.map((part) => part.name).join(separator);
 }
 
-const ORDER: Record<SymbolChange, number> = { added: 0, modified: 1, removed: 2 };
+// Changes to existing code come first: they are what a reviewer checks, and a big new file must not fold them away.
+const ORDER: Record<SymbolChange, number> = { modified: 0, added: 1, removed: 2 };
 
 /**
- * The section's symbols over its files, in the section's file order: added first, then modified, then removed, each
+ * The section's symbols over its files, in the section's file order: modified first, then added, then removed, each
  * in reading order, so a reader sees what is new before what changed and what went.
  */
 export function sectionSymbols(

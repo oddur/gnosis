@@ -96,7 +96,7 @@ void test('names are qualified by the definitions around them; tests by their de
   );
 });
 
-void test('the section lists added, then modified, then removed, each in reading order, once per file and symbol', () => {
+void test('the section lists modified, then added, then removed, each in reading order, once per file and symbol', () => {
   const store = sectionFileSymbols([storeHunk], 'modified', { after, before }) ?? [];
   const other = sectionFileSymbols([{ ...storeHunk, filePath: 'src/other.ts' }], 'modified', { after, before }) ?? [];
   const symbols = sectionSymbols([
@@ -107,15 +107,15 @@ void test('the section lists added, then modified, then removed, each in reading
   assert.deepEqual(
     symbols.map((s) => [s.filePath, s.name, s.change, s.line]),
     [
-      ['src/store.ts', 'Store.added', 'added', 5],
-      ['src/other.ts', 'Store.added', 'added', 5],
       ['src/store.ts', 'Store.flush', 'modified', 3],
       ['src/other.ts', 'Store.flush', 'modified', 3],
+      ['src/store.ts', 'Store.added', 'added', 5],
+      ['src/other.ts', 'Store.added', 'added', 5],
       ['src/store.ts', 'legacy', 'removed', undefined],
       ['src/other.ts', 'legacy', 'removed', undefined],
     ]
   );
-  assert.equal(symbols[0].spoken, 'function added in Store, added');
+  assert.equal(symbols[2].spoken, 'function added in Store, added');
   assert.equal(symbolCounts(symbols), '2 added, 2 modified, 2 removed');
   assert.equal(symbolCounts(symbols.filter((s) => s.change === 'modified')), '2 modified');
 });
