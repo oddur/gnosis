@@ -16,6 +16,7 @@ import {
   withCachedCheckDetails,
 } from '../src/pr-checks-service';
 import { cachedPushAccess } from '../src/repo-push-access';
+import { GitHubBackoffError } from '../lib/github-client';
 
 const sha = 'a'.repeat(40);
 let prNumber = 0;
@@ -29,10 +30,14 @@ interface Job {
   conclusion?: string | null;
   steps?: number;
   annotations?: number;
+  /** Output text; by default failed jobs say "One failure" and others say nothing. */
+  summary?: string;
   /** A check from another provider, without an Actions job URL. */
   external?: boolean;
   /** A check run of another app whose details URL names this Actions job instead of its own. */
   urlJob?: number;
+  /** GraphQL status of the second step. */
+  stepStatus?: string;
 }
 interface Scenario {
   repo: string;
@@ -51,6 +56,10 @@ interface Scenario {
   jobAttempts?: Record<number, number>;
   /** GraphQL error type for the run query. */
   runError?: string;
+  /** HTTP status of the run query, as a rate limit. */
+  runStatus?: number;
+  /** HTTP status of repos.get. */
+  repoStatus?: number;
   rerunStatus?: number;
 }
 const started = '2026-11-20T10:00:00Z',
@@ -60,6 +69,9 @@ function harness(scenario: Scenario) {
   const calls: { path: string; kind: string; priority: string }[] = [];
   const link = (job: Job) =>
     job.external ? `https://ci.example/${job.id}` : jobUrl(scenario.repo, job.run, job.urlJob ?? job.id);
+  const summary = (job: Job) =>
+    job.summary ??
+    ((job.status ?? 'completed') === 'completed' && (job.conclusion ?? 'failure') === 'failure' ? 'One failure' : '');
   const state = (job: Job) => ({ ...job, ...scenario.live?.[job.id] });
   const json = (value: unknown) =>
     new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
@@ -124,6 +136,13 @@ function harness(scenario: Scenario) {
         );
       if (kind === 'run') {
         const runId = Number(/\/actions\/runs\/(\d+)$/.exec(body?.variables?.runUrl ?? '')?.[1]);
+        if (scenario.runStatus)
+          return respond(
+            new Response(JSON.stringify({ message: 'You have exceeded a secondary rate limit' }), {
+              status: scenario.runStatus,
+              headers: { 'content-type': 'application/json', 'retry-after': '60' },
+            })
+          );
         if (scenario.runError)
           return respond(json({ data: null, errors: [{ type: scenario.runError, message: 'Run query failed' }] }));
         if (scenario.missingRuns?.includes(runId))
@@ -147,7 +166,8 @@ function harness(scenario: Scenario) {
                       const steps = Array.from({ length: Math.min(job.steps ?? 2, 100) }, (_, i) => ({
                         number: i + 1,
                         name: `Step ${i + 1}`,
-                        status: running && i === 1 ? 'IN_PROGRESS' : 'COMPLETED',
+                        status:
+                          i === 1 && job.stepStatus ? job.stepStatus : running && i === 1 ? 'IN_PROGRESS' : 'COMPLETED',
                         conclusion: running && i === 1 ? null : 'SUCCESS',
                         startedAt: started,
                         completedAt: running && i === 1 ? null : finished,
@@ -167,7 +187,7 @@ function harness(scenario: Scenario) {
                         startedAt: started,
                         completedAt: running ? null : finished,
                         title: `${job.name} failed`,
-                        summary: 'One failure',
+                        summary: summary(job),
                         text: null,
                         steps: { totalCount: job.steps ?? 2, nodes: steps },
                         annotations: { totalCount: job.annotations ?? 1, nodes: annotations },
@@ -196,7 +216,7 @@ function harness(scenario: Scenario) {
             head_sha: sha,
             app: { slug: job.external || job.urlJob ? 'depot' : 'github-actions' },
             html_url: link(job),
-            output: { title: `${job.name} failed`, summary: 'One failure', text: '' },
+            output: { title: `${job.name} failed`, summary: summary(job), text: '' },
             started_at: started,
             completed_at: finished,
           })
@@ -259,6 +279,13 @@ function harness(scenario: Scenario) {
                 headers: { 'content-type': 'application/json' },
               })
             : new Response(null, { status: 201 })
+        );
+      if (path === `/repos/o/${scenario.repo}` && scenario.repoStatus)
+        return respond(
+          new Response(JSON.stringify({ message: 'Server error' }), {
+            status: scenario.repoStatus,
+            headers: { 'content-type': 'application/json' },
+          })
         );
       if (path === `/repos/o/${scenario.repo}`) return respond(json({ permissions: { push: true } }));
       if (path.endsWith('/logs'))
@@ -665,4 +692,86 @@ void test('a rerun GitHub refuses with 403 forgets the saved push access', async
   assert.equal(cachedPushAccess(h.client, 'o', 'refused'), true);
   await assert.rejects(rerunChecks(h.client, { ...h.select(11), mode: 'failed' }));
   assert.equal(cachedPushAccess(h.client, 'o', 'refused'), undefined);
+});
+
+void test('push access that cannot be read leaves the job without rerun, with a warning, and saves no siblings', async () => {
+  const h = harness(failing('no-access', { listPermission: null, repoStatus: 404 }));
+  await h.list();
+  const detail = await readCheckDetails(h.client, h.select(11));
+  assert.equal(detail.job?.canRerun, false);
+  assert.match(detail.warning ?? '', /Actions job details are unavailable/);
+  assert.equal(detail.job.steps.length, 2, 'The run query still answers');
+  assert.equal(cachedCheckDetails(h.client, h.select(12)), undefined, 'Siblings wait for a known permission');
+});
+
+void test('a sibling copy keeps a job read for itself out of the sibling flag', async () => {
+  const h = harness(failing('keep'));
+  const snapshot = await h.list();
+  assert.ok(snapshot);
+  await readCheckDetails(h.client, h.select(13));
+  await readCheckDetails(h.client, h.select(11), { force: true });
+  assert.equal(h.count('run'), 2);
+  assert.ok(withCachedCheckDetails(h.client, snapshot).details?.['check:13'], 'Check 13 is still carried by the list');
+});
+
+void test('a failed run query skips that run for a minute; a rate limit stops the read instead of using REST', async () => {
+  const scenario = failing('transient', { runError: 'INTERNAL' });
+  const h = harness(scenario);
+  await h.list();
+  await readCheckDetails(h.client, h.select(11));
+  scenario.runError = undefined;
+  await readCheckDetails(h.client, h.select(12));
+  assert.equal(h.count('run'), 1, 'The second job of the run reads REST without asking for the run again');
+  assert.equal(h.calls.filter((call) => call.path === '/repos/o/transient/check-runs/12').length, 1);
+  const now = Date.now;
+  Date.now = () => now() + 61_000;
+  try {
+    await readCheckDetails(h.client, h.select(13));
+    assert.equal(h.count('run'), 2, 'After a minute the run query is tried again');
+  } finally {
+    Date.now = now;
+  }
+  const limited = harness(failing('limited', { runStatus: 429 }));
+  await limited.list();
+  await assert.rejects(readCheckDetails(limited.client, limited.select(11)), GitHubBackoffError);
+  assert.equal(limited.count('rest'), 0, 'No REST read meets the same limit');
+});
+
+void test('a forced read does not join a run query already in flight', async () => {
+  const h = harness(failing('forced'));
+  await h.list();
+  await Promise.all([
+    readCheckDetails(h.client, h.select(11)),
+    readCheckDetails(h.client, h.select(12), { force: true }),
+  ]);
+  assert.equal(h.count('run'), 2);
+});
+
+void test('a passed sibling with output text is not saved and is read when opened', async () => {
+  const h = harness(
+    failing('passed-text', {
+      jobs: [
+        { id: 11, run: 9, name: 'Tests' },
+        { id: 13, run: 9, name: 'Lint', conclusion: 'success', summary: 'All 400 files clean' },
+      ],
+    })
+  );
+  await h.list();
+  await readCheckDetails(h.client, h.select(11));
+  assert.equal(cachedCheckDetails(h.client, h.select(13)), undefined);
+  assert.equal((await readCheckDetails(h.client, h.select(13))).summary, 'All 400 files clean');
+  assert.equal(h.count('run'), 2, 'One request for the opened job');
+});
+
+void test('waiting, pending and requested statuses show as queued, as REST check states do', async () => {
+  const h = harness(
+    failing('waiting', {
+      jobs: [{ id: 11, run: 9, name: 'Deploy', status: 'waiting', stepStatus: 'PENDING' }],
+    })
+  );
+  await h.list();
+  const detail = await readCheckDetails(h.client, h.select(11));
+  assert.equal(detail.state?.status, 'queued');
+  assert.equal(detail.job?.status, 'queued');
+  assert.equal(detail.job.steps[1].status, 'queued');
 });

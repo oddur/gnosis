@@ -5770,7 +5770,7 @@ handleInteractive('check-log', (_event, input: CheckSelection) => checkAccount(c
 // Selecting a failed, completed Actions job starts its log read beside its details, at background priority so it
 // queues behind predicted logs; "Load log" then joins it (#431).
 ipcMain.on('prefetch-check-log', (event, input: unknown) => {
-  if (event.senderFrame !== event.sender.mainFrame || !cachedToken || !syncEnabled() || githubClients.backoff(cachedToken, false, ['core'])) return;
+  if (event.senderFrame !== event.sender.mainFrame || !cachedToken || !syncEnabled() || githubClients.backoff(cachedToken, true, ['core'])) return;
   if (!input || typeof input !== 'object') return;
   const { url, headSha, id } = input as Partial<CheckSelection>;
   if (typeof url !== 'string' || typeof headSha !== 'string' || typeof id !== 'string') return;

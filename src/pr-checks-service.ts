@@ -1,5 +1,5 @@
 import type { Octokit } from '@octokit/rest';
-import { githubCacheFor } from '../lib/github-client';
+import { githubCacheFor, githubRateLimit } from '../lib/github-client';
 import {
   CheckHeadChanged,
   readChecksGraphQL,
@@ -242,7 +242,7 @@ export function readCheckDetails(
   const cache = githubCacheFor(client),
     generation = cache?.version();
   const job = createGitHubWork(async () => {
-    const value = await fetchCheckDetails(client, input);
+    const value = await fetchCheckDetails(client, input, options.force === true);
     value.checkedAt = Date.now();
     const latest = currentCheck(client, input);
     if (generation === cache?.version() && (!latest || checkVersion(latest) === version))
@@ -268,7 +268,7 @@ const stateOf = (status: string | null | undefined): PrCheck['status'] =>
 // Repositories whose workflow-run URLs GraphQL did not resolve. Their checks read REST for a while (#431).
 const RUN_QUERY_RETRY_MS = 10 * 60_000;
 const runQueryOff = new WeakMap<Octokit, Map<string, number>>();
-const runWork = new WeakMap<Octokit, Map<string, GitHubWork<WorkflowRunJobs | undefined>>>();
+const runWork = new WeakMap<Octokit, Map<string, GitHubWork<RunRead | undefined>>>();
 // Jobs a run query could not answer in full (more steps or annotations than it reads, or past its first 100 jobs),
 // by run. They read REST without asking for the run again.
 const runRest = new WeakMap<Octokit, Map<string, { at: number; ids: Set<string> }>>();
@@ -301,7 +301,13 @@ async function noteAttempts(client: Octokit, owner: string, repo: string, run: W
     if (job.attempt === undefined) job.complete = false;
   }
 }
-function runDetails(selection: CheckSelection, run: WorkflowRunJobs, job: RunJob, canRerun: boolean): CheckDetails {
+const UNAVAILABLE_JOB = 'Actions job details are unavailable. Check repository access, or open the job on GitHub.';
+function runDetails(
+  selection: CheckSelection,
+  run: WorkflowRunJobs,
+  job: RunJob,
+  canRerun: boolean | undefined
+): CheckDetails {
   return {
     ...selection,
     // The run query is newer than the check-list snapshot, as the REST job read was.
@@ -319,75 +325,114 @@ function runDetails(selection: CheckSelection, run: WorkflowRunJobs, job: RunJob
       id: job.id,
       runId: run.runId,
       attempt: job.attempt ?? run.attempt,
-      status: job.status,
-      canRerun,
-      steps: job.steps,
+      // GitHub's waiting, pending and requested show as queued, as a check's state does.
+      status: stateOf(job.status),
+      canRerun: canRerun === true,
+      steps: job.steps.map((step) => ({ ...step, status: stateOf(step.status) })),
     },
+    // Push access could not be read: no rerun, and the details are read again sooner (60 s TTL).
+    ...(canRerun === undefined ? { warning: UNAVAILABLE_JOB } : {}),
   };
 }
+interface RunRead {
+  run: WorkflowRunJobs;
+  /** Undefined when push access could not be read. */
+  canRerun?: boolean;
+}
+// Runs whose query failed for another reason, such as the network: their checks read REST for a minute.
+const RUN_QUERY_FAILED_MS = 60_000;
+const runFailed = new WeakMap<Octokit, Map<string, number>>();
 /**
- * Every job of one workflow run in one GraphQL request, shared by every reader of that run. When it lands, the
- * details of the run's other jobs in the saved check list are saved too, so opening them needs no request. Each is
- * saved under its job's check-list version, with the same TTL and revalidation as a single check (#431).
+ * Every job of one workflow run in one GraphQL request, shared by every reader of that run while the saved check
+ * list's jobs of the run are unchanged. A forced read starts its own. When it lands, the details of the run's other
+ * jobs in the saved check list are saved too, so opening them needs no request. Each is saved under its job's
+ * check-list version, with the same TTL and revalidation as a single check (#431).
  */
-function readRunJobs(client: Octokit, target: CheckTarget, owner: string, repo: string, runId: number) {
+function readRunJobs(
+  client: Octokit,
+  target: CheckTarget,
+  owner: string,
+  repo: string,
+  runId: number,
+  force: boolean
+): Promise<RunRead | undefined> {
   let work = runWork.get(client);
-  if (!work) runWork.set(client, (work = new Map<string, GitHubWork<WorkflowRunJobs | undefined>>()));
-  const key = `${checkKey(target)}:${runId}`;
-  const existing = work.get(key);
-  if (existing) return joinGitHubWork(existing);
+  if (!work) runWork.set(client, (work = new Map<string, GitHubWork<RunRead | undefined>>()));
   const cache = githubCacheFor(client),
     generation = cache?.version();
   const versions = new Map(
-    (savedPrChecks(client, target)?.value.checks ?? []).map((check) => [check.id, checkVersion(check)])
+    (savedPrChecks(client, target)?.value.checks ?? [])
+      .filter((check) => ownJob(check, owner, repo)?.runId === runId)
+      .map((check) => [check.id, checkVersion(check)])
   );
+  const runKey = `${checkKey(target)}:${runId}`,
+    key = `${runKey}:${JSON.stringify([...versions])}`;
+  const existing = !force && work.get(key);
+  if (existing) return joinGitHubWork(existing);
   const turnOff = () => {
     let off = runQueryOff.get(client);
     if (!off) runQueryOff.set(client, (off = new Map<string, number>()));
     off.set(`${owner}/${repo}`.toLowerCase(), Date.now());
   };
-  const job = createGitHubWork(async () => {
+  const job = createGitHubWork(async (): Promise<RunRead | undefined> => {
     let run: WorkflowRunJobs | undefined;
     try {
       run = await readWorkflowRunJobs(client, owner, repo, runId);
     } catch (error) {
       // GitHub says the run cannot be read (NOT_FOUND or FORBIDDEN, such as a token without Actions access): REST
-      // reads this repository's checks for a while. Other errors, like network errors, are not remembered.
+      // reads this repository's checks for a while. Other failures, like the network, skip this run for a minute.
       const errors = (error as { errors?: { type?: string }[] }).errors;
       if (Array.isArray(errors) && errors.some((e) => e.type === 'NOT_FOUND' || e.type === 'FORBIDDEN')) turnOff();
+      else if (!githubRateLimit(error)) {
+        let failed = runFailed.get(client);
+        if (!failed) runFailed.set(client, (failed = new Map<string, number>()));
+        failed.set(runKey, Date.now());
+        while (failed.size > 200) failed.delete(failed.keys().next().value as string);
+      }
       throw error;
     }
     if (!run) {
       turnOff();
       return;
     }
-    if (run.app !== 'github-actions' || run.headSha !== target.headSha) return run;
+    if (run.app !== 'github-actions' || run.headSha !== target.headSha) return { run };
     await noteAttempts(client, owner, repo, run);
-    const canRerun = await readPushAccess(client, owner, repo);
+    const canRerun = await readPushAccess(client, owner, repo).catch((error: unknown) => {
+      if (githubRateLimit(error)) throw error;
+      return undefined;
+    });
     const checkedAt = Date.now(),
       rest = new Set<string>();
     let restRuns = runRest.get(client);
     if (!restRuns) runRest.set(client, (restRuns = new Map<string, { at: number; ids: Set<string> }>()));
-    restRuns.set(key, { at: checkedAt, ids: rest });
+    restRuns.set(runKey, { at: checkedAt, ids: rest });
     while (restRuns.size > 200) restRuns.delete(restRuns.keys().next().value as string);
     for (const [id, version] of versions) {
-      const match = /^check:(\d+)$/.exec(id);
-      const found = match && run.jobs.get(Number(match[1]));
+      const found = run.jobs.get(Number(id.slice('check:'.length)));
+      if (!found?.complete) rest.add(id);
       const latest = currentCheck(client, { ...target, id });
-      const own = ownJob(latest, owner, repo);
-      if (own?.runId === runId && !found?.complete) rest.add(id);
+      // Without push access the siblings are not saved: their rerun state would be a guess.
       if (
-        own?.runId !== runId ||
+        canRerun === undefined ||
         !found?.complete ||
         generation !== cache?.version() ||
         !latest ||
         checkVersion(latest) !== version
       )
         continue;
+      // A job that does not need attention is saved only when it has no output text: the run query reads every
+      // job's summary and text, and check lists should not carry them for passed jobs. Others are read on opening.
+      if (checkGroup(latest) !== 'attention' && (found.summary || found.text)) continue;
+      const saved = githubCacheFor(client)?.get(
+        detailCacheKey({ ...target, id }),
+        (value): value is SavedCheckDetails => !!value && typeof value === 'object' && 'checkedAt' in value
+      );
+      // A job read for itself stays so: a newer sibling copy of the same version keeps its flag.
+      const sibling = !(saved && saved.value.version === version && saved.value.sibling !== true);
       const value = { ...runDetails({ ...target, id }, run, found, canRerun), checkedAt };
-      cache?.set(detailCacheKey({ ...target, id }), { value, version, checkedAt, sibling: true });
+      cache?.set(detailCacheKey({ ...target, id }), { value, version, checkedAt, sibling });
     }
-    return run;
+    return { run, canRerun };
   });
   work.set(key, job);
   void job.promise
@@ -397,30 +442,36 @@ function readRunJobs(client: Octokit, target: CheckTarget, owner: string, repo: 
     .catch(() => {});
   return job.promise;
 }
-async function fetchCheckDetails(client: Octokit, input: CheckSelection): Promise<CheckDetails> {
+async function fetchCheckDetails(client: Octokit, input: CheckSelection, force: boolean): Promise<CheckDetails> {
   const { owner, repo } = target(input);
   const check = currentCheck(client, input);
   // A check run whose details URL points at some other Actions job is not that job: it reads REST.
   const action = ownJob(check, owner, repo);
+  const now = Date.now();
   const off = runQueryOff.get(client)?.get(`${owner}/${repo}`.toLowerCase());
-  const rest = action && runRest.get(client)?.get(`${checkKey(input)}:${action.runId}`);
+  const runKey = action && `${checkKey(input)}:${action.runId}`;
+  const rest = runKey && runRest.get(client)?.get(runKey);
+  const failed = runKey && runFailed.get(client)?.get(runKey);
   if (
     action &&
-    (off === undefined || Date.now() - off >= RUN_QUERY_RETRY_MS) &&
-    !(rest && rest.ids.has(input.id) && Date.now() - rest.at < RUN_QUERY_RETRY_MS)
+    (off === undefined || now - off >= RUN_QUERY_RETRY_MS) &&
+    !(failed && now - failed < RUN_QUERY_FAILED_MS) &&
+    !(rest && rest.ids.has(input.id) && now - rest.at < RUN_QUERY_RETRY_MS)
   ) {
-    let run: WorkflowRunJobs | undefined;
+    let read: RunRead | undefined;
     try {
-      run = await readRunJobs(client, input, owner, repo, action.runId);
-    } catch {
-      // REST reads the check below and reports its own errors.
+      read = await readRunJobs(client, input, owner, repo, action.runId, force);
+    } catch (error) {
+      // A rate limit stops this read; REST would only meet the same limit. Otherwise REST reads the check below.
+      if (githubRateLimit(error)) throw error;
     }
+    const run = read?.run;
     if (run?.app === 'github-actions') {
       if (run.headSha !== input.headSha)
         throw Error('This check belongs to a different commit. Open its results again.');
       const found = run.jobs.get(Number(input.id.slice('check:'.length)));
       // A job past the first 100, or with more steps or annotations than one query reads, comes from REST.
-      if (found?.complete) return runDetails(input, run, found, await readPushAccess(client, owner, repo));
+      if (found?.complete) return runDetails(input, run, found, read?.canRerun);
     }
   }
   return fetchRestCheckDetails(client, input);
@@ -494,7 +545,7 @@ async function fetchRestCheckDetails(client: Octokit, input: CheckSelection): Pr
         completedAt: details.completed_at,
       };
     } catch {
-      result.warning = 'Actions job details are unavailable. Check repository access, or open the job on GitHub.';
+      result.warning = UNAVAILABLE_JOB;
     }
   }
   return result;
