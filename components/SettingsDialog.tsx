@@ -34,6 +34,8 @@ import {
   type PreloadAmount,
 } from '../lib/preload-settings';
 import type { PredictedUsage } from '../lib/github-budget';
+import { EditorSettings } from './EditorSettings';
+import { DEFAULT_EDITOR, editorPreference, type EditorPreference } from '../lib/editor-preference';
 import { useState, useEffect, useRef } from 'react';
 import { useWorkbenchQueue, workbenchStore } from '../lib/workbench-store';
 import { Tabs } from 'radix-ui';
@@ -218,6 +220,7 @@ export function SettingsDialog({
   const [trayEnabled, setTrayEnabled] = useState(true);
   const [menubar, setMenubar] = useState<MenubarSettings>(DEFAULT_MENUBAR_SETTINGS);
   const [codeIntelligence, setCodeIntelligence] = useState<CodeIntelligenceSettingsValue>(DEFAULT_CODE_INTELLIGENCE);
+  const [editor, setEditor] = useState<EditorPreference>(DEFAULT_EDITOR);
   const [predictNavigation, setPredictNavigation] = useState(true);
   const [preloadAmount, setPreloadAmount] = useState<PreloadAmount>('normal');
   const [prepareQueue, setPrepareQueue] = useState(true);
@@ -299,6 +302,7 @@ export function SettingsDialog({
         setTrayEnabled(prefs.trayEnabled);
         setMenubar(menubarSettings(prefs));
         setCodeIntelligence(codeIntelligenceSettings(prefs));
+        setEditor(editorPreference(prefs));
         const preloads = preloadSettings(prefs);
         setPredictNavigation(preloads.predictNavigation);
         setPreloadAmount(preloads.amount);
@@ -997,6 +1001,14 @@ export function SettingsDialog({
               )}
             </Tabs.Content>
             <Tabs.Content value="integrations" className="settings-panel">
+              <EditorSettings
+                value={editor}
+                onChange={(next, save = true) => {
+                  setEditor(next);
+                  if (save) saveField({ editor: next });
+                  else pendingChanges.current = { ...pendingChanges.current, editor: next };
+                }}
+              />
               <section className="flex flex-col items-start gap-3" aria-labelledby="preloading-title">
                 <h3 id="preloading-title" className="text-sm font-medium">Preloading</h3>
                 <div className="w-full">
