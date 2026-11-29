@@ -1473,3 +1473,85 @@ void test('job pages follow the largest job count seen, up to five pages', async
   });
   assert.deepEqual(many, [1, 2, 3, 4, 5]);
 });
+
+void test('job pages after the first are all requested together', async () => {
+  const { readJobPages } = await import('../src/workflow-graph-service');
+  let open = 0,
+    most = 0;
+  await readJobPages(async (page) => {
+    open++;
+    most = Math.max(most, open);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    open--;
+    return { total_count: page ? 450 : 0 };
+  });
+  assert.equal(most, 4, 'Pages 2 to 5 are in flight at once');
+});
+
+void test('the graph uses the run its list read returned, and reads it again only when that copy is old', async () => {
+  const runReads = (h: ReturnType<typeof harness>) => h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length;
+  const h = harness();
+  h.run.status = 'in_progress';
+  const graph = await readWorkflowGraph(h.client, input);
+  assert.equal(graph?.run.status, 'in_progress');
+  assert.equal(runReads(h), 0, 'A cold graph is one list read, one jobs page and its source: no second run read');
+  assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs')).length, 1);
+  const realNow = Date.now;
+  try {
+    // The listing is still cached, but its copy of the run is too old to stand in for a fresh read.
+    Date.now = () => realNow() + 26_000;
+    await readWorkflowRuns(h.client, target);
+    Date.now = () => realNow() + 32_000;
+    h.run.status = 'completed';
+    assert.equal((await readWorkflowGraph(h.client, input))?.run.status, 'completed');
+    assert.equal(runReads(h), 1);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+void test('a listed run without its reusable-workflow pins is read again', async () => {
+  const h = harness();
+  delete (h.run as { referenced_workflows?: unknown }).referenced_workflows;
+  await readWorkflowGraph(h.client, input);
+  assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
+});
+
+void test('a forced graph reads its run again even after a recent list read', async () => {
+  const h = harness();
+  await readWorkflowGraph(h.client, input);
+  await readWorkflowGraph(h.client, input, { force: true });
+  assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
+});
+
+void test('a listing that was in flight when the cache was cleared does not stand in for the run', async () => {
+  const h = harness();
+  let release!: () => void;
+  h.pause(
+    new Promise<void>((r) => {
+      release = r;
+    })
+  );
+  const loading = readWorkflowGraph(h.client, input);
+  await new Promise((resolve) => setImmediate(resolve));
+  githubCacheFor(h.client)?.clear();
+  release();
+  await loading;
+  assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
+});
+
+void test('a listed run with no pins is read again when its workflow calls a reusable workflow', async () => {
+  const reference = 'external/shared/.github/workflows/reuse.yml@main';
+  // The list's copy reports no pins; the run itself reports the pin it used.
+  const h = harness((url) => {
+    h.run.referenced_workflows = url.pathname.endsWith('/actions/runs/9') ? [{ path: reference, sha: 'b'.repeat(40) }] : [];
+    return Promise.resolve();
+  });
+  h.files({
+    '.github/workflows/ci.yml': `jobs:\n  call:\n    uses: ${reference}\n`,
+    '.github/workflows/reuse.yml': 'jobs:\n  leaf:\n    name: Pinned\n',
+  });
+  const graph = await readWorkflowGraph(h.client, { ...input, expanded: ['call'] });
+  assert.equal(h.calls.filter((c) => new URL(c).pathname.endsWith('/actions/runs/9')).length, 1);
+  assert.ok(graph?.nodes.some((n) => n.name === 'Pinned'), 'The graph uses the pin the run reported');
+});

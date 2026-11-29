@@ -1,6 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import { withGitHubPriority, createGitHubWork, joinGitHubWork, type GitHubWork } from '../lib/github-scheduler';
-import { githubCacheFor } from '../lib/github-client';
+import { githubCacheFor, githubRateLimit } from '../lib/github-client';
 import { isCacheRecord } from '../lib/github-cache';
 import {
   QUEUE_SIGNALS_TTL,
@@ -17,6 +17,7 @@ import { mergeConflictState } from '../lib/merge-conflicts';
 import { noteWork } from '../lib/perf-trace';
 import { isAutomationActor, type GitHubActor } from '../lib/github-actors';
 import { readPrChecksBatch } from './pr-checks-service';
+import { PR_STATUS_FIELDS, type GraphPrStatus } from '../lib/pr-metadata-graphql';
 
 interface SuiteRun {
   workflowRun: { databaseId: number | null; event: string; workflow: { databaseId: number | null } } | null;
@@ -137,6 +138,8 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
       account = { retryAt: 0, pending: new Map() };
       accounts.set(client, account);
     }
+    // Functions never cross IPC, so only main can ask for the PR read.
+    const askedPull = typeof options.withPull === 'function' && !options.cachedOnly ? options.withPull : undefined;
     const result: QueueSignals[] = [];
     const stale: QueueSignals[] = [];
     const missing = parsed.filter(({ request }) => {
@@ -155,12 +158,15 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
       return true;
     });
     if (options.cachedOnly || !missing.length || account.retryAt > now()) return [...result, ...stale];
+    // Fresh saved signals are not read again for the PR read: the caller reads the PR another way.
+    const withPull = askedPull && missing[0] === parsed[0] ? askedPull : undefined;
     const batchKey = missing
       .map(({ request }) => queueSignalKey(request))
       .sort()
       .join('|');
     const priority = options.force ? 'interactive' : options.active ? 'foreground' : 'background';
-    const existing = account.pending.get(batchKey);
+    // A shared read would not carry this caller's PR read.
+    const existing = withPull ? undefined : account.pending.get(batchKey);
     if (existing) return [...result, ...(await withGitHubPriority(priority, () => joinGitHubWork(existing)))];
     const version = cache?.version();
     const query = `query { rateLimit { cost } ${missing
@@ -187,20 +193,41 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
       } } } } }
     } }`
       )
-      .join('\n')} }`;
+      .join('\n')}${
+      withPull
+        ? `\n    pull: repository(owner:${JSON.stringify(parsed[0].owner)},name:${JSON.stringify(parsed[0].repo)}) { pullRequest(number:${parsed[0].number}) { ${PR_STATUS_FIELDS} } }`
+        : ''
+    } }`;
     const state = account;
+    const own: { work?: GitHubWork<QueueSignals[]> } = {};
     const pending = withGitHubPriority(priority, () => createGitHubWork(async () => {
       try {
         type Data = Record<string, { pullRequest: PullSignals | null } | null>;
         let data: Data;
+        let pullFailed = false;
         try {
           data = await client.graphql<Data>(query);
         } catch (error) {
           // Without Actions access GitHub cannot list workflow runs; the rollup is still the best available answer.
+          // An error under the PR read fails only that read: its caller reads the PR another way.
           const partial = error as { data?: Data; errors?: { path?: (string | number)[] }[] };
-          if (!partial.data || !partial.errors?.length || partial.errors.some((e) => !e.path?.includes('checkSuites')))
+          const pullError = (e: { path?: (string | number)[] }) => !!withPull && e.path?.[0] === 'pull';
+          if (
+            !partial.data ||
+            !partial.errors?.length ||
+            partial.errors.some((e) => !e.path?.includes('checkSuites') && !pullError(e))
+          )
             throw error;
+          pullFailed = partial.errors.some(pullError);
           data = partial.data;
+        }
+        if (withPull) {
+          const pull = (data.pull as { pullRequest: GraphPrStatus | null } | null | undefined)?.pullRequest ?? null;
+          try {
+            withPull({ pullRequest: pull, failed: pullFailed });
+          } catch {
+            // The caller's handler must not cost the signals.
+          }
         }
         const parseStarted = performance.now();
         const cost = (data.rateLimit as { cost?: unknown } | null | undefined)?.cost;
@@ -314,15 +341,27 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
         for (const value of fresh)
           if (cache?.version() === version) cache?.set(queueSignalsCacheKey(value), value);
         return fresh;
-      } catch {
+      } catch (error) {
+        // A rate limit also stops the PR read: its caller must not answer it with more requests.
+        const limited = githubRateLimit(error);
+        if (withPull && limited) {
+          try {
+            withPull({ pullRequest: null, failed: true, limited });
+          } catch {
+            // As above.
+          }
+        }
         // The shared GitHub client owns Retry-After and rate-limit deadlines.
         // Also suppress repeated visible-row retries for other network failures.
         state.retryAt = now() + QUEUE_SIGNALS_TTL;
         return stale;
       } finally {
-        state.pending.delete(batchKey);
+        // A later read of the same batch may have replaced this one; it stays for its own joiners.
+        if (state.pending.get(batchKey) === own.work) state.pending.delete(batchKey);
       }
     }));
+    // Plain reads of the same PRs join this one, also when it carries a PR read; a PR read never joins another.
+    own.work = pending;
     state.pending.set(batchKey, pending);
     return [...result, ...(await pending.promise)];
   };

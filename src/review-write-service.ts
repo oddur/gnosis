@@ -1,6 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import { getPrMetadata, parsePrUrl } from '../lib/github';
-import { settleInOrder } from '../lib/bounded';
+import { mapBounded, settleInOrder } from '../lib/bounded';
 import { parsePatchValidLines } from '../lib/diff-lines';
 import type { SubmitReviewRequest } from '../lib/types';
 import type { CreateReviewCommentRequest } from '../lib/review-threads';
@@ -33,11 +33,12 @@ async function assertRevision(
   )
     throw new Error('This PR or its parent changed. Update changes before posting. Your drafts are kept.');
   if (current.merged || current.state !== 'open') throw new Error('This PR is no longer open for review.');
-  return { owner, repo, pull_number: pullNumber };
+  return { target: { owner, repo, pull_number: pullNumber }, changedFileCount: current.changedFileCount };
 }
 /**
  * The revision check and the line inventory are independent reads, so they run together. A changed revision is
- * reported first, as when the check ran alone.
+ * reported first, as when the check ran alone. A PR with more than one page of files loads its other pages together,
+ * once the check has given the file count.
  */
 async function revisionAndLines(
   client: Octokit,
@@ -45,18 +46,45 @@ async function revisionAndLines(
   needLines = true
 ) {
   const { owner, repo, pullNumber } = parsePrUrl(req.prUrl);
-  const [target, lines] = await settleInOrder([
-    assertRevision(client, req),
-    needLines ? lineInventory(client, { owner, repo, pull_number: pullNumber }) : Promise.resolve(new Map<string, Set<string>>()),
+  const revision = assertRevision(client, req);
+  // `null`: the check failed, so the post fails with it and the inventory's other pages are not read.
+  const count = () => revision.then((current) => current.changedFileCount, () => null);
+  const [{ target }, lines] = await settleInOrder([
+    revision,
+    needLines ? lineInventory(client, { owner, repo, pull_number: pullNumber }, count) : Promise.resolve(new Map<string, Set<string>>()),
   ] as const);
   return { target, lines };
 }
-async function lineInventory(client: Octokit, target: { owner: string; repo: string; pull_number: number }) {
-  const files = await client.paginate(client.pulls.listFiles, {
-    ...target,
-    per_page: 100,
-    headers: { 'cache-control': 'no-cache' },
-  });
+const FILE_PAGE = 100;
+/** GitHub lists at most 3,000 files of a PR. */
+const FILE_PAGES = 30;
+async function lineInventory(
+  client: Octokit,
+  target: { owner: string; repo: string; pull_number: number },
+  count: () => Promise<number | undefined | null>
+) {
+  const read = async (page: number) =>
+    (await client.pulls.listFiles({ ...target, per_page: FILE_PAGE, page, headers: { 'cache-control': 'no-cache' } })).data;
+  const files = await read(1);
+  let last = files;
+  if (last.length === FILE_PAGE) {
+    const total = await count();
+    if (total === null) return new Map<string, Set<string>>();
+    // The count only chooses which pages load together. It can lag behind the list, so a full page is never the end.
+    const known = total && total > FILE_PAGE ? Math.min(FILE_PAGES, Math.ceil(total / FILE_PAGE)) : 1;
+    const pages = await mapBounded(Array.from({ length: known - 1 }, (_, i) => i + 2), 4, read);
+    for (const data of pages) {
+      last = data;
+      files.push(...data);
+      // A short page is the end. Later pages of a stale count are empty.
+      if (data.length < FILE_PAGE) break;
+    }
+    // A full last page reads on one page at a time, as before, until a short page.
+    for (let page = known + 1; last.length === FILE_PAGE && page <= FILE_PAGES; page++) {
+      last = await read(page);
+      files.push(...last);
+    }
+  }
   return new Map(files.filter((f) => f.patch).map((f) => [f.filename, parsePatchValidLines(f.patch ?? '')]));
 }
 const coordinates = (c: Comment) => ({
@@ -72,6 +100,7 @@ export async function createReviewComment(client: Octokit, req: CreateReviewComm
   const { target, lines } = await revisionAndLines(client, req);
   if (!validCommentRange(req, lines.get(req.path)))
     throw new Error('These lines are outside GitHub’s current diff. Select lines in a changed section.');
+  // The file list can belong to a newer head than the first check saw. This check, just before the write, rules that out.
   await assertRevision(client, req);
   const { data } = await client.pulls.createReviewComment({ ...target, commit_id: req.headSha, ...coordinates(req) });
   // The comment's GraphQL id, as review threads report it, so the optimistic copy is replaced and never doubled.

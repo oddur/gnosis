@@ -1,4 +1,5 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { scopeAfter, scopeBefore } from './fixtures/syntax-scope';
@@ -84,13 +85,39 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
+  // The button is waited for, not slept after: what a click opens is read through a wait of its own.
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`).catch(() => {});
     await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
+      `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
-    await sleep(60);
   };
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
+  /**
+   * Waits until `expression` gives the same value (as JSON) over three frames in a row, and returns it: what is read
+   * next has stopped changing. In place of a fixed sleep before a read, which a slow runner can outlast (#447).
+   */
+  const steady = async <T = unknown>(expression: string, tries = 250): Promise<T> => {
+    let last: string | undefined;
+    let same = 0;
+    for (let i = 0; i < tries; i++) {
+      const value = await js<T>(`(async()=>{await ${frames};return ${expression}})()`);
+      const now = JSON.stringify(value);
+      if (now === last) {
+        if (++same >= 2) return value;
+      } else {
+        last = now;
+        same = 0;
+      }
+    }
+    throw Error(`Never steady: ${expression}\nlast: ${last}\n${errors.join('\n')}`);
+  };
+  // Inputs sent, and (window.__inputs: their pointerup or keyup) handled: input and scripts reach the page on separate channels, and input can
+  // come later on a busy runner, so a check made after input waits until the page has handled it.
+  let sent = 0;
+  const handled = () => wait(`window.__inputs>=${sent}`);
+  // Screenshots only (GNOSIS_PARITY_SHOTS): a pause for the theme to repaint before capturePage. No check reads after it.
   const settle = async () => {
     await js(frames);
     await sleep(200);
@@ -138,15 +165,16 @@ void app.whenReady().then(async () => {
       const cells=window.deepAll('[data-column-number="${line}"]',root);
       const cell=cells.find(e=>e.dataset.lineType==='change-addition')??cells.find(e=>e.dataset.lineType!=='change-deletion');
       if(!cell)throw Error('No line ${line}');cell.scrollIntoView({block:'center'});const r=cell.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+    sent++;
     win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y });
     win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 });
-    await sleep(150);
+    await handled();
   };
   type Jump = { file: number; bottom: number | null; height: number | null; section: number | null; lines: number; hidden: string; line: number | null; active: string | null; crumbs: string[] };
   /** The pinned header in `root` and the first shown line with `text`, for a pinned crumb's jump (#417). */
   const jumpState = (root: string, text: string) =>
-    js<Jump>(`(()=>{const g=document.querySelector(${JSON.stringify(root)});const file=g.querySelector('.changes-file-header').getBoundingClientRect();
+    steady<Jump>(`(()=>{const g=document.querySelector(${JSON.stringify(root)});const file=g.querySelector('.changes-file-header').getBoundingClientRect();
       const h=g.querySelector('.diff-gap[data-hunk-header][data-stuck]');const r=h?.getBoundingClientRect();
       const l=window.deepAll('[data-line]',g).find(e=>e.textContent.includes(${JSON.stringify(text)})&&e.dataset.lineType!=='change-deletion'&&e.getBoundingClientRect().height>0);
       const a=document.activeElement;
@@ -170,23 +198,29 @@ void app.whenReady().then(async () => {
     keyboard: boolean,
     reveal?: { between: string; above: string }
   ) => {
+    // Read once the pinned header has stopped moving (jumpState waits for that).
     const before = await jumpState(root, text);
     assert.ok(before.crumbs.includes(label), `${surface}: the pinned header has the crumb ${label}: ${JSON.stringify(before.crumbs)}`);
     if (keyboard) {
       await js(`[...document.querySelectorAll(${JSON.stringify(root + ' [data-stuck] .diff-gap-live button[data-jump]')})].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)}).focus()`);
+      sent++;
       win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
       win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
     } else {
       const point = await js<{ x: number; y: number }>(`(()=>{const b=[...document.querySelectorAll(${JSON.stringify(root + ' [data-stuck] .diff-gap-live button[data-jump]')})].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)});
         const r=b.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+      sent++;
       win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x, y: point.y });
       win.webContents.sendInputEvent({ type: 'mouseDown', x: point.x, y: point.y, button: 'left', clickCount: 1 });
       win.webContents.sendInputEvent({ type: 'mouseUp', x: point.x, y: point.y, button: 'left', clickCount: 1 });
     }
-    await sleep(100);
+    // The jump has landed (lib/tree-symbol-sync.ts), its mark is on, and where it landed has stopped moving.
+    await handled();
+    await waitSettled(win.webContents, 'changes-jump');
     await wait(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length>0`, 60);
-    await settle();
+    // When the mark was first seen: it shows for HERE_MS (2 s), and the band's end is checked against that below.
+    const markedAt = Date.now();
     const after = await jumpState(root, text);
     console.log(`${surface}: ${label}`, JSON.stringify({ before: { ...before, crumbs: undefined }, after: { ...after, crumbs: undefined } }));
     assert.ok(after.line !== null && after.bottom !== null && Math.abs(after.line - after.bottom) <= 2, `${surface}: the definition's first line sits right under the pinned header`);
@@ -217,7 +251,11 @@ void app.whenReady().then(async () => {
       [['line', still ? 'none' : 'gnosis-here-band', true, ...(still ? ['rgba(47, 85, 212, 0.22)'] : [])]],
       `${surface}: where the jump landed is marked here${still ? ', still under reduced motion' : ''}`
     );
-    await sleep(2100);
+    // The band lasts 2 s: wait for it to end rather than sleep past it, and check it ended about then.
+    await wait(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length===0`, 200);
+    const shownFor = Date.now() - markedAt;
+    // It shows for HERE_MS (2 s); how long after it was seen it ended is reported, not asserted on milliseconds.
+    assertPerf(`${surface}: the band ends after it shows`, shownFor, perfBudget(3500));
     const done = await jumpState(root, text);
     assert.equal(await js<number>(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length`), 0, `${surface}: the band ends`);
     assert.equal(done.line, after.line, `${surface}: the flash moved nothing`);
@@ -229,6 +267,9 @@ void app.whenReady().then(async () => {
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity`);
     await waitForWorkbenchQueue(win.webContents);
+    // pointerup, not mouseup: a Radix menu trigger opens on pointerdown and cancels it, and a cancelled pointerdown has
+    // no mouseup (#447: "Timed out: window.__inputs>=14" at Recently viewed). Every sent click still has its pointerup.
+    await js(`if(window.__inputs===undefined){window.__inputs=0;for(const type of ['pointerup','keyup'])addEventListener(type,()=>window.__inputs++,true)}`);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
       // Each hunk header of a diff: its parts in order, its breadcrumb, lines, counts and Show whole action.
       window.headers=root=>[...root.querySelectorAll('.changes-diff > .diff-hunk > .diff-gap[data-hunk-header]')].map(h=>({
@@ -252,8 +293,7 @@ void app.whenReady().then(async () => {
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='scope.ts').click()");
     const changesRow = '.commit-stream-row[data-file="src/scope.ts"]';
     await wait(`(window.headers(document.querySelector(${JSON.stringify(changesRow)})??document.body).filter(h=>h.crumbs).length>=3)`, 500);
-    await settle();
-    const changes = await js<Header[]>(`window.headers(document.querySelector(${JSON.stringify(changesRow)}))`);
+    const changes = await steady<Header[]>(`window.headers(document.querySelector(${JSON.stringify(changesRow)}))`);
     const changesPalette = await js<Palette>(`window.palette(document.querySelector(${JSON.stringify(changesRow)}))`);
     console.log('Changes headers:', JSON.stringify(changes));
     // Changes' rows of src/scope.ts, `type:line:text`, for the focused section's ranges below (#563).
@@ -285,13 +325,11 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector(${JSON.stringify(changesRow)}+' [data-show-definition]').click()`);
     await wait(`window.deepAll('[data-line]',document.querySelector(${JSON.stringify(changesRow)})).some(e=>e.textContent.includes('flush(): number {'))`);
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(changesRow)})).find(e=>e.textContent.includes('total += 40;'));s.scrollTop+=l.getBoundingClientRect().top-s.getBoundingClientRect().top-200})()`);
-    await settle();
     await wait(`!!document.querySelector(${JSON.stringify(changesRow)}+' .diff-gap[data-hunk-header][data-stuck]')`);
     await capture('changes-pinned', region('.commit-diff-stream', 0, 260));
     // A pinned crumb scrolls to its definition and reveals nothing (#417), by mouse and by keyboard.
     const pinChanges = async () => {
       await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(changesRow)})).find(e=>e.textContent.includes('total += 40;'));s.scrollTop+=l.getBoundingClientRect().top-s.getBoundingClientRect().top-200})()`);
-      await settle();
       await wait(`!!document.querySelector(${JSON.stringify(changesRow)}+' .diff-gap[data-hunk-header][data-stuck][data-live=scope]')`);
     };
     await pinChanges();
@@ -326,8 +364,7 @@ void app.whenReady().then(async () => {
     // The topic read the file out of step, refreshed once, and is done refreshing.
     await wait(`window.corruptScope===0&&window.changeReads.length===1&&!document.querySelector(${JSON.stringify(topic)}).textContent.includes('Updating to the latest version')`, 500);
     await wait(`window.headers(document.querySelector(${JSON.stringify(topic)})).filter(h=>h.crumbs).length>=2`, 500);
-    await settle();
-    const slide = await js<Header[]>(`window.headers(document.querySelector(${JSON.stringify(topic)}))`);
+    const slide = await steady<Header[]>(`window.headers(document.querySelector(${JSON.stringify(topic)}))`);
     console.log('Topic headers:', JSON.stringify(slide));
     assert.equal(slide.length, 2, 'The topic shows its two hunks');
     for (const header of slide) {
@@ -367,9 +404,8 @@ void app.whenReady().then(async () => {
     );
     // Pinned inside the explanation document, under the file header.
     await js(`(()=>{const s=document.querySelector('.explanation-document');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(topic)})).find(e=>e.textContent.includes('total += 40;'));s.scrollTop+=l.getBoundingClientRect().top-s.getBoundingClientRect().top-200})()`);
-    await settle();
     await wait(`!!document.querySelector(${JSON.stringify(topic)}+' .diff-gap[data-hunk-header][data-stuck]')`);
-    const pinned = await js<{ file: number; hunk: number; scroller: number }>(`(()=>{const g=document.querySelector(${JSON.stringify(topic)});
+    const pinned = await steady<{ file: number; hunk: number; scroller: number }>(`(()=>{const g=document.querySelector(${JSON.stringify(topic)});
       return {scroller:Math.round(document.querySelector('.explanation-document').getBoundingClientRect().top),file:Math.round(g.querySelector('.changes-file-header').getBoundingClientRect().bottom),hunk:Math.round((b=>b.getBoundingClientRect().top+parseFloat(getComputedStyle(b).borderTopWidth))(g.querySelector('.diff-gap[data-stuck]')))}})()`);
     // The bar's own top, under its air (the top border that slides under the file header when it pins).
     assert.ok(Math.abs(pinned.hunk - pinned.file + 1) <= 1, `The hunk header pins right under the file header: ${JSON.stringify(pinned)}`);
@@ -377,7 +413,6 @@ void app.whenReady().then(async () => {
     // The same pinned crumbs in the topic, inside the explanation document's scroller (#417).
     const pinTopic = async () => {
       await js(`(()=>{const s=document.querySelector('.explanation-document');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(topic)})).find(e=>e.textContent.includes('total += 40;'));s.scrollTop+=l.getBoundingClientRect().top-s.getBoundingClientRect().top-200})()`);
-      await settle();
       await wait(`!!document.querySelector(${JSON.stringify(topic)}+' .diff-gap[data-hunk-header][data-stuck][data-live=scope]')`);
     };
     await pinTopic();
@@ -398,10 +433,10 @@ void app.whenReady().then(async () => {
     const ordered = '[data-explanation-section="2"] .review-file-group';
     const block = (n: number) => `document.querySelectorAll(${JSON.stringify(ordered)})[${n}]`;
     await wait(`(()=>{const g=[...document.querySelectorAll(${JSON.stringify(ordered)})];return g.length===3&&g.every(e=>e.querySelector('.changes-diff'))})()`, 500);
-    await settle();
     type Block = { path: string; run: string; header: boolean; content: string; controls: string | null; hidden: boolean; viewed: boolean | null; lines: number; gaps: string };
+    // Read once the blocks have stopped changing.
     const blocks = () =>
-      js<Block[]>(`[...document.querySelectorAll(${JSON.stringify(ordered)})].map(g=>{const content=g.querySelector(':scope > .review-file-content');const box=g.querySelector('.review-file-viewed input');
+      steady<Block[]>(`[...document.querySelectorAll(${JSON.stringify(ordered)})].map(g=>{const content=g.querySelector(':scope > .review-file-content');const box=g.querySelector('.review-file-viewed input');
         return {path:g.dataset.filePath.replace(/^.*?src\\//,'src/'),run:g.dataset.fileRun,header:!!g.querySelector(':scope > .changes-file-header'),content:content.id,
           controls:g.querySelector('.review-file-expand')?.getAttribute('aria-controls')??null,hidden:content.hidden,viewed:box?box.checked:null,
           lines:window.deepAll('[data-line]',content).length,gaps:[...content.querySelectorAll('.diff-gap[data-gap]')].map(e=>e.dataset.gap+': '+e.getAttribute('aria-label')).join('|')}})`);
@@ -430,13 +465,11 @@ void app.whenReady().then(async () => {
     assert.deepEqual((await blocks()).map((b) => b.hidden), [true, false, false], 'Collapse is per block');
     await js(`${block(0)}.querySelector('.review-file-expand').click()`);
     await wait(`!${block(0)}.querySelector(':scope > .review-file-content').hidden`);
-    await settle();
     // Gaps reveal per block: opening a gap in the second scope.ts block does not touch the first.
     const beforeReveal = await blocks();
     assert.match(beforeReveal[2].gaps, /0: \d+ lines hidden/, `The second scope.ts block hides lines above its hunks: ${beforeReveal[2].gaps}`);
     await js(`(()=>{const b=[...${block(2)}.querySelectorAll('.diff-gap[data-gap="0"] button')].find(b=>/^Show/.test(b.getAttribute('aria-label')??b.textContent.trim()));if(!b)throw Error('No reveal in the second block');b.click()})()`);
     await wait(`window.deepAll('[data-line]',${block(2)}).length>${beforeReveal[2].lines}`, 500);
-    await settle();
     const afterReveal = await blocks();
     assert.equal(afterReveal[0].lines, beforeReveal[0].lines, 'The first scope.ts block shows the same lines');
     assert.equal(afterReveal[0].gaps, beforeReveal[0].gaps, 'The first scope.ts block hides what it hid');
@@ -452,9 +485,9 @@ void app.whenReady().then(async () => {
       await wait(`!${block(0)}.querySelector(':scope > .review-file-content').hidden&&!${block(2)}.querySelector(':scope > .review-file-content').hidden`);
       assert.deepEqual((await blocks()).map((b) => [b.viewed, b.hidden]), [[false, false], [false, false], [false, false]], 'Unmarking opens both again');
     } else assert.fail('The explanation offers the Viewed checkbox');
-    await settle();
     // A gap over a change another block shows reveals nothing: it names the block and offers a jump there.
-    const elsewhere = await js<{ block: number; target: string; label: string; reveals: string[] }[]>(`[0,2].flatMap(n=>[...document.querySelectorAll(${JSON.stringify(ordered)})[n].querySelectorAll('.diff-gap[data-elsewhere]')].map(g=>({block:n,target:g.dataset.elsewhere,label:g.getAttribute('aria-label'),
+    await blocks();
+    const elsewhere = await steady<{ block: number; target: string; label: string; reveals: string[] }[]>(`[0,2].flatMap(n=>[...document.querySelectorAll(${JSON.stringify(ordered)})[n].querySelectorAll('.diff-gap[data-elsewhere]')].map(g=>({block:n,target:g.dataset.elsewhere,label:g.getAttribute('aria-label'),
       reveals:[...g.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')??b.textContent.trim())})))`);
     console.log('Gaps over another block:', JSON.stringify(elsewhere));
     assert.ok(elsewhere.some((g) => g.block === 0 && g.target === '1'), 'The first scope.ts block’s gap over the second block’s change names it');
@@ -470,7 +503,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < 20; i++) {
       const clicked = await js<boolean>(`(()=>{const b=[...${block(0)}.querySelectorAll('.diff-gap[data-elsewhere] button')].find(b=>/^Show (all|\\d+ lines?)|^Show$/.test(b.getAttribute('aria-label')??b.textContent.trim()));if(b)b.click();return !!b})()`);
       if (!clicked) break;
-      await settle();
+      await blocks();
     }
     assert.ok(await js<boolean>(`!!${block(0)}.querySelector('.diff-gap[data-elsewhere]')`), 'The bar over the other block’s change stays');
     const own = await js<string[]>(changesOf(0)),
@@ -493,8 +526,7 @@ void app.whenReady().then(async () => {
     await js(`window.selectOption('[aria-label="Explanation section"]', '3')`);
     const overlap = '[data-explanation-section="3"] .review-file-group';
     await wait(`(()=>{const g=[...document.querySelectorAll(${JSON.stringify(overlap)})];return g.length===2&&g.every(e=>window.deepAll('[data-line]',e).length>0)})()`, 500);
-    await settle();
-    const merged = await js<{ paths: string[]; changes: string[] }>(`(()=>{const g=[...document.querySelectorAll(${JSON.stringify(overlap)})];
+    const merged = await steady<{ paths: string[]; changes: string[] }>(`(()=>{const g=[...document.querySelectorAll(${JSON.stringify(overlap)})];
       return {paths:g.map(e=>e.dataset.filePath.replace(/^.*?src\\//,'src/')),changes:window.deepAll('[data-line]',g[0]).filter(e=>/change-(addition|deletion)/.test(e.dataset.lineType??'')).map(e=>e.dataset.lineType+':'+e.textContent)}})()`);
     console.log('Overlapping hunks:', JSON.stringify(merged));
     assert.deepEqual(merged.paths, ['src/scope.ts', 'src/imports.ts'], 'One block of scope.ts, then imports.ts');
@@ -726,14 +758,13 @@ void app.whenReady().then(async () => {
     })()`);
     const conflictDiff = '.conflict-workspace .conflict-compare-diff[data-compare=pr]';
     await wait(`!!document.querySelector(${JSON.stringify(conflictDiff)})&&window.headers(document.querySelector(${JSON.stringify(conflictDiff)})).filter(h=>h.crumbs).length>=1`, 500);
-    await settle();
     assert.equal(await js(`!!document.querySelector(${JSON.stringify(conflictDiff)}+' .changes-file-header')`), true, 'The Conflicts view uses the code-tier file header');
     assert.equal(
       await js("document.querySelectorAll('.conflict-workspace :is(.conflict-result-diff,.conflict-diff-columns,.conflict-modes,.review-context-hunk,.diff-context-gap)').length"),
       0,
       'No Conflicts-only diff chrome, and no Review result or Edit result mode'
     );
-    const conflictHeaders = await js<Header[]>(`window.headers(document.querySelector(${JSON.stringify(conflictDiff)}))`);
+    const conflictHeaders = await steady<Header[]>(`window.headers(document.querySelector(${JSON.stringify(conflictDiff)}))`);
     console.log('Conflicts headers:', JSON.stringify(conflictHeaders));
     const flushHeader = conflictHeaders.find((h) => /StoreBridge › .*flush/.test(h.crumbs));
     assert.ok(flushHeader, `The conflict's hunk header reaches the method: ${JSON.stringify(conflictHeaders)}`);
@@ -753,7 +784,6 @@ void app.whenReady().then(async () => {
       'The whole method shows'
     );
     await js(`(()=>{const s=document.querySelector('.conflict-scroll');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(conflictDiff)})).find(e=>e.textContent.includes('total += 40;'));s.scrollTop+=l.getBoundingClientRect().top-s.getBoundingClientRect().top-200})()`);
-    await settle();
     try {
       await wait(`!!document.querySelector(${JSON.stringify(conflictDiff)}+' .diff-gap[data-hunk-header][data-stuck]')`);
     } catch (error) {
@@ -761,7 +791,7 @@ void app.whenReady().then(async () => {
         return JSON.stringify({top:s.scrollTop,height:s.scrollHeight,client:s.clientHeight,scroller:s.getBoundingClientRect().top,file:[f.top,f.bottom],hunk:h&&[h.top,h.bottom],headers:g.querySelectorAll('.diff-gap[data-hunk-header]').length,pos:getComputedStyle(g.querySelector('.changes-file-header')).position})})()`);
       throw new Error(`Not pinned: ${state}`, { cause: error });
     }
-    const conflictPinned = await js<{ file: number; hunk: number }>(`(()=>{const g=document.querySelector(${JSON.stringify(conflictDiff)});
+    const conflictPinned = await steady<{ file: number; hunk: number }>(`(()=>{const g=document.querySelector(${JSON.stringify(conflictDiff)});
       return {file:Math.round(g.querySelector('.changes-file-header').getBoundingClientRect().bottom),hunk:Math.round((b=>b.getBoundingClientRect().top+parseFloat(getComputedStyle(b).borderTopWidth))(g.querySelector('.diff-gap[data-stuck]')))}})()`);
     assert.ok(Math.abs(conflictPinned.hunk - conflictPinned.file + 1) <= 1, `The hunk header pins right under the file header: ${JSON.stringify(conflictPinned)}`);
     await capture('conflicts-pinned', region('.conflict-scroll', 0, 260));

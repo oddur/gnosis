@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -73,12 +73,20 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
+  // The button is waited for, not slept after: what a click opens is read through a wait of its own.
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`).catch(() => {});
     await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
+      `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
-    await sleep(50);
   };
+  /**
+   * Before a measured input: the page has gone quiet, with no long task in the last 300 ms, so work left from the last
+   * step is not counted in the next. A fixed sleep could end while that work still ran on a slow runner (#447).
+   */
+  const quiet = () =>
+    wait(`(()=>{const t=window.__longTasks;const end=Math.max(0,...t.map(x=>x.start+x.duration));return performance.now()-end>=300})()`, 500);
   // Trusted input, so Event Timing and long tasks attribute the work to the input.
   const mouse = async (expression: string) => {
     const { x, y } = await js<{ x: number; y: number }>(`(()=>{const e=${expression};if(!e)throw Error('Missing target');
@@ -215,6 +223,18 @@ void app.whenReady().then(async () => {
       }
     }
   };
+  /**
+   * The accessibility tree once `ready` holds for it, or after 5 s, whichever is first: Chromium updates the tree after
+   * layout, in batches, so a read right after a scroll or a find can come before it.
+   */
+  const treeOnce = async (ready: (tree: Awaited<ReturnType<typeof accessibleTree>>) => boolean) => {
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const tree = await accessibleTree();
+      if (ready(tree) || Date.now() > deadline) return tree;
+      await sleep(100);
+    }
+  };
   /** The large file's line numbers, from 0, that are in the accessibility tree, and the names of its regions. */
   const accessibleTree = async () => {
     if (!debug.isAttached()) debug.attach('1.3');
@@ -321,7 +341,7 @@ void app.whenReady().then(async () => {
     await click('Open PR overview');
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='huge.ts')");
-    await sleep(800);
+    await quiet();
 
     // ── #353: a 3,000-line file ─────────────────────────────────────
     const huge = "window.row('zz/huge.ts')";
@@ -334,7 +354,6 @@ void app.whenReady().then(async () => {
       `${inView}>10`,
       allLines
     );
-    await sleep(500);
     // The lines in view are in the accessibility tree, in the file's labeled region (#366).
     // Each highlighted line is one text node, colored by a gradient instead of a span per token (#366).
     const lineText = `(()=>{const lines=[...${huge}.querySelector('diffs-container').shadowRoot.querySelectorAll('[data-code] [data-line]')];
@@ -346,7 +365,7 @@ void app.whenReady().then(async () => {
     // The text itself is transparent, so selected text needs a color of its own.
     const selected = await js<string>(`getComputedStyle(${huge}.querySelector('diffs-container').shadowRoot.querySelector('[data-tokens]'),'::selection').color`);
     assert.ok(!/rgba\(0, 0, 0, 0\)|transparent/.test(selected), `Selected text in a colored line is visible: ${selected}`);
-    const opened = await accessibleTree();
+    const opened = await treeOnce((tree) => tree.regions.includes('zz/huge.ts') && tree.lines.has(0) && tree.lines.has(20));
     console.log(`Accessibility tree after opening: ${opened.nodes} nodes, ${opened.text} of them text, ${opened.lines.size} lines of the large file`);
     assert.ok(opened.regions.includes('zz/huge.ts'), `The file is a labeled region: ${JSON.stringify(opened.regions)}`);
     assert.ok(opened.lines.has(0) && opened.lines.has(20), 'The lines in view are in the accessibility tree');
@@ -354,14 +373,14 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < 3; i++) {
       await mouse(viewed);
       await wait(`${huge}.querySelector('.commit-stream-file-body')?.hidden===true`);
-      await sleep(400);
+      await waitSettled(win.webContents, 'diff-stream');
+      await quiet();
       await measure(
         'expand large file',
         () => mouse(viewed),
         `${huge}.querySelector('.commit-stream-file-body')?.hidden===false&&${inView}>10`,
         allLines
       );
-      await sleep(400);
     }
     // Find in page reaches a line that is out of the tree, and brings it in.
     assert.ok(!(await accessibleTree()).lines.has(2999), 'The last line is not in the accessibility tree yet');
@@ -375,17 +394,16 @@ void app.whenReady().then(async () => {
       win.webContents.findInPage('generated2999(');
     });
     assert.equal(found, 1, 'Find in page finds the last line');
-    await js(frames);
-    await sleep(300);
+    const afterFind = await treeOnce((tree) => tree.lines.has(2999));
     win.webContents.stopFindInPage('clearSelection');
-    assert.ok((await accessibleTree()).lines.has(2999), 'The line find in page shows is in the accessibility tree');
+    assert.ok(afterFind.lines.has(2999), 'The line find in page shows is in the accessibility tree');
     // Scrolling through the whole file brings every line into view once.
     checkAccessibility();
     const scrolls: { duration: number; longest: number; total: number; accessibility?: number; accessibilityTotal?: number }[] = [];
     for (let i = 0; i < 2; i++) {
       await js(`${huge}.scrollIntoView({block:'start'})`);
-      await js(frames);
-      await sleep(500);
+      await waitSettled(win.webContents, 'diff-stream');
+      await quiet();
       await js('window.__longTasks=[];window.__t0=performance.now();void 0');
       await startTrace();
       await js(`(async()=>{const s=document.querySelector('.commit-diff-stream');
@@ -401,7 +419,7 @@ void app.whenReady().then(async () => {
       console.log(`scroll large file: ${JSON.stringify(sample)}`);
     }
     // Lines join the accessibility tree as they scroll into view.
-    const scrolled = await accessibleTree();
+    const scrolled = await treeOnce((tree) => tree.lines.has(2999));
     const range = (lines: Set<number>) => (lines.size ? `${lines.size} lines, ${Math.min(...lines)}-${Math.max(...lines)}` : 'no lines');
     console.log(`Accessibility tree at the end of the file: ${range(scrolled.lines)}`);
     assert.ok(scrolled.lines.has(2999), `At the end of the file, the last line is in the accessibility tree: ${range(scrolled.lines)}`);
@@ -500,11 +518,15 @@ void app.whenReady().then(async () => {
     // A line's numbers on each side it shows on: the new number in Unified, both in Split.
     const lineAt = (text: string) =>
       js<string | null>(`[...new Set(window.deepAll('[data-line]',${gapsRow}).filter(e=>e.textContent.trim()===${JSON.stringify(text)}).map(e=>e.dataset.line))].sort((a,b)=>a-b).join(',')||null`);
-    // Two reveals while the after side loads: both apply when it arrives, from one request.
+    // Two reveals while the after side loads: both apply when it arrives, from one request. The gap is busy while it
+    // loads, for the read's 150 ms or less: an observer notes it, since a poll from here can come after it (#447).
+    await js(`(()=>{window.__gapBusy=false;window.__gapBusyObserver?.disconnect();const row=${gapsRow};
+      const seen=()=>{if(row.querySelector('.diff-gap[data-gap="1"][aria-busy="true"]'))window.__gapBusy=true};
+      window.__gapBusyObserver=new MutationObserver(seen);window.__gapBusyObserver.observe(row,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-busy']})})()`);
     await press(1, 'Show 20 lines below the change above');
     await press(1, 'Show 20 lines above the change below');
-    await wait(`${gapsRow}.querySelector('.diff-gap[data-gap="1"]')?.getAttribute('aria-busy')==='true'`);
     await wait(`${gapsRow}.querySelector('.diff-gap[data-gap="1"]')?.getAttribute('aria-label')==='53 lines hidden'`);
+    assert.equal(await js('(window.__gapBusyObserver.disconnect(),window.__gapBusy)'), true, 'The gap is busy while the after side loads');
     assert.deepEqual(await js('window.afterReads'), ['src/gaps.ts'], 'One read, of the after side');
     await js(`${gapsRow}.querySelector('.diff-gap[data-gap="1"]').scrollIntoView({block:'center'})`);
     await shot('gaps-revealed', '.commit-stream-row[data-file="src/gaps.ts"]');
