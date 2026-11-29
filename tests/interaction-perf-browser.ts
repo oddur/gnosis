@@ -645,13 +645,16 @@ void app.whenReady().then(async () => {
       `document.querySelector('[data-workspace-active=true] .queue-list').querySelectorAll('.queue-row-main')[${i}]`;
     // One target per row: the status the row shows, never its empty cell (rows with only default statuses show none,
     // and are skipped). Not the whole metadata block, whose middle can be the row's Checks button, which opens the PR
-    // and leaves no queue for the next click (main's Windows run, and #436). Wraps over however many rows show one.
+    // and leaves no queue for the next click (main's Windows run, and #436). The rows are chosen once, after every
+    // status on screen has loaded, and each click looks its row's cell up again by the row's id.
     const statusCells = `[...document.querySelectorAll('[data-workspace-active=true] .queue-list .queue-metadata .queue-status-line:not(.is-quiet)')].filter(e=>e.checkVisibility()&&e.getBoundingClientRect().width>1)`;
-    const badge = (i: number) => `(cells=>cells[${i}%Math.max(cells.length,1)])(${statusCells})`;
     // The same inputs with no sync event in flight: what this machine takes anyway.
     const idle = (prepare: () => Promise<() => void>) => async () => (await prepare())();
-    await wait(`${statusCells}.length>=2`);
-    assert.ok((await js<number>(`${statusCells}.length`)) >= 2, 'Several queue rows show a status to click');
+    await wait(`${statusCells}.length>=2&&!${statusCells}.some(e=>e.textContent.includes('Checking review status'))`);
+    const statusRows = await js<string[]>(`${statusCells}.map(e=>e.closest('[data-queue-id]').dataset.queueId)`);
+    assert.ok(statusRows.length >= 2, `Several queue rows show a status to click: ${statusRows.length}`);
+    const badge = (i: number) =>
+      `document.querySelector('[data-workspace-active=true] [data-queue-id=${JSON.stringify(statusRows[i % statusRows.length])}] .queue-metadata .queue-status-line')`;
     await js('window.__perfQueue={clicks:0,onAim:0,held:[]}');
     for (let i = 0; i < 8; i++) {
       await measure('idle queue row', idle(click(row(i % 8))), 'true');
