@@ -7,6 +7,7 @@ import {
   onOutlines,
   outlineEntries,
   outlineSignature,
+  outlinesVersion,
   peekOutline,
   publishOutline,
   qualifiedSymbolName,
@@ -144,32 +145,63 @@ void test('the section lists modified, then added, then removed, each in reading
   assert.deepEqual(
     symbols.map((s) => [s.filePath, s.name, s.change]),
     [
-      ['src/store.ts', 'Store.flush', 'modified'],
-      ['src/other.ts', 'Store.flush', 'modified'],
-      ['src/store.ts', 'Store.added', 'added'],
-      ['src/other.ts', 'Store.added', 'added'],
-      ['src/store.ts', 'legacy', 'removed'],
-      ['src/other.ts', 'legacy', 'removed'],
+      ['src/store.ts', 'Store.flush (store.ts)', 'modified'],
+      ['src/other.ts', 'Store.flush (other.ts)', 'modified'],
+      ['src/store.ts', 'Store.added (store.ts)', 'added'],
+      ['src/other.ts', 'Store.added (other.ts)', 'added'],
+      ['src/store.ts', 'legacy (store.ts)', 'removed'],
+      ['src/other.ts', 'legacy (other.ts)', 'removed'],
     ]
   );
   assert.equal(symbolCounts(symbols), '2 modified, 2 added, 2 removed');
 });
 
-void test('a published outline is read only for the hunks it was made from', async () => {
+void test('a published outline is read only for its hunks and filter, and tells only its own lines', async () => {
   const listing = outlineListing(hunks, { after, before });
   assert.ok(listing);
-  const signature = outlineSignature([storeHunk]);
-  let heard = 0;
-  const stop = onOutlines(() => heard++);
-  publishOutline('slide-1\u0000block', undefined);
-  assert.equal(peekOutline('slide-1\u0000block', signature), undefined);
-  publishOutline('slide-1\u0000block', { signature, symbols: listing.symbols, lines: listing.lines });
-  publishOutline('slide-1\u0000block', { signature, symbols: listing.symbols, lines: listing.lines });
+  const filter = { whitespace: true, formatting: true, comments: false, imports: false };
+  const signature = outlineSignature([storeHunk], filter);
+  // Two reviews' sections share slide ids: their keys are scoped by review.
+  const mine = 'review-a\u0000slide-1\u0000block',
+    theirs = 'review-b\u0000slide-1\u0000block';
+  let heard = 0,
+    other = 0;
+  const stop = onOutlines([mine], () => heard++);
+  const stopOther = onOutlines([theirs], () => other++);
+  const versionBefore = outlinesVersion([mine]);
+  publishOutline(mine, undefined);
+  assert.equal(peekOutline(mine, signature), undefined);
+  publishOutline(mine, { signature, symbols: listing.symbols, lines: listing.lines });
+  publishOutline(mine, { signature, symbols: listing.symbols, lines: listing.lines });
   await Promise.resolve();
   stop();
+  stopOther();
   assert.equal(heard, 1);
-  assert.equal(peekOutline('slide-1\u0000block', signature)?.symbols, listing.symbols);
-  assert.equal(peekOutline('slide-1\u0000block', outlineSignature([{ ...storeHunk, content: ' other' }])), undefined);
+  assert.equal(other, 0, 'a line hears of its own blocks only');
+  assert.notEqual(outlinesVersion([mine]), versionBefore);
+  assert.equal(peekOutline(theirs, signature), undefined);
+  assert.equal(peekOutline(mine, signature)?.symbols, listing.symbols);
+  assert.equal(peekOutline(mine, outlineSignature([{ ...storeHunk, content: ' other' }], filter)), undefined);
+  // An outline made while the reader hid other quiet changes is not this one.
+  assert.equal(peekOutline(mine, outlineSignature([storeHunk], { ...filter, comments: true })), undefined);
+});
+
+void test('names that read the same are told apart: by file, else by place', () => {
+  const at = (filePath: string, name: string, n: number) => ({
+    key: `${filePath}\u0000${name}#${n}`,
+    filePath,
+    change: 'modified' as const,
+    name,
+    goTo: { line: n, side: 'after' as const },
+  });
+  assert.deepEqual(
+    sectionSymbols([[at('src/a/store.ts', 'flush', 1), at('src/b/queue.ts', 'flush', 2), at('src/a/store.ts', 'load', 3)]]).map((s) => s.name),
+    ['flush (store.ts)', 'flush (queue.ts)', 'load']
+  );
+  assert.deepEqual(
+    sectionSymbols([[at('src/store.ts', 'flush', 1), at('src/store.ts', 'flush', 2)]]).map((s) => s.name),
+    ['flush', 'flush (2)']
+  );
 });
 
 void test('a long list shows the first few and folds the rest, but never folds just one', () => {

@@ -244,8 +244,8 @@ export function ReviewDiff({
   });
   useEffect(() => {
     if (outlineKey && model.symbols)
-      publishOutline(outlineKey, { signature: outlineSignature(hunks), symbols: model.symbols, lines: model.symbolLines });
-  }, [outlineKey, hunks, model.symbols, model.symbolLines]);
+      publishOutline(outlineKey, { signature: outlineSignature(hunks, noiseFilter), symbols: model.symbols, lines: model.symbolLines });
+  }, [outlineKey, hunks, noiseFilter, model.symbols, model.symbolLines]);
   // Unified context lines name their old line too, for review checks and jumps (findReviewLine).
   const oldOf = useMemo(() => {
     const map = new Map<number, number>();

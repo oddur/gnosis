@@ -27,20 +27,25 @@ export interface PublishedOutline {
   lines?: ReadonlyMap<string, readonly string[]>;
 }
 
-/** What a block's outline is for: its hunks, as the code column and the prose both have them. */
-export const outlineSignature = (hunks: readonly Pick<DiffHunk, 'hunkHeader' | 'content'>[]) =>
-  hunks.map((hunk) => `${hunk.hunkHeader}\n${hunk.content}`).join('\u0001');
+/**
+ * What a block's outline is for: its hunks, as the code column and the prose both have them, and the quiet changes
+ * the reader hides (`noiseFilterOf`), so an outline made under another filter is not read.
+ */
+export const outlineSignature = (hunks: readonly Pick<DiffHunk, 'hunkHeader' | 'content'>[], filter: unknown) =>
+  `${JSON.stringify(filter)}\u0002${hunks.map((hunk) => `${hunk.hunkHeader}\n${hunk.content}`).join('\u0001')}`;
 
 const outlines = new Map<string, PublishedOutline>();
 /** Blocks whose outline is kept, newest last. */
 const KEPT_OUTLINES = 1_000;
-const listeners = new Set<() => void>();
+/** Each key's listeners, and the keys published since they were last told. */
+const listeners = new Map<string, Set<() => void>>();
+const published = new Set<string>();
 let version = 0;
-let notifying = false;
+const versions = new Map<string, number>();
 
 /**
- * Keeps a diff block's outline under `key` (its section and block), for the section's Symbols line. An outline that
- * is not known yet keeps nothing. Kept after the diff unmounts: the code column mounts near the view only.
+ * Keeps a diff block's outline under `key` (its review, section and block), for the section's Symbols line. An
+ * outline that is not known yet keeps nothing. Kept after the diff unmounts: the code column mounts near the view only.
  */
 export function publishOutline(key: string, outline: PublishedOutline | undefined) {
   if (!outline) return;
@@ -52,15 +57,22 @@ export function publishOutline(key: string, outline: PublishedOutline | undefine
   for (const old of outlines.keys()) {
     if (outlines.size <= KEPT_OUTLINES) break;
     outlines.delete(old);
+    versions.delete(old);
   }
-  version++;
-  // One render for the outlines a render publishes together.
-  if (notifying) return;
-  notifying = true;
-  queueMicrotask(() => {
-    notifying = false;
-    for (const listener of listeners) listener();
-  });
+  versions.set(key, ++version);
+  // Each line hears of its own blocks only, once for the outlines a render publishes together.
+  if (published.size === 0)
+    queueMicrotask(() => {
+      const told = new Set<() => void>();
+      for (const changed of published)
+        for (const listener of listeners.get(changed) ?? [])
+          if (!told.has(listener)) {
+            told.add(listener);
+            listener();
+          }
+      published.clear();
+    });
+  published.add(key);
 }
 
 /** The block's outline, if one is kept for these hunks. */
@@ -69,13 +81,47 @@ export function peekOutline(key: string, signature: string): PublishedOutline | 
   return outline?.signature === signature ? outline : undefined;
 }
 
-/** Calls `listener` when outlines are published; the return stops it. */
-export function onOutlines(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+/** Calls `listener` when an outline is published under one of `keys`; the return stops it. */
+export function onOutlines(keys: readonly string[], listener: () => void): () => void {
+  for (const key of keys) {
+    let set = listeners.get(key);
+    if (!set) listeners.set(key, (set = new Set()));
+    set.add(listener);
+  }
+  return () => {
+    for (const key of keys) {
+      const set = listeners.get(key);
+      set?.delete(listener);
+      if (set && !set.size) listeners.delete(key);
+    }
+  };
 }
-/** Changes with each published outline, for `useSyncExternalStore`. */
-export const outlinesVersion = () => version;
+/** What these keys' outlines are now, for `useSyncExternalStore`: changes when one of them is published. */
+export const outlinesVersion = (keys: readonly string[]) => keys.map((key) => versions.get(key) ?? 0).join(',');
+
+/**
+ * Names that read the same, told apart: in two files by the file's name (`flush (store.ts)`), and within one file
+ * (overloads) by their place (`flush (2)`).
+ */
+export function distinctNames(symbols: readonly SectionSymbol[]): SectionSymbol[] {
+  const byName = new Map<string, SectionSymbol[]>();
+  for (const symbol of symbols) byName.set(symbol.name, [...(byName.get(symbol.name) ?? []), symbol]);
+  const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+  const renamed = new Map<SectionSymbol, string>();
+  for (const same of byName.values()) {
+    if (same.length < 2) continue;
+    const files = new Set(same.map((symbol) => base(symbol.filePath)));
+    const seen = new Map<string, number>();
+    for (const symbol of same) {
+      const file = files.size > 1 ? base(symbol.filePath) : '';
+      const n = (seen.get(file) ?? 0) + 1;
+      seen.set(file, n);
+      const parts = [file, n > 1 ? String(n) : ''].filter(Boolean).join(', ');
+      if (parts) renamed.set(symbol, `${symbol.name} (${parts})`);
+    }
+  }
+  return symbols.map((symbol) => (renamed.has(symbol) ? { ...symbol, name: renamed.get(symbol) as string } : symbol));
+}
 
 /** The symbol with the definitions around it: `Store.flush`; tests read as their describe blocks, `parser › reads`. */
 export function qualifiedSymbolName(symbol: Pick<ChangedSymbol, 'definition' | 'parents'>): string {
@@ -133,7 +179,7 @@ export function sectionSymbols(blocks: readonly (readonly SectionSymbol[])[]): S
       out.push(symbol);
     }
   // A stable sort: reading order within each change.
-  return out.sort((a, b) => ORDER[a.change] - ORDER[b.change]);
+  return distinctNames(out.sort((a, b) => ORDER[a.change] - ORDER[b.change]));
 }
 
 /** Collapsed, the line names this many symbols, then "+N more". */

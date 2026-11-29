@@ -53,6 +53,12 @@ import { useCopyToClipboard } from '@/lib/use-copy';
 import { countRender } from '@/lib/render-count';
 import { SectionSymbols } from '@/components/SectionSymbols';
 import { outlineSignature } from '@/lib/section-symbols';
+import { useNoiseFilter } from '@/lib/use-semantic-noise';
+import { pathEnabled } from '@/lib/code-intelligence';
+import { pathFileKinds } from '@/lib/file-kinds';
+import { syntaxLanguage } from '@/lib/syntax-scope';
+import { reviewDiffSource } from '@/lib/review-threads';
+import { currentCodeIntelligence } from '@/lib/use-syntax-contents';
 import { extractShikiStyles, type CommentCallbacks } from '@/components/shared-diff-utils';
 import type { DiffHunk, DiffSide, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
 import { suggestTarget, type SelectionPlace, type SuggestionChat } from '@/lib/selection-suggest';
@@ -507,16 +513,26 @@ export function SlideView({
     return groups;
   }, [slide.diffHunks, slide.affectedFiles, contextLines, owners, sectionNumber]);
   // Where each block's outline is kept for the Symbols line under the prose (SectionSymbols), and what it is for: the
-  // code column's diffs publish their outlines under these keys.
-  const outlineKey = useCallback((key: string) => `${slide.id}\u0000${key}`, [slide.id]);
+  // code column's diffs publish their outlines under these keys, scoped by review (slide ids repeat across reviews).
+  const reviewScope = review?.reviewId ?? review?.prUrl ?? '';
+  const outlineKey = useCallback((key: string) => `${reviewScope}\u0000${slide.id}\u0000${key}`, [reviewScope, slide.id]);
+  const noiseFilter = useNoiseFilter(diffAppearance);
   const inspects = !!onInspectCode;
-  const symbolBlocks = useMemo(
-    () =>
-      presentation === 'narrative' && inspects
-        ? groupedHunks.map(({ key, filePath, hunks }) => ({ key: outlineKey(key), filePath, signature: outlineSignature(hunks) }))
-        : [],
-    [presentation, inspects, groupedHunks, outlineKey]
-  );
+  const symbolBlocks = useMemo(() => {
+    if (presentation !== 'narrative' || !inspects) return [];
+    const settings = currentCodeIntelligence();
+    return groupedHunks.map(({ key, filePath, hunks }) => {
+      // A block whose diff can have an outline: a file with a grammar, on in Settings, read from its PR's revision.
+      const path = review ? reviewDiffSource(review, filePath)?.path : undefined;
+      const outlined =
+        !!path &&
+        !!syntaxLanguage(path) &&
+        pathEnabled(settings, path) &&
+        !pathFileKinds(path).generated.value &&
+        !hunks.some((hunk) => hunk.content.includes(LFS_VERSION));
+      return { key: outlineKey(key), filePath, signature: outlineSignature(hunks, noiseFilter), outlined };
+    });
+  }, [presentation, inspects, groupedHunks, outlineKey, noiseFilter, review]);
   // Per file: its blocks' keys and all of its hunks; per block: the changes its file's other blocks show.
   const files = useMemo(() => slideFiles(groupedHunks), [groupedHunks]);
   const elsewhere = useMemo(
@@ -701,10 +717,6 @@ export function SlideView({
       <h2 className="slide-title select-text">{slide.title}</h2>
 
       <Markdown className="slide-prose select-text">{slide.narrative}</Markdown>
-
-      {onInspectCode && symbolBlocks.length > 0 && (
-        <SectionSymbols blocks={symbolBlocks} onGo={onInspectCode} />
-      )}
 
       {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (
         <DeferredDiagram enabled={presentation === 'narrative'}>
@@ -894,6 +906,9 @@ export function SlideView({
           )}
         </div>
       )}
+
+      {/* Last in the column: it can land after the rest has rendered, and must not move what the reader is on. */}
+      {onInspectCode && symbolBlocks.length > 0 && <SectionSymbols blocks={symbolBlocks} onGo={onInspectCode} />}
     </div>
   );
 
