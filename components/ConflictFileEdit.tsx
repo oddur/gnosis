@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { EditProvider, File } from '@pierre/diffs/react';
 import { Editor, type EditorFactory } from '@pierre/diffs/edit';
 import { Pencil, Undo2 } from 'lucide-react';
@@ -8,6 +8,9 @@ import { Button } from './ui/button';
  * Edit whole file (#503): the draft in Pierre's editor, for a change outside the conflicts' lines, such as an import the
  * type check asks for. Save makes the whole file your decision, every conflict in it too; Cancel, or Escape, changes
  * nothing. Cmd+Enter (Ctrl+Enter) saves. Save stays off until you change something: an untouched draft is no decision.
+ *
+ * Quick edits (#405, components/QuickEdit.tsx) load the same editor lazily, with their own heading, Save label and the
+ * line to open at; `changedFrom` lets Save count a text that differs from the file, not only from what it opened with.
  */
 export function FileEditor({
   name,
@@ -18,6 +21,12 @@ export function FileEditor({
   onType,
   onSave,
   onCancel,
+  line = 1,
+  title = 'Edit whole file',
+  description = 'Saving makes the whole file your decision: every conflict in it, and every line you change. A conflict marker you leave keeps the file conflicted.',
+  saveLabel = 'Save file',
+  changedFrom,
+  notice,
 }: {
   name: string;
   /** The draft on screen, unsaved choices included. */
@@ -26,11 +35,20 @@ export function FileEditor({
   theme: string;
   disabled: boolean;
   /** Open (true) or closed (false): while it is open, every step that would leave or review the draft waits. */
-  onHeld: (held: boolean) => void;
+  onHeld?: (held: boolean) => void;
   /** Your text as you type it. */
-  onType: (text: string) => void;
+  onType?: (text: string) => void;
   onSave: (text: string) => void;
   onCancel: () => void;
+  /** The line the cursor starts on, scrolled into view. */
+  line?: number;
+  title?: string;
+  description?: ReactNode;
+  saveLabel?: string;
+  /** Save is on when the text differs from this, rather than from `initial`. */
+  changedFrom?: string;
+  /** Shown between the heading and the editor. */
+  notice?: ReactNode;
 }) {
   const [file] = useState(() => ({ name, contents: initial }));
   const [text, setText] = useState(initial);
@@ -48,8 +66,8 @@ export function FileEditor({
   const held = useRef(onHeld);
   held.current = onHeld;
   useEffect(() => {
-    held.current(true);
-    return () => held.current(false);
+    held.current?.(true);
+    return () => held.current?.(false);
   }, []);
   // Focus goes into the editor, at the start of the file, once it has rendered; unless you moved it meanwhile.
   useEffect(() => {
@@ -63,7 +81,7 @@ export function FileEditor({
       const active = document.activeElement;
       const free = !active || active === opened || active === document.body || !!host.current?.contains(active);
       if (target && free) {
-        editor.current?.focus({ lineNumber: 1, character: 0, preventScroll: true });
+        editor.current?.focus({ lineNumber: line, character: 0, preventScroll: line <= 1 });
         if ((target.getRootNode() as ShadowRoot).activeElement === target) return;
       }
       if (++tries < 300) frame = requestAnimationFrame(attempt);
@@ -71,7 +89,7 @@ export function FileEditor({
     frame = requestAnimationFrame(attempt);
     return () => cancelAnimationFrame(frame);
   }, []);
-  const changed = text !== initial;
+  const changed = text !== (changedFrom ?? initial);
   const save = () => {
     if (!disabled && changed) onSave(text);
   };
@@ -92,23 +110,21 @@ export function FileEditor({
       }}
     >
       <header className="conflict-block-header">
-        <strong>Edit whole file</strong>
-        <span>
-          Saving makes the whole file your decision: every conflict in it, and every line you change. A conflict marker
-          you leave keeps the file conflicted.
-        </span>
+        <strong>{title}</strong>
+        <span>{description}</span>
       </header>
+      {notice}
       <div ref={host} className="conflict-file-editor">
         <EditProvider createEditor={factory}>
           <File file={file} edit options={options} onEditChange={(event) => {
               setText(event.file.contents);
-              onType(event.file.contents);
+              onType?.(event.file.contents);
             }} />
         </EditProvider>
       </div>
       <div className="conflict-block-actions">
         <Button size="sm" disabled={disabled || !changed} data-conflict-file-save="" onClick={save}>
-          Save file
+          {saveLabel}
         </Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>
           Cancel

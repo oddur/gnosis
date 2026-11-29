@@ -7,6 +7,10 @@ import { headPushAccess, type HeadPushInput, type PrActionState } from '../lib/p
 import { SUGGESTION_CHANGED, SUGGESTION_HEAD_MOVED, type SuggestionCommitWrite } from '../lib/suggestion-commit';
 import { WORKFLOW_WRITE_MESSAGE } from '../lib/github-access';
 import type { Octokit } from '@octokit/rest';
+import { createMemoryStorage } from '../src/app-data-store';
+import { createStagedEditStore } from '../src/staged-edit-store';
+import { EDIT_CHANGED } from '../lib/suggestion-commit';
+import { STAGED_EDIT_STALE, type StagedEdit } from '../lib/staged-edits';
 
 const PR = 'https://github.com/o/r/pull/7';
 const HEAD = 'a'.repeat(40);
@@ -87,6 +91,8 @@ function fixture(
     head?: string;
     scopes?: string[] | null;
     mutation?: () => unknown;
+    /** Staged quick edits of the account `author` (#405, phase 6). */
+    edits?: StagedEdit[];
   } = {}
 ) {
   const files = options.files ?? { 'src/a.ts': 'first\nsecond\nthird\nfourth\n' };
@@ -109,7 +115,19 @@ function fixture(
       } as T;
     },
   };
+  const store = createStagedEditStore(createMemoryStorage());
+  for (const edit of options.edits ?? []) store.save('author', PR, edit);
   const raw = createPrCommitService({
+    stagedEdits: async (account, url, head, headRepo) => {
+      const [owner, repo] = headRepo.split('/');
+      return store.carry(account, url, head, async (path) => {
+        if (!(path in files)) return undefined;
+        const file = files[path];
+        reads.push({ path, ref: head, repo: `${owner}/${repo}` });
+        return Buffer.isBuffer(file) ? file.toString('utf8') : file;
+      });
+    },
+    onEditsCommitted: (account, url, edits) => store.committed(account, url, edits),
     readState: async () => state(options.state),
     readFile: async ({ owner, repo, path, ref }) => {
       reads.push({ path, ref, repo: `${owner}/${repo}` });
@@ -129,7 +147,7 @@ function fixture(
     commit: async (c: typeof client, req: SuggestionCommitWrite) =>
       raw.commit(c, { ...req, digest: req.digest || (await raw.preview(c, req)).digest }),
   };
-  return { client, service, raw, mutations, reads, committed, resolved, threads };
+  return { client, service, raw, mutations, reads, committed, resolved, threads, store };
 }
 const write = (overrides: Partial<SuggestionCommitWrite> = {}): SuggestionCommitWrite => ({
   prUrl: PR,
@@ -469,4 +487,101 @@ void test('a deleted thread is refused by name, from GitHub’s partial answer',
     throw Object.assign(new Error('Something went wrong'), { errors: [{ type: 'INTERNAL' }] });
   };
   await assert.rejects(f.service.commit(f.client, write()), /Something went wrong/);
+});
+
+// ── Quick edits (#405, phase 6) ──
+const edit = (path: string, base: string, text: string, overrides: Partial<StagedEdit> = {}): StagedEdit => ({
+  path,
+  headSha: HEAD,
+  base,
+  text,
+  savedAt: 1,
+  ...overrides,
+});
+const editWrite = (overrides: Partial<SuggestionCommitWrite> = {}) => write({ picks: [], edits: ['a.ts', 'b.ts', 'c.ts'], message: 'Update 3 files', ...overrides });
+
+void test('a quick edit across three files commits as one commit after a confirmation that lists the three diffs', async () => {
+  const files = { 'a.ts': 'one\ntwo\n', 'b.ts': 'alpha\nbeta\n', 'c.ts': 'x\n' };
+  const f = fixture({
+    files,
+    threads: [],
+    edits: [edit('a.ts', files['a.ts'], 'one\n2\n'), edit('b.ts', files['b.ts'], 'alpha\nbeta\ngamma\n'), edit('c.ts', files['c.ts'], 'y\n')],
+  });
+  const preview = await f.service.preview(f.client, { prUrl: PR, picks: [], edits: ['a.ts', 'b.ts', 'c.ts'] });
+  assert.deepEqual(preview.files.map((file) => file.path), ['a.ts', 'b.ts', 'c.ts']);
+  assert.deepEqual(
+    preview.files.map((file) => file.edit?.hunks.flatMap((h) => h.rows.map((r) => `${r.kind}:${r.text}`))),
+    [['context:one', 'removed:two', 'added:2'], ['context:alpha', 'context:beta', 'added:gamma'], ['removed:x', 'added:y']]
+  );
+  assert.equal(preview.message, 'Update 3 files');
+  assert.equal(f.mutations.length, 0, 'The preview writes nothing');
+  const result = await f.service.commit(f.client, editWrite());
+  assert.equal(f.mutations.length, 1, 'One commit');
+  assert.equal(f.mutations[0].expectedHeadOid, HEAD);
+  assert.deepEqual([0, 1, 2].map((i) => decoded(f.mutations[0], i)), ['one\n2\n', 'alpha\nbeta\ngamma\n', 'y\n']);
+  assert.deepEqual(result.edits, ['a.ts', 'b.ts', 'c.ts']);
+  assert.deepEqual(f.store.list('author', PR), [], 'Committed edits leave the store');
+});
+
+void test('suggestions and quick edits go into the same commit, and its digest covers the edits', async () => {
+  const f = fixture({ edits: [edit('b.ts', 'b\n', 'B\n')], files: { 'src/a.ts': 'first\nsecond\nthird\nfourth\n', 'b.ts': 'b\n' } });
+  const req = { prUrl: PR, picks: write().picks, edits: ['b.ts'] };
+  const preview = await f.service.preview(f.client, req);
+  assert.deepEqual(preview.files.map((file) => [file.path, file.suggestions.length, !!file.edit]), [['src/a.ts', 1, false], ['b.ts', 0, true]]);
+  assert.match(preview.message, /^Apply suggestions from code review\n\nCo-authored-by: reviewer/);
+  // The edit is saved again after the confirmation opened: the digest no longer matches, and nothing commits.
+  f.store.save('author', PR, edit('b.ts', 'b\n', 'BB\n', { savedAt: 2 }));
+  await assert.rejects(f.raw.commit(f.client, { ...req, headSha: HEAD, message: 'm', digest: preview.digest }), { message: EDIT_CHANGED });
+  assert.equal(f.mutations.length, 0);
+  const again = await f.service.preview(f.client, req);
+  await f.raw.commit(f.client, { ...req, headSha: HEAD, message: 'm', digest: again.digest });
+  assert.equal(f.mutations.length, 1);
+  assert.deepEqual([decoded(f.mutations[0], 0), decoded(f.mutations[0], 1)], ['first\nsecond and third\nfourth\n', 'BB\n']);
+  assert.deepEqual(f.resolved, ['T1']);
+  // An edit and a suggestion on the same file are refused: the suggestion's lines may have moved in the edit.
+  const same = fixture({ edits: [edit('src/a.ts', 'first\nsecond\nthird\nfourth\n', 'zero\nfirst\nsecond\nthird\nfourth\n')] });
+  await assert.rejects(same.service.preview(same.client, { prUrl: PR, picks: write().picks, edits: ['src/a.ts'] }), /a staged edit and a suggestion/);
+});
+
+void test('never an edit made against a head you have not seen', async () => {
+  const base = 'one\ntwo\n';
+  // The head moved and the file changed in it: the edit is stale, and nothing is committed.
+  const changed = fixture({ files: { 'a.ts': 'one\nTWO\n' }, threads: [], edits: [edit('a.ts', base, 'one\n2\n')], state: { headSha: NEW }, head: NEW });
+  await assert.rejects(
+    changed.service.commit(changed.client, write({ picks: [], edits: ['a.ts'], headSha: NEW, digest: 'd'.repeat(64) })),
+    { message: `a.ts: ${STAGED_EDIT_STALE}` }
+  );
+  assert.equal(changed.mutations.length, 0);
+  assert.equal(changed.store.list('author', PR)[0].stale, true, 'Its text is kept, marked stale');
+  assert.equal(changed.store.list('author', PR)[0].text, 'one\n2\n');
+  // The head moved but the file is the same: the edit moves to the new head and commits there.
+  const same = fixture({ files: { 'a.ts': base }, threads: [], edits: [edit('a.ts', base, 'one\n2\n')], state: { headSha: NEW }, head: NEW });
+  await same.service.commit(same.client, write({ picks: [], edits: ['a.ts'], headSha: NEW }));
+  assert.equal(same.mutations[0].expectedHeadOid, NEW);
+  // An edit that isn't staged (discarded, or another account's) is refused by name.
+  const gone = fixture({ threads: [] });
+  await assert.rejects(gone.service.preview(gone.client, { prUrl: PR, picks: [], edits: ['a.ts'] }), /isn’t staged anymore/);
+  // The confirmed head is the edit's: an older confirmation commits nothing.
+  const older = fixture({ files: { 'a.ts': base }, threads: [], edits: [edit('a.ts', base, 'one\n2\n')] });
+  await assert.rejects(older.service.commit(older.client, write({ picks: [], edits: ['a.ts'], headSha: NEW })), { message: SUGGESTION_HEAD_MOVED });
+  assert.equal(older.mutations.length, 0);
+});
+
+void test('an edit that only removes the final newline commits with the change named in the confirmation', async () => {
+  const f = fixture({ files: { 'a.ts': 'a\nb\n' }, threads: [], edits: [edit('a.ts', 'a\nb\n', 'a\nb')] });
+  const preview = await f.service.preview(f.client, { prUrl: PR, picks: [], edits: ['a.ts'] });
+  assert.deepEqual(preview.files[0].edit?.notes, ['Removes the final newline.']);
+  await f.service.commit(f.client, write({ picks: [], edits: ['a.ts'] }));
+  assert.equal(decoded(f.mutations[0]), 'a\nb');
+});
+
+void test('quick edits keep the limits: workflow files need the permission, and generated files are refused', async () => {
+  const path = '.github/workflows/ci.yml';
+  const f = fixture({ files: { [path]: 'on: push\n' }, threads: [], edits: [edit(path, 'on: push\n', 'on: pull_request\n')], scopes: ['repo'] });
+  const preview = await f.service.preview(f.client, { prUrl: PR, picks: [], edits: [path] });
+  assert.equal(preview.needsWorkflow, true);
+  await assert.rejects(f.service.commit(f.client, write({ picks: [], edits: [path] })), { message: WORKFLOW_WRITE_MESSAGE });
+  const generated = '// Code generated by protoc. DO NOT EDIT.\nx\n';
+  const g = fixture({ files: { 'gen.go': generated }, threads: [], edits: [edit('gen.go', generated, `${generated}y\n`)] });
+  await assert.rejects(g.service.preview(g.client, { prUrl: PR, picks: [], edits: ['gen.go'] }), /generated file/);
 });

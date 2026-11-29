@@ -4039,6 +4039,30 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .suggestion-commit-file pre.comment-suggestion-diff { margin:0;padding:0;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--type-code);line-height:1.5; }
 .suggestion-commit-refusal { display:flex;flex-direction:column;align-items:flex-start;gap:8px;font-size:var(--type-control);line-height:1.5; }
 .suggestion-commit-refusal > p { margin:0;color:var(--color-danger); }
+/* Quick edits (#405, phase 6): the editor pane over a file's diff, and your staged edit, apart from the PR's changes. */
+.quick-edit-pane { margin:8px 12px;display:flex;flex-direction:column;gap:8px; }
+.quick-edit-pane .conflict-file-editor { max-height:min(70vh,720px);overflow:auto; }
+.quick-edit-pane .conflict-block-header code { font-size:inherit; }
+.quick-edit-notice { display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:6px 12px;border-top:1px solid var(--border);font-size:var(--type-caption);color:var(--muted-foreground); }
+.quick-edit-notice > p { margin:0;flex:1 1 320px;line-height:1.5; }
+.quick-edit-refusal { margin:0;padding:6px 12px;display:flex;align-items:center;gap:8px;font-size:var(--type-control);line-height:1.5;color:var(--color-danger); }
+.quick-edit-refusal > p { margin:0;margin-right:auto; }
+.quick-edit-staged { margin:8px 12px;border:1px solid color-mix(in srgb,var(--ring) 45%,var(--border));border-radius:var(--radius-md);background:var(--card);overflow:hidden; }
+.quick-edit-staged > header { display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 8px 4px 12px;background:var(--secondary);font-size:var(--type-caption);color:var(--muted-foreground); }
+.quick-edit-staged > header > svg { flex:none;color:var(--ring); }
+.quick-edit-staged > header > span { margin-right:auto; }
+.quick-edit-staged > header strong { color:var(--foreground);font-weight:600; }
+.quick-edit-staged[data-staged-edit=stale] > header > span { color:var(--color-warning); }
+.quick-edit-stats ins,.suggestion-commit-edit ins { color:var(--color-success);text-decoration:none;font-variant-numeric:tabular-nums; }
+.quick-edit-stats del,.suggestion-commit-edit del { color:var(--color-danger);text-decoration:none;font-variant-numeric:tabular-nums; }
+.quick-edit-diff { display:flex;flex-direction:column;gap:0; }
+.quick-edit-diff .comment-suggestion { margin:0;border:0;border-top:1px solid var(--border);border-radius:0; }
+.quick-edit-staged .quick-edit-diff .comment-suggestion:first-child { border-top:0; }
+.quick-edit-diff pre.comment-suggestion-diff { margin:0;padding:0;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-mono);font-size:var(--type-code);line-height:1.5; }
+.quick-edit-diff-note { border-top:0;border-bottom:1px solid var(--border); }
+.suggestion-commit-edit { display:flex;flex-direction:column;gap:6px; }
+.suggestion-commit-edit > .quick-edit-diff { border:1px solid var(--border);border-radius:4px;overflow:hidden; }
+.suggestion-commit-edit > .quick-edit-diff .comment-suggestion:first-child { border-top:0; }
 
 .github-comment-body { overflow-wrap:anywhere; }
 .github-comment-body>:first-child { margin-top:0; }

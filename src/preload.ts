@@ -588,6 +588,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   commitSuggestions: (
     req: import('../lib/suggestion-commit').SuggestionCommitWrite
   ): Promise<import('../lib/suggestion-commit').SuggestionCommitResult> => ipcRenderer.invoke('suggestion-commit', req),
+  openStagedEdit: (
+    req: import('../lib/staged-edits').StagedEditOpenRequest
+  ): Promise<import('../lib/staged-edits').StagedEditOpened> => ipcRenderer.invoke('staged-edit-open', req),
+  saveStagedEdit: (
+    req: import('../lib/staged-edits').StagedEditSaveRequest
+  ): Promise<import('../lib/staged-edits').StagedEdit[]> => ipcRenderer.invoke('staged-edit-save', req),
+  stagedEdits: (
+    req: import('../lib/staged-edits').StagedEditListRequest
+  ): Promise<import('../lib/staged-edits').StagedEdit[]> => ipcRenderer.invoke('staged-edits', req),
+  discardStagedEdits: (
+    req: import('../lib/staged-edits').StagedEditDiscardRequest
+  ): Promise<import('../lib/staged-edits').StagedEdit[]> => ipcRenderer.invoke('staged-edit-discard', req),
   reviewThreadAction: (req: ReviewThreadAction): Promise<GitHubReviewThread> =>
     ipcRenderer.invoke('review-thread-action', req),
   onUpdateAvailable: (callback: (info: UpdateInfo) => void): void => {

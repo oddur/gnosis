@@ -1,4 +1,5 @@
 import type { SuggestionDiffRow } from './suggestions';
+import { editablePath, editCommitHeadline, STAGED_EDIT_LIMIT, type EditDiff } from './staged-edits';
 import { parseSuggestions, suggestionDiff, threadSuggestionTarget } from './suggestions';
 import type { GitHubReviewComment, GitHubReviewThread } from './review-threads';
 import { isPendingComment } from './review-threads';
@@ -19,6 +20,11 @@ export interface SuggestionPick {
 export interface SuggestionCommitRequest {
   prUrl: string;
   picks: SuggestionPick[];
+  /**
+   * Files whose staged quick edits (lib/staged-edits.ts) go into the same commit (#405, phase 6). Main reads the edits
+   * from its own store, never from the renderer.
+   */
+  edits?: string[];
 }
 export interface SuggestionCommitWrite extends SuggestionCommitRequest {
   /** The head the confirmation showed. GitHub refuses the commit when the branch is anywhere else. */
@@ -42,8 +48,8 @@ export interface SuggestionCommitPreview {
   headBranch: string;
   headRepo: string;
   repository: string;
-  /** The suggestions by file, in the order they were picked. */
-  files: { path: string; suggestions: PreparedSuggestion[] }[];
+  /** The suggestions by file, in the order they were picked, then the staged edits with their diffs. */
+  files: { path: string; suggestions: PreparedSuggestion[]; edit?: EditDiff }[];
   /** The default message: GitHub's, with a `Co-authored-by:` trailer per author whose GitHub id is known. */
   message: string;
   /** The `.github/workflows/` files the commit changes. */
@@ -59,12 +65,15 @@ export interface SuggestionCommitResult {
   /** Threads resolved after the commit, and those that could not be. */
   resolved: string[];
   unresolved: string[];
+  /** The staged edits the commit holds, now removed from the store. */
+  edits?: string[];
 }
 
 /** The head moved between the confirmation and the write: nothing was committed. Main and the renderer share it. */
 export const SUGGESTION_HEAD_MOVED = 'The PR changed since you opened this. Nothing was committed.';
-/** A suggestion was edited between the confirmation and the write: nothing was committed. */
+/** A suggestion or a staged edit changed between the confirmation and the write: nothing was committed. */
 export const SUGGESTION_CHANGED = 'The suggestion changed since you opened this. Nothing was committed.';
+export const EDIT_CHANGED = 'Your edits changed since you opened this. Nothing was committed.';
 /** The most suggestions one commit takes. */
 export const SUGGESTION_BATCH_LIMIT = 50;
 export const SUGGESTION_MESSAGE_LIMIT = 10_000;
@@ -95,6 +104,23 @@ export function suggestionCommitMessage(
     if (trailer && !trailers.includes(trailer)) trailers.push(trailer);
   }
   return trailers.length ? `${headline}\n\n${trailers.join('\n')}` : headline;
+}
+
+/**
+ * The default message for a commit of suggestions and staged edits: GitHub's suggestion message when there are only
+ * suggestions, GitHub's web editor's "Update <file>" when there are only edits, and "Apply suggestions from code
+ * review" with the suggestions' trailers when there are both.
+ */
+export function commitMessage(
+  authors: readonly ({ login: string; databaseId?: number | null } | null)[],
+  edits: readonly string[],
+  viewer?: string
+) {
+  if (!edits.length) return suggestionCommitMessage(authors, viewer);
+  if (!authors.length) return editCommitHeadline(edits);
+  const message = suggestionCommitMessage(authors, viewer);
+  const newline = message.indexOf('\n');
+  return `Apply suggestions from code review${newline < 0 ? '' : message.slice(newline)}`;
 }
 
 /** A commit message as `createCommitOnBranch` takes it: the first line, and the rest. */
@@ -184,8 +210,14 @@ export function batchSummary(batch: readonly Pick<ThreadSuggestion, 'path'>[]) {
 export function validateSuggestionRequest(req: unknown): asserts req is SuggestionCommitRequest {
   const r = req as Partial<SuggestionCommitRequest> | null;
   if (!r || typeof r !== 'object' || typeof r.prUrl !== 'string') throw new Error('Choose a pull request.');
-  if (!Array.isArray(r.picks) || r.picks.length < 1 || r.picks.length > SUGGESTION_BATCH_LIMIT)
+  if (!Array.isArray(r.picks) || r.picks.length > SUGGESTION_BATCH_LIMIT)
     throw new Error(`Choose 1–${SUGGESTION_BATCH_LIMIT} suggestions.`);
+  if (r.edits !== undefined) {
+    if (!Array.isArray(r.edits) || r.edits.length > STAGED_EDIT_LIMIT || !r.edits.every(editablePath))
+      throw new Error('The edits in this request are not valid.');
+    if (new Set(r.edits).size !== r.edits.length) throw new Error('Each file’s edit is listed once.');
+  }
+  if (r.picks.length + (r.edits?.length ?? 0) < 1) throw new Error('Choose a suggestion or an edit to commit.');
   const id = (value: unknown) => typeof value === 'string' && /^[\w=+/-]{1,200}$/.test(value);
   for (const pick of r.picks as unknown[]) {
     const p = pick as Partial<SuggestionPick> | null;

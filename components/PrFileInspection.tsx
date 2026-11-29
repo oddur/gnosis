@@ -59,6 +59,7 @@ import { DiffFileHeader } from './DiffFileHeader';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
+import { useQuickEdit } from './QuickEdit';
 import { Button } from './ui/button';
 import { EditorLineMenu, OpenInEditorButton } from './OpenInEditor';
 import { isBeforeDiffLine } from '../lib/diff-lines';
@@ -141,6 +142,7 @@ export function PrFileInspection({
   const viewed = progress.isFileViewed(activeKey);
   // Jumping to a line must show it, without changing the reviewer's viewed progress.
   const [jumpedOpen, setJumpedOpen] = useState(false);
+  const [focusedFile, setFocusedFile] = useState(false);
   // A file its last symbol tick marked Viewed stays open while the reader is on it (lib/symbol-file-sync.ts), and
   // collapses once they move on. A file marked Viewed by hand collapses at once, as always.
   const heldOpen = useHeldOpen(activeKey);
@@ -559,6 +561,20 @@ export function PrFileInspection({
         ]
       : []
   );
+  // Quick edits (#405, phase 6): Edit file and Edit here, with push access, on the PR's own diff only.
+  const quickEdit = useQuickEdit({
+    prUrl: entry.snapshot.url,
+    headSha: entry.snapshot.metadata.headSha,
+    path: entry.file.path,
+    status: entry.file.status,
+    contents,
+    range,
+    theme: diffThemeName(prefs.codeTheme),
+    enabled: !commit && !combined && !entry.snapshot.comparison,
+    commandKey: activeKey,
+    // The palette lists the file's actions only for the file you're in: focused, or with lines selected.
+    active: focusedFile || !!range,
+  });
   // Suggest a change… (#405, phase 5): chat drafts replacement text for the selected new lines, with file chat's model.
   const chatChoice = rememberedChatModel(prefs, 'file');
   const providerProblem = useChatProviderProblem(chatChoice.provider);
@@ -1052,6 +1068,7 @@ export function PrFileInspection({
               <MessageSquareCode size={14} /> <span className="changes-file-action-label">Suggest change</span>
             </Button>
           )}
+          {!compactMove && quickEdit.actions}
           {combined && (
             <SearchableSelect
               label="Comment in source PR"
@@ -1313,6 +1330,10 @@ export function PrFileInspection({
     <EditorPrContext.Provider value={editorPr}>
     <section
       ref={sectionRef}
+      onFocusCapture={() => setFocusedFile(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedFile(false);
+      }}
       className="commit-stream-file"
       aria-label={entry.file.path}
       data-code-theme={options.theme as string}
@@ -1320,6 +1341,8 @@ export function PrFileInspection({
     >
       {fileHeader}
       {!commit && comments.feedback}
+      {/* Outside the collapsible body: the editor and a staged edit show on a viewed, collapsed file too. */}
+      {!compactMove && quickEdit.pane}
       {/* Keep editor state and pending-write guards alive when the file collapses. */}
       <div className="commit-stream-file-body" hidden={collapsed}>
         {opened.current && fileContent}

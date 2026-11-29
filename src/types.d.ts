@@ -300,6 +300,14 @@ declare global {
       commitSuggestions: (
         req: import('../lib/suggestion-commit').SuggestionCommitWrite
       ) => Promise<import('../lib/suggestion-commit').SuggestionCommitResult>;
+      openStagedEdit: (
+        req: import('../lib/staged-edits').StagedEditOpenRequest
+      ) => Promise<import('../lib/staged-edits').StagedEditOpened>;
+      saveStagedEdit: (req: import('../lib/staged-edits').StagedEditSaveRequest) => Promise<import('../lib/staged-edits').StagedEdit[]>;
+      stagedEdits: (req: import('../lib/staged-edits').StagedEditListRequest) => Promise<import('../lib/staged-edits').StagedEdit[]>;
+      discardStagedEdits: (
+        req: import('../lib/staged-edits').StagedEditDiscardRequest
+      ) => Promise<import('../lib/staged-edits').StagedEdit[]>;
       onUpdateAvailable: (callback: (info: UpdateInfo) => void) => void;
       offUpdateAvailable: () => void;
       onUpdateStatus: (callback: (status: AppUpdateStatus) => void) => void;
