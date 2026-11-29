@@ -63,7 +63,8 @@ const MARKERS: Record<SymbolChange, { Icon: typeof SquarePlus; label: string }> 
   removed: { Icon: SquareMinus, label: 'Removed' },
 };
 
-function Marker({ change }: { change: SymbolChange }) {
+/** A symbol's change as the outline marks it, here and under an Explanation section's prose (SectionSymbols). */
+export function Marker({ change }: { change: SymbolChange }) {
   const { Icon } = MARKERS[change];
   return <Icon className="diff-outline-marker" data-change={change} size={13} strokeWidth={2} aria-hidden="true" />;
 }

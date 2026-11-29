@@ -5589,7 +5589,24 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-section .interactive-explanation-prompt { margin-block:4px;padding-block:12px; }
 .explanation-section .review-narrative > div:last-child > button { width:auto; }
 .explanation-code-link { display:inline-flex;align-items:center;gap:6px;max-width:100%;color:var(--ring);text-align:left;overflow-wrap:anywhere;white-space:normal; }
+.slide-file-list > summary { cursor:pointer;width:fit-content;color:var(--muted-foreground); }
+.slide-file-list > summary:hover { color:var(--foreground); }
+.slide-file-list > summary:focus-visible { outline:2px solid var(--ring);outline-offset:2px;border-radius:3px; }
+.slide-file-list[open] > summary { margin-bottom:8px; }
 .explanation-code-link:hover { text-decoration:underline;text-underline-offset:3px; }
+/* The symbols a section changes, under its prose (components/SectionSymbols.tsx): one quiet wrapping line, marked as
+   the file outline marks them (.diff-outline-marker). */
+.section-symbols { display:flex;align-items:baseline;gap:4px 12px;min-width:0; }
+.section-symbols-label { flex:none;font-size:var(--type-caption);color:var(--muted-foreground); }
+.section-symbols-list { display:flex;flex-wrap:wrap;align-items:center;gap:2px 14px;min-width:0;margin:0;padding:0;list-style:none; }
+.section-symbol { display:inline-flex;align-items:center;gap:5px;min-width:0;line-height:var(--leading-code); }
+.section-symbol-go,.section-symbols-more { position:relative;min-width:0;padding:0;border:0;border-radius:3px;background:none;color:var(--foreground);text-align:left;cursor:pointer; }
+.section-symbol-go code { font-family:var(--font-mono);font-size:var(--type-code);overflow-wrap:anywhere; }
+.section-symbols-more,.section-symbols-unread { font-size:var(--type-caption);color:var(--muted-foreground); }
+/* Targets reach 24px tall past the text. */
+.section-symbol-go::after,.section-symbols-more::after { content:'';position:absolute;inset:50% -3px auto;height:24px;translate:0 -50%; }
+.section-symbol-go:hover,.section-symbols-more:hover { text-decoration:underline;text-decoration-color:var(--muted-foreground);text-underline-offset:3px; }
+.section-symbol-go:focus-visible,.section-symbols-more:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
 .explanation-section-code > [hidden] { display:none; }
 .explanation-section-code .review-tool-slot { height:560px;max-height:none; }
 .explanation-code-reserve { min-height:400px; }
