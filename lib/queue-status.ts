@@ -1,4 +1,4 @@
-import type { MergeReadiness } from './merge-readiness';
+import { readinessLabel, type MergeReadiness } from './merge-readiness';
 import type { PrReviewStatus, ReviewStatusGroup } from './pr-review-status';
 
 /** The review status badge already says these: the readiness slot keeps to merge eligibility. */
@@ -47,18 +47,15 @@ export function queueStatusRest(
   readiness: MergeReadiness,
   lead: QueueStatusLead,
   stacked: boolean,
-  staleLabel?: string
+  /** As the review badges word a stale status (`reviewStaleLabel`). Readiness uses the readiness badge's wording. */
+  reviewStaleLabel?: string
 ): string[] {
   const review = groups.flatMap((group, index) =>
     lead?.kind === 'review' && lead.index === index
       ? []
-      : [reviewStatusLabel(group.status, stacked ? group.members.length : undefined, staleLabel)]
+      : [reviewStatusLabel(group.status, stacked ? group.members.length : undefined, reviewStaleLabel)]
   );
   const merge =
-    lead?.kind === 'readiness' || READINESS_REVIEW_LABELS.includes(readiness.label)
-      ? []
-      : [
-          `${readiness.label}${readiness.stale && readiness.label !== 'Readiness out of date' ? ` · ${staleLabel ?? 'Out of date'}` : ''}`,
-        ];
+    lead?.kind === 'readiness' || READINESS_REVIEW_LABELS.includes(readiness.label) ? [] : [readinessLabel(readiness)];
   return [...review, ...merge];
 }

@@ -92,15 +92,27 @@ export function SubjectReviewStatus({
   );
 }
 
-/** One group of a subject's review statuses: "Approved", or "3 PRs · Approved" in a stack. `note` ends the tooltip. */
-export function ReviewGroupBadge({ group, subject, note }: { group: ReviewStatusGroup; subject: ReviewSubject; note?: string }) {
+/**
+ * One group of a subject's review statuses: "Approved", or "3 PRs · Approved" in a stack. `note` ends the tooltip;
+ * `labelInTitle` starts it with the label, for places that can hide the label's words (narrow queue rows).
+ */
+export function ReviewGroupBadge({ group, subject, note, labelInTitle = false }: { group: ReviewStatusGroup; subject: ReviewSubject; note?: string; labelInTitle?: boolean }) {
   const stacked = subject.kind === 'stack' && subject.members.length > 1;
+  const staleLabel = reviewStaleLabel(subject);
+  const count = stacked ? group.members.length : undefined;
   return (
     <StatusBadge
       status={group.status}
-      staleLabel={subject.kind === 'stack' ? 'Status needs refresh' : undefined}
-      count={stacked ? group.members.length : undefined}
-      details={[group.members.map((m) => `#${m.number}: ${m.status.details}`).join('\n'), note].filter(Boolean).join('\n')}
+      staleLabel={staleLabel}
+      count={count}
+      details={[
+        labelInTitle ? `${reviewStatusLabel(group.status, count, staleLabel)}.` : '',
+        group.members.map((m) => `#${m.number}: ${m.status.details}`).join('\n'),
+        note,
+      ].filter(Boolean).join('\n')}
     />
   );
 }
+
+/** A stack's review status says it needs a refresh when out of date; a PR's says "Out of date". */
+export const reviewStaleLabel = (subject: Pick<ReviewSubject, 'kind'>) => (subject.kind === 'stack' ? 'Status needs refresh' : undefined);

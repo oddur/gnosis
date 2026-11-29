@@ -2682,8 +2682,12 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-pr-icon.is-merged { color:var(--color-info); }
 .queue-pr-icon.is-closed { color:var(--color-danger); }
 .queue-stack-icon { color:var(--muted-foreground);align-self:center;flex-shrink:0; }
-.queue-metadata-line { display:flex;align-items:center;gap:16px;min-width:0;height:22px; }
-.queue-metadata-line .queue-meta { flex:1 1 auto;gap:4px 6px; }
+.queue-metadata-line { display:flex;align-items:center;gap:6px;min-width:0;height:22px;overflow:clip;overflow-clip-margin:6px; }
+/* The facts and the signals share one flex line (both groups are display:contents), so one set of shrink weights
+   decides what gives way: the time first, then in a short line the repository name and the status. The PR badge,
+   the author, the checks and the comments never shrink. A spacer keeps the signals right-aligned. */
+.queue-metadata-line .queue-meta, .queue-signals { display:contents; }
+.queue-meta-spacer { flex:1 0 10px; }
 /* Plain facts, not chips: the repository, PR and author badges keep their copy, preview and profile actions, and show
    them on hover and focus. A middle dot separates the repository from the rest. */
 .queue-meta .entity-badge { min-height:20px; padding:0 2px; margin:0 -2px; border-color:transparent; background:none; color:var(--muted-foreground); font-weight:400; }
@@ -3135,22 +3139,25 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-metadata { display:flex; flex-direction:column; min-width:0; }
 /* A row is two lines: the title, then one line of plain facts on the left and signals on the right. The signals
    (status, checks, comments) are right-aligned cells, so they line up from row to row. */
-.queue-signals { display:flex; align-items:center; justify-content:flex-end; gap:12px; flex:0 0 auto; min-width:0; }
-.queue-status-line { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; flex-shrink:1; }
-.queue-signals > .queue-checks { flex-shrink:0; min-width:6.5em; }
-.queue-comments-cell { display:flex; flex-shrink:0; min-width:3.5em; }
-/* When the line is short, the time gives way first, then the repository name, which truncates in the
-   middle as entity badges do (its tooltip names it).
+.queue-status-line { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; max-width:16em; flex-shrink:0; }
+/* Only defaults: no visible cell, no gap and nothing to click beside Checks; the words stay for assistive technology. */
+.queue-status-line.is-quiet { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.queue-signals > .queue-checks { flex-shrink:0; min-width:6.5em; margin-left:6px; }
+.queue-comments-cell { display:flex; flex-shrink:0; min-width:3.5em; margin-left:6px; }
+/* The status cell is at most 16em, and a longer status ends in an ellipsis; its tooltip starts with the whole label.
+   When the line is short, the time gives way first, then (under 680px) the repository name, which truncates in the
+   middle as entity badges do, and a little of the status. The PR badge and the author never truncate (#549).
    In a very narrow list the status keeps its colored icon and moves its words to the tooltip and assistive
    technology, so the PR and author keep their room. */
 .queue-metadata-line { container-type:inline-size; }
-@container (max-width: 620px) {
+@container (max-width: 680px) {
+  .queue-status-line { flex-shrink:1; }
   .queue-metadata-line .queue-meta > .entity-badge[data-entity-kind=repository] { flex-shrink:1; min-width:3em; }
 }
 @container (max-width: 440px) {
   .queue-status-line .pr-review-status > span:not(.sr-only), .queue-status-line .merge-readiness-badge > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-  .queue-signals { gap:8px; }
   .queue-status-line { flex-shrink:0; }
+  .queue-signals > .queue-checks, .queue-comments-cell { margin-left:2px; }
   .queue-signals > .queue-checks { min-width:0; }
   .queue-checks-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .queue-comments-cell { min-width:0; }

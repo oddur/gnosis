@@ -41,6 +41,9 @@ const rows: Row[] = [
   { number: 621, title: 'Draft: try a second layout for the stack overview', author: 'sam', age: 90, isDraft: true, attention: 'other' },
   { number: 622, title: 'Resolve the merge conflict markers the resolver left in package.json', author: 'owen', age: 300, attention: 'updated' },
   { number: 623, title: 'Run the five unit test files CI never ran, and guard the list', author: 'maya', age: 60 * 5, attention: 'requested' },
+  {
+    number: 624, repo: 'klanggames/service-payment-bridge', title: 'Retry refund webhooks with backoff', author: 'lena', age: 45, attention: 'requested',
+  },
 ];
 
 /** What GitHub reports for each synthetic PR: [checks, merge state, review decision, comments]. */
@@ -53,6 +56,8 @@ const status: Record<number, { checks: QueueSignals['checks']; mergeState: strin
   620: { checks: { state: 'pending', passed: 2, total: 24 }, mergeState: 'BLOCKED', review: 'REVIEW_REQUIRED', comments: 0 },
   621: { checks: { state: 'neutral', passed: 0, total: 0 }, mergeState: 'DRAFT', review: null, comments: 0 },
   622: { checks: { state: 'success', passed: 20, total: 24, skipped: 4 }, mergeState: 'DIRTY', mergeable: 'CONFLICTING', review: 'CHANGES_REQUESTED', comments: 128 },
+  // Checks pass and GitHub allows the merge to nobody: the longest readiness label.
+  624: { checks: { state: 'success', passed: 9, total: 9 }, mergeState: 'BLOCKED', review: null, comments: 0 },
   623: { checks: { state: 'success', passed: 23, total: 24, skipped: 1 }, mergeState: 'BLOCKED', review: 'REVIEW_REQUIRED', comments: 2 },
   376: { checks: { state: 'neutral', passed: 0, total: 0 }, mergeState: 'CLEAN', review: null, comments: 3 },
   377: { checks: { state: 'neutral', passed: 0, total: 0 }, mergeState: 'CLEAN', review: null, comments: 0 },
@@ -113,7 +118,7 @@ export function queueLayoutSignals(request: QueueSignalRequest): QueueSignals | 
       state: 'OPEN',
       isDraft: row.mergeState === 'DRAFT',
       mergeable: row.mergeable ?? 'MERGEABLE',
-      mergeState: row.mergeState === 'DRAFT' ? 'DRAFT' : row.mergeState,
+      mergeState: row.mergeState,
       reviewDecision: row.review,
       baseBranch: 'main',
       baseSha: 'base',

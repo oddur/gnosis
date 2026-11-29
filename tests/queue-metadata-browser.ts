@@ -116,8 +116,9 @@ void app.whenReady().then(async () => {
       await sync('plain');
       await js("document.querySelector('.queue-list').scrollTop=0");
       await waitSettled(win.webContents, 'queue-list');
-      // The pointer rests on the second row's status line.
-      const at = await js<{ x: number; y: number }>(`(()=>{const r=${rows}[1].querySelector('.queue-status-line').getBoundingClientRect();return {x:Math.round(r.left+8),y:Math.round(r.top+r.height/2)}})()`);
+      // The pointer rests on the second row's status: 'Changes requested' in this sync answer, never an empty cell
+      // beside the Checks button.
+      const at = await js<{ x: number; y: number }>(`(()=>{const r=${rows}[1].querySelector('.queue-status-line:not(.is-quiet)').getBoundingClientRect();return {x:Math.round(r.left+8),y:Math.round(r.top+r.height/2)}})()`);
       win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
       resting = at;
       const under = `document.elementFromPoint(${at.x},${at.y})?.closest('[data-queue-id]')?.dataset.queueId`;
@@ -165,7 +166,7 @@ void app.whenReady().then(async () => {
     await sync('plain');
     await js("document.querySelector('.queue-list').scrollTop=0");
     await waitSettled(win.webContents, 'queue-list');
-    const at = await js<{ x: number; y: number }>(`(()=>{const r=${rows}[1].querySelector('.queue-status-line').getBoundingClientRect();return {x:Math.round(r.left+8),y:Math.round(r.top+r.height/2)}})()`);
+    const at = await js<{ x: number; y: number }>(`(()=>{const r=${rows}[1].querySelector('.queue-status-line:not(.is-quiet)').getBoundingClientRect();return {x:Math.round(r.left+8),y:Math.round(r.top+r.height/2)}})()`);
     win.webContents.sendInputEvent({ type: 'mouseMove', x: at.x, y: at.y });
     resting = at;
     const under = `document.elementFromPoint(${at.x},${at.y})?.closest('[data-queue-id]')?.dataset.queueId`;

@@ -38,6 +38,10 @@ export const WORKFLOW_SCOPE_DETAIL =
 /** GitHub allows the merge in these states, so the branch rules do not require an up-to-date branch. */
 const MERGE_ALLOWED = ['CLEAN', 'UNSTABLE', 'HAS_HOOKS'];
 
+/** Readiness as its badge words it: "Ready to merge", or "Ready to merge · Out of date" when stale. */
+export const readinessLabel = (readiness: MergeReadiness, staleLabel = 'Out of date') =>
+  `${readiness.label}${readiness.stale && readiness.label !== 'Readiness out of date' ? ` · ${staleLabel}` : ''}`;
+
 /** GitHub evaluates merge policy. Counts of approvals or passing checks cannot replace that decision. */
 export function mergeReadiness(
   member: Pick<ReviewMember, 'url' | 'headSha' | 'merged' | 'state' | 'isDraft' | 'baseBranch'>,

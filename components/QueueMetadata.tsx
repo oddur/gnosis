@@ -11,7 +11,7 @@ import { subjectReadiness } from '../lib/merge-readiness';
 import { subjectReviewStatuses } from '../lib/pr-review-status';
 import { queueStatusLead, queueStatusRest } from '../lib/queue-status';
 import { ReadinessBadge } from './MergeReadiness';
-import { ReviewGroupBadge } from './PrReviewStatus';
+import { ReviewGroupBadge, reviewStaleLabel } from './PrReviewStatus';
 
 export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewSubject; account: string | null; onChecks?: () => void }) {
   const { ref, values, loaded } = useQueueSignals(
@@ -54,7 +54,7 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
   const readiness = subjectReadiness(subject, values);
   const lead = queueStatusLead(groups, readiness);
   const stacked = stack && subject.members.length > 1;
-  const rest = queueStatusRest(groups, readiness, lead, stacked, stack ? 'Status needs refresh' : undefined);
+  const rest = queueStatusRest(groups, readiness, lead, stacked, reviewStaleLabel(subject));
   const note = rest.length ? `Also: ${rest.join(', ')}.` : undefined;
   return (
     <div ref={ref} className="queue-metadata">
@@ -77,11 +77,13 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
             </span></>
           )}
         </div>
+        <span className="queue-meta-spacer" aria-hidden="true" />
         {/* Signals line up down the list: status, checks, comments. */}
         <div className="queue-signals">
-          <span className="queue-status-line" role="group" aria-label={stacked ? 'Stack status' : 'Status'}>
-            {lead?.kind === 'review' && <ReviewGroupBadge group={groups[lead.index]} subject={subject} note={note} />}
-            {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} />}
+          {/* With no lead (only defaults), the cell takes no room: its words are for assistive technology only. */}
+          <span className={`queue-status-line${lead ? '' : ' is-quiet'}`} role="group" aria-label={stacked ? 'Stack status' : 'Status'}>
+            {lead?.kind === 'review' && <ReviewGroupBadge group={groups[lead.index]} subject={subject} note={note} labelInTitle />}
+            {lead?.kind === 'readiness' && <ReadinessBadge readiness={readiness} reviewStatusShown note={note} labelInTitle />}
             {rest.length > 0 && <span className="sr-only">{lead ? note : `${rest.join(', ')}.`}</span>}
           </span>
           <CheckControl onClick={onChecks}

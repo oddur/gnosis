@@ -99,3 +99,21 @@ void test('a stack leads with its next merge over a shared default, and counts i
     rest: ['2 PRs · No review required', 'Next: #376 ready to merge'],
   });
 });
+
+void test('a stack never speaks its review decision twice', () => {
+  const [a, b, c] = [pr(376), pr(377), pr(378)];
+  // Changes requested on the base PR: the stack's readiness names the next PR GitHub would merge, which is only ever
+  // a ready one, so it never repeats "changes requested".
+  const values = [signals(a, 'CHANGES_REQUESTED', 'CLEAN'), signals(b, null, 'CLEAN'), signals(c, null, 'CLEAN')];
+  const { shown, rest } = row([a, b, c], values);
+  assert.equal(shown, '1 PR · Changes requested');
+  assert.deepEqual(rest, ['2 PRs · No review required', 'Next: #377 ready to merge']);
+  assert.ok(![shown, ...rest].slice(1).some((label) => /changes requested/i.test(label)));
+});
+
+void test('out-of-date statuses read as their badges word them', () => {
+  const a = pr(1);
+  const old = { ...signals(a, 'APPROVED', 'UNSTABLE'), checkedAt: now - 60 * 60_000 };
+  // Both are stale and muted: the review leads; readiness keeps the readiness badge's "Out of date".
+  assert.deepEqual(row([a], [old]), { shown: 'Approved · Out of date', rest: ['Checks need attention · Out of date'] });
+});

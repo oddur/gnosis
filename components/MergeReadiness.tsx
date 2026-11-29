@@ -3,7 +3,7 @@ import { CloseWhenHidden } from './PrActionControls';
 import { Popover } from 'radix-ui';
 import { AlertCircle, CheckCircle2, ChevronDown, CircleHelp, Clock3 } from 'lucide-react';
 import { conflictIcon } from '../lib/interface-icons';
-import type { MergeReadiness } from '../lib/merge-readiness';
+import { readinessLabel, type MergeReadiness } from '../lib/merge-readiness';
 import { timeAgo } from '../lib/utils';
 
 import { READINESS_REVIEW_LABELS as REVIEW_LABELS } from '../lib/queue-status';
@@ -20,19 +20,20 @@ function readinessIcon(readiness: MergeReadiness) {
             ? Clock3
             : CircleHelp;
 }
-const readinessLabel = (readiness: MergeReadiness, staleLabel: string) =>
-  `${readiness.label}${readiness.stale && readiness.label !== 'Readiness out of date' ? ` · ${staleLabel}` : ''}`;
 
-export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabel = 'Out of date', note }: {
+export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabel = 'Out of date', note, labelInTitle = false }: {
   readiness: MergeReadiness;
   reviewStatusShown?: boolean;
   staleLabel?: string;
   /** A last sentence for the tooltip, such as the statuses a queue row does not show. */
   note?: string;
+  /** Start the tooltip with the label, for places that can hide the label's words (narrow queue rows). */
+  labelInTitle?: boolean;
 }) {
   if (reviewStatusShown && REVIEW_LABELS.includes(readiness.label)) return null;
   const Icon = readinessIcon(readiness);
   const description = [
+    labelInTitle ? `${readinessLabel(readiness, staleLabel)}.` : '',
     ...readiness.details,
     readiness.checkedAt ? `Last checked ${new Date(readiness.checkedAt).toLocaleString()}.` : '',
     note ?? '',
