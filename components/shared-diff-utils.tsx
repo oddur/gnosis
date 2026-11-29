@@ -12,6 +12,8 @@ export interface CommentCallbacks {
   onAddComment: (params: {
     filePath: string;
     line: number;
+    /** The first line of a range on `side`, ending at `line`. */
+    startLine?: number;
     side: DiffSide;
     body: string;
     hunkHeader: string;
@@ -51,7 +53,10 @@ export function InlineCommentForm({
   initialBody,
   draftKey,
   suggestionSource,
+  label,
 }: {
+  /** Which lines the comment is on, when it is on more than one: its last line alone holds it. */
+  label?: string;
   onSubmit: (body: string) => void | Promise<void>;
   onCancel: () => void;
   initialBody?: string;
@@ -108,6 +113,7 @@ export function InlineCommentForm({
 
   return (
     <div className="mx-2 my-1.5 border rounded-md bg-muted/30 p-2">
+      {label && <p className="mb-1 text-xs text-muted-foreground">{label}</p>}
       <MarkdownCommentEditor
         textareaRef={textareaRef}
         disabled={saving}
@@ -161,7 +167,13 @@ export function CommentBubble({
   return (
     <div className="pending-comment-block mx-2 my-1 border rounded-md p-2 flex gap-2 group">
       {error && <p role="alert">{error}</p>}
-      <div className="pending-comment-block-text flex-1 min-w-0"><CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown></div>
+      <div className="pending-comment-block-text flex-1 min-w-0">
+        {!!comment.startLine && (
+          <p className="mb-1 text-xs text-muted-foreground">
+            {comment.side === 'LEFT' ? 'Old' : 'New'} lines {comment.startLine}–{comment.line}
+          </p>
+        )}
+        <CommentMarkdown suggestion={draftSuggestionTarget(comment)}>{comment.body}</CommentMarkdown></div>
       <div className="flex flex-col gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
         <button
           onClick={() => setEditing(true)}
