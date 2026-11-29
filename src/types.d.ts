@@ -312,6 +312,10 @@ declare global {
       onUpdateChannelChanged: (callback: (info: UpdateChannelInfo) => void) => () => void;
       openExternal: (url: string) => Promise<void>;
       openLogsDirectory: () => Promise<void>;
+      /** Open in editor (#405): a PR file at a line, from the repository's linked local clone. */
+      openInEditor: (
+        request: import('../lib/editor-preference').OpenInEditorRequest
+      ) => Promise<import('../lib/editor-preference').OpenInEditorResult>;
       openReviewPrompt: (id: string) => Promise<void>;
       detectBinaryPath: (name: string) => Promise<string>;
       checkCliInstalled: (provider: string, refresh?: boolean) => Promise<{ installed: boolean; resolvedPath: string }>;

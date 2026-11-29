@@ -613,6 +613,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('open-external', url),
   openLogsDirectory: (): Promise<void> => ipcRenderer.invoke('open-logs-directory'),
+  openInEditor: (
+    request: import('../lib/editor-preference').OpenInEditorRequest
+  ): Promise<import('../lib/editor-preference').OpenInEditorResult> => ipcRenderer.invoke('open-in-editor', request),
   openReviewPrompt: (id: string): Promise<void> => ipcRenderer.invoke('open-review-prompt', id),
   detectBinaryPath: (name: string): Promise<string> => ipcRenderer.invoke('detect-binary-path', name),
   checkCliInstalled: (provider: string, refresh = false): Promise<{ installed: boolean; resolvedPath: string }> =>
