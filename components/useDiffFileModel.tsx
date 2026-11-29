@@ -34,8 +34,8 @@ import { useSyntaxContents, useViewTier, type SyntaxFile } from '../lib/use-synt
 import { pathEnabled, type CodeIntelligenceSettings } from '../lib/code-intelligence';
 import { syntaxContentsPlan, wholeFileText } from '../lib/syntax-contents';
 import { nextScopePlan, scopePlanSignature, showScopePlan, type ScopeRail, type ShownScope } from '../lib/show-scope';
-import { TOP_LEVEL_ID, bodyOwner, changedSymbolLines, changedSymbols, isBody, reviewItems, trivialSymbols, visibleSymbols } from '../lib/symbol-outline';
-import { movedAwayIds, topLevelChanges, topLevelSymbol } from '../lib/tree-symbols';
+import { TOP_LEVEL_ID, changedSymbols } from '../lib/symbol-outline';
+import { outlineListing } from '../lib/outline-listing';
 import { isUpdated, useCarry } from '../lib/symbol-carry';
 import { progressVersion, useFileProgress } from '../lib/file-view-progress';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
@@ -489,31 +489,12 @@ export function useDiffFileModel({
   useEffect(() => {
     if (scopes) traceStructure(fileKey, { shown: performance.now() });
   }, [!!scopes, fileKey]);
-  // The symbols the hunks change (#394), for the file's outline, once the file is parsed; a quiet bar until then. When
-  // the old side is on its way, the outline waits for it, in the same bar, so its removed symbols are not first listed
-  // as modified ones: it parses right behind the after side, after the breadcrumbs have shown.
-  // The file's top-level changes (imports, statements outside every definition) lead the list as one more entry, under
-  // TOP_LEVEL_ID, so they are ticked, counted and gone to like a symbol, here and in the Changes tree alike.
-  const listed = useMemo(() => {
-    if (!fileDefinitions.after || definitions.beforeParsing || !baseHunks) return undefined;
-    const skip = quietLines && ((side: 'before' | 'after', line: number) => quietLines.has(`${side[0]}${line}`));
-    const top = topLevelChanges(baseHunks, fileDefinitions, skip);
-    // The same symbols as the Changes tree lists (lib/use-tree-symbols.ts): their kinds and folding from every line,
-    // the quiet lines only deciding which show; else a hidden comment could unfold an added class here alone.
-    const all = changedSymbols(baseHunks, fileDefinitions) ?? [];
-    const visible = visibleSymbols(all, skip ? (changedSymbols(baseHunks, fileDefinitions, skip) ?? []) : all);
-    const own = all.filter((symbol) => visible.has(symbol.id));
-    // The review items, as the Changes tree has them: a container is none; its own lines, unless trivial (a brace or a
-    // blank line between its changed methods, or quiet), are its Body item.
-    // A moved symbol is one item, its new copy: the old copy here is none (lib/tree-symbols.ts `movedAwayIds`).
-    const items = reviewItems(own, trivialSymbols(baseHunks, fileDefinitions, undefined, skip), movedAwayIds(own, moves?.marks ?? []));
-    const lines = changedSymbolLines(baseHunks, fileDefinitions);
-    // The lines a scroll must show: the quiet ones are hidden.
-    if (lines && quietLines) for (const [id, keys] of lines) lines.set(id, keys.filter((key) => !quietLines.has(key)));
-    // A body's lines are its container's own.
-    for (const item of items) if (lines && isBody(item)) lines.set(item.id, lines.get(bodyOwner(item.id)) ?? []);
-    return { own, top, symbols: top ? [topLevelSymbol(top), ...items] : items, lines };
-  }, [baseHunks, fileDefinitions, definitions.beforeParsing, quietLines, moves]);
+  // The symbols the hunks change (#394), for the file's outline, once the file is parsed; a quiet bar until then
+  // (lib/outline-listing.ts): it waits for an old side on its way, as it parses right behind the after side.
+  const listed = useMemo(
+    () => outlineListing(baseHunks, fileDefinitions, { beforeParsing: definitions.beforeParsing, quietLines, marks: moves?.marks }),
+    [baseHunks, fileDefinitions, definitions.beforeParsing, quietLines, moves]
+  );
   const symbols = listed?.symbols;
   // Each listed entry's changed lines, for the ticks the reader earns by scrolling through it (lib/symbol-auto-view.ts):
   // the same lines the outline counts, quiet ones left out; the top level's wherever in the file they are.

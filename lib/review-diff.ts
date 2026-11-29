@@ -101,6 +101,17 @@ export function prepareReviewHunk(hunk: DiffHunk, status?: FileMetadata['status'
   return { patch, lines, singleSide: added || deleted };
 }
 
+/**
+ * A topic's file status: the known one, else, when every saved hunk adds (or deletes) the whole file, an added (or
+ * deleted) file, shown as Changes shows one: unified, and whole.
+ */
+export function reviewFileStatus(knownStatus: FileMetadata['status'] | undefined, hunks: readonly DiffHunk[]): FileMetadata['status'] | undefined {
+  if (knownStatus || !hunks.length) return knownStatus;
+  const prepared = hunks.map((hunk) => prepareReviewHunk(hunk));
+  if (!prepared.every((p) => p?.singleSide)) return undefined;
+  return prepared.every((p) => p?.lines.every((line) => line.type === 'add')) ? 'added' : 'deleted';
+}
+
 /** Height of one Pierre code row, from --leading-code (1.25rem). */
 export const CODE_LINE_HEIGHT = 20;
 /** A hunk longer than this renders as several diffs, so off-screen slices can skip style and layout (lib/diff-gaps.ts). */
