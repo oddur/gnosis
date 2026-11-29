@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { electronTestShim, suiteExitCode, suiteResultVariable } from './electron-test-build.mjs';
+import { electronTestShim, exitWhenHeld, removeDetached, suiteExitCode, suiteResultVariable } from './electron-test-build.mjs';
 import { createHash } from 'node:crypto';
 import { createServer } from 'vite';
 import { spawn, spawnSync } from 'node:child_process';
@@ -185,12 +185,11 @@ try {
   ]);
   clearTimeout(closeTimer);
   if (!closed) console.error('The dev server had not closed 15s after the suite ended; leaving it.');
-  // Helper processes of an Electron that was ended may hold the profile for a moment on Windows. Cleanup does not
-  // decide the result.
-  try {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (error) {
-    console.warn(`Could not remove ${dir}: ${error.message}`);
-  }
+  // Cleanup does not decide the result, and the runner does not wait on it (#447).
+  removeDetached(dir);
   if (!closed) process.exit(process.exitCode ?? 0);
+  // The result is decided, Electron has exited and the dev server is closed. On Windows CI something sometimes still
+  // held the runner: comment-editor printed its pass line, neither the shim's kill nor the result poll's kill fired,
+  // and the runner stayed alive until the suite's time limit (#447).
+  exitWhenHeld();
 }

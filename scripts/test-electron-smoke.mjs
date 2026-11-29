@@ -7,7 +7,13 @@ import process from 'node:process';
 import { setTimeout, clearTimeout } from 'node:timers';
 import electron from 'electron';
 import { requireBrowserTestEnvironment } from './browser-test-host.mjs';
-import { electronTestShim, suiteExitCode, suiteResultVariable } from './electron-test-build.mjs';
+import {
+  electronTestShim,
+  exitWhenHeld,
+  removeDetached,
+  suiteExitCode,
+  suiteResultVariable,
+} from './electron-test-build.mjs';
 
 requireBrowserTestEnvironment();
 
@@ -53,5 +59,7 @@ try {
   });
   if (suiteExitCode(code, env[suiteResultVariable]) !== 0) process.exitCode = 1;
 } finally {
-  await fs.rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // Neither the cleanup nor a handle left open may hold the runner after the suite ended (#447).
+  removeDetached(directory);
+  exitWhenHeld();
 }
