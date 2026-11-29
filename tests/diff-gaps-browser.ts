@@ -88,13 +88,21 @@ void app.whenReady().then(async () => {
   const quiet = () =>
     wait(`(()=>{const t=window.__longTasks;const end=Math.max(0,...t.map(x=>x.start+x.duration));return performance.now()-end>=300})()`, 500);
   // Trusted input, so Event Timing and long tasks attribute the work to the input.
+  // It returns once the page has had the click. Input events reach the page apart from executeJavaScript, so a check
+  // made right after sending them can run before the click does: on Windows the large file's anchor was taken from the
+  // view before the tree's jump, and then moved with the jump (#447).
   const mouse = async (expression: string) => {
     const { x, y } = await js<{ x: number; y: number }>(`(()=>{const e=${expression};if(!e)throw Error('Missing target');
+      window.__clicked=false;window.__clickTarget=e;
+      if(!window.__clickListener){window.__clickListener=true;addEventListener('click',ev=>{if(window.__clickTarget&&ev.composedPath().includes(window.__clickTarget))window.__clicked=true},{capture:true})}
       e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();
       return {x:Math.round(r.left+Math.min(r.width/2,40)),y:Math.round(r.top+r.height/2)}})()`);
     win.webContents.sendInputEvent({ type: 'mouseMove', x, y });
     win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
     win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    await wait('window.__clicked').catch((error: unknown) => {
+      throw Error(`The page never had the click on ${expression} at ${x},${y}: ${String(error)}`);
+    });
   };
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   // GNOSIS_DIFF_GAPS_SHOT=1 prints PNGs of the gap file as base64 lines, since Docker keeps no files.
@@ -116,6 +124,8 @@ void app.whenReady().then(async () => {
   };
   type Sample = {
     firstPaint: number; settled: number; longest: number; total: number; tasks: number[]; event: number; shift: number | null;
+    /** The file of the line the shift is read from. */
+    anchor: string | null;
     /** With accessibility on: the longest renderer task less its accessibility work, that work at most in one task,
      * and in all tasks. */
     withoutAccessibility?: number; accessibility?: number; accessibilityTotal?: number;
@@ -270,15 +280,17 @@ void app.whenReady().then(async () => {
     // By its number, type and text too: a re-render can replace the line's element while the line stays put.
     await js(`(()=>{const top=document.querySelector('.commit-diff-stream').getBoundingClientRect().top;
       const a=window.__anchor=window.firstLineInView(top+60);
-      window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent};
+      window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent,file:a.getRootNode().host?.closest('[data-file]')?.dataset.file};
       window.__anchorTop=a?.getBoundingClientRect().top})()`);
     await wait(settled, 500);
     await js(frames);
     const settledAt = await js<number>('performance.now()-window.__t0');
+    // The file of the line the shift is read from: the one just opened.
+    const anchor = await js<string | null>('window.__anchorKey?.file??null');
     // Null when the line is gone from the DOM. A shift under a pixel is rounding, not a move: Windows lays out lines at
     // fractional offsets.
     const shift = await js<number | null>(`(()=>{const k=window.__anchorKey;if(!k)return null;
-      const a=window.__anchor?.isConnected?window.__anchor:window.deepAll('[data-line]').find(e=>e.dataset.line===k.line&&e.dataset.lineType===k.type&&e.textContent===k.text&&e.getBoundingClientRect().height>0);
+      const a=window.__anchor?.isConnected?window.__anchor:window.deepAll('[data-line]').find(e=>e.dataset.line===k.line&&e.dataset.lineType===k.type&&e.textContent===k.text&&e.getRootNode().host?.closest('[data-file]')?.dataset.file===k.file&&e.getBoundingClientRect().height>0);
       if(!a)return null;const d=a.getBoundingClientRect().top-window.__anchorTop;return Math.abs(d)<1?0:Math.round(d)})()`);
     await sleep(300);
     await stopTrace(name);
@@ -295,6 +307,7 @@ void app.whenReady().then(async () => {
       tasks,
       event,
       shift,
+      anchor,
       ...cost,
       ...(traced() ? { pageRestyles: restyles().filter((count) => count > SLICE_ELEMENTS).length, largestRestyle: Math.max(0, ...restyles()) } : {}),
     };
@@ -433,7 +446,7 @@ void app.whenReady().then(async () => {
       'The last line of the large file is in the DOM'
     );
     console.log('Large file summary:', JSON.stringify(Object.fromEntries(Object.entries(results).map(([k, v]) => [k, {
-      firstPaint: v.map((s) => s.firstPaint), settled: v.map((s) => s.settled), longest: v.map((s) => s.longest), total: v.map((s) => s.total), event: v.map((s) => s.event), shift: v.map((s) => s.shift),
+      firstPaint: v.map((s) => s.firstPaint), settled: v.map((s) => s.settled), longest: v.map((s) => s.longest), total: v.map((s) => s.total), event: v.map((s) => s.event), shift: v.map((s) => s.shift), anchor: v.map((s) => s.anchor),
       ...(accessibility ? { withoutAccessibility: v.map((s) => s.withoutAccessibility), accessibility: v.map((s) => s.accessibility), accessibilityTotal: v.map((s) => s.accessibilityTotal) } : {}),
       ...(traced() ? { pageRestyles: v.map((s) => s.pageRestyles) } : {}),
     }]))));
@@ -444,7 +457,11 @@ void app.whenReady().then(async () => {
       const worst = Math.max(...samples.map((s) => (accessibility ? (s.withoutAccessibility ?? s.longest) : s.longest)));
       const spent = accessibility ? `, ${Math.max(...samples.map((s) => s.accessibility ?? 0))} ms more of accessibility work (#366)` : '';
       assertPerf(`diff gaps: longest task, ${name}`, worst, LONG_TASK_BUDGET, { detail: spent.slice(2) });
-      assert.ok(samples.every((s) => s.shift === 0), `${name}: the first line in view moved (null: it left the DOM): ${samples.map((s) => String(s.shift)).join(', ')}`);
+      // Opening the file from the tree puts it in view, so its line is the one read. Collapsed and expanded again, the
+      // file can sit at the stream's end with a file above it in view: there the line read may be in that file.
+      const elsewhere = name === 'open large file' ? samples.find((s) => s.anchor !== 'zz/huge.ts') : undefined;
+      assert.ok(!elsewhere, `${name}: the first line in view is in the large file, not ${elsewhere?.anchor ?? 'no file'}: the anchor was read before the file was in view`);
+      assert.ok(samples.every((s) => s.shift === 0), `${name}: the first line in view moved (null: it left the DOM): ${samples.map((s) => `${String(s.shift)} (in ${s.anchor ?? 'no file'})`).join(', ')}`);
       const restyled = Math.max(...samples.map((s) => s.pageRestyles ?? 0));
       assert.ok(restyled <= PAGE_RESTYLE_LIMIT, `${name}: ${restyled} style recalculations of more than one slice (at most ${PAGE_RESTYLE_LIMIT}, #366)`);
       if (!accessibility) continue;
