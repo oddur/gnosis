@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { createPortal } from 'react-dom';
 import { PopoverManager, setPopoverPositionStyles } from '@pierre/diffs/edit';
 import { Bot, Copy } from 'lucide-react';
+import { SUGGESTION_DRAFT_MAX_INSTRUCTION } from '../lib/chat-context';
+import type { SelectionPlace } from '../lib/selection-suggest';
 import { reviewCodeSelection } from './ReviewDiff';
 import { diffSelectionRange, formatChatSelection, type SelectedDiffLine } from '../lib/chat-selection';
 
@@ -9,6 +11,8 @@ interface CodeSelection {
   text: string;
   /** Where it sits: the file and the selected rows' lines, for the chip and the question. */
   path?: string;
+  /** The `data-suggest-scope` around the diff it starts in. */
+  scope?: string;
   lines: SelectedDiffLine[];
   range: Range;
   backward: boolean;
@@ -34,16 +38,18 @@ function lineOf(element: HTMLElement): SelectedDiffLine | undefined {
   return { line: own, type: old ? 'deletion' : type === 'change-addition' ? 'addition' : 'context' };
 }
 
-/** The file a diff row belongs to: tagged on the row, or on a group around the diff's shadow host. */
-function filePathOf(node: Node): string | undefined {
+/** A data attribute on a node or around it, out through the diff's shadow host. */
+function datasetUp(node: Node, key: 'filePath' | 'suggestScope'): string | undefined {
   let current: Node | null = node;
   while (current) {
-    if (current instanceof HTMLElement && current.dataset.filePath) return current.dataset.filePath;
+    if (current instanceof HTMLElement && current.dataset[key]) return current.dataset[key];
     const parent: Node | null = current.parentNode;
     current = parent instanceof ShadowRoot ? parent.host : parent;
   }
   return undefined;
 }
+/** The file a diff row belongs to: tagged on the row, or on a group around the diff's shadow host. */
+const filePathOf = (node: Node) => datasetUp(node, 'filePath');
 
 /** Read code only, preserving partial lines and indentation but excluding gutter/annotation text. */
 function selectedCode(container: HTMLElement): CodeSelection | null {
@@ -75,11 +81,23 @@ function selectedCode(container: HTMLElement): CodeSelection | null {
   return {
     text,
     path: filePathOf(start),
+    scope: datasetUp(start, 'suggestScope'),
     lines,
     range: range.cloneRange(),
     backward: selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset,
     root,
   };
+}
+
+export type { SelectionPlace };
+/**
+ * Suggest a change… (#405, phase 5): chat drafts replacement text for the selected new lines, which lands in the
+ * comment composer as an unsaved draft. `problem` says why a selection can't take one (no provider, old lines, lines
+ * outside the diff); the button then stays, disabled, with the reason.
+ */
+export interface SelectionSuggest {
+  problem: (place: SelectionPlace) => string | undefined;
+  onSuggest: (place: SelectionPlace, instruction: string) => void;
 }
 
 /** Pierre's editor selection hook requires editing. Reuse its public placement engine for read-only diffs. */
@@ -88,6 +106,7 @@ export function ReviewSelectionActions({
   onAsk,
   resetKey,
   path,
+  suggest,
 }: {
   containerRef: RefObject<HTMLDivElement | null>;
   /** The selection as lib/chat-selection.ts formats it: its file and lines first, then the code. */
@@ -95,11 +114,19 @@ export function ReviewSelectionActions({
   resetKey: string;
   /** The file, when the diff does not tag its rows or groups with one. */
   path?: string;
+  suggest?: SelectionSuggest;
 }) {
   const [selection, setSelection] = useState<CodeSelection | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
+  // Suggest a change…: the instruction field replaces the actions until it is sent or cancelled.
+  const [instructing, setInstructing] = useState(false);
+  const [instruction, setInstruction] = useState('');
+  const [suggestNote, setSuggestNote] = useState('');
   const popoverRef = useRef<HTMLDivElement>(null);
   const dismissed = useRef(false);
+  // While the instruction field has the keyboard, the page selection may change under it: keep the one it is for.
+  const held = useRef(false);
+  held.current = instructing;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -110,7 +137,7 @@ export function ReviewSelectionActions({
     const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        if (dragging || dismissed.current) return;
+        if (dragging || dismissed.current || held.current) return;
         const next = selectedCode(container);
         setSelection((current) => {
           if (
@@ -132,6 +159,7 @@ export function ReviewSelectionActions({
       if (popoverRef.current && event.composedPath().includes(popoverRef.current)) return;
       dragging = true;
       dismissed.current = false;
+      held.current = false;
       setSelection(null);
     };
     const up = (event: Event) => {
@@ -168,7 +196,25 @@ export function ReviewSelectionActions({
     };
   }, [containerRef, resetKey]);
 
-  useEffect(() => setCopyStatus(''), [selection]);
+  // Escape in the instruction field goes back to the actions, the selection kept. It is caught first (window, capture
+  // phase), so the page's own Escape handlers (closing this bar, a panel or a dialog) never see it.
+  useEffect(() => {
+    if (!instructing) return;
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !popoverRef.current || !event.composedPath().includes(popoverRef.current)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setInstructing(false);
+    };
+    window.addEventListener('keydown', back, true);
+    return () => window.removeEventListener('keydown', back, true);
+  }, [instructing]);
+  useEffect(() => {
+    setCopyStatus('');
+    setInstructing(false);
+    setInstruction('');
+    setSuggestNote('');
+  }, [selection]);
 
   useLayoutEffect(() => {
     const container = containerRef.current,
@@ -256,41 +302,110 @@ export function ReviewSelectionActions({
   }, [selection, containerRef]);
 
   if (!selection) return null;
+  const place: SelectionPlace = { path: selection.path ?? path, lines: selection.lines, code: selection.text, scope: selection.scope };
+  const suggestProblem = suggest?.problem(place);
+  const close = () => {
+    dismissed.current = true;
+    held.current = false;
+    setSelection(null);
+  };
+  // The instruction field takes clicks; elsewhere a press keeps the page selection.
+  const keepSelection = (event: { target: EventTarget; preventDefault: () => void }) => {
+    if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+  };
+  const note = suggestNote && (
+    <span role="alert" className="review-selection-note">
+      {suggestNote}
+    </span>
+  );
   return createPortal(
     <div
       ref={popoverRef}
       className="review-selection-actions"
       role="group"
-      aria-label="Code selection actions"
-      onPointerDown={(event) => event.preventDefault()}
-      onMouseDown={(event) => event.preventDefault()}
+      aria-label={instructing ? 'Suggest a change' : 'Code selection actions'}
+      onPointerDown={keepSelection}
+      onMouseDown={keepSelection}
     >
-      <button
-        className="review-selection-ask"
-        onClick={() => {
-          onAsk(
-            formatChatSelection({
-              code: selection.text,
-              path: selection.path ?? path,
-              ...diffSelectionRange(selection.lines),
-            })
-          );
-          dismissed.current = true;
-          setSelection(null);
-        }}
-      >
-        <Bot size={14} aria-hidden="true" /> Ask about this
-      </button>
-      <button
-        onClick={() => {
-          void navigator.clipboard
-            .writeText(selection.text)
-            .then(() => setCopyStatus('Copied'))
-            .catch(() => setCopyStatus('Could not copy'));
-        }}
-      >
-        <Copy size={14} /> <span role="status">{copyStatus || 'Copy'}</span>
-      </button>
+      {instructing && suggest ? (
+        <form
+          className="review-selection-suggest"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const problem = suggest.problem(place);
+            if (problem) {
+              setSuggestNote(problem);
+              return;
+            }
+            suggest.onSuggest(place, instruction.trim());
+            close();
+          }}
+        >
+          <Bot size={14} aria-hidden="true" />
+          <input
+            autoFocus
+            aria-label="What to change (optional)"
+            placeholder="What to change (optional)"
+            maxLength={SUGGESTION_DRAFT_MAX_INSTRUCTION}
+            value={instruction}
+            onChange={(event) => setInstruction(event.target.value)}
+          />
+          <button type="submit" className="review-selection-ask">
+            Draft
+          </button>
+          <button type="button" onClick={() => setInstructing(false)}>
+            Cancel
+          </button>
+          {note}
+        </form>
+      ) : (
+        <>
+          <button
+            className="review-selection-ask"
+            onClick={() => {
+              onAsk(
+                formatChatSelection({
+                  code: selection.text,
+                  path: selection.path ?? path,
+                  ...diffSelectionRange(selection.lines),
+                })
+              );
+              close();
+            }}
+          >
+            <Bot size={14} aria-hidden="true" /> Ask about this
+          </button>
+          {suggest && (
+            <button
+              data-suggest-a-change
+              // aria-disabled, not disabled: the reason stays in its tooltip and is read out on a press.
+              aria-disabled={suggestProblem ? true : undefined}
+              data-unavailable={suggestProblem ? '' : undefined}
+              title={suggestProblem ?? 'Ask chat to draft a suggested change to these lines'}
+              onClick={() => {
+                if (suggestProblem) setSuggestNote(suggestProblem);
+                else {
+                  setSuggestNote('');
+                  setInstructing(true);
+                }
+              }}
+            >
+              <Bot size={14} aria-hidden="true" /> Suggest a change…
+            </button>
+          )}
+          <button
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(selection.text)
+                .then(() => setCopyStatus('Copied'))
+                .catch(() => setCopyStatus('Could not copy'));
+            }}
+          >
+            <Copy size={14} /> <span role="status">{copyStatus || 'Copy'}</span>
+          </button>
+          {note}
+        </>
+      )}
     </div>,
     document.body
   );

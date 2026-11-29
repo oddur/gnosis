@@ -18,7 +18,7 @@ import type { MutePrRequest } from '../lib/muted-prs';
 import type { SnoozeRequest, SnoozeResult } from '../lib/snooze';
 import type { StarPrRequest } from '../lib/starred-prs';
 import type { PrCommits, CommitSelection } from '../lib/pr-commits';
-import type { PrChanges, PrFileRequest, PrFileContents, FileChatRequest } from '../lib/pr-changes';
+import type { PrChanges, PrFileRequest, PrFileContents, FileChatRequest, SuggestionDraftRequest, SuggestionDraftResult } from '../lib/pr-changes';
 import type { GitHubProfile } from '../lib/github-profile';
 import type { QueueSignalRequest, QueueSignals, QueueSignalOptions } from '../lib/queue-signals';
 import type { LocalSearchResponse } from './command-search-service';
@@ -85,6 +85,8 @@ declare global {
       cancelChat: (requestId: string) => Promise<void>;
       onFileChatProgress: (callback: (event: { requestId: string; chunk: string }) => void) => () => void;
       askPrFile: (request: FileChatRequest) => Promise<string>;
+      /** Suggest a change… (#405): replacement lines drafted by the chat model, for the composer only. */
+      draftPrSuggestion: (request: SuggestionDraftRequest) => Promise<SuggestionDraftResult>;
       getGitHubProfile: (login:string) => Promise<GitHubProfile>;
       getQueueSignals: (requests: QueueSignalRequest[], options?: QueueSignalOptions) => Promise<QueueSignals[]>;
       commandSearch: (query: string, includeBots?: boolean, recentIds?: string[]) => Promise<LocalSearchResponse>;

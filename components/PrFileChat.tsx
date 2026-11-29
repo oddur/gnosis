@@ -1,5 +1,8 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { chatSuggestions } from '../lib/chat-context';
+import { MessageSquareCode } from 'lucide-react';
+import { answerSuggestion, type ChatAnswerSuggestion } from '../lib/suggestions';
+import { Button } from './ui/button';
 import { CommitBadge } from './EntityBadge';
 import { useSessionDraft } from '../lib/session-drafts';
 import { ChatPanel } from './ChatPanel';
@@ -16,6 +19,7 @@ import { fileRevisionKey, type PrFileRequest } from '../lib/pr-changes';
 import type { Preferences } from '../lib/types';
 import type { ChatTraceStep } from '../lib/chat-trace';
 import type { ChatCitationSource } from './ChatCitation';
+
 export function PrFileChat(props: {
   request: PrFileRequest;
   preferences: Preferences;
@@ -25,6 +29,8 @@ export function PrFileChat(props: {
   onOpenTraceStep?: (step: ChatTraceStep) => void;
   /** The PR's files, for citations in answers. */
   citations?: ChatCitationSource;
+  /** Use as suggestion: an answer's replacement for the selection goes to the comment composer as a draft. */
+  onUseSuggestion?: (suggestion: ChatAnswerSuggestion) => void;
 }) {
   const { request } = props;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -80,6 +86,7 @@ function FileConversation({
   onClose,
   onOpenTraceStep,
   citations,
+  onUseSuggestion,
   conversationId,
   textareaRef,
   onComposerReady,
@@ -90,6 +97,7 @@ function FileConversation({
   onClose: () => void;
   onOpenTraceStep?: (step: ChatTraceStep) => void;
   citations?: ChatCitationSource;
+  onUseSuggestion?: (suggestion: ChatAnswerSuggestion) => void;
   conversationId: string;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onComposerReady: () => void;
@@ -147,6 +155,27 @@ function FileConversation({
           onRetry={(id) => void chat.retry(context, id)}
           onOpenTraceStep={onOpenTraceStep}
           citations={citations}
+          answerActions={
+            onUseSuggestion && !request.comparison && !request.stackComparison
+              ? (_message, index) => {
+                  const suggestion = answerSuggestion(chat.messages, index, request.path);
+                  return (
+                    suggestion && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-use-as-suggestion
+                        title="Put this answer’s code in a comment on the selected lines, as an unsaved draft"
+                        onClick={() => onUseSuggestion(suggestion)}
+                      >
+                        <MessageSquareCode size={14} aria-hidden="true" />
+                        Use as suggestion
+                      </Button>
+                    )
+                  );
+                }
+              : undefined
+          }
           onAskAboutSelection={(code) => {
             setAnswerQuote(code);
             textareaRef.current?.focus({ preventScroll: true });

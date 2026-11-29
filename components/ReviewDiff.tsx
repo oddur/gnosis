@@ -2,7 +2,10 @@ import type { MarkdownLocation } from '../lib/markdown-review';
 import { suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
 import { contentHasDiffMarkers, parseDiffLines } from '../lib/diff-lines';
 import { useSessionDraft } from '../lib/session-drafts';
-import { useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { registerSuggestTarget, type SelectionPlace, type SuggestionChat, type SuggestTarget } from '../lib/selection-suggest';
+import { draftSuggestion, useSuggestionKey } from '../lib/use-suggestion-draft';
+import { toast } from './ui/toast';
 import type { GitHubReviewThread } from '../lib/review-threads';
 import type { DiffLineAnnotation, FileDiffOptions } from '@pierre/diffs';
 import { DIFF_HIGHLIGHTER } from '@/lib/diff-highlighter';
@@ -85,6 +88,11 @@ interface Props {
   markFileLabel?: string;
   /** False where something else names the code already (a peek's header): no outline above it. */
   outline?: boolean;
+  /**
+   * The chat model for Suggest a change… on a selection in this diff (#405, phase 5). With it and comments, the slide's
+   * selection bar can draft a suggestion for one new line here: it lands in this diff's composer as an unsaved draft.
+   */
+  suggestionChat?: SuggestionChat;
 }
 
 /** The Pierre theme a topic's code was highlighted in, from its saved HTML: the file header and bars take its palette. */
@@ -131,6 +139,7 @@ export function ReviewDiff({
   onMarkFileViewed,
   markFileLabel,
   outline = true,
+  suggestionChat,
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
   // Without the file's status, a topic whose saved hunks add (or delete) the whole file is an added (or deleted) file,
@@ -329,6 +338,67 @@ export function ReviewDiff({
     const text = model.shown?.after.get(location.line);
     return text === undefined ? { problem: 'This line’s text isn’t available here.' } : { lines: [text.replace(/\r$/, '')] };
   };
+  // The composer's draft key at a line: its text, and a chat-drafted suggestion for it, are kept by it.
+  // The PR is in it too: a drafted suggestion is kept by it (components/DraftedSuggestion.tsx).
+  const draftKeyOf = (location: Location) =>
+    `${source?.url ?? keyScope}:${filePath}:${slideIndex}:${location.side}:${location.line}`;
+  const suggestionKey = useSuggestionKey();
+  /**
+   * Suggest a change… from the slide's selection bar (#405, phase 5). A topic's composer is on one line, so a drafted
+   * suggestion is too: a range is for Changes. It needs the PR revision the topic was written at, which the model reads
+   * the file at; the main process checks the line still reads so there.
+   */
+  // Per instance: the same file and block may be drawn twice (narrative and code), each with its own composer.
+  const instance = useId();
+  const suggestScope = `${instance}:${slideIndex}:${commentScope ?? filePath}`;
+  const target = useRef<SuggestTarget | undefined>(undefined);
+  const lineOf = (place: SelectionPlace): Location | string => {
+    if (place.path && place.path !== filePath) return 'Select lines in one file.';
+    if (!place.lines.length) return 'Select a new line in the diff to suggest a change.';
+    if (place.lines.some((row) => row.type === 'deletion')) return 'Suggestions replace new lines. Select lines on the new side.';
+    const numbers = new Set(place.lines.map((row) => row.line));
+    if (numbers.size > 1) return 'Here a suggestion goes on one line. Select one line, or use Changes for a range.';
+    return { line: place.lines[0].line, side: 'RIGHT' };
+  };
+  target.current =
+    commentCallbacks && suggestionChat
+      ? {
+          problem: (place) => {
+            if (!source) return 'This topic’s PR revision isn’t known, so chat can’t draft a suggestion here.';
+            const location = lineOf(place);
+            return typeof location === 'string' ? location : suggestionSource(location).problem;
+          },
+          suggest: (place, instruction) => {
+            const location = lineOf(place);
+            const problem = target.current?.problem(place);
+            const lines = typeof location === 'string' ? undefined : suggestionSource(location).lines;
+            if (problem || typeof location === 'string' || !lines || !source) {
+              toast.add({ title: 'Can’t suggest a change here', description: problem ?? 'These lines can’t take a suggestion.' });
+              return;
+            }
+            setActive(location);
+            void draftSuggestion(suggestionKey(draftKeyOf(location)), {
+              url: source.url,
+              path: source.path,
+              baseSha: source.baseSha,
+              headSha: source.headSha,
+              startLine: location.line,
+              line: location.line,
+              lines: [...lines],
+              ...(instruction ? { instruction } : {}),
+              ...suggestionChat,
+            });
+          },
+        }
+      : undefined;
+  const suggestable = !!target.current;
+  useEffect(() => {
+    if (!suggestable) return;
+    return registerSuggestTarget(suggestScope, {
+      problem: (place) => (target.current ? target.current.problem(place) : 'Suggestions aren’t available here.'),
+      suggest: (place, instruction) => target.current?.suggest(place, instruction),
+    });
+  }, [suggestScope, suggestable]);
   const renderAnnotation = ({ metadata: location }: DiffLineAnnotation<Location>) => (
     <div className="font-sans text-foreground text-sm">
       {notes
@@ -338,7 +408,7 @@ export function ReviewDiff({
         ))}
       {commentCallbacks && active_?.line === location.line && active_.side === location.side && (
         <InlineCommentForm
-          draftKey={`${filePath}:${slideIndex}:${location.side}:${location.line}`}
+          draftKey={draftKeyOf(location)}
           onCancel={() => setActive(null)}
           suggestionSource={suggestionSource(location)}
           onSubmit={async (body) => {
@@ -372,7 +442,7 @@ export function ReviewDiff({
     </div>
   );
   return (
-    <div ref={root} className="review-diff select-text min-w-0">
+    <div ref={root} className="review-diff select-text min-w-0" data-suggest-scope={suggestScope}>
       {model.parts && model.parts.length > 0 && (
         <ChangesDiff
           parts={model.parts}
