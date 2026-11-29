@@ -1,5 +1,6 @@
 import { checkCounts } from './pr-checks';
 import type { CiCheck } from './types';
+import type { PrStatusAnswer } from './pr-metadata-graphql';
 export interface QueueSignalRequest {
   url: string;
   headSha: string;
@@ -12,6 +13,12 @@ export interface QueueSignalOptions {
   recheckMerge?: boolean;
   /** Main only: receives the measured `rateLimit.cost` of a request this call made. */
   cost?: (cost: number) => void;
+  /**
+   * Main only: the same query also reads the first request's PR metadata and latest reviews (`PR_STATUS_FIELDS`) and
+   * hands them here, whatever head GitHub reports. That request is read even when its saved signals are fresh. Not
+   * called when this call sends no query or the query fails; the caller then reads the PR another way.
+   */
+  withPull?: (answer: PrStatusAnswer) => void;
 }
 /** How urgently the Overview reads status: `visible` while it is the shown tab in a visible window, else `background`. */
 export type OverviewStatusPriority = 'visible' | 'background';

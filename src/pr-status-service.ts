@@ -1,5 +1,5 @@
 import type { Octokit } from '@octokit/rest';
-import { githubCacheFor } from '../lib/github-client';
+import { githubCacheFor, githubRateLimit } from '../lib/github-client';
 import { aliasedGraphql } from '../lib/github-graphql-batch';
 import { isCacheRecord } from '../lib/github-cache';
 import { LATEST_REVIEW_FIELDS, parsePrUrl, summarizeLatestReviews, type LatestReviews } from '../lib/github';
@@ -10,6 +10,7 @@ import type { PrMetadata, PrStatus, ReviewSummary } from '../lib/types';
 import { withCachedCheckDetails } from './pr-checks-service';
 import { lifecycleOf, type PrLifecycle } from '../lib/pr-lifecycle';
 import { reportPrHead } from '../lib/pr-heads';
+import { prStatusFromGraph, type PrStatusAnswer } from '../lib/pr-metadata-graphql';
 
 /** A saved status core older than this is never shown; the PR waits for GitHub instead. */
 export const PR_STATUS_MAX_STALE_MS = 24 * 60 * 60_000;
@@ -111,6 +112,12 @@ export interface PrStatusDependencies {
     options: { cachedOnly?: boolean; force?: boolean }
   ) => Promise<PrChecks | undefined>;
   signals: (client: Octokit, requests: QueueSignalRequest[], options: QueueSignalOptions) => Promise<QueueSignals[]>;
+  /**
+   * The PR's metadata and latest reviews in one GraphQL request (`readPrStatusGraph`), for a read without an expected
+   * head. With one, the signals query reads them too (`withPull`). What neither gives exactly comes from `metadata`
+   * and `reviews`.
+   */
+  pull?: (client: Octokit, owner: string, repo: string, pullNumber: number) => Promise<PrStatusAnswer>;
   now?: () => number;
 }
 interface StatusRead {
@@ -119,7 +126,7 @@ interface StatusRead {
 }
 
 /** PR status reads, with a saved per-PR core that a later open can show before GitHub answers. */
-export function createPrStatusService({ metadata, reviews, checks, signals, now = Date.now }: PrStatusDependencies) {
+export function createPrStatusService({ metadata, reviews, checks, signals, pull, now = Date.now }: PrStatusDependencies) {
   const pending = new WeakMap<Octokit, Map<string, GitHubWork<StatusRead>>>();
   const preloading = new WeakMap<Octokit, Map<string, Promise<unknown>>>();
   const key = (url: string) => `pr-status:v1:${url}`;
@@ -128,27 +135,51 @@ export function createPrStatusService({ metadata, reviews, checks, signals, now 
     const version = cache?.version();
     const checkedAt = now();
     const { owner, repo, pullNumber } = parsePrUrl(url);
-    // Checks and signals need only the head SHA. With the queue's head, they start beside the metadata read.
-    const secondStage = (headSha: string) => {
+    // Checks and signals need only the head SHA. With the queue's head, they start at once, and the signals query
+    // also reads the PR's metadata and latest reviews: two requests in one step.
+    const secondStage = (headSha: string, withPull?: (answer: PrStatusAnswer) => void) => {
       let ciError: string | undefined;
-      return Promise.all([
+      const signalRead = signals(client, [{ url, headSha }], { force, active: true, ...(withPull ? { withPull } : {}) });
+      const all = Promise.all([
         checks(client, { url, headSha }, { force }).catch((error: unknown) => {
           ciError = error instanceof Error ? error.message : String(error);
           return undefined;
         }),
-        signals(client, [{ url, headSha }], { force, active: true }),
+        signalRead,
       ]).then(([checkSnapshot, [prSignals]]) => ({ checkSnapshot, prSignals, ciError }));
+      return { signalRead, all };
     };
-    const speculative = expectedHead ? secondStage(expectedHead) : undefined;
-    void speculative?.catch(() => {});
-    const [prData, reviewSummary] = await Promise.all([
-      metadata(client, owner, repo, pullNumber, force),
-      reviews(client, owner, repo, pullNumber),
-    ]);
+    /** Whatever the GraphQL answer cannot give exactly, or at all, is read through REST and the reviews query. */
+    const fill = (answer: PrStatusAnswer | undefined) => {
+      // A rate limit stops the read; it is never answered with more requests.
+      if (answer?.limited) throw answer.limited;
+      const known = prStatusFromGraph(client, answer);
+      return Promise.all([
+        known.metadata ?? metadata(client, owner, repo, pullNumber, force),
+        known.reviewSummary ?? reviews(client, owner, repo, pullNumber),
+      ]);
+    };
+    // The PR read resolves as soon as the signals query has answered, before any superseded-run checks it reads after.
+    let pulled!: (answer: PrStatusAnswer | undefined) => void;
+    const answered = new Promise<PrStatusAnswer | undefined>((resolve) => {
+      pulled = resolve;
+    });
+    const speculative = expectedHead ? secondStage(expectedHead, pull ? pulled : undefined) : undefined;
+    void speculative?.all.catch(() => {});
+    if (speculative) void speculative.signalRead.then(() => pulled(undefined), () => pulled(undefined));
+    const [prData, reviewSummary] = await (speculative
+      ? answered.then(fill)
+      : pull
+        ? pull(client, owner, repo, pullNumber).then(fill, (error: unknown) => {
+            const limited = githubRateLimit(error);
+            if (limited) throw limited;
+            return fill(undefined);
+          })
+        : fill(undefined));
     // A moved head discards the speculative results; they never describe another revision.
     const { checkSnapshot, prSignals, ciError } = await (speculative && prData.headSha === expectedHead
-      ? speculative
-      : secondStage(prData.headSha));
+      ? speculative.all
+      : secondStage(prData.headSha).all);
     const core: StatusCore = {
       labels: prData.labels,
       isDraft: prData.isDraft,
