@@ -2804,6 +2804,11 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
    ring's blue with a dark check when checked. */
 .changes-file-actions label { display:inline-flex; align-items:center; gap:6px; height:32px; padding-inline:6px; border-radius:6px; color:var(--file-fg); line-height:1; white-space:nowrap; cursor:pointer; }
 .changes-file-actions label:hover { background:var(--file-hover); }
+/* Open in editor (#405 phase 2): the line menu wraps the code without a box of its own. */
+.changes-code-menu { display:contents; }
+.open-in-editor-dialog { max-width:480px; }
+.open-in-editor-dialog code { font-family:var(--font-mono); font-size:inherit; overflow-wrap:anywhere; }
+.open-in-editor-hint { margin:0; font-size:var(--type-caption); color:var(--muted-foreground); }
 .changes-file-actions input[type=checkbox] { appearance:none; display:inline-grid; place-content:center; flex:none; width:15px; height:15px; margin:0; border:1.5px solid var(--file-control-line); border-radius:4px; background:transparent; cursor:pointer; }
 .changes-file-actions input[type=checkbox]::before { content:''; width:9px; height:9px; background:var(--file-bg); clip-path:polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%); transform:scale(0); }
 .changes-file-actions input[type=checkbox]:checked { border-color:var(--code-ring); background:var(--code-ring); }

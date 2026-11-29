@@ -464,6 +464,8 @@ export interface Preferences {
   diffAppearance?: import('./review-diff').DiffAppearance;
   /** Settings › Appearance › Code intelligence. See lib/code-intelligence.ts. */
   codeIntelligence?: import('./code-intelligence').CodeIntelligencePreferences;
+  /** Settings › Integrations › Editor: what Open in editor launches. See lib/editor-preference.ts. */
+  editor?: import('./editor-preference').EditorPreference;
   showInlineExplanations?: boolean;
   /** Settings › Review › "Show changed symbols in the file tree" (Beta): on unless false. See lib/tree-symbols.ts. */
   treeSymbols?: boolean;

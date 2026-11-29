@@ -1095,6 +1095,11 @@ const mocks = {
     return () => window.removeEventListener('fixture-workbench-change', listener);
   },
   getLocalClones: async () => [],
+  // Open in editor (#405): no linked clone unless a suite mocks it. Calls are kept for the suite to read.
+  openInEditor: (request: import('../../lib/editor-preference').OpenInEditorRequest) => {
+    ((window as unknown as { fixtureEditorCalls?: unknown[] }).fixtureEditorCalls ??= []).push(request);
+    return Promise.resolve({ status: 'no-clone' as const, repo: request.repo });
+  },
   connectLocalClone: () => Promise.resolve([]),
   disconnectLocalClone: () => Promise.resolve([]),
   loadPreferences: () => Promise.resolve(prefs),

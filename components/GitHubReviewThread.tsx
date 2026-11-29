@@ -3,7 +3,9 @@ import { Button } from './ui/button';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { GitHubAuthor } from './GitHubAuthor';
 import { readSessionDraft, useSessionDraft, useSessionDraftId, writeSessionDraft } from '../lib/session-drafts';
-import { useId, useState, useRef, useEffect } from 'react';
+import { useContext, useId, useState, useRef, useEffect } from 'react';
+import { EditorPrContext } from '../lib/open-in-editor';
+import { OpenInEditorThreadAction } from './OpenInEditor';
 import { optimisticWrite, useWriteInFlight } from '../lib/write-failures';
 import { WriteFailureNotice } from './WriteFailureNotice';
 import { MessageSquare, Check, ChevronRight } from 'lucide-react';
@@ -159,9 +161,15 @@ export function GitHubReviewThread({
         {label}
       </button>
     );
+  // Open in editor (#405 phase 2), inside a PR's diff: the thread's file at its line.
+  const editorPr = useContext(EditorPrContext);
+  const editorLine = thread.line ?? thread.startLine;
   const actions = (
     <div className="github-thread-actions" aria-label="Thread actions">
       {onOpenFeedback && actionButton('Address feedback', onOpenFeedback)}
+      {editorPr && editorLine && thread.diffSide !== 'LEFT' && (
+        <OpenInEditorThreadAction target={{ ...editorPr, path: thread.path, line: editorLine }} large={!!actionContainer} />
+      )}
       {!replying && actionButton('Reply', () => setReplying(true))}
       {replying && actionContainer && (
         <>
