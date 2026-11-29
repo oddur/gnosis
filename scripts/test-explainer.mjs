@@ -1,5 +1,11 @@
 import { build } from 'esbuild';
-import { electronTestShim, suiteExitCode, suiteResultVariable } from './electron-test-build.mjs';
+import {
+  electronTestShim,
+  exitWhenHeld,
+  removeDetached,
+  suiteExitCode,
+  suiteResultVariable,
+} from './electron-test-build.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -54,5 +60,7 @@ try {
   });
   if (suiteExitCode(code, env[suiteResultVariable]) !== 0) process.exitCode = 1;
 } finally {
-  fs.rmSync(dir, { recursive: true, force: true });
+  // Neither the cleanup nor a handle left open may hold the runner after the suite ended (#447).
+  removeDetached(dir);
+  exitWhenHeld();
 }
