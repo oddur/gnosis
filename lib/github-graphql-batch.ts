@@ -184,3 +184,63 @@ export async function readBlobs(client: Octokit, requests: readonly BlobRequest[
   }
   return answers;
 }
+
+/** `history(path:)` connections per query. Each walks the commit graph for one path, so a query keeps few. */
+export const HISTORY_PATHS_PER_QUERY = 50;
+
+export type PathHistory = { oid: string; committedDate: string }[];
+
+/**
+ * Each path's history from `commit`, newest first, at most `first` commits per path: aliased
+ * `history(path:, first:)` connections on one commit, 50 per query and two queries at once, answers in `paths` order.
+ * A path whose alias failed answers `failed`; every path of a query that failed outright does too. `commit` being
+ * absent answers `absent` for all. Throws a rate limit, and the abort when `signal` is aborted.
+ */
+export async function readPathHistories(
+  client: Octokit,
+  owner: string,
+  repo: string,
+  commit: string,
+  paths: readonly string[],
+  first: number,
+  signal?: AbortSignal
+): Promise<(PathHistory | 'failed' | 'absent')[]> {
+  const answers = new Array<PathHistory | 'failed' | 'absent'>(paths.length);
+  const indexed = paths.map((path, index) => ({ path, index }));
+  type Response = { repository?: { at?: Record<string, { nodes?: PathHistory | null } | null> | null } | null };
+  await mapBounded(chunked(indexed, HISTORY_PATHS_PER_QUERY), QUERIES_AT_ONCE, async (batch) => {
+    signal?.throwIfAborted();
+    const fields = batch
+      .map(
+        ({ path }, h) => `h${h}: history(path:${JSON.stringify(path)}, first:${first}) { nodes { oid committedDate } }`
+      )
+      .join(' ');
+    let answer: AliasedAnswer<Response> | undefined;
+    try {
+      answer = await aliasedGraphql<Response>(
+        client,
+        `query($owner:String!,$name:String!){ rateLimit { cost } repository(owner:$owner,name:$name){
+          at: object(expression:${JSON.stringify(commit)}) { ... on Commit { ${fields} } }
+        } }`,
+        { owner, name: repo, ...(signal ? { request: { signal } } : {}) }
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      const limited = githubRateLimit(error);
+      if (limited) throw limited;
+    }
+    const at = answer?.data.repository?.at;
+    // An error at the alias, under it, or at a field above it (the repository, the commit) fails the alias.
+    const failed = (path: string[]) =>
+      !answer ||
+      answer.failed(...path) ||
+      answer.errorPaths.some((p) => p.length < path.length && p.every((k, i) => path[i] === k));
+    for (const [h, { index }] of batch.entries()) {
+      const nodes = at?.[`h${h}`]?.nodes;
+      if (failed(['repository', 'at', `h${h}`]) || at === undefined) answers[index] = 'failed';
+      else if (at === null) answers[index] = 'absent';
+      else answers[index] = Array.isArray(nodes) ? nodes : 'failed';
+    }
+  });
+  return answers;
+}
