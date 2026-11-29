@@ -20,8 +20,8 @@
 const VERSION = 'v1';
 
 /**
- * A digest of the exact patch text: its length and two independent 32-bit hashes (cyrb53's mixing, kept to 64 bits).
- * Two different patches share a digest only by a 64-bit collision at the same length.
+ * A digest of the exact patch text: its length and a cyrb53-style hash (about 53 bits of mixing, written as 16 hex
+ * digits). Not cryptographic; two different patches of the same length share a digest only by a hash collision.
  */
 export function patchDigest(patch: string): string {
   let h1 = 0xdeadbeef ^ patch.length,
@@ -47,7 +47,7 @@ export interface DiffRenderKeyInput {
   lang?: string;
   /** The diff's options set `gnosisFlatTokens` (lib/token-gradient.ts). */
   flatTokens: boolean;
-  /** The diff's `overflow` option: lines are flattened only when they do not wrap. */
+  /** The diff's `overflow` option: lines are flattened only when they do not wrap. Only that matters to the key. */
   overflow: string | undefined;
   /** Pierre's `disableLineMatching` parse option, if the patch was parsed with it. */
   disableLineMatching?: boolean;
@@ -57,5 +57,5 @@ export interface DiffRenderKeyInput {
 export function diffRenderCacheKey(input: DiffRenderKeyInput): string {
   const identity = JSON.stringify([input.name, input.prevName ?? null, input.lang ?? null]);
   const flat = input.flatTokens && input.overflow !== 'wrap' ? 'flat' : 'spans';
-  return `gnosis-diff:${VERSION}:${input.digest}:${flat}:${input.overflow ?? 'default'}:${input.disableLineMatching ? 'raw' : 'matched'}:${identity}`;
+  return `gnosis-diff:${VERSION}:${input.digest}:${flat}:${input.disableLineMatching ? 'raw' : 'matched'}:${identity}`;
 }

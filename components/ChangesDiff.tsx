@@ -7,7 +7,7 @@ import {
   hunkSlices,
   type DiffSlice,
   hunkCounts,
-  hunkFingerprint,
+  sliceCacheId,
   hunkRange,
   placeOfLine,
   newLineAt,
@@ -1732,9 +1732,8 @@ export function ChangesDiff<A>({
     const result = parts.map((part) => {
       if (part.kind === 'gap') return part;
       const { hunk } = part;
-      // The rows' fingerprint is part of the id: a hunk whose lines changed but not their count (a conflict's Keep or
-      // proposal in the Conflicts view) must never reuse slices that show the old text.
-      const id = `${part.key}|${hunk.oldStart}|${hunk.newStart}|${hunk.rows.length}|${hunk.noEofOld}|${hunk.noEofNew}|${hunkFingerprint(hunk.rows)}`;
+      // Slices are reused only for the same rows of the same file (sliceCacheId).
+      const id = sliceCacheId(part.key, hunk, file);
       const slices = cache.current.get(id) ?? hunkSlices(part.key, hunk, file, parse);
       next.set(id, slices);
       return {

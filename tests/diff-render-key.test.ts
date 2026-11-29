@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type { FileDiffMetadata } from '@pierre/diffs';
 import type { DiffRow, GapHunk } from '../lib/diff-gaps';
 import { diffRenderCacheKey, patchDigest, type DiffRenderKeyInput } from '../lib/diff-render-key';
-import { hunkSlices } from '../lib/diff-gaps';
+import { hunkSlices, sliceCacheId } from '../lib/diff-gaps';
 
 const PATCH = 'diff --git a/source b/source\n--- a/source\n+++ b/source\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n';
 const base: DiffRenderKeyInput = { digest: patchDigest(PATCH), name: 'src/a.ts', flatTokens: true, overflow: 'scroll' };
@@ -56,7 +56,9 @@ void test('a flattened render and a wrapped render never share a key', () => {
   const flat = diffRenderCacheKey({ ...base, flatTokens: true, overflow: 'scroll' });
   assert.notEqual(flat, diffRenderCacheKey({ ...base, flatTokens: true, overflow: 'wrap' }));
   assert.notEqual(flat, diffRenderCacheKey({ ...base, flatTokens: false, overflow: 'scroll' }));
-  assert.notEqual(flat, diffRenderCacheKey({ ...base, flatTokens: true, overflow: undefined }));
+  // Overflow matters only through flattening: scroll and the default render the same lines.
+  assert.equal(flat, diffRenderCacheKey({ ...base, flatTokens: true, overflow: undefined }));
+  assert.equal(diffRenderCacheKey({ ...base, flatTokens: false, overflow: 'wrap' }), diffRenderCacheKey({ ...base, flatTokens: false, overflow: 'scroll' }));
 });
 
 void test('hunk slices carry the digest of the exact patch each one parsed', () => {
@@ -81,4 +83,20 @@ void test('hunk slices carry the digest of the exact patch each one parsed', () 
   const rows: DiffRow[] = Array.from({ length: 500 }, (_, i) => ({ type: '+', text: `line ${i % 3}` }));
   const windows = hunkSlices('h1', { oldStart: 0, newStart: 1, rows, noEofOld: false, noEofNew: false }, { name: 'src/a.ts', status: 'added' }, parse, 200, 200);
   assert.equal(new Set(windows.map((w) => w.digest)).size, windows.length);
+});
+
+void test('slices are reused only for the same rows of the same file', () => {
+  const rows: DiffRow[] = [{ type: ' ', text: 'a' }, { type: '+', text: 'b' }];
+  const hunk: GapHunk = { oldStart: 1, newStart: 1, rows, noEofOld: false, noEofNew: false };
+  const id = sliceCacheId('h0', hunk, { name: 'src/a.ts' });
+  assert.equal(sliceCacheId('h0', { ...hunk, rows: [...rows] }, { name: 'src/a.ts' }), id);
+  const others = [
+    sliceCacheId('h0', hunk, { name: 'src/a.py' }), // another grammar
+    sliceCacheId('h0', hunk, { name: 'src/a.ts', prevName: 'src/old.ts' }),
+    sliceCacheId('h0', hunk, { name: 'src/a.ts', status: 'added' }), // another patch prefix
+    sliceCacheId('h0', { ...hunk, rows: [rows[0], { type: '+', text: 'c' }] }, { name: 'src/a.ts' }),
+    sliceCacheId('h0', { ...hunk, newStart: 2 }, { name: 'src/a.ts' }),
+    sliceCacheId('h1', hunk, { name: 'src/a.ts' }),
+  ];
+  assert.equal(new Set([id, ...others]).size, others.length + 1);
 });

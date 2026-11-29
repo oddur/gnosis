@@ -634,6 +634,17 @@ export function hunkFingerprint(rows: readonly { type: string; text: string }[])
 }
 
 /**
+ * The id under which ChangesDiff reuses a hunk's slices. The rows' fingerprint is part of it: a hunk whose lines
+ * changed but not their count (a conflict's Keep or proposal in the Conflicts view) must never reuse slices that show
+ * the old text. So are the file's name, previous name and status, which hunkSlices bakes into each slice's diff, patch
+ * prefix and render-cache key: a diff that stays mounted while its file changes (a.ts to a.py) must parse again.
+ */
+export function sliceCacheId(key: string, hunk: GapHunk, file: { name: string; prevName?: string; status?: string }): string {
+  const identity = JSON.stringify([file.name, file.prevName ?? null, file.status ?? null]);
+  return `${key}|${hunk.oldStart}|${hunk.newStart}|${hunk.rows.length}|${hunk.noEofOld}|${hunk.noEofNew}|${hunkFingerprint(hunk.rows)}|${identity}`;
+}
+
+/**
  * A hunk as one or more diffs for Pierre. A hunk longer than `limit` rows renders as slices of `size` rows, like the
  * Explanation view's (lib/review-diff.ts), so slices outside the viewport skip style and layout (#353). Source
  * numbers are kept, so line numbers, comments and jumps still address the original lines.
