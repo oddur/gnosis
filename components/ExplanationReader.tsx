@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -142,12 +143,15 @@ export function ExplanationReader({
           id: slide.id,
           title: slide.title,
           files: paths.size,
+          // A topic whose hunks an earlier section owns shows its code there (#560), so it is not "No code".
+          shownIn: slide.shownIn ?? [],
           viewed,
           done: paths.size > 0 && viewed === paths.size,
         };
       }),
     [review, viewedFiles]
   );
+  const outlineHeading = useId();
   const hasOutline = outline.length > 1;
   const overviewContext = (
     <>
@@ -271,8 +275,8 @@ export function ExplanationReader({
             reading help and review context follow the outline there. */}
         {hasOutline && (
           <div className="explanation-overview-aside">
-            <nav className="explanation-outline" aria-labelledby="explanation-outline-heading">
-              <h3 id="explanation-outline-heading">In this explanation</h3>
+            <nav className="explanation-outline" aria-labelledby={outlineHeading}>
+              <h3 id={outlineHeading}>In this explanation</h3>
               <ol>
                 {outline.map((row, i) => (
                   <li key={row.id}>
@@ -285,7 +289,11 @@ export function ExplanationReader({
                             <Check size={14} aria-hidden="true" /> Viewed
                           </>
                         ) : row.files === 0 ? (
-                          'No code'
+                          row.shownIn.length ? (
+                            `Code in ${row.shownIn.length === 1 ? 'section' : 'sections'} ${row.shownIn.join(', ')}`
+                          ) : (
+                            'No code'
+                          )
                         ) : row.viewed > 0 ? (
                           `${row.viewed} of ${row.files} viewed`
                         ) : (
