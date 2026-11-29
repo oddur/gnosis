@@ -25,6 +25,7 @@ ${REVIEW_PROSE_DIRECTIVE}
 - Cut a sentence only if the reader can still explain the behavior and its limits without it. Tests belong here when their setup or assertion supplies distinct evidence; do not repeat the production rule just to mention its test. Ordinary configuration values and output names need no prose unless they explain a consequence.
 - Keep useful wording unchanged. Make the smallest edits that remove repetition or correct misunderstanding. Do not replace explanations with a field inventory, manufacture new notes, or shorten to a word count. Use short Markdown bullets for distinct points. If necessary detail has no useful inline home, retain it in the narrative.
 - Do not add routine disclaimers about tests not being run, paths not covered, or behavior at other times. State what a test asserts. Mention a limitation only when the reader would otherwise misunderstand the actual change.
+- Keep every \`\`\`excerpt fenced block byte-for-byte, in its place beside the text it illustrates. You may remove one with its paragraph; never add, edit, or move one.
 - Do not add review suggestions, verification checklists, new topics, or a critique report. Do not change the diagram's story or claim that you verified a diagram; this pass edits text only.
 
 Return raw JSON: {"edits":[{"chapter":0,"evidence":[42,43],"narrative":"replacement Markdown","annotations":[{"index":0,"text":"replacement insight"}]}]}.

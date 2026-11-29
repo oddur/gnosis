@@ -12,6 +12,7 @@ import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRE
 import { normalizeDiagramBrief } from './diagram-spec';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
 import { INLINE_EXPLANATION_DIRECTIVE, numberExplanationDiffs } from './inline-explanations';
+import { EXCERPT_DIRECTIVE } from './explanation-excerpts';
 import { getProvider } from './provider';
 import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
@@ -31,6 +32,8 @@ Guidelines for producing a great review guide:
 ${REVIEW_OVERVIEW_DIRECTIVE}
 
 ${SLIDE_NARRATIVE_DIRECTIVE}
+
+${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds.
 
 ${CHAPTER_GROUPING_DIRECTIVE}
 
@@ -505,6 +508,7 @@ ${REVIEW_PROSE_DIRECTIVE}
 
 ${SLIDE_NARRATIVE_DIRECTIVE}
 
+${EXCERPT_DIRECTIVE}
 REVIEW CHECKS: The reviewer has read your narrative — give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative or inlineExplanations.
 
 Each check must:

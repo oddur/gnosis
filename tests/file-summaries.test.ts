@@ -5,6 +5,7 @@ import { generateReviewGuide, generateSlide } from '../lib/agent';
 import { getProvider, type GenerateOptions } from '../lib/provider';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 import { INLINE_EXPLANATION_DIRECTIVE } from '../lib/inline-explanations';
+import { EXCERPT_DIRECTIVE } from '../lib/explanation-excerpts';
 
 void test('file summaries keep exact stack source identity and tolerate old or malformed reviews', () => {
   const hunks = [{ filePath: 'PR-121/src/queue.ts' }, { filePath: 'PR-122/src/queue.ts' }];
@@ -62,6 +63,7 @@ void test('both review generation paths request and retain file header summaries
     assert.match(options.systemPrompt, /THIS topic/);
     assert.match(options.content, /"fileSummaries"/);
     assert.ok(options.systemPrompt.includes(INLINE_EXPLANATION_DIRECTIVE));
+    assert.ok(options.systemPrompt.includes(EXCERPT_DIRECTIVE));
     assert.match(options.content, /"inlineExplanations"/);
     return Promise.resolve(JSON.stringify(responses.shift()));
   });

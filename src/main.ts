@@ -190,6 +190,7 @@ import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview 
 import { buildArchive, parseArchive } from '../lib/review-archive';
 import { normalizeFileSummaries } from '../lib/file-summaries';
 import { normalizeInlineExplanations, resolveGeneratedInlineExplanations } from '../lib/inline-explanations';
+import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
@@ -3165,7 +3166,7 @@ async function runBackgroundGeneration(
               importance: topic.importance,
             } satisfies Slide;
             // A finished topic can be read at once. Its draft shows the inline notes that will display.
-            explanationBuilds.topicWritten(reviewId, { ...slide, inlineExplanations: resolveGeneratedInlineExplanations(slide.inlineExplanations, slide.diffHunks, allChangedFiles) });
+            explanationBuilds.topicWritten(reviewId, { ...slide, narrative: normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks), inlineExplanations: resolveGeneratedInlineExplanations(slide.inlineExplanations, slide.diffHunks, allChangedFiles) });
             explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'done' });
             reportReviewPhase({reviewId,phase:'Writing topics',completed:completedSections,total:sortedTopics.length});
             return slide;
@@ -3281,8 +3282,10 @@ async function runBackgroundGeneration(
     }
 
     // The editor can remove narrative detail only when its inline explanation will actually display.
+    // Code excerpts in a narrative show only lines of its own hunks (lib/explanation-excerpts.ts); the rest go.
     for (const slide of resolvedSlides) {
       slide.inlineExplanations = resolveGeneratedInlineExplanations(slide.inlineExplanations, slide.diffHunks, allChangedFiles);
+      slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
     resolvedSlides = await refineExplanationText({
@@ -3355,6 +3358,8 @@ async function runBackgroundGeneration(
     const fileMetadata = optionalMetadata.finish();
     for (const slide of resolvedSlides) {
       slide.inlineExplanations = normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, fileMetadata);
+      // Again after the text edit, which may have changed an excerpt.
+      slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
     }
 
     const reviewGuide: ReviewGuide = {

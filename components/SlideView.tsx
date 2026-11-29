@@ -32,6 +32,8 @@ import {
 } from '@/lib/slide-file-groups';
 import { ReviewFileHeader } from './ReviewFileHeader';
 import { MovedSliceNote } from './MovedSliceNote';
+import { ExplanationExcerpt } from './ExplanationExcerpt';
+import { ExcerptContext } from './excerpt-context';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
 import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -670,6 +672,20 @@ export function SlideView({
   // modes can render the same narrative and diff content without
   // duplicating JSX. The layout wrapper changes; the content doesn't.
 
+  // An ```excerpt fence in the narrative shows its lines from this section's own hunks (lib/explanation-excerpts.ts).
+  const renderExcerpt = useCallback(
+    (body: string) => (
+      <ExplanationExcerpt
+        body={body}
+        hunks={slide.diffHunks}
+        review={review}
+        appearance={diffAppearance}
+        onInspectCode={onInspectCode}
+      />
+    ),
+    [slide.diffHunks, review, diffAppearance, onInspectCode]
+  );
+
   const narrativeContent = (
     <div className="review-narrative px-8 py-10 flex flex-col gap-6">
       {!presentation && (
@@ -687,7 +703,9 @@ export function SlideView({
 
       <h2 className="slide-title select-text">{slide.title}</h2>
 
-      <Markdown className="slide-prose select-text">{slide.narrative}</Markdown>
+      <ExcerptContext.Provider value={renderExcerpt}>
+        <Markdown className="slide-prose select-text">{slide.narrative}</Markdown>
+      </ExcerptContext.Provider>
 
       {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (
         <DeferredDiagram enabled={presentation === 'narrative'}>

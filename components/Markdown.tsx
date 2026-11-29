@@ -3,7 +3,7 @@ import { LoadingIndicator } from './LoadingState';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Components } from 'react-markdown';
-import { Children, isValidElement, memo, useMemo, useState, type ComponentProps } from 'react';
+import { Children, isValidElement, memo, useContext, useMemo, useState, type ComponentProps } from 'react';
 import type { PluggableList } from 'unified';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
@@ -15,6 +15,7 @@ import { scopeMarkdownHeadings } from '../lib/markdown-headings';
 import { MermaidDiagram } from './MermaidDiagram';
 import { D2Diagram } from './D2Diagram';
 import { countRender } from '../lib/render-count';
+import { ExcerptContext } from './excerpt-context';
 
 interface Props {
   children: string;
@@ -71,6 +72,27 @@ export function MarkdownImage({
   );
 }
 
+/**
+ * A fenced block. In an Explanation section's narrative an ```excerpt fence shows the section's own lines
+ * (ExplanationExcerpt, through ExcerptContext); everywhere else it is plain code, as any other fence.
+ */
+function MarkdownCodeBlock({ children }: ComponentProps<'pre'>) {
+  const renderExcerpt = useContext(ExcerptContext);
+  const code = Children.toArray(children)[0];
+  if (
+    renderExcerpt &&
+    isValidElement<ComponentProps<'code'>>(code) &&
+    code.props.className?.split(/\s+/).includes('language-excerpt') &&
+    typeof code.props.children === 'string'
+  )
+    return renderExcerpt(code.props.children);
+  return (
+    <pre className="markdown-code-block" tabIndex={0} aria-label="Code block">
+      {children}
+    </pre>
+  );
+}
+
 // Shared reading roles keep heading hierarchy consistent across Markdown surfaces.
 // Code uses the selected monospace family; prose follows its reading container.
 const components: Components = {
@@ -108,11 +130,7 @@ const components: Components = {
       {children}
     </code>
   ),
-  pre: ({ children }) => (
-    <pre className="markdown-code-block" tabIndex={0} aria-label="Code block">
-      {children}
-    </pre>
-  ),
+  pre: MarkdownCodeBlock,
   table: ({ children }) => (
     <div className="overflow-x-auto my-3 last:mb-0" role="region" aria-label="Scrollable table" tabIndex={0}>
       <table className="min-w-full text-sm border-collapse">{children}</table>

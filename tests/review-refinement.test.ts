@@ -87,6 +87,7 @@ void test('edit call uses selected model and source in isolation, never sends di
   assert.ok(calls[0].content.includes('[S2]'));
   assert.ok(!calls[0].content.includes('svgIllustration'));
   assert.ok(calls[0].systemPrompt.includes('Use short bullets.'));
+  assert.ok(calls[0].systemPrompt.includes('Keep every ```excerpt fenced block byte-for-byte'));
 });
 
 void test('failed or invalid optional edits retain drafts without retry; oversized source is not silently truncated', async () => {
