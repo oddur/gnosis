@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, setViewport } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,6 +51,8 @@ void app.whenReady().then(async () => {
       win,
       new URL('/tests/fixtures/suggestions-chat.html', process.env.GNOSIS_WORKBENCH_URL).href
     );
+    // CI desktops may be narrower than the window (Windows: 1024 px): lay the fixture out at a known size.
+    await setViewport(win, 1280, 900);
     await wait("!!document.querySelector('#drafted textarea')");
     const composed =
       '```suggestion\n  const items = load();\n  if (!items.length) return undefined;\n  return items[0];\n```\n';
