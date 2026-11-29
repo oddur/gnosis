@@ -352,6 +352,41 @@ if (parityScenario) {
     ],
   };
 }
+// Section symbols (components/SectionSymbols.tsx): with `?explanation-symbols`, the first parity topic also adds a file
+// of many definitions and deletes a file, so its line under the prose names added, modified and removed symbols, and
+// folds the rest behind "+N more". Both parse from their patches, as an added or deleted file's diff does.
+if (parityScenario && new URLSearchParams(location.search).has('explanation-symbols')) {
+  const busPath = prefix + 'src/command-bus.ts';
+  const bus = [
+    'export class CommandBus {',
+    '  private handlers = new Map<string, () => void>();',
+    '  register(name: string, handler: () => void) {',
+    '    this.handlers.set(name, handler);',
+    '  }',
+    '  dispatch(name: string) {',
+    '    this.handlers.get(name)?.();',
+    '  }',
+    '}',
+    ...['createBus', 'drainQueue', 'retryCommand', 'cancelCommand', 'pauseWorker', 'resumeWorker', 'measureLatency', 'adjustBatch', 'flushPending'].flatMap(
+      (name) => ['', `export function ${name}(): number {`, '  return 0;', '}']
+    ),
+  ];
+  const legacyPath = prefix + 'src/legacy-dispatch.ts';
+  const legacy = ['export function runDirect(command: string) {', '  return command;', '}'];
+  (review.changedFiles ??= []).push(
+    { filename: busPath, status: 'added', additions: bus.length, deletions: 0 },
+    { filename: legacyPath, status: 'deleted', additions: 0, deletions: legacy.length }
+  );
+  review.slides[0] = {
+    ...review.slides[0],
+    affectedFiles: [...review.slides[0].affectedFiles, busPath, legacyPath],
+    diffHunks: [
+      ...review.slides[0].diffHunks,
+      { filePath: busPath, language: 'typescript', renderedHtml: '', hunkHeader: `@@ -0,0 +1,${bus.length} @@`, content: bus.map((line) => `+${line}`).join('\n') },
+      { filePath: legacyPath, language: 'typescript', renderedHtml: '', hunkHeader: `@@ -1,${legacy.length} +0,0 @@`, content: legacy.map((line) => `-${line}`).join('\n') },
+    ],
+  };
+}
 /** One hunk of a whole file from its patch: the lines between the patch's hunks are context from the after text. */
 function wholeFileHunk(filePath: string, patch: string, after: string[]) {
   const rows: string[] = [];

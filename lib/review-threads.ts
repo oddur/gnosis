@@ -117,6 +117,24 @@ export function threadSource(review: ReviewGuide, filePath: string) {
   };
 }
 
+/**
+ * The revision a topic's file was written against, for its diff (ReviewDiffSource): its gaps and structure read the
+ * after side Changes reads, and its parsed definitions are kept under that revision's key. Null without one.
+ */
+export function reviewDiffSource(review: ReviewGuide, filePath: string) {
+  const source = threadSource(review, filePath);
+  const previous = review.changedFiles?.find((f) => f.filename === filePath)?.previousFilename;
+  const baseSha = source?.baseSha ?? review.baseSha;
+  if (!source || !baseSha || !source.headSha) return undefined;
+  return {
+    url: source.prUrl,
+    path: source.path,
+    previousPath: previous ? sourceForPath(review, previous).path : undefined,
+    baseSha,
+    headSha: source.headSha,
+  };
+}
+
 /** Return a reason when current GitHub coordinates cannot safely label saved code. */
 export function threadPlacementReason(
   thread: GitHubReviewThread,

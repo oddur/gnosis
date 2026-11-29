@@ -51,6 +51,7 @@ import {
 } from '@/lib/review-checks';
 import { useCopyToClipboard } from '@/lib/use-copy';
 import { countRender } from '@/lib/render-count';
+import { SectionSymbols } from '@/components/SectionSymbols';
 import { extractShikiStyles, type CommentCallbacks } from '@/components/shared-diff-utils';
 import type { DiffHunk, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
 import { suggestTarget, type SelectionPlace, type SuggestionChat } from '@/lib/selection-suggest';
@@ -504,6 +505,16 @@ export function SlideView({
     }
     return groups;
   }, [slide.diffHunks, slide.affectedFiles, contextLines, owners, sectionNumber]);
+  // The section's files as its code column shows them, for the symbols it changes (SectionSymbols): every block's
+  // hunks of a file, cut to the section's ranges.
+  const inspects = !!onInspectCode;
+  const symbolFiles = useMemo(() => {
+    if (presentation !== 'narrative' || !inspects) return [];
+    const byFile = new Map<string, DiffHunk[]>();
+    for (const { filePath, hunks } of groupedHunks) byFile.set(filePath, [...(byFile.get(filePath) ?? []), ...hunks]);
+    return [...byFile].map(([filePath, hunks]) => ({ filePath, hunks }));
+  }, [presentation, inspects, groupedHunks]);
+  const symbolFileStatus = useCallback((filePath: string) => fileMetadataMap?.get(filePath)?.status, [fileMetadataMap]);
   // Per file: its blocks' keys and all of its hunks; per block: the changes its file's other blocks show.
   const files = useMemo(() => slideFiles(groupedHunks), [groupedHunks]);
   const elsewhere = useMemo(
@@ -688,6 +699,10 @@ export function SlideView({
       <h2 className="slide-title select-text">{slide.title}</h2>
 
       <Markdown className="slide-prose select-text">{slide.narrative}</Markdown>
+
+      {onInspectCode && symbolFiles.length > 0 && (
+        <SectionSymbols review={review} files={symbolFiles} fileStatus={symbolFileStatus} onGo={onInspectCode} />
+      )}
 
       {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (
         <DeferredDiagram enabled={presentation === 'narrative'}>

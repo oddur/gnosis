@@ -10,7 +10,7 @@ import type { GitHubReviewThread } from '../lib/review-threads';
 import type { DiffLineAnnotation, FileDiffOptions } from '@pierre/diffs';
 import { DIFF_HIGHLIGHTER } from '@/lib/diff-highlighter';
 import { CODE_THEMES } from '@/lib/constants';
-import { DEFAULT_DIFF_APPEARANCE, diffContextLines, prepareReviewHunk, type DiffAppearance } from '@/lib/review-diff';
+import { DEFAULT_DIFF_APPEARANCE, diffContextLines, reviewFileStatus, type DiffAppearance } from '@/lib/review-diff';
 import { useNoiseFilter } from '@/lib/use-semantic-noise';
 import { reviewGapHunks, type ReviewPin } from '@/lib/review-gap-hunks';
 import type { ElsewhereChange, HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
@@ -144,12 +144,7 @@ export function ReviewDiff({
   const root = useRef<HTMLDivElement>(null);
   // Without the file's status, a topic whose saved hunks add (or delete) the whole file is an added (or deleted) file,
   // shown as Changes shows one: unified, and whole.
-  const fileStatus = useMemo(() => {
-    if (knownStatus || !hunks.length) return knownStatus;
-    const prepared = hunks.map((hunk) => prepareReviewHunk(hunk));
-    if (!prepared.every((p) => p?.singleSide)) return undefined;
-    return prepared.every((p) => p?.lines.every((line) => line.type === 'add')) ? 'added' : 'deleted';
-  }, [knownStatus, hunks]);
+  const fileStatus = useMemo(() => reviewFileStatus(knownStatus, hunks), [knownStatus, hunks]);
   const fileComments = useMemo(() => pendingComments.filter((c) => c.filePath === filePath), [pendingComments, filePath]);
   // The new lines of GitHub's diff the topic's saved hunks show, for suggestions. Hunks without diff markers are guesses.
   const diffLines = useMemo(() => {

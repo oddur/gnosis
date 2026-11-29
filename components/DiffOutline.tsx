@@ -57,13 +57,14 @@ const useExpanded = () =>
     () => expanded
   );
 
-const MARKERS: Record<SymbolChange, { Icon: typeof SquarePlus; label: string }> = {
+export const MARKERS: Record<SymbolChange, { Icon: typeof SquarePlus; label: string }> = {
   added: { Icon: SquarePlus, label: 'Added' },
   modified: { Icon: SquareDot, label: 'Modified' },
   removed: { Icon: SquareMinus, label: 'Removed' },
 };
 
-function Marker({ change }: { change: SymbolChange }) {
+/** A symbol's change as the outline marks it, here and under an Explanation section's prose (SectionSymbols). */
+export function Marker({ change }: { change: SymbolChange }) {
   const { Icon } = MARKERS[change];
   return <Icon className="diff-outline-marker" data-change={change} size={13} strokeWidth={2} aria-hidden="true" />;
 }
