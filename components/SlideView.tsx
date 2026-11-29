@@ -34,6 +34,7 @@ import { ReviewFileHeader } from './ReviewFileHeader';
 import { MovedSliceNote } from './MovedSliceNote';
 import { ExplanationExcerpt } from './ExplanationExcerpt';
 import { ExcerptContext } from './excerpt-context';
+import { normalizeNarrativeExcerpts } from '@/lib/explanation-excerpts';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
 import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -54,14 +55,14 @@ import {
 import { useCopyToClipboard } from '@/lib/use-copy';
 import { countRender } from '@/lib/render-count';
 import { extractShikiStyles, type CommentCallbacks } from '@/components/shared-diff-utils';
-import type { DiffHunk, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
+import type { DiffHunk, DiffSide, Slide, FileMetadata, PendingReviewComment, Preferences, ReviewCheck } from '@/lib/types';
 import { suggestTarget, type SelectionPlace, type SuggestionChat } from '@/lib/selection-suggest';
 import { useChatProviderProblem } from '@/lib/use-chat-available';
 
 export interface SlideViewProps {
   presentation?: 'narrative' | 'code';
   showDiffControls?: boolean;
-  onInspectCode?: (filePath?: string, line?: number) => void;
+  onInspectCode?: (filePath?: string, line?: number, side?: DiffSide) => void;
   review?: ReviewGuide;
   chatOpen?: boolean;
   rightSlot?: ReactNode;
@@ -672,18 +673,29 @@ export function SlideView({
   // modes can render the same narrative and diff content without
   // duplicating JSX. The layout wrapper changes; the content doesn't.
 
-  // An ```excerpt fence in the narrative shows its lines from this section's own hunks (lib/explanation-excerpts.ts).
+  // An ```excerpt fence in the narrative shows its lines from this section's own hunks (lib/explanation-excerpts.ts),
+  // cut as the code column cuts them. Saved narratives are checked again here: the limit, clamps and unclosed fences.
+  const excerptScope = useMemo(
+    () => ({ context: contextLines, owners, section: sectionNumber }),
+    [contextLines, owners, sectionNumber]
+  );
+  const narrative = useMemo(
+    () => normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks, excerptScope),
+    [slide.narrative, slide.diffHunks, excerptScope]
+  );
   const renderExcerpt = useCallback(
     (body: string) => (
       <ExplanationExcerpt
         body={body}
         hunks={slide.diffHunks}
+        scope={excerptScope}
         review={review}
+        fileMetadataMap={fileMetadataMap}
         appearance={diffAppearance}
         onInspectCode={onInspectCode}
       />
     ),
-    [slide.diffHunks, review, diffAppearance, onInspectCode]
+    [slide.diffHunks, excerptScope, review, fileMetadataMap, diffAppearance, onInspectCode]
   );
 
   const narrativeContent = (
@@ -704,7 +716,7 @@ export function SlideView({
       <h2 className="slide-title select-text">{slide.title}</h2>
 
       <ExcerptContext.Provider value={renderExcerpt}>
-        <Markdown className="slide-prose select-text">{slide.narrative}</Markdown>
+        <Markdown className="slide-prose select-text">{narrative}</Markdown>
       </ExcerptContext.Provider>
 
       {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (

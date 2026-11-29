@@ -159,6 +159,53 @@ void test('narratives keep resolved excerpts clamped, drop the rest and leave ot
   const plain = 'No excerpts.\n\n```ts\nconst a = 1;\n```';
   assert.equal(normalizeNarrativeExcerpts(plain, [queue]), plain);
   assert.equal(normalizeNarrativeExcerpts('Unclosed.\n\n```excerpt\nsrc/a.ts:1', [queue]), 'Unclosed.');
+  // An unclosed fence loses its opening and reference lines only; the text after it stays.
+  assert.equal(
+    normalizeNarrativeExcerpts(`Before.\n\n\`\`\`excerpt\n${queue.filePath}:4\n\nAfter one.\n\nAfter two.`, [queue]),
+    'Before.\n\n\nAfter one.\n\nAfter two.'
+  );
+  assert.equal(normalizeNarrativeExcerpts('Before.\n```excerpt\nAfter.', [queue]), 'Before.\nAfter.');
+});
+
+void test('a dropped fence keeps the paragraphs around it apart', () => {
+  assert.equal(normalizeNarrativeExcerpts('One.\n```excerpt\nsrc/none.ts:1\n```\nTwo.', [queue]), 'One.\n\nTwo.');
+  assert.equal(normalizeNarrativeExcerpts('One.\n\n```excerpt\nsrc/none.ts:1\n```\nTwo.', [queue]), 'One.\n\nTwo.');
+  assert.equal(normalizeNarrativeExcerpts('One.\n\n```excerpt\nsrc/none.ts:1\n```\n\nTwo.', [queue]), 'One.\n\nTwo.');
+});
+
+void test('excerpts in quotes and nested lists count toward the limit', () => {
+  const fence = (prefix: string, line: number) => [`${prefix}\`\`\`excerpt`, `${prefix}${queue.filePath}:${line}`, `${prefix}\`\`\``];
+  const narrative = [
+    'Intro.',
+    ...fence('> ', 2),
+    '',
+    '- item',
+    ...fence('    ', 3),
+    '',
+    ...fence('', 4),
+  ].join('\n');
+  assert.equal(
+    normalizeNarrativeExcerpts(narrative, [queue]),
+    ['Intro.', ...fence('> ', 2), '', '- item', ...fence('    ', 3)].join('\n')
+  );
+});
+
+void test('the renderer resolves with the code column’s own context lines', () => {
+  const rows = [' a', ' b', ' c', ' d', '-old1', '+new1', ' e', ' f', ' g', ' h', ' i', '-old2', '+new2', ' j'];
+  const whole = hunk('src/s.ts', '@@ -1,13 +1,13 @@', rows.join('\n'), { lineRanges: [{ start: 11, end: 12 }], sliceId: 'x:1' });
+  const ref = { filePath: 'src/s.ts', side: 'after' as const, start: 8, end: 8 };
+  assert.ok(resolveExcerpt(ref, [whole]), 'three lines of context by default');
+  assert.equal(resolveExcerpt(ref, [whole], { context: 1 }), undefined, 'one line of context hides line 8');
+  assert.equal(resolveExcerpt({ ...ref, start: 10, end: 10 }, [whole], { context: 1 })?.start, 10);
+});
+
+void test('a cut that opens its hunk with added lines names the old line before it, not an added file', () => {
+  const opens = hunk('src/m.ts', '@@ -10,2 +10,4 @@', '+a\n+b\n c\n d');
+  assert.deepEqual(resolveExcerpt({ filePath: 'src/m.ts', side: 'after', start: 10, end: 11 }, [opens])?.hunks, [
+    { header: '@@ -9,0 +10,2 @@', content: '+a\n+b' },
+  ]);
+  const created = hunk('src/n.ts', '@@ -0,0 +1,2 @@', '+a\n+b');
+  assert.equal(resolveExcerpt({ filePath: 'src/n.ts', side: 'after', start: 1, end: 2 }, [created])?.hunks[0].header, '@@ -0,0 +1,2 @@');
 });
 
 void test('the excerpt directive names the syntax and its limits', () => {

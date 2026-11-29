@@ -33,7 +33,7 @@ ${REVIEW_OVERVIEW_DIRECTIVE}
 
 ${SLIDE_NARRATIVE_DIRECTIVE}
 
-${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds.
+${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds. A hunk listed by several slides belongs to the first of them: put its excerpts there.
 
 ${CHAPTER_GROUPING_DIRECTIVE}
 

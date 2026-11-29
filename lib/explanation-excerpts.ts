@@ -1,4 +1,4 @@
-import { rangeBlockHunks } from './explanation-ranges';
+import { rangeBlockHunks, type SliceOwners } from './explanation-ranges';
 import { peekHunks } from './review-peek';
 import { prepareReviewHunk } from './review-diff';
 import type { DiffHunk } from './types';
@@ -15,7 +15,9 @@ import type { DiffHunk } from './types';
  * lines, for code the PR deletes. The path is the exact diff path, stack prefix included.
  *
  * Fail closed: an excerpt shows only lines the section's code column shows (its hunks, cut to their ranges with the
- * context Changes shows around them). A range that overlaps those lines is clamped to the one hunk it overlaps most,
+ * context Changes shows around them: ExcerptScope). The main process checks new explanations with the default 3
+ * context lines; the renderer checks again with the reader's own context lines and the explanation's slice owners, as
+ * the code column cuts them, so an excerpt never shows a line the code beside it does not. A range that overlaps those lines is clamped to the one hunk it overlaps most,
  * then capped at EXCERPT_MAX_LINES lines on its side and EXCERPT_MAX_ROWS rows; a range that overlaps none resolves to
  * nothing, and its fence is dropped. The writer's own text inside the fence is never shown as code: only the lines
  * resolved from the PR's diff are.
@@ -41,6 +43,13 @@ export interface ExcerptReference {
   side: 'after' | 'before';
   start: number;
   end: number;
+}
+
+/** How the code column cuts the section's hunks (lib/explanation-ranges.ts `rangeBlockHunks`); main uses the defaults. */
+export interface ExcerptScope {
+  context?: number;
+  owners?: SliceOwners;
+  section?: number;
 }
 
 export interface ResolvedExcerpt extends ExcerptReference {
@@ -70,7 +79,11 @@ export function formatExcerptReference(ref: ExcerptReference): string {
  * The excerpt's lines from the section's hunks, or undefined when they are not there. Pure; the same hunks give the
  * same answer in the main process (new explanations) and the renderer (saved ones).
  */
-export function resolveExcerpt(ref: ExcerptReference, sectionHunks: readonly DiffHunk[]): ResolvedExcerpt | undefined {
+export function resolveExcerpt(
+  ref: ExcerptReference,
+  sectionHunks: readonly DiffHunk[],
+  scope: ExcerptScope = {}
+): ResolvedExcerpt | undefined {
   const own = sectionHunks.filter((hunk) => hunk.filePath === ref.filePath);
   if (!own.length) return undefined;
   const lineOf = (line: { baseLineNumber: number | null; headLineNumber: number | null }) =>
@@ -78,7 +91,7 @@ export function resolveExcerpt(ref: ExcerptReference, sectionHunks: readonly Dif
   let best:
     | { patch: string; lines: NonNullable<ReturnType<typeof prepareReviewHunk>>['lines']; hits: number }
     | undefined;
-  for (const hunk of rangeBlockHunks(own).hunks) {
+  for (const hunk of rangeBlockHunks(own, scope).hunks) {
     const prepared = prepareReviewHunk(hunk);
     if (!prepared) continue;
     const hits = prepared.lines.filter((line) => {
@@ -106,6 +119,14 @@ export function resolveExcerpt(ref: ExcerptReference, sectionHunks: readonly Dif
   }
   const hunks = peekHunks(best.patch, { side: ref.side, start, end });
   if (hunks.length !== 1) return undefined;
+  // A cut with no old lines that opens its hunk names old line 0, which reads as an added file. Name the old line
+  // before it instead, as the hunk's own header does (an insertion at a modified file's top still says 0).
+  const header = /^@@ -0,0 \+(\d+),(\d+) @@/.exec(hunks[0].header);
+  const hunkOld = /^@@ -(\d+)(?:,(\d+))? /m.exec(best.patch);
+  if (header && hunkOld && hunkOld[2] !== '0') {
+    const before = Math.max(0, Number(hunkOld[1]) - 1);
+    hunks[0] = { ...hunks[0], header: `@@ -${before},0 +${header[1]},${header[2]} @@` };
+  }
   const rows = hunks[0].content.split('\n');
   return {
     filePath: ref.filePath,
@@ -119,23 +140,38 @@ export function resolveExcerpt(ref: ExcerptReference, sectionHunks: readonly Dif
 }
 
 /** The excerpt a fence body names, resolved, or undefined. A body must be exactly one reference line. */
-export function resolveExcerptFence(body: string, sectionHunks: readonly DiffHunk[]): ResolvedExcerpt | undefined {
+export function resolveExcerptFence(
+  body: string,
+  sectionHunks: readonly DiffHunk[],
+  scope: ExcerptScope = {}
+): ResolvedExcerpt | undefined {
   const lines = body.split('\n').filter((line) => line.trim());
   if (lines.length !== 1) return undefined;
   const ref = parseExcerptReference(lines[0]);
-  return ref && resolveExcerpt(ref, sectionHunks);
+  return ref && resolveExcerpt(ref, sectionHunks, scope);
 }
 
-const FENCE_OPEN = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+/**
+ * A fence's opening line: any container prefix (blockquote markers, list indentation), the fence, its info word. The
+ * prefix lets excerpts in quotes and nested lists count toward the section's limit too.
+ */
+const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
 
 /**
  * A narrative with its excerpts checked against the section's hunks: each that resolves is rewritten to its clamped
- * range, the rest, and any past EXCERPT_MAX_PER_SECTION, are removed with their fence. Other fences are left alone.
+ * range, the rest, and any past EXCERPT_MAX_PER_SECTION, are removed with their fence. An excerpt fence that never
+ * closes loses only its opening and reference lines; the text after it stays. Other fences are left alone. The
+ * renderer runs this too, on saved narratives, so the limit holds wherever a fence sits.
  */
-export function normalizeNarrativeExcerpts(narrative: string, sectionHunks: readonly DiffHunk[]): string {
+export function normalizeNarrativeExcerpts(
+  narrative: string,
+  sectionHunks: readonly DiffHunk[],
+  scope: ExcerptScope = {}
+): string {
   if (!/excerpt/.test(narrative)) return narrative;
   const lines = narrative.split('\n');
   const out: string[] = [];
+  const blank = (line: string | undefined) => line !== undefined && !line.replace(/^(?:[ \t]*>)*/, '').trim();
   let kept = 0;
   let changed = false;
   for (let i = 0; i < lines.length; i++) {
@@ -144,27 +180,41 @@ export function normalizeNarrativeExcerpts(narrative: string, sectionHunks: read
       out.push(lines[i]);
       continue;
     }
-    const [, indent, marker, info] = open;
-    const closing = new RegExp(`^ {0,3}${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`);
+    const [, prefix, marker, info] = open;
+    const closing = new RegExp(`^(?:[ \\t]*>)*[ \\t]*${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`);
     let close = i + 1;
     while (close < lines.length && !closing.test(lines[close])) close++;
-    const block = lines.slice(i, Math.min(close + 1, lines.length));
     if (info !== 'excerpt') {
-      out.push(...block);
+      out.push(...lines.slice(i, close + 1));
       i = close;
       continue;
     }
     changed = true;
+    if (close >= lines.length) {
+      // Never closed: drop the opening and its reference line, keep what follows as text.
+      if (i + 1 < lines.length && parseExcerptReference(lines[i + 1].replace(/^(?:[ \t]*>)*/, ''))) i += 1;
+      continue;
+    }
     const resolved =
-      close < lines.length && kept < EXCERPT_MAX_PER_SECTION
-        ? resolveExcerptFence(lines.slice(i + 1, close).join('\n'), sectionHunks)
+      kept < EXCERPT_MAX_PER_SECTION
+        ? resolveExcerptFence(
+            lines
+              .slice(i + 1, close)
+              .map((line) => line.replace(/^(?:[ \t]*>)*/, ''))
+              .join('\n'),
+            sectionHunks,
+            scope
+          )
         : undefined;
     if (resolved) {
       kept++;
-      out.push(`${indent}${marker}excerpt`, `${indent}${formatExcerptReference(resolved)}`, `${indent}${marker}`);
-    } else if (out.length && !out[out.length - 1].trim() && !lines[close + 1]?.trim()) {
-      // A dropped fence takes one of its blank lines with it, so the paragraphs around it stay one gap apart.
-      out.pop();
+      out.push(`${prefix}${marker}excerpt`, `${prefix}${formatExcerptReference(resolved)}`, `${prefix}${marker}`);
+    } else if (out.length && close + 1 < lines.length) {
+      const before = blank(out[out.length - 1]),
+        after = blank(lines[close + 1]);
+      // The paragraphs around a dropped fence stay one gap apart: a blank on each side loses one, none gains one.
+      if (before && after) out.pop();
+      else if (!before && !after) out.push(prefix.replace(/[ \t]+$/, ''));
     }
     i = close;
   }
