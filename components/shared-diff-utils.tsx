@@ -2,7 +2,8 @@ import { CommentMarkdown } from './CommentMarkdown';
 import { draftSuggestionTarget, type SuggestionSource } from '../lib/suggestions';
 import { MarkdownCommentEditor } from './MarkdownCommentEditor';
 import { useSessionDraft } from '../lib/session-drafts';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
+import { useDraftedSuggestion } from './DraftedSuggestion';
 import { Pencil, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import type { PendingReviewComment, DiffSide } from '@/lib/types';
@@ -66,11 +67,28 @@ export function InlineCommentForm({
     if (pendingSave.current || !body.trim()) return;
     pendingSave.current = true;
     setSaving(true);
-    try { await onSubmit(body.trim()); setBody(''); setError(''); }
+    try { await onSubmit(body.trim()); drafted.discard(); setBody(''); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save your comment. Your text is still here.'); }
     finally {pendingSave.current = false;setSaving(false);}
   }
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // A chat-drafted suggestion for this line (#405): it goes into the text once it arrives, the caret inside it.
+  const caret = useRef<{ at: number; text: string } | undefined>(undefined);
+  const drafted = useDraftedSuggestion(draftKey, suggestionSource?.lines, body, (text, at) => {
+    caret.current = { at, text };
+    setBody(text);
+  });
+  useLayoutEffect(() => {
+    const textarea = textareaRef.current;
+    if (!caret.current || !textarea || textarea.value !== caret.current.text) return;
+    textarea.focus({ preventScroll: true });
+    textarea.setSelectionRange(caret.current.at, caret.current.at);
+    caret.current = undefined;
+  });
+  const cancel = () => {
+    drafted.discard();
+    onCancel();
+  };
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -84,7 +102,7 @@ export function InlineCommentForm({
     }
     if (e.key === 'Escape') {
       e.preventDefault();
-      onCancel();
+      cancel();
     }
   }
 
@@ -100,9 +118,10 @@ export function InlineCommentForm({
         placeholder="Leave a comment... (Cmd+Enter to add, Esc to cancel)"
         aria-label="Comment"
       />
+      {draftKey && drafted.status}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex justify-end gap-1.5 mt-1.5">
-        <Button variant="ghost" size="sm" disabled={saving} onClick={onCancel}>
+        <Button variant="ghost" size="sm" disabled={saving} onClick={cancel}>
           Cancel
         </Button>
         <Button size="sm" onClick={() => void save()} disabled={saving || !body.trim()}>

@@ -5,6 +5,7 @@ import { hasSuggestion, insertSuggestion, type SuggestionSource } from '../lib/s
 import { useSessionDraft, useSessionDraftId, writeSessionDraft } from '../lib/session-drafts';
 import { WriteFailureNotice } from './WriteFailureNotice';
 import { Button } from './ui/button';
+import { useDraftedSuggestion } from './DraftedSuggestion';
 
 export function ChangesCommentComposer({
   draftKey,
@@ -77,6 +78,11 @@ export function ChangesCommentComposer({
     textarea.setSelectionRange(caret.current.at, caret.current.at);
     caret.current = undefined;
   });
+  // Suggest a change… and Use as suggestion (#405): a chat-drafted suggestion for these lines, keyed by this draft.
+  const drafted = useDraftedSuggestion(draftKey, lines, body, (text, at) => {
+    caret.current = { at, text };
+    setBody(text);
+  });
   useEffect(() => {
     const frame = requestAnimationFrame(() => actions.current?.scrollIntoView({ block: 'nearest' }));
     return () => cancelAnimationFrame(frame);
@@ -84,6 +90,7 @@ export function ChangesCommentComposer({
   // Opened for the item under review (Enter, lib/review-comment.ts): closing hands the keyboard back, or goes on.
   const next = useRef(false);
   const cancel = () => {
+    drafted.discard();
     onCancel();
     closeReviewComment('cancelled');
   };
@@ -94,6 +101,7 @@ export function ChangesCommentComposer({
     setError('');
     try {
       await action(body.trim());
+      drafted.discard();
       setBody('');
       onCancel();
       closeReviewComment(next.current ? 'next' : 'saved');
@@ -185,6 +193,7 @@ export function ChangesCommentComposer({
           }
         }}
       />
+      {drafted.status}
       <p className="changes-comment-help">
         {destination === 'local'
           ? 'Saved on this computer, never posted to GitHub. Copy it with code context from Local notes.'

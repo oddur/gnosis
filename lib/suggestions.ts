@@ -1,4 +1,6 @@
 import { diffArrays } from 'diff';
+import { DRAFTED_SUGGESTION_CLOSE, DRAFTED_SUGGESTION_OPEN } from './chat-context';
+import { parseChatSelection } from './chat-selection';
 
 /**
  * GitHub suggestions (#405): ```suggestion blocks in a review comment, the lines they replace, and applying them to a
@@ -304,4 +306,113 @@ export function draftSuggestionTarget(draft: {
   if (draft.targetLines) return draft.targetLines.length === count ? draft.targetLines : undefined;
   if (count === 1 && draft.codeSnippet && !draft.codeSnippet.includes('\n')) return [draft.codeSnippet];
   return undefined;
+}
+
+// Chat-drafted suggestions (#405, phase 5): lib/chat-context.ts `suggestionDraftMessage` asks for them.
+
+export type DraftedSuggestionResult =
+  | { ok: true; lines: string[] }
+  | { ok: false; reason: 'missing' | 'several' | 'unclosed'; message: string };
+
+/**
+ * The replacement lines in a model's answer to a suggestion request: the lines between `<replacement>` and
+ * `</replacement>`, verbatim (fences and indentation kept; carriage returns dropped). Fails closed: no block, an
+ * unclosed one, or more than one gives no lines, since then it is not certain which text replaces the selection. An
+ * empty block is a suggestion to delete the lines.
+ */
+export function parseDraftedSuggestion(answer: string): DraftedSuggestionResult {
+  const lines = answer.split(/\r?\n/);
+  const opens: number[] = [],
+    closes: number[] = [];
+  lines.forEach((line, i) => {
+    const tag = line.trim();
+    if (tag === DRAFTED_SUGGESTION_OPEN) opens.push(i);
+    else if (tag === DRAFTED_SUGGESTION_CLOSE) closes.push(i);
+  });
+  if (!opens.length && !closes.length)
+    return { ok: false, reason: 'missing', message: 'The answer held no replacement text, so nothing was drafted.' };
+  if (opens.length > 1 || closes.length > 1)
+    return {
+      ok: false,
+      reason: 'several',
+      message: 'The answer held more than one replacement, so nothing was drafted. Try again.',
+    };
+  if (opens.length !== 1 || closes.length !== 1 || closes[0] < opens[0])
+    return { ok: false, reason: 'unclosed', message: 'The answer’s replacement text was cut off, so nothing was drafted.' };
+  return { ok: true, lines: lines.slice(opens[0] + 1, closes[0]).map((line) => line.replace(/\r$/, '')) };
+}
+
+/**
+ * The replacement a file chat answer offers for the selection: its one closed ```suggestion block. Undefined when it has
+ * none or several, so Use as suggestion never has to guess which code is meant.
+ */
+export function chatAnswerSuggestion(answer: string): string[] | undefined {
+  const blocks = parseSuggestions(answer);
+  return blocks.length === 1 && blocks[0].closed ? blocks[0].lines : undefined;
+}
+
+/**
+ * Whether code a question quoted (`code`, as the selection read it) is the whole text of `lines` and still reads so.
+ * The first line may leave out its indentation (a selection that starts at the code); every line may leave out trailing
+ * spaces and carriage returns. Nothing else may be missing: an answer written for part of a line never replaces it.
+ */
+export function selectionFitsLines(code: string, lines: readonly string[]): boolean {
+  const end = (text: string) => text.replace(/[ \t\r]+$/, '');
+  const parts = code.split('\n').map(end);
+  const target = lines.map(end);
+  if (!target.length || parts.length !== target.length) return false;
+  return parts.every((part, i) => {
+    if (part === target[i]) return true;
+    if (i > 0 || !target[i].endsWith(part)) return false;
+    return /^[ \t]*$/.test(target[i].slice(0, target[i].length - part.length)) && part.trim() !== '';
+  });
+}
+
+/** Whether a drafted suggestion's lines (`sent`, as they were asked about) are still the composer's (`current`). */
+export function draftedLinesCurrent(sent: readonly string[], current: readonly string[] | undefined): boolean {
+  if (!current || current.length !== sent.length) return false;
+  return sent.every((line, i) => line.replace(/\r$/, '') === current[i].replace(/\r$/, ''));
+}
+
+/** What Use as suggestion hands Changes: the selection's new lines, as quoted, and the answer's replacement for them. */
+export interface ChatAnswerSuggestion {
+  startLine: number;
+  line: number;
+  /** The selected code as the question quoted it, without its location line. */
+  code: string;
+  lines: string[];
+}
+type ChatTurn = { role: 'user' | 'assistant'; content: string; selection?: string; isStreaming?: boolean; error?: string; stopped?: boolean };
+/**
+ * The suggestion a file chat answer (`messages[index]`) offers for its question's selection, or undefined: the question
+ * must quote new lines of `path`, and the finished answer must hold exactly one closed ```suggestion block.
+ */
+export function answerSuggestion(messages: readonly ChatTurn[], index: number, path: string): ChatAnswerSuggestion | undefined {
+  const answer = messages.at(index),
+    question = index > 0 ? messages.at(index - 1) : undefined;
+  if (answer?.role !== 'assistant' || answer.isStreaming || answer.error || answer.stopped || !answer.content) return undefined;
+  if (question?.role !== 'user' || !question.selection) return undefined;
+  const selection = parseChatSelection(question.selection);
+  if (selection.side !== 'after' || !selection.startLine || (selection.path && selection.path !== path)) return undefined;
+  const lines = chatAnswerSuggestion(answer.content);
+  if (!lines) return undefined;
+  return { startLine: selection.startLine, line: selection.endLine ?? selection.startLine, code: selection.code, lines };
+}
+
+/**
+ * `text` with its first suggestion block replaced by one of `lines` (a newer draft of the same change), or with one added
+ * at the end when it has none. `caret` is at the end of the new block's last line, as `insertSuggestion` puts it.
+ */
+export function replaceSuggestion(text: string, lines: readonly string[]) {
+  const block = parseSuggestions(text).at(0);
+  if (!block) return insertSuggestion(text.trimEnd(), lines);
+  const rows = text.split('\n');
+  const fresh = suggestionBody(lines).split('\n');
+  const before = rows.slice(0, block.start).join('\n');
+  const start = block.start ? before.length + 1 : 0;
+  const next = [...rows.slice(0, block.start), ...fresh, ...rows.slice(block.end + 1)].join('\n');
+  const inner = fresh.slice(0, -1).join('\n');
+  // The end of the last replacement line; for an empty block, the start of the closing fence.
+  const caret = start + (lines.length ? inner.length : inner.length + 1);
+  return { text: next, caret, start };
 }

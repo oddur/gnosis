@@ -111,6 +111,28 @@ export interface FileChatRequest extends PrFileRequest {
   /** Tokens of PR-wide context to send (lib/chat-pr-context.ts). */
   contextTokens?: number;
 }
+/**
+ * Ask the model to draft a suggestion (#405, phase 5): replacement text for exactly the new-side lines
+ * `startLine`..`line` of the file, as `lines` read at `headSha`. The answer comes back between the tags of
+ * lib/suggestions.ts `parseDraftedSuggestion`, and only ever lands in the comment composer as an unsaved draft.
+ */
+export interface SuggestionDraftRequest extends PrFileRequest {
+  requestId?: string;
+  startLine: number;
+  line: number;
+  /** The lines as the reviewer selected them. The main process checks they still read so at the PR's head. */
+  lines: string[];
+  /** What to change, in the reviewer's words: optional. */
+  instruction?: string;
+  provider: Provider;
+  model: ModelId;
+  effort?: import('./effort').Effort;
+  contextTokens?: number;
+}
+/** What a suggestion request returns: the replacement lines. An empty list deletes the selected lines. */
+export interface SuggestionDraftResult {
+  lines: string[];
+}
 export const changesRevision = (value: Pick<PrMetadata, 'baseSha' | 'headSha'>) => `${value.baseSha}:${value.headSha}`;
 export const fileRevisionKey = (url: string, path: string, baseSha: string, headSha: string) =>
   JSON.stringify([url, path, baseSha, headSha]);

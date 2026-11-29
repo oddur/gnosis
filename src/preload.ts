@@ -24,7 +24,7 @@ import type { SnoozeRequest, SnoozeResult } from '../lib/snooze';
 import type { StarPrRequest } from '../lib/starred-prs';
 import type { SyncHealthSnapshot } from '../lib/sync-health';
 import type { PrCommits, CommitSelection } from '../lib/pr-commits';
-import type { PrChanges, PrFileRequest, PrFileContents, PrFileSide, FileChatRequest } from '../lib/pr-changes';
+import type { PrChanges, PrFileRequest, PrFileContents, PrFileSide, FileChatRequest, SuggestionDraftRequest, SuggestionDraftResult } from '../lib/pr-changes';
 import type { GitHubProfile } from '../lib/github-profile';
 import type { QueueSignalRequest, QueueSignals, QueueSignalOptions } from '../lib/queue-signals';
 import type { LocalSearchResponse } from './command-search-service';
@@ -232,6 +232,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
   askPrFile: (request: FileChatRequest): Promise<string> => ipcRenderer.invoke('ask-pr-file', request),
+  draftPrSuggestion: (request: SuggestionDraftRequest): Promise<SuggestionDraftResult> =>
+    ipcRenderer.invoke('draft-pr-suggestion', request),
   getGitHubProfile: (login: string): Promise<GitHubProfile> => ipcRenderer.invoke('get-github-profile', login),
   getQueueSignals: (requests: QueueSignalRequest[], options?: QueueSignalOptions): Promise<QueueSignals[]> =>
     ipcRenderer.invoke('get-queue-signals', requests, options),

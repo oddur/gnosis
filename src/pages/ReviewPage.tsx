@@ -1129,6 +1129,12 @@ function ReviewPageContent({
                   setChatQuotedCode(code);
                   openChat();
                 }}
+                // Suggest a change… drafts with the topic chat's model (#405); a local review has no PR to suggest on.
+                suggestionChat={
+                  isLocal
+                    ? undefined
+                    : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens }
+                }
               />
               )
             }
