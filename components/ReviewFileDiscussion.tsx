@@ -11,10 +11,10 @@ import {
   replaceDiscussionThread,
 } from '../lib/review-discussion-cache';
 import { useEffect, useId, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { sourceForPath } from '../lib/workbench';
 import { ReviewDiff } from './ReviewDiff';
 import { GitHubReviewThread } from './GitHubReviewThread';
 import {
+  reviewDiffSource,
   threadSource,
   threadPlacementReason,
   type GitHubReviewThread as Thread,
@@ -81,20 +81,10 @@ export function ReviewFileDiscussion({ review, enabled = true, onAsk, fileHunks,
   const source = review ? threadSource(review, diff.filePath) : null;
   const prUrl = source?.prUrl;
   // The revision the topic was written against: its gaps and structure read the after side Changes reads.
-  const previous = review?.changedFiles?.find((f) => f.filename === diff.filePath)?.previousFilename;
-  const baseSha = source?.baseSha ?? review?.baseSha;
+  const resolved = review ? reviewDiffSource(review, diff.filePath) : undefined;
   const diffSource = useMemo(
-    () =>
-      source && baseSha && source.headSha
-        ? {
-            url: source.prUrl,
-            path: source.path,
-            previousPath: previous ? sourceForPath(review, previous).path : undefined,
-            baseSha,
-            headSha: source.headSha,
-          }
-        : undefined,
-    [source?.prUrl, source?.path, source?.headSha, baseSha, previous]
+    () => resolved,
+    [resolved?.url, resolved?.path, resolved?.previousPath, resolved?.baseSha, resolved?.headSha]
   );
   const [data, setData] = useState<GitHubReviewThreads | null>(() => (prUrl ? (peekDiscussion(prUrl) ?? null) : null));
   const [busy, setBusy] = useState(false);
