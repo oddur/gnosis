@@ -689,7 +689,8 @@ async function getFileLastModified(
   repo: string,
   filePath: string,
   baseSha: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onLimit?: () => void
 ): Promise<string | null> {
   try {
     const { data } = await octokit.repos.listCommits({
@@ -701,12 +702,14 @@ async function getFileLastModified(
       ...(signal ? { request: { signal } } : {}),
     });
     return data[0]?.commit?.committer?.date ?? null;
-  } catch {
+  } catch (error) {
+    // A rate limit is null too, as before; `onLimit` hears of it, so the caller can stop reading.
+    if (githubRateLimit(error)) onLimit?.();
     return null;
   }
 }
 
-type PrCommit = { sha: string; parents?: { sha: string }[] };
+type PrCommit = { sha: string; parents?: { sha: string }[]; commit?: { committer?: { date?: string } | null } };
 
 // Count how many commits in the PR touch each file. >1 = churn
 // (the file was revised across multiple commits, indicating
@@ -755,6 +758,7 @@ async function listPrCommits(octokit: Octokit, owner: string, repo: string, pull
     });
     return (data as PrCommit[]).slice(0, 30);
   } catch {
+    signal?.throwIfAborted();
     return [];
   }
 }
@@ -767,12 +771,10 @@ async function listPrCommits(octokit: Octokit, owner: string, repo: string, pull
 const isLinearChain = (commits: readonly PrCommit[]) =>
   commits.every((c, i) => c.parents?.length === 1 && (i === 0 || c.parents[0].sha === commits[i - 1].sha));
 
-/** Date reads per query: a `first:1` walk on a long-untouched path can be slow, so a query keeps 20. */
-const DATE_PATHS_PER_QUERY = 20;
-
 /**
  * Last-modified dates before `baseSha` from aliased `history(path:, first:1)` reads. A path the batch could not
- * answer is read through REST, as before; a rate-limited one stays null, as the REST read under that limit gave.
+ * answer, or whose query hit GraphQL's rate limit, is read through REST as before: REST has its own budget. Once a
+ * REST read is rate-limited too, the paths not yet read stay null, as those REST reads would have given.
  */
 async function lastModifiedDates(
   octokit: Octokit,
@@ -782,14 +784,16 @@ async function lastModifiedDates(
   baseSha: string,
   signal?: AbortSignal
 ): Promise<(string | null)[]> {
-  const histories = await readPathHistories(octokit, owner, repo, baseSha, paths, 1, signal, DATE_PATHS_PER_QUERY);
+  const histories = await readPathHistories(octokit, owner, repo, baseSha, paths, { first: 1, signal });
+  let restLimited = false;
   // An absent base commit is the REST read's 404 or 422: null.
   return mapBounded(paths, 10, async (path, i) => {
     const history = histories[i];
-    if (history === 'absent' || history === 'limited') return null;
-    if (history !== 'failed') return history[0]?.committedDate ?? null;
+    if (history === 'absent') return null;
+    if (typeof history !== 'string') return history[0]?.committedDate ?? null;
     signal?.throwIfAborted();
-    return getFileLastModified(octokit, owner, repo, path, baseSha, signal);
+    if (restLimited) return null;
+    return getFileLastModified(octokit, owner, repo, path, baseSha, signal, () => (restLimited = true));
   });
 }
 
@@ -816,10 +820,18 @@ async function getPrFileChurn(
   const rest = linear ? paths.filter((path) => removed.has(path)) : [...paths];
   if (historyPaths.length) {
     const ours = new Set(commits.map((c) => c.sha));
+    // GitHub stops the walk at commits older than `since`: the oldest listed commit's committer date, a day early so
+    // no listed commit sits on the edge. Without every date the walk is unbounded, as `first` still caps it.
+    const dates = commits.map((c) => Date.parse(c.commit?.committer?.date ?? ''));
+    const since = dates.every(Number.isFinite) ? new Date(Math.min(...dates) - 86_400_000).toISOString() : undefined;
     let histories: PathHistoryAnswer[];
     try {
       // The PR's commits come first in the walk, so `commits.length` nodes hold every one that touches a path.
-      histories = await readPathHistories(octokit, owner, repo, commits[commits.length - 1].sha, historyPaths, commits.length, signal);
+      histories = await readPathHistories(octokit, owner, repo, commits[commits.length - 1].sha, historyPaths, {
+        first: commits.length,
+        since,
+        signal,
+      });
     } catch {
       signal?.throwIfAborted();
       histories = historyPaths.map(() => 'failed');
@@ -847,9 +859,9 @@ async function getPrFileChurn(
 // the PR) in parallel. Designed to be called during review
 // generation and stored in ReviewGuide.changedFiles.
 //
-// Both come from aliased GraphQL `history(path:)` reads, 20 dates or 50
-// churn paths per query: one PR with 30 commits and 200 files takes 1 REST
-// call and 14 queries instead of about 230 REST calls.
+// Both come from aliased GraphQL `history(path:)` reads, 20 paths per
+// query: one PR with 30 commits and 200 files takes 1 REST call and 20
+// queries instead of about 230 REST calls.
 export async function getFileMetadata(
   octokit: Octokit,
   owner: string,
@@ -861,7 +873,9 @@ export async function getFileMetadata(
 ): Promise<FileMetadata[]> {
   signal?.throwIfAborted();
   if (!changedFiles.length) return [];
-  const dated = [...new Set(changedFiles.filter((f) => f.status !== 'added').map((f) => f.filename))];
+  // A renamed or copied file is dated by its old path, which is the one that exists at the base. An added file has none.
+  const basePath = (f: ChangedFile) => f.previous_filename ?? f.filename;
+  const dated = [...new Set(changedFiles.filter((f) => f.status !== 'added').map(basePath))];
   // Churn (once for the whole PR) and every file's last-modified date are independent reads, so they run together.
   const [churnMap, dates] = await Promise.all([
     getPrFileChurn(
@@ -883,7 +897,7 @@ export async function getFileMetadata(
     additions: f.additions,
     deletions: f.deletions,
     prCommitCount: churnMap.get(f.filename) ?? 1,
-    lastModified: f.status === 'added' ? null : (lastModified.get(f.filename) ?? null),
+    lastModified: f.status === 'added' ? null : (lastModified.get(basePath(f)) ?? null),
   }));
 
   return metadata;

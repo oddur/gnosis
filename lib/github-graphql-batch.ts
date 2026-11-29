@@ -186,7 +186,7 @@ export async function readBlobs(client: Octokit, requests: readonly BlobRequest[
 }
 
 /** `history(path:)` connections per query. Each walks the commit graph for one path, so a query keeps few. */
-export const HISTORY_PATHS_PER_QUERY = 50;
+export const HISTORY_PATHS_PER_QUERY = 20;
 
 export type PathHistory = ({ oid: string; committedDate: string } | null)[];
 /**
@@ -196,9 +196,9 @@ export type PathHistory = ({ oid: string; committedDate: string } | null)[];
 export type PathHistoryAnswer = PathHistory | 'failed' | 'limited' | 'absent';
 
 /**
- * Each path's history from `commit`, newest first, at most `first` commits per path: aliased
- * `history(path:, first:)` connections on one commit, `perQuery` per query and two queries at once, answers in
- * `paths` order. `Commit.history` is non-null, so an error in one alias nulls the whole commit object: every path of
+ * Each path's history from `commit`, newest first, at most `first` commits per path and none committed before
+ * `since` when given: aliased `history(path:, first:, since:)` connections on one commit, 20 per query and two
+ * queries at once, answers in `paths` order. `Commit.history` is non-null, so an error in one alias nulls the whole commit object: every path of
  * that query answers `failed`, as do those of a query that failed outright. After a rate limit no query starts; the
  * paths it covers answer `limited` and the answers already read stand. Throws only the abort when `signal` is aborted.
  */
@@ -208,15 +208,13 @@ export async function readPathHistories(
   repo: string,
   commit: string,
   paths: readonly string[],
-  first: number,
-  signal?: AbortSignal,
-  perQuery = HISTORY_PATHS_PER_QUERY
+  { first, since, signal }: { first: number; since?: string; signal?: AbortSignal }
 ): Promise<PathHistoryAnswer[]> {
   const answers = new Array<PathHistoryAnswer>(paths.length);
   const indexed = paths.map((path, index) => ({ path, index }));
   type Response = { repository?: { at?: Record<string, { nodes?: PathHistory | null } | null> | null } | null };
   let limited = false;
-  await mapBounded(chunked(indexed, perQuery), QUERIES_AT_ONCE, async (batch) => {
+  await mapBounded(chunked(indexed, HISTORY_PATHS_PER_QUERY), QUERIES_AT_ONCE, async (batch) => {
     signal?.throwIfAborted();
     const settle = (answer: (h: number) => PathHistoryAnswer) => {
       for (const [h, { index }] of batch.entries()) answers[index] = answer(h);
@@ -227,7 +225,8 @@ export async function readPathHistories(
     }
     const fields = batch
       .map(
-        ({ path }, h) => `h${h}: history(path:${JSON.stringify(path)}, first:${first}) { nodes { oid committedDate } }`
+        ({ path }, h) =>
+          `h${h}: history(path:${JSON.stringify(path)}, first:${first}${since ? `, since:${JSON.stringify(since)}` : ''}) { nodes { oid committedDate } }`
       )
       .join(' ');
     let answer: AliasedAnswer<Response>;
@@ -241,8 +240,10 @@ export async function readPathHistories(
       );
     } catch (error) {
       signal?.throwIfAborted();
-      limited ||= !!githubRateLimit(error);
-      settle(() => (limited ? 'limited' : 'failed'));
+      // Only this query's own rate limit makes its paths `limited`; any other failure is `failed`.
+      const ownLimit = !!githubRateLimit(error);
+      limited ||= ownLimit;
+      settle(() => (ownLimit ? 'limited' : 'failed'));
       return;
     }
     const at = answer.data.repository?.at;

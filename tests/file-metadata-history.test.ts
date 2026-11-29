@@ -26,26 +26,32 @@ interface FakeCommit {
 function fakeHistory(commits: FakeCommit[], prCommits: string[]) {
   const bySha = new Map(commits.map((c) => [c.sha, c]));
   const counts = { graphql: 0, pullsListCommits: 0, getCommit: 0, listCommitsPath: 0 };
+  const queries: string[] = [];
   // First-parent walk: the graphs here are linear except for the merge test, where history serves only the dates.
   const walk = (sha: string, path: string) => {
     const out: FakeCommit[] = [];
     for (let c = bySha.get(sha); c; c = bySha.get(c.parents[0])) if (c.touched.includes(path)) out.push(c);
     return out;
   };
-  const listed = prCommits
-    .slice(0, 30)
-    .map((sha) => ({ sha, parents: (bySha.get(sha)?.parents ?? []).map((p) => ({ sha: p })) }));
+  const listed = prCommits.slice(0, 30).map((sha) => ({
+    sha,
+    parents: (bySha.get(sha)?.parents ?? []).map((p) => ({ sha: p })),
+    commit: { committer: { date: bySha.get(sha)?.date } },
+  }));
   const octokit = {
     graphql: (query: string) => {
       counts.graphql++;
+      queries.push(query);
       const at = JSON.parse(/at: object\(expression:("(?:[^"\\]|\\.)*")\)/.exec(query)?.[1] ?? '""') as string;
       const commit = bySha.get(at);
       const fields: Record<string, unknown> = {};
-      for (const [, alias, quoted, first] of query.matchAll(
-        /(h\d+): history\(path:("(?:[^"\\]|\\.)*"), first:(\d+)\)/g
+      for (const [, alias, quoted, first, sinceArg] of query.matchAll(
+        /(h\d+): history\(path:("(?:[^"\\]|\\.)*"), first:(\d+)(?:, since:("[^"]*"))?\)/g
       )) {
         const path = JSON.parse(quoted) as string;
-        const history = walk(at, path);
+        // `since` ends the walk at the first older commit.
+        const since = sinceArg ? Date.parse(JSON.parse(sinceArg) as string) : -Infinity;
+        const history = walk(at, path).filter((c) => Date.parse(c.date) >= since);
         fields[alias] = {
           nodes: history.some((c) => c.deletes?.includes(path))
             ? []
@@ -79,7 +85,7 @@ function fakeHistory(commits: FakeCommit[], prCommits: string[]) {
       },
     },
   };
-  return { octokit: octokit as unknown as Octokit, counts };
+  return { octokit: octokit as unknown as Octokit, counts, queries };
 }
 
 /** `fake` with GraphQL failing outright, so every read takes the REST path `getFileMetadata` used before. */
@@ -137,7 +143,7 @@ function examplePr() {
   return { commits, pr, changed };
 }
 
-void test('age and churn from history match the REST reads, in 1 REST call and 14 queries instead of 226 calls', async () => {
+void test('age and churn from history match the REST reads, in 1 REST call and 20 queries instead of 226 calls', async () => {
   const { commits, pr, changed } = examplePr();
   const old = fakeHistory(commits, pr);
   const expected = await getFileMetadata(restOnly(old.octokit), 'o', 'r', 1, 'b39', changed);
@@ -147,11 +153,21 @@ void test('age and churn from history match the REST reads, in 1 REST call and 1
   const batched = fakeHistory(commits, pr);
   const actual = await getFileMetadata(batched.octokit, 'o', 'r', 1, 'b39', changed);
   assert.deepEqual(actual, expected);
-  // After: the commit list, then ⌈195/20⌉ = 10 queries for the dates and ⌈200/50⌉ = 4 for churn.
-  assert.deepEqual(batched.counts, { graphql: 14, pullsListCommits: 1, getCommit: 0, listCommitsPath: 0 });
+  // After: the commit list, then ⌈195/20⌉ = 10 queries for the dates and ⌈200/20⌉ = 10 for churn.
+  assert.deepEqual(batched.counts, { graphql: 20, pullsListCommits: 1, getCommit: 0, listCommitsPath: 0 });
+  // Churn walks stop a day before the oldest PR commit, so base commits (all older) are never walked.
+  const churnQueries = batched.queries.filter((q) => q.includes('first:30'));
+  assert.equal(churnQueries.length, 10);
+  const since = JSON.stringify(new Date(Date.parse(date(100)) - 86_400_000).toISOString());
+  assert.ok(churnQueries.every((q) => q.split('history(').length - 1 === q.split(`since:${since}`).length - 1));
+  // Dates walk the base: renamed files by their old path, added files not at all.
+  const dateQueries = batched.queries.filter((q) => q.includes('first:1)'));
+  assert.ok(dateQueries.some((q) => q.includes('"f190"')));
+  assert.ok(!dateQueries.some((q) => q.includes('"moved0"') || q.includes('"new0"')));
   // The fixture exercises churn above 1, files no PR commit touches (1), and dates from the base and none at all.
   assert.ok(actual.some((m) => (m.prCommitCount ?? 0) > 5));
-  assert.ok(actual.some((m) => m.status === 'renamed' && m.lastModified === null));
+  // moved0 was f190, which base commit b34 last touched.
+  assert.equal(actual.find((m) => m.filename === 'moved0')?.lastModified, date(34));
   assert.ok(actual.some((m) => m.lastModified !== null));
   assert.equal(actual.find((m) => m.filename === 'new0')?.prCommitCount, 1);
 });
@@ -253,26 +269,73 @@ void test('a failed history alias sends its whole query to REST for dates, and t
   // The first query of each kind (dates f0–f19, churn f0–f49) has an alias error, which nulls the commit.
   const octokit = failing(repo, (query) => query.includes('"f3"'));
   assert.deepEqual(await getFileMetadata(octokit, 'o', 'r', 1, 'b39', changed), expected);
-  assert.deepEqual(repo.counts, { graphql: 14, pullsListCommits: 1, getCommit: 30, listCommitsPath: 20 });
+  assert.deepEqual(repo.counts, { graphql: 20, pullsListCommits: 1, getCommit: 30, listCommitsPath: 20 });
 });
 
-void test('a GraphQL rate limit keeps the answers already read and sends no more queries', async () => {
+void test('a GraphQL rate limit keeps the answers already read and reads the rest through REST', async () => {
   const { commits, pr, changed } = examplePr();
   const expected = await getFileMetadata(restOnly(fakeHistory(commits, pr).octokit), 'o', 'r', 1, 'b39', changed);
   const repo = fakeHistory(commits, pr);
-  // The first query of each kind is rate-limited; the second, already running beside it, answers.
+  // The first query of each kind is rate-limited; the second, already running beside it, answers. No more are sent.
   const octokit = failing(repo, (query) => query.includes('"f3"') && new GitHubBackoffError(Date.now() + 60_000));
+  // REST has its own budget: dates and churn the limited queries left come from REST, so everything matches.
+  assert.deepEqual(await getFileMetadata(octokit, 'o', 'r', 1, 'b39', changed), expected);
+  assert.deepEqual(repo.counts, { graphql: 4, pullsListCommits: 1, getCommit: 30, listCommitsPath: 175 });
+});
+
+void test('when the REST fallback is rate-limited too, the dates not yet read stay null', async () => {
+  const { commits, pr, changed } = examplePr();
+  const repo = fakeHistory(commits, pr);
+  const limit = () => Promise.reject(new GitHubBackoffError(Date.now() + 60_000));
+  const octokit = Object.assign(Object.create(repo.octokit) as Octokit, {
+    graphql: limit,
+    repos: {
+      ...(repo.octokit.repos as object),
+      listCommits: () => {
+        repo.counts.listCommitsPath++;
+        return limit();
+      },
+    },
+  });
   const metadata = await getFileMetadata(octokit, 'o', 'r', 1, 'b39', changed);
-  const second = new Set(Array.from({ length: 20 }, (_, j) => `f${20 + j}`));
-  for (const [i, m] of metadata.entries())
-    assert.equal(m.lastModified, second.has(m.filename) ? expected[i].lastModified : null, m.filename);
-  assert.ok(metadata.some((m) => second.has(m.filename) && m.lastModified !== null));
-  // Churn for the limited paths comes from the commit file lists, so it matches throughout.
-  assert.deepEqual(
-    metadata.map((m) => m.prCommitCount),
-    expected.map((m) => m.prCommitCount)
-  );
-  assert.deepEqual(repo.counts, { graphql: 4, pullsListCommits: 1, getCommit: 30, listCommitsPath: 0 });
+  assert.ok(metadata.every((m) => m.lastModified === null));
+  assert.ok(repo.counts.listCommitsPath <= 10, `reads stop after the first limit (${repo.counts.listCommitsPath})`);
+});
+
+void test('a query that fails for another reason after a rate limit answers failed, not limited', async () => {
+  const { readPathHistories } = await import('../lib/github-graphql-batch');
+  let call = 0;
+  const client = {
+    graphql: () =>
+      Promise.reject(
+        call++ === 0
+          ? new GitHubBackoffError(Date.now() + 60_000)
+          : Object.assign(new Error('Bad gateway'), { status: 502 })
+      ),
+  } as unknown as Octokit;
+  const paths = Array.from({ length: 60 }, (_, i) => `p${i}`);
+  const answers = await readPathHistories(client, 'o', 'r', 'sha', paths, { first: 1 });
+  assert.equal(call, 2, 'the two queries running together; the third is never sent');
+  assert.deepEqual(answers, [
+    ...Array<string>(20).fill('limited'),
+    ...Array<string>(20).fill('failed'),
+    ...Array<string>(20).fill('limited'),
+  ]);
+});
+
+void test('an abort while listing the commits rejects, even when every file is added', async () => {
+  const { commits, pr } = linearRepo(2, () => ['f0']);
+  const repo = fakeHistory(commits, pr);
+  const controller = new AbortController();
+  const octokit = Object.assign(Object.create(repo.octokit) as Octokit, {
+    pulls: {
+      listCommits: () => {
+        controller.abort();
+        return Promise.reject(new Error('GitHub request was aborted'));
+      },
+    },
+  });
+  await assert.rejects(getFileMetadata(octokit, 'o', 'r', 1, 'b39', [file('n.ts', 'added')], controller.signal));
 });
 
 void test('a file the PR deletes counts its churn from the commit file lists', async () => {
