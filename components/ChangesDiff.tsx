@@ -24,6 +24,7 @@ import { HERE_CSS, WRITTEN_CSS, clearHere, markHere, markSection, markWritten, r
 import { LoadingIndicator } from './LoadingState';
 import { KeptFileDiff } from './KeptFileDiff';
 import { FLAT_TOKEN_CSS, FLAT_TOKENS } from '../lib/diff-token-flatten';
+import { diffRenderCacheKey } from '../lib/diff-render-key';
 import { definitionNoun, jumpLabel, revealLabel, spokenChain, type HunkScope, type LinePoint } from '../lib/hunk-scopes';
 import type { ScopeRail } from '../lib/show-scope';
 import type { ChangedSymbol } from '../lib/symbol-outline';
@@ -148,9 +149,27 @@ const SliceDiff = memo(function SliceDiff<A>({
   renderAnnotation: (annotation: DiffLineAnnotation<A>) => ReactNode;
   style: CSSProperties;
 }) {
+  // Under a worker pool (lib/diff-worker-pool.tsx), Pierre keeps each keyed diff's highlighted lines, so a slice that
+  // mounts again with the same lines draws without tokenizing them again. The key names everything those lines depend
+  // on (lib/diff-render-key.ts); Pierre also treats diffs with one key as the same diff.
+  const flatTokens = !!(options as Record<string, unknown>)[FLAT_TOKENS];
+  const fileDiff = useMemo(
+    () => ({
+      ...slice.diff,
+      cacheKey: diffRenderCacheKey({
+        digest: slice.digest,
+        name: slice.diff.name,
+        prevName: slice.diff.prevName,
+        lang: slice.diff.lang,
+        flatTokens,
+        overflow: options.overflow,
+      }),
+    }),
+    [slice.diff, slice.digest, flatTokens, options.overflow]
+  );
   return (
     <KeptFileDiff
-      fileDiff={slice.diff}
+      fileDiff={fileDiff}
       options={options}
       lineAnnotations={annotations}
       renderAnnotation={renderAnnotation}

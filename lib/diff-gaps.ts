@@ -1,5 +1,6 @@
 import type { FileDiffMetadata } from '@pierre/diffs';
 import { CODE_LINE_HEIGHT, HUNK_SLICE_LIMIT, HUNK_SLICE_SIZE } from './review-diff';
+import { patchDigest } from './diff-render-key';
 
 /**
  * Context gaps between the hunks of a patch, revealed from the after side only (#299).
@@ -602,6 +603,8 @@ export function gapContaining(gaps: DiffGap[], side: 'before' | 'after', line: n
 export interface DiffSlice {
   key: string;
   diff: FileDiffMetadata;
+  /** `patchDigest` of the exact patch text parsed into `diff`, for its render-cache key (lib/diff-render-key.ts). */
+  digest: string;
   /** Rendered rows in each layout, for a height estimate before the slice is laid out. */
   unifiedRows: number;
   splitRows: number;
@@ -674,11 +677,13 @@ export function hunkSlices(
     oldLine += olds;
     newLine += news;
     try {
-      const diff = parse(`${prefix}${header}\n${body.join('\n')}\n`);
+      const patch = `${prefix}${header}\n${body.join('\n')}\n`;
+      const diff = parse(patch);
       if (!diff) return [];
       diff.name = file.name;
       if (file.prevName) diff.prevName = file.prevName;
       return [{ key: windows.length > 1 ? `${key}:${index}` : key, diff, // File-level counts include the lines before the hunk; only the hunk renders.
+        digest: patchDigest(patch),
         unifiedRows: diff.hunks.reduce((n, h) => n + h.unifiedLineCount, 0),
         splitRows: diff.hunks.reduce((n, h) => n + h.splitLineCount, 0), ...slice }];
     } catch {
