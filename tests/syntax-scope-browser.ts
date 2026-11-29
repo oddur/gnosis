@@ -631,6 +631,11 @@ void app.whenReady().then(async () => {
     // ── Scroll: scopes arrive and resolvePaths opens whole while the reader is further down the file ──
     // The tree's jump holds the file in place a while; scroll after it lets go.
     await released();
+    // The scroll below is measured from the second gap's bar, so the first two hunks must have laid out their lines
+    // first: lines that come after the scroll push the bar down by their height. On Windows the first hunk then filled
+    // the place read below, its fourth line (resolvePaths' result.push) the first in view (#447).
+    await wait(`[...${scope}.querySelectorAll('.diff-hunk > diffs-container')].slice(0,2).every(h=>[...(h.shadowRoot?.querySelectorAll('[data-line]')??[])].some(l=>l.getBoundingClientRect().height>0))`);
+    await settle();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const bar=${scope}.querySelector('.diff-gap[data-gap="1"]');
       s.scrollTop+=bar.getBoundingClientRect().top-s.getBoundingClientRect().top-10})()`);
     await settle();
@@ -638,7 +643,10 @@ void app.whenReady().then(async () => {
       window.anchor=window.firstLineInView(top+60);window.anchorTop=window.anchor.getBoundingClientRect().top;
       window.focused=document.activeElement})()`);
     const anchorText = await js<string>('window.anchor.textContent');
-    assert.match(anchorText, /total/, `The line in view is in the method below resolvePaths: ${anchorText}`);
+    const barAt = await js<number>(
+      `Math.round(${scope}.querySelector('.diff-gap[data-gap="1"]').getBoundingClientRect().top-document.querySelector('.commit-diff-stream').getBoundingClientRect().top)`
+    );
+    assert.match(anchorText, /total/, `The line in view is in the method below resolvePaths: ${anchorText} (the second gap's bar is ${barAt}px below the top, scrolled to 10px)`);
     await js('window.__longTasks=[];window.t0=performance.now();window.release()');
     await wait(`window.symbols('src/scope.ts').length>=4`);
     assert.deepEqual(await js('window.provisional("src/scope.ts")'), [], 'Parsed definitions replace the provisional crumbs');

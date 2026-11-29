@@ -88,13 +88,18 @@ void app.whenReady().then(async () => {
   const quiet = () =>
     wait(`(()=>{const t=window.__longTasks;const end=Math.max(0,...t.map(x=>x.start+x.duration));return performance.now()-end>=300})()`, 500);
   // Trusted input, so Event Timing and long tasks attribute the work to the input.
+  // It returns once the page has had the click. Input events reach the page apart from executeJavaScript, so a check
+  // made right after sending them can run before the click does: on Windows the large file's anchor was taken from the
+  // view before the tree's jump, and then moved with the jump (#447).
   const mouse = async (expression: string) => {
     const { x, y } = await js<{ x: number; y: number }>(`(()=>{const e=${expression};if(!e)throw Error('Missing target');
+      window.__clicked=false;addEventListener('click',()=>{window.__clicked=true},{capture:true,once:true});
       e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();
       return {x:Math.round(r.left+Math.min(r.width/2,40)),y:Math.round(r.top+r.height/2)}})()`);
     win.webContents.sendInputEvent({ type: 'mouseMove', x, y });
     win.webContents.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
     win.webContents.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+    await wait('window.__clicked');
   };
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   // GNOSIS_DIFF_GAPS_SHOT=1 prints PNGs of the gap file as base64 lines, since Docker keeps no files.
@@ -116,6 +121,8 @@ void app.whenReady().then(async () => {
   };
   type Sample = {
     firstPaint: number; settled: number; longest: number; total: number; tasks: number[]; event: number; shift: number | null;
+    /** The file of the line the shift is read from. */
+    anchor: string | null;
     /** With accessibility on: the longest renderer task less its accessibility work, that work at most in one task,
      * and in all tasks. */
     withoutAccessibility?: number; accessibility?: number; accessibilityTotal?: number;
@@ -270,11 +277,13 @@ void app.whenReady().then(async () => {
     // By its number, type and text too: a re-render can replace the line's element while the line stays put.
     await js(`(()=>{const top=document.querySelector('.commit-diff-stream').getBoundingClientRect().top;
       const a=window.__anchor=window.firstLineInView(top+60);
-      window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent};
+      window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent,file:a.getRootNode().host?.closest('[data-file]')?.dataset.file};
       window.__anchorTop=a?.getBoundingClientRect().top})()`);
     await wait(settled, 500);
     await js(frames);
     const settledAt = await js<number>('performance.now()-window.__t0');
+    // The file of the line the shift is read from: the one just opened.
+    const anchor = await js<string | null>('window.__anchorKey?.file??null');
     // Null when the line is gone from the DOM. A shift under a pixel is rounding, not a move: Windows lays out lines at
     // fractional offsets.
     const shift = await js<number | null>(`(()=>{const k=window.__anchorKey;if(!k)return null;
@@ -295,6 +304,7 @@ void app.whenReady().then(async () => {
       tasks,
       event,
       shift,
+      anchor,
       ...cost,
       ...(traced() ? { pageRestyles: restyles().filter((count) => count > SLICE_ELEMENTS).length, largestRestyle: Math.max(0, ...restyles()) } : {}),
     };
@@ -444,7 +454,7 @@ void app.whenReady().then(async () => {
       const worst = Math.max(...samples.map((s) => (accessibility ? (s.withoutAccessibility ?? s.longest) : s.longest)));
       const spent = accessibility ? `, ${Math.max(...samples.map((s) => s.accessibility ?? 0))} ms more of accessibility work (#366)` : '';
       assertPerf(`diff gaps: longest task, ${name}`, worst, LONG_TASK_BUDGET, { detail: spent.slice(2) });
-      assert.ok(samples.every((s) => s.shift === 0), `${name}: the first line in view moved (null: it left the DOM): ${samples.map((s) => String(s.shift)).join(', ')}`);
+      assert.ok(samples.every((s) => s.shift === 0), `${name}: the first line in view moved (null: it left the DOM): ${samples.map((s) => `${String(s.shift)} (in ${s.anchor ?? 'no file'})`).join(', ')}`);
       const restyled = Math.max(...samples.map((s) => s.pageRestyles ?? 0));
       assert.ok(restyled <= PAGE_RESTYLE_LIMIT, `${name}: ${restyled} style recalculations of more than one slice (at most ${PAGE_RESTYLE_LIMIT}, #366)`);
       if (!accessibility) continue;
