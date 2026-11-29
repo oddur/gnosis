@@ -20,12 +20,12 @@ After this, every time you `cd` into the repo, devbox activates and puts the cor
 
 ## What devbox provides
 
-| Tool       | Version | Purpose                               |
-| ---------- | ------- | ------------------------------------- |
+| Tool       | Version | Purpose                                            |
+| ---------- | ------- | -------------------------------------------------- |
 | Node.js    | 24.x    | The project needs Node 24 or newer (`node:sqlite`) |
-| go-task    | latest  | Runs `Taskfile.yml` commands          |
-| pre-commit | latest  | Git hook framework                    |
-| trufflehog | latest  | Secret detection (used by pre-commit) |
+| go-task    | latest  | Runs `Taskfile.yml` commands                       |
+| pre-commit | latest  | Git hook framework                                 |
+| trufflehog | latest  | Secret detection (used by pre-commit)              |
 
 ## Available tasks
 
@@ -96,3 +96,14 @@ Set `GNOSIS_DOCKER_PLATFORM=linux/amd64` to match CI's architecture on Apple Sil
 ## Code style
 
 - ESLint and Prettier handle formatting — pre-commit fixes it on commit, or run `task format` and `task lint:fix` manually
+
+## Performance trace
+
+Set `GNOSIS_PERF_TRACE` to any non-empty value to log timings for main-process work, such as queue rebuilds:
+
+```bash
+GNOSIS_PERF_TRACE=1 npm start
+# [perf] view 9.3ms items=400 muted=649 history=512
+```
+
+The trace covers queue rebuilds (`view`), tray rebuilds (`tray`), and reads of `preferences.json` and the saved-review index after they change. Without the variable, nothing is timed. `npm run benchmark:queue` times queue rebuilds on generated data; see [Queue rebuild benchmark](docs/benchmarks/queue-rebuild.md).

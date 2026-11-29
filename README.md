@@ -39,7 +39,7 @@ Gnosis follows the order I review in: decide what needs me, understand the chang
 
 ### Inspect
 
-- **Changes with code intelligence.** The file tree can show the functions and classes each file changes, and **V** walks you through the PR one symbol at a time. Breadcrumbs show where you are in the code, **Show whole function** expands a hunk to its function, moved code is found and counted once, and **Quiet** hides changes that only touch whitespace, formatting, comments or imports. [Code intelligence](https://gnosis.to/docs/code-intelligence/)
+- **Changes with code intelligence.** The file tree can show the functions and classes each file changes, and <kbd>v</kbd> walks you through the PR one symbol at a time. Breadcrumbs show where you are in the code, **Show whole function** expands a hunk to its function, moved code is found and counted once, and **Quiet** hides changes that only touch whitespace, formatting, comments or imports. [Code intelligence](https://gnosis.to/docs/code-intelligence/)
 - **Summary, Commits and Checks.** The Summary tab has the PR description and one timeline of pushes, reviews and comments. Commits shows each commit's diff, and Checks shows CI runs with their logs. [Reviewing a PR](https://gnosis.to/docs/reviewing-a-pr/)
 - **Open in your editor** (beta). Open a PR file at a line in VS Code, Cursor, Zed, a JetBrains IDE or a custom command, from a linked local clone.
 
@@ -78,7 +78,7 @@ Or download it from [GitHub Releases](https://github.com/oddur/gnosis/releases).
 ## Requirements
 
 - **GitHub.** Sign in on first launch, in the browser, with a device code, or with a personal access token. To review only local Git changes, choose **Use local reviews without GitHub** in setup.
-- **Claude Code or Codex (optional).** Explanations, briefings and chat run through the [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli/) CLI on your computer, with that tool's own sign-in. Gnosis doesn't need an API key, and everything else works without these tools. The code and text an AI feature reads go to Anthropic or OpenAI. [Getting started](https://gnosis.to/docs/getting-started/#set-up-an-ai-tool) lists what is sent.
+- **Claude Code or Codex (optional).** Explanations, briefings and chat run through the [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli/) CLI on your computer, with that tool's own sign-in. Gnosis doesn't need an API key, and everything else works without these tools. Use Claude Code 2.1.293 or later (`claude update`) or Codex CLI 0.163.0 or later. The code and text an AI feature reads go to Anthropic or OpenAI. [Getting started](https://gnosis.to/docs/getting-started/#set-up-an-ai-tool) lists what is sent. With Codex, Gnosis runs a read-only session: shell tools, apps, plugins, hooks and web search are off, and your CLI settings and project instructions aren't loaded. Web research, GitHub MCP and local project tools need Claude.
 
 ## Build from source
 
@@ -88,8 +88,7 @@ You need Node.js 24 or later (`engines` in package.json). The repository's devbo
 git clone https://github.com/oddur/gnosis.git
 cd gnosis
 npm ci
-npm run prepare:mergiraf   # downloads Mergiraf, which the conflict resolver uses
-npm start                  # runs the app in development
+npm start                  # runs the app in development (downloads Mergiraf for the conflict resolver first)
 npm run make               # builds a distributable in out/
 ```
 
