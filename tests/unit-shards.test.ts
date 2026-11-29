@@ -28,7 +28,10 @@ void test('the unit shards run every npm test file, and split the long ones by t
 // A test file missing from the `test` script never runs, locally or in CI (five did, unnoticed, until the test sweep).
 void test('every unit test file on disk is in the npm test script', () => {
   const listed = new Set(unitTestFiles(scripts));
-  const onDisk = readdirSync('tests').filter(name => /\.test\.tsx?$/.test(name)).map(name => `tests/${name}`);
+  // Any depth and any script extension: the script runs only top-level .ts(x) files, so anything else fails here.
+  const onDisk = readdirSync('tests', { recursive: true, encoding: 'utf8' })
+    .filter(name => /\.test\.[cm]?[jt]sx?$/.test(name))
+    .map(name => `tests/${name.replaceAll('\\', '/')}`);
   assert.deepEqual(onDisk.filter(file => !listed.has(file)), []);
 });
 
