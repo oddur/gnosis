@@ -384,8 +384,12 @@ void app.whenReady().then(async () => {
       await wait(`${reviewState} !== ${JSON.stringify(before)}`);
     }
     await wait(`${localProgress}.startsWith('6 / 6 files viewed')`);
-    // The tree lists a file's symbol rows again once the walk leaves it, and their ticks land with the next settled
-    // render: wait for the tick, not for a moment.
+    // A file whose last item V ticked is Viewed, and the tree folds its symbol rows once the walk moves on (as for a
+    // PR, tests/tree-symbols-browser.ts): its row says Viewed, and its chevron shows the ticks.
+    await wait("window.treeDecoration('store.ts')==='Viewed'");
+    const expandStore =
+      "(()=>{const r=window.deepAll('[role=treeitem]').find(e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'')==='store.ts');if(r&&r.getAttribute('aria-expanded')!=='true')r.querySelector('[data-item-section=icon]').click()})()";
+    await js(expandStore);
     await wait("window.treeDecoration('added')==='✓'");
     // What was viewed is kept by blob SHA in the app's storage (here, the fixture's), never in the worktree.
     await wait("[...window.fixtureLocalWork.viewed.values()].some(e=>e.path==='src/symbols/store.ts'&&e.sha==='c'.repeat(40)&&e.kept)");
@@ -394,6 +398,8 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.local-on-disk')");
     await js("document.querySelector('.local-on-disk button').click()");
     await wait(`!document.querySelector('.local-on-disk') && ${localProgress}.includes('changed')`);
+    // The edit opens the file again; its rows show once it is expanded.
+    await js(expandStore);
     await wait("window.treeDecoration('added').includes('Changed')");
     // An unchanged symbol keeps its tick (carried over); the rows render together, so they read at once.
     assert.equal(await js("window.treeDecoration('flush')"), '✓', 'an unchanged symbol keeps its tick');

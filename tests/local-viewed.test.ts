@@ -151,6 +151,10 @@ void test('marking a worktree file Viewed keeps its version; an edit then finds 
   progress.registerChangeProgress(listing('v1', '1'.repeat(40)));
   await progress.markFileViewed(revision, true);
   await progress.markSymbolsViewed(revision, ['function:f'], true, { 'function:f': 'v1:print' });
+  // The tick is read back under the key it was written with, and a refresh that lists the same content keeps it.
+  assert.equal(progress.isSymbolViewed(revision, 'function:f'), true);
+  progress.registerChangeProgress(listing('v1', '1'.repeat(40)));
+  assert.equal(progress.isSymbolViewed(revision, 'function:f'), true);
   // Main is asked to keep the bytes this listing pinned, under the version's content key.
   assert.deepEqual(saved[0], { content: changeContentKey(url, 'a.ts', 'v1'), url, path: 'a.ts', sha: '1'.repeat(40), baseSha: 'b', headSha: 'h' });
   assert.equal(localViewedVersions(url, ['a.ts']).length, 1);
