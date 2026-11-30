@@ -1678,7 +1678,10 @@ if (new URLSearchParams(location.search).has('local-work')) {
     const edited = fixtureLocalWork.state !== 'disk-1';
     const worker = { path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: edited ? 'local-worker-v2' : 'local-worker-v1', blobSha: head(edited ? '3' : '7'), patch: `@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = ${edited ? 37 : 36};\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;` };
     // ?local-symbols: store.ts with changed symbols too, for the symbol walk and since-viewed lines on a worktree.
-    const symbols = new URLSearchParams(location.search).has('local-symbols') ? [localSymbolsFile(edited)] : [];
+    // With a function moved from one file to another (#398), as the PR fixture's zmoves pair.
+    const symbols = new URLSearchParams(location.search).has('local-symbols')
+      ? [localSymbolsFile(edited), ...treeSymbolsFiles.filter((file) => file.path.startsWith('src/zmoves/')).map((file, index) => ({ ...file, blobSha: String(index + 1).repeat(40) }))]
+      : [];
     const files = branch
       ? [worker, { path: 'src/new.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'local-new-v1', blobSha: head('6') }, { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 2, changeId: 'local-old-v1' }, ...symbols]
       : [worker, ...symbols];

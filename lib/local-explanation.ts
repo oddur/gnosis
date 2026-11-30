@@ -97,6 +97,23 @@ export function privacyReason(file: PrivacyInput): string | undefined {
   return hit && `Adds lines that look like ${hit.label}`;
 }
 
+/**
+ * Chat about a worktree file (docs/local-work.md): the files whose diffs may go to the model, as an explanation would
+ * send them unless the reader includes a flagged one. Nothing asks the reader here, so every flagged file stays out,
+ * and a file that could not be pinned (no content hash) too. A new file without a patch is unchecked: left out.
+ */
+export function chatPrivacy<T extends PrivacyInput & { blobSha?: string }>(
+  files: readonly T[]
+): { files: T[]; withheld: Map<string, string> } {
+  const withheld = new Map<string, string>();
+  for (const file of files) {
+    const reason =
+      privacyReason(file) ?? (file.status !== 'deleted' && !file.blobSha ? 'Could not be read when listed' : undefined);
+    if (reason) withheld.set(file.path, reason);
+  }
+  return { files: files.filter((file) => !withheld.has(file.path)), withheld };
+}
+
 /** One file of the comparison an explanation covers: the same key Viewed uses, so an edit changes it. */
 export interface LocalExplainedFile {
   path: string;

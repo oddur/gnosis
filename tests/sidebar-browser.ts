@@ -272,6 +272,31 @@ void app.whenReady().then(async () => {
     assert.ok((await rows()).includes('engine/.claude/worktrees/agent-0'), 'a recent ignored worktree shows once asked');
     await click('.local-work-ignored');
     await wait("document.querySelector('.local-work-ignored')?.textContent==='12 ignored · Show'");
+    // A repository folds from its heading (Left and Right on it too) and stays folded after a reload. The rail's Local
+    // work picker shows the same section, folded the same way.
+    await loadWorkbenchPage(win, url + '?polish&local-work');
+    await waitForWorkbenchQueue(win.webContents);
+    const tools = '.workbench-sidebar [data-local-repo="klang/tools"]';
+    const toolsOpen = `document.querySelector('${tools} .local-work-repo-heading')?.getAttribute('aria-expanded')`;
+    await wait(`!!document.querySelector('${tools} .local-work-worktree')`);
+    await click(`${tools} .local-work-repo-heading`);
+    await wait(`${toolsOpen}==='false' && !document.querySelector('${tools} .local-work-worktree')`);
+    assert.equal(await js(`document.querySelector('${tools} .local-work-repo-count').textContent`), '1');
+    assert.equal(await js("localStorage.getItem('gnosis-local-work-collapsed:v1')"), '["klang/tools"]');
+    assert.ok(await js("!!document.querySelector('.workbench-sidebar [data-local-repo=\"klang/engine\"] .local-work-worktree')"), 'the other repository stays open');
+    const key = (name: string) =>
+      js(`(()=>{const h=document.querySelector('${tools} .local-work-repo-heading');h.focus();h.dispatchEvent(new KeyboardEvent('keydown',{key:'${name}',bubbles:true}))})()`);
+    await key('ArrowRight');
+    await wait(`${toolsOpen}==='true' && !!document.querySelector('${tools} .local-work-worktree')`);
+    await key('ArrowLeft');
+    await wait(`${toolsOpen}==='false'`);
+    await capture('local-work-collapsed');
+    await loadWorkbenchPage(win, url + '?polish&local-work&keep-progress');
+    await waitForWorkbenchQueue(win.webContents);
+    await wait(`${toolsOpen}==='false' && !!document.querySelector('.workbench-sidebar [data-local-repo=\"klang/engine\"] .local-work-worktree')`);
+    await click('[aria-label="Collapse sidebar"]');
+    await js("document.querySelector('.sidebar-local-trigger').click()");
+    await wait("!!document.querySelector('.sidebar-local-popup [data-local-repo=\"klang/tools\"][data-collapsed]') && !document.querySelector('.sidebar-local-popup [data-local-repo=\"klang/tools\"] .local-work-worktree')");
     // The sidebar is part of the frame (lib/sidebar-layout.ts): a PR shows it as the icon rail, which expands over the
     // page, so the diff keeps its width. Choosing a destination goes there, and the queue comes back as it was.
     await loadWorkbenchPage(win, url + '?polish');
@@ -332,8 +357,45 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.sidebar-local-popup')");
     await wait("document.activeElement === document.querySelector('.local-workspace h1')");
     await click('[aria-label="Expand sidebar"]');
+    // Symbol review and changes since you viewed, on a worktree (docs/local-work.md): V walks the local diff's changed
+    // symbols with Viewed progress; after an edit on disk, the symbol that changed reads Changed, the others keep their
+    // ticks, and the lines changed since show purple, as on a PR's new revision. y goes to them.
+    await loadWorkbenchPage(win, url + '?polish&local-work&local-symbols&tree-symbols');
+    await waitForWorkbenchQueue(win.webContents);
+    await js(
+      "window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];" +
+        "window.treeDecoration=n=>{const e=window.deepAll('[role=treeitem]').find(e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'')===n);return e?.querySelector('[data-item-section=decoration]')?.textContent.trim()??''};void 0"
+    );
+    await click('.workbench-sidebar [data-local-worktree$="/command-queue"]');
+    const localProgress = "document.querySelector('.local-workspace .changes-progress')?.textContent ?? ''";
+    await wait(`${localProgress}.startsWith('0 / 6 files viewed')`);
+    // The worktree's diff has the PR's structure: the outline names removed symbols too, from the old side.
+    await wait("[...document.querySelectorAll('.local-workspace .diff-outline-summary')].some(e=>e.textContent==='Changes 3 functions')");
+    await wait("window.treeDecoration('gone')!==''");
+    await js("document.querySelector('.local-workspace .commit-diff-stream').focus()");
+    for (let i = 0; i < 40 && !(await js<boolean>(`${localProgress}.startsWith('6 / 6')`)); i++) {
+      await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'v',bubbles:true,composed:true}))");
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    await wait(`${localProgress}.startsWith('6 / 6 files viewed')`);
+    assert.equal(await js("window.treeDecoration('added')"), '✓');
+    // What was viewed is kept by blob SHA in the app's storage (here, the fixture's), never in the worktree.
+    await wait("[...window.fixtureLocalWork.viewed.values()].some(e=>e.path==='src/symbols/store.ts'&&e.sha==='c'.repeat(40)&&e.kept)");
+    // store.ts is edited on disk: only `added` changes.
+    await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
+    await wait("!!document.querySelector('.local-on-disk')");
+    await js("document.querySelector('.local-on-disk button').click()");
+    await wait(`!document.querySelector('.local-on-disk') && ${localProgress}.includes('changed')`);
+    await wait("window.treeDecoration('added').includes('Changed')");
+    assert.equal(await js("window.treeDecoration('flush')"), '✓', 'an unchanged symbol keeps its tick');
+    assert.equal(await js("window.treeDecoration('gone')"), '✓');
+    await wait("window.deepAll('[data-since-start]').some(e=>e.dataset.line==='47')");
+    assert.ok(await js("[...document.querySelectorAll('.local-workspace .diff-gap-since')].some(e=>e.textContent.includes('Changed since you viewed'))"));
+    await js("document.querySelector('.local-workspace .commit-diff-stream').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'y',bubbles:true,composed:true}))");
+    await wait("(()=>{const e=window.deepAll('[data-since-start]').find(e=>e.dataset.line==='47');const r=e?.getBoundingClientRect();return !!r&&r.top>=0&&r.bottom<=innerHeight})()");
+    await capture('local-since-viewed');
     console.log(
-      'Sidebar passed: section and rail persistence, the rail Local work picker, the rail on PR and worktree pages, overlay, queue state, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
+      'Sidebar passed: section and rail persistence, the rail Local work picker, the rail on PR and worktree pages, overlay, queue state, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link, repository folding, local symbol review and since-viewed lines.'
     );
     app.exit(0);
   } catch (error) {

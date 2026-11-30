@@ -449,6 +449,17 @@ export function createLocalWorkChanges(
     }
   }
 
+  /** A listing this reader made, by its worktree url and revision; undefined once it has left the few kept. */
+  const listing = (url: string, baseSha: string, headSha: string): LocalChanges | undefined =>
+    snapshots.get(`${url}\u0000${baseSha}\u0000${headSha}`);
+  /** The listing a request names and its file, as `file` finds them: only what a read of this worktree listed. */
+  function find(request: Pick<PrFileRequest, 'url' | 'path' | 'baseSha' | 'headSha'>) {
+    const snapshot = snapshots.get(`${request.url}\u0000${request.baseSha}\u0000${request.headSha}`);
+    const entry = snapshot?.files.find((item) => item.path === request.path);
+    if (!snapshot || !entry) throw new Error('Refresh these changes before opening the file.');
+    return { snapshot, file: entry };
+  }
+
   async function file(request: PrFileRequest): Promise<PrFileContents> {
     const snapshot = snapshots.get(`${request.url}\u0000${request.baseSha}\u0000${request.headSha}`);
     const entry = snapshot?.files.find((item) => item.path === request.path);
@@ -548,6 +559,6 @@ export function createLocalWorkChanges(
     };
   }
 
-  return { read, file, fingerprint, bases };
+  return { read, file, find, listing, fingerprint, bases };
 }
 export type LocalWorkChanges = ReturnType<typeof createLocalWorkChanges>;

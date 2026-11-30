@@ -223,3 +223,32 @@ A clone used by agents can have a hundred worktrees. The list is built for that 
 - **Only standalone worktrees explain.** Embedded in a linked PR (phase 3's local scopes), `LocalWorkspace` shows
   Changes only: the PR has its own Explanation tab, which explains the PR as GitHub has it. A worktree without a PR
   (or opened on its own) has the local Explanation tab.
+
+## Iteration 2: folding, symbol review, changes since you viewed
+
+- **Folding a repository.** Each repository heading in Local work is a toggle (chevron, Enter or Space, Left folds,
+  Right opens). The choice is kept per repository in `localStorage` (`gnosis-local-work-collapsed:v1`) and shared by
+  every window, like hidden worktrees. A folded repository shows its worktree count and still shows the open worktree.
+  The rail's Local work picker and the narrow layout's sidebar render the same section, so they follow the same choice.
+- **Symbol review.** A local diff has the PR's changed-symbol tree, outline, breadcrumbs and `v` walk. Three things kept
+  them off: the diff asked the file cache without the listed blob SHA, so it never found the contents the tree and the
+  prefetch read; the PR preparation's background reads evicted the worktree's files (the worktree is not in the queue's
+  ranking; an open worktree now holds its files, `inspectionFiles.hold`); and the old side was read only for hunks that
+  only delete (a PR's preparation reads it in the background; a worktree reads it whenever it deletes lines, which
+  names removed symbols). The symbol tree also re-reads a file whose change id moved, since a worktree file keeps its
+  revision key. Symbol ticks follow the content alias, as file marks do, so an edit reopens what changed.
+- **Changes since you viewed.** When a worktree file is marked Viewed (the file or a symbol of it), main keeps the viewed
+  text in the app's folder (`local-viewed/` in the app data, `src/local-viewed-store.ts`): blobs named by their Git
+  blob SHA and checked against it, at most 1 MB each and 64 MB together, least recently used out first, plus an index of
+  which content key was viewed as which blob. Nothing is written to the repository. Main reads the bytes the listing
+  pinned and stores them only if they still hash to that SHA. The renderer loads a worktree's viewed versions before its
+  files show (`lib/local-viewed.ts`). Those versions are the worktree's earlier revisions: symbol carry-over keeps
+  unchanged ticks and marks the rest Changed, and the purple lines, the removed-lines note and `y` compare the version
+  viewed last with the bytes shown now. A version whose text was evicted, or a file that moved on before it was kept,
+  has no lines (fail closed). Explanation diffs of a worktree are not pinned to a content hash, so they show no purple
+  lines; Changes does.
+- **Chat.** File chat works on worktree files, from the listing on screen, and explanation chat uses the listing the
+  explanation was written from. Files that look like secrets (the explanation's privacy check) stay out of the context;
+  asking about one is refused. Local chat offers no suggestion blocks.
+- **PR-only parts** say so: "Comments: PRs only" in a worktree's Changes toolbar, "Comments and reviews: PRs only" in its
+  Explanation toolbar.

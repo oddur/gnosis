@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, FolderGit2, GitBranch, RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
 import {
@@ -44,6 +44,9 @@ import { sharedViewedKeys, type PrScope } from '../lib/local-pr-link';
 import { forgetInspection, inspectionData, inspectionFiles } from '../lib/inspection-cache';
 import { currentChanges } from '../lib/moved-symbols-plan';
 import { loadLocalViewed } from '../lib/local-viewed';
+import { codeIntelligenceSettings } from '../lib/code-intelligence';
+import { fileRevisionKey } from '../lib/pr-changes';
+import { useMovesPrefetch, type SyntaxFile } from '../lib/use-syntax-contents';
 
 /** What the Explain action sends to the Explain dialog: the worktree's Branch scope, and Update's previous explanation. */
 export type LocalExplainRequest = (
@@ -255,6 +258,22 @@ export function LocalWorkspace({
 
   // Only a list read for the current scope and base is shown.
   const shown = loadedKey === requestKey ? changes : undefined;
+  // Moved and renamed symbols (#398), as a PR workspace tracks them for its members (lib/use-pr-moves.ts). A worktree
+  // file keeps its key when edited, so each listing tracks under its own owner, and a refresh tracks the new contents.
+  const movesId = useId();
+  const codeSettings = useMemo(() => codeIntelligenceSettings(preferences), [preferences]);
+  const moveFiles = useMemo(
+    (): SyntaxFile[] =>
+      shown && preferences
+        ? shown.files.map((file) => ({
+            key: fileRevisionKey(shown.url, file.path, shown.metadata.baseSha, shown.metadata.headSha),
+            snapshot: shown,
+            file,
+          }))
+        : [],
+    [shown, !!preferences]
+  );
+  useMovesPrefetch(`${movesId}:${shown?.local.state ?? ''}:${shown?.fetchedAt ?? 0}`, moveFiles, codeSettings);
   const subject = useMemo(() => (shown ? localSubject(shown) : undefined), [shown]);
 
   // Explanation (item 6): on demand only, for the Branch scope. The newest explanation's saved worktree state is
@@ -502,12 +521,19 @@ export function LocalWorkspace({
           Compare against {parent.branch}?
         </Button>
       )}
-      {embedded && (
+      {embedded ? (
         <span
           className="local-comments-off"
           title="Local lines aren’t on GitHub, so comments and suggestions are off here. Switch to PR to comment."
         >
           Comments: PR scope only
+        </span>
+      ) : (
+        <span
+          className="local-comments-off"
+          title="Local lines aren’t on GitHub, so comments, suggestions and reviews are for PRs. Push the branch and open a PR to comment."
+        >
+          Comments: PRs only
         </span>
       )}
     </>
