@@ -127,7 +127,7 @@ import { GitHubAuthDialog } from '../../components/GitHubAuthDialog';
 import { TeamRequestsNote } from '../../components/TeamRequestsNote';
 import { GITHUB_SIGN_IN_EVENT, type GitHubSignInRequest } from '../../lib/use-github-access';
 import { GettingStarted } from '../../components/GettingStarted';
-import { TitlebarScope, WorkspaceMenu } from '../../components/AppTitlebar';
+import { TitlebarScope, WorkspaceMenu, useTitlebarActive } from '../../components/AppTitlebar';
 import type { SettingsSection } from '../../components/SettingsDialog';
 import { applyCodeFont } from '../../lib/code-font';
 import { initialPreferences } from '../../lib/startup-preferences';
@@ -204,6 +204,11 @@ function markQueuePainted() {
     prefetchScreens();
   }));
 }
+/** A sidebar destination's count. The icon rail shows it as a badge, unless it is zero. */
+function NavCount({ value }: { value: number }) {
+  return <span className="nav-count" data-zero={value === 0 || undefined}>{value}</span>;
+}
+
 export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavigationChange, onReviewOriginChange, onReviewReady, prefillPrUrl, prefillReviewId, initialSubjectId, deferQueue, hidden, commandDestination, explanationDestination, onShowActivity, onSyncStatus }: Props) {
   useRenderSpan('queue page render');
   const tabs = useWorkspaceNavigation();
@@ -537,8 +542,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const [openedItem, setOpenedItem] = useState<QueueItem | null>(null);
   // Local work (docs/local-work.md): the worktree open in the workspace, and whether the sidebar section is shown.
   const [worktree, setWorktree] = useState<LocalWorkTarget | null>(null);
+  // The sidebar reports whether the Local work list is on screen; the collapsed rail is not (lib/sidebar-layout.ts).
   const [localWorkShown, setLocalWorkShown] = useState(false);
-  const localWork = useLocalWork(localWorkShown && !openedItem && !worktree);
+  const localWork = useLocalWork(localWorkShown);
   /** Every way back to the queue, the Overview or a view also leaves an open worktree. */
   function closeSubject() {
     setOpenedItem(null);
@@ -694,8 +700,23 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   if (!summaryItem && !deferQueue) queueMounted.current = true;
   // A deferred queue renders while it is the page on screen; behind a PR or another page only once kept.
   const queueRendered = queueMounted.current || (!summaryItem && !(deferQueue && hidden));
+  // A deferred tab builds no sidebar while it is in the background either (#355); once shown or kept, it does.
+  const tabShown = useTitlebarActive();
+  const sidebarRendered = !deferQueue || queueMounted.current || tabShown;
   // The reader acting in the queue keeps it, whatever way they came to it: its rows, search and scroll survive.
   const keepQueue = () => { queueMounted.current = true; };
+  // A PR, a stack or a worktree is on screen; the sidebar stays beside it (lib/sidebar-layout.ts).
+  const subjectOpen = !!summaryItem || !!worktree;
+  // A worktree is the page: Local work is the current destination, not the list it was opened from.
+  const worktreeShown = !!worktree && !summaryItem;
+  /** A sidebar destination chosen on a subject goes there directly. The reader chose the queue, so it is kept (#355). */
+  const leaveSubject = () => {
+    keepQueue();
+    // As Back does: the next PR opens on its Summary, and a pending PR step is dropped.
+    summaryNavigation.current++;
+    setOverviewTab('summary');
+    closeSubject();
+  };
   // Saved tabs and navigation history store the opened item, so they restore the fresh state as well.
   useEffect(() => {
     if (!openedItem) return;
@@ -1331,10 +1352,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
 
   const originName = overviewOpen ? 'Overview' : savedView ? 'Saved reviews' : activeQueueView?.name ??
     ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'Review requests', updated: 'Updated PRs', stacks: 'Stacks', other: 'Other changes', response: 'Needs my response' }[section]);
-  // Any change of queue destination (a palette target, a lane, a view) leaves an open worktree.
-  useEffect(() => {
-    setWorktree(null);
-  }, [section, savedView, overviewOpen, tool, activeQueueView?.id]);
   // Every PR the workbench knows, so an open worktree finds its branch's open PR and that PR's base.
   const knownPrs = useMemo(
     () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
@@ -1963,6 +1980,235 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     <div className="workbench-home">
       {workspaceMenu}
       <UpdateBanner />
+      {/* The sidebar is part of the frame: the queue, a PR, a stack and a worktree all show it (lib/sidebar-layout.ts). */}
+      <div className="workbench-frame">
+        {sidebarRendered && <div className="workbench-sidebar-keep" onPointerDownCapture={subjectOpen ? undefined : keepQueue} onKeyDownCapture={subjectOpen ? undefined : keepQueue}>
+        <QueueSidebar
+          page={subjectOpen ? 'subject' : 'queue'}
+          currentReview={
+            worktreeShown ? undefined : overviewOpen ? 'Overview' : !tool && (savedView || !activeQueueView)
+              ? section === 'saved'
+                ? 'Saved reviews'
+                : section === 'all'
+                  ? 'Review queue'
+                  : section === 'response'
+                    ? 'Needs my response'
+                    : section === 'stacks'
+                      ? 'Stacks'
+                      : labels[section]
+              : undefined
+          }
+          currentView={!worktreeShown && !savedView && !tool ? activeQueueView?.name : undefined}
+          currentTool={worktreeShown ? undefined : mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
+          onLocalOpenChange={setLocalWorkShown}
+          localCurrent={worktreeShown}
+          localAction={localWork && localWork.repos.length > 0 && <LocalWorkRefresh refreshing={localWork.refreshing} onRefresh={() => void refreshLocalWork('manual')} />}
+          local={localWork && (
+            <LocalWorkNav
+              snapshot={localWork}
+              watchedRepos={prefs?.watchedRepos ?? []}
+              open={worktree?.path}
+              onOpen={(target) => {
+                keepQueue();
+                // A branch with an open PR is one subject with it: the PR, in the local branch scope.
+                const url = linkedPrForWorktree(prLinks, target.repo, target.path);
+                if (url && openLocalPr(url)) return;
+                closeSubject();
+                setWorktree(target);
+              }}
+              onLinkClone={() => openSettings('repositories')}
+            />
+          )}
+          reviews={
+            <>
+              <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>
+                <button
+                  data-sidebar-destination
+                  aria-label="Overview"
+                  title="Overview: what you can act on now"
+                  aria-current={overviewOpen && !worktreeShown ? 'page' : undefined}
+                  className={overviewOpen && !worktreeShown ? 'active' : ''}
+                  disabled={viewBusy}
+                  onClick={() => {
+                    // Another tab already shows the Overview: go there rather than make this tab a second one.
+                    if (!overviewOpen && tabs?.focusOverview?.()) return;
+                    // From a subject, the Overview it was opened from comes back as it was.
+                    if (overviewOpen && subjectOpen) { leaveSubject(); return; }
+                    keepQueue();
+                    openOverview();
+                  }}
+                >
+                  <WorkbenchIcon name="overview" size={16} />
+                  <span className="sidebar-label">Overview</span>
+                </button>
+              </SidebarDestination>
+              {[
+                ['all', 'Review queue', Inbox],
+                ['starred', 'Starred', Star],
+                ['requested', 'Review requests', GitPullRequest],
+                ['response', 'Needs my response', workspaceSections.feedback.icon],
+                ['updated', 'Updated PRs', RefreshCw],
+                ['stacks', 'Stacks', Layers],
+                ['saved', 'Saved reviews', workbenchIcons.history],
+              ].map(([id, label, Icon]) => {
+                const I = Icon as typeof Inbox;
+                return (
+                  <SidebarDestination key={id as string} destination={{kind:'home',section:id as Extract<SearchDestination,{kind:'home'}>['section']}}>
+                    <button
+                      data-sidebar-group-start={id === 'stacks' || undefined}
+                      data-sidebar-destination
+                      aria-label={label as string}
+                      data-tour={id === 'all' ? 'queue-fallback' : undefined}
+                      title={
+                        id === 'stacks'
+                          ? 'Stacks of PRs that build on each other'
+                          : id === 'requested'
+                            ? 'Your review requests; changes since a saved AI explanation appear under Updated PRs'
+                            : id === 'updated'
+                              ? 'PR content or stack changes since a saved AI explanation'
+                              : (label as string)
+                      }
+                      aria-current={!worktreeShown && !tool && section === id && (id === 'saved' || !activeQueueView) ? 'page' : undefined}
+                      className={!worktreeShown && !tool && section === id && (id === 'saved' || !activeQueueView) ? 'active' : ''}
+                      disabled={viewBusy}
+                      onPointerEnter={id === 'saved' ? undefined : () => onViewIntent(`section:${id as string}`)}
+                      onPointerLeave={id === 'saved' ? undefined : () => onViewIntent(null)}
+                      onClick={() => {
+                        // From a subject, the list it was opened from comes back as it was: filters, scroll, selection.
+                        if (subjectOpen && !tool && section === id && (id === 'saved' || !activeQueueView)) { leaveSubject(); return; }
+                        leaveSubject();
+                        // Choosing a list makes the queue the home tab that opens next time (#390).
+                        rememberHomeTab('queue');
+                        setMutedOpen(false);
+                        setSavedView(id === 'saved');
+                        if (id !== 'saved') {
+                          // A list leaves the Overview lane the queue was showing.
+                          const patch = { ...sectionPatch(id as SidebarSection, filters), lane: undefined };
+                          if (activeQueueView) void viewAction({ type: 'activate', id: null, filters: patch }).catch(() => {});
+                          else updateFilters(patch);
+                        }
+                        setSelected(null);
+                      }}
+                    >
+                      <I size={16} aria-hidden="true" />
+                      <span className="sidebar-label">{label as string}</span>
+                      <NavCount
+                        value={id === 'saved'
+                          ? visibleHistory.length
+                          : id === 'starred'
+                            ? (queue.starredItems?.length ?? 0)
+                            : id === 'response'
+                              ? sidebarCounts.response
+                              : id === 'all'
+                                ? queue.items.length
+                                : id === 'stacks'
+                                  ? sidebarCounts.stacks
+                                  : sidebarCounts[id as QueueItem['attention']]}
+                      />
+                    </button>
+                  </SidebarDestination>
+                );
+              })}
+            </>
+          }
+          views={
+            auth?.authenticated && queue.savedViews ? (
+              <div data-tour="queue">
+                <SavedViewsNav
+                  heading={false}
+                  state={queue.savedViews}
+                  active={!savedView && !tool && !worktreeShown}
+                  busy={viewBusy}
+                  onAction={(action) => {
+                    if (action.type !== 'activate') return viewAction(action);
+                    // A saved view goes there directly from a subject; the view it was opened from comes back as it was.
+                    const current = subjectOpen && !savedView && !tool && action.id === queue.savedViews?.activeId;
+                    leaveSubject();
+                    return current ? Promise.resolve() : viewAction(action);
+                  }}
+                  onIntent={onViewIntent}
+                />
+              </div>
+            ) : undefined
+          }
+          tools={
+            <>
+              <SidebarDestination>
+                <button
+                  data-sidebar-destination
+                  aria-label="Snoozed"
+                  title="Snoozed"
+                  className={snoozedOpen && !worktreeShown ? 'active' : ''}
+                  aria-current={snoozedOpen && !worktreeShown ? 'page' : undefined}
+                  onClick={() => {
+                    keepQueue();
+                    setTool('snoozed');
+                    setSelected(null);
+                    closeSubject();
+                    setError('');
+                  }}
+                >
+                  <AlarmClock size={16} />
+                  <span className="sidebar-label">Snoozed</span>
+                  <NavCount value={queue.snoozedPrs?.length ?? 0} />
+                </button>
+              </SidebarDestination>
+              <SidebarDestination>
+                <button
+                  data-sidebar-destination
+                  aria-label="Muted PRs"
+                  title="Muted PRs"
+                  className={mutedOpen && !worktreeShown ? 'active' : ''}
+                  aria-current={mutedOpen && !worktreeShown ? 'page' : undefined}
+                  onClick={() => {
+                    keepQueue();
+                    setMutedOpen(true);
+                    setSelected(null);
+                    closeSubject();
+                    setError('');
+                  }}
+                >
+                  <VolumeX size={16} />
+                  <span className="sidebar-label">Muted PRs</span>
+                  <NavCount value={queue.mutedPrs?.length ?? 0} />
+                </button>
+              </SidebarDestination>
+              <SidebarDestination>
+                <button
+                  data-sidebar-destination
+                  aria-label="Local changes"
+                  data-tour="local"
+                  title="Local changes"
+                  onClick={() => setLocalOpen(true)}
+                >
+                  <FolderGit2 size={16} />
+                  <span className="sidebar-label">Local changes</span>
+                </button>
+              </SidebarDestination>
+              <SidebarDestination>
+                <button
+                  data-sidebar-destination
+                  aria-label="Import review"
+                  title="Import review"
+                  onClick={() =>
+                    void window.electronAPI
+                      .importReview()
+                      .then((entry) => {
+                        if (entry) void open(entry);
+                        void refresh();
+                      })
+                      .catch((e: unknown) => setError(String(e)))
+                  }
+                >
+                  <Upload size={16} />
+                  <span className="sidebar-label">Import review</span>
+                </button>
+              </SidebarDestination>
+            </>
+          }
+        />
+        </div>}
+      <div className="workbench-stage">
       {summaryItem && (
         <Suspense fallback={<LoadingState title="Opening pull request…" />}>
         <PrSummary
@@ -2082,213 +2328,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       <TitlebarScope active={!summaryItem && !worktree}>
       <Activity mode={summaryItem || worktree ? 'hidden' : 'visible'}>
         {queueRendered && <div className="workbench-body" onPointerDownCapture={keepQueue} onKeyDownCapture={keepQueue}>
-        <QueueSidebar
-          currentReview={
-            overviewOpen ? 'Overview' : !tool && (savedView || !activeQueueView)
-              ? section === 'saved'
-                ? 'Saved reviews'
-                : section === 'all'
-                  ? 'Review queue'
-                  : section === 'response'
-                    ? 'Needs my response'
-                    : section === 'stacks'
-                      ? 'Stacks'
-                      : labels[section]
-              : undefined
-          }
-          currentView={!savedView && !tool ? activeQueueView?.name : undefined}
-          currentTool={mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
-          onLocalOpenChange={setLocalWorkShown}
-          localAction={localWork && localWork.repos.length > 0 && <LocalWorkRefresh refreshing={localWork.refreshing} onRefresh={() => void refreshLocalWork('manual')} />}
-          local={localWork && (
-            <LocalWorkNav
-              snapshot={localWork}
-              open={worktree?.path}
-              watchedRepos={prefs?.watchedRepos ?? []}
-              onOpen={(target) => {
-                // A branch with an open PR is one subject with it: the PR, in the local branch scope.
-                const url = linkedPrForWorktree(prLinks, target.repo, target.path);
-                if (url && openLocalPr(url)) return;
-                closeSubject();
-                setWorktree(target);
-              }}
-              onLinkClone={() => openSettings('repositories')}
-            />
-          )}
-          reviews={
-            <>
-              <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>
-                <button
-                  data-sidebar-destination
-                  aria-label="Overview"
-                  title="Overview: what you can act on now"
-                  aria-current={overviewOpen ? 'page' : undefined}
-                  className={overviewOpen ? 'active' : ''}
-                  disabled={viewBusy}
-                  onClick={() => {
-                    // Another tab already shows the Overview: go there rather than make this tab a second one.
-                    if (!overviewOpen && tabs?.focusOverview?.()) return;
-                    openOverview();
-                  }}
-                >
-                  <WorkbenchIcon name="overview" size={16} />
-                  <span className="sidebar-label">Overview</span>
-                </button>
-              </SidebarDestination>
-              {[
-                ['all', 'Review queue', Inbox],
-                ['starred', 'Starred', Star],
-                ['requested', 'Review requests', GitPullRequest],
-                ['response', 'Needs my response', workspaceSections.feedback.icon],
-                ['updated', 'Updated PRs', RefreshCw],
-                ['stacks', 'Stacks', Layers],
-                ['saved', 'Saved reviews', workbenchIcons.history],
-              ].map(([id, label, Icon]) => {
-                const I = Icon as typeof Inbox;
-                return (
-                  <SidebarDestination key={id as string} destination={{kind:'home',section:id as Extract<SearchDestination,{kind:'home'}>['section']}}>
-                    <button
-                      data-sidebar-group-start={id === 'stacks' || undefined}
-                      data-sidebar-destination
-                      aria-label={label as string}
-                      data-tour={id === 'all' ? 'queue-fallback' : undefined}
-                      title={
-                        id === 'stacks'
-                          ? 'Stacks of PRs that build on each other'
-                          : id === 'requested'
-                            ? 'Your review requests; changes since a saved AI explanation appear under Updated PRs'
-                            : id === 'updated'
-                              ? 'PR content or stack changes since a saved AI explanation'
-                              : (label as string)
-                      }
-                      aria-current={!tool && section === id && (id === 'saved' || !activeQueueView) ? 'page' : undefined}
-                      className={!tool && section === id && (id === 'saved' || !activeQueueView) ? 'active' : ''}
-                      disabled={viewBusy}
-                      onPointerEnter={id === 'saved' ? undefined : () => onViewIntent(`section:${id as string}`)}
-                      onPointerLeave={id === 'saved' ? undefined : () => onViewIntent(null)}
-                      onClick={() => {
-                        // Choosing a list makes the queue the home tab that opens next time (#390).
-                        rememberHomeTab('queue');
-                        setMutedOpen(false);
-                        setSavedView(id === 'saved');
-                        if (id !== 'saved') {
-                          // A list leaves the Overview lane the queue was showing.
-                          const patch = { ...sectionPatch(id as SidebarSection, filters), lane: undefined };
-                          if (activeQueueView) void viewAction({ type: 'activate', id: null, filters: patch }).catch(() => {});
-                          else updateFilters(patch);
-                        }
-                        setSelected(null);
-                      }}
-                    >
-                      <I size={16} aria-hidden="true" />
-                      <span className="sidebar-label">{label as string}</span>
-                      <span className="nav-count">
-                        {id === 'saved'
-                          ? visibleHistory.length
-                          : id === 'starred'
-                            ? (queue.starredItems?.length ?? 0)
-                            : id === 'response'
-                              ? sidebarCounts.response
-                              : id === 'all'
-                                ? queue.items.length
-                                : id === 'stacks'
-                                  ? sidebarCounts.stacks
-                                  : sidebarCounts[id as QueueItem['attention']]}
-                      </span>
-                    </button>
-                  </SidebarDestination>
-                );
-              })}
-            </>
-          }
-          views={
-            auth?.authenticated && queue.savedViews ? (
-              <div data-tour="queue">
-                <SavedViewsNav
-                  heading={false}
-                  state={queue.savedViews}
-                  active={!savedView && !tool}
-                  busy={viewBusy}
-                  onAction={viewAction}
-                  onIntent={onViewIntent}
-                />
-              </div>
-            ) : undefined
-          }
-          tools={
-            <>
-              <SidebarDestination>
-                <button
-                  data-sidebar-destination
-                  aria-label="Snoozed"
-                  title="Snoozed"
-                  className={snoozedOpen ? 'active' : ''}
-                  aria-current={snoozedOpen ? 'page' : undefined}
-                  onClick={() => {
-                    setTool('snoozed');
-                    setSelected(null);
-                    closeSubject();
-                    setError('');
-                  }}
-                >
-                  <AlarmClock size={16} />
-                  <span className="sidebar-label">Snoozed</span>
-                  <span className="nav-count">{queue.snoozedPrs?.length ?? 0}</span>
-                </button>
-              </SidebarDestination>
-              <SidebarDestination>
-                <button
-                  data-sidebar-destination
-                  aria-label="Muted PRs"
-                  title="Muted PRs"
-                  className={mutedOpen ? 'active' : ''}
-                  aria-current={mutedOpen ? 'page' : undefined}
-                  onClick={() => {
-                    setMutedOpen(true);
-                    setSelected(null);
-                    closeSubject();
-                    setError('');
-                  }}
-                >
-                  <VolumeX size={16} />
-                  <span className="sidebar-label">Muted PRs</span>
-                  <span className="nav-count">{queue.mutedPrs?.length ?? 0}</span>
-                </button>
-              </SidebarDestination>
-              <SidebarDestination>
-                <button
-                  data-sidebar-destination
-                  aria-label="Local changes"
-                  data-tour="local"
-                  title="Local changes"
-                  onClick={() => setLocalOpen(true)}
-                >
-                  <FolderGit2 size={16} />
-                  <span className="sidebar-label">Local changes</span>
-                </button>
-              </SidebarDestination>
-              <SidebarDestination>
-                <button
-                  data-sidebar-destination
-                  aria-label="Import review"
-                  title="Import review"
-                  onClick={() =>
-                    void window.electronAPI
-                      .importReview()
-                      .then((entry) => {
-                        if (entry) void open(entry);
-                        void refresh();
-                      })
-                      .catch((e: unknown) => setError(String(e)))
-                  }
-                >
-                  <Upload size={16} />
-                  <span className="sidebar-label">Import review</span>
-                </button>
-              </SidebarDestination>
-            </>
-          }
-        />
         <main className="workbench-main">
           {mutedOpen ? <MutedPrs entries={queue.mutedPrs ?? []} busy={muteBusy} error={muteError} onUnmute={members => void changeMutes({ muted: false, urls: members.map(member => member.url) })} />
             : snoozedOpen ? <SnoozedPrs entries={queue.snoozedPrs ?? []} busy={snoozeBusy} onUnsnooze={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
@@ -2933,6 +2972,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         </div>}
       </Activity>
       </TitlebarScope>
+      </div>
+      </div>
       {onboarding.open && onboarding.state.draft && <OnboardingSetup draft={onboarding.state.draft} onChange={onboarding.change}
         onPause={() => void onboarding.pause()} onApply={() => { void onboarding.apply().then(next => {
           if (!next) return;

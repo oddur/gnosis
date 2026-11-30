@@ -171,11 +171,30 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.local-work-hidden').textContent"), '1 hidden · Show');
     await click('.local-work-hidden');
     await wait(`!!document.querySelector('${queueRow}')`);
-    // Opening a worktree shows it in the workspace; Back returns to the queue.
+    // Opening a worktree shows it in the workspace, beside the rail, whose Local work is the current destination.
     await click(queueRow);
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='rail'");
+    assert.equal(await js("document.querySelector('.sidebar-local-trigger')?.getAttribute('aria-current')"), 'page');
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('.workbench-sidebar [aria-current=page]')].map(e=>e.getAttribute('aria-label'))"),
+      ['Local work'],
+      'only Local work is current, not the list the worktree was opened from'
+    );
     await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
     assert.equal(await js("document.querySelector('.local-workspace h1').textContent"), 'command-queue-backpressure');
     assert.equal(await js("document.activeElement === document.querySelector('.local-workspace h1')"), true, 'the worktree name takes focus');
+    // Expanded over the worktree, only its row is current, and no folded group names another destination.
+    await shortcut();
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='overlay'");
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('.workbench-sidebar [aria-current=page]')].map(e=>e.dataset.localWorktree)"),
+      ['/Users/dev/src/engine-wt/command-queue']
+    );
+    assert.equal(await js("document.querySelectorAll('.workbench-sidebar .sidebar-current').length"), 0);
+    // Tabbing out of the panel closes it, so focus never sits under it.
+    await js("document.querySelector('.local-workspace h1').focus()");
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='rail'");
+    assert.equal(await js("document.activeElement === document.querySelector('.local-workspace h1')"), true);
     // Phase 2: the worktree's changes render in Changes. Branch scope by default, then Uncommitted.
     await wait("!!document.querySelector('.local-workspace .local-base-trigger')");
     await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 3 files viewed'");
@@ -253,8 +272,68 @@ void app.whenReady().then(async () => {
     assert.ok((await rows()).includes('engine/.claude/worktrees/agent-0'), 'a recent ignored worktree shows once asked');
     await click('.local-work-ignored');
     await wait("document.querySelector('.local-work-ignored')?.textContent==='12 ignored · Show'");
+    // The sidebar is part of the frame (lib/sidebar-layout.ts): a PR shows it as the icon rail, which expands over the
+    // page, so the diff keeps its width. Choosing a destination goes there, and the queue comes back as it was.
+    await loadWorkbenchPage(win, url + '?polish');
+    await waitForWorkbenchQueue(win.webContents);
+    await js("document.querySelectorAll('.queue-row-main')[1].click()");
+    await wait("!!document.querySelectorAll('.queue-item')[1]?.classList.contains('is-selected')");
+    const selectedTitle = await js<string>("document.querySelector('.queue-item.is-selected .queue-title').textContent");
+    const queueTitle = await js<string>("document.querySelector('.queue-toolbar h1').textContent");
+    await js("document.querySelector('.queue-item.is-selected .queue-row-main').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
+    await wait("!!document.querySelector('.pr-summary-page')");
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='rail'");
+    assert.equal(await js("document.querySelector('.workbench-sidebar').checkVisibility()"), true, 'a PR page shows the sidebar');
+    assert.equal(await js("Math.round(document.querySelector('.workbench-sidebar').getBoundingClientRect().width)"), 52);
+    assert.equal(await js("[...document.querySelectorAll('.app-titlebar .sidebar-toggle')].some(b=>b.checkVisibility())"), true, 'the toggle shows on a PR page');
+    assert.equal(await js("document.querySelector('.workbench-sidebar [aria-label=\"Starred\"]').checkVisibility()"), true, 'the rail lists the destinations');
+    await js("(()=>{const t=[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].find(t=>t.textContent.trim().startsWith('Changes'));t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()})()");
+    const diffBox = "(()=>{const d=[...document.querySelectorAll('.pr-summary-page *')].find(e=>e.shadowRoot&&e.tagName==='DIFFS-CONTAINER'&&e.checkVisibility());if(!d)return '';const r=d.getBoundingClientRect();return Math.round(r.left)+':'+Math.round(r.width)})()";
+    await wait(`!!${diffBox}`);
+    const diffBefore = await js<string>(diffBox);
+    await shortcut();
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='overlay'");
+    await wait("document.querySelector('.workbench-sidebar').getAnimations({subtree:true}).every(a=>a.playState==='finished')");
+    assert.equal(await js("Math.round(document.querySelector('.workbench-sidebar').getBoundingClientRect().width)"), 232);
+    assert.equal(await js(diffBox), diffBefore, 'the expanded sidebar floats over the page: the diff keeps its place and width');
+    await wait("!!document.activeElement?.closest('.workbench-sidebar')");
+    await capture('pr-overlay');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='rail'");
+    assert.equal(await js("!!document.querySelector('.pr-summary-page')"), true, 'Escape closes the sidebar, not the PR');
+    assert.equal(await js("document.activeElement.getAttribute('aria-label')"), 'Expand sidebar');
+    assert.equal(await js(diffBox), diffBefore);
+    // Each kind of page keeps its own state: the queue is still expanded.
+    await click(`.workbench-sidebar [aria-label=${JSON.stringify(queueTitle)}]`);
+    await wait("!document.querySelector('.pr-summary-page') && !!document.querySelector('.queue-list')?.checkVisibility()");
+    assert.equal(await js("document.querySelector('.workbench-sidebar').dataset.mode"), 'push');
+    assert.equal(await js("document.querySelector('.queue-item.is-selected .queue-title')?.textContent"), selectedTitle, 'the queue keeps its selection');
+    // History goes back to the PR the rail left.
+    await js("document.querySelector('.app-titlebar [aria-label=Back]').click()");
+    await wait("!!document.querySelector('.pr-summary-page')");
+    assert.equal(await js("document.querySelector('.workbench-sidebar').dataset.mode"), 'rail');
+    // The rail's Local work picker opens a worktree as its row in the expanded sidebar does. A real pointer click:
+    // closing the picker before the row's own handler ran once swallowed it, which a scripted click() never showed.
+    await loadWorkbenchPage(win, url + '?polish&local-work');
+    await waitForWorkbenchQueue(win.webContents);
+    await click('[aria-label="Collapse sidebar"]');
+    const press = async (selector: string) => {
+      const point = await js<{ x: number; y: number }>(
+        `(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.x+Math.min(40,r.width/2)),y:Math.round(r.y+r.height/2)}})()`
+      );
+      win.webContents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 });
+    };
+    await press('.sidebar-local-trigger');
+    await wait("!!document.querySelector('.sidebar-local-popup [data-local-worktree$=\"/command-queue\"]')");
+    await press('.sidebar-local-popup [data-local-worktree$="/command-queue"]');
+    await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
+    await wait("!document.querySelector('.sidebar-local-popup')");
+    await wait("document.activeElement === document.querySelector('.local-workspace h1')");
+    await click('[aria-label="Expand sidebar"]');
     console.log(
-      'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
+      'Sidebar passed: section and rail persistence, the rail Local work picker, the rail on PR and worktree pages, overlay, queue state, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
     );
     app.exit(0);
   } catch (error) {

@@ -6,6 +6,7 @@ import {
   type ComponentProps,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -13,27 +14,29 @@ import {
 } from 'react';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
 import { Popover } from 'radix-ui';
-import { Bookmark, ChevronRight, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Bookmark, ChevronRight, Laptop, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import {
+  SIDEBAR_LAYOUT_KEY,
+  localWorkShown,
+  parseSidebarLayout,
+  serializeSidebarLayout,
+  sidebarCollapsed,
+  sidebarMode,
+  withSectionToggled,
+  withSidebarCollapsed,
+  withSubjectReset,
+  type SidebarLayout,
+  type SidebarPage,
+  type SidebarSection,
+} from '../lib/sidebar-layout';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from './ui/tooltip';
 import { TitlebarPortal } from './AppTitlebar';
 
-const storageKey = 'gnosis-sidebar-layout:v1';
-type Section = 'reviews' | 'local' | 'views' | 'tools';
-interface Layout {
-  collapsed: boolean;
-  closed: Section[];
-}
-function restore(): Layout {
+function restore(): SidebarLayout {
   try {
-    const value = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Partial<Layout> | null;
-    return {
-      collapsed: value?.collapsed === true,
-      closed: Array.isArray(value?.closed)
-        ? value.closed.filter((key) => ['reviews', 'local', 'views', 'tools'].includes(key))
-        : [],
-    };
+    return parseSidebarLayout(localStorage.getItem(SIDEBAR_LAYOUT_KEY));
   } catch {
-    return { collapsed: false, closed: [] };
+    return parseSidebarLayout(null);
   }
 }
 function Group({
@@ -45,7 +48,7 @@ function Group({
   action,
   children,
 }: {
-  name: Section;
+  name: SidebarSection;
   label: string;
   open: boolean;
   current?: string;
@@ -114,11 +117,33 @@ export function SidebarDestination({
   );
 }
 
-/** Navigation layout is local UI state; opening or folding it never reloads the queue. */
+/** Outside the overlay's own element, what belongs to it: the toggle, and the menus and pickers it opens. */
+const OVERLAY_KEEPERS =
+  '.app-titlebar-sidebar-toggle, [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [role="alertdialog"], .sidebar-popup';
+
+/** The visible destination in `root` to focus: the current one, else the first. */
+function focusDestination(
+  root: HTMLElement | null | undefined,
+  selector = '[data-sidebar-destination], .saved-view-link'
+) {
+  const shown = [...(root?.querySelectorAll<HTMLElement>(selector) ?? [])].filter((element) =>
+    element.checkVisibility()
+  );
+  (shown.find((element) => element.getAttribute('aria-current') === 'page') ?? shown.at(0))?.focus({
+    preventScroll: true,
+  });
+}
+
+/**
+ * The workspace sidebar is part of the app frame, on queue pages and on subject pages alike (lib/sidebar-layout.ts).
+ * Navigation layout is local UI state; opening or folding it never reloads the queue.
+ */
 export function QueueSidebar({
+  page,
   reviews,
   local,
   localAction,
+  localCurrent,
   onLocalOpenChange,
   views,
   tools,
@@ -126,11 +151,15 @@ export function QueueSidebar({
   currentView,
   currentTool,
 }: {
+  /** A queue page (lists, the Overview, tools) or a subject page (a PR, stack, worktree or saved review). */
+  page: SidebarPage;
   reviews: ReactNode;
-  /** Local work (docs/local-work.md), under Reviews. Not in the collapsed rail. */
+  /** Local work (docs/local-work.md), under Reviews. The rail lists it in a picker. */
   local?: ReactNode;
   localAction?: ReactNode;
-  /** Whether Local work is shown: open and the sidebar expanded. Its status poll runs only then. */
+  /** A worktree is the page on screen: the rail's Local work is the current destination. */
+  localCurrent?: boolean;
+  /** Whether the Local work list is on screen (lib/sidebar-layout.ts localWorkShown). Its status poll runs only then. */
   onLocalOpenChange?: (shown: boolean) => void;
   views?: ReactNode;
   tools: ReactNode;
@@ -141,6 +170,8 @@ export function QueueSidebar({
   const [layout, setLayout] = useState(restore);
   const latestLayout = useRef(layout);
   latestLayout.current = layout;
+  const latestPage = useRef(page);
+  latestPage.current = page;
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 850px)').matches);
   const toggle = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -158,6 +189,10 @@ export function QueueSidebar({
   );
   const [mobileOpen, setMobileOpen] = useState(false);
   const [viewsOpen, setViewsOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const mode = sidebarMode(layout, page, narrow);
+  const collapsed = mode === 'rail';
+  const overlay = mode === 'overlay';
   const motion = useRef<{ animations: Animation[]; frame: number; pending: boolean | null }>({
     animations: [],
     frame: 0,
@@ -172,45 +207,63 @@ export function QueueSidebar({
   useEffect(() => {
     cancelMotion();
     return cancelMotion;
-  }, [narrow]);
+  }, [narrow, page]);
+  // An expanded subject sidebar lasts only while the reader stays on subject pages; it is never saved.
+  if (page !== 'subject' && !layout.subjectCollapsed) setLayout(withSubjectReset(layout));
   useEffect(() => {
     const query = window.matchMedia('(max-width: 850px)');
     const update = () => {
       setNarrow(query.matches);
       setMobileOpen(false);
       setViewsOpen(false);
+      setLocalOpen(false);
     };
-    // The kept queue misses resizes while hidden; apply the current width when shown.
+    // A hidden workspace tab misses resizes; apply the current width when it is shown.
     setNarrow(query.matches);
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
   }, []);
-  function save(next: Layout) {
+  function save(next: SidebarLayout) {
     latestLayout.current = next;
     setLayout(next);
     try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
+      localStorage.setItem(SIDEBAR_LAYOUT_KEY, serializeSidebarLayout(next));
     } catch {
       /* Optional layout preference. */
     }
+  }
+  /** Over a subject page the expanded sidebar floats; this folds it back to the rail. */
+  function closeOverlay() {
+    cancelMotion();
+    save(withSidebarCollapsed(latestLayout.current, 'subject', true));
   }
   function toggleSidebar() {
     if (narrow) {
       setMobileOpen((value) => !value);
       return;
     }
-    const next = !(motion.current.pending ?? layout.collapsed);
-    const nav = toggle.current?.closest('nav');
+    const current = latestPage.current;
+    const next = !(motion.current.pending ?? sidebarCollapsed(latestLayout.current, current));
+    const nav = sidebar.current;
     const width = nav?.getBoundingClientRect().width ?? 232;
     cancelMotion();
-    if (!nav || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      save({ ...latestLayout.current, collapsed: next });
+    const apply = () => save(withSidebarCollapsed(latestLayout.current, current, next));
+    // Opened over a subject, the panel takes focus, so the keyboard and Escape work in it at once.
+    const opensOverlay = current === 'subject' && !next;
+    const enter = () => {
+      enterOverlay.current = opensOverlay;
+    };
+    // Folding the overlay is instant: animating its width in the page's flow would narrow the page as it went.
+    if (!nav || (current === 'subject' && next) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      apply();
+      enter();
       return;
     }
     motion.current.pending = next;
     const move = () => {
       motion.current.pending = null;
-      save({ ...latestLayout.current, collapsed: next });
+      apply();
+      enter();
       motion.current.animations.push(
         nav.animate(
           [
@@ -248,23 +301,55 @@ export function QueueSidebar({
       })
       .catch(() => {});
   }
-  function toggleSection(section: Section) {
-    save({
-      ...layout,
-      closed: layout.closed.includes(section)
-        ? layout.closed.filter((key) => key !== section)
-        : [...layout.closed, section],
-    });
+  // Focus moves in once the expanded panel has rendered: the rail's buttons it replaces are gone by then.
+  const enterOverlay = useRef(false);
+  useLayoutEffect(() => {
+    if (!overlay || !enterOverlay.current) return;
+    enterOverlay.current = false;
+    focusDestination(sidebar.current);
+  }, [overlay]);
+  // The overlay closes when the reader works on the page beside it. Menus and dialogs it opened keep it.
+  useEffect(() => {
+    if (!overlay) return;
+    const pointer = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || sidebar.current?.contains(target)) return;
+      if (target.closest(OVERLAY_KEEPERS)) return;
+      closeOverlay();
+    };
+    document.addEventListener('pointerdown', pointer, true);
+    return () => document.removeEventListener('pointerdown', pointer, true);
+  }, [overlay]);
+  function toggleSection(section: SidebarSection) {
+    save(withSectionToggled(latestLayout.current, section));
   }
+  /**
+   * After a destination is chosen in a picker, the narrow popover or the overlay, they close. This runs as the click
+   * bubbles, after the destination's own handler: closed in the capture phase, a real pointer click never reached a
+   * Local work row's handler, so the worktree did not open.
+   */
   function closeAfterNavigation(event: MouseEvent) {
     if ((event.target as HTMLElement).closest('[data-sidebar-destination], .saved-view-link')) {
       setMobileOpen(false);
       setViewsOpen(false);
+      setLocalOpen(false);
+      // Choosing a destination closes the overlay; the page it opens has its own layout.
+      if (overlay) {
+        refocus.current = true;
+        closeOverlay();
+      }
     }
   }
-  const collapsed = narrow || layout.collapsed;
-  const localShown = !!local && !layout.closed.includes('local') && (!collapsed || mobileOpen);
-  // Hidden behind a PR or a worktree (Activity runs this cleanup), the section is not shown: its poll stops.
+  // Folding the overlay replaces the chosen button with the rail's; focus follows to the current destination.
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current || overlay) return;
+    refocus.current = false;
+    if (!document.activeElement || document.activeElement === document.body) focusDestination(sidebar.current);
+  }, [overlay]);
+  const localShown =
+    !!local && localWorkShown(layout, mode, { navigation: mobileOpen, localWork: collapsed && localOpen });
+  // A hidden workspace tab runs this cleanup, so its poll stops too.
   useEffect(() => {
     onLocalOpenChange?.(localShown);
     return () => onLocalOpenChange?.(false);
@@ -313,131 +398,200 @@ export function QueueSidebar({
       </Group>
     </>
   );
+  /** A rail picker (Saved views, Local work): one named list beside the rail. */
+  const picker = ({
+    open,
+    onOpenChange,
+    name,
+    className,
+    icon,
+    active,
+    heading,
+    focus,
+    children,
+  }: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    name: string;
+    className: string;
+    icon: ReactNode;
+    active: boolean;
+    heading?: ReactNode;
+    focus: string;
+    children: ReactNode;
+  }) => (
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Popover.Trigger
+            className={`sidebar-rail-trigger ${className}-trigger${active ? ' active' : ''}`}
+            aria-label={name}
+            aria-current={active ? 'page' : undefined}
+          >
+            {icon}
+          </Popover.Trigger>
+        </TooltipTrigger>
+        <TooltipContent side="right">{name}</TooltipContent>
+      </Tooltip>
+      <Popover.Portal>
+        <Popover.Content
+          className={`sidebar-popup ${className}-popup`}
+          side="right"
+          align="start"
+          sideOffset={12}
+          collisionPadding={8}
+          aria-label={name}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            requestAnimationFrame(() =>
+              focusDestination(document.querySelector<HTMLElement>(`.${className}-popup`), focus)
+            );
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) {
+              event.preventDefault();
+              event.stopPropagation();
+              onOpenChange(false);
+            }
+          }}
+          onClick={closeAfterNavigation}
+        >
+          <div className="sidebar-popup-heading">
+            <strong>{name}</strong>
+            {heading}
+          </div>
+          {children}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
   return (
     <TooltipProvider delayDuration={350}>
-      <nav ref={sidebar} className="workbench-sidebar" aria-label="Workspace" data-collapsed={collapsed}>
-        <Popover.Root open={mobileOpen} onOpenChange={setMobileOpen} modal>
-          {/* The toggle sits in the title bar row, before history and Back/Forward. */}
-          <TitlebarPortal>
-            <Popover.Anchor asChild>
-              <span className="app-titlebar-sidebar-toggle">
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      ref={toggle}
-                      className="sidebar-toggle app-titlebar-button"
-                      aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                      aria-expanded={!collapsed || mobileOpen}
-                      aria-keyshortcuts={mac ? 'Meta+\\' : 'Control+\\'}
-                      onClick={toggleSidebar}
-                    >
-                      {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-                    </button>
-                  </TooltipTrigger>
-                  {/* Below the title bar row, clear of the macOS window buttons at its start. */}
-                  <TooltipContent side="bottom" sideOffset={10} collisionPadding={8}>
-                    {collapsed ? 'Expand sidebar' : 'Collapse sidebar'} <kbd>{shortcut}</kbd>
-                  </TooltipContent>
-                </Tooltip>
-              </span>
-            </Popover.Anchor>
-          </TitlebarPortal>
-          <Popover.Portal>
-            <Popover.Content
-              className="sidebar-popup"
-              side="bottom"
-              align="start"
-              sideOffset={8}
-              collisionPadding={8}
-              aria-label="Workspace navigation"
-              onCloseAutoFocus={(event) => {
-                event.preventDefault();
-                toggle.current?.focus();
-              }}
-              onClickCapture={closeAfterNavigation}
-              onKeyDownCapture={(event) => {
-                if (event.key === '\\' && (mac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  if (!event.repeat) setMobileOpen(false);
-                  return;
-                }
-                if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setMobileOpen(false);
-                }
-              }}
-            >
-              <div className="sidebar-popup-heading">
-                <strong>Workspace</strong>
-                <Popover.Close aria-label="Close sidebar">
-                  <PanelLeftClose size={16} />
-                </Popover.Close>
-              </div>
-              {groups}
-            </Popover.Content>
-          </Popover.Portal>
-        </Popover.Root>
-        <div className="sidebar-scroll">
-          {collapsed ? (
-            <>
-              <div className="sidebar-rail-items">{reviews}</div>
-              {views && (
-                <Popover.Root open={viewsOpen} onOpenChange={setViewsOpen}>
+      {/* Over a subject page the expanded sidebar floats; this slot keeps the rail's width in the page's flow. */}
+      <div className="workbench-sidebar-slot" data-mode={mode}>
+        <nav
+          ref={sidebar}
+          className="workbench-sidebar"
+          aria-label="Workspace"
+          data-collapsed={collapsed}
+          data-mode={mode}
+          onClick={overlay ? closeAfterNavigation : undefined}
+          onBlur={(event) => {
+            // Tabbing out of the overlay closes it, so focus never sits under the panel. Its menus and pickers keep it.
+            if (!overlay) return;
+            const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+            if (!next || event.currentTarget.contains(next)) return;
+            if (next.closest(OVERLAY_KEEPERS)) return;
+            closeOverlay();
+          }}
+          onKeyDown={(event) => {
+            if (!overlay || event.key !== 'Escape' || event.defaultPrevented) return;
+            const target = event.target as Node;
+            if (!event.currentTarget.contains(target) && target !== toggle.current) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closeOverlay();
+            toggle.current?.focus();
+          }}
+        >
+          <Popover.Root open={mobileOpen} onOpenChange={setMobileOpen} modal>
+            {/* The toggle sits in the title bar row, before history and Back/Forward. */}
+            <TitlebarPortal>
+              <Popover.Anchor asChild>
+                <span className="app-titlebar-sidebar-toggle">
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Popover.Trigger
-                        className={`sidebar-views-trigger${currentView ? ' active' : ''}`}
-                        aria-label="Saved views"
+                      <button
+                        ref={toggle}
+                        className="sidebar-toggle app-titlebar-button"
+                        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                        aria-expanded={!collapsed || mobileOpen}
+                        aria-keyshortcuts={mac ? 'Meta+\\' : 'Control+\\'}
+                        onClick={toggleSidebar}
                       >
-                        <Bookmark size={16} aria-hidden="true" />
-                      </Popover.Trigger>
+                        {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+                      </button>
                     </TooltipTrigger>
-                    <TooltipContent side="right">Saved views</TooltipContent>
+                    {/* Below the title bar row, clear of the macOS window buttons at its start. */}
+                    <TooltipContent side="bottom" sideOffset={10} collisionPadding={8}>
+                      {collapsed ? 'Expand sidebar' : 'Collapse sidebar'} <kbd>{shortcut}</kbd>
+                    </TooltipContent>
                   </Tooltip>
-                  <Popover.Portal>
-                    <Popover.Content
-                      className="sidebar-popup sidebar-views-popup"
-                      side="right"
-                      align="start"
-                      sideOffset={12}
-                      collisionPadding={8}
-                      aria-label="Saved views"
-                      onOpenAutoFocus={(event) => {
-                        event.preventDefault();
-                        requestAnimationFrame(() => {
-                          const panel = document.querySelector('.sidebar-views-popup');
-                          const destination =
-                            panel?.querySelector<HTMLElement>('.saved-view-link[aria-current="page"]') ??
-                            panel?.querySelector<HTMLElement>('.saved-view-link');
-                          destination?.focus();
-                        });
-                      }}
-                      onKeyDownCapture={(event) => {
-                        if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          setViewsOpen(false);
-                        }
-                      }}
-                      onClickCapture={closeAfterNavigation}
-                    >
-                      <div className="sidebar-popup-heading">
-                        <strong>Saved views</strong>
-                      </div>
-                      {views}
-                    </Popover.Content>
-                  </Popover.Portal>
-                </Popover.Root>
-              )}
-              <div className="sidebar-rail-items sidebar-rail-tools">{tools}</div>
-            </>
-          ) : (
-            groups
-          )}
-        </div>
-      </nav>
+                </span>
+              </Popover.Anchor>
+            </TitlebarPortal>
+            <Popover.Portal>
+              <Popover.Content
+                className="sidebar-popup"
+                side="bottom"
+                align="start"
+                sideOffset={8}
+                collisionPadding={8}
+                aria-label="Workspace navigation"
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  toggle.current?.focus();
+                }}
+                onClick={closeAfterNavigation}
+                onKeyDownCapture={(event) => {
+                  if (event.key === '\\' && (mac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (!event.repeat) setMobileOpen(false);
+                    return;
+                  }
+                  if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setMobileOpen(false);
+                  }
+                }}
+              >
+                <div className="sidebar-popup-heading">
+                  <strong>Workspace</strong>
+                  <Popover.Close aria-label="Close sidebar">
+                    <PanelLeftClose size={16} />
+                  </Popover.Close>
+                </div>
+                {groups}
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+          <div className="sidebar-scroll">
+            {collapsed ? (
+              <>
+                <div className="sidebar-rail-items">{reviews}</div>
+                {views &&
+                  picker({
+                    open: viewsOpen,
+                    onOpenChange: setViewsOpen,
+                    name: 'Saved views',
+                    className: 'sidebar-views',
+                    icon: <Bookmark size={16} aria-hidden="true" />,
+                    active: !!currentView,
+                    focus: '.saved-view-link',
+                    children: views,
+                  })}
+                {local &&
+                  picker({
+                    open: localOpen,
+                    onOpenChange: setLocalOpen,
+                    name: 'Local work',
+                    className: 'sidebar-local',
+                    icon: <Laptop size={16} aria-hidden="true" />,
+                    active: !!localCurrent,
+                    heading: localAction,
+                    focus: '[data-sidebar-destination], .local-work-link',
+                    children: local,
+                  })}
+                <div className="sidebar-rail-items sidebar-rail-tools">{tools}</div>
+              </>
+            ) : (
+              groups
+            )}
+          </div>
+        </nav>
+      </div>
     </TooltipProvider>
   );
 }

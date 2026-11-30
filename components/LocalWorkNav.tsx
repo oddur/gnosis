@@ -133,7 +133,14 @@ function LocalWorkRepoGroup({
   const [moreOpen, setMoreOpen] = useSessionToggle(`local-work-more:${repo.repo}`);
   const moreId = useId();
   const row = (worktree: LocalWorktree) => (
-    <WorktreeRow key={worktree.path} repo={repo.repo} clonePath={repo.clonePath} worktree={worktree} onOpen={onOpen} />
+    <WorktreeRow
+      key={worktree.path}
+      repo={repo.repo}
+      clonePath={repo.clonePath}
+      worktree={worktree}
+      current={worktree.path === open}
+      onOpen={onOpen}
+    />
   );
   return (
     <section className="local-work-repo" aria-label={repo.repo}>
@@ -212,11 +219,14 @@ function WorktreeRow({
   repo,
   clonePath,
   worktree,
+  current,
   onOpen,
 }: {
   repo: string;
   clonePath: string;
   worktree: LocalWorktree;
+  /** The worktree on screen: the current destination. */
+  current: boolean;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -246,7 +256,8 @@ function WorktreeRow({
             ref={button}
             data-sidebar-destination
             data-local-worktree={worktree.path}
-            className="local-work-worktree"
+            className={`local-work-worktree${current ? ' active' : ''}`}
+            aria-current={current ? 'page' : undefined}
             aria-label={`${label}${branch ? `, branch ${branch}` : ''}${summary ? `, ${summary}` : ', up to date'}${states.length ? `, ${states.join(', ')}` : ''}`}
             title={detail}
             onClick={() => onOpen({ repo, path: worktree.path })}

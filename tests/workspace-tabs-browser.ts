@@ -97,7 +97,8 @@ void app.whenReady().then(async () => {
     assert.ok(placement.left >= 8, `Title bar tooltip keeps clear of the window edge: ${JSON.stringify(placement)}`);
     await pointAt(away);
     await wait(`!document.querySelector('[data-slot=tooltip-content]') /* pointer away closes it */`);
-    // A tooltip whose control is hidden, here by opening a PR in its place, closes instead of staying behind.
+    // A tooltip whose control goes away, here the expanded sidebar's Overview when a PR opens and the sidebar folds to
+    // its rail, closes instead of staying behind.
     await pointAt(overview);
     await wait(`(${tooltips}).includes('act on now')`);
     await js(`${root}.querySelector('.queue-row-content').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`);

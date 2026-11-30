@@ -1461,6 +1461,10 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 button:disabled { cursor: not-allowed; opacity: .5; }
 .workbench-home { height:100%; display:flex; flex-direction:column; overflow:hidden; }
 .workbench-body { display:flex; flex:1; min-height:0; }
+/* The frame: the sidebar beside whatever page is on screen, the queue or a subject. */
+.workbench-frame { display:flex; flex:1; min-height:0; }
+.workbench-stage { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; }
+.workbench-sidebar-keep { display:contents; }
 .workbench-sidebar { width:190px; flex-shrink:0; padding:24px 10px 12px; background:var(--sidebar); border-right:1px solid var(--border); display:flex; flex-direction:column; gap:4px; }
 .workbench-nav-heading { padding:0 10px 10px; color:var(--muted-foreground); font-size:var(--type-control); font-weight:600; }
 .workbench-sidebar button { display:flex; align-items:center; gap:9px; padding:9px 10px; border-radius:5px; font-size:var(--type-control); text-align:left; color:var(--muted-foreground); }
@@ -5550,8 +5554,20 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .saved-view-row:is(:hover,:focus-within) .saved-view-drag { opacity:1; }
 @media(hover:none) { .saved-view-row .saved-view-drag { opacity:1; } }
 .workbench-sidebar[data-collapsed=true] .sidebar-toolbar { justify-content:center;padding:0 0 12px; }
-.workbench-sidebar[data-collapsed=true] .sidebar-label,.workbench-sidebar[data-collapsed=true] .nav-count { display:none; }
-.workbench-sidebar[data-collapsed=true] [data-sidebar-destination],.workbench-sidebar .sidebar-views-trigger { justify-content:center;width:36px;height:36px;padding:8px; }
+.workbench-sidebar[data-collapsed=true] .sidebar-label,.workbench-sidebar[data-collapsed=true] .nav-count[data-zero] { display:none; }
+.workbench-sidebar[data-collapsed=true] [data-sidebar-destination],.workbench-sidebar .sidebar-rail-trigger { justify-content:center;width:36px;height:36px;padding:8px; }
+/* On the rail, a count is a small badge on its icon's shoulder; the tooltip names the destination. */
+.workbench-sidebar[data-collapsed=true] [data-sidebar-destination] { position:relative; }
+/* The rail's scroll surface clips sideways, so it leaves the badges room: the buttons sit centred in a 44px column. */
+.workbench-sidebar[data-collapsed=true] { padding-inline:4px; }
+.workbench-sidebar[data-collapsed=true] .sidebar-scroll { align-items:center; }
+.workbench-sidebar[data-collapsed=true] .nav-count { position:absolute;top:1px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;border:1px solid var(--border);background:var(--sidebar);font-size:calc(var(--type-caption) - 2px);line-height:14px;font-weight:500;font-variant-numeric:tabular-nums;text-align:center;pointer-events:none; }
+.workbench-sidebar[data-collapsed=true] button.active .nav-count { color:var(--accent-foreground);border-color:var(--accent-foreground); }
+/* Over a subject page the expanded sidebar floats above the page, which keeps the rail's width: the diff and
+   explanation measure the same whether it is open or not. Its border separates it, as the pushed sidebar's does. */
+.workbench-sidebar-slot { position:relative;display:flex;flex-shrink:0;min-height:0; }
+.workbench-sidebar-slot[data-mode=overlay] { width:52px; }
+.workbench-sidebar[data-mode=overlay] { position:absolute;inset-block:0;inset-inline-start:0;z-index:40; }
 .workbench-sidebar[data-collapsed=true] .sidebar-scroll { gap:12px; }
 .sidebar-rail-tools { border-top:1px solid var(--border);padding-top:8px; }
 .sidebar-popup { z-index:55;display:flex;flex-direction:column;gap:16px;width:280px;max-width:calc(100vw - 16px);max-height:var(--radix-popover-content-available-height);overflow:auto;padding:12px;background:var(--popover);color:var(--popover-foreground);border:1px solid var(--border);border-radius:var(--radius);font-size:var(--type-control); }
@@ -5750,15 +5766,27 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-ending ul { margin-top:8px;overflow-wrap:anywhere; }
 .explanation-ending-actions { display:flex;flex-wrap:wrap;gap:8px; }
 .explanation-ending-note { color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.6; }
+/* Two columns down to an 850px window. In the frame the workspace sidebar's 52px rail sits beside the reader,
+   so there the switch comes 52px sooner, at the same window width as on a page without the sidebar. */
 @container explanation-reader (max-width:850px) {
-  .explanation-section { grid-template-columns:minmax(0,1fr);gap:24px; }
-  .explanation-introduction[data-has-outline] { grid-template-columns:minmax(0,1fr);gap:24px; }
-  .explanation-outline { max-width:72ch; }
-  .explanation-column[data-sticky] { position:static; }
-  .explanation-section-text { max-width:72ch; }
-  .explanation-document > section { padding:24px 20px 0; }
-  .explanation-document > section ~ section { padding-top:49px;background-position:0 24px; }
-  .explanation-document > section:last-child { padding-bottom:24px; }
+  .explanation-section:not(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-introduction[data-has-outline]:not(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-outline:not(.workbench-stage *) { max-width:72ch; }
+  .explanation-column[data-sticky]:not(.workbench-stage *) { position:static; }
+  .explanation-section-text:not(.workbench-stage *) { max-width:72ch; }
+  .explanation-document > section:not(.workbench-stage *) { padding:24px 20px 0; }
+  .explanation-document > section ~ section:not(.workbench-stage *) { padding-top:49px;background-position:0 24px; }
+  .explanation-document > section:last-child:not(.workbench-stage *) { padding-bottom:24px; }
+}
+@container explanation-reader (max-width:798px) {
+  .explanation-section:is(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-introduction[data-has-outline]:is(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-outline:is(.workbench-stage *) { max-width:72ch; }
+  .explanation-column[data-sticky]:is(.workbench-stage *) { position:static; }
+  .explanation-section-text:is(.workbench-stage *) { max-width:72ch; }
+  .explanation-document > section:is(.workbench-stage *) { padding:24px 20px 0; }
+  .explanation-document > section ~ section:is(.workbench-stage *) { padding-top:49px;background-position:0 24px; }
+  .explanation-document > section:last-child:is(.workbench-stage *) { padding-bottom:24px; }
 }
 @media(max-width:620px) {
   .explanation-reading-toolbar { flex-wrap:wrap;padding:8px 12px; }

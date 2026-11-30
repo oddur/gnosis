@@ -83,8 +83,8 @@ body:has([role='dialog'][aria-modal='true'], [role='alertdialog']) .app-titlebar
   order: 1;
 }
 /*
- * The toggle's place is reserved on every page, so history, Back/Forward and the tabs stay put when
- * the reviewer moves between the queue, which has a sidebar, and a PR, which does not.
+ * The toggle's place is reserved on every page, so history, Back/Forward and the tabs stay put. The queue,
+ * PRs, stacks and worktrees all have the sidebar; a local saved review, which has its own page, does not.
  */
 .app-titlebar-leading > .app-titlebar-slot {
   position: relative;

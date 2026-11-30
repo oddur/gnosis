@@ -74,6 +74,11 @@ export function TitlebarScope({ active, children }: { active: boolean; children:
   );
 }
 
+/** Whether this scope, and every scope above it, is the one on screen: its workspace tab is shown. */
+export function useTitlebarActive(): boolean {
+  return useContext(TitlebarContext).active;
+}
+
 /** Renders into the row only while its scope is the visible one. */
 export function TitlebarPortal({ side = 'leading', children }: { side?: 'leading' | 'trailing'; children: ReactNode }) {
   const slots = useContext(TitlebarContext);
