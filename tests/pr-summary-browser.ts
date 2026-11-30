@@ -22,7 +22,7 @@ void app.whenReady().then(async () => {
   };
   const click = (label: string) =>
     js(`(()=>{
-    const button = [...document.querySelectorAll('button')].find(b=>(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));
+    const button = [...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));
     if(!button) throw Error('Missing button: '+${JSON.stringify(label)});
     button.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,button:0})); button.click();
   })()`);

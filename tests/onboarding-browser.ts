@@ -21,7 +21,7 @@ void app.whenReady().then(async () => {
     throw new Error('Timed out: ' + expression);
   };
   const click = (label: string) =>
-    js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
+    js(`[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   const capture = async (name: string) => {
     await js('document.fonts.ready');
     fs.writeFileSync(

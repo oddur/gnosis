@@ -5763,15 +5763,27 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-ending ul { margin-top:8px;overflow-wrap:anywhere; }
 .explanation-ending-actions { display:flex;flex-wrap:wrap;gap:8px; }
 .explanation-ending-note { color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.6; }
+/* Two columns down to an 850px window. In the frame the workspace sidebar's 52px rail sits beside the reader,
+   so there the switch comes 52px sooner, at the same window width as on a page without the sidebar. */
 @container explanation-reader (max-width:850px) {
-  .explanation-section { grid-template-columns:minmax(0,1fr);gap:24px; }
-  .explanation-introduction[data-has-outline] { grid-template-columns:minmax(0,1fr);gap:24px; }
-  .explanation-outline { max-width:72ch; }
-  .explanation-column[data-sticky] { position:static; }
-  .explanation-section-text { max-width:72ch; }
-  .explanation-document > section { padding:24px 20px 0; }
-  .explanation-document > section ~ section { padding-top:49px;background-position:0 24px; }
-  .explanation-document > section:last-child { padding-bottom:24px; }
+  .explanation-section:not(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-introduction[data-has-outline]:not(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-outline:not(.workbench-stage *) { max-width:72ch; }
+  .explanation-column[data-sticky]:not(.workbench-stage *) { position:static; }
+  .explanation-section-text:not(.workbench-stage *) { max-width:72ch; }
+  .explanation-document > section:not(.workbench-stage *) { padding:24px 20px 0; }
+  .explanation-document > section ~ section:not(.workbench-stage *) { padding-top:49px;background-position:0 24px; }
+  .explanation-document > section:last-child:not(.workbench-stage *) { padding-bottom:24px; }
+}
+@container explanation-reader (max-width:798px) {
+  .explanation-section:is(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-introduction[data-has-outline]:is(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
+  .explanation-outline:is(.workbench-stage *) { max-width:72ch; }
+  .explanation-column[data-sticky]:is(.workbench-stage *) { position:static; }
+  .explanation-section-text:is(.workbench-stage *) { max-width:72ch; }
+  .explanation-document > section:is(.workbench-stage *) { padding:24px 20px 0; }
+  .explanation-document > section ~ section:is(.workbench-stage *) { padding-top:49px;background-position:0 24px; }
+  .explanation-document > section:last-child:is(.workbench-stage *) { padding-bottom:24px; }
 }
 @media(max-width:620px) {
   .explanation-reading-toolbar { flex-wrap:wrap;padding:8px 12px; }

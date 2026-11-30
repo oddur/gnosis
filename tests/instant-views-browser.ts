@@ -38,7 +38,7 @@ void app.whenReady().then(async () => {
     throw new Error(`Timed out: ${code}\n${JSON.stringify(state)}`);
   };
   const click = (label: string) =>
-    js(`(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(label)}&&e.offsetParent!==null);if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
+    js(`(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.textContent.trim()===${JSON.stringify(label)}&&e.offsetParent!==null);if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
   // Each measurement prints as it is taken, so a build that stalls part-way still reports what it reached.
   const metrics = new Proxy<Record<string, unknown>>({}, {
     set: (target, key, value) => { target[key as string] = value; console.log(`[instant-views] ${String(key)} ${JSON.stringify(value)}`); return true; },
