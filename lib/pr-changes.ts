@@ -41,6 +41,11 @@ export interface PrFileRequest {
   baseSha: string;
   headSha: string;
   path: string;
+  /**
+   * Local work: the working-tree content hash the caller's own list showed. Main refuses the read when the file on disk
+   * hashes to anything else, whichever list it holds for this revision.
+   */
+  expectedBlobSha?: string;
 }
 export interface InspectionRevision {
   url: string;

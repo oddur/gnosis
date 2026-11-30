@@ -53,6 +53,11 @@ void test('the badge names only work GitHub does not have', () => {
   const base = { ref: 'origin/main', ahead: 4, behind: 0 };
   assert.equal(prLocalBadge(worktree({ status: noUpstream, base }), pr()), '');
   assert.equal(prLocalBadge(worktree({ status: { ...noUpstream, oid: sha('c') }, base }), pr()), 'not at PR head');
+  // Tracking origin/main while pushing to origin/fix: the upstream's ahead count is not what the PR lacks.
+  const tracksMain = { ...clean, oid: sha('c'), branch: 'fix', upstream: 'origin/main', ahead: 4, behind: 0 };
+  assert.equal(prLocalBadge(worktree({ status: tracksMain }), pr(), 'origin'), 'not at PR head');
+  assert.equal(prLocalBadge(worktree({ status: { ...tracksMain, oid: sha('a') } }), pr(), 'origin'), '', 'at the PR head');
+  assert.equal(prLocalBadge(worktree({ status: { ...tracksMain, upstream: 'origin/fix' } }), pr(), 'origin'), '4 unpushed');
 });
 
 void test('a PR links to the worktree its head branch is checked out in', () => {

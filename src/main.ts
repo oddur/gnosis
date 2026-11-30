@@ -2537,7 +2537,8 @@ function knownWorktree(repo: unknown, folder: unknown) {
   const listed = localWork.snapshot().repos.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
     ?.worktrees.find((entry) => path.resolve(entry.path) === path.resolve(folder) && entry.prunable === undefined);
   if (!listed) throw new Error('This worktree is not listed under Local work. Refresh Local work and try again.');
-  return listed.path;
+  // The canonical form read() and worktreeUrl use too (listed paths are resolved already).
+  return path.resolve(listed.path);
 }
 const withKinds = <T extends import('../lib/pr-changes').PrChanges>(snapshot: T): T => ({
   ...snapshot,
@@ -2560,6 +2561,7 @@ async function worktreeExplanationSource(request: GenerateReviewRequest) {
   const folder = knownWorktree(local.repo, local.path);
   if (worktreeUrl(folder) !== request.prUrl) throw new Error('The requested worktree and comparison do not match.');
   const changes = withKinds(await localChanges.read({ repo: local.repo, path: folder, scope: 'branch', base }));
+  if (changes.local.moved) throw new Error('The worktree changed while reading. Open Explain again.');
   if (changes.filesTruncated)
     throw new Error(`This branch changes more than ${changes.files.length.toLocaleString()} files. Compare against a later commit to explain part of it.`);
   if (!changes.files.length) throw new Error('This branch has no changes to explain.');
@@ -4160,7 +4162,10 @@ async function startReview(request: GenerateReviewRequest): Promise<StartReviewR
     throw new Error('Include at least one file before generating an explanation.');
   if (source instanceof WorktreeDiffSource) {
     // Fail closed: the files the reader checked in the Explain dialog are the files sent.
-    if (request.localWork?.state && request.localWork.state !== source.changes.local.state)
+    // The Explain dialog's list is required: without its state, nothing ties what is sent to what the reader checked.
+    if (!request.localWork?.state) throw new Error('Open Explain to check the files it sends.');
+    if (source.changes.local.moved) throw new Error('The worktree changed while reading. Open Explain again.');
+    if (request.localWork.state !== source.changes.local.state)
       throw new Error('Files changed since you opened Explain. Open Explain again to check the files it sends.');
     // Tool mode would let the model read the worktree, secrets included.
     request = { ...request, localTools: false };

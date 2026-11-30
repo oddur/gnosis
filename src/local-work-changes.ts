@@ -408,8 +408,10 @@ export function createLocalWorkChanges(
         from,
         ...(head ? { head } : {}),
         ...(branch ? { branch } : {}),
-        // Moved during the read: the state recorded is the one before, so the next check reports the change.
+        // Moved during the read: the state recorded is the one before, so the next check reports the change, and
+        // `moved` says so at once. Explanations refuse a moved list.
         state: before.state === after.state ? after.state : before.state,
+        ...(before.state !== after.state ? { moved: true as const } : {}),
         totalFiles: total,
         warnings: resolved.warnings,
         untracked: keptUntracked,
@@ -418,6 +420,9 @@ export function createLocalWorkChanges(
     // A slower read that started earlier never replaces a newer one's list at the same revision.
     const key = `${url}\u0000${from}\u0000${headSha}`;
     if ((snapshotOrder.get(key) ?? -1) > order) return value;
+    // Delete first, so a list read again moves to the end: the eviction below drops the least recently read.
+    snapshotOrder.delete(key);
+    snapshots.delete(key);
     snapshotOrder.set(key, order);
     snapshots.set(key, value);
     // Keep the last few per worktree: an open view's reads, and the one before a refresh.
@@ -471,8 +476,10 @@ export function createLocalWorkChanges(
       const bytes = stat.isSymbolicLink()
         ? await fs.readlink(target, { encoding: 'buffer' })
         : await fs.readFile(target);
+      // The caller's own list pins the content: a later read at the same revision may list other bytes.
+      const expected = request.expectedBlobSha ?? entry.blobSha;
       const now = (await hashFiles(cwd, [entry.path])).get(entry.path);
-      if (now !== entry.blobSha) throw new Error('This file changed on disk. Refresh to see the current changes.');
+      if (now !== expected) throw new Error('This file changed on disk. Refresh to see the current changes.');
       return sideFrom(bytes, entry.path);
     };
     if (request.afterOnly) return { before: { kind: 'absent' }, after: await after() };

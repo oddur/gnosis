@@ -46,6 +46,8 @@ export interface LocalChangesInfo {
   totalFiles: number;
   /** Why the requested base could not be used, and what was used instead. */
   warnings: string[];
+  /** The working tree changed while it was read: the list may mix two states. Explanations refuse it. */
+  moved?: true;
   /** The listed files that are untracked (not in Git yet). Explanations check these for secrets (phase 4). */
   untracked?: string[];
 }

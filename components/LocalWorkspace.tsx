@@ -199,7 +199,8 @@ export function LocalWorkspace({
           .catch(() => {});
       setChanges(value);
       setLoadedKey(key);
-      setOnDisk(false);
+      // A list read while the tree moved shows "Changes on disk" at once.
+      setOnDisk(!!value.local.moved);
     } catch (reason) {
       if (id === request.current) setError(message(reason));
     } finally {

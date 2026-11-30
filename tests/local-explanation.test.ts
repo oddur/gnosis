@@ -86,7 +86,9 @@ void test('new files are checked by name and content, changed files by the lines
   assert.equal(modified(`@@ -1,2 +1,1 @@\n-const key = '${fake.stripe}';\n const a = 1;`), undefined);
   assert.equal(modified(`@@ -1,2 +1,2 @@\n const key = '${fake.stripe}';\n-a\n+b`), undefined);
   assert.equal(modified('+const a = 2;'), undefined);
-  assert.equal(privacyReason({ path: 'config/settings.ts', status: 'modified' }), undefined, 'a tracked binary file is sent as before');
+  // Fail closed: a changed file without a text patch can't be checked.
+  assert.equal(privacyReason({ path: 'logo.png', status: 'modified' }), UNCHECKED_REASON);
+  assert.equal(privacyReason({ path: 'big.json', status: 'renamed' }), UNCHECKED_REASON);
   assert.equal(privacyReason({ path: 'keys/.env', status: 'renamed', patch: '' }), 'Secret-like file name (.env*)');
   assert.equal(privacyReason({ path: '.env', status: 'modified', patch: '+A=1' }), undefined, 'a tracked .env is checked by content only');
   assert.equal(privacyReason({ path: '.env', status: 'deleted' }), undefined);

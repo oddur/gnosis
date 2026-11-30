@@ -20,7 +20,7 @@ import {
   worktreeSummary,
   type LocalWorktree,
 } from '../lib/local-work';
-import { createLocalWorkService } from '../src/local-work-service';
+import { canonicalPath, createLocalWorkService } from '../src/local-work-service';
 import { loadShowIgnored, setShowIgnored } from '../lib/use-local-work';
 import { batchSshAllowed, createLimiter, localGitEnvironment, type LocalGitRunner } from '../lib/local-work-git';
 
@@ -456,4 +456,31 @@ void test('showing ignored worktrees is saved per repository and starts from wha
   assert.deepEqual([...loadShowIgnored(storage)].sort(), ['o/other', 'o/r', 'o/third']);
   setShowIgnored('o/r', false, storage);
   assert.deepEqual([...loadShowIgnored(storage)].sort(), ['o/other', 'o/third']);
+});
+
+void test('worktree folders take one canonical form, the same on Windows', () => {
+  assert.equal(canonicalPath('C:/Users/me/gnosis-wt/x', path.win32), 'C:\\Users\\me\\gnosis-wt\\x');
+  assert.equal(canonicalPath('C:\\Users\\me\\gnosis-wt\\x', path.win32), 'C:\\Users\\me\\gnosis-wt\\x');
+  assert.equal(canonicalPath(canonicalPath('C:/a/./b/../c', path.win32), path.win32), 'C:\\a\\c');
+  assert.equal(canonicalPath('/src/r/../r-wt/x'), '/src/r-wt/x');
+});
+
+void test('a failed git version is asked again on the next pass', async () => {
+  let versions = 0;
+  const lists: string[][] = [];
+  const fake: LocalGitRunner = (_cwd, args) => {
+    if (args[0] === 'version') return ++versions === 1 ? Promise.reject(new Error('busy')) : Promise.resolve('git version 2.45.0');
+    if (args[0] === 'worktree') {
+      lists.push(args);
+      return Promise.resolve('worktree /r\0HEAD ' + 'a'.repeat(40) + '\0branch refs/heads/main\0\0');
+    }
+    if (args[0] === 'status') return Promise.resolve('# branch.oid ' + 'a'.repeat(40) + '\0# branch.head main\0');
+    return Promise.reject(new Error('not in this test'));
+  };
+  const service = createLocalWorkService({ clones: () => [{ repo: 'o/r', path: '/r', remote: 'origin' }], git: fake, fetchIntervalMs: Infinity, focusGapMs: 0 });
+  await service.refresh('open');
+  await service.refresh('manual');
+  assert.equal(versions, 2);
+  assert.deepEqual(lists.map((args) => args.includes('-z')), [false, true], 'old format once, then -z');
+  service.dispose();
 });
