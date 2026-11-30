@@ -5,6 +5,7 @@ import { span } from './perf-spans';
 import { changeContentKey, fileRevisionKey, type PrChanges } from './pr-changes';
 import { commitViewedKey } from './pr-commits';
 import { UNTICKED, itemPrint, readSavedPrint, savedPrint, type EarlierTick } from './review-prints';
+import { lastViewedRevision, type ViewedRevision } from './since-viewed';
 export interface Progress {
   aliases: Record<string, string>;
   marks: Partial<Record<string, boolean>>;
@@ -67,6 +68,13 @@ function revisionsByPath(s: Progress): Map<string, string[]> {
     }
   }
   return byPath;
+}
+/** Each registered revision's place in the order revisions were registered: built with `byPath`, dropped with it. */
+let registered: Map<string, number> | undefined;
+function registrationOrder(s: Progress): Map<string, number> {
+  if (registered) return registered;
+  registered = new Map(Object.keys(s.aliases).map((key, index) => [key, index]));
+  return registered;
 }
 /** A renamed file's old path, by its revision key, as the PR's file list reports it. */
 const renamedFrom = new Map<string, string>();
@@ -136,6 +144,7 @@ function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, strin
     store.aliases[revision] = content;
     patch.aliases[revision] = content;
     byPath = undefined;
+    registered = undefined;
     dirty = true;
   }
   if (dirty) void changed(patch);
@@ -357,6 +366,27 @@ export function earlierTicks(fileKey: string, ids: readonly string[]): Map<strin
   // This revision's own unticks: what the reader unticked here, or reset, never comes back.
   for (const id of ids) consider(own, id, true);
   return out;
+}
+/**
+ * The earlier revision of this PR file the reader last marked Viewed, for "since you viewed" lines (lib/since-viewed.ts):
+ * undefined while the file is Viewed here, or without such a mark. Earlier revisions are the PR's other registered
+ * revisions of the same path, or of the path it was renamed from.
+ */
+export function viewedRevisionFor(fileKey: string): ViewedRevision | undefined {
+  let url: string, path: string;
+  try {
+    [url, path] = JSON.parse(fileKey) as [string, string];
+  } catch {
+    return undefined;
+  }
+  const s = load();
+  const index = revisionsByPath(s);
+  const paths = new Set([path, ...(renamedFrom.get(fileKey) ? [renamedFrom.get(fileKey) as string] : [])]);
+  // In the order they were registered: the aliases' own order, as saved.
+  const order = registrationOrder(s);
+  const revisions = [...paths].flatMap((one) => index.get(`${url}\u0000${one}`) ?? []);
+  revisions.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  return lastViewedRevision(s, fileKey, revisions);
 }
 /**
  * Ticks carried from an earlier revision, saved under this one with the print they carried by: one notification, one

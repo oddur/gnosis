@@ -300,6 +300,7 @@ export function PrFileInspection({
     // An added or deleted file's structure comes from its patch; an LFS pointer is not the file.
     status: contents?.lfs ? undefined : entry.file.status,
     noiseFilter,
+    sinceViewed: appearance.sinceViewed !== false,
   });
   // Each review item's changed lines, for V to page through a long one before it ticks it (lib/review-paging.ts).
   const pager = useMemo(
@@ -1251,6 +1252,7 @@ export function PrFileInspection({
                   symbolKey={symbolTree ? activeKey : undefined}
                   autoView={symbolTree ? autoView : undefined}
                   changedLines={model.changedLines}
+                  since={model.since}
                   pager={pager}
                   onRetry={model.retry}
                   target={sourceLocation ? { side: sourceLocation.side, line: sourceLocation.start } : undefined}

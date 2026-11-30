@@ -2089,8 +2089,27 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 /* Seen in full: the next V marks it, in the ink "Changed" uses. */
 .diff-outline-reading[data-full] { color:var(--color-info); }
 .diff-outline-updated { flex:none; display:inline-flex; align-items:center; gap:3px; color:var(--color-info); font-size:12px; }
-/* A hunk of an item changed since the reader viewed it: beside its counts and lines, in the same ink, quieter. */
-.diff-gap-since { color:var(--color-info); opacity:.85; font-size:12px; white-space:nowrap; margin-inline-end:8px; }
+/* A hunk with lines changed since the reader viewed it (lib/since-viewed.ts), or an item that did: beside its counts and
+   lines. It sits on the code tier's header, so it is in the code tier's purple (--code-info); a button goes to the first
+   such line. */
+.diff-gap-since { color:var(--code-info); font-size:var(--type-caption); white-space:nowrap; margin-inline-end:8px; }
+button.diff-gap-since { position:relative; padding:0; border:0; background:none; font:inherit; font-size:var(--type-caption); cursor:pointer; text-decoration:underline; text-decoration-color:color-mix(in oklab, var(--code-info) 45%, transparent); text-underline-offset:3px; }
+button.diff-gap-since:hover { text-decoration-color:var(--code-info); }
+button.diff-gap-since:focus-visible { outline:2px solid var(--code-ring); outline-offset:2px; border-radius:2px; }
+button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
+/* Lines removed since the reader viewed the file: a move note's place and type, in the same purple. */
+.diff-since-note .diff-gap-trailing, .diff-since-note .diff-noise-icon { color:var(--code-info); }
+.diff-since-note .diff-gap-trailing .diff-gap-text { color:var(--code-info); text-decoration-color:color-mix(in oklab, var(--code-info) 45%, transparent); }
+.diff-since-note .diff-gap-trailing .diff-gap-text:hover { color:var(--code-info); text-decoration-color:var(--code-info); }
+/* The removed lines, as code, in a popover on the app's surface. */
+.diff-since-removed { max-width:min(640px, calc(100vw - 2rem)); max-height:min(360px, var(--radix-popover-content-available-height)); overflow:auto; border:1px solid var(--border); border-radius:var(--radius); background:var(--popover); color:var(--popover-foreground); padding:8px 10px; }
+.diff-since-removed-title, .diff-since-removed-more { margin:0; color:var(--muted-foreground); font-size:var(--type-caption); }
+.diff-since-removed-title { margin-bottom:6px; }
+.diff-since-removed-more { margin-top:6px; }
+.diff-since-removed-code { margin:0; font-family:var(--font-mono); font-size:var(--type-code); line-height:var(--leading-code); white-space:pre; }
+.diff-since-removed-line { display:block; padding-inline:6px; border-inline-start:2px solid var(--color-info); background:color-mix(in srgb, var(--color-info) 8%, transparent); }
+/* A file too large to compare with the revision the reader viewed: said once, quietly, above its code. */
+.diff-since-note-large { margin:0; padding:4px var(--diff-code-inset, 12px); color:var(--muted-foreground); font-size:var(--type-caption); }
 .diff-outline-more { position:relative; padding:0; color:var(--outline-muted); font:inherit; text-decoration:underline; text-decoration-color:var(--outline-line); text-underline-offset:3px; }
 .diff-outline-more:hover { color:var(--outline-fg); }
 .diff-outline-more::after { content:''; position:absolute; inset:50% -3px auto; height:24px; translate:0 -50%; }

@@ -5,6 +5,7 @@ import { useKeyboardShortcuts } from './use-keyboard-shortcuts';
 import { activeWorkspaceRoot, hasVisibleModal } from './workspace-navigation';
 import { useCommandCenter, type AppCommand } from './command-center';
 import { workspaceSections } from './interface-icons';
+import { SINCE_VIEWED_KEYS, sinceStops, stepSinceViewed } from './since-viewed-nav';
 
 /** The diff view on screen in the active tab, if any. Views mark their root with `data-diff-layout`. */
 function visibleView(): DiffLayoutView | undefined {
@@ -29,10 +30,23 @@ function modalOpen() {
   );
 }
 
-/** `d`, `u` and `s` wherever a diff is on screen, and matching commands in the command palette. */
+/**
+ * `d`, `u` and `s` wherever a diff is on screen, and matching commands in the command palette; `y` and Shift+Y go to
+ * the next and previous lines changed since the reader viewed the file (lib/since-viewed-nav.ts).
+ */
 export function useDiffLayoutShortcuts() {
   const center = useCommandCenter();
-  const shortcuts = useMemo(() => diffLayoutShortcutMap(visibleView, modalOpen), []);
+  const shortcuts = useMemo(() => {
+    const since = (direction: 1 | -1) => (event: KeyboardEvent) => {
+      if (event.repeat || modalOpen()) return false;
+      return stepSinceViewed(activeWorkspaceRoot(), direction) ? undefined : false;
+    };
+    return {
+      ...diffLayoutShortcutMap(visibleView, modalOpen),
+      [SINCE_VIEWED_KEYS.next]: since(1),
+      [SINCE_VIEWED_KEYS.previous]: since(-1),
+    };
+  }, []);
   // Changes stops keys from bubbling out of its workspace, so listen before it.
   useKeyboardShortcuts(shortcuts, { capture: true });
   useEffect(
@@ -60,6 +74,21 @@ export function useDiffLayoutShortcuts() {
           ),
           command(DIFF_LAYOUT_KEYS.unified, 'Switch to unified diff', 'diff layout combine inline'),
           command(DIFF_LAYOUT_KEYS.split, 'Switch to split diff', 'diff layout side by side'),
+          // Only while a diff on screen has lines changed since the reader viewed it.
+          ...(sinceStops(activeWorkspaceRoot()).length ? (['next', 'previous'] as const) : []).map(
+            (which): AppCommand => ({
+              id: `since-viewed:${which}`,
+              icon: workspaceSections.changes.icon,
+              label:
+                which === 'next'
+                  ? 'Go to the next change since you viewed'
+                  : 'Go to the previous change since you viewed',
+              hint: which === 'next' ? SINCE_VIEWED_KEYS.next : 'Shift Y',
+              group: 'Diff',
+              keywords: 'since viewed updated changed new push interdiff',
+              perform: () => void stepSinceViewed(activeWorkspaceRoot(), which === 'next' ? 1 : -1),
+            })
+          ),
         ];
       }),
     [center]

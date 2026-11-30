@@ -46,6 +46,10 @@ import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
 import { READER_SCROLLS, jumpPhase, readerScrolls } from '../lib/jump-retry';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
+import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
+import { registerSinceTarget } from '../lib/since-viewed-nav';
+import type { SinceRemoved, SinceViewedLines } from '../lib/since-viewed';
+import { SinceRemovedNote } from './SinceRemovedNote';
 
 type GapBarPart = Extract<GapPart, { kind: 'gap' }>;
 export type GapStatus =
@@ -104,6 +108,9 @@ ${HERE_CSS}
   background-image: linear-gradient(color-mix(in srgb, var(--diffs-bg) 70%, transparent), color-mix(in srgb, var(--diffs-bg) 70%, transparent));
 }
 [data-moved-line] [data-diff-span] { background-color: transparent; }
+/* Lines changed since the reader viewed the file (lib/since-viewed-marks.ts): after the dimming rules, so a quiet or
+   moved line that changed since still shows it. */
+${SINCE_CSS}
 /* Lines a conflict resolver wrote, which neither side had (#445 item 10): the steady here. Last, so a dimming rule
    above never hides it. */
 ${WRITTEN_CSS}
@@ -453,6 +460,11 @@ function CountsLabel({ counts }: { counts: HunkCounts }) {
   );
 }
 
+/** A hunk header's "Changed since you viewed", with the way to its first such line when the diff can go there. */
+interface SinceLabel {
+  onGo?: () => void;
+}
+
 /**
  * A hunk header's contents, in DOM order as on screen: the expand chevrons in the line-number gutter, the breadcrumb
  * from the code's text column, the bar's other controls, and what the hunk changes and its lines at the end. Pinned,
@@ -477,8 +489,11 @@ function HeaderRow({
   controls?: ReactNode;
   range?: HunkRange;
   counts?: HunkCounts;
-  /** The hunk holds an item that changed since the reader viewed it (lib/symbol-carry.ts). */
-  since?: boolean;
+  /**
+   * The hunk holds lines changed since the reader viewed it (lib/since-viewed.ts), or an item that did
+   * (lib/symbol-carry.ts): the label goes to the first of them.
+   */
+  since?: SinceLabel;
   /** The bar heads a hunk, and pins: it has the slots the reader's location is written into. */
   live?: boolean;
   /** What acts on the breadcrumb's definition ("Show whole function"), right after it. */
@@ -496,7 +511,20 @@ function HeaderRow({
       <span className="diff-gap-controls">{controls}</span>
       {(range || counts) && (
         <span className="diff-gap-end">
-          {since && <span className="diff-gap-since">Changed since you viewed</span>}
+          {since &&
+            (since.onGo ? (
+              <button
+                type="button"
+                className="diff-gap-since"
+                data-since-jump=""
+                title="Go to the first line that changed since you viewed this file"
+                onClick={since.onGo}
+              >
+                Changed since you viewed
+              </button>
+            ) : (
+              <span className="diff-gap-since">Changed since you viewed</span>
+            ))}
           {counts && <CountsLabel counts={counts} />}
           <span className="diff-gap-lines">
             {range && <RangeLabel range={range} />}
@@ -834,7 +862,7 @@ function GapBar({
   onShowElsewhere,
   onOpenHidden,
 }: {
-  since?: boolean;
+  since?: SinceLabel;
   part: GapBarPart;
   status: GapStatus;
   onReveal?: (part: GapBarPart, direction: GapDirection) => void;
@@ -1253,6 +1281,28 @@ interface ExplainedAnnotation {
 const isExplainedAnnotation = (metadata: unknown): metadata is ExplainedAnnotation =>
   !!metadata && typeof metadata === 'object' && 'gnosisExplained' in metadata;
 const NO_MARKERS: readonly ExplainedMarker[] = [];
+const NO_SINCE: ReadonlySet<number> = new Set();
+
+/** A note on lines removed since the reader viewed the file: the metadata ChangesDiff gives its own rows. */
+interface SinceRemovedAnnotation {
+  gnosisSinceRemoved: SinceRemoved;
+}
+const isSinceRemovedAnnotation = (metadata: unknown): metadata is SinceRemovedAnnotation =>
+  !!metadata && typeof metadata === 'object' && 'gnosisSinceRemoved' in metadata;
+/** Lines removed since, as a note's place reads them: on the new side, at the line they sat above. */
+interface RemovedMark {
+  side: 'after';
+  start: number;
+  run: SinceRemoved;
+}
+const NO_REMOVED: readonly RemovedMark[] = [];
+/** Whether a hunk of `parts` shows new line `line`. */
+function showsNewLine(parts: readonly GapPart[], line: number) {
+  return parts.some((part) => {
+    if (part.kind !== 'hunk' || line < part.hunk.newStart) return false;
+    return line < part.hunk.newStart + part.hunk.rows.filter((row) => row.type !== '-').length;
+  });
+}
 
 /**
  * Where the explanation shows this code (#564), as one quiet code line right above the unit, in the same place and
@@ -1583,6 +1633,7 @@ export function ChangesDiff<A>({
   symbolKey,
   autoView,
   changedLines,
+  since,
   pager,
 }: {
   parts: GapPart[];
@@ -1658,6 +1709,12 @@ export function ChangesDiff<A>({
    */
   changedLines?: ReadonlySet<string>;
   /**
+   * The lines changed since the reader viewed the file in an earlier revision (lib/since-viewed.ts): each is marked,
+   * lines removed since have a note where they were, and hunk headers say so from these where they are known, from
+   * `changedLines` otherwise. Changes and Explanation topics pass the same, from the file's model.
+   */
+  since?: SinceViewedLines;
+  /**
    * In Changes with symbol rows: each review item's changed lines, so V can page through an item taller than the
    * screen before it ticks it (lib/review-paging.ts).
    */
@@ -1667,6 +1724,9 @@ export function ChangesDiff<A>({
   latestRails.current = rails;
   const latestWritten = useRef(written);
   latestWritten.current = written;
+  const sinceLines = since?.kind === 'lines' ? since.changed : NO_SINCE;
+  const latestSince = useRef(sinceLines);
+  latestSince.current = sinceLines;
   // The kinds of the blocks still hidden: those the reader opened show.
   const quietKinds = useMemo(() => {
     if (!noise || !noise.shown.size) return noise?.kinds;
@@ -1689,6 +1749,7 @@ export function ChangesDiff<A>({
         ['data-moved-line', latestMovedLines.current],
       ]);
       markWritten(node, latestWritten.current);
+      markSince(node, latestSince.current);
       // The rows are new: a "here" band showing on the diff moves to them (lib/diff-here.ts).
       reapplyHere(node);
     },
@@ -1717,6 +1778,7 @@ export function ChangesDiff<A>({
   const openExplained = (marker: ExplainedMarker) => latestExplained.current?.(marker);
   const [stableRender] = useState(() => (annotation: DiffLineAnnotation<A>) => {
     const metadata: unknown = annotation.metadata;
+    if (isSinceRemovedAnnotation(metadata)) return <SinceRemovedNote run={metadata.gnosisSinceRemoved} />;
     if (isExplainedAnnotation(metadata))
       return <ExplainedNote marker={metadata.gnosisExplained} onOpen={latestExplained.current ? openExplained : undefined} />;
     if (isMoveAnnotation(metadata)) {
@@ -1766,25 +1828,36 @@ export function ChangesDiff<A>({
   const latestNoiseLines = useRef(noiseLines);
   latestNoiseLines.current = noiseLines;
   const slices = useMemo(() => blocks.flatMap((block) => (block.kind === 'hunk' ? block.slices : [])), [blocks]);
-  // Hunks holding a line of an item changed since the reader viewed it.
+  // Each hunk holding a line changed since the reader viewed it, with the first such line: from the lines themselves
+  // where they are known, else from the items that changed (lib/symbol-carry.ts).
   const sinceHunks = useMemo(() => {
-    const out = new Set<string>();
-    if (!changedLines?.size) return out;
+    const out = new Map<string, { side: LinePoint['side']; line: number }>();
+    const lines = since?.kind === 'lines' ? since : undefined;
+    if (!lines && !changedLines?.size) return out;
     for (const part of parts) {
       if (part.kind !== 'hunk') continue;
       let oldLine = part.hunk.oldStart,
         newLine = part.hunk.newStart;
+      let first: { side: LinePoint['side']; line: number } | undefined;
       for (const row of part.hunk.rows) {
-        if ((row.type === '+' && changedLines.has(`a${newLine}`)) || (row.type === '-' && changedLines.has(`b${oldLine}`))) {
-          out.add(part.key);
+        if (lines ? row.type !== '-' && lines.changed.has(newLine) : (row.type === '+' && changedLines?.has(`a${newLine}`)) || (row.type === '-' && changedLines?.has(`b${oldLine}`))) {
+          first = row.type === '-' ? { side: 'before', line: oldLine } : { side: 'after', line: newLine };
           break;
         }
         if (row.type !== '+') oldLine++;
         if (row.type !== '-') newLine++;
       }
+      if (lines) {
+        // Lines removed since, in the hunk or right below its last line: where their note is.
+        const last = part.hunk.newStart + part.hunk.rows.filter((row) => row.type !== '-').length;
+        const removed = lines.removed.find((run) => run.at >= part.hunk.newStart && run.at <= last);
+        const at = removed && Math.max(part.hunk.newStart, Math.min(last - 1, removed.at - 1));
+        if (at !== undefined && (!first || at < first.line)) first = { side: 'after', line: at };
+      }
+      if (first) out.set(part.key, first);
     }
     return out;
-  }, [parts, changedLines]);
+  }, [parts, changedLines, since]);
   // Hunks with a change: pinned context (a definition's signature) is not a location of its own.
   const changedHunks = useMemo(() => new Set(blocks.flatMap((block) => (block.kind === 'hunk' && block.changed ? [block.key] : []))), [blocks]);
   const progressive = slices.length > MANY_DIFFS || (slices.length > 1 && slices.some((slice) => slice.key.includes(':')));
@@ -1873,13 +1946,47 @@ export function ChangesDiff<A>({
     }
     return result;
   }, [explainedLines, slices]);
+  // Lines removed since the reader viewed the file: a note where they were, placed as moves' notes are, under the row
+  // above that place or heading its hunk; lines removed below a hunk's last line, under that line.
+  const removedMarks = useMemo(
+    (): readonly RemovedMark[] =>
+      since?.kind === 'lines' && since.removed.length ? since.removed.map((run) => ({ side: 'after', start: run.at, run })) : NO_REMOVED,
+    [since]
+  );
+  const removedLines = useMemo(() => {
+    if (!removedMarks.length) return undefined;
+    const result = moveNoteLines(parts, removedMarks, split);
+    for (const mark of removedMarks)
+      if (!result.has(mark) && mark.start > 1 && showsNewLine(parts, mark.start - 1)) result.set(mark, { side: 'after', line: mark.start - 1 });
+    return result;
+  }, [parts, removedMarks, split]);
+  const removedLeads = useMemo(() => {
+    const result = new Map<string, SinceRemoved[]>();
+    for (const [mark, at] of removedLines ?? []) if ('hunk' in at) result.set(at.hunk, [...(result.get(at.hunk) ?? []), mark.run]);
+    return result;
+  }, [removedLines]);
+  const removedBySlice = useMemo(() => {
+    const result = new Map<string, DiffLineAnnotation<A>[]>();
+    for (const [mark, at] of removedLines ?? []) {
+      if ('hunk' in at) continue;
+      const side = at.side === 'after' ? ('additions' as const) : ('deletions' as const);
+      const owner = slices.find((slice) => {
+        const [from, to] = side === 'deletions' ? slice.oldLines : slice.newLines;
+        return at.line >= from && at.line <= to;
+      });
+      const metadata: SinceRemovedAnnotation = { gnosisSinceRemoved: mark.run };
+      if (owner) result.set(owner.key, [...(result.get(owner.key) ?? []), { side, lineNumber: at.line, metadata } as unknown as DiffLineAnnotation<A>]);
+    }
+    return result;
+  }, [removedLines, slices]);
   const sliceAnnotations = useMemo(() => {
-    if (!moveBySlice.size && !explainedBySlice.size) return bySlice;
+    if (!moveBySlice.size && !explainedBySlice.size && !removedBySlice.size) return bySlice;
     const result = new Map(bySlice);
     for (const [key, list] of moveBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     for (const [key, list] of explainedBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
+    for (const [key, list] of removedBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     return result;
-  }, [bySlice, moveBySlice, explainedBySlice]);
+  }, [bySlice, moveBySlice, explainedBySlice, removedBySlice]);
   const targetKey = useMemo(() => {
     if (!target) return undefined;
     return slices.find((slice) => {
@@ -2070,6 +2177,63 @@ export function ChangesDiff<A>({
   };
   const latestGoToSymbol = useRef(goToSymbol);
   latestGoToSymbol.current = goToSymbol;
+  // A line changed since the reader viewed the file (lib/since-viewed.ts): revealed if a gap hides it, with the rest of
+  // its run marked "here". Without the diff's navigator (no sticky header), its row scrolls into view.
+  const latestSinceLines = useRef(since);
+  latestSinceLines.current = since;
+  const goToSince = ({ side, line }: { side: LinePoint['side']; line: number }) => {
+    const current = latestSinceLines.current;
+    const run = current?.kind === 'lines' && side === 'after' ? current.runs.find(([from, to]) => line >= from && line <= to) : undefined;
+    if (own.current) {
+      own.current.goTo({ side, line, reveal: side === 'after' ? [line, line] : undefined, here: [line, run?.[1] ?? line] });
+      return;
+    }
+    if (root.current) lineElement(root.current, side, line)?.scrollIntoView({ block: 'start' });
+  };
+  const latestGoToSince = useRef(goToSince);
+  latestGoToSince.current = goToSince;
+  const sinceLabel = (key: string): SinceLabel | undefined => {
+    const first = sinceHunks.get(key);
+    return first ? { onGo: () => latestGoToSince.current(first) } : undefined;
+  };
+  // y and Shift+Y step through the runs (lib/since-viewed-nav.ts), in every diff of the view that has them.
+  const latestLineCount = useRef(lineCount);
+  latestLineCount.current = lineCount;
+  useEffect(() => {
+    const element = root.current;
+    if (!element || since?.kind !== 'lines' || (!since.runs.length && !since.removed.length)) return;
+    const stops = [...new Set([...since.runs.map(([from]) => from), ...since.removed.map((run) => Math.max(1, run.at - 1))])].sort((a, b) => a - b);
+    return registerSinceTarget({
+      root: element,
+      stops: () => stops,
+      // The row; else, as a jump aims, the gap bar that hides the line or the slice that will hold its row.
+      top: (line) => {
+        const row = lineElement(element, 'after', line);
+        if (row) return row.getBoundingClientRect().top;
+        const place = placeOfLine(latestParts.current, 'after', line);
+        if (place.kind === 'top') return element.getBoundingClientRect().top;
+        if (place.kind === 'gap') return element.querySelector(`[data-gap="${place.gap}"]`)?.getBoundingClientRect().top;
+        const block = latestBlocks.current.find((b) => b.kind === 'hunk' && b.key === place.key);
+        if (block?.kind !== 'hunk' || !block.slices.length) return undefined;
+        const index = Math.min(block.slices.length - 1, Math.floor(place.row / HUNK_SLICE_SIZE));
+        const holder = element.querySelector(`[data-slice="${CSS.escape(block.slices[index].key)}"]`);
+        const row0 = block.slices.length > 1 ? place.row - index * HUNK_SLICE_SIZE : place.row;
+        return holder ? holder.getBoundingClientRect().top + SLICE_CHROME / 2 + row0 * CODE_LINE_HEIGHT : undefined;
+      },
+      landing: () => {
+        // As a jump places it: under the file header, less the pinned hunk header's top border, which it covers.
+        const bar = element.querySelector<HTMLElement>('[data-hunk-header]');
+        const air = bar ? parseFloat(getComputedStyle(bar).borderTopWidth) || 0 : 0;
+        const header = stickyUnder?.current?.getBoundingClientRect().bottom;
+        const scroller = element.closest<HTMLElement>(DIFF_SCROLLER)?.getBoundingClientRect().top ?? 0;
+        return (header === undefined ? scroller : header - 1) + (bar ? bar.offsetHeight - air : 0);
+      },
+      get lineCount() {
+        return latestLineCount.current;
+      },
+      go: (line) => latestGoToSince.current({ side: 'after', line }),
+    });
+  }, [since]);
   const latestSymbolKey = useRef(symbolKey);
   latestSymbolKey.current = symbolKey;
   // The scroller's scrollTop when the pinned state was last read (the observer's entries or `recheck`), for the browser
@@ -2499,6 +2663,9 @@ export function ChangesDiff<A>({
   useEffect(() => {
     if (root.current) for (const host of diffHosts(root.current)) markWritten(host, written);
   }, [written]);
+  useEffect(() => {
+    if (root.current) for (const host of diffHosts(root.current)) markSince(host, sinceLines);
+  }, [sinceLines]);
   // New definitions name the reader's place anew.
   useEffect(() => follow.current?.(), [scopeAt]);
   // Breadcrumbs fold to fit their bar: again whenever the bars' width or their crumbs change.
@@ -2575,7 +2742,7 @@ export function ChangesDiff<A>({
           note={scopeNote}
           range={next?.kind === 'hunk' && next.changed ? next.range : undefined}
           counts={next?.kind === 'hunk' && next.changed ? next.counts : undefined}
-          since={next?.kind === 'hunk' && sinceHunks.has(next.key)}
+          since={next?.kind === 'hunk' ? sinceLabel(next.key) : undefined}
           onShowDefinition={onShowDefinition}
           plain={plainGaps}
           onCollapseScope={onCollapseScope}
@@ -2630,7 +2797,7 @@ export function ChangesDiff<A>({
             action={structure && <ShowDefinition scope={scope} onShow={onShowDefinition} onCollapse={onCollapseScope} />}
             range={block.range}
             counts={block.counts}
-            since={sinceHunks.has(block.key)}
+            since={sinceLabel(block.key)}
             live
           />
         </div>
@@ -2646,6 +2813,19 @@ export function ChangesDiff<A>({
       );
       return;
     }
+    // Lines removed since the reader viewed the file, right above the hunk's first row, head its code.
+    const removedLead = removedLeads.get(block.key);
+    if (removedLead)
+      current.children.push(
+        <div key={`since-lead-${block.key}`} className="diff-move-lead" data-split={split || undefined}>
+          {split && <div aria-hidden="true" />}
+          <div>
+            {removedLead.map((run) => (
+              <SinceRemovedNote key={`since-removed-${run.at}`} run={run} lead={split ? 'right' : 'left'} />
+            ))}
+          </div>
+        </div>
+      );
     // Markers over a hunk's first row head its code, in one row (#564).
     const explainedLead = explainedLeads.get(block.key);
     if (explainedLead)
@@ -2756,6 +2936,11 @@ export function ChangesDiff<A>({
       style={rootStyle}
     >
       {outline && !quietFile && <DiffOutline {...outline} onGo={goToSymbol} />}
+      {since?.kind === 'too-large' && (
+        <p className="diff-since-note-large" role="note">
+          Too large to mark the lines changed since you viewed this file.
+        </p>
+      )}
       {content}
     </div>
   );

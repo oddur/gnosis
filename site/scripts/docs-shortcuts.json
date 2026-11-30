@@ -228,6 +228,18 @@
       "label": "Changes: go to the previous symbol that is not viewed",
       "source": "components/PrChangesView.tsx",
       "evidence": "N: (event: KeyboardEvent) => void (event.repeat || stepSymbol(-1)"
+    },
+    {
+      "keys": "y",
+      "label": "Diffs: go to the next line changed since you viewed the file",
+      "source": "lib/since-viewed-nav.ts",
+      "evidence": "next: 'y'"
+    },
+    {
+      "keys": "⇧ Y",
+      "label": "Diffs: go to the previous line changed since you viewed the file",
+      "source": "lib/since-viewed-nav.ts",
+      "evidence": "previous: 'Y'"
     }
   ]
 }

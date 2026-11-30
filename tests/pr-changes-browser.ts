@@ -758,6 +758,35 @@ void app.whenReady().then(async () => {
     })()`);
     await wait("document.querySelector('#large-stream-test .commit-viewed-complete strong')?.textContent==='All available files viewed'");
     assert.match(await js<string>("document.querySelector('#large-stream-test .commit-viewed-complete').textContent"), /not the complete change/);
+    // Since you viewed (lib/since-viewed.ts): a file marked Viewed at one revision and changed at the next marks the
+    // lines changed since, notes the lines removed since, and its hunk header's label goes to the first of them.
+    await js("(async()=>{await (await import('/tests/fixtures/since-viewed.ts')).mountSinceViewed()})()");
+    const sinceRows = "window.deepAll('[data-line][data-since-line]',document.querySelector('#large-stream-test')).map(e=>Number(e.dataset.line))";
+    await wait(`${sinceRows}.length===3`);
+    assert.deepEqual(await js(sinceRows), [11, 22, 23], 'The lines changed since the viewed revision are marked');
+    assert.equal(
+      await js("window.deepAll('[data-line][data-since-line]',document.querySelector('#large-stream-test'))[0].getAttribute('aria-description')"),
+      'Changed since you viewed.'
+    );
+    await wait("document.querySelector('#large-stream-test [data-since-removed]')?.textContent==='3 lines removed since you viewed'");
+    // Focus shows the removed lines.
+    await js("document.querySelector('#large-stream-test [data-since-removed-show]').focus()");
+    await wait("document.querySelector('.diff-since-removed')?.textContent.includes('const step31 = queue.take(31);')");
+    await js("document.querySelector('#large-stream-test [data-since-removed-show]').blur()");
+    await js("(()=>{const s=document.querySelector('#large-stream-test .commit-diff-stream');s.scrollTop=s.scrollHeight})()");
+    await js("document.querySelector('#large-stream-test button.diff-gap-since').click()");
+    await waitSettled(window.webContents, 'changes-jump');
+    const sinceTop = `(()=>{const row=window.deepAll('[data-line="11"][data-since-line]',document.querySelector('#large-stream-test'))[0];const s=document.querySelector('#large-stream-test .commit-diff-stream').getBoundingClientRect();const r=row.getBoundingClientRect();return r.top>=s.top&&r.bottom<=s.top+s.height/2})()`;
+    assert.equal(await js(sinceTop), true, 'Changed since you viewed goes to the first changed line');
+    // y goes on to the next run (the key's own wiring needs a workspace; the fixture mounts outside one).
+    await js("(async()=>{(await import('/lib/since-viewed-nav.ts')).stepSinceViewed(document,1)})()");
+    await waitSettled(window.webContents, 'changes-jump');
+    assert.equal(
+      await js(`(()=>{const row=window.deepAll('[data-line="22"][data-since-line]',document.querySelector('#large-stream-test'))[0];const s=document.querySelector('#large-stream-test .commit-diff-stream').getBoundingClientRect();const r=row.getBoundingClientRect();return r.top>=s.top&&r.bottom<=s.top+s.height/2})()`),
+      true,
+      'y goes to the next line changed since you viewed'
+    );
+    await capture('since-viewed');
     console.log('PR Changes browser checks passed. Captures:', shots);
   } catch (error) {
     console.error(error);

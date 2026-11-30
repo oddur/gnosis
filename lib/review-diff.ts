@@ -22,6 +22,11 @@ export interface DiffAppearance {
    * (lib/explanation-noise.ts). Off by default: it is the one kind that is not about layout or prose.
    */
   hideImports?: boolean;
+  /**
+   * Marks the lines changed since the reader viewed the file in an earlier revision (lib/since-viewed.ts). Undefined
+   * is on.
+   */
+  sinceViewed?: boolean;
 }
 export const DEFAULT_DIFF_APPEARANCE: DiffAppearance = {
   contextLines: 3,
@@ -34,6 +39,7 @@ export const DEFAULT_DIFF_APPEARANCE: DiffAppearance = {
   hideFormatting: true,
   hideComments: false,
   hideImports: false,
+  sinceViewed: true,
 };
 
 /**
