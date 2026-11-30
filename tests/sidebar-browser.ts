@@ -149,7 +149,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.sidebar-group-local .sidebar-group-toggle').textContent"), 'Local work');
     assert.ok((await js<string[]>('window.fixtureLocalWork.refreshes')).includes('open'), 'showing the section asks for a status pass');
     const rows = () => js<string[]>("Array.from(document.querySelectorAll('.local-work-repo')[0].querySelectorAll('.local-work-worktree')).filter(el=>el.checkVisibility()).map(el=>el.querySelector('.sidebar-label').textContent)");
-    assert.deepEqual(await rows(), ['agent-7f3a', 'command-queue-backpressure', 'retry-limits']);
+    assert.deepEqual(await rows(), ['agent-7f3a', 'command-queue-backpressure', 'fix-0', 'retry-limits']);
     assert.equal(await js("document.querySelector('.local-work-clean-toggle').textContent"), '2 up to date');
     assert.equal(await js("!!document.querySelector('[data-local-worktree$=\"/gone\"]')"), false, 'prunable worktrees are not listed');
     const queueRow = '[data-local-worktree$="/command-queue"]';
@@ -157,7 +157,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`!!document.querySelector('${queueRow} .local-work-dirty')`), true);
     assert.equal(await js("document.querySelector('[data-local-worktree$=\"/agent-7f3a\"] .local-work-state').textContent"), 'detached');
     await click('.local-work-clean-toggle');
-    assert.deepEqual((await rows()).slice(3), ['docs-refresh', 'main']);
+    assert.deepEqual((await rows()).slice(4), ['docs-refresh', 'main']);
     await capture('local-work');
     // Hide a worktree from its menu, then show it again.
     await js(`(()=>{const r=document.querySelector('${queueRow}').getBoundingClientRect();document.querySelector('${queueRow}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:r.x+20,clientY:r.y+10}))})()`);
@@ -186,8 +186,41 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.local-on-disk')");
     await click('.local-workspace-back');
     await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
+    // Phase 3: PR #150's head branch is checked out with work GitHub does not have, so its row carries a local badge.
+    const badge = '[data-local-pr-badge="https://github.com/klang/engine/pull/150"]';
+    await wait(`!!document.querySelector('${badge}')`);
+    assert.equal(await js(`document.querySelector('${badge}').textContent`), '2 unpushed · 1 uncommitted');
+    assert.equal(await js("document.querySelectorAll('[data-local-pr-badge]').length"), 1, 'only the linked PR has a badge');
+    // The badge opens the PR itself, in the local branch scope, compared from the PR's base.
+    await js(`document.querySelector('${badge}').click()`);
+    await wait("document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='branch'");
+    const linked = await js<{ path: string; base: { kind: string; number?: number } }>('window.fixtureLocalWork.requests.at(-1)');
+    assert.equal(linked.path, '/Users/dev/src/engine-wt/fix-0');
+    assert.deepEqual([linked.base.kind, linked.base.number], ['pr', 150]);
+    assert.equal(await js("!!document.querySelector('main.local-workspace')"), false, 'one subject: the PR, not a separate local page');
+    await wait("document.querySelector('.pr-local-scope .local-base-name')?.textContent==='main (PR #150)'");
+    await wait("!!Array.from(document.querySelectorAll('.pr-local-scope button')).find(b=>b.textContent.trim()==='Comment')");
+    assert.match(
+      await js<string>("Array.from(document.querySelectorAll('.pr-local-scope button')).find(b=>b.textContent.trim()==='Comment').title"),
+      /aren’t on GitHub/,
+      'local lines say why they take no comments'
+    );
+    await capture('local-pr-scope');
+    const chooseScope = (scope: string) =>
+      js(`Array.from(document.querySelectorAll('[data-pr-scope=${scope}]')).find(b=>b.checkVisibility()).click()`);
+    const pressedScope = "Array.from(document.querySelectorAll('[data-pr-scope]')).find(b=>b.checkVisibility()&&b.getAttribute('aria-pressed')==='true')?.dataset.prScope";
+    await chooseScope('pr');
+    await wait(`!document.querySelector('.pr-local-scope') && ${pressedScope}==='pr'`);
+    await chooseScope('uncommitted');
+    await wait(`document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='uncommitted' && window.fixtureLocalWork.requests.at(-1).scope==='uncommitted' && ${pressedScope}==='uncommitted'`);
+    // The worktree's sidebar row opens the same PR, in the local branch scope.
+    await js("document.querySelector('[data-slot=breadcrumb-list] button').click()");
+    await wait("!!document.querySelector('.queue-toolbar h1') && !document.querySelector('.pr-local-scope')");
+    await js(`document.querySelector('[data-local-worktree$="/fix-0"]').click()`);
+    await wait("document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='branch' && !document.querySelector('main.local-workspace')");
+    assert.match(await js<string>("document.querySelector('.pr-overview-heading h1')?.textContent ?? ''"), /Fix reconnect handling/);
     console.log(
-      'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work.'
+      'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
     );
     app.exit(0);
   } catch (error) {

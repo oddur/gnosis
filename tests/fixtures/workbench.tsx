@@ -1638,6 +1638,9 @@ if (new URLSearchParams(location.search).has('local-work')) {
   };
   // The fixture's PRs date from 2026-10-22: keep them listed, so PR #150's row shows its local badge (phase 3).
   if (!sessionStorage.getItem('fixture-inactivity-days')) prefs = { ...prefs, prInactivityDays: 0 };
+  // With ?overview, the Overview's PR #321 has local work too, so its Overview row shows the badge.
+  if (new URLSearchParams(location.search).has('overview'))
+    localWork.repos[0].worktrees.push({ path: '/Users/dev/src/engine-wt/branch-321', branch: 'branch-321', head: head('3'), main: false, detached: false, status: { ...clean, oid: head('3'), branch: 'branch-321', upstream: 'origin/branch-321', ahead: 0, behind: 0, untracked: 2 }, base: { ref: 'origin/main', ahead: 1, behind: 0 } });
   const fixtureLocalWork = { refreshes: [] as string[], requests: [] as unknown[], state: 'disk-1' };
   Object.assign(window, { fixtureLocalWork });
   // A worktree's changes, as main's Local work reader returns them (src/local-work-changes.ts).

@@ -1552,6 +1552,8 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
       </span>
       {icon}
       {preview ? <PrPreviewTooltip url={preview.url} number={preview.number} title={preview.title}>{button}</PrPreviewTooltip> : button}
+      {/* Local work on the PR's branch (docs/local-work.md, phase 3): beside the title, so the columns stay aligned. */}
+      {preview && <LocalPrBadge url={preview.url} />}
       <span className="sr-only" id={descriptionId} data-overview-description>{description}</span>
       {/* One compact status cell: the check state, then the comments. */}
       {check && (
@@ -1561,7 +1563,6 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
         </span>
       )}
       {status}
-      {preview && <LocalPrBadge url={preview.url} />}
       {/* The age (or a header's count) and the actions always hold their columns, so ages line up down the page. */}
       {waited ? <Age waited={waited} /> : <span className="morning-meta">{meta}</span>}
       <span className="morning-actions">{quick}{trigger}</span>

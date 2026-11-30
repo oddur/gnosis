@@ -3,7 +3,11 @@ import type { PrScope } from '../lib/local-pr-link';
 
 const SCOPES: { value: PrScope; label: string; title: string }[] = [
   { value: 'pr', label: 'PR', title: 'The PR as GitHub has it. Comments and reviews go here' },
-  { value: 'branch', label: 'Local branch', title: 'Everything on the local branch since the PR’s base, uncommitted work included' },
+  {
+    value: 'branch',
+    label: 'Local branch',
+    title: 'Everything on the local branch since the PR’s base, uncommitted work included',
+  },
   { value: 'uncommitted', label: 'Uncommitted', title: 'Changes in the worktree since its last commit' },
 ];
 

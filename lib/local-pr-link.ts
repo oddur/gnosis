@@ -62,9 +62,9 @@ export function prLocalBadge(worktree: LocalWorktree, pr: Pick<ReviewMember, 'he
  * Prunable, detached and unreadable worktrees link nothing. When two worktrees hold the same PR's branch (two
  * clones), the one with local work wins.
  */
-export function linkPrWorktrees<T extends LinkedPr>(
+export function linkPrWorktrees(
   snapshot: LocalWorkSnapshot | undefined,
-  known: readonly T[]
+  known: readonly LinkedPr[]
 ): Map<string, PrWorktreeLink> {
   const links = new Map<string, PrWorktreeLink>();
   if (!snapshot || !known.length) return links;
@@ -87,8 +87,7 @@ export function linkedPrForWorktree(
   repo: string,
   path: string
 ): string | undefined {
-  for (const [url, link] of links)
-    if (link.path === path && link.repo.toLowerCase() === repo.toLowerCase()) return url;
+  for (const [url, link] of links) if (link.path === path && link.repo.toLowerCase() === repo.toLowerCase()) return url;
   return undefined;
 }
 
@@ -110,7 +109,10 @@ export function shownScope(
  * same base commit (the local diff starts at the PR's merge base), and the working tree's content hash equal to the
  * PR head's blob. Returns the PR's content key for each such path; any doubt keeps the local key (fail closed).
  */
-export function sharedViewedKeys(local: PrChanges & { local: { from: string } }, pr: PrChanges | undefined): Map<string, string> {
+export function sharedViewedKeys(
+  local: PrChanges & { local: { from: string } },
+  pr: PrChanges | undefined
+): Map<string, string> {
   const shared = new Map<string, string>();
   if (!pr || pr.comparison || pr.stackComparison) return shared;
   const full = (sha: string | undefined) => !!sha && /^[a-f\d]{40}$/i.test(sha);

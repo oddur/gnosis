@@ -406,7 +406,7 @@ export function LocalWorkspace({
   );
   if (embedded)
     return (
-      <div className="pr-local-scope" data-pr-local-scope={scope} data-local-workspace={target.path}>
+      <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
         {notices}
         {body}
       </div>
