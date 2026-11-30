@@ -184,8 +184,12 @@ void app.whenReady().then(async () => {
     // Changes on disk are offered, never re-rendered under the reader.
     await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
     await wait("!!document.querySelector('.local-on-disk')");
+    // The diff before the edit, then Refresh: the same revision key, new contents (the file's change id moved).
+    const diffText = "(()=>{const all=[];const c=r=>{for(const el of r.querySelectorAll('*'))if(el.shadowRoot){all.push(el.shadowRoot.textContent);c(el.shadowRoot);}};c(document.querySelector('.local-workspace'));return all.join('\\n');})()";
+    assert.equal(await js(`${diffText}.includes('value35 = 37')`), false);
     await js("document.querySelector('.local-on-disk button').click()");
     await wait("!document.querySelector('.local-on-disk')");
+    await wait(`${diffText}.includes('value35 = 37') && !${diffText}.includes('value35 = 36')`);
     await click('.local-workspace-back');
     await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
     await wait(`document.activeElement === document.querySelector('${queueRow}')`);

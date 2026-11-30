@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createLocalWorkChanges, newFilePatch } from '../src/local-work-changes';
+import { runLocalGit, type LocalGitRunner } from '../lib/local-work-git';
 import { chooseBase, describeBase, localSubject, openPrForBranch, validBase, validRefName, type LocalChanges } from '../lib/local-work-base';
 import { isWorktreeUrl, worktreePath, worktreeUrl } from '../lib/local-url';
 import { parseLocalUrl } from '../lib/localGit';
@@ -316,4 +317,74 @@ void test('the base menu suggests the local branch the branch sits on, and lists
   assert.ok(bases.parent && ['feature', 'feature-1-mid'].includes(bases.parent.branch));
   assert.equal(bases.parent.ahead, 1);
   assert.deepEqual(bases.commits.map((commit) => commit.subject), ['second feature', 'feature work']);
+});
+
+void test('hashing never runs .gitattributes filters, and filtered files still open', async () => {
+  const { clone, feature } = setup();
+  const marker = path.join(tmp('marker'), 'ran');
+  // A clean filter that leaves a trace if anything runs it (Git LFS's would copy files into .git/lfs).
+  git(clone, 'config', 'filter.mark.clean', `sh -c 'touch ${marker}; cat'`);
+  git(clone, 'config', 'filter.mark.smudge', 'cat');
+  write(feature, '.gitattributes', '*.dat filter=mark\n');
+  write(feature, 'blob.dat', 'raw bytes\n');
+  fs.rmSync(marker, { force: true });
+  const reader = createLocalWorkChanges();
+  const changes = await reader.read({ repo: 'o/r', path: feature, scope: 'branch', base: { kind: 'default' } });
+  const file = byPath(changes).get('blob.dat');
+  assert.equal(file?.blobSha, execFileSync('git', ['hash-object', '--no-filters', '--stdin'], { input: 'raw bytes\n' }).toString().trim());
+  const contents = await reader.file({ url: changes.url, baseSha: changes.metadata.baseSha, headSha: changes.metadata.headSha, path: 'blob.dat' });
+  assert.deepEqual(contents.after, { kind: 'text', content: 'raw bytes\n' });
+  assert.equal(fs.existsSync(marker), false, 'no clean filter ran');
+});
+
+void test('a slower read that started first never replaces the newer list', async () => {
+  const { feature } = setup();
+  let hold: Promise<void> | undefined;
+  const state = { parked: false };
+  let release!: () => void;
+  const slow: LocalGitRunner = async (cwd, args, options) => {
+    // The first read waits at its last Git call, after it hashed the working tree.
+    if (hold && args[0] === 'rev-list' && args[1] === '--count') {
+      const wait = hold;
+      hold = undefined;
+      state.parked = true;
+      await wait;
+    }
+    return runLocalGit(cwd, args, options);
+  };
+  hold = new Promise<void>((resolve) => (release = resolve));
+  const reader = createLocalWorkChanges({ git: slow });
+  const request = { repo: 'o/r', path: feature, scope: 'branch' as const, base: { kind: 'default' as const } };
+  const first = reader.read(request);
+  // Wait until the first read is parked at its count.
+  while (!state.parked) await new Promise((resolve) => setTimeout(resolve, 10));
+  write(feature, 'a.txt', 'newer\n');
+  const second = await reader.read(request);
+  release();
+  const older = await first;
+  assert.equal(older.metadata.headSha, second.metadata.headSha, 'one revision key for both');
+  const contents = await reader.file({ url: second.url, baseSha: second.metadata.baseSha, headSha: second.metadata.headSha, path: 'a.txt' });
+  assert.deepEqual(contents.after, { kind: 'text', content: 'newer\n' });
+});
+
+void test('an untracked file that cannot be read lists unpinned and refuses to open', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const { feature } = setup();
+  write(feature, 'locked.txt', 'secret\n');
+  fs.chmodSync(path.join(feature, 'locked.txt'), 0o000);
+  try {
+    const reader = createLocalWorkChanges();
+    const changes = await reader.read({ repo: 'o/r', path: feature, scope: 'branch', base: { kind: 'default' } });
+    const file = byPath(changes).get('locked.txt');
+    assert.ok(file);
+    assert.equal(file.blobSha, undefined);
+    assert.equal(file.patch, undefined);
+    await assert.rejects(
+      reader.file({ url: changes.url, baseSha: changes.metadata.baseSha, headSha: changes.metadata.headSha, path: 'locked.txt' }),
+      /could not read this file/
+    );
+    const again = await reader.read({ repo: 'o/r', path: feature, scope: 'branch', base: { kind: 'default' } });
+    assert.notEqual(byPath(again).get('locked.txt')?.changeId, file.changeId, 'no Viewed mark sticks to unchecked content');
+  } finally {
+    fs.chmodSync(path.join(feature, 'locked.txt'), 0o644);
+  }
 });

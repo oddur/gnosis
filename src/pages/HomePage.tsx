@@ -2018,6 +2018,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           snapshot={localWork}
           origin={originName}
           knownPrs={knownPrs}
+          prsLoaded={!loading && !initializing}
           preferences={prefs}
           onBack={() => {
             const opened = worktree.path;
