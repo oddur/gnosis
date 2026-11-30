@@ -8,36 +8,14 @@ import { useMarkdownView } from '../lib/use-markdown-view';
 import { peekMarkdownReview, prepareMarkdownReview } from '../lib/markdown-review-cache';
 import { MarkdownReviewPreview } from './MarkdownReviewPreview';
 import { CommitBadge } from './EntityBadge';
-import {
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  type CSSProperties,
-} from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { File } from '@pierre/diffs/react';
-import {
-  parseDiffFromFile,
-  type DiffFileInput,
-  type FileDiffMetadata,
-  type FileDiffOptions,
-  type SelectedLineRange,
-} from '@pierre/diffs';
+import { parseDiffFromFile, type DiffFileInput, type FileDiffMetadata, type FileDiffOptions, type SelectedLineRange } from '@pierre/diffs';
 import { Bot, CheckCheck, MessageSquare, MessageSquareCode, ExternalLink } from 'lucide-react';
 import { selectionFitsLines, suggestionRangeProblem, type SuggestionSource } from '../lib/suggestions';
 import { rememberedChatContextBudget, rememberedChatModel } from '../lib/chat-preferences';
 import { useChatProviderProblem } from '../lib/use-chat-available';
-import {
-  CHAT_OFFER_WAIT_MS,
-  draftSuggestion,
-  offerSuggestion,
-  takeChatSuggestion,
-  useChatSuggestionOffer,
-  useSuggestionKey,
-} from '../lib/use-suggestion-draft';
+import { CHAT_OFFER_WAIT_MS, draftSuggestion, offerSuggestion, takeChatSuggestion, useChatSuggestionOffer, useSuggestionKey } from '../lib/use-suggestion-draft';
 import { suggestionDraftProblem } from '../lib/chat-context';
 import type { SelectionSuggest } from './ReviewSelectionActions';
 import type { SelectionPlace } from '../lib/selection-suggest';
@@ -63,16 +41,7 @@ import { gapContaining, hunksFromDiff, shownSelection } from '../lib/diff-gaps';
 import { ChangesDiff, DIFF_SCROLLER } from './ChangesDiff';
 import { useDiffFileModel } from './useDiffFileModel';
 import { beginJump, isNewestJump, jumpEnds, jumpTakesOff, usePendingSymbolJump } from '../lib/tree-symbol-sync';
-import {
-  HIDDEN_LINE_LOOK_MS,
-  JUMP_CEILING_MS,
-  firstShownLine,
-  lineInView,
-  lookForLine,
-  readerScrolls,
-  type LineLook,
-  type LineRead,
-} from '../lib/jump-retry';
+import { HIDDEN_LINE_LOOK_MS, JUMP_CEILING_MS, firstShownLine, lineInView, lookForLine, readerScrolls, type LineLook, type LineRead } from '../lib/jump-retry';
 import { releaseHeld, useHeldOpen } from '../lib/symbol-file-sync';
 import { setLineSelection } from '../lib/review-comment';
 import { applyCodeIntelligence } from '../lib/use-syntax-contents';
@@ -109,6 +78,7 @@ export const changeFileKey = (entry: ChangeFileEntry) =>
 // Electron preserves messages across IPC, but not custom Error types.
 const isUnsupportedPreview = (message: string) =>
   /This file is too large to preview|This binary file has no text preview|This file is not UTF-8 text/.test(message);
+
 
 /**
  * The reader's own scrolls that stop a jump to a source line, heard on the document (PrFileInspection's seek): in a
@@ -270,22 +240,14 @@ export function PrFileInspection({
   const request = { ...inspectionFileRequest(entry.snapshot, entry.file), stackComparison: combined?.key };
   // Open in editor (#405 phase 2): the PR's own files, at its head. A combined stack view, a commit or range view (whose
   // lines are not the head's) and deleted files have none.
-  const editorRepo =
-    combined || commit || entry.snapshot.comparison || entry.file.status === 'deleted'
-      ? undefined
-      : prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo);
+  const editorRepo = combined || commit || entry.snapshot.comparison || entry.file.status === 'deleted' ? undefined : prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo);
   const { headRepo, headSha } = entry.snapshot.metadata;
   const editorPr = useMemo(
     () => (editorRepo ? { prUrl: entry.snapshot.url, repo: editorRepo, headRepo, headSha } : undefined),
     [editorRepo, entry.snapshot.url, headRepo, headSha]
   );
-  const editorTarget = editorPr
-    ? (line: number): EditorTarget => ({ ...editorPr, path: entry.file.path, line })
-    : undefined;
-  const preview = useMemo(
-    () => previewFor(activeKey, entry.file, previewContext),
-    [activeKey, entry.file, previewContext]
-  );
+  const editorTarget = editorPr ? (line: number): EditorTarget => ({ ...editorPr, path: entry.file.path, line }) : undefined;
+  const preview = useMemo(() => previewFor(activeKey, entry.file, previewContext), [activeKey, entry.file, previewContext]);
   const contents = fileCache.peek(request) ?? (loadedFile?.key === contentKey ? loadedFile.data : undefined);
   const unchangedMove = useMemo(() => isUnchangedMove(entry.file, contents), [entry.file, contents]);
   const compactMove = unchangedMove && revealedMove !== activeKey;
@@ -314,10 +276,7 @@ export function PrFileInspection({
   const codeSettings = useMemo(() => codeIntelligenceSettings(prefs), [prefs.codeIntelligence]);
   const noiseFilter = useNoiseFilter(appearance);
   useEffect(() => applyCodeIntelligence(codeSettings), [codeSettings]);
-  const scopeFile = useMemo(
-    () => ({ key: activeKey, snapshot: entry.snapshot, file: entry.file }),
-    [activeKey, entry.snapshot, entry.file]
-  );
+  const scopeFile = useMemo(() => ({ key: activeKey, snapshot: entry.snapshot, file: entry.file }), [activeKey, entry.snapshot, entry.file]);
   // Gaps, reveals, scopes and structure loading are shared with Explanation topics (components/useDiffFileModel.tsx).
   const model = useDiffFileModel({
     fileKey: activeKey,
@@ -342,12 +301,7 @@ export function PrFileInspection({
   const pager = useMemo(
     () =>
       symbolTree && model.symbols && model.symbolLines
-        ? {
-            fileKey: activeKey,
-            lines: new Map(
-              model.symbols.map((symbol) => [symbol.id, model.symbolLines?.get(symbol.id) ?? []] as const)
-            ),
-          }
+        ? { fileKey: activeKey, lines: new Map(model.symbols.map((symbol) => [symbol.id, model.symbolLines?.get(symbol.id) ?? []] as const)) }
         : undefined,
     [symbolTree, model.symbols, model.symbolLines, activeKey]
   );
@@ -364,10 +318,7 @@ export function PrFileInspection({
   );
   // How much of the file is noise the reader hides (#396), for its header: "90 formatting", or "Formatting only".
   const quiet = model.noise?.file;
-  const quietStat =
-    quiet && (quiet.added || quiet.deleted)
-      ? quietHeader(quiet, entry.file.additions, entry.file.deletions)
-      : undefined;
+  const quietStat = quiet && (quiet.added || quiet.deleted) ? quietHeader(quiet, entry.file.additions, entry.file.deletions) : undefined;
   const { parts, gaps, shown, lineCount } = model;
   const revealLines = model.revealLines;
   const wantsPreview = !compactMove && markdown && markdownView.mode === 'preview' && sourceOverride !== activeKey;
@@ -519,16 +470,7 @@ export function PrFileInspection({
     const source = combinedThreads.find((t) => t.thread.id === thread.id)?.source;
     return (
       <div key={thread.id} className="combined-thread">
-        <Button
-          variant="link"
-          size="sm"
-          onClick={() => {
-            if (source) {
-              if (onOpenFeedback) onOpenFeedback(source.metadata.url, thread.id);
-              else onOpenSource?.(source.metadata.url, thread.path);
-            }
-          }}
-        >
+        <Button variant="link" size="sm" onClick={() => { if (source) { if (onOpenFeedback) onOpenFeedback(source.metadata.url, thread.id); else onOpenSource?.(source.metadata.url, thread.path); } }}>
           PR #{source?.metadata.url.split('/').pop()} · {onOpenFeedback ? 'Address feedback' : 'Open to reply'}
         </Button>
         <GitHubReviewThread thread={thread} />
@@ -549,13 +491,7 @@ export function PrFileInspection({
         `old ${start}: ${sideLine(contents?.before, 'deletions', start)}\nnew ${line}: ${sideLine(contents?.after, 'additions', line)}`
       );
     const text = contents && (side === 'LEFT' ? contents.before : contents.after);
-    if (text?.kind === 'text')
-      return briefCode(
-        text.content
-          .split('\n')
-          .slice(start - 1, line)
-          .join('\n')
-      );
+    if (text?.kind === 'text') return briefCode(text.content.split('\n').slice(start - 1, line).join('\n'));
     if (!shown) return {};
     // The comment already says which lines these are, so shown lines are not numbered.
     return briefCode(shownSelection(side === 'LEFT' ? shown.before : shown.after, start, line, false));
@@ -567,8 +503,7 @@ export function PrFileInspection({
   const afterText = contents?.after.kind === 'text' ? contents.after.content : undefined;
   const afterLines = useMemo(() => afterText?.split('\n'), [afterText]);
   const suggestionSource = (where: AgentBriefLocation): SuggestionSource => {
-    if (entry.snapshot.comparison)
-      return { problem: 'Suggestions go on the PR’s own diff. Leave the commit comparison to suggest a change.' };
+    if (entry.snapshot.comparison) return { problem: 'Suggestions go on the PR’s own diff. Leave the commit comparison to suggest a change.' };
     const problem = suggestionRangeProblem(where, validLines);
     if (problem) return { problem };
     const lines = afterLines;
@@ -579,14 +514,12 @@ export function PrFileInspection({
   };
   const comments = useChangesComments({
     suggestionSource: contents?.lfs ? undefined : suggestionSource,
-    brief: local
-      ? undefined
-      : briefSubject && {
-          subjectId: briefSubject.id,
-          pin: briefPin(briefSubject, entry.snapshot, entry.file),
-          code: briefLineCode,
-          onOpen: onOpenBrief,
-        },
+    brief: local ? undefined : briefSubject && {
+      subjectId: briefSubject.id,
+      pin: briefPin(briefSubject, entry.snapshot, entry.file),
+      code: briefLineCode,
+      onOpen: onOpenBrief,
+    },
     enabled: !commit && !combined && !local,
     snapshot: commit || combined || local ? undefined : entry.snapshot,
     renderThreadOverride: combined ? renderCombinedThread : renderFeedbackThread,
@@ -645,8 +578,7 @@ export function PrFileInspection({
   const selectedRange = (place: SelectionPlace): SelectedLineRange | string => {
     if (place.path && place.path !== entry.file.path) return 'Select lines in one file.';
     if (!place.lines.length) return 'Select new lines in the diff to suggest a change.';
-    if (place.lines.some((row) => row.type === 'deletion'))
-      return 'Suggestions replace new lines. Select lines on the new side.';
+    if (place.lines.some((row) => row.type === 'deletion')) return 'Suggestions replace new lines. Select lines on the new side.';
     const numbers = place.lines.map((row) => row.line);
     return { start: Math.min(...numbers), end: Math.max(...numbers), side: 'additions' };
   };
@@ -671,10 +603,7 @@ export function PrFileInspection({
         onSuggest: (place, instruction) => {
           const range = selectedRange(place);
           const problem = typeof range === 'string' ? range : draftProblem(range);
-          const opened =
-            typeof range === 'string' || problem
-              ? { problem: problem ?? 'These lines can’t take a suggestion.' }
-              : comments.beginDrafted(range);
+          const opened = typeof range === 'string' || problem ? { problem: problem ?? 'These lines can’t take a suggestion.' } : comments.beginDrafted(range);
           if ('problem' in opened) {
             toast.add({ title: 'Can’t suggest a change here', description: opened.problem });
             return;
@@ -719,11 +648,7 @@ export function PrFileInspection({
       return;
     }
     const range: SelectedLineRange = { start: chatOffer.startLine, end: chatOffer.line, side: 'additions' };
-    const where = {
-      line: chatOffer.line,
-      ...(chatOffer.startLine !== chatOffer.line ? { startLine: chatOffer.startLine } : {}),
-      side: 'RIGHT' as const,
-    };
+    const where = { line: chatOffer.line, ...(chatOffer.startLine !== chatOffer.line ? { startLine: chatOffer.startLine } : {}), side: 'RIGHT' as const };
     const problem = !contents ? 'This file’s text isn’t loaded yet.' : comments.suggestionProblem(range);
     if (problem) {
       const left = CHAT_OFFER_WAIT_MS - (Date.now() - chatOffer.at);
@@ -755,10 +680,7 @@ export function PrFileInspection({
       ? undefined
       : explainedSource?.markersFor(entry.snapshot.url, entry.file.path, entry.snapshot.metadata.headSha);
   const explained = useMemo(
-    () =>
-      explainedMarkers?.length && explainedSource
-        ? { markers: explainedMarkers, onOpen: explainedSource.open }
-        : undefined,
+    () => (explainedMarkers?.length && explainedSource ? { markers: explainedMarkers, onOpen: explainedSource.open } : undefined),
     [explainedMarkers, explainedSource]
   );
   const hasInlineDrafts = annotations.some(
@@ -780,8 +702,7 @@ export function PrFileInspection({
       for (const line of host.shadowRoot?.querySelectorAll<HTMLElement>('[data-code] [data-line]') ?? []) {
         const number = Number(line.dataset.line);
         if (number < location.start || number > location.end) continue;
-        if (unchangedMove || (location.side === 'before') === isBeforeDiffLine(line))
-          candidates.push({ host, line, number });
+        if (unchangedMove || (location.side === 'before') === isBeforeDiffLine(line)) candidates.push({ host, line, number });
       }
     }
     return firstShownLine(candidates, ({ line }) => line.getBoundingClientRect().height > 0);
@@ -795,9 +716,7 @@ export function PrFileInspection({
    * ends it. The reader's own scroll, another jump, or the file going away does; and JUMP_CEILING_MS at most. It is a
    * jump like a crumb's (lib/tree-symbol-sync.ts): a V pressed meanwhile waits for it, and the browser checks too.
    */
-  const seek = useRef<{ location: MarkdownLocation; look: () => void; end: (how: 'stopped' | 'over') => void }>(
-    undefined
-  );
+  const seek = useRef<{ location: MarkdownLocation; look: () => void; end: (how: 'stopped' | 'over') => void }>(undefined);
   useEffect(() => () => seek.current?.end('over'), []);
   const seekSource = (location: MarkdownLocation) => {
     if (seek.current?.location === location) {
@@ -856,8 +775,7 @@ export function PrFileInspection({
       const found = latestFind.current(location);
       let read: LineRead;
       if (found?.shown) {
-        const scroller =
-          found.host.closest<HTMLElement>(DIFF_SCROLLER) ?? sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER);
+        const scroller = found.host.closest<HTMLElement>(DIFF_SCROLLER) ?? sectionRef.current?.closest<HTMLElement>(DIFF_SCROLLER);
         const box = found.line.getBoundingClientRect();
         const view = scroller?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
         read = { top: box.top, inView: lineInView(box, view) };
@@ -884,8 +802,7 @@ export function PrFileInspection({
     };
     // A line that never shows: the jump ends once out of time, even if the diff renders nothing more.
     const ceiling = setTimeout(() => end('over'), JUMP_CEILING_MS);
-    for (const type of SOURCE_JUMP_STOPS)
-      document.addEventListener(type, readerStops, { capture: true, passive: true });
+    for (const type of SOURCE_JUMP_STOPS) document.addEventListener(type, readerStops, { capture: true, passive: true });
     const lookSoon = () => {
       // A frame later, once the render is laid out.
       if (!ended && !frame) frame = requestAnimationFrame(step);
@@ -983,11 +900,7 @@ export function PrFileInspection({
       opened.current = true;
       setJumpedOpen(true);
       if (sourceLine) {
-        openMarkdownSource({
-          side: sourceSide,
-          start: sourceLine,
-          end: Math.max(sourceLine, sourceEndLine ?? sourceLine),
-        });
+        openMarkdownSource({ side: sourceSide, start: sourceLine, end: Math.max(sourceLine, sourceEndLine ?? sourceLine) });
         // Rendered already (cached contents): the jump looks in what is shown now, and in each render after.
         if (sourceJump.current && !showingPreview) seekSource(sourceJump.current);
       }
@@ -1039,33 +952,32 @@ export function PrFileInspection({
   // In a stack's combined view, the PRs that changed this file and their commits, in the flow above the file's sticky
   // header: they scroll away, so the pinned header is always the one row it is in the flow. A single PR's views name
   // their PR already.
-  const fileContext =
-    combined && sourceOptions.length ? (
-      <span className="changes-source">
-        {sourceOptions.map((source) => {
-          const number = source.metadata.url.split('/').pop();
-          return (
-            <span key={source.metadata.url} className="entity-badge-group">
-              <button
-                type="button"
-                className="entity-badge entity-badge-pr changes-source-pr"
-                data-entity-kind="pr"
-                title={`Open #${number} · ${source.metadata.title}`}
-                onClick={() => onOpenSource?.(source.metadata.url, combinedSourcePath(source.metadata.url))}
-              >
-                <span className="entity-badge-identity" aria-hidden="true">
-                  <span className="icon-mask" />
-                </span>
-                <span className="entity-badge-value">
-                  <span className="entity-badge-start">#{number}</span>
-                </span>
-              </button>
-              <CommitBadge sha={source.metadata.headSha} repo={source.metadata.headRepo} />
-            </span>
-          );
-        })}
-      </span>
-    ) : undefined;
+  const fileContext = combined && sourceOptions.length ? (
+    <span className="changes-source">
+      {sourceOptions.map((source) => {
+        const number = source.metadata.url.split('/').pop();
+        return (
+          <span key={source.metadata.url} className="entity-badge-group">
+            <button
+              type="button"
+              className="entity-badge entity-badge-pr changes-source-pr"
+              data-entity-kind="pr"
+              title={`Open #${number} · ${source.metadata.title}`}
+              onClick={() => onOpenSource?.(source.metadata.url, combinedSourcePath(source.metadata.url))}
+            >
+              <span className="entity-badge-identity" aria-hidden="true">
+                <span className="icon-mask" />
+              </span>
+              <span className="entity-badge-value">
+                <span className="entity-badge-start">#{number}</span>
+              </span>
+            </button>
+            <CommitBadge sha={source.metadata.headSha} repo={source.metadata.headRepo} />
+          </span>
+        );
+      })}
+    </span>
+  ) : undefined;
   const fileHeader = (
     <>
       {fileContext && <div className="changes-file-context">{fileContext}</div>}
@@ -1081,133 +993,126 @@ export function PrFileInspection({
         tags={classificationTags}
         actions={
           <>
-            {compactMove && !viewed && (
-              <Button variant="ghost" size="sm" onClick={() => setRevealedMove(activeKey)}>
-                Show file
-              </Button>
-            )}
-            {markdown && !compactMove && (
-              <div className="markdown-view-switch" role="group" aria-label="Markdown view">
-                <Button
-                  variant={!wantsPreview ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={!wantsPreview}
-                  onClick={() => chooseMarkdownMode('source')}
-                >
-                  Source
-                </Button>
-                <Button
-                  variant={wantsPreview ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={wantsPreview}
-                  onClick={() => chooseMarkdownMode('preview')}
-                >
-                  Preview
-                </Button>
-              </div>
-            )}
-            <label>
-              <input
-                type="checkbox"
-                checked={viewed}
-                onChange={(e) => {
-                  if (e.target.checked) {
-                    mark(false);
-                    return;
-                  }
-                  // Unviewed by hand: its symbol ticks stay as the reader left them.
-                  releaseHeld({ only: activeKey });
-                  void progress.markFileViewed(activeKey, false);
-                }}
-              />
-              Viewed
-            </label>
-            {onViewedNext && (
-              <Button variant="outline" size="sm" data-viewed-next onClick={() => mark(true)}>
-                <CheckCheck size={14} aria-hidden="true" />
-                <span className="changes-file-action-label">Viewed & next</span>
-              </Button>
-            )}
-            {!commit && !local && !showingPreview && !compactMove && (
+          {compactMove && !viewed && (
+            <Button variant="ghost" size="sm" onClick={() => setRevealedMove(activeKey)}>
+              Show file
+            </Button>
+          )}
+          {markdown && !compactMove && (
+            <div className="markdown-view-switch" role="group" aria-label="Markdown view">
               <Button
-                variant="ghost"
+                variant={!wantsPreview ? 'secondary' : 'ghost'}
                 size="sm"
-                disabled={!range || !comments.canComment || contents?.lfs}
-                onClick={() => range && !contents?.lfs && comments.begin(range)}
-                title="Select lines in the diff to comment"
+                aria-pressed={!wantsPreview}
+                onClick={() => chooseMarkdownMode('source')}
               >
-                <MessageSquare size={14} /> <span className="changes-file-action-label">Comment</span>
+                Source
               </Button>
-            )}
-            {!commit && !combined && !local && !showingPreview && !compactMove && (
               <Button
-                variant="ghost"
+                variant={wantsPreview ? 'secondary' : 'ghost'}
                 size="sm"
-                data-suggest-change
-                // aria-disabled, not disabled: the reason stays in its tooltip and the button keeps its place in the tab order.
-                aria-disabled={suggestProblem ? true : undefined}
-                data-unavailable={suggestProblem ? '' : undefined}
-                title={suggestProblem ?? 'Suggest a change to the selected lines'}
-                onClick={suggestChange}
+                aria-pressed={wantsPreview}
+                onClick={() => chooseMarkdownMode('preview')}
               >
-                <MessageSquareCode size={14} /> <span className="changes-file-action-label">Suggest change</span>
+                Preview
               </Button>
-            )}
-            {!compactMove && quickEdit.actions}
-            {combined && (
-              <SearchableSelect
-                label="Comment in source PR"
-                value=""
-                triggerLabel="Comment in PR…"
-                popupBoundary="viewport"
-                options={commentSources.map((s) => ({
-                  value: s.metadata.url,
-                  kind: 'pr' as const,
-                  pr: s.metadata,
-                  label: `#${s.metadata.url.split('/').pop()} · ${s.metadata.title}`,
-                }))}
-                onValueChange={(url) => onOpenSource?.(url, combinedSourcePath(url))}
-              />
-            )}
-            {commit && (
-              <Button
-                variant="ghost"
-                size="sm"
-                title="Open current file in Changes to comment"
-                onClick={() => onOpenCurrentFile(entry.snapshot.url, entry.file.path)}
-              >
-                Comment in Changes
-              </Button>
-            )}
-            {editorTarget && (
-              <OpenInEditorButton
-                target={editorTarget(
-                  range && range.side !== 'deletions'
-                    ? Math.min(range.start, range.end)
-                    : firstChangedLine(entry.file.patch)
-                )}
-              />
-            )}
+            </div>
+          )}
+          <label>
+            <input
+              type="checkbox"
+              checked={viewed}
+              onChange={(e) => {
+                if (e.target.checked) {
+                  mark(false);
+                  return;
+                }
+                // Unviewed by hand: its symbol ticks stay as the reader left them.
+                releaseHeld({ only: activeKey });
+                void progress.markFileViewed(activeKey, false);
+              }}
+            />
+            Viewed
+          </label>
+          {onViewedNext && (
+            <Button variant="outline" size="sm" data-viewed-next onClick={() => mark(true)}>
+              <CheckCheck size={14} aria-hidden="true" />
+              <span className="changes-file-action-label">Viewed & next</span>
+            </Button>
+          )}
+          {!commit && !local && !showingPreview && !compactMove && (
             <Button
               variant="ghost"
               size="sm"
-              className="changes-file-ask"
-              aria-label="Ask about this"
-              title="Ask about this file or selection in chat"
-              onClick={() => ask(selectedCode())}
+              disabled={!range || !comments.canComment || contents?.lfs}
+              onClick={() => range && !contents?.lfs && comments.begin(range)}
+              title="Select lines in the diff to comment"
             >
-              <Bot size={16} aria-hidden="true" />
+              <MessageSquare size={14} /> <span className="changes-file-action-label">Comment</span>
             </Button>
-            {classificationControl}
+          )}
+          {!commit && !combined && !local && !showingPreview && !compactMove && (
+            <Button
+              variant="ghost"
+              size="sm"
+              data-suggest-change
+              // aria-disabled, not disabled: the reason stays in its tooltip and the button keeps its place in the tab order.
+              aria-disabled={suggestProblem ? true : undefined}
+              data-unavailable={suggestProblem ? '' : undefined}
+              title={suggestProblem ?? 'Suggest a change to the selected lines'}
+              onClick={suggestChange}
+            >
+              <MessageSquareCode size={14} /> <span className="changes-file-action-label">Suggest change</span>
+            </Button>
+          )}
+          {!compactMove && quickEdit.actions}
+          {combined && (
+            <SearchableSelect
+              label="Comment in source PR"
+              value=""
+              triggerLabel="Comment in PR…"
+              popupBoundary="viewport"
+              options={commentSources.map((s) => ({
+                value: s.metadata.url, kind: 'pr' as const, pr: s.metadata,
+                label: `#${s.metadata.url.split('/').pop()} · ${s.metadata.title}`,
+              }))}
+              onValueChange={(url) => onOpenSource?.(url, combinedSourcePath(url))}
+            />
+          )}
+          {commit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              title="Open current file in Changes to comment"
+              onClick={() => onOpenCurrentFile(entry.snapshot.url, entry.file.path)}
+            >
+              Comment in Changes
+            </Button>
+          )}
+          {editorTarget && (
+            <OpenInEditorButton
+              target={editorTarget(range && range.side !== 'deletions' ? Math.min(range.start, range.end) : firstChangedLine(entry.file.patch))}
+            />
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            className="changes-file-ask"
+            aria-label="Ask about this"
+            title="Ask about this file or selection in chat"
+            onClick={() => ask(selectedCode())}
+          >
+            <Bot size={16} aria-hidden="true" />
+          </Button>
+          {classificationControl}
           </>
         }
       />
     </>
   );
-  const unavailableFocus =
-    focusThreadId && !preview && !files
-      ? matching.find((thread) => thread.id === focusThreadId && !visibleDiscussions.includes(thread))
-      : undefined;
+  const unavailableFocus = focusThreadId && !preview && !files
+    ? matching.find(thread => thread.id === focusThreadId && !visibleDiscussions.includes(thread))
+    : undefined;
   const fileContent = (
     <div className="changes-code-scroll">
       {!compactMove && (
@@ -1232,19 +1137,19 @@ export function PrFileInspection({
                   </Button>
                 ))}
               {!local && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() =>
-                    void window.electronAPI.openExternal(
-                      combined
-                        ? `https://github.com/${entry.snapshot.metadata.baseRepo}/compare/${entry.snapshot.comparisonBase}...${entry.snapshot.metadata.headSha}`
-                        : `${entry.snapshot.url}/files`
-                    )
-                  }
-                >
-                  Open on GitHub <ExternalLink size={14} />
-                </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void window.electronAPI.openExternal(
+                    combined
+                      ? `https://github.com/${entry.snapshot.metadata.baseRepo}/compare/${entry.snapshot.comparisonBase}...${entry.snapshot.metadata.headSha}`
+                      : `${entry.snapshot.url}/files`
+                  )
+                }
+              >
+                Open on GitHub <ExternalLink size={14} />
+              </Button>
               )}
             </div>
           )}
@@ -1265,13 +1170,9 @@ export function PrFileInspection({
           {wantsPreview && !renderedMarkdown && !lfsSides.length && (
             <div className="markdown-preview-status" role={markdownError?.key === markdownKey ? 'alert' : 'status'}>
               <span>
-                {markdownError?.key === markdownKey ? (
-                  markdownError.message
-                ) : (
-                  <LoadingIndicator announce={false}>
-                    Preparing rendered view… Source remains available below.
-                  </LoadingIndicator>
-                )}
+                {markdownError?.key === markdownKey
+                  ? markdownError.message
+                  : <LoadingIndicator announce={false}>Preparing rendered view… Source remains available below.</LoadingIndicator>}
               </span>
               {markdownError?.key === markdownKey && (
                 <button onClick={() => setMarkdownAttempt((n) => n + 1)}>Retry</button>
@@ -1297,98 +1198,98 @@ export function PrFileInspection({
           )}
           {!showingPreview && (
             <EditorLineMenu target={editorTarget}>
-              <div ref={code} className="changes-code">
-                <ReviewSelectionActions
-                  containerRef={code}
-                  resetKey={activeKey}
-                  onAsk={ask}
-                  path={entry.file.path}
-                  suggest={selectionSuggest}
+            <div ref={code} className="changes-code">
+              <ReviewSelectionActions
+                containerRef={code}
+                resetKey={activeKey}
+                onAsk={ask}
+                path={entry.file.path}
+                suggest={selectionSuggest}
+              />
+              {parts && !unchangedMove && (
+                <ChangesDiff
+                  key={contentKey}
+                  parts={parts}
+                  file={{ name: entry.file.path, prevName: entry.file.previousPath, status: entry.file.status }}
+                  layout={layout}
+                  options={options}
+                  annotations={annotations}
+                  renderAnnotation={comments.renderAnnotation}
+                  status={model.gapStatus}
+                  onReveal={gaps ? (part, direction) => revealLines(part.gap, direction) : undefined}
+                  scopes={model.scopes}
+                  structure={model.structure}
+                  scopeNote={model.scopeNote}
+                  scopeAt={model.scopeAt}
+                  onShowDefinition={model.showDefinition}
+                  rails={model.rails}
+                  onCollapseScope={model.collapseScope}
+                  noise={model.noise}
+                  moves={model.moves}
+                  explained={explained}
+                  outline={{
+                    quiet: model.quietSymbols,
+                    symbols: model.symbols,
+                    pending: model.outlinePending,
+                    fileKey: activeKey,
+                    fileName: entry.file.path.slice(entry.file.path.lastIndexOf('/') + 1),
+                    fileViewed: viewed,
+                    onMarkFileViewed: () => mark(false),
+                  }}
+                  stickyUnder={headerRef}
+                  symbolKey={symbolTree ? activeKey : undefined}
+                  autoView={symbolTree ? autoView : undefined}
+                  changedLines={model.changedLines}
+                  since={model.since}
+                  pager={pager}
+                  onRetry={model.retry}
+                  target={sourceLocation ? { side: sourceLocation.side, line: sourceLocation.start } : undefined}
+                  lineCount={lineCount}
                 />
-                {parts && !unchangedMove && (
-                  <ChangesDiff
-                    key={contentKey}
-                    parts={parts}
-                    file={{ name: entry.file.path, prevName: entry.file.previousPath, status: entry.file.status }}
-                    layout={layout}
-                    options={options}
-                    annotations={annotations}
-                    renderAnnotation={comments.renderAnnotation}
-                    status={model.gapStatus}
-                    onReveal={gaps ? (part, direction) => revealLines(part.gap, direction) : undefined}
-                    scopes={model.scopes}
-                    structure={model.structure}
-                    scopeNote={model.scopeNote}
-                    scopeAt={model.scopeAt}
-                    onShowDefinition={model.showDefinition}
-                    rails={model.rails}
-                    onCollapseScope={model.collapseScope}
-                    noise={model.noise}
-                    moves={model.moves}
-                    explained={explained}
-                    outline={{
-                      quiet: model.quietSymbols,
-                      symbols: model.symbols,
-                      pending: model.outlinePending,
-                      fileKey: activeKey,
-                      fileName: entry.file.path.slice(entry.file.path.lastIndexOf('/') + 1),
-                      fileViewed: viewed,
-                      onMarkFileViewed: () => mark(false),
-                    }}
-                    stickyUnder={headerRef}
-                    symbolKey={symbolTree ? activeKey : undefined}
-                    autoView={symbolTree ? autoView : undefined}
-                    changedLines={model.changedLines}
-                    since={model.since}
-                    pager={pager}
-                    onRetry={model.retry}
-                    target={sourceLocation ? { side: sourceLocation.side, line: sourceLocation.start } : undefined}
-                    lineCount={lineCount}
+              )}
+              {unchangedMove && contents?.after.kind === 'text' && (
+                <File
+                  file={{ name: entry.file.path, contents: contents.after.content }}
+                  lineAnnotations={annotations
+                    .filter((a) => a.metadata.drafts.length > 0 || a.metadata.brief.length > 0 || a.metadata.composer)
+                    .map((a) => ({ ...a, metadata: { ...a.metadata, threads: [] } }))}
+                  renderAnnotation={(annotation) => comments.renderAnnotation({ ...annotation, side: 'additions' })}
+                  options={{
+                    preferredHighlighter: DIFF_HIGHLIGHTER,
+                    theme: options.theme,
+                    themeType: options.themeType,
+                    disableFileHeader: true,
+                    disableLineNumbers: options.disableLineNumbers,
+                    overflow: options.overflow,
+                    enableLineSelection: true,
+                    onLineSelected: setRange,
+                    enableGutterUtility: comments.canComment && !contents.lfs,
+                    onGutterUtilityClick: contents.lfs ? undefined : comments.begin,
+                    onLineNumberClick: contents.lfs
+                      ? undefined
+                      : (event) =>
+                          comments.begin({ start: event.lineNumber, end: event.lineNumber, side: 'additions' }),
+                    onPostRender: revealSource,
+                  }}
+                  style={
+                    {
+                      '--diffs-font-family': 'var(--font-mono)',
+                      '--diffs-font-size': 'var(--type-code)',
+                      '--diffs-line-height': 'var(--leading-code)',
+                    } as CSSProperties
+                  }
+                />
+              )}
+              {contents &&
+                !lfsSides.length &&
+                (contents.before.kind === 'image' || contents.after.kind === 'image') && (
+                  <ReviewImageDiff
+                    enabled
+                    filePath={entry.file.path}
+                    comparison={{ before: imageSide(true), after: imageSide(false) }}
                   />
                 )}
-                {unchangedMove && contents?.after.kind === 'text' && (
-                  <File
-                    file={{ name: entry.file.path, contents: contents.after.content }}
-                    lineAnnotations={annotations
-                      .filter((a) => a.metadata.drafts.length > 0 || a.metadata.brief.length > 0 || a.metadata.composer)
-                      .map((a) => ({ ...a, metadata: { ...a.metadata, threads: [] } }))}
-                    renderAnnotation={(annotation) => comments.renderAnnotation({ ...annotation, side: 'additions' })}
-                    options={{
-                      preferredHighlighter: DIFF_HIGHLIGHTER,
-                      theme: options.theme,
-                      themeType: options.themeType,
-                      disableFileHeader: true,
-                      disableLineNumbers: options.disableLineNumbers,
-                      overflow: options.overflow,
-                      enableLineSelection: true,
-                      onLineSelected: setRange,
-                      enableGutterUtility: comments.canComment && !contents.lfs,
-                      onGutterUtilityClick: contents.lfs ? undefined : comments.begin,
-                      onLineNumberClick: contents.lfs
-                        ? undefined
-                        : (event) =>
-                            comments.begin({ start: event.lineNumber, end: event.lineNumber, side: 'additions' }),
-                      onPostRender: revealSource,
-                    }}
-                    style={
-                      {
-                        '--diffs-font-family': 'var(--font-mono)',
-                        '--diffs-font-size': 'var(--type-code)',
-                        '--diffs-line-height': 'var(--leading-code)',
-                      } as CSSProperties
-                    }
-                  />
-                )}
-                {contents &&
-                  !lfsSides.length &&
-                  (contents.before.kind === 'image' || contents.after.kind === 'image') && (
-                    <ReviewImageDiff
-                      enabled
-                      filePath={entry.file.path}
-                      comparison={{ before: imageSide(true), after: imageSide(false) }}
-                    />
-                  )}
-              </div>
+            </div>
             </EditorLineMenu>
           )}
         </>
@@ -1410,18 +1311,12 @@ export function PrFileInspection({
           <button onClick={() => void refreshThreads(entry.snapshot.url)}>Retry</button>
         </p>
       )}
-      {unavailableFocus && renderFeedbackThread && (
-        <section className="changes-other-threads">
-          <h3>Code feedback</h3>
-          <p>The file preview is unavailable. You can still address this conversation.</p>
-          {unavailableFocus.comments[0]?.diffHunk && (
-            <pre className="feedback-code" aria-label="Code when commented">
-              {unavailableFocus.comments[0].diffHunk}
-            </pre>
-          )}
-          {renderFeedbackThread(unavailableFocus)}
-        </section>
-      )}
+      {unavailableFocus && renderFeedbackThread && <section className="changes-other-threads">
+        <h3>Code feedback</h3>
+        <p>The file preview is unavailable. You can still address this conversation.</p>
+        {unavailableFocus.comments[0]?.diffHunk && <pre className="feedback-code" aria-label="Code when commented">{unavailableFocus.comments[0].diffHunk}</pre>}
+        {renderFeedbackThread(unavailableFocus)}
+      </section>}
       {!!visibleDiscussions.length && (
         <section className="changes-other-threads">
           <h3>{unchangedMove ? 'Discussions on this file' : 'Other discussions on this file'}</h3>
@@ -1433,26 +1328,26 @@ export function PrFileInspection({
   );
   return (
     <EditorPrContext.Provider value={editorPr}>
-      <section
-        ref={sectionRef}
-        onFocusCapture={() => setFocusedFile(true)}
-        onBlurCapture={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedFile(false);
-        }}
-        className="commit-stream-file"
-        aria-label={entry.file.path}
-        data-code-theme={options.theme as string}
-        data-markdown-switch={markdown && !compactMove ? '' : undefined}
-      >
-        {fileHeader}
-        {!commit && comments.feedback}
-        {/* Outside the collapsible body: the editor and a staged edit show on a viewed, collapsed file too. */}
-        {!compactMove && quickEdit.pane}
-        {/* Keep editor state and pending-write guards alive when the file collapses. */}
-        <div className="commit-stream-file-body" hidden={collapsed}>
-          {opened.current && fileContent}
-        </div>
-      </section>
+    <section
+      ref={sectionRef}
+      onFocusCapture={() => setFocusedFile(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedFile(false);
+      }}
+      className="commit-stream-file"
+      aria-label={entry.file.path}
+      data-code-theme={options.theme as string}
+      data-markdown-switch={markdown && !compactMove ? '' : undefined}
+    >
+      {fileHeader}
+      {!commit && comments.feedback}
+      {/* Outside the collapsible body: the editor and a staged edit show on a viewed, collapsed file too. */}
+      {!compactMove && quickEdit.pane}
+      {/* Keep editor state and pending-write guards alive when the file collapses. */}
+      <div className="commit-stream-file-body" hidden={collapsed}>
+        {opened.current && fileContent}
+      </div>
+    </section>
     </EditorPrContext.Provider>
   );
 }

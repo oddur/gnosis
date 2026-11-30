@@ -6,11 +6,13 @@ import path from 'node:path';
 import { blobSha } from '../src/local-work-changes';
 import { createLocalViewedStore } from '../src/local-viewed-store';
 import { lastViewedVersion } from '../lib/since-viewed';
+import { chatContextKey, chatFileReason, explanationListing } from '../lib/local-explanation';
 import { syntaxContentsPlan } from '../lib/syntax-contents';
 import { changeContentKey, fileRevisionKey, type PrChanges } from '../lib/pr-changes';
 import type { LocalViewedListed, LocalViewedSave } from '../lib/local-viewed';
 
-const sha = (text: string) => blobSha(Buffer.from(text, 'utf8'));
+const b = (text: string) => Buffer.from(text, 'utf8');
+const sha = (text: string) => blobSha(b(text));
 const url = 'local:/src/engine-wt/carry#worktree';
 const tempDirectory = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-local-viewed-'));
 
@@ -20,23 +22,32 @@ void test('the viewed-versions store keeps text by its blob SHA, once, and only 
     const store = createLocalViewedStore({ directory });
     const text = 'export const a = 1;\n';
     const entry = { content: 'c1', url, path: 'a.ts', sha: sha(text), at: 0 };
-    assert.equal(await store.record(entry, text), true);
+    assert.equal(await store.record(entry, b(text)), true);
     assert.equal(await store.read(sha(text)), text);
     // The same bytes viewed under another path and worktree are the same blob.
-    assert.equal(await store.record({ ...entry, content: 'c2', url: 'local:/other#worktree', path: 'b.ts' }, text), true);
+    assert.equal(await store.record({ ...entry, content: 'c2', url: 'local:/other#worktree', path: 'b.ts' }, b(text)), true);
     assert.deepEqual(await store.stats(), { blobs: 1, bytes: Buffer.byteLength(text), entries: 2 });
     // Text that is not the bytes the SHA names is never kept: the entry is, without text.
     const wrong = { ...entry, content: 'c3', sha: sha('something else\n') };
-    assert.equal(await store.record(wrong, text), false);
+    assert.equal(await store.record(wrong, b(text)), false);
     assert.equal(await store.read(wrong.sha), undefined);
     assert.equal((await store.history(url)).find((item) => item.content === 'c3')?.kept, false);
     // Not a SHA at all: nothing is recorded.
-    assert.equal(await store.record({ ...entry, content: 'c4', sha: '../../etc/passwd' }, text), false);
+    assert.equal(await store.record({ ...entry, content: 'c4', sha: '../../etc/passwd' }, b(text)), false);
     assert.equal(await store.read('../../etc/passwd'), undefined);
-    // A blob altered on disk is forgotten rather than shown.
+    // A blob altered on disk is forgotten rather than shown, and leaves the disk.
     fs.writeFileSync(path.join(directory, 'blobs', sha(text)), 'tampered');
     assert.equal(await store.read(sha(text)), undefined);
     assert.equal((await store.stats()).blobs, 0);
+    assert.equal(fs.existsSync(path.join(directory, 'blobs', sha(text))), false);
+    // Bytes are kept as read: a UTF-8 BOM stays in the blob (its SHA is of the raw bytes); the text read back drops it,
+    // as the worktree reader's text does.
+    const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), b('const a = 1;\n')]);
+    assert.equal(await store.record({ ...entry, content: 'bom', sha: blobSha(bom) }, bom), true);
+    assert.equal(await store.read(blobSha(bom)), 'const a = 1;\n');
+    // Not text: not kept.
+    const binary = Buffer.from([0, 1, 2]);
+    assert.equal(await store.record({ ...entry, content: 'bin', sha: blobSha(binary) }, binary), false);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -51,18 +62,18 @@ void test('the store stays under its size cap, evicting the least recently used 
     const one = 'a'.repeat(10),
       two = 'b'.repeat(10),
       three = 'c'.repeat(10);
-    await store.record({ content: '1', url, path: 'one', sha: sha(one), at: 0 }, one);
-    await store.record({ content: '2', url, path: 'two', sha: sha(two), at: 0 }, two);
+    await store.record({ content: '1', url, path: 'one', sha: sha(one), at: 0 }, b(one));
+    await store.record({ content: '2', url, path: 'two', sha: sha(two), at: 0 }, b(two));
     // Reading one makes it the most recently used: two goes first.
     assert.equal(await store.read(sha(one)), one);
-    await store.record({ content: '3', url, path: 'three', sha: sha(three), at: 0 }, three);
+    await store.record({ content: '3', url, path: 'three', sha: sha(three), at: 0 }, b(three));
     assert.equal(await store.read(sha(two)), undefined);
     assert.equal(await store.read(sha(one)), one);
     assert.equal(await store.read(sha(three)), three);
     assert.equal(fs.existsSync(path.join(directory, 'blobs', sha(two))), false, 'the evicted blob leaves the disk');
     // The newest blob always stays, even past the cap on its own (the per-file limit is far below the cap): the rest go.
     const big = 'd'.repeat(30);
-    assert.equal(await store.record({ content: '4', url, path: 'big', sha: sha(big), at: 0 }, big), true);
+    assert.equal(await store.record({ content: '4', url, path: 'big', sha: sha(big), at: 0 }, b(big)), true);
     assert.equal((await store.stats()).bytes <= 30, true);
     // A second store over the same folder reads the saved index.
     const again = createLocalViewedStore({ directory, maxBytes: 25, now });
@@ -79,9 +90,9 @@ void test('the store keeps at most its entry cap, oldest out first, and a large 
   try {
     let clock = 0;
     const store = createLocalViewedStore({ directory, maxEntries: 2, maxBlob: 5, now: () => ++clock });
-    for (const content of ['a', 'b', 'c']) await store.record({ content, url, path: content, sha: sha(content), at: 0 }, content);
+    for (const content of ['a', 'b', 'c']) await store.record({ content, url, path: content, sha: sha(content), at: 0 }, b(content));
     assert.deepEqual((await store.history(url)).map((item) => item.content), ['c', 'b']);
-    assert.equal(await store.record({ content: 'd', url, path: 'd', sha: sha('too large'), at: 0 }, 'too large'), false);
+    assert.equal(await store.record({ content: 'd', url, path: 'd', sha: sha('too large'), at: 0 }, b('too large')), false);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -152,4 +163,78 @@ void test('marking a worktree file Viewed keeps its version; an edit then finds 
   await progress.markFileViewed(revision, true);
   assert.equal(progress.viewedRevisionFor(revision), undefined);
   setLocalViewedApi(undefined);
+});
+
+void test('the store reconciles its folder with the index: orphan blobs count, strangers and missing blobs go', async () => {
+  const directory = tempDirectory();
+  try {
+    const store = createLocalViewedStore({ directory });
+    const text = 'kept\n';
+    await store.record({ content: 'k', url, path: 'k.ts', sha: sha(text), at: 0 }, b(text));
+    // A crash after a blob was written and before the index: the blob is on disk, unnamed.
+    const orphan = 'orphan\n';
+    fs.writeFileSync(path.join(directory, 'blobs', sha(orphan)), orphan);
+    fs.writeFileSync(path.join(directory, 'blobs', 'not-a-blob'), 'x');
+    // The index names a blob that is gone.
+    const index = JSON.parse(fs.readFileSync(path.join(directory, 'index.json'), 'utf8')) as { blobs: Record<string, unknown> };
+    index.blobs['f'.repeat(40)] = { size: 3, used: 1 };
+    fs.writeFileSync(path.join(directory, 'index.json'), JSON.stringify(index));
+    const again = createLocalViewedStore({ directory });
+    assert.deepEqual(await again.stats(), { blobs: 2, bytes: Buffer.byteLength(text) + Buffer.byteLength(orphan), entries: 1 });
+    assert.equal(await again.read(sha(orphan)), orphan);
+    assert.equal(fs.existsSync(path.join(directory, 'blobs', 'not-a-blob')), false);
+    // A damaged index: every blob on disk is counted back in, so the cap still holds.
+    fs.writeFileSync(path.join(directory, 'index.json'), '{');
+    assert.equal((await createLocalViewedStore({ directory }).stats()).blobs, 2);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test('a read does not rewrite the index at once; its use is saved later', async () => {
+  const directory = tempDirectory();
+  try {
+    let clock = 0;
+    const store = createLocalViewedStore({ directory, now: () => ++clock, saveDelayMs: 20 });
+    const text = 'a\n';
+    await store.record({ content: 'a', url, path: 'a.ts', sha: sha(text), at: 0 }, b(text));
+    const file = path.join(directory, 'index.json');
+    const before = fs.readFileSync(file, 'utf8');
+    assert.equal(await store.read(sha(text)), text);
+    assert.equal(await store.read(sha(text)), text);
+    assert.equal(fs.readFileSync(file, 'utf8'), before, 'reads leave the index as it is');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.notEqual(fs.readFileSync(file, 'utf8'), before, 'the use is saved once, later');
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test('chat: a worktree context key follows its state; an explanation uses only its own listing; the whole file is checked', () => {
+  const listing = { url, comparisonBase: 'b', metadata: { headSha: 'h' }, local: { state: 's1' } };
+  assert.notEqual(chatContextKey(listing), chatContextKey({ ...listing, local: { state: 's2' } }), 'an edit is another context');
+  assert.equal(chatContextKey({ url: 'https://github.com/o/r/pull/1', comparisonBase: 'b', metadata: { headSha: 'h' } }), 'https://github.com/o/r/pull/1:b:h');
+  assert.equal(explanationListing(listing, 's1'), listing);
+  assert.equal(explanationListing(listing, 's0'), undefined, 'the worktree moved since the explanation');
+  assert.equal(explanationListing(listing, undefined), undefined);
+  assert.equal(explanationListing(undefined, 's1'), undefined);
+  const withheld = new Map([['.env', 'Secret-like file name (.env*)']]);
+  assert.equal(chatFileReason(withheld, '.env', 'A=1'), 'Secret-like file name (.env*)');
+  // A modified file whose added lines are clean can still hold a key in its unchanged lines.
+  assert.match(chatFileReason(withheld, 'config.ts', `const key = '-----BEGIN RSA PRIVATE KEY-----';`) ?? '', /private key/i);
+  assert.equal(chatFileReason(withheld, 'config.ts', 'const a = 1;'), undefined);
+});
+
+void test('a worktree explanation diff reads the listing it was written from, pinned to the bytes each file had', async () => {
+  const { reviewDiffSource } = await import('../lib/review-threads');
+  const review = {
+    prUrl: url,
+    baseSha: 'b',
+    headSha: 'h',
+    slides: [],
+    local: { files: [{ path: 'a.ts', changeId: 'v2', blobSha: '2'.repeat(40) }, { path: 'gone.ts', changeId: 'g' }] },
+  } as unknown as import('../lib/types').ReviewGuide;
+  assert.deepEqual(reviewDiffSource(review, 'a.ts'), { url, path: 'a.ts', previousPath: undefined, baseSha: 'b', headSha: 'h', blobSha: '2'.repeat(40) });
+  // A file without explained bytes (a deleted one, an older explanation) is not pinned: it has no since-viewed lines.
+  assert.equal(reviewDiffSource(review, 'gone.ts')?.blobSha, undefined);
 });

@@ -1,3 +1,4 @@
+import { isWorktreeUrl } from './local-url';
 import { chatQuestion } from './chat-context';
 import {
   appendTraceSteps,
@@ -231,8 +232,10 @@ export function useSlideChat(
         provider,
         model,
         effort,
-        ...(/^https:\/\/github\.com\//.test(review.prUrl)
+        // A worktree's explanation gets its listing as context, when it is still the one the explanation read.
+        ...(/^https:\/\/github\.com\//.test(review.prUrl) || (isWorktreeUrl(review.prUrl) && review.local)
           ? {
+              ...(review.local ? { localState: review.local.state } : {}),
               prUrl: review.prUrl,
               anchorFiles: [...new Set([...slide.diffHunks.map((h) => h.filePath), ...slide.affectedFiles])],
               anchorHunks: slide.diffHunks.reduce<Record<string, number[]>>((all, h) => {

@@ -537,13 +537,7 @@ function ReviewPageContent({
     if (!filePath) return;
     setCodeTarget({ section, filePath, line, side, nonce: Date.now() });
   }
-  const [codeTarget, setCodeTarget] = useState<{
-    section: number;
-    filePath: string;
-    line?: number;
-    side?: DiffSide;
-    nonce: number;
-  }>();
+  const [codeTarget, setCodeTarget] = useState<{ section: number; filePath: string; line?: number; side?: DiffSide; nonce: number }>();
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
@@ -551,20 +545,16 @@ function ReviewPageContent({
     const timer = setInterval(() => {
       // A section can show a file in more than one block (lib/slide-file-groups.ts): the one that holds the line.
       const section = activeWorkspaceRoot().querySelector(`[data-explanation-section="${codeTarget.section}"]`);
-      const file =
-        section && findReviewBlock(section, codeTarget.filePath, { line: codeTarget.line, side: codeTarget.side });
+      const file = section && findReviewBlock(section, codeTarget.filePath, { line: codeTarget.line, side: codeTarget.side });
       if (file) {
         const collapsed = file.querySelector<HTMLButtonElement>(COLLAPSED_BLOCK);
         if (collapsed) {
           collapsed.click();
           return;
         }
-        const target = codeTarget.line
-          ? findReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side)
-          : file;
+        const target = codeTarget.line ? findReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side) : file;
         // A line inside a quiet change (#396): open it, and look again next time.
-        if (!target && codeTarget.line && openReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side))
-          return;
+        if (!target && codeTarget.line && openReviewLine(file, codeTarget.filePath, codeTarget.line, codeTarget.side)) return;
         if (target) {
           inspectedTarget.current = codeTarget.nonce;
           target.scrollIntoView({ block: 'center' });
@@ -807,16 +797,7 @@ function ReviewPageContent({
     );
 
     return commands;
-  }, [
-    review.slides,
-    currentSlide,
-    comments.length,
-    handleJumpTo,
-    handleDiffLayoutChange,
-    diffLayout,
-    onBack,
-    openChat,
-  ]);
+  }, [review.slides, currentSlide, comments.length, handleJumpTo, handleDiffLayoutChange, diffLayout, onBack, openChat]);
 
   useEffect(() => {
     if (review.reviewId && currentLogin)
@@ -880,8 +861,7 @@ function ReviewPageContent({
     const timer = setInterval(() => {
       const section = activeWorkspaceRoot().querySelector(`[data-explanation-section="${matchedSection || 1}"]`);
       const file =
-        section &&
-        findReviewBlock(section, filePath, { line: target.line, side: target.side, threadId: target.threadId });
+        section && findReviewBlock(section, filePath, { line: target.line, side: target.side, threadId: target.threadId });
       if (file) {
         const collapsed = file.querySelector<HTMLButtonElement>(COLLAPSED_BLOCK);
         if (collapsed) {
@@ -899,9 +879,7 @@ function ReviewPageContent({
         if (!match && target.line && openReviewLine(file, filePath, target.line, target.side)) return;
         if (!match && ++tries < 30) return;
         match ??= file;
-        activeWorkspaceRoot()
-          .querySelectorAll('.search-arrival')
-          .forEach((el) => el.classList.remove('search-arrival'));
+        activeWorkspaceRoot().querySelectorAll('.search-arrival').forEach((el) => el.classList.remove('search-arrival'));
         match.scrollIntoView({ block: 'center' });
         match.classList.add('search-arrival');
         match.tabIndex = -1;
@@ -1016,9 +994,7 @@ function ReviewPageContent({
             value={submitUrl}
             onValueChange={setSubmitUrl}
             options={review.snapshot.subject.members.map((m) => ({
-              value: m.url,
-              kind: 'pr' as const,
-              pr: m,
+              value: m.url, kind: 'pr' as const, pr: m,
               label: `#${m.number} ${m.repo} · ${m.title}${m.merged ? ' (merged)' : ''}`,
             }))}
           />
@@ -1060,7 +1036,8 @@ function ReviewPageContent({
           onSettings={() => setSettingsOpen(true)}
           account={{
             login: currentLogin,
-            onClick: () => (onNavigateHome ? onNavigateHome({ kind: 'home', account: true }) : setSettingsOpen(true)),
+            onClick: () =>
+              onNavigateHome ? onNavigateHome({ kind: 'home', account: true }) : setSettingsOpen(true),
           }}
         />
       )}
@@ -1100,9 +1077,7 @@ function ReviewPageContent({
       )}
       {!embedded && <PRSummaryBanner review={review} onOpenSettings={() => setSettingsOpen(true)} />}
 
-      {!embedded && freshness && (
-        <StaleBanner freshness={freshness} onReReview={() => onReReview(review.prUrl, review.reviewId)} />
-      )}
+      {!embedded && freshness && <StaleBanner freshness={freshness} onReReview={() => onReReview(review.prUrl, review.reviewId)} />}
 
       {preferenceError && (
         <div className="changes-notice" role="alert">
@@ -1140,41 +1115,36 @@ function ReviewPageContent({
               slide.draftStatus ? (
                 <DraftTopic slide={slide} onShowProgress={onShowDraftProgress} />
               ) : (
-                <SlideView
-                  {...sharedSlideProps}
-                  presentation="narrative"
-                  slide={slide}
-                  slideNumber={index}
-                  onInspectCode={(path, line, side) => inspectCode(index, path, line, side)}
-                  onExplore={review.reviewId && !review.draft ? () => openExplainer(index) : undefined}
-                />
+              <SlideView
+                {...sharedSlideProps}
+                presentation="narrative"
+                slide={slide}
+                slideNumber={index}
+                onInspectCode={(path, line, side) => inspectCode(index, path, line, side)}
+                onExplore={review.reviewId && !review.draft ? () => openExplainer(index) : undefined}
+              />
               )
             }
             renderCode={(slide, index) =>
               slide.draftStatus ? null : (
-                <SlideView
-                  {...sharedSlideProps}
-                  presentation="code"
-                  slide={slide}
-                  slideNumber={index}
-                  onAskAboutSelection={(code) => {
-                    setCurrentSlide(index);
-                    setExploreOpen(false);
-                    setChatQuotedCode(code);
-                    openChat();
-                  }}
-                  // Suggest a change… drafts with the topic chat's model (#405); a local review has no PR to suggest on.
-                  suggestionChat={
-                    isLocal
-                      ? undefined
-                      : {
-                          provider: chatModel.provider,
-                          model: chatModel.model,
-                          effort: prefs?.effort,
-                          contextTokens: chatContextTokens,
-                        }
-                  }
-                />
+              <SlideView
+                {...sharedSlideProps}
+                presentation="code"
+                slide={slide}
+                slideNumber={index}
+                onAskAboutSelection={(code) => {
+                  setCurrentSlide(index);
+                  setExploreOpen(false);
+                  setChatQuotedCode(code);
+                  openChat();
+                }}
+                // Suggest a change… drafts with the topic chat's model (#405); a local review has no PR to suggest on.
+                suggestionChat={
+                  isLocal
+                    ? undefined
+                    : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens }
+                }
+              />
               )
             }
             tool={
@@ -1285,11 +1255,9 @@ function DraftTopic({ slide, onShowProgress }: { slide: Slide; onShowProgress?: 
               </button>
             )}
           </>
-        ) : slide.draftStatus === 'writing' ? (
-          'Being written. It appears here when it is ready.'
-        ) : (
-          'Waiting to be written.'
-        )}
+        ) : slide.draftStatus === 'writing'
+            ? 'Being written. It appears here when it is ready.'
+            : 'Waiting to be written.'}
       </p>
     </div>
   );

@@ -18,27 +18,14 @@ import type { MutePrRequest } from '../lib/muted-prs';
 import type { SnoozeRequest, SnoozeResult } from '../lib/snooze';
 import type { StarPrRequest } from '../lib/starred-prs';
 import type { PrCommits, CommitSelection } from '../lib/pr-commits';
-import type {
-  PrChanges,
-  PrFileRequest,
-  PrFileContents,
-  FileChatRequest,
-  SuggestionDraftRequest,
-  SuggestionDraftResult,
-} from '../lib/pr-changes';
+import type { PrChanges, PrFileRequest, PrFileContents, FileChatRequest, SuggestionDraftRequest, SuggestionDraftResult } from '../lib/pr-changes';
 import type { GitHubProfile } from '../lib/github-profile';
 import type { QueueSignalRequest, QueueSignals, QueueSignalOptions } from '../lib/queue-signals';
 import type { LocalSearchResponse } from './command-search-service';
 import type { GitHubDevicePrompt } from '../lib/github-auth';
 import type { QueueViewAction } from '../lib/saved-views';
 import type { QueueFilters } from '../lib/queue-filters';
-import type {
-  GitHubReviewThread,
-  GitHubReviewThreads,
-  ReviewThreadAction,
-  ReviewCommentAction,
-  CreateReviewCommentRequest,
-} from '../lib/review-threads';
+import type { GitHubReviewThread, GitHubReviewThreads, ReviewThreadAction, ReviewCommentAction, CreateReviewCommentRequest } from '../lib/review-threads';
 import type { ActivityTask, ActivityAction } from '../lib/activity';
 import type { WorkbenchQueue, GroupingOverride, ReviewSnapshot } from '../lib/workbench';
 import type {
@@ -74,18 +61,12 @@ declare global {
       prOpenCommitted?: (targets: OpenTarget[] | null, label: string) => Promise<void>;
       predictWorkflowGraph?: (targets: CheckTarget[], label: string) => Promise<void>;
       predictionState?: () => Promise<import('../lib/navigation-predictor').PredictionState>;
-      onPredictionState?: (
-        callback: (state: import('../lib/navigation-predictor').PredictionState) => void
-      ) => () => void;
+      onPredictionState?: (callback: (state: import('../lib/navigation-predictor').PredictionState) => void) => () => void;
       onGitHubSync?: (callback: (event: GitHubSyncEvent) => void) => () => void;
       onGitHubOptimistic?: (callback: (event: { url: string; discussion: GitHubReviewThreads }) => void) => () => void;
-      onGitHubWriteRefreshed?: (
-        callback: (event: import('../lib/github-write-refresh').GitHubWriteEvent) => void
-      ) => () => void;
+      onGitHubWriteRefreshed?: (callback: (event: import('../lib/github-write-refresh').GitHubWriteEvent) => void) => () => void;
       onPrHeadChanged?: (callback: (change: import('../lib/pr-heads').HeadChange) => void) => () => void;
-      onWorkbenchChanged?: (
-        callback: (revisions?: import('../lib/workbench-revision').WorkbenchRevisions) => void
-      ) => () => void;
+      onWorkbenchChanged?: (callback: (revisions?: import('../lib/workbench-revision').WorkbenchRevisions) => void) => () => void;
       onActivityChanged?: (callback: () => void) => () => void;
       clearGitHubCache: () => Promise<void>;
       /** Database file sizes, including their write-ahead logs. */
@@ -93,44 +74,31 @@ declare global {
       getPreparedInventories: (revisions: InspectionRevision[]) => Promise<PreparedInventories>;
       preparePrReview: (url: string, revision: { baseSha: string; headSha: string }) => Promise<void>;
       getPrCommits: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrCommits>;
-      getCommitComparison: (
-        selection: CommitSelection,
-        background?: import('../lib/pr-changes').InspectionMode
-      ) => Promise<PrChanges>;
+      getCommitComparison: (selection: CommitSelection, background?: import('../lib/pr-changes').InspectionMode) => Promise<PrChanges>;
       renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest) => Promise<MarkdownReview>;
-      getStackChanges: (
-        subject: ReviewSubject,
-        refresh?: boolean,
-        options?: InspectionLoadOptions
-      ) => Promise<PrChanges>;
+      getStackChanges: (subject: ReviewSubject, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrChanges>;
       getPrChanges: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrChanges>;
       cancelInspection: (requestId: string) => Promise<void>;
-      getPrChangeFile: (
-        request: PrFileRequest,
-        background?: import('../lib/pr-changes').InspectionMode
-      ) => Promise<PrFileContents>;
-      getPrChangeFileAfter: (
-        request: PrFileRequest,
-        background?: import('../lib/pr-changes').InspectionMode
-      ) => Promise<import('../lib/pr-changes').PrFileSide>;
+      getPrChangeFile: (request: PrFileRequest, background?: import('../lib/pr-changes').InspectionMode) => Promise<PrFileContents>;
+      getPrChangeFileAfter: (request: PrFileRequest, background?: import('../lib/pr-changes').InspectionMode) => Promise<import('../lib/pr-changes').PrFileSide>;
       checkPrChanges: (url: string) => Promise<{ baseSha: string; headSha: string }>;
       cancelChat: (requestId: string) => Promise<void>;
       onFileChatProgress: (callback: (event: { requestId: string; chunk: string }) => void) => () => void;
       askPrFile: (request: FileChatRequest) => Promise<string>;
       /** Suggest a change… (#405): replacement lines drafted by the chat model, for the composer only. */
       draftPrSuggestion: (request: SuggestionDraftRequest) => Promise<SuggestionDraftResult>;
-      getGitHubProfile: (login: string) => Promise<GitHubProfile>;
+      getGitHubProfile: (login:string) => Promise<GitHubProfile>;
       getQueueSignals: (requests: QueueSignalRequest[], options?: QueueSignalOptions) => Promise<QueueSignals[]>;
       commandSearch: (query: string, includeBots?: boolean, recentIds?: string[]) => Promise<LocalSearchResponse>;
       commandGitHubSearch: (query: string) => Promise<PrSearchResult[]>;
       reviewStateStorageVersion: 1;
-      loadReviewState: (legacy: Record<string, string>) => Promise<Record<string, unknown>>;
+      loadReviewState: (legacy: Record<string,string>) => Promise<Record<string,unknown>>;
       saveReviewState: (value: ReviewStateWrite) => Promise<void>;
       saveFileProgress: (value: FileProgressPatch) => Promise<void>;
       /** Main calls this at quit, before it closes saved data. The promise ends when pending saves are answered. */
       onFlushReviewState: (callback: () => Promise<void>) => void;
       listActivity: () => Promise<ActivityTask[]>;
-      activityAction: (id: string, action: ActivityAction) => Promise<void>;
+      activityAction: (id:string, action:ActivityAction) => Promise<void>;
       /** Optional: older test fixtures do not provide it. */
       clearFailedActivity?: () => Promise<void>;
       workbenchSnapshot: (withSignals?: boolean) => Promise<WorkbenchQueue>;
@@ -143,9 +111,7 @@ declare global {
       workbenchViewAction: (action: QueueViewAction) => Promise<WorkbenchQueue>;
       workbenchSnapshotDelta?: (
         base: string
-      ) => Promise<
-        { queue: WorkbenchQueue } | { delta: import('../lib/workbench-delta').WorkbenchQueueDelta } | { same: true }
-      >;
+      ) => Promise<{ queue: WorkbenchQueue } | { delta: import('../lib/workbench-delta').WorkbenchQueueDelta } | { same: true }>;
       workbenchSetFilters: (filters: QueueFilters) => Promise<WorkbenchQueue>;
       workbenchQueue: (force?: boolean) => Promise<WorkbenchQueue>;
       workbenchGroup: (correction: GroupingOverride) => Promise<WorkbenchQueue>;
@@ -153,9 +119,7 @@ declare global {
       workbenchFreshness: (snapshot: ReviewSnapshot) => Promise<FreshnessResult>;
       generateExplainer: (req: GenerateExplainerRequest) => Promise<InteractiveExplainer>;
       cancelExplainer: (req: GenerateExplainerRequest) => Promise<void>;
-      getExplanationSetup: (
-        req: GenerateReviewRequest
-      ) => Promise<import('../lib/explanation-options').ExplanationSetup>;
+      getExplanationSetup: (req: GenerateReviewRequest) => Promise<import('../lib/explanation-options').ExplanationSetup>;
       /** GitHub's answer for a setup that came from saved data. Returns the unsubscribe function. */
       onExplanationSetupUpdate?: (
         callback: (update: import('../lib/explanation-options').ExplanationSetupUpdate) => void
@@ -169,15 +133,8 @@ declare global {
       beginGitHubSignIn: () => Promise<GitHubDevicePrompt>;
       completeGitHubSignIn: (id: string) => Promise<string>;
       cancelGitHubSignIn: (id: string) => Promise<void>;
-      getAuthState: () => Promise<{
-        authenticated: boolean;
-        login: string | null;
-        scopes?: string[] | null;
-        tokenKind?: GitHubTokenKind;
-      }>;
-      onGitHubAccessChanged?: (
-        callback: (access: { login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }) => void
-      ) => () => void;
+      getAuthState: () => Promise<{ authenticated: boolean; login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }>;
+      onGitHubAccessChanged?: (callback: (access: { login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }) => void) => () => void;
       signOut: () => Promise<void>;
       savePat: (token: string, prUrl?: string) => Promise<string>;
       listReviews: () => Promise<ReviewHistoryEntry[]>;
@@ -217,31 +174,18 @@ declare global {
       offReviewStats: () => void;
       takeDeepLinks?: () => Promise<import('./deep-link-service').DeepLinkDelivery[]>;
       onDeepLink?: (callback: (item: import('./deep-link-service').DeepLinkDelivery) => void) => () => void;
-      onNotification?: (
-        callback: (message: import('../lib/notification-routing').NotificationMessage) => void
-      ) => () => void;
+      onNotification?: (callback: (message: import('../lib/notification-routing').NotificationMessage) => void) => () => void;
       /** The PR shown in this window's active workspace. */
       notificationContext?: (activeUrl?: string) => void;
-      notificationAction?: (
-        kind: import('../lib/notification-routing').NotificationKind,
-        action: 'clicked' | 'dismissed' | 'timedOut'
-      ) => void;
+      notificationAction?: (kind: import('../lib/notification-routing').NotificationKind, action: 'clicked' | 'dismissed' | 'timedOut') => void;
       notificationIntroduce: (accept: boolean) => Promise<'desktop' | 'toast' | 'none'>;
       sendTestNotification: () => Promise<'desktop' | 'toast' | 'none'>;
       /** A pause choice, or `false` to resume. `true` is the hour, for older callers. */
-      pauseNotifications: (
-        paused: import('../lib/notification-settings').PauseChoice | boolean
-      ) => Promise<import('../lib/notification-settings').NotificationPreferences>;
+      pauseNotifications: (paused: import('../lib/notification-settings').PauseChoice | boolean) => Promise<import('../lib/notification-settings').NotificationPreferences>;
       /** "Snooze 1 h" or "Mark read" on a notification toast. Local only. */
-      notificationQuickAction?: (
-        action: import('../lib/notification-actions').QuickAction,
-        delivery: import('../lib/notification-routing').NotificationDelivery
-      ) => Promise<void>;
+      notificationQuickAction?: (action: import('../lib/notification-actions').QuickAction, delivery: import('../lib/notification-routing').NotificationDelivery) => Promise<void>;
       /** Sends a reply typed in a notification again, after GitHub refused it. */
-      notificationReply?: (
-        reply: import('../lib/notification-events').NotificationReplyTarget,
-        text: string
-      ) => Promise<void>;
+      notificationReply?: (reply: import('../lib/notification-events').NotificationReplyTarget, text: string) => Promise<void>;
       notificationStatus: () => Promise<{ supported: boolean; blocked: boolean }>;
       /** Which System Settings panes this system can open for notifications and the menu bar. */
       systemSettingsPanes: () => Promise<import('../lib/desktop-setup').SystemSettingsPanes>;
@@ -251,13 +195,11 @@ declare global {
       showMenubarPanel: () => Promise<import('../lib/desktop-setup').MenubarShowResult>;
       getPrBadgePreview: (url: string) => Promise<import('../lib/pr-badge-preview').PrBadgePreview | null>;
       loadFileFilters: () => Promise<FileFilterState>;
-      updateFileFilters: (action: FileFilterAction) => Promise<FileFilterState>;
-      getFileClassifications: (request: PrFileRequest) => Promise<Record<string, FileKinds>>;
-      onFileFiltersChanged: (callback: (state: FileFilterState) => void) => () => void;
-      onFileClassificationsChanged: (callback: (key: string, kinds: Record<string, FileKinds>) => void) => () => void;
-      onWorkspaceShortcut: (
-        callback: (action: NonNullable<ReturnType<typeof import('../lib/workspace-tabs').workspaceShortcut>>) => void
-      ) => () => void;
+      updateFileFilters: (action:FileFilterAction) => Promise<FileFilterState>;
+      getFileClassifications: (request:PrFileRequest) => Promise<Record<string,FileKinds>>;
+      onFileFiltersChanged: (callback:(state:FileFilterState)=>void) => () => void;
+      onFileClassificationsChanged: (callback:(key:string,kinds:Record<string,FileKinds>)=>void) => () => void;
+      onWorkspaceShortcut: (callback: (action: NonNullable<ReturnType<typeof import('../lib/workspace-tabs').workspaceShortcut>>) => void) => () => void;
       onHistoryNavigate: (callback: (direction: -1 | 1) => void) => () => void;
       /** Whether macOS has hidden the traffic lights for full screen. Absent in browser fixtures. */
       isFullScreen?: () => Promise<boolean>;
@@ -275,20 +217,14 @@ declare global {
           citable?: Record<string, [number, number][]>;
         }) => void
       ) => () => void;
-      conflictResolution: (
-        request: import('../lib/conflict-resolution').ConflictRequest
-      ) => Promise<import('../lib/conflict-resolution').ConflictReply>;
+      conflictResolution: (request: import('../lib/conflict-resolution').ConflictRequest) => Promise<import('../lib/conflict-resolution').ConflictReply>;
       /** Asks the selected model about one conflict (lib/conflict-model.ts). Each request answers on its own. */
-      conflictModel?: (
-        request: import('../lib/conflict-model').ConflictModelRequest
-      ) => Promise<import('../lib/conflict-model').ConflictModelOutcome>;
+      conflictModel?: (request: import('../lib/conflict-model').ConflictModelRequest) => Promise<import('../lib/conflict-model').ConflictModelOutcome>;
       /** Stops one conflict's model request, waiting or running. */
       cancelConflictModel?: (request: import('../lib/conflict-model').ConflictModelRequest) => Promise<void>;
       /** The PR header's conflict line (lib/conflict-header.ts); asking also prepares the PR's conflicts in the background. */
       conflictHeader: (url: string, headSha: string) => Promise<import('../lib/conflict-header').ConflictHeader | null>;
-      conflictTypeCheck: (
-        id: string
-      ) => Promise<import('../lib/conflict-resolution').ConflictTypeCheck | null | undefined>;
+      conflictTypeCheck: (id: string) => Promise<import('../lib/conflict-resolution').ConflictTypeCheck | null | undefined>;
       cancelConflictTypeCheck: (id: string) => Promise<void>;
       /** The saved draft as it is now, while it is being edited (#517). */
       conflictDraft?: (id: string) => Promise<import('../lib/conflict-resolution').ConflictSession | null>;
@@ -300,46 +236,31 @@ declare global {
       resetConflictStats?: () => Promise<import('../lib/conflict-stats').ConflictStats>;
       onConflictHeaderChanged: (callback: (url: string) => void) => () => void;
       /** The cascade preview before a push (lib/conflict-cascade.ts); asking starts it once per draft version. */
-      conflictCascade?: (
-        id: string,
-        version: number,
-        retry?: boolean
-      ) => Promise<import('../lib/conflict-cascade').CascadeState | null>;
+      conflictCascade?: (id: string, version: number, retry?: boolean) => Promise<import('../lib/conflict-cascade').CascadeState | null>;
       onConflictCascadeChanged?: (callback: (id: string) => void) => () => void;
       getPrActionState: (url: string, force?: boolean) => Promise<import('../lib/pr-actions').PrActionState>;
       /** Who may change the PR's reviewers, assignees, labels and milestone. */
       getPrPeopleAccess: (url: string) => Promise<import('../lib/pr-people').PrPeopleAccess>;
-      getPrPeopleCandidates: (
-        request: import('../lib/pr-people').PrPeopleCandidateRequest
-      ) => Promise<import('../lib/pr-people').PrPeopleCandidates>;
-      editPrPeople: (
-        edit: import('../lib/pr-people').PrPeopleEdit
-      ) => Promise<import('../lib/pr-people').PrPeopleEditResult>;
+      getPrPeopleCandidates: (request: import('../lib/pr-people').PrPeopleCandidateRequest) => Promise<import('../lib/pr-people').PrPeopleCandidates>;
+      editPrPeople: (edit: import('../lib/pr-people').PrPeopleEdit) => Promise<import('../lib/pr-people').PrPeopleEditResult>;
       /** Every PR's action state from one aliased read per repository; each entry fails alone. */
       getPrActionStates: (
         urls: string[],
         force?: boolean
       ) => Promise<({ state: import('../lib/pr-actions').PrActionState } | { error: string })[]>;
       getStackMergePlan: (urls: string[]) => Promise<import('../lib/pr-actions').PrMergePlan>;
-      performPrAction: (
-        request: import('../lib/pr-actions').PrActionRequest
-      ) => Promise<import('../lib/pr-actions').PrActionResult>;
+      performPrAction: (request: import('../lib/pr-actions').PrActionRequest) => Promise<import('../lib/pr-actions').PrActionResult>;
       /** The Overview's "Since yesterday" events after `since` (#390). Local only. */
       getOverviewSince?: (since: number) => Promise<import('../lib/since-log').SinceEvent[]>;
       /** Lines changed since your review, one compare read per PR, cached (#390). */
-      getRereviewLines?: (
-        targets: import('../lib/rereview-lines').RereviewTarget[]
-      ) => Promise<import('../lib/rereview-lines').RereviewLines[]>;
+      getRereviewLines?: (targets: import('../lib/rereview-lines').RereviewTarget[]) => Promise<import('../lib/rereview-lines').RereviewLines[]>;
       submitReview: (req: SubmitReviewRequest) => Promise<{ reviewUrl: string; droppedCommentCount: number }>;
       checkPrFreshness: (prUrl: string, headSha: string | undefined) => Promise<FreshnessResult>;
       loadOnboarding: () => Promise<OnboardingState>;
       saveOnboarding: (state: OnboardingState, account: string | null) => Promise<void>;
       applyOnboarding: (draft: SetupDraft, account: string | null) => Promise<Preferences>;
       loadHarnessEnvironment: () => Promise<HarnessEnvironment>;
-      saveHarnessEnvironment: (
-        provider: import('../lib/models').Provider,
-        variables: EnvironmentVariable[]
-      ) => Promise<void>;
+      saveHarnessEnvironment: (provider: import('../lib/models').Provider, variables: EnvironmentVariable[]) => Promise<void>;
       onPreferencesChanged?: (callback: (prefs: Preferences) => void) => () => void;
       loadPreferences: () => Promise<Preferences>;
       savePreferences: (prefs: Preferences) => Promise<void>;
@@ -362,30 +283,16 @@ declare global {
       rerunChecks: (target: CheckSelection & { mode: 'failed' | 'all' }) => Promise<void>;
       getPrStatus: {
         /** The saved status for this head revision, or null. Never contacts GitHub. */
-        (
-          prUrl: string,
-          force: boolean,
-          options: PrStatusOptions & { cachedOnly: true; headSha: string }
-        ): Promise<PrStatus | null>;
+        (prUrl: string, force: boolean, options: PrStatusOptions & { cachedOnly: true; headSha: string }): Promise<PrStatus | null>;
         (prUrl: string, force?: boolean, options?: Omit<PrStatusOptions, 'cachedOnly'>): Promise<PrStatus>;
       };
       getPrMetadata: (prUrl: string) => Promise<PrMetadata>;
-      loadReviewImages: (
-        reviewId: string,
-        filePath: string,
-        downloadLfs?: boolean
-      ) => Promise<import('../lib/review-images').ReviewImageComparison>;
+      loadReviewImages: (reviewId: string, filePath: string, downloadLfs?: boolean) => Promise<import('../lib/review-images').ReviewImageComparison>;
       loadPrImage: (url: string) => Promise<string>;
-      getCachedReviewThreads: (
-        prUrl: string
-      ) => Promise<import('../lib/review-threads').GitHubReviewThreads | undefined>;
+      getCachedReviewThreads: (prUrl: string) => Promise<import('../lib/review-threads').GitHubReviewThreads | undefined>;
       feedbackAction: (req: import('../lib/review-threads').FeedbackAction) => Promise<void>;
       /** `revalidate` refreshes a displayed saved copy at foreground priority. */
-      getReviewThreads: (
-        prUrl: string,
-        refresh?: boolean,
-        options?: { revalidate?: boolean }
-      ) => Promise<GitHubReviewThreads>;
+      getReviewThreads: (prUrl: string, refresh?: boolean, options?: { revalidate?: boolean }) => Promise<GitHubReviewThreads>;
       createReviewComment: (req: CreateReviewCommentRequest) => Promise<void>;
       reviewCommentAction: (req: ReviewCommentAction) => Promise<GitHubReviewThread>;
       reviewThreadAction: (req: ReviewThreadAction) => Promise<GitHubReviewThread>;
@@ -398,12 +305,8 @@ declare global {
       openStagedEdit: (
         req: import('../lib/staged-edits').StagedEditOpenRequest
       ) => Promise<import('../lib/staged-edits').StagedEditOpened>;
-      saveStagedEdit: (
-        req: import('../lib/staged-edits').StagedEditSaveRequest
-      ) => Promise<import('../lib/staged-edits').StagedEdit[]>;
-      stagedEdits: (
-        req: import('../lib/staged-edits').StagedEditListRequest
-      ) => Promise<import('../lib/staged-edits').StagedEdit[]>;
+      saveStagedEdit: (req: import('../lib/staged-edits').StagedEditSaveRequest) => Promise<import('../lib/staged-edits').StagedEdit[]>;
+      stagedEdits: (req: import('../lib/staged-edits').StagedEditListRequest) => Promise<import('../lib/staged-edits').StagedEdit[]>;
       discardStagedEdits: (
         req: import('../lib/staged-edits').StagedEditDiscardRequest
       ) => Promise<import('../lib/staged-edits').StagedEdit[]>;
@@ -441,12 +344,8 @@ declare global {
       disconnectLocalClone: (repo: string) => Promise<import('../lib/local-clone').LocalCloneStatus[]>;
       setLocalCloneTypeCheck: (repo: string, on: boolean) => Promise<import('../lib/local-clone').LocalCloneStatus[]>;
       getLocalWork: () => Promise<import('../lib/local-work').LocalWorkSnapshot>;
-      refreshLocalWork: (
-        reason: import('../lib/local-work').LocalWorkRefreshReason
-      ) => Promise<import('../lib/local-work').LocalWorkSnapshot>;
-      getLocalWorkChanges: (
-        request: import('../lib/local-work-base').LocalChangesRequest
-      ) => Promise<import('../lib/local-work-base').LocalChanges>;
+      refreshLocalWork: (reason: import('../lib/local-work').LocalWorkRefreshReason) => Promise<import('../lib/local-work').LocalWorkSnapshot>;
+      getLocalWorkChanges: (request: import('../lib/local-work-base').LocalChangesRequest) => Promise<import('../lib/local-work-base').LocalChanges>;
       getLocalWorkState: (repo: string, path: string) => Promise<string>;
       getLocalWorkBases: (repo: string, path: string) => Promise<import('../lib/local-work-base').LocalWorkBases>;
       /** Local work's viewed versions (lib/local-viewed.ts): kept by blob SHA in the app's storage. */
@@ -454,7 +353,9 @@ declare global {
       saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave) => Promise<boolean>;
       readLocalViewed: (sha: string) => Promise<string | undefined>;
       onLocalWorkChanged: (callback: (snapshot: import('../lib/local-work').LocalWorkSnapshot) => void) => () => void;
-      listRepoRefs: (repoPath: string) => Promise<{
+      listRepoRefs: (
+        repoPath: string,
+      ) => Promise<{
         branches: string[];
         tags: string[];
         defaultBase: string | null;
@@ -464,7 +365,7 @@ declare global {
       validateLocalRepo: (
         repoPath: string,
         baseRef: string,
-        headRef: string
+        headRef: string,
       ) => Promise<
         | {
             ok: true;

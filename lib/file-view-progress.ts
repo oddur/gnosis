@@ -6,13 +6,7 @@ import { changeContentKey, fileRevisionKey, type PrChanges } from './pr-changes'
 import { commitViewedKey } from './pr-commits';
 import { UNTICKED, itemPrint, readSavedPrint, savedPrint, type EarlierTick } from './review-prints';
 import { lastViewedRevision, lastViewedVersion, type ViewedRevision } from './since-viewed';
-import {
-  isLocalRevision,
-  localRevisionSha,
-  localViewedVersions,
-  noteLocalViewed,
-  registerLocalRevision,
-} from './local-viewed';
+import { isLocalRevision, localRevisionSha, localViewedVersions, noteLocalViewed, registerLocalRevision } from './local-viewed';
 export interface Progress {
   aliases: Record<string, string>;
   marks: Partial<Record<string, boolean>>;
@@ -28,9 +22,7 @@ function load(): Progress {
     try {
       const saved = readReviewState(storageKey) as Partial<Progress> | null;
       state =
-        saved?.aliases && saved.marks
-          ? { aliases: saved.aliases, marks: saved.marks, prints: saved.prints ?? {} }
-          : { aliases: {}, marks: {}, prints: {} };
+        saved?.aliases && saved.marks ? { aliases: saved.aliases, marks: saved.marks, prints: saved.prints ?? {} } : { aliases: {}, marks: {}, prints: {} };
     } catch {
       state = { aliases: {}, marks: {}, prints: {} };
     }
@@ -52,9 +44,7 @@ function changed(patch: FileProgressPatch) {
                 patchFileProgress({
                   aliases: Object.fromEntries(Object.keys(patch.aliases).map((key) => [key, load().aliases[key]])),
                   marks: Object.fromEntries(Object.keys(patch.marks).map((key) => [key, !!load().marks[key]])),
-                  prints: Object.fromEntries(
-                    Object.keys(patch.prints ?? {}).map((key) => [key, load().prints?.[key] ?? ''])
-                  ),
+                  prints: Object.fromEntries(Object.keys(patch.prints ?? {}).map((key) => [key, load().prints?.[key] ?? ''])),
                 }),
             },
           })
@@ -141,13 +131,7 @@ function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, strin
     const revision = fileRevisionKey(snapshot.url, file.path, snapshot.metadata.baseSha, snapshot.metadata.headSha);
     revisionFiles.set(revision, { url: snapshot.url, patch: file.patch, at: now });
     // A worktree's file: what a mark on it keeps, for its later versions (lib/local-viewed.ts).
-    registerLocalRevision(revision, {
-      url: snapshot.url,
-      path: file.path,
-      baseSha: snapshot.metadata.baseSha,
-      headSha: snapshot.metadata.headSha,
-      sha: file.blobSha,
-    });
+    registerLocalRevision(revision, { url: snapshot.url, path: file.path, baseSha: snapshot.metadata.baseSha, headSha: snapshot.metadata.headSha, sha: file.blobSha });
     // A rename's earlier revisions are under its old path.
     if (file.previousPath && file.previousPath !== file.path) renamedFrom.set(revision, file.previousPath);
     const content = shared?.get(file.path) ?? changeContentKey(snapshot.url, file.path, file.changeId);
@@ -226,18 +210,12 @@ export function isSymbolViewed(fileKey: string, symbolId: string): boolean {
  * Kept in memory only: a new session starts with the marks as they were saved.
  */
 const unticked = new Set<string>();
-export const wasSymbolUnticked = (fileKey: string, symbolId: string) =>
-  unticked.has(JSON.stringify([fileKey, symbolId]));
+export const wasSymbolUnticked = (fileKey: string, symbolId: string) => unticked.has(JSON.stringify([fileKey, symbolId]));
 /**
  * Ticks or unticks symbols of one file with one notification and one persisted patch. A tick saves its item's print
  * when `prints` has it (lib/review-prints.ts), so it can carry to the file's next revision; one without never does.
  */
-export function markSymbolsViewed(
-  fileKey: string,
-  symbolIds: readonly string[],
-  viewed: boolean,
-  prints?: Readonly<Record<string, string>>
-) {
+export function markSymbolsViewed(fileKey: string, symbolIds: readonly string[], viewed: boolean, prints?: Readonly<Record<string, string>>) {
   const s = load();
   const resolvedFile = s.aliases[fileKey] ?? fileKey;
   const marks: Record<string, boolean> = {};
@@ -416,8 +394,7 @@ export function viewedRevisionFor(fileKey: string): ViewedRevision | undefined {
   }
   const s = load();
   const paths = new Set([path, ...(renamedFrom.get(fileKey) ? [renamedFrom.get(fileKey) as string] : [])]);
-  if (isLocalRevision(fileKey))
-    return lastViewedVersion(s, fileKey, localViewedVersions(url, [...paths]), localRevisionSha(fileKey));
+  if (isLocalRevision(fileKey)) return lastViewedVersion(s, fileKey, localViewedVersions(url, [...paths]), localRevisionSha(fileKey));
   const index = revisionsByPath(s);
   // In the order they were registered: the aliases' own order, as saved.
   const order = registrationOrder(s);

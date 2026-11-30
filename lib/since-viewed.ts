@@ -28,7 +28,9 @@ export type SinceViewedLines =
       removed: readonly SinceRemoved[];
     }
   /** One side is past the limits below: nothing is highlighted, and the diff says so quietly. */
-  | { kind: 'too-large' };
+  | { kind: 'too-large' }
+  /** A worktree file shown at an earlier version (an explanation written before an edit): nothing is compared. */
+  | { kind: 'moved' };
 
 /** Past this many lines on either side, or characters (as the noise comparison's limit), nothing is compared. */
 export const SINCE_MAX_LINES = 20_000;

@@ -245,10 +245,15 @@ A clone used by agents can have a hundred worktrees. The list is built for that 
   files show (`lib/local-viewed.ts`). Those versions are the worktree's earlier revisions: symbol carry-over keeps
   unchanged ticks and marks the rest Changed, and the purple lines, the removed-lines note and `y` compare the version
   viewed last with the bytes shown now. A version whose text was evicted, or a file that moved on before it was kept,
-  has no lines (fail closed). Explanation diffs of a worktree are not pinned to a content hash, so they show no purple
-  lines; Changes does.
-- **Chat.** File chat works on worktree files, from the listing on screen, and explanation chat uses the listing the
-  explanation was written from. Files that look like secrets (the explanation's privacy check) stay out of the context;
-  asking about one is refused. Local chat offers no suggestion blocks.
+  has no lines (fail closed). Viewed text is stored as the raw bytes read (a BOM included); on start the store
+  reconciles its folder with its index, and reads save their use later, batched.
+- **Explanation diffs.** A worktree explanation saves each file's blob SHA. Its diffs read the listing it was written
+  from, pinned to those bytes, so they get the structure, outline and purple lines Changes has. A file edited since the
+  explanation reads nothing and says that its since-viewed lines show in Changes.
+- **Chat.** File chat works on worktree files, from the listing on screen (the new side only). Explanation chat uses
+  the listing the explanation was written from only while the worktree is in the same state; otherwise the topic's
+  saved diff stands alone. A worktree's context is cached under its state too. Files that look like secrets (the
+  explanation's privacy check) stay out of the context, and the file asked about is checked whole; asking about a
+  flagged one is refused. Local chat offers no suggestion blocks.
 - **PR-only parts** say so: "Comments: PRs only" in a worktree's Changes toolbar, "Comments and reviews: PRs only" in its
   Explanation toolbar.

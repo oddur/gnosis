@@ -33,6 +33,15 @@ interface Index {
   viewed: Map<string, Viewed>;
 }
 const SHA = /^[0-9a-f]{40}$/;
+/** Bytes as the worktree reader shows them (src/local-work-changes.ts `sideFrom`): UTF-8 text, a BOM dropped. */
+const textOf = (bytes: Buffer) => {
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+};
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 /** A saved index, or an empty one for a missing or damaged file: what it named is then read again from scratch. */
@@ -62,12 +71,15 @@ export function createLocalViewedStore({
   maxBlob = LOCAL_VIEWED_MAX_BLOB,
   maxEntries = LOCAL_VIEWED_MAX_ENTRIES,
   now = Date.now,
+  saveDelayMs = 5_000,
 }: {
   directory: string;
   maxBytes?: number;
   maxBlob?: number;
   maxEntries?: number;
   now?: () => number;
+  /** How long a read's use waits before the index is saved: reads only reorder eviction, so they are batched. */
+  saveDelayMs?: number;
 }) {
   let index: Promise<Index> | undefined;
   // One change at a time, so the index on disk is always one the store held.
@@ -78,11 +90,42 @@ export function createLocalViewedStore({
     return next;
   };
   const blobFile = (sha: string) => path.join(directory, 'blobs', sha);
+  /**
+   * The index, read once and reconciled with the blobs on disk: a missing or damaged index, or a crash between
+   * writing a blob and the index, leaves files it does not name. Those are counted back in (their name is their SHA,
+   * checked when read) or deleted when not a blob; entries for blobs gone from disk leave the index.
+   */
   const load = () =>
-    (index ??= fs
-      .readFile(path.join(directory, 'index.json'), 'utf8')
-      .then(parseIndex)
-      .catch((): Index => ({ blobs: new Map(), viewed: new Map() })));
+    (index ??= (async () => {
+      const value = await fs
+        .readFile(path.join(directory, 'index.json'), 'utf8')
+        .then(parseIndex)
+        .catch((): Index => ({ blobs: new Map(), viewed: new Map() }));
+      const files = await fs.readdir(path.join(directory, 'blobs')).catch(() => [] as string[]);
+      const onDisk = new Set<string>();
+      for (const name of files) {
+        const stat = SHA.test(name) ? await fs.stat(blobFile(name)).catch(() => undefined) : undefined;
+        if (!stat?.isFile() || stat.size > maxBlob) {
+          await fs.rm(path.join(directory, 'blobs', name), { recursive: true, force: true });
+          continue;
+        }
+        onDisk.add(name);
+        const known = value.blobs.get(name);
+        if (!known || known.size !== stat.size) value.blobs.set(name, { size: stat.size, used: known?.used ?? 0 });
+      }
+      for (const sha of [...value.blobs.keys()]) if (!onDisk.has(sha)) value.blobs.delete(sha);
+      return value;
+    })());
+  // A read's use is saved later, with whatever else changed by then.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const saveLater = (value: Index) => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      void serial(() => save(value)).catch(() => {});
+    }, saveDelayMs);
+    timer.unref();
+  };
   async function save(value: Index) {
     await fs.mkdir(directory, { recursive: true });
     const file = path.join(directory, 'index.json');
@@ -111,11 +154,11 @@ export function createLocalViewedStore({
 
   return {
     /**
-     * Keeps `text` as the version of `path` the reader viewed under `content`. The text is stored only when its bytes
-     * hash to `sha` (content addressing: what is read back is exactly what was viewed) and are not too large; the entry
-     * is recorded either way. Returns whether the text is kept.
+     * Keeps `bytes` as the version of `path` the reader viewed under `content`. They are stored, as read, only when they
+     * hash to `sha` (content addressing: what is read back is exactly what was viewed), are UTF-8 text and not too
+     * large; the entry is recorded either way. Returns whether the text is kept.
      */
-    record(entry: LocalViewedEntry, text: string | undefined): Promise<boolean> {
+    record(entry: LocalViewedEntry, bytes: Buffer | undefined): Promise<boolean> {
       return serial(async () => {
         if (!SHA.test(entry.sha)) return false;
         const value = await load();
@@ -125,9 +168,8 @@ export function createLocalViewedStore({
         value.viewed.set(entry.content, { url: entry.url, path: entry.path, sha: entry.sha, at });
         const known = value.blobs.get(entry.sha);
         if (known) known.used = at;
-        else if (text !== undefined) {
-          const bytes = Buffer.from(text, 'utf8');
-          if (bytes.length <= maxBlob && blobSha(bytes) === entry.sha) {
+        else if (bytes) {
+          if (bytes.length <= maxBlob && blobSha(bytes) === entry.sha && textOf(bytes) !== undefined) {
             await fs.mkdir(path.join(directory, 'blobs'), { recursive: true });
             await fs.writeFile(blobFile(entry.sha), bytes);
             value.blobs.set(entry.sha, { size: bytes.length, used: at });
@@ -149,12 +191,13 @@ export function createLocalViewedStore({
         // Gone or altered on disk: forgotten, never shown.
         if (!bytes || blobSha(bytes) !== sha) {
           value.blobs.delete(sha);
+          await fs.rm(blobFile(sha), { force: true });
           await save(value);
           return undefined;
         }
         blob.used = now();
-        await save(value);
-        return bytes.toString('utf8');
+        saveLater(value);
+        return textOf(bytes);
       });
     },
     /** What the reader viewed of one worktree's files, newest first, each with whether its text is kept. */

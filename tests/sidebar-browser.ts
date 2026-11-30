@@ -373,9 +373,12 @@ void app.whenReady().then(async () => {
     await wait("[...document.querySelectorAll('.local-workspace .diff-outline-summary')].some(e=>e.textContent==='Changes 3 functions')");
     await wait("window.treeDecoration('gone')!==''");
     await js("document.querySelector('.local-workspace .commit-diff-stream').focus()");
+    // Each V ticks an item (or a file without symbols): the progress or a row's tick changes before the next press.
+    const reviewState = `${localProgress} + '|' + window.deepAll('[role=treeitem]').map(e=>(e.querySelector('[data-item-section=decoration]')?.textContent??'')+(e.getAttribute('data-item-git-status')??'')).join(',') + '|' + [...document.querySelectorAll('.local-workspace .diff-outline')].map(e=>e.textContent).join(',')`;
     for (let i = 0; i < 40 && !(await js<boolean>(`${localProgress}.startsWith('6 / 6')`)); i++) {
+      const before = await js<string>(reviewState);
       await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'v',bubbles:true,composed:true}))");
-      await new Promise((r) => setTimeout(r, 200));
+      await wait(`${reviewState} !== ${JSON.stringify(before)}`);
     }
     await wait(`${localProgress}.startsWith('6 / 6 files viewed')`);
     assert.equal(await js("window.treeDecoration('added')"), '✓');
@@ -394,6 +397,23 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.local-workspace .commit-diff-stream').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'y',bubbles:true,composed:true}))");
     await wait("(()=>{const e=window.deepAll('[data-since-start]').find(e=>e.dataset.line==='47');const r=e?.getBoundingClientRect();return !!r&&r.top>=0&&r.bottom<=innerHeight})()");
     await capture('local-since-viewed');
+    // Diff parity: a worktree explanation's diff, pinned to the bytes it was written from, marks the same lines. The
+    // fixture's explanation covers store.ts after the edit; the reader viewed the version before it.
+    await loadWorkbenchPage(win, url + '?polish&local-work&local-symbols&tree-symbols&local-explained');
+    await waitForWorkbenchQueue(win.webContents);
+    await js("window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0");
+    await click('.workbench-sidebar [data-local-worktree$="/command-queue"]');
+    await wait(`${localProgress}.startsWith('0 / 6 files viewed')`);
+    await js("[...document.querySelectorAll('.local-workspace .changes-file-header')].find(h=>h.textContent.includes('store.ts')).querySelector('input[type=checkbox]').click()");
+    await wait("[...window.fixtureLocalWork.viewed.values()].some(e=>e.path==='src/symbols/store.ts'&&e.kept)");
+    await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
+    await wait("!!document.querySelector('.local-on-disk')");
+    await js("document.querySelector('.local-on-disk button').click()");
+    await wait("!document.querySelector('.local-on-disk')");
+    await js("Array.from(document.querySelectorAll('.local-workspace [role=tab]')).find(t=>t.textContent==='Explanation').click()");
+    await wait("window.deepAll('[data-since-start]',document.querySelector('.local-workspace-explanation')).some(e=>e.dataset.line==='47')");
+    assert.equal(await js("document.querySelector('.local-workspace-explanation .review-local-note')?.textContent"), 'Comments and reviews: PRs only');
+    await capture('local-explanation-since-viewed');
     console.log(
       'Sidebar passed: section and rail persistence, the rail Local work picker, the rail on PR and worktree pages, overlay, queue state, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link, repository folding, local symbol review and since-viewed lines.'
     );

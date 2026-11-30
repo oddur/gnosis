@@ -24,15 +24,7 @@ import type { SnoozeRequest, SnoozeResult } from '../lib/snooze';
 import type { StarPrRequest } from '../lib/starred-prs';
 import type { SyncHealthSnapshot } from '../lib/sync-health';
 import type { PrCommits, CommitSelection } from '../lib/pr-commits';
-import type {
-  PrChanges,
-  PrFileRequest,
-  PrFileContents,
-  PrFileSide,
-  FileChatRequest,
-  SuggestionDraftRequest,
-  SuggestionDraftResult,
-} from '../lib/pr-changes';
+import type { PrChanges, PrFileRequest, PrFileContents, PrFileSide, FileChatRequest, SuggestionDraftRequest, SuggestionDraftResult } from '../lib/pr-changes';
 import type { GitHubProfile } from '../lib/github-profile';
 import type { QueueSignalRequest, QueueSignals, QueueSignalOptions } from '../lib/queue-signals';
 import type { LocalSearchResponse } from './command-search-service';
@@ -114,8 +106,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   /** A write the reader made, shown before GitHub confirms it, or rolled back. See lib/optimistic-patches.ts. */
   onGitHubOptimistic: (callback: (event: { url: string; discussion: GitHubReviewThreads }) => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, value: { url: string; discussion: GitHubReviewThreads }) =>
-      callback(value);
+    const handler = (_event: Electron.IpcRendererEvent, value: { url: string; discussion: GitHubReviewThreads }) => callback(value);
     ipcRenderer.on('github-optimistic', handler);
     return () => {
       ipcRenderer.removeListener('github-optimistic', handler);
@@ -283,9 +274,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('workbench-star-prs', request),
   workbenchViewAction: (action: QueueViewAction): Promise<WorkbenchQueue> =>
     ipcRenderer.invoke('workbench-view-action', action),
-  workbenchSnapshotDelta: (
-    base: string
-  ): Promise<{ queue: WorkbenchQueue } | { delta: WorkbenchQueueDelta } | { same: true }> =>
+  workbenchSnapshotDelta: (base: string): Promise<{ queue: WorkbenchQueue } | { delta: WorkbenchQueueDelta } | { same: true }> =>
     ipcRenderer.invoke('workbench-snapshot-delta', base),
   workbenchSetFilters: (filters: QueueFilters): Promise<WorkbenchQueue> =>
     ipcRenderer.invoke('workbench-set-filters', filters),
@@ -300,13 +289,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cancelExplainer: (req: GenerateExplainerRequest): Promise<void> => ipcRenderer.invoke('cancel-explainer', req),
   getExplanationSetup: (req: GenerateReviewRequest): Promise<import('../lib/explanation-options').ExplanationSetup> =>
     ipcRenderer.invoke('explanation-setup', req),
-  onExplanationSetupUpdate: (
-    callback: (update: import('../lib/explanation-options').ExplanationSetupUpdate) => void
-  ) => {
-    const handler = (
-      _event: Electron.IpcRendererEvent,
-      update: import('../lib/explanation-options').ExplanationSetupUpdate
-    ) => callback(update);
+  onExplanationSetupUpdate: (callback: (update: import('../lib/explanation-options').ExplanationSetupUpdate) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, update: import('../lib/explanation-options').ExplanationSetupUpdate) =>
+      callback(update);
     ipcRenderer.on('explanation-setup-update', handler);
     return () => {
       // Return nothing: removeListener returns ipcRenderer itself, which must not cross the context bridge.
@@ -322,20 +307,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   beginGitHubSignIn: (): Promise<GitHubDevicePrompt> => ipcRenderer.invoke('begin-github-sign-in'),
   completeGitHubSignIn: (id: string): Promise<string> => ipcRenderer.invoke('complete-github-sign-in', id),
   cancelGitHubSignIn: (id: string): Promise<void> => ipcRenderer.invoke('cancel-github-sign-in', id),
-  getAuthState: (): Promise<{
-    authenticated: boolean;
-    login: string | null;
-    scopes?: string[] | null;
-    tokenKind?: GitHubTokenKind;
-  }> => ipcRenderer.invoke('get-auth-state'),
+  getAuthState: (): Promise<{ authenticated: boolean; login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }> => ipcRenderer.invoke('get-auth-state'),
   /** The scopes GitHub reports for the signed-in token changed (`X-OAuth-Scopes`). */
-  onGitHubAccessChanged: (
-    callback: (access: { login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }) => void
-  ) => {
-    const handler = (
-      _event: Electron.IpcRendererEvent,
-      access: { login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }
-    ) => callback(access);
+  onGitHubAccessChanged: (callback: (access: { login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, access: { login: string | null; scopes?: string[] | null; tokenKind?: GitHubTokenKind }) => callback(access);
     ipcRenderer.on('github-access-changed', handler);
     return () => {
       ipcRenderer.removeListener('github-access-changed', handler);
@@ -352,8 +327,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   importReview: (): Promise<ReviewHistoryEntry | null> => ipcRenderer.invoke('import-review'),
   syncHealth: (): Promise<SyncHealthSnapshot> => ipcRenderer.invoke('sync-health'),
   checkSyncHealth: (urls: string[]): Promise<SyncHealthSnapshot> => ipcRenderer.invoke('sync-health-check-now', urls),
-  setSyncHealthEnabled: (enabled: boolean): Promise<SyncHealthSnapshot> =>
-    ipcRenderer.invoke('sync-health-enabled', enabled),
+  setSyncHealthEnabled: (enabled: boolean): Promise<SyncHealthSnapshot> => ipcRenderer.invoke('sync-health-enabled', enabled),
   clearSyncHealth: (): Promise<SyncHealthSnapshot> => ipcRenderer.invoke('sync-health-clear'),
   onSyncHealthChanged: (callback: () => void) => {
     const handler = () => callback();
@@ -436,17 +410,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   notificationContext: (activeUrl?: string): void => ipcRenderer.send('notification-context', { activeUrl }),
   notificationAction: (kind: NotificationKind, action: 'clicked' | 'dismissed' | 'timedOut'): void =>
     ipcRenderer.send('notification-action', kind, action),
-  notificationIntroduce: (accept: boolean): Promise<'desktop' | 'toast' | 'none'> =>
-    ipcRenderer.invoke('notification-introduce', accept),
+  notificationIntroduce: (accept: boolean): Promise<'desktop' | 'toast' | 'none'> => ipcRenderer.invoke('notification-introduce', accept),
   sendTestNotification: (): Promise<'desktop' | 'toast' | 'none'> => ipcRenderer.invoke('notification-test'),
-  pauseNotifications: (paused: PauseChoice | boolean): Promise<NotificationPreferences> =>
-    ipcRenderer.invoke('notification-pause', paused),
+  pauseNotifications: (paused: PauseChoice | boolean): Promise<NotificationPreferences> => ipcRenderer.invoke('notification-pause', paused),
   notificationQuickAction: (action: QuickAction, delivery: NotificationDelivery): Promise<void> =>
     ipcRenderer.invoke('notification-quick-action', action, { url: delivery.url, kind: delivery.kind }),
-  notificationReply: (reply: NotificationReplyTarget, text: string): Promise<void> =>
-    ipcRenderer.invoke('notification-reply', reply, text),
-  notificationStatus: (): Promise<{ supported: boolean; blocked: boolean }> =>
-    ipcRenderer.invoke('notification-status'),
+  notificationReply: (reply: NotificationReplyTarget, text: string): Promise<void> => ipcRenderer.invoke('notification-reply', reply, text),
+  notificationStatus: (): Promise<{ supported: boolean; blocked: boolean }> => ipcRenderer.invoke('notification-status'),
   systemSettingsPanes: (): Promise<SystemSettingsPanes> => ipcRenderer.invoke('system-settings-panes'),
   openSystemSettings: (pane: SystemSettingsPane): Promise<boolean> => ipcRenderer.invoke('open-system-settings', pane),
   showMenubarPanel: (): Promise<MenubarShowResult> => ipcRenderer.invoke('menubar-show'),
@@ -458,19 +428,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.removeAllListeners('chat-progress');
   },
   onChatTrace: (
-    callback: (event: {
-      requestId?: string;
-      steps: import('../lib/chat-trace').ChatTraceStep[];
-      citable?: Record<string, [number, number][]>;
-    }) => void
+    callback: (event: { requestId?: string; steps: import('../lib/chat-trace').ChatTraceStep[]; citable?: Record<string, [number, number][]> }) => void
   ): (() => void) => {
     const listener = (
       _event: Electron.IpcRendererEvent,
-      value: {
-        requestId?: string;
-        steps: import('../lib/chat-trace').ChatTraceStep[];
-        citable?: Record<string, [number, number][]>;
-      }
+      value: { requestId?: string; steps: import('../lib/chat-trace').ChatTraceStep[]; citable?: Record<string, [number, number][]> }
     ) => callback(value);
     ipcRenderer.on('chat-trace', listener);
     return () => {
@@ -523,8 +485,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.send('conflict-stats-choice', choice);
   },
   conflictStats: (): Promise<import('../lib/conflict-stats').ConflictStats> => ipcRenderer.invoke('conflict-stats'),
-  resetConflictStats: (): Promise<import('../lib/conflict-stats').ConflictStats> =>
-    ipcRenderer.invoke('conflict-stats-reset'),
+  resetConflictStats: (): Promise<import('../lib/conflict-stats').ConflictStats> => ipcRenderer.invoke('conflict-stats-reset'),
   onConflictHeaderChanged: (callback: (url: string) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, url: string) => callback(url);
     ipcRenderer.on('conflict-header-changed', handler);
@@ -540,9 +501,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getPrPeopleCandidates: (
     request: import('../lib/pr-people').PrPeopleCandidateRequest
   ): Promise<import('../lib/pr-people').PrPeopleCandidates> => ipcRenderer.invoke('get-pr-people-candidates', request),
-  editPrPeople: (
-    edit: import('../lib/pr-people').PrPeopleEdit
-  ): Promise<import('../lib/pr-people').PrPeopleEditResult> => ipcRenderer.invoke('edit-pr-people', edit),
+  editPrPeople: (edit: import('../lib/pr-people').PrPeopleEdit): Promise<import('../lib/pr-people').PrPeopleEditResult> =>
+    ipcRenderer.invoke('edit-pr-people', edit),
   getPrActionStates: (
     urls: string[],
     force = false
@@ -553,11 +513,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   performPrAction: (
     request: import('../lib/pr-actions').PrActionRequest
   ): Promise<import('../lib/pr-actions').PrActionResult> => ipcRenderer.invoke('perform-pr-action', request),
-  getOverviewSince: (since: number): Promise<import('../lib/since-log').SinceEvent[]> =>
-    ipcRenderer.invoke('overview-since', since),
-  getRereviewLines: (
-    targets: import('../lib/rereview-lines').RereviewTarget[]
-  ): Promise<import('../lib/rereview-lines').RereviewLines[]> => ipcRenderer.invoke('rereview-lines', targets),
+  getOverviewSince: (since: number): Promise<import('../lib/since-log').SinceEvent[]> => ipcRenderer.invoke('overview-since', since),
+  getRereviewLines: (targets: import('../lib/rereview-lines').RereviewTarget[]): Promise<import('../lib/rereview-lines').RereviewLines[]> =>
+    ipcRenderer.invoke('rereview-lines', targets),
   submitReview: (req: SubmitReviewRequest): Promise<{ reviewUrl: string; droppedCommentCount: number }> =>
     ipcRenderer.invoke('submit-review', req),
   checkPrFreshness: (prUrl: string, headSha: string | undefined): Promise<FreshnessResult> =>
@@ -582,9 +540,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   loadPreferences: (): Promise<Preferences> => ipcRenderer.invoke('load-preferences'),
   savePreferences: (prefs: Preferences): Promise<void> => ipcRenderer.invoke('save-preferences', prefs),
   /** Chat's panel widths and model choices only, without the settings side effects (lib/chat-preferences.ts). */
-  saveChatPreferences: (
-    patch: Partial<Pick<Preferences, 'chatPanelWidths' | 'chatModels' | 'chatContextTokens'>>
-  ): Promise<void> => ipcRenderer.invoke('save-chat-preferences', patch),
+  saveChatPreferences: (patch: Partial<Pick<Preferences, 'chatPanelWidths' | 'chatModels' | 'chatContextTokens'>>): Promise<void> =>
+    ipcRenderer.invoke('save-chat-preferences', patch),
   searchPullRequests: (): Promise<PrSearchResult[]> => ipcRenderer.invoke('search-pull-requests'),
   searchRepos: (query: string): Promise<RepoSearchResult[]> => ipcRenderer.invoke('search-repos', query),
   reRenderHunks: (review: ReviewGuide): Promise<ReviewGuide> => ipcRenderer.invoke('re-render-hunks', review),
@@ -628,8 +585,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('review-comment-action', req),
   previewSuggestionCommit: (
     req: import('../lib/suggestion-commit').SuggestionCommitRequest
-  ): Promise<import('../lib/suggestion-commit').SuggestionCommitPreview> =>
-    ipcRenderer.invoke('suggestion-commit-preview', req),
+  ): Promise<import('../lib/suggestion-commit').SuggestionCommitPreview> => ipcRenderer.invoke('suggestion-commit-preview', req),
   commitSuggestions: (
     req: import('../lib/suggestion-commit').SuggestionCommitWrite
   ): Promise<import('../lib/suggestion-commit').SuggestionCommitResult> => ipcRenderer.invoke('suggestion-commit', req),
@@ -663,8 +619,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getUpdateStatus: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('get-update-status'),
   installUpdate: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('install-update'),
   getUpdateChannel: (): Promise<UpdateChannelInfo> => ipcRenderer.invoke('get-update-channel'),
-  setUpdateChannel: (channel: UpdateChannel): Promise<UpdateChannelInfo> =>
-    ipcRenderer.invoke('set-update-channel', channel),
+  setUpdateChannel: (channel: UpdateChannel): Promise<UpdateChannelInfo> => ipcRenderer.invoke('set-update-channel', channel),
   checkForUpdateNow: (): Promise<UpdateChannelInfo> => ipcRenderer.invoke('check-for-update-now'),
   onUpdateChannelChanged: (callback: (info: UpdateChannelInfo) => void): (() => void) => {
     const listener = (_event: unknown, info: UpdateChannelInfo) => callback(info);
@@ -705,14 +660,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setLocalCloneTypeCheck: (repo: string, on: boolean): Promise<import('../lib/local-clone').LocalCloneStatus[]> =>
     ipcRenderer.invoke('local-clone-type-check', repo, on),
   getLocalWork: (): Promise<import('../lib/local-work').LocalWorkSnapshot> => ipcRenderer.invoke('local-work'),
-  refreshLocalWork: (
-    reason: import('../lib/local-work').LocalWorkRefreshReason
-  ): Promise<import('../lib/local-work').LocalWorkSnapshot> => ipcRenderer.invoke('local-work-refresh', reason),
-  getLocalWorkChanges: (
-    request: import('../lib/local-work-base').LocalChangesRequest
-  ): Promise<import('../lib/local-work-base').LocalChanges> => ipcRenderer.invoke('local-work-changes', request),
-  getLocalWorkState: (repo: string, path: string): Promise<string> =>
-    ipcRenderer.invoke('local-work-state', repo, path),
+  refreshLocalWork: (reason: import('../lib/local-work').LocalWorkRefreshReason): Promise<import('../lib/local-work').LocalWorkSnapshot> =>
+    ipcRenderer.invoke('local-work-refresh', reason),
+  getLocalWorkChanges: (request: import('../lib/local-work-base').LocalChangesRequest): Promise<import('../lib/local-work-base').LocalChanges> =>
+    ipcRenderer.invoke('local-work-changes', request),
+  getLocalWorkState: (repo: string, path: string): Promise<string> => ipcRenderer.invoke('local-work-state', repo, path),
   getLocalWorkBases: (repo: string, path: string): Promise<import('../lib/local-work-base').LocalWorkBases> =>
     ipcRenderer.invoke('local-work-bases', repo, path),
   getLocalViewedHistory: (url: string): Promise<import('../lib/local-viewed').LocalViewedListed[]> =>
@@ -721,8 +673,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('local-viewed-save', entry),
   readLocalViewed: (sha: string): Promise<string | undefined> => ipcRenderer.invoke('local-viewed-read', sha),
   onLocalWorkChanged: (callback: (snapshot: import('../lib/local-work').LocalWorkSnapshot) => void): (() => void) => {
-    const listener = (_event: Electron.IpcRendererEvent, snapshot: import('../lib/local-work').LocalWorkSnapshot) =>
-      callback(snapshot);
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: import('../lib/local-work').LocalWorkSnapshot) => callback(snapshot);
     ipcRenderer.on('local-work-changed', listener);
     return () => {
       // Return nothing: removeListener returns ipcRenderer itself, which must not cross the context bridge.

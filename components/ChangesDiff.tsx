@@ -2941,6 +2941,11 @@ export function ChangesDiff<A>({
           Too large to mark the lines changed since you viewed this file.
         </p>
       )}
+      {since?.kind === 'moved' && (
+        <p className="diff-since-note-large" role="note" data-since-moved="">
+          This file changed after this explanation was written, so its lines changed since you viewed it show in Changes.
+        </p>
+      )}
       {content}
     </div>
   );

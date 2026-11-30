@@ -1,21 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileTree, useFileTree, useFileTreeSelection } from '@pierre/trees/react';
-import {
-  preparePresortedFileTreeInput,
-  type ContextMenuItem,
-  type FileTreeDirectoryHandle,
-  type FileTreeItemHandle,
-  type GitStatusEntry,
-} from '@pierre/trees';
+import { preparePresortedFileTreeInput, type ContextMenuItem, type FileTreeDirectoryHandle, type FileTreeItemHandle, type GitStatusEntry } from '@pierre/trees';
 import { TreeSymbolMenu, TreeViewedMenu } from './TreeViewedMenu';
-import {
-  CHANGED_COLOR,
-  TREE_WORDS,
-  commentDecorationCSS,
-  decorationCSS,
-  fileRowDecoration,
-  type ChangeTreeEntry,
-} from './ChangesFileTree';
+import { CHANGED_COLOR, TREE_WORDS, commentDecorationCSS, decorationCSS, fileRowDecoration, type ChangeTreeEntry } from './ChangesFileTree';
 import { DIFF_STAT_COLORS } from './DiffStats';
 import { treeSymbolLook } from './tree-symbol-icons';
 import { selectedTreeFiles } from '../lib/tree-viewed-files';
@@ -24,52 +11,16 @@ import type { CodeIntelligenceSettings } from '../lib/code-intelligence';
 import type { NoiseFilter } from '../lib/semantic-noise';
 import { BODY_PART, TOP_LEVEL_ID, bodyOwner, isBody, type ChangedSymbol } from '../lib/symbol-outline';
 import { definitionNoun } from '../lib/hunk-scopes';
-import {
-  peekReviewTarget,
-  setReviewTarget,
-  setTreeCursor,
-  useReadingPlace,
-  useReviewTarget,
-} from '../lib/tree-symbol-sync';
+import { peekReviewTarget, setReviewTarget, setTreeCursor, useReadingPlace, useReviewTarget } from '../lib/tree-symbol-sync';
 import { markReviewSymbols } from '../lib/symbol-file-sync';
 import { ensureCarried, isUpdated, updatedCount, useCarry } from '../lib/symbol-carry';
 import { SymbolPeek, type PeekView } from './SymbolPeek';
 import { callerCoverage, findCallers, type CallerFile } from '../lib/review-peek';
 import type { DiffAppearance } from '../lib/review-diff';
 import { readingLabel, usePaging } from '../lib/review-paging';
-import {
-  matchingSymbols,
-  movedMirrorId,
-  pruneSymbols,
-  readingSymbol,
-  rowDestination,
-  rowName,
-  topLevelName,
-  treeSymbolKind,
-  type TreeSymbolNode,
-} from '../lib/tree-symbols';
-import {
-  FILE_STOP,
-  itemCounts,
-  treeOrder,
-  folderProgress,
-  folderSums as sumFolders,
-  rowLabel,
-  rowReviewIds,
-  reviewIds,
-  reviewed,
-  rolledUp,
-  symbolProgress,
-  type SymbolProgress,
-} from '../lib/tree-symbol-review';
-import {
-  ancestorPaths,
-  symbolRowKey,
-  symbolTreePaths,
-  type FileSymbols,
-  type SymbolTreePaths,
-  type TreeRow,
-} from '../lib/tree-symbol-paths';
+import { matchingSymbols, movedMirrorId, pruneSymbols, readingSymbol, rowDestination, rowName, topLevelName, treeSymbolKind, type TreeSymbolNode } from '../lib/tree-symbols';
+import { FILE_STOP, itemCounts, treeOrder, folderProgress, folderSums as sumFolders, rowLabel, rowReviewIds, reviewIds, reviewed, rolledUp, symbolProgress, type SymbolProgress } from '../lib/tree-symbol-review';
+import { ancestorPaths, symbolRowKey, symbolTreePaths, type FileSymbols, type SymbolTreePaths, type TreeRow } from '../lib/tree-symbol-paths';
 import { loadTreeSymbols, treeSymbolsSupported, useTreeSymbols, type TreeSymbolSource } from '../lib/use-tree-symbols';
 
 export interface SymbolTreeEntry extends ChangeTreeEntry {
@@ -93,18 +44,11 @@ const CHANGED_TEXT = '↻ Changed';
 /** A symbol row's counts, the zero half left out (lib/tree-symbol-review.ts `itemCounts`). */
 const countText = (added: number, deleted: number) => itemCounts(added, deleted).text;
 const countParts = (added: number, deleted: number) =>
-  itemCounts(added, deleted).parts.map((part) => ({
-    text: `${part.sign}${part.count}`,
-    color: part.sign === '+' ? DIFF_STAT_COLORS.added : DIFF_STAT_COLORS.removed,
-  }));
+  itemCounts(added, deleted).parts.map((part) => ({ text: `${part.sign}${part.count}`, color: part.sign === '+' ? DIFF_STAT_COLORS.added : DIFF_STAT_COLORS.removed }));
 /** An item V is paging through: how much of it the reader has seen, muted, in place of its counts. */
 const reading = (share: number, rest: string) => {
   const label = readingLabel(share);
-  return {
-    text: label.text,
-    parts: [{ text: label.text, color: label.full ? CHANGED_COLOR : 'var(--muted-foreground)' }],
-    title: `${label.title}. ${rest}`,
-  };
+  return { text: label.text, parts: [{ text: label.text, color: label.full ? CHANGED_COLOR : 'var(--muted-foreground)' }], title: `${label.title}. ${rest}` };
 };
 const changedItem = (added: number, deleted: number, rest: string) => ({
   text: CHANGED_TEXT,
@@ -188,9 +132,7 @@ export function ChangesSymbolTree({
   const progress = useFileProgress();
   // Which files list symbols: only their paths and revisions matter, not their decorations.
   // The change id too: a worktree file keeps its revision key when its content changes (docs/local-work.md).
-  const sourceSignature = entries
-    .map((e) => `${e.key}\u0000${e.source?.fileKey ?? ''}\u0000${e.source?.file.changeId ?? ''}`)
-    .join('\n');
+  const sourceSignature = entries.map((e) => `${e.key}\u0000${e.source?.fileKey ?? ''}\u0000${e.source?.file.changeId ?? ''}`).join('\n');
   const supported = useMemo(() => {
     const files = new Map<string, TreeSymbolSource>();
     for (const e of entries) if (e.source && treeSymbolsSupported(e.source, codeSettings)) files.set(e.key, e.source);
@@ -245,29 +187,18 @@ export function ChangesSymbolTree({
       const source = supported.get(e.key);
       const value = known.get(e.key);
       if (source && value?.state === 'ready')
-        fileProgress.set(
-          e.key,
-          symbolProgress(value.nodes, (id) => isSymbolViewed(source.fileKey, id), e.viewed, value.top)
-        );
+        fileProgress.set(e.key, symbolProgress(value.nodes, (id) => isSymbolViewed(source.fileKey, id), e.viewed, value.top));
     }
     // Items changed since the reader viewed them, per file and summed per folder: "2 changed" first on their rows.
-    const fileChanged = new Map(
-      entries.flatMap((e) => (e.source ? [[e.key, updatedCount([e.source.fileKey])] as const] : []))
-    );
-    return {
-      fileProgress,
-      folderSums: folderProgress(fileProgress),
-      fileChanged,
-      folderChanged: sumFolders(fileChanged),
-    };
+    const fileChanged = new Map(entries.flatMap((e) => (e.source ? [[e.key, updatedCount([e.source.fileKey])] as const] : [])));
+    return { fileProgress, folderSums: folderProgress(fileProgress), fileChanged, folderChanged: sumFolders(fileChanged) };
   }, [entries, supported, known, marksVersion, carried]);
   // Carry-over (lib/symbol-carry.ts): a file's ticks come over from its earlier revisions once its symbols are known,
   // and the rows mark what changed since the reader viewed it.
   useEffect(() => {
     for (const [key, value] of known) {
       const source = supported.get(key);
-      if (source && value.state !== 'loading')
-        ensureCarried(source.fileKey, value.state === 'ready' ? value : undefined);
+      if (source && value.state !== 'loading') ensureCarried(source.fileKey, value.state === 'ready' ? value : undefined);
     }
   }, [known, supported]);
   // An item V is paging through reads "Reading 40%" until it is ticked (lib/review-paging.ts).
@@ -280,43 +211,17 @@ export function ChangesSymbolTree({
     const source = supported.get(key);
     if (value.state !== 'ready' || !source) continue;
     for (const node of treeOrder(value.nodes))
-      if (node.moveAway)
-        movedSignature += isSymbolViewed(source.fileKey, movedMirrorId(node.definition.start)) ? '1' : '0';
+      if (node.moveAway) movedSignature += isSymbolViewed(source.fileKey, movedMirrorId(node.definition.start)) ? '1' : '0';
   }
   const progressSignature = `${carried}\n${target ? `${target.key}\u0000${target.id}` : ''}\n${movedSignature}\n${pagingNow ? `${pagingNow.key}:${pagingNow.id}:${pagingNow.share}` : ''}\n${[...fileProgress, ...folderSums].map(([key, { viewed, total }]) => `${key}:${viewed}/${total}`).join('\n')}`;
-  const current = useRef({
-    entries,
-    onSelect,
-    layout,
-    supported,
-    progress,
-    fileProgress,
-    folderSums,
-    fileChanged,
-    folderChanged,
-    pagingNow,
-    target,
-  });
-  current.current = {
-    entries,
-    onSelect,
-    layout,
-    supported,
-    progress,
-    fileProgress,
-    folderSums,
-    fileChanged,
-    folderChanged,
-    pagingNow,
-    target,
-  };
+  const current = useRef({ entries, onSelect, layout, supported, progress, fileProgress, folderSums, fileChanged, folderChanged, pagingNow, target });
+  current.current = { entries, onSelect, layout, supported, progress, fileProgress, folderSums, fileChanged, folderChanged, pagingNow, target };
   /** The share seen of the item V is paging through, if it is this row's. */
   const readingNow = (key: string, id: string) => {
     const now = current.current.pagingNow;
     return now && now.key === key && now.id === id ? now.share : undefined;
   };
-  const rowAt = (path: string | null | undefined): TreeRow | undefined =>
-    path ? current.current.layout.rows.get(path) : undefined;
+  const rowAt = (path: string | null | undefined): TreeRow | undefined => (path ? current.current.layout.rows.get(path) : undefined);
   /** What the menus, the selection count and the Viewed actions know a row by: a file's key, a folder's path. */
   const appPath = (path: string): string | undefined => {
     const row = rowAt(path);
@@ -340,144 +245,97 @@ export function ChangesSymbolTree({
   /** Each row's decoration: its counts, progress, Viewed, Changed or Reading. */
   function decorate(path: string) {
     const item = { path };
-    const row = rowAt(item.path);
-    if (!row) return null;
-    if (row.type === 'file') {
-      const entry = entryOf(row.key);
-      if (!entry) return null;
-      // A file without symbols whose patch changed since the reader viewed it is one changed item.
-      const fileKey = entry.source?.fileKey;
-      if (!row.folder && fileKey && isUpdated(fileKey, FILE_STOP))
-        return changedItem(entry.additions, entry.deletions, row.key);
-      return fileRowDecoration(
-        entry,
-        showComments,
-        current.current.fileProgress.get(row.key),
-        current.current.fileChanged.get(row.key)
-      );
-    }
-    if (row.type === 'folder') {
-      // The files under it whose symbols are known, summed; nothing until one of their symbols is viewed. Items
-      // changed since the reader viewed them come first.
-      const sum = current.current.folderSums.get(row.path);
-      const label = rowLabel(sum, current.current.folderChanged.get(row.path));
-      if (label.kind === 'changed')
+      const row = rowAt(item.path);
+      if (!row) return null;
+      if (row.type === 'file') {
+        const entry = entryOf(row.key);
+        if (!entry) return null;
+        // A file without symbols whose patch changed since the reader viewed it is one changed item.
+        const fileKey = entry.source?.fileKey;
+        if (!row.folder && fileKey && isUpdated(fileKey, FILE_STOP)) return changedItem(entry.additions, entry.deletions, row.key);
+        return fileRowDecoration(entry, showComments, current.current.fileProgress.get(row.key), current.current.fileChanged.get(row.key));
+      }
+      if (row.type === 'folder') {
+        // The files under it whose symbols are known, summed; nothing until one of their symbols is viewed. Items
+        // changed since the reader viewed them come first.
+        const sum = current.current.folderSums.get(row.path);
+        const label = rowLabel(sum, current.current.folderChanged.get(row.path));
+        if (label.kind === 'changed') return { text: label.text, parts: [{ text: label.text, color: CHANGED_COLOR }], title: `${label.text} since you viewed them, in the files here` };
+        if (!sum || label.kind === 'none') return null;
         return {
           text: label.text,
-          parts: [{ text: label.text, color: CHANGED_COLOR }],
-          title: `${label.text} since you viewed them, in the files here`,
-        };
-      if (!sum || label.kind === 'none') return null;
-      return {
-        text: label.text,
-        parts: [{ text: label.text, color: 'var(--muted-foreground)' }],
-        title: `${sum.viewed} of ${sum.total} changed symbols viewed, in the files here whose symbols are listed`,
-      };
-    }
-    if (row.type === 'top') {
-      const { added, deleted, imports } = row.top;
-      // Ticked like a symbol, under the top level's own id (lib/tree-symbol-review.ts).
-      const topSource = current.current.supported.get(row.key);
-      if (
-        entryOf(row.key)?.viewed ||
-        (!!topSource && current.current.progress.isSymbolViewed(topSource.fileKey, TOP_LEVEL_ID))
-      )
-        return {
-          text: VIEWED_MARK,
-          parts: [{ text: VIEWED_MARK, color: 'var(--muted-foreground)' }],
-          title: `${topLevelName(row.top)}: viewed`,
-        };
-      if (row.top.quiet) {
-        const word = 'Quiet';
-        return {
-          text: word,
-          parts: [{ text: word, color: 'var(--muted-foreground)' }],
-          title: `${added} additions, ${deleted} deletions, every one quiet`,
+          parts: [{ text: label.text, color: 'var(--muted-foreground)' }],
+          title: `${sum.viewed} of ${sum.total} changed symbols viewed, in the files here whose symbols are listed`,
         };
       }
-      const counts = {
-        text: countText(added, deleted),
-        parts: countParts(added, deleted),
-        title: `${added} additions, ${deleted} deletions ${imports ? 'to imports' : 'outside every function and class'}`,
+      if (row.type === 'top') {
+        const { added, deleted, imports } = row.top;
+        // Ticked like a symbol, under the top level's own id (lib/tree-symbol-review.ts).
+        const topSource = current.current.supported.get(row.key);
+        if (entryOf(row.key)?.viewed || (!!topSource && current.current.progress.isSymbolViewed(topSource.fileKey, TOP_LEVEL_ID)))
+          return { text: VIEWED_MARK, parts: [{ text: VIEWED_MARK, color: 'var(--muted-foreground)' }], title: `${topLevelName(row.top)}: viewed` };
+        if (row.top.quiet) {
+          const word = 'Quiet';
+          return { text: word, parts: [{ text: word, color: 'var(--muted-foreground)' }], title: `${added} additions, ${deleted} deletions, every one quiet` };
+        }
+        const counts = {
+          text: countText(added, deleted),
+          parts: countParts(added, deleted),
+          title: `${added} additions, ${deleted} deletions ${imports ? 'to imports' : 'outside every function and class'}`,
+        };
+        const share = readingNow(row.key, TOP_LEVEL_ID);
+        if (share !== undefined) return reading(share, counts.title);
+        return topSource && isUpdated(topSource.fileKey, TOP_LEVEL_ID) ? changedItem(added, deleted, counts.title) : counts;
+      }
+      if (row.type !== 'symbol') return null;
+      const { node } = row;
+      const source = current.current.supported.get(row.key);
+      // Viewed once every review item under the row is ticked, itself included (lib/tree-symbol-review.ts).
+      const done = rolledUp(node, (id) => !!source && current.current.progress.isSymbolViewed(source.fileKey, id), !!entryOf(row.key)?.viewed);
+      if (node.moveAway) {
+        // The old copy of a move: reviewed at its new copy, and viewed with it (lib/tree-symbols.ts `movedMirrorId`).
+        const away = node.moveAway;
+        const seen = !!entryOf(row.key)?.viewed || (!!source && current.current.progress.isSymbolViewed(source.fileKey, movedMirrorId(node.definition.start)));
+        const where = away.sameFile ? `line ${away.other.start}` : `${away.other.diffPath}, line ${away.other.start}`;
+        const text = seen ? '✓ moved' : 'Moved';
+        return {
+          text,
+          parts: [{ text, color: 'var(--muted-foreground)' }],
+          title: `${away.renamed && away.sameFile ? `Renamed to ${away.other.name}` : `Moved to ${where}`}: reviewed there${seen ? ', viewed' : ''}`,
+        };
+      }
+      if (!reviewed(node) && !node.quiet) {
+        // A container (or a context row): no tick of its own. It reads as viewed once everything under it is, its
+        // Body included; its own lines' counts are on its Body row.
+        if (!done) return null;
+        return { text: VIEWED_MARK, parts: [{ text: VIEWED_MARK, color: 'var(--muted-foreground)' }], title: `${definitionNoun(node.definition)} ${node.definition.name}: everything changed in it viewed` };
+      }
+      if (!node.symbol) return null;
+      const viewed = done ?? (!!entryOf(row.key)?.viewed || (!!source && current.current.progress.isSymbolViewed(source.fileKey, node.id)));
+      const quiet = !viewed && node.quiet ? (TREE_WORDS[node.quiet] ?? 'Quiet') : undefined;
+      const moved = node.moved ? [{ text: '⇄', color: 'var(--muted-foreground)' }] : [];
+      const spoken = isBody(node) ? node.definition.crumb : `${definitionNoun(node.definition)} ${node.definition.name}, ${node.change}`;
+      const decoration = {
+        text: viewed ? VIEWED_MARK : (quiet ?? countText(node.added, node.deleted)),
+        parts: [
+          ...moved,
+          ...(viewed
+            ? [{ text: VIEWED_MARK, color: 'var(--muted-foreground)' }]
+            : quiet
+              ? [{ text: quiet, color: 'var(--muted-foreground)' }]
+              : countParts(node.added, node.deleted)),
+        ],
+        title: `${spoken}. ${viewed ? 'Viewed' : `${node.added} additions, ${node.deleted} deletions`}${node.quiet ? `. ${node.quiet}: every change is quiet` : ''}${node.moved ? `. ${node.moved}` : ''}`,
       };
-      const share = readingNow(row.key, TOP_LEVEL_ID);
-      if (share !== undefined) return reading(share, counts.title);
-      return topSource && isUpdated(topSource.fileKey, TOP_LEVEL_ID)
-        ? changedItem(added, deleted, counts.title)
-        : counts;
-    }
-    if (row.type !== 'symbol') return null;
-    const { node } = row;
-    const source = current.current.supported.get(row.key);
-    // Viewed once every review item under the row is ticked, itself included (lib/tree-symbol-review.ts).
-    const done = rolledUp(
-      node,
-      (id) => !!source && current.current.progress.isSymbolViewed(source.fileKey, id),
-      !!entryOf(row.key)?.viewed
-    );
-    if (node.moveAway) {
-      // The old copy of a move: reviewed at its new copy, and viewed with it (lib/tree-symbols.ts `movedMirrorId`).
-      const away = node.moveAway;
-      const seen =
-        !!entryOf(row.key)?.viewed ||
-        (!!source && current.current.progress.isSymbolViewed(source.fileKey, movedMirrorId(node.definition.start)));
-      const where = away.sameFile ? `line ${away.other.start}` : `${away.other.diffPath}, line ${away.other.start}`;
-      const text = seen ? '✓ moved' : 'Moved';
-      return {
-        text,
-        parts: [{ text, color: 'var(--muted-foreground)' }],
-        title: `${away.renamed && away.sameFile ? `Renamed to ${away.other.name}` : `Moved to ${where}`}: reviewed there${seen ? ', viewed' : ''}`,
-      };
-    }
-    if (!reviewed(node) && !node.quiet) {
-      // A container (or a context row): no tick of its own. It reads as viewed once everything under it is, its
-      // Body included; its own lines' counts are on its Body row.
-      if (!done) return null;
-      return {
-        text: VIEWED_MARK,
-        parts: [{ text: VIEWED_MARK, color: 'var(--muted-foreground)' }],
-        title: `${definitionNoun(node.definition)} ${node.definition.name}: everything changed in it viewed`,
-      };
-    }
-    if (!node.symbol) return null;
-    const viewed =
-      done ??
-      (!!entryOf(row.key)?.viewed || (!!source && current.current.progress.isSymbolViewed(source.fileKey, node.id)));
-    const quiet = !viewed && node.quiet ? (TREE_WORDS[node.quiet] ?? 'Quiet') : undefined;
-    const moved = node.moved ? [{ text: '⇄', color: 'var(--muted-foreground)' }] : [];
-    const spoken = isBody(node)
-      ? node.definition.crumb
-      : `${definitionNoun(node.definition)} ${node.definition.name}, ${node.change}`;
-    const decoration = {
-      text: viewed ? VIEWED_MARK : (quiet ?? countText(node.added, node.deleted)),
-      parts: [
-        ...moved,
-        ...(viewed
-          ? [{ text: VIEWED_MARK, color: 'var(--muted-foreground)' }]
-          : quiet
-            ? [{ text: quiet, color: 'var(--muted-foreground)' }]
-            : countParts(node.added, node.deleted)),
-      ],
-      title: `${spoken}. ${viewed ? 'Viewed' : `${node.added} additions, ${node.deleted} deletions`}${node.quiet ? `. ${node.quiet}: every change is quiet` : ''}${node.moved ? `. ${node.moved}` : ''}`,
-    };
-    const share = viewed ? undefined : readingNow(row.key, node.id);
-    if (share !== undefined) return reading(share, spoken);
-    return !viewed && source && isUpdated(source.fileKey, node.id)
-      ? changedItem(node.added, node.deleted, spoken)
-      : decoration;
+      const share = viewed ? undefined : readingNow(row.key, node.id);
+      if (share !== undefined) return reading(share, spoken);
+      return !viewed && source && isUpdated(source.fileKey, node.id) ? changedItem(node.added, node.deleted, spoken) : decoration;
   }
   /** The row of the item under review also says Enter comments on it. */
   function withCommentHint<T extends { title: string }>(path: string, decoration: T | null): T | null {
     const row = rowAt(path);
     const target = current.current.target;
-    if (
-      !decoration ||
-      !row ||
-      !target ||
-      (row.type !== 'symbol' && row.type !== 'top' && row.type !== 'file') ||
-      row.key !== target.key
-    )
-      return decoration;
+    if (!decoration || !row || !target || (row.type !== 'symbol' && row.type !== 'top' && row.type !== 'file') || row.key !== target.key) return decoration;
     const id = row.type === 'symbol' ? row.node.id : row.type === 'top' ? TOP_LEVEL_ID : FILE_STOP;
     return id === target.id ? { ...decoration, title: `${decoration.title} · Enter to comment` } : decoration;
   }
@@ -498,9 +356,7 @@ export function ChangesSymbolTree({
       for (const key of current.current.supported.keys()) {
         if (folderOf(model.getItem(current.current.layout.pierreOf.get(key) ?? ''))?.isExpanded()) open.add(key);
       }
-      setExpanded((previous) =>
-        previous.size === open.size && [...open].every((key) => previous.has(key)) ? previous : open
-      );
+      setExpanded((previous) => (previous.size === open.size && [...open].every((key) => previous.has(key)) ? previous : open));
     };
     read();
     return model.subscribe(read);
@@ -520,14 +376,7 @@ export function ChangesSymbolTree({
   const applyStatus = useRef(() => {});
   useEffect(() => {
     const last = applied.current;
-    if (
-      last &&
-      last.layout === layout &&
-      last.entries === entries &&
-      last.viewed === viewedSignature &&
-      last.progress === progressSignature
-    )
-      return;
+    if (last && last.layout === layout && last.entries === entries && last.viewed === viewedSignature && last.progress === progressSignature) return;
     // What is open now, by what stays the same across rebuilds.
     const open = new Set<string>();
     if (last)
@@ -550,10 +399,7 @@ export function ChangesSymbolTree({
     // Focus lost with the rows a rebuild dropped goes back to the row V went to.
     const target = focusTarget.current;
     if (target) {
-      const path =
-        target.id === FILE_STOP
-          ? layout.pierreOf.get(target.key)
-          : layout.symbolPaths.get(symbolRowKey(target.key, target.id));
+      const path = target.id === FILE_STOP ? layout.pierreOf.get(target.key) : layout.symbolPaths.get(symbolRowKey(target.key, target.id));
       if (path) {
         expandTo(path);
         // After a rebuild only focus the rows took with them comes back: a row the reader moved to stays theirs.
@@ -584,9 +430,7 @@ export function ChangesSymbolTree({
     !!held &&
     held.key === selected &&
     !!live.id &&
-    (live.id === held.id ||
-      live.id.startsWith(`${held.id}>`) ||
-      (held.id.endsWith(`>${BODY_PART}`) && live.id === bodyOwner(held.id)));
+    (live.id === held.id || live.id.startsWith(`${held.id}>`) || (held.id.endsWith(`>${BODY_PART}`) && live.id === bodyOwner(held.id)));
   useEffect(() => {
     if (!held) return;
     // A symbol in another file waits for that file to be selected; the timer ends the hold either way.
@@ -608,9 +452,7 @@ export function ChangesSymbolTree({
       ? layout.pierreOf.get(target.key)
       : (layout.symbolPaths.get(symbolRowKey(target.key, target.id)) ?? layout.pierreOf.get(target.key))
     : undefined;
-  const readingPath =
-    targetPath ??
-    (held && !arrived && held.key === selected ? layout.symbolPaths.get(symbolRowKey(held.key, held.id)) : live.path);
+  const readingPath = targetPath ?? (held && !arrived && held.key === selected ? layout.symbolPaths.get(symbolRowKey(held.key, held.id)) : live.path);
   applyStatus.current = () => {
     const status: GitStatusEntry[] = [];
     for (const e of entries) {
@@ -630,23 +472,13 @@ export function ChangesSymbolTree({
     if (query.trim() && searched.current !== undefined && searched.current !== prepared) model.setSearch(null);
     searched.current = query.trim() ? prepared : undefined;
     model.setSearch(query || null);
-    const matching = query.trim()
-      ? new Set(
-          model.getSearchMatchingPaths().flatMap((path) => {
-            const row = rowAt(path);
-            return row && row.type !== 'folder' ? [row.key] : [];
-          })
-        )
-      : undefined;
+    const matching = query.trim() ? new Set(model.getSearchMatchingPaths().flatMap((path) => { const row = rowAt(path); return row && row.type !== 'folder' ? [row.key] : []; })) : undefined;
     setMatchingPaths(matching);
     if (matching) {
-      const files = new Set(
-        selectedTreeFiles(current.current.entries, mapped(model.getSelectedPaths()), matching).map((entry) => entry.key)
-      );
+      const files = new Set(selectedTreeFiles(current.current.entries, mapped(model.getSelectedPaths()), matching).map((entry) => entry.key));
       for (const path of model.getSelectedPaths()) {
         const app = appPath(path);
-        if (!app || (!files.has(app) && ![...files].some((file) => app.endsWith('/') && file.startsWith(app))))
-          model.getItem(path)?.deselect();
+        if (!app || (!files.has(app) && ![...files].some((file) => app.endsWith('/') && file.startsWith(app)))) model.getItem(path)?.deselect();
       }
     }
   }, [model, query, prepared]);
@@ -698,8 +530,7 @@ export function ChangesSymbolTree({
   }, [model, selected, selectedPath, prepared, revealSelected]);
   // The symbol the reader is in comes into view as the diff scrolls, as the current file does.
   useEffect(() => {
-    if (readingPath && revealSelected && model.getSelectedPaths().length <= 1)
-      model.scrollToPath(readingPath, { focus: false, offset: 'nearest' });
+    if (readingPath && revealSelected && model.getSelectedPaths().length <= 1) model.scrollToPath(readingPath, { focus: false, offset: 'nearest' });
   }, [model, readingPath, revealSelected]);
   // A symbol `n` went to: lit at once and held until the diff arrives, as a click holds it. Its file opens; a file
   // being selected opens by itself, and one already selected that the reader closed opens again: they asked for it.
@@ -727,12 +558,7 @@ export function ChangesSymbolTree({
   // Each call takes a new number, and its retries stop once another call, or a peek opening, takes a newer one: a late
   // retry would take the keyboard back from where it went since.
   const focusRun = useRef(0);
-  const focusWhenDrawn = (
-    path: string,
-    { fromTree = true }: { fromTree?: boolean } = {},
-    frames = 20,
-    run = ++focusRun.current
-  ) => {
+  const focusWhenDrawn = (path: string, { fromTree = true }: { fromTree?: boolean } = {}, frames = 20, run = ++focusRun.current) => {
     if (run !== focusRun.current) return;
     let active: Element | null = document.activeElement;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
@@ -745,9 +571,7 @@ export function ChangesSymbolTree({
       !!active.closest('.symbol-peek') ||
       // Another tree row is the reader's own choice, unless V or n is taking them on (`fromTree`).
       (fromTree && (!!active.closest('[role=tree], [role=treeitem]') || active.tagName === 'FILE-TREE-CONTAINER'));
-    const editable =
-      !active?.closest('.symbol-peek') &&
-      !!active?.closest('input, textarea, select, [contenteditable=true], [role=menu], [role=dialog]');
+    const editable = !active?.closest('.symbol-peek') && !!active?.closest('input, textarea, select, [contenteditable=true], [role=menu], [role=dialog]');
     if (!free || editable) return;
     model.getItem(path)?.focus();
     // Pierre moves the browser's focus only while the tree holds it: from the page (a peek just closed, the diff), the
@@ -758,9 +582,7 @@ export function ChangesSymbolTree({
     if (frames > 0) requestAnimationFrame(() => focusWhenDrawn(path, { fromTree }, frames - 1, run));
   };
   const pathOf = (target: { key: string; id: string }) =>
-    target.id === FILE_STOP
-      ? layout.pierreOf.get(target.key)
-      : layout.symbolPaths.get(symbolRowKey(target.key, target.id));
+    target.id === FILE_STOP ? layout.pierreOf.get(target.key) : layout.symbolPaths.get(symbolRowKey(target.key, target.id));
   useEffect(() => {
     if (!reveal) return;
     // A file without symbols is lit by its selection; a symbol by the hold, until the diff arrives.
@@ -768,8 +590,7 @@ export function ChangesSymbolTree({
     revealing.current = { key: reveal.key, id: reveal.id, focus: reveal.focus };
     focusTarget.current = reveal.focus ? { key: reveal.key, id: reveal.id } : undefined;
     readerChose.current = false;
-    if (reveal.key === selected && reveal.id !== FILE_STOP)
-      folderOf(model.getItem(layout.pierreOf.get(reveal.key) ?? ''))?.expand();
+    if (reveal.key === selected && reveal.id !== FILE_STOP) folderOf(model.getItem(layout.pierreOf.get(reveal.key) ?? ''))?.expand();
   }, [reveal?.nonce]);
   // Its row is selected once it is listed and its file is the current one, so the current file's selection keeps it.
   useEffect(() => {
@@ -807,15 +628,7 @@ export function ChangesSymbolTree({
         onGoToSymbol(target.key, {
           id: '',
           change: 'added',
-          definition: {
-            kind: other.kind,
-            name: other.name,
-            label: other.label,
-            crumb: other.label,
-            start: other.start,
-            end: other.end,
-            signatureEnd: other.signatureEnd,
-          },
+          definition: { kind: other.kind, name: other.name, label: other.label, crumb: other.label, start: other.start, end: other.end, signatureEnd: other.signatureEnd },
           side: other.side,
           parents: [],
           first: { side: other.side, line: other.start },
@@ -860,17 +673,11 @@ export function ChangesSymbolTree({
     void markReviewSymbols(source.fileKey, ids, viewed ?? now < ids.length);
   };
   /** A symbol reads as ticked when it is, or when its file is Viewed. */
-  const symbolOn = (key: string, fileKey: string, id: string) =>
-    !!entryOf(key)?.viewed || progress.isSymbolViewed(fileKey, id);
+  const symbolOn = (key: string, fileKey: string, id: string) => !!entryOf(key)?.viewed || progress.isSymbolViewed(fileKey, id);
   const selectedFiles = selectedTreeFiles(entries, mapped(selectedPaths), matchingPaths);
   // ── Peek (components/SymbolPeek.tsx): Space on a row, or a hover, shows the item's own hunks and its changed callers,
   // without moving the review, the light or the diff. ──
-  const [peek, setPeek] = useState<{
-    stack: { key: string; id: string }[];
-    focus: boolean;
-    path: string;
-    anchor: Element;
-  }>();
+  const [peek, setPeek] = useState<{ stack: { key: string; id: string }[]; focus: boolean; path: string; anchor: Element }>();
   const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const hoverPath = useRef<string | undefined>(undefined);
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -879,14 +686,10 @@ export function ChangesSymbolTree({
     if (!row) return undefined;
     if (row.type === 'symbol') return row.node.moveAway ? undefined : { key: row.key, id: row.node.id };
     if (row.type === 'top') return { key: row.key, id: TOP_LEVEL_ID };
-    if (row.type === 'file' && (!row.folder || known.get(row.key)?.state === 'none'))
-      return { key: row.key, id: FILE_STOP };
+    if (row.type === 'file' && (!row.folder || known.get(row.key)?.state === 'none')) return { key: row.key, id: FILE_STOP };
     return undefined;
   };
-  const rowElement = (event: Event) =>
-    event
-      .composedPath()
-      .find((node): node is Element => node instanceof Element && node.hasAttribute('data-item-path'));
+  const rowElement = (event: Event) => event.composedPath().find((node): node is Element => node instanceof Element && node.hasAttribute('data-item-path'));
   const openPeek = (item: { key: string; id: string }, path: string, anchor: Element, focus: boolean) => {
     clearTimeout(closeTimer.current);
     // A row still waiting for the keyboard (a peek just closed) gives it up to the peek opening now.
@@ -906,13 +709,10 @@ export function ChangesSymbolTree({
     clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => setPeek((open) => (open && !open.focus ? undefined : open)), PEEK_GRACE_MS);
   };
-  useEffect(
-    () => () => {
-      clearTimeout(hoverTimer.current);
-      clearTimeout(closeTimer.current);
-    },
-    []
-  );
+  useEffect(() => () => {
+    clearTimeout(hoverTimer.current);
+    clearTimeout(closeTimer.current);
+  }, []);
   const peekView = (item: { key: string; id: string }): PeekView | undefined => {
     const entry = entryOf(item.key);
     const source = entry?.source;
@@ -929,26 +729,14 @@ export function ChangesSymbolTree({
         icon: 'note',
         added: entry.additions,
         deleted: entry.deletions,
-        state: fileViewed
-          ? look('✓ Viewed')
-          : isUpdated(source.fileKey, FILE_STOP)
-            ? look('Changed', CHANGED_COLOR)
-            : look(''),
+        state: fileViewed ? look('✓ Viewed') : isUpdated(source.fileKey, FILE_STOP) ? look('Changed', CHANGED_COLOR) : look(''),
         hunks: {},
       };
     if (item.id === TOP_LEVEL_ID) {
       const top = ready?.top;
       if (!top) return undefined;
       const viewed = fileViewed || progress.isSymbolViewed(source.fileKey, TOP_LEVEL_ID);
-      return {
-        ...base,
-        name: topLevelName(top),
-        icon: top.imports ? 'imports' : 'top',
-        added: top.added,
-        deleted: top.deleted,
-        state: viewed ? look('✓ Viewed') : look(''),
-        hunks: { keys: top.lines },
-      };
+      return { ...base, name: topLevelName(top), icon: top.imports ? 'imports' : 'top', added: top.added, deleted: top.deleted, state: viewed ? look('✓ Viewed') : look(''), hunks: { keys: top.lines } };
     }
     const node = ready && treeOrder(ready.nodes).find((one) => one.id === item.id);
     if (!node) return undefined;
@@ -958,13 +746,11 @@ export function ChangesSymbolTree({
     const side = node.symbol?.side ?? 'after';
     const share = readingNow(item.key, item.id);
     const viewed = rolledUp(node, (id) => progress.isSymbolViewed(source.fileKey, id), fileViewed);
-    const state = viewed
-      ? look('✓ Viewed')
-      : share !== undefined
-        ? look(readingLabel(share).text, readingLabel(share).full ? CHANGED_COLOR : undefined)
-        : isUpdated(source.fileKey, item.id)
-          ? look('Changed', CHANGED_COLOR)
-          : look('');
+    const state =
+      viewed ? look('✓ Viewed')
+      : share !== undefined ? look(readingLabel(share).text, readingLabel(share).full ? CHANGED_COLOR : undefined)
+      : isUpdated(source.fileKey, item.id) ? look('Changed', CHANGED_COLOR)
+      : look('');
     return {
       ...base,
       name: body ? node.definition.crumb : rowName(node),
@@ -976,9 +762,7 @@ export function ChangesSymbolTree({
     };
   };
   const peekFiles = (): CallerFile[] =>
-    [...known].flatMap(([key, value]) =>
-      value.state === 'ready' ? [{ key, nodes: value.nodes, calls: value.calls }] : []
-    );
+    [...known].flatMap(([key, value]) => (value.state === 'ready' ? [{ key, nodes: value.nodes, calls: value.calls }] : []));
   const peekCoverage = () => callerCoverage([...supported.keys()].map((key) => known.get(key)?.state));
   // "Look in all files": the files whose symbols are not known yet, read and parsed as a file on screen is, a few at a
   // time; the callers list fills in as they land.
@@ -998,8 +782,7 @@ export function ChangesSymbolTree({
     }
     const symbols = known.get(item.key);
     const ready = symbols?.state === 'ready' ? symbols : undefined;
-    const target =
-      item.id === TOP_LEVEL_ID ? ready?.top : ready && treeOrder(ready.nodes).find((one) => one.id === item.id);
+    const target = item.id === TOP_LEVEL_ID ? ready?.top : ready && treeOrder(ready.nodes).find((one) => one.id === item.id);
     const symbol = target && rowDestination(target);
     if (!symbol) return;
     setHeld({ key: item.key, id: item.id });
@@ -1032,9 +815,7 @@ export function ChangesSymbolTree({
           onLookAll={lookAll}
           canBack={peek.stack.length > 1}
           onBack={() => setPeek((open) => open && { ...open, stack: open.stack.slice(0, -1) })}
-          onPeek={(caller) =>
-            setPeek((open) => open && { ...open, stack: [...open.stack, { key: caller.key, id: caller.id }] })
-          }
+          onPeek={(caller) => setPeek((open) => open && { ...open, stack: [...open.stack, { key: caller.key, id: caller.id }] })}
           onGo={(caller) => peekGo(caller ? { key: caller.key, id: caller.id } : peeking)}
           onTick={() => peekTick(peeking)}
           onClose={() => closePeek()}
@@ -1048,66 +829,47 @@ export function ChangesSymbolTree({
       {selectedFiles.length > 1 && (
         <div className="file-tree-selection-status">
           <span role="status">{selectedFiles.length} files selected</span>
-          <button
-            type="button"
-            onClick={() => {
-              selectOnly();
-              model.getFocusedItem()?.focus();
-            }}
-            aria-label="Clear file selection"
-          >
-            Clear
-          </button>
+          <button type="button" onClick={() => { selectOnly(); model.getFocusedItem()?.focus(); }} aria-label="Clear file selection">Clear</button>
         </div>
       )}
       <FileTree
         model={model}
-        renderContextMenu={
-          onSetViewed
-            ? (item, context) => {
-                const row = rowAt(item.path);
-                if (row?.type === 'symbol' || row?.type === 'top') {
-                  const source = supported.get(row.key);
-                  const ids = symbolIds(row);
-                  if (!source || !ids.length) return null;
-                  return (
-                    <TreeSymbolMenu
-                      context={context}
-                      label={
-                        row.type === 'top'
-                          ? topLevelName(row.top)
-                          : isBody(row.node)
-                            ? row.node.definition.crumb
-                            : `${definitionNoun(row.node.definition)} ${row.node.definition.name}`
-                      }
-                      what={row.type === 'top' ? (row.top.imports ? 'imports' : 'top-level changes') : undefined}
-                      count={ids.length}
-                      viewed={ids.filter((id) => symbolOn(row.key, source.fileKey, id)).length}
-                      onSetViewed={(viewed) => markSymbols(row, viewed)}
-                    />
-                  );
-                }
-                // A file's other rows act on the file, as its own row does.
-                const target: ContextMenuItem | undefined =
-                  row?.type === 'folder'
-                    ? { kind: 'directory', name: item.name, path: row.path }
-                    : row
-                      ? { kind: 'file', name: row.key.slice(row.key.lastIndexOf('/') + 1), path: row.key }
-                      : undefined;
-                if (!target) return null;
-                return (
-                  <TreeViewedMenu
-                    item={target}
-                    context={context}
-                    entries={entries}
-                    matchingPaths={matchingPaths}
-                    selectedPaths={mapped(model.getSelectedPaths())}
-                    onSetViewed={onSetViewed}
-                  />
-                );
-              }
-            : undefined
-        }
+        renderContextMenu={onSetViewed ? (item, context) => {
+          const row = rowAt(item.path);
+          if (row?.type === 'symbol' || row?.type === 'top') {
+            const source = supported.get(row.key);
+            const ids = symbolIds(row);
+            if (!source || !ids.length) return null;
+            return (
+              <TreeSymbolMenu
+                context={context}
+                label={row.type === 'top' ? topLevelName(row.top) : isBody(row.node) ? row.node.definition.crumb : `${definitionNoun(row.node.definition)} ${row.node.definition.name}`}
+                what={row.type === 'top' ? (row.top.imports ? 'imports' : 'top-level changes') : undefined}
+                count={ids.length}
+                viewed={ids.filter((id) => symbolOn(row.key, source.fileKey, id)).length}
+                onSetViewed={(viewed) => markSymbols(row, viewed)}
+              />
+            );
+          }
+          // A file's other rows act on the file, as its own row does.
+          const target: ContextMenuItem | undefined =
+            row?.type === 'folder'
+              ? { kind: 'directory', name: item.name, path: row.path }
+              : row
+                ? { kind: 'file', name: row.key.slice(row.key.lastIndexOf('/') + 1), path: row.key }
+                : undefined;
+          if (!target) return null;
+          return (
+            <TreeViewedMenu
+              item={target}
+              context={context}
+              entries={entries}
+              matchingPaths={matchingPaths}
+              selectedPaths={mapped(model.getSelectedPaths())}
+              onSetViewed={onSetViewed}
+            />
+          );
+        } : undefined}
         className="changes-file-tree"
         aria-label="Changed files"
         // Whether a resting pointer peeks, as the hover handler below reads it; the browser suite checks it.
@@ -1121,9 +883,7 @@ export function ChangesSymbolTree({
           if (!path || !row || row.type === 'folder' || (row.type === 'file' && !row.folder)) return;
           event.stopPropagation();
           const item = model.getItem(path);
-          const chevron = event.nativeEvent
-            .composedPath()
-            .some((node) => node instanceof Element && node.getAttribute('data-item-section') === 'icon');
+          const chevron = event.nativeEvent.composedPath().some((node) => node instanceof Element && node.getAttribute('data-item-section') === 'icon');
           const folder = folderOf(item);
           if (chevron && folder) {
             if (row.type === 'file' && auto.current === row.key) auto.current = undefined;
@@ -1183,12 +943,7 @@ export function ChangesSymbolTree({
           }
         }}
         onKeyDownCapture={(event) => {
-          if (
-            event.nativeEvent
-              .composedPath()
-              .some((node) => node instanceof Element && node.closest('[data-file-tree-context-menu-root]'))
-          )
-            return;
+          if (event.nativeEvent.composedPath().some((node) => node instanceof Element && node.closest('[data-file-tree-context-menu-root]'))) return;
           // Space peeks at the row's item (Space in the diff keeps scrolling: this is the tree's own key).
           if (event.key === ' ' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
             const path = rowPath(event.nativeEvent) ?? model.getFocusedPath();
@@ -1215,12 +970,7 @@ export function ChangesSymbolTree({
             if (path && !model.getSelectedPaths().includes(path)) selectOnly(path);
           }
           // The arrow keys open and close a file as its chevron does; the reader's choice then stays.
-          if (
-            (event.key === 'ArrowRight' || event.key === 'ArrowLeft') &&
-            row?.type === 'file' &&
-            auto.current === row.key
-          )
-            auto.current = undefined;
+          if ((event.key === 'ArrowRight' || event.key === 'ArrowLeft') && row?.type === 'file' && auto.current === row.key) auto.current = undefined;
           // V marks the symbol Viewed, as its tick in the outline does.
           // Shift+V takes back the last V: Changes' own key (PrChangesView), not the row's.
           // V acts on the item under review when there is one: the row the reader clicked or arrowed to, or the one V or n
@@ -1236,32 +986,13 @@ export function ChangesSymbolTree({
             ((row.type === 'symbol' && row.key === under.key && row.node.id === under.id) ||
               (row.type === 'top' && row.key === under.key && under.id === TOP_LEVEL_ID) ||
               (row.type === 'file' && row.key === under.key && under.id === FILE_STOP));
-          if (
-            (event.key === 'v' || event.key === 'V') &&
-            !event.shiftKey &&
-            !event.defaultPrevented &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            !event.altKey &&
-            onReviewCurrent &&
-            ((under && !isUnder) || !row || row.type === 'folder' || row.type === 'note')
-          ) {
+          if ((event.key === 'v' || event.key === 'V') && !event.shiftKey && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey && onReviewCurrent && ((under && !isUnder) || !row || row.type === 'folder' || row.type === 'note')) {
             event.preventDefault();
             event.stopPropagation();
             onReviewCurrent();
             return;
           }
-          if (
-            (event.key === 'v' || event.key === 'V') &&
-            !event.shiftKey &&
-            !event.defaultPrevented &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            !event.altKey &&
-            row &&
-            row.type !== 'folder' &&
-            row.type !== 'note'
-          ) {
+          if ((event.key === 'v' || event.key === 'V') && !event.shiftKey && !event.defaultPrevented && !event.metaKey && !event.ctrlKey && !event.altKey && row && row.type !== 'folder' && row.type !== 'note') {
             event.preventDefault();
             event.stopPropagation();
             // V on a file row marks the file, as its header's Viewed checkbox does, whatever it is (JSON, an image, a
@@ -1276,43 +1007,22 @@ export function ChangesSymbolTree({
               const source = supported.get(row.key);
               const ids = symbolIds(row);
               if (source && ids.length)
-                onReviewKey({
-                  key: row.key,
-                  ids,
-                  viewed: ids.some((id) => !symbolOn(row.key, source.fileKey, id)),
-                  file: false,
-                });
+                onReviewKey({ key: row.key, ids, viewed: ids.some((id) => !symbolOn(row.key, source.fileKey, id)), file: false });
             } else markSymbols(row);
             return;
           }
           // Enter on the item under review (its row lit, its target held) comments on it: Enter to go, Enter again to
           // comment. On any other row it goes there, as always. A file row is the item when it is the lit file stop (no
           // symbols, or symbols that could not be listed).
-          const item =
-            row?.type === 'symbol' && reviewed(row.node)
-              ? { key: row.key, id: row.node.id }
-              : row?.type === 'top'
-                ? { key: row.key, id: TOP_LEVEL_ID }
-                : row?.type === 'file'
-                  ? { key: row.key, id: FILE_STOP }
-                  : undefined;
+          const item = row?.type === 'symbol' && reviewed(row.node) ? { key: row.key, id: row.node.id } : row?.type === 'top' ? { key: row.key, id: TOP_LEVEL_ID } : row?.type === 'file' ? { key: row.key, id: FILE_STOP } : undefined;
           // The keyboard trailing the light (no click or arrow since V or n): Enter is for the item under review.
-          const trailing =
-            !readerChose.current && target && !(item && target.key === item.key && target.id === item.id);
+          const trailing = !readerChose.current && target && !(item && target.key === item.key && target.id === item.id);
           if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && trailing && onCommentKey?.(target)) {
             event.preventDefault();
             event.stopPropagation();
             return;
           }
-          if (
-            event.key === 'Enter' &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            item &&
-            target?.key === item.key &&
-            target.id === item.id &&
-            onCommentKey?.(item)
-          ) {
+          if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && item && target?.key === item.key && target.id === item.id && onCommentKey?.(item)) {
             event.preventDefault();
             event.stopPropagation();
             return;

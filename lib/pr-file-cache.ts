@@ -1,11 +1,4 @@
-import {
-  fileRevisionKey,
-  inspectionRank,
-  type InspectionMode,
-  type PrFileContents,
-  type PrFileRequest,
-  type PrFileSide,
-} from './pr-changes';
+import { fileRevisionKey, inspectionRank, type InspectionMode, type PrFileContents, type PrFileRequest, type PrFileSide } from './pr-changes';
 
 /** After sides read alone, for gap reveals and hunk scopes (#393), which prefetch up to 300 files of the open PR. */
 const AFTER_ENTRIES = 400;
@@ -88,7 +81,9 @@ export function createPrFileCache(
           // Evict low-priority PRs first; preserve LRU order within each PR. Sort only when over budget: background
           // preparation stores hundreds of files, and sorting on each one kept the main thread busy (#346).
           if (bytes <= maxBytes && saved.size <= 128) return value;
-          const eviction = [...saved].sort((a, b) => rank(b[1].url) - rank(a[1].url));
+          const eviction = [...saved].sort(
+            (a, b) => rank(b[1].url) - rank(a[1].url)
+          );
           for (const [oldKey, old] of eviction) {
             if (bytes <= maxBytes && saved.size <= 128) break;
             saved.delete(oldKey);
@@ -122,8 +117,7 @@ export function createPrFileCache(
     // As for whole files, a pending read is joined only by a caller of the same or lower rank: a reveal does not wait
     // behind a background read for hunk scopes (#393). Main joins the two reads and promotes the work.
     const full = pending.get(`${key}:false`);
-    if (full && inspectionRank(full.background) >= inspectionRank(background))
-      return full.promise.then((value) => value.after);
+    if (full && inspectionRank(full.background) >= inspectionRank(background)) return full.promise.then((value) => value.after);
     if (!loadAfter) return read(r, background).then((value) => value.after);
     const existing = afterPending.get(key);
     if (existing && inspectionRank(existing.background) >= inspectionRank(background)) return existing.promise;

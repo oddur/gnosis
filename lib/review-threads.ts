@@ -1,3 +1,4 @@
+import { isWorktreeUrl } from './local-url';
 import type { DiffHunk, DiffSide, FileMetadata, ReviewGuide } from './types';
 import { sourceForPath } from './workbench';
 import { prepareReviewHunk } from './review-diff';
@@ -122,6 +123,13 @@ export function threadSource(review: ReviewGuide, filePath: string) {
  * after side Changes reads, and its parsed definitions are kept under that revision's key. Undefined without one.
  */
 export function reviewDiffSource(review: ReviewGuide, filePath: string) {
+  // A worktree's explanation (docs/local-work.md): its listing's revision, pinned to the bytes each file had then, so
+  // its diffs read structure and since-viewed lines as Changes does. Comments stay GitHub's (threadSource).
+  if (isWorktreeUrl(review.prUrl) && review.local && review.baseSha && review.headSha) {
+    const blobSha = review.local.files.find((f) => f.path === filePath)?.blobSha;
+    const previous = review.changedFiles?.find((f) => f.filename === filePath)?.previousFilename;
+    return { url: review.prUrl, path: filePath, previousPath: previous, baseSha: review.baseSha, headSha: review.headSha, ...(blobSha ? { blobSha } : {}) };
+  }
   const source = threadSource(review, filePath);
   const previous = review.changedFiles?.find((f) => f.filename === filePath)?.previousFilename;
   const baseSha = source?.baseSha ?? review.baseSha;

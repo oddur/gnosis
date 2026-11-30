@@ -539,6 +539,8 @@ export interface SendSlideChatRequest {
   anchorHunks?: Record<string, number[]>;
   /** The revision the explanation was written at: the context is read there when it still can be. */
   revision?: { baseSha?: string; headSha?: string };
+  /** A worktree's explanation: the worktree state it was written at. Its context is that listing, or none. */
+  localState?: string;
   /** Tokens of PR context to send. */
   contextTokens?: number;
 }

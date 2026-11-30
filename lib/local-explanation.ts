@@ -114,6 +114,35 @@ export function chatPrivacy<T extends PrivacyInput & { blobSha?: string }>(
   return { files: files.filter((file) => !withheld.has(file.path)), withheld };
 }
 
+/**
+ * Why chat must not send the worktree file asked about, or undefined. Chat sends the file's whole new text, not only
+ * the lines it adds, so the secret rules run over all of it, as for a new file in Explain.
+ */
+export function chatFileReason(withheld: ReadonlyMap<string, string>, path: string, text: string | undefined) {
+  return withheld.get(path) ?? (text === undefined ? undefined : secretContentReason(text));
+}
+
+/**
+ * What a chat's context is cached under (lib/chat-context-definitions.ts): the PR revision, and for a worktree its
+ * state too, since its revision key stays when a file is edited.
+ */
+export const chatContextKey = (snapshot: {
+  url: string;
+  comparisonBase: string;
+  metadata: { headSha: string };
+  local?: { state: string };
+}) =>
+  `${snapshot.url}:${snapshot.comparisonBase}:${snapshot.metadata.headSha}${snapshot.local ? `:${snapshot.local.state}` : ''}`;
+
+/**
+ * The worktree listing an explanation's chat may use as context: only the one it was written from (the same worktree
+ * state). Otherwise none, and the topic's saved diff stands alone.
+ */
+export const explanationListing = <T extends { local: { state: string } }>(
+  listing: T | undefined,
+  state: string | undefined
+) => (listing && state && listing.local.state === state ? listing : undefined);
+
 /** One file of the comparison an explanation covers: the same key Viewed uses, so an edit changes it. */
 export interface LocalExplainedFile {
   path: string;
@@ -122,6 +151,8 @@ export interface LocalExplainedFile {
   previousPath?: string;
   /** The list could not hash this file, so its `changeId` is a one-off value that never compares equal. */
   unpinned?: boolean;
+  /** The Git blob SHA of the bytes explained: its diff's since-viewed lines compare those bytes. */
+  blobSha?: string;
 }
 
 /** The comparison's files as an explanation saves them. */
@@ -133,6 +164,7 @@ export function explainedFiles(
     changeId: file.changeId,
     ...(file.previousPath ? { previousPath: file.previousPath } : {}),
     ...(file.status !== 'deleted' && !file.blobSha ? { unpinned: true } : {}),
+    ...(file.status !== 'deleted' && file.blobSha ? { blobSha: file.blobSha } : {}),
   }));
 }
 

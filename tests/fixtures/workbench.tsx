@@ -1758,6 +1758,20 @@ if (new URLSearchParams(location.search).has('local-work')) {
         ],
       },
     };
+    // ?local-symbols too: the explanation was written after store.ts's edit (its bytes are blob d), and covers its
+    // added() hunk, so its diff marks the lines changed since the reader viewed the earlier version.
+    if (new URLSearchParams(location.search).has('local-symbols')) {
+      const store = localSymbolsFile(true);
+      const last = store.patch?.slice((store.patch.lastIndexOf('\n@@') + 1)) ?? '';
+      const [hunkHeader, ...lines] = last.split('\n');
+      const base = review.slides[0];
+      Object.assign(explained, {
+        baseSha: head('9'), headSha: head('5'),
+        changedFiles: [{ filename: store.path, status: 'modified', additions: store.additions, deletions: store.deletions }],
+        slides: [{ ...base, title: 'Replace gone with added', narrative: 'The store drops `gone` and adds `added`, which returns early on a random draw.', diffHunks: [{ ...base.diffHunks[0], filePath: store.path, hunkHeader, content: lines.join('\n'), renderedHtml: '' }], affectedFiles: [store.path], fileSummaries: [], inlineExplanations: [], explainer: undefined, reviewChecks: [] }],
+      });
+      explained.local?.files.push({ path: store.path, changeId: 'local-store-v2', blobSha: store.blobSha });
+    }
     const entry: ReviewHistoryEntry = { id: 'local-explained-review', prTitle: explained.prTitle, prUrl: url, author: '', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
     const listReviews = mocks.listReviews;
     const loadReview = mocks.loadReview;
