@@ -323,15 +323,30 @@ export function QueueSidebar({
   function toggleSection(section: SidebarSection) {
     save(withSectionToggled(latestLayout.current, section));
   }
+  /**
+   * After a destination is chosen in a picker, the narrow popover or the overlay, they close. This runs as the click
+   * bubbles, after the destination's own handler: closed in the capture phase, a real pointer click never reached a
+   * Local work row's handler, so the worktree did not open.
+   */
   function closeAfterNavigation(event: MouseEvent) {
     if ((event.target as HTMLElement).closest('[data-sidebar-destination], .saved-view-link')) {
       setMobileOpen(false);
       setViewsOpen(false);
       setLocalOpen(false);
       // Choosing a destination closes the overlay; the page it opens has its own layout.
-      if (overlay) closeOverlay();
+      if (overlay) {
+        refocus.current = true;
+        closeOverlay();
+      }
     }
   }
+  // Folding the overlay replaces the chosen button with the rail's; focus follows to the current destination.
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current || overlay) return;
+    refocus.current = false;
+    if (!document.activeElement || document.activeElement === document.body) focusDestination(sidebar.current);
+  }, [overlay]);
   const localShown =
     !!local && localWorkShown(layout, mode, { navigation: mobileOpen, localWork: collapsed && localOpen });
   // A hidden workspace tab runs this cleanup, so its poll stops too.
@@ -439,7 +454,7 @@ export function QueueSidebar({
               onOpenChange(false);
             }
           }}
-          onClickCapture={closeAfterNavigation}
+          onClick={closeAfterNavigation}
         >
           <div className="sidebar-popup-heading">
             <strong>{name}</strong>
@@ -460,7 +475,7 @@ export function QueueSidebar({
           aria-label="Workspace"
           data-collapsed={collapsed}
           data-mode={mode}
-          onClickCapture={overlay ? closeAfterNavigation : undefined}
+          onClick={overlay ? closeAfterNavigation : undefined}
           onBlur={(event) => {
             // Tabbing out of the overlay closes it, so focus never sits under the panel. Its menus and pickers keep it.
             if (!overlay) return;
@@ -517,7 +532,7 @@ export function QueueSidebar({
                   event.preventDefault();
                   toggle.current?.focus();
                 }}
-                onClickCapture={closeAfterNavigation}
+                onClick={closeAfterNavigation}
                 onKeyDownCapture={(event) => {
                   if (event.key === '\\' && (mac ? event.metaKey : event.ctrlKey) && !event.altKey && !event.shiftKey) {
                     event.preventDefault();

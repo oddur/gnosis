@@ -313,8 +313,27 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.app-titlebar [aria-label=Back]').click()");
     await wait("!!document.querySelector('.pr-summary-page')");
     assert.equal(await js("document.querySelector('.workbench-sidebar').dataset.mode"), 'rail');
+    // The rail's Local work picker opens a worktree as its row in the expanded sidebar does. A real pointer click:
+    // closing the picker before the row's own handler ran once swallowed it, which a scripted click() never showed.
+    await loadWorkbenchPage(win, url + '?polish&local-work');
+    await waitForWorkbenchQueue(win.webContents);
+    await click('[aria-label="Collapse sidebar"]');
+    const press = async (selector: string) => {
+      const point = await js<{ x: number; y: number }>(
+        `(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.round(r.x+Math.min(40,r.width/2)),y:Math.round(r.y+r.height/2)}})()`
+      );
+      win.webContents.sendInputEvent({ type: 'mouseDown', ...point, button: 'left', clickCount: 1 });
+      win.webContents.sendInputEvent({ type: 'mouseUp', ...point, button: 'left', clickCount: 1 });
+    };
+    await press('.sidebar-local-trigger');
+    await wait("!!document.querySelector('.sidebar-local-popup [data-local-worktree$=\"/command-queue\"]')");
+    await press('.sidebar-local-popup [data-local-worktree$="/command-queue"]');
+    await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
+    await wait("!document.querySelector('.sidebar-local-popup')");
+    await wait("document.activeElement === document.querySelector('.local-workspace h1')");
+    await click('[aria-label="Expand sidebar"]');
     console.log(
-      'Sidebar passed: section and rail persistence, the rail on PR and worktree pages, overlay, queue state, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
+      'Sidebar passed: section and rail persistence, the rail Local work picker, the rail on PR and worktree pages, overlay, queue state, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
     );
     app.exit(0);
   } catch (error) {
