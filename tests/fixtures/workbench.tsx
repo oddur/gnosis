@@ -1636,6 +1636,31 @@ if (new URLSearchParams(location.search).has('local-work')) {
       ] },
     ],
   };
+  // Last activity, for the sidebar's order: the most recent five show, detached ones fold.
+  const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+  const activity: Record<string, number> = { 'command-queue': 2, 'agent-7f3a': 5, 'fix-0': 10, 'retry-limits': 60, 'docs-refresh': 2 * 1440, engine: 3 * 1440 };
+  for (const worktree of localWork.repos[0].worktrees) {
+    const minutes = activity[worktree.path.split('/').pop() ?? ''];
+    if (minutes !== undefined) worktree.activity = minutesAgo(minutes);
+  }
+  // ?local-work-many: a clone with many agents' worktrees, as a busy machine has. Some sit in the clone's ignored
+  // .claude/worktrees folder, some are detached bt.agent-* checkouts.
+  if (new URLSearchParams(location.search).has('local-work-many'))
+    for (let i = 0; i < 34; i++) {
+      const kind = i % 3;
+      const name = kind === 0 ? `agent-${i}` : kind === 1 ? `bt.agent-${i.toString(16)}` : `feature-${i}`;
+      localWork.repos[0].worktrees.push({
+        path: kind === 0 ? `/Users/dev/src/engine/.claude/worktrees/${name}` : `/Users/dev/src/engine-wt/${name}`,
+        ...(kind === 1 ? {} : { branch: kind === 0 ? `agent/${name}` : `lane/${name}` }),
+        head: head('9'),
+        main: false,
+        detached: kind === 1,
+        ...(kind === 0 ? { ignored: true } : {}),
+        status: { ...clean, oid: head('9'), ...(i % 4 === 0 ? { changed: 2 } : {}) },
+        base: { ref: 'origin/main', ahead: i % 5, behind: 0 },
+        activity: minutesAgo(30 + i * 37),
+      });
+    }
   // The fixture's PRs date from 2026-10-22: keep them listed, so PR #150's row shows its local badge (phase 3).
   if (!sessionStorage.getItem('fixture-inactivity-days')) prefs = { ...prefs, prInactivityDays: 0 };
   // With ?overview, the Overview's PR #321 has local work too, so its Overview row shows the badge.

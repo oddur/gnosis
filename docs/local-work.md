@@ -164,6 +164,27 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
   older version.
   Anything else (Uncommitted, another base, an edited file, a deleted file) keeps its own key.
 
+## The worktree list (after phase 4)
+
+A clone used by agents can have a hundred worktrees. The list is built for that (`listWorktrees`, `lib/local-work.ts`):
+
+- **Rows go by folder**, relative to the folder that holds the main clone (`gnosis-wt/local-work-explain`), or the
+  clone's own folder name (`gnosis`). The parent path gives way first when the row is narrow. The branch is quiet
+  second text, left out when it repeats the folder name or does not fit. The full path is in the row's title and at
+  the top of its context menu.
+- **Newest activity first.** Activity is the latest of the HEAD commit's committer date, the index file's mtime and
+  the mtimes of the changed and untracked paths `git status` already listed (at most 50 per worktree, no tree walk;
+  `lastActivity`, `statusPaths`). Commit dates are cached per HEAD, so a poll adds no Git process for an unchanged
+  HEAD. Work in progress before clean is only the tiebreak. The order can change between polls when you edit a
+  worktree; that is the point (the one you touched last rises), and rows only move when activity changes.
+- **Five show.** The rest fold under "N more" ("Show fewer" once open). Detached worktrees always fold. The open
+  worktree always shows, even when it would fold, is hidden or is ignored. This replaces the old "N up to date" fold.
+- **Ignored worktrees.** A worktree inside the main clone whose folder the clone ignores (`.claude/worktrees/…`,
+  `.worktrees/…`) is left out until the repository's "N ignored · Show" (then "Hide N ignored"). One
+  `git check-ignore --stdin -z` per repository marks them; folders outside the clone are never ignored. The choice is
+  saved per repository in `localStorage` and shared by every window, like hidden worktrees. There is no global
+  setting.
+
 ## Phase 4: explanations
 
 - **On demand.** The worktree's Explanation tab offers "Explain…". Nothing is briefed: local subjects never enter the

@@ -2102,6 +2102,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           local={localWork && (
             <LocalWorkNav
               snapshot={localWork}
+              open={worktree?.path}
               watchedRepos={prefs?.watchedRepos ?? []}
               onOpen={(target) => {
                 // A branch with an open PR is one subject with it: the PR, in the local branch scope.

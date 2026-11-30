@@ -142,23 +142,26 @@ void app.whenReady().then(async () => {
     await capture('zoom');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
     win.webContents.setZoomFactor(1);
-    // Local work (docs/local-work.md): repositories with a linked clone, active worktrees first, clean ones folded.
+    // Local work (docs/local-work.md): repositories with a linked clone, recent worktrees first, the rest folded.
     await loadWorkbenchPage(win, url + '?polish&local-work');
     await waitForWorkbenchQueue(win.webContents);
     await wait("document.querySelectorAll('.sidebar-group-local .local-work-repo').length===2");
     assert.equal(await js("document.querySelector('.sidebar-group-local .sidebar-group-toggle').textContent"), 'Local work');
     // Showing the section asks for a status pass.
     await wait("window.fixtureLocalWork.refreshes.includes('open')");
-    const rows = () => js<string[]>("Array.from(document.querySelectorAll('.local-work-repo')[0].querySelectorAll('.local-work-worktree')).filter(el=>el.checkVisibility()).map(el=>el.querySelector('.sidebar-label').textContent)");
-    assert.deepEqual(await rows(), ['agent-7f3a', 'command-queue-backpressure', 'fix-0', 'retry-limits']);
-    assert.equal(await js("document.querySelector('.local-work-clean-toggle').textContent"), '2 up to date');
+    const rows = () => js<string[]>("Array.from(document.querySelectorAll('.local-work-repo')[0].querySelectorAll('.local-work-worktree')).filter(el=>el.checkVisibility()).map(el=>el.querySelector('.local-work-folder').textContent)");
+    // Rows go by folder, newest activity first; five show, and the detached agent folds.
+    assert.deepEqual(await rows(), ['engine-wt/command-queue', 'engine-wt/fix-0', 'engine-wt/retry-limits', 'engine-wt/docs-refresh', 'engine']);
+    assert.equal(await js("document.querySelector('[data-local-worktree$=\"/command-queue\"] .local-work-branch').textContent"), 'command-queue-backpressure');
+    assert.equal(await js("document.querySelector('.local-work-more-toggle').textContent"), '1 more');
     assert.equal(await js("!!document.querySelector('[data-local-worktree$=\"/gone\"]')"), false, 'prunable worktrees are not listed');
     const queueRow = '[data-local-worktree$="/command-queue"]';
     assert.equal(await js(`document.querySelector('${queueRow} .local-work-ahead').textContent`), '3');
     assert.equal(await js(`!!document.querySelector('${queueRow} .local-work-dirty')`), true);
+    await click('.local-work-more-toggle');
     assert.equal(await js("document.querySelector('[data-local-worktree$=\"/agent-7f3a\"] .local-work-state').textContent"), 'detached');
-    await click('.local-work-clean-toggle');
-    assert.deepEqual((await rows()).slice(4), ['docs-refresh', 'main']);
+    assert.deepEqual((await rows()).slice(5), ['/private/tmp/agent-7f3a']);
+    assert.equal(await js("document.querySelector('.local-work-more-toggle').textContent"), 'Show fewer');
     await capture('local-work');
     // Hide a worktree from its menu, then show it again.
     await js(`(()=>{const r=document.querySelector('${queueRow}').getBoundingClientRect();document.querySelector('${queueRow}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:r.x+20,clientY:r.y+10}))})()`);
@@ -238,6 +241,18 @@ void app.whenReady().then(async () => {
     await js("Array.from(document.querySelectorAll('.local-workspace-explanation .explanation-status button')).find(b=>b.textContent==='Update explanation').click()");
     await wait("document.querySelectorAll('.explanation-privacy li').length===3");
     assert.equal(await js("Array.from(document.querySelectorAll('.explanation-privacy input')).some(i=>i.checked)"), false);
+    // Many worktrees: five recent rows, one fold, and the clone's ignored .claude/worktrees left out until shown.
+    await loadWorkbenchPage(win, url + '?polish&local-work&local-work-many');
+    await wait("document.querySelectorAll('.sidebar-group-local .local-work-repo').length===2");
+    assert.equal((await rows()).length, 5);
+    assert.equal(await js("document.querySelector('.local-work-more-toggle').textContent"), '23 more');
+    assert.equal(await js("document.querySelector('.local-work-ignored').textContent"), '12 ignored · Show');
+    await capture('local-work-many');
+    await click('.local-work-ignored');
+    await wait("document.querySelector('.local-work-ignored')?.textContent==='Hide 12 ignored'");
+    assert.ok((await rows()).includes('engine/.claude/worktrees/agent-0'), 'a recent ignored worktree shows once asked');
+    await click('.local-work-ignored');
+    await wait("document.querySelector('.local-work-ignored')?.textContent==='12 ignored · Show'");
     console.log(
       'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
     );

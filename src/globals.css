@@ -5586,12 +5586,20 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .local-work-dirty { flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--color-warning); }
 .local-work-state ~ .local-work-dirty,.local-work-ahead ~ .local-work-dirty { margin-left:0; }
 .local-work-worktree > .sidebar-label { flex:1 1 auto; }
-.workbench-sidebar .local-work-clean-toggle,.sidebar-popup .local-work-clean-toggle,
+.workbench-sidebar .local-work-more-toggle,.sidebar-popup .local-work-more-toggle,
 .workbench-sidebar .local-work-hidden,.sidebar-popup .local-work-hidden,
 .workbench-sidebar .local-work-link,.sidebar-popup .local-work-link { width:100%;min-height:28px;padding:4px 8px 4px 16px;gap:6px;font-size:var(--type-caption);color:var(--muted-foreground); }
-.local-work-clean-toggle > svg { flex-shrink:0;transition:transform .15s cubic-bezier(0.16, 1, 0.3, 1); }
-.local-work-clean-toggle[aria-expanded=true] > svg { transform:rotate(90deg); }
-.local-work-clean:not([hidden]) { display:flex;flex-direction:column;gap:2px; }
+.local-work-more-toggle > svg { flex-shrink:0;transition:transform .15s cubic-bezier(0.16, 1, 0.3, 1); }
+.local-work-more-toggle[aria-expanded=true] > svg { transform:rotate(-90deg); }
+.local-work-more:not([hidden]) { display:flex;flex-direction:column;gap:2px; }
+/* Rows go by folder. The folder's own name stays readable; its parent path gives way first. The branch is quiet
+   second text that drops (to a hidden second line) when the row has no room for it. */
+.local-work-worktree > .local-work-names { display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;height:1lh;overflow:hidden;min-width:0; }
+.local-work-folder { display:flex;min-width:0;max-width:100%; }
+.local-work-folder-parent { flex:0 1000 auto;min-width:1ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground); }
+.local-work-folder-name { flex:0 0 auto;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.local-work-branch { flex:0 1 auto;min-width:6ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--type-caption);color:var(--muted-foreground);font-weight:400; }
+.local-work-menu-path { max-width:360px;padding:6px 8px 4px;font-family:var(--font-mono);font-size:var(--type-caption);color:var(--muted-foreground);overflow-wrap:anywhere; }
 .workbench-sidebar .local-work-link,.sidebar-popup .local-work-link { margin-top:4px;padding-left:8px; }
 .local-work-empty,.local-work-error { margin:0;padding:4px 8px 4px 16px;font-size:var(--type-caption);color:var(--muted-foreground);overflow-wrap:anywhere; }
 .local-work-error { color:var(--destructive); }
