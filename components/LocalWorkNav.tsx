@@ -46,11 +46,14 @@ export interface LocalWorkTarget {
 export function LocalWorkNav({
   snapshot,
   watchedRepos,
+  current,
   onOpen,
   onLinkClone,
 }: {
   snapshot: LocalWorkSnapshot | undefined;
   watchedRepos: readonly string[];
+  /** The path of the worktree on screen, marked as the current destination. */
+  current?: string;
   onOpen: (target: LocalWorkTarget) => void;
   onLinkClone: () => void;
 }) {
@@ -66,6 +69,7 @@ export function LocalWorkNav({
           repo={repo}
           name={short.get(repo.repo) ?? repo.repo}
           hidden={hidden}
+          current={current}
           onOpen={onOpen}
         />
       ))}
@@ -106,18 +110,26 @@ function LocalWorkRepoGroup({
   repo,
   name,
   hidden,
+  current,
   onOpen,
 }: {
   repo: LocalWorkRepo;
   name: string;
   hidden: ReadonlySet<string>;
+  current?: string;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
   const groups = groupWorktrees(repo.repo, repo.worktrees, hidden);
   const [cleanOpen, setCleanOpen] = useSessionToggle(`local-work-clean:${repo.repo}`);
   const cleanId = useId();
   const row = (worktree: LocalWorktree) => (
-    <WorktreeRow key={worktree.path} repo={repo.repo} worktree={worktree} onOpen={onOpen} />
+    <WorktreeRow
+      key={worktree.path}
+      repo={repo.repo}
+      worktree={worktree}
+      current={worktree.path === current}
+      onOpen={onOpen}
+    />
   );
   return (
     <section className="local-work-repo" aria-label={repo.repo}>
@@ -178,10 +190,12 @@ function LocalWorkRepoGroup({
 function WorktreeRow({
   repo,
   worktree,
+  current,
   onOpen,
 }: {
   repo: string;
   worktree: LocalWorktree;
+  current: boolean;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -207,7 +221,8 @@ function WorktreeRow({
             ref={button}
             data-sidebar-destination
             data-local-worktree={worktree.path}
-            className="local-work-worktree"
+            className={`local-work-worktree${current ? ' active' : ''}`}
+            aria-current={current ? 'page' : undefined}
             aria-label={`${label}${summary ? `, ${summary}` : ', up to date'}${states.length ? `, ${states.join(', ')}` : ''}`}
             title={detail}
             onClick={() => onOpen({ repo, path: worktree.path })}
