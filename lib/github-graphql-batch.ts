@@ -184,3 +184,80 @@ export async function readBlobs(client: Octokit, requests: readonly BlobRequest[
   }
   return answers;
 }
+
+/** `history(path:)` connections per query. Each walks the commit graph for one path, so a query keeps few. */
+export const HISTORY_PATHS_PER_QUERY = 20;
+
+export type PathHistory = ({ oid: string; committedDate: string } | null)[];
+/**
+ * `failed`: GitHub could not answer this path; read it another way. `limited`: its query was rate-limited, or not sent
+ * after a rate limit. `absent`: the commit does not exist.
+ */
+export type PathHistoryAnswer = PathHistory | 'failed' | 'limited' | 'absent';
+
+/**
+ * Each path's history from `commit`, newest first, at most `first` commits per path and none committed before
+ * `since` when given: aliased `history(path:, first:, since:)` connections on one commit, 20 per query and two
+ * queries at once, answers in `paths` order. `Commit.history` is non-null, so an error in one alias nulls the whole commit object: every path of
+ * that query answers `failed`, as do those of a query that failed outright. After a rate limit no query starts; the
+ * paths it covers answer `limited` and the answers already read stand. Throws only the abort when `signal` is aborted.
+ */
+export async function readPathHistories(
+  client: Octokit,
+  owner: string,
+  repo: string,
+  commit: string,
+  paths: readonly string[],
+  { first, since, signal }: { first: number; since?: string; signal?: AbortSignal }
+): Promise<PathHistoryAnswer[]> {
+  const answers = new Array<PathHistoryAnswer>(paths.length);
+  const indexed = paths.map((path, index) => ({ path, index }));
+  type Response = { repository?: { at?: Record<string, { nodes?: PathHistory | null } | null> | null } | null };
+  let limited = false;
+  await mapBounded(chunked(indexed, HISTORY_PATHS_PER_QUERY), QUERIES_AT_ONCE, async (batch) => {
+    signal?.throwIfAborted();
+    const settle = (answer: (h: number) => PathHistoryAnswer) => {
+      for (const [h, { index }] of batch.entries()) answers[index] = answer(h);
+    };
+    if (limited) {
+      settle(() => 'limited');
+      return;
+    }
+    const fields = batch
+      .map(
+        ({ path }, h) =>
+          `h${h}: history(path:${JSON.stringify(path)}, first:${first}${since ? `, since:${JSON.stringify(since)}` : ''}) { nodes { oid committedDate } }`
+      )
+      .join(' ');
+    let answer: AliasedAnswer<Response>;
+    try {
+      answer = await aliasedGraphql<Response>(
+        client,
+        `query($owner:String!,$name:String!){ rateLimit { cost } repository(owner:$owner,name:$name){
+          at: object(expression:${JSON.stringify(commit)}) { ... on Commit { ${fields} } }
+        } }`,
+        { owner, name: repo, ...(signal ? { request: { signal } } : {}) }
+      );
+    } catch (error) {
+      signal?.throwIfAborted();
+      // Only this query's own rate limit makes its paths `limited`; any other failure is `failed`.
+      const ownLimit = !!githubRateLimit(error);
+      limited ||= ownLimit;
+      settle(() => (ownLimit ? 'limited' : 'failed'));
+      return;
+    }
+    const at = answer.data.repository?.at;
+    // An error at the commit, under it, or above it (the repository) leaves no alias of this query sound.
+    const broken =
+      at === undefined || answer.errorPaths.some((p) => p[0] === 'repository' && (p.length === 1 || p[1] === 'at'));
+    if (broken || at === null) {
+      settle(() => (broken ? 'failed' : 'absent'));
+      return;
+    }
+    settle((h) => {
+      const nodes = at[`h${h}`]?.nodes;
+      return Array.isArray(nodes) ? nodes : 'failed';
+    });
+  });
+  return answers;
+}
