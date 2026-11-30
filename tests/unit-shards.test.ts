@@ -97,20 +97,14 @@ void test('checks.yml gates the heavy jobs on the one `heavy` output, and the na
   const on = (parse(workflow) as { on: { pull_request: { types: string[] }; workflow_dispatch?: unknown } }).on;
   assert.ok(on.pull_request.types.includes('labeled') && on.pull_request.types.includes('unlabeled'));
   assert.ok('workflow_dispatch' in on);
-  for (const name of ['browser', 'unit-windows'])
+  for (const name of ['browser', 'unit-windows', 'package'])
     assert.match(jobs[name].if ?? '', /needs\.changes\.outputs\.heavy != 'false'/, name);
   assert.match(jobs['native-browser'].if ?? '', /needs\.changes\.outputs\.native != 'false'/);
-  for (const [name, linux] of [
-    ['check', 'ubuntu-latest'],
-    ['package', 'ubuntu-24.04'],
-  ] as const) {
-    assert.equal(
-      jobs[name].strategy?.matrix?.os,
-      `\${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["${linux}"]' || '["${linux}","macos-latest","windows-latest"]') }}`,
-      name
-    );
-    assert.doesNotMatch(jobs[name].if ?? '', /heavy/, `${name} runs its Linux row in the light set`);
-  }
+  assert.equal(
+    jobs.check.strategy?.matrix?.os,
+    `\${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}`
+  );
+  assert.doesNotMatch(jobs.check.if ?? '', /heavy/, 'Check runs its Linux row in the light set');
   for (const name of ['extension', 'site']) assert.doesNotMatch(jobs[name].if ?? '', /heavy|native/, name);
 });
 

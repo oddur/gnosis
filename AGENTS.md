@@ -16,7 +16,7 @@
   - `npm run test:perf`;
   - the conflict lab or resolver audit;
   - any repeated or looped run.
-- **PR CI runs the light set:** `Check (ubuntu-latest)` (TypeScript, unit tests, startup bundle, Electron smoke), `Package (ubuntu-24.04)`, and the website and extension builds when they change. The browser suites, the Windows unit tests, and Check and Package on macOS and Windows run on `main` after the merge. Add the `full-ci` label to run them on the PR too, for a change to platform code, packaging, the browser suites or CI ([details](docs/continuous-integration.md#labels)).
+- **PR CI runs the light set:** `Check (ubuntu-latest)` (TypeScript, unit tests, startup bundle, Electron smoke), and the website and extension builds when they change. The browser suites, the Windows unit tests, Check on macOS and Windows, and Package on every platform run on `main` after the merge. Add the `full-ci` label to run them on the PR too, for a change to platform code, packaging, the browser suites or CI ([details](docs/continuous-integration.md#labels)).
 - **A red `main` comes first:** fix it, or revert the PR that broke it, before you merge anything else.
 - **Push once per round:** batch the fixes from one review into a single push, and don't update a PR from `main` while its CI is running. Each push cancels the run in progress, and its runner time is lost.
 - **Push the branch and let CI run them:** the PR's run with `full-ci`, or `main`'s run after the merge ([list](docs/continuous-integration.md)). To reproduce a flaky failure, rerun the job or add diagnostics. Don't loop it locally.

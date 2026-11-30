@@ -27,9 +27,9 @@ concurrency:
 jobs:
   changes:
     # What this run needs. `heavy` decides between the light set and the full set: a pull request runs only the light
-    # set (Check and Package on Linux, the website and extension builds) unless it has the `full-ci` label. A push to
-    # main and a manual run run the full set: the Linux browser shards, the Windows unit tests, Check and Package on
-    # macOS and Windows, and the macOS and Windows browser suites. The `native-ci` label adds only the macOS and
+    # set (Check on Linux, the website and extension builds) unless it has the `full-ci` label. A push to main and a
+    # manual run run the full set: the Linux browser shards, the Windows unit tests, Check on macOS and Windows, Package
+    # on every platform, and the macOS and Windows browser suites. The `native-ci` label adds only the macOS and
     # Windows browser suites to the light set. Labels are read from the API when the job runs, so re-running all jobs
     # after a label change is also enough. If they can't be read, everything runs.
     # The files a run changes decide which parts run: the app's checks, the website build and the browser extension
@@ -417,18 +417,18 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
   package:
+    # In the full set only (`heavy`): a pull request runs only the fast checks.
     name: Package (${{ matrix.os }})
     needs: changes
     # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
-    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Match release packaging: the RPM maker needs the older rpmbuild layout. macOS and Windows are in the full set
-        # only (`heavy`). A failed gate leaves no output: all three run.
-        os: ${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
+        # Match release packaging: the RPM maker needs the older rpmbuild layout.
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     env:
       # PR builds must not use signing, notarization, publishing, or OAuth secrets.
       APPLE_TEAM_ID: ''

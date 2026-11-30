@@ -2,16 +2,16 @@
 
 Pull requests run a light set of checks. The heavy suites run on every push to `main`, after the merge, and a release ships only a commit whose `main` run passed. A PR can opt into the heavy suites with a label.
 
-| Check                                                       | Pull request (light set) | `main`, manual run, or PR with `full-ci` (full set) |
-| ----------------------------------------------------------- | ------------------------ | --------------------------------------------------- |
-| `Check (ubuntu-latest)`: TypeScript and unit tests          | Yes                      | Yes                                                 |
-| Startup bundle, shard verification, Electron smoke          | Linux                    | Linux; Electron smoke on all platforms              |
-| `Package (ubuntu-24.04)`: unsigned Linux app and installers | Yes                      | Yes                                                 |
-| Website, Browser extension                                  | When they change         | When they change (Website on PRs only)              |
-| Linux browser suites, `Browser (shard n/6)`                 | No                       | Yes                                                 |
-| Windows unit tests, `Unit tests (windows-latest n/2)`       | No                       | Yes                                                 |
-| `Check` and `Package` on macOS and Windows                  | No                       | Yes                                                 |
-| macOS and Windows browser suites                            | Only with `native-ci`    | Yes (PR: 2 / 5 shards; `main`: 4 / 5 shards)        |
+| Check                                                 | Pull request (light set) | `main`, manual run, or PR with `full-ci` (full set) |
+| ----------------------------------------------------- | ------------------------ | --------------------------------------------------- |
+| `Check (ubuntu-latest)`: TypeScript and unit tests    | Yes                      | Yes                                                 |
+| Startup bundle, shard verification, Electron smoke    | Linux                    | Linux; Electron smoke on all platforms              |
+| `Package`: unsigned app and installers, all platforms | No                       | Yes                                                 |
+| Website, Browser extension                            | When they change         | When they change (Website on PRs only)              |
+| Linux browser suites, `Browser (shard n/6)`           | No                       | Yes                                                 |
+| Windows unit tests, `Unit tests (windows-latest n/2)` | No                       | Yes                                                 |
+| `Check` on macOS and Windows                          | No                       | Yes                                                 |
+| macOS and Windows browser suites                      | Only with `native-ci`    | Yes (PR: 2 / 5 shards; `main`: 4 / 5 shards)        |
 
 The table is for a change to the app; see [What each change runs](#what-each-change-runs) for changes that touch only docs, the website or the browser extension. You can start the full set on any branch by hand (Actions, Checks, Run workflow).
 
@@ -121,7 +121,7 @@ CI=true npm run test:browser:docker -- --diff-gaps    # the same, report-only, a
 
 ## Downloadable builds
 
-Every run that changes the app builds with `npm run make` and uploads `gnosis-unsigned-<OS>-<architecture>-<commit>` artifacts for seven days. A PR builds Linux only; the full set builds all three. Artifacts contain the platform's normal distributables: macOS ZIP/DMG, Windows Squirrel installer files, or Linux DEB/RPM. Linux packaging uses Ubuntu 24.04, matching the release workflow's RPM requirement.
+Every full-set run that changes the app builds with `npm run make` and uploads `gnosis-unsigned-<OS>-<architecture>-<commit>` artifacts for seven days. A PR builds them only with `full-ci`. Artifacts contain the platform's normal distributables: macOS ZIP/DMG, Windows Squirrel installer files, or Linux DEB/RPM. Linux packaging uses Ubuntu 24.04, matching the release workflow's RPM requirement.
 
 These preview builds are unsigned and do not use signing, notarization, publishing, or GitHub OAuth secrets. OS security prompts can differ from released builds; GitHub's device login remains available. The workflow does not publish a release or update the Homebrew tap. Signing and publishing stay in the Release workflow.
 
