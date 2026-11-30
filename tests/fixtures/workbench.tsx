@@ -1667,6 +1667,53 @@ if (new URLSearchParams(location.search).has('local-work')) {
     },
     onLocalWorkChanged: () => () => {},
   });
+  // A saved explanation of the command-queue worktree (docs/local-work.md, item 6), with files left out for privacy
+  // and by you. `local-explained` shows it; the worktree's state then differs, so the banner counts what changed.
+  if (new URLSearchParams(location.search).has('local-explained')) {
+    const folder = '/Users/dev/src/engine-wt/command-queue';
+    const url = `local:${folder}#worktree`;
+    const changes = localChanges({ repo: 'klang/engine', path: folder, scope: 'branch', base: { kind: 'default' } });
+    fixtureLocalWork.requests.length = 0;
+    const explained: ReviewGuide = {
+      ...review,
+      reviewId: 'local-explained-review',
+      prUrl: url,
+      prTitle: 'command-queue-backpressure',
+      prDescription: 'Local work on command-queue-backpressure, compared with origin/main.',
+      snapshot: undefined,
+      local: {
+        repo: 'klang/engine', path: folder, base: { kind: 'default' }, baseLabel: 'origin/main', from: changes.local.from,
+        head: changes.local.head, branch: 'command-queue-backpressure', state: 'disk-0',
+        // src/new.ts was edited and src/old.ts restored since: two files changed.
+        files: [{ path: 'src/worker.ts', changeId: 'local-worker-v1' }, { path: 'src/new.ts', changeId: 'local-new-v0' }, { path: 'src/old.ts', changeId: 'local-old-v1' }, { path: 'src/gone.ts', changeId: 'local-gone-v1' }],
+        leftOut: [
+          { path: '.env.local', reason: 'Secret-like file name (.env*)', privacy: true },
+          { path: 'scripts/deploy.sh', reason: 'Looks like it contains a GitHub token', privacy: true },
+          { path: 'CHANGELOG.md', reason: 'Excluded by you' },
+        ],
+      },
+    };
+    const entry: ReviewHistoryEntry = { id: 'local-explained-review', prTitle: explained.prTitle, prUrl: url, author: '', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
+    const listReviews = mocks.listReviews;
+    const loadReview = mocks.loadReview;
+    const getExplanationSetup = mocks.getExplanationSetup;
+    Object.assign(mocks, {
+      listReviews: async () => [...(await listReviews()), entry],
+      loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
+      getExplanationSetup: async (request: GenerateReviewRequest) => {
+        if (!request.localWork) return getExplanationSetup(request);
+        const file = (filename: string, privacy?: string) => ({
+          ...explanationFile({ filename, status: 'added', additions: 3, deletions: 0 }, filename, `local:${folder}`),
+          ...(privacy ? { privacy } : {}),
+        });
+        return {
+          title: 'command-queue-backpressure', repository: `local:${folder}`, restored: false, localState: fixtureLocalWork.state,
+          options: normalizeExplanationOptions({}),
+          files: [file('src/worker.ts'), file('src/new.ts'), file('src/old.ts'), file('.env.local', 'Secret-like file name (.env*)'), file('scripts/deploy.sh', 'Looks like it contains a GitHub token'), file('assets/logo.bin', 'Could not be checked for secrets (binary, large, or unreadable)')],
+        };
+      },
+    });
+  }
 }
 const fixtureFileContents = mocks.getPrChangeFile;
 Object.defineProperty(window, 'electronAPI', {

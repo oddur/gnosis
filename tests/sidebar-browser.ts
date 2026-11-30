@@ -186,6 +186,20 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.local-on-disk')");
     await click('.local-workspace-back');
     await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
+    // Phase 4: a saved local explanation shows the files changed since, and the files it left out with reasons.
+    await loadWorkbenchPage(win, url + '?polish&local-work&local-explained');
+    await wait(`!!document.querySelector('${queueRow}')`);
+    await click(queueRow);
+    await wait("Array.from(document.querySelectorAll('.local-workspace [role=tab]')).some(t=>t.textContent==='Explanation')");
+    await js("Array.from(document.querySelectorAll('.local-workspace [role=tab]')).find(t=>t.textContent==='Explanation').click()");
+    await wait("document.querySelector('.local-workspace-explanation .explanation-status')?.textContent.startsWith('2 files changed since')");
+    await wait("!!document.querySelector('.local-workspace-explanation .explanation-left-out-files')");
+    assert.equal(await js("document.querySelector('.explanation-left-out-files summary').textContent"), '3 files left out · 2 for privacy');
+    assert.equal(await js("document.querySelectorAll('.explanation-left-out-files li[data-privacy]').length"), 2);
+    // Update opens the Explain dialog first: files left out for privacy are listed, unchecked.
+    await js("Array.from(document.querySelectorAll('.local-workspace-explanation .explanation-status button')).find(b=>b.textContent==='Update explanation').click()");
+    await wait("document.querySelectorAll('.explanation-privacy li').length===3");
+    assert.equal(await js("Array.from(document.querySelectorAll('.explanation-privacy input')).some(i=>i.checked)"), false);
     console.log(
       'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work.'
     );

@@ -120,3 +120,34 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
   uncommitted").
 - `LocalChanges.local.from`, `head`, `branch` and `baseLabel` describe the comparison an explanation covers
   (phase 4). `local.state` is the staleness key for the "files changed since" banner.
+
+## Phase 4: explanations
+
+- **On demand.** The worktree's Explanation tab offers "Explain…". Nothing is briefed: local subjects never enter the
+  queue, and the briefing scheduler also skips `local` subjects explicitly. An explanation always covers the Branch
+  scope with the base chosen in the header.
+- **Pipeline.** The request carries `localWork: { repo, path, base, state?, update? }` with the worktree url as
+  `prUrl`. `prepareReviewSource` routes worktree urls to `src/worktree-diff-source.ts`, a `DiffSource` over the same
+  inventory Changes shows (`getLocalWorkChanges`): its patches as a Git-format diff, and file contents through the
+  pinned `file()` reads. Tool mode is always off, so the model cannot read the worktree itself.
+- **Privacy** (`lib/local-explanation.ts`). Untracked files are checked by name (`.env*`, `*.pem`, `*.key`, SSH keys,
+  `credentials*`, `*.p12`, `*.pfx`, keystores, `.netrc`/`.npmrc`/`.pypirc`/`.pgpass`) and by content (private key
+  headers, AWS, GitHub, Slack, Stripe live, Google, Anthropic, OpenAI and npm tokens). An untracked file with no text
+  patch (binary, over 1 MB, not UTF-8) is left out as "could not be checked". A file the inventory could not pin
+  (no content hash) is always left out, even if included. Withheld files are not in the diff, their contents are never
+  read (also not as neighbours), and the prompt does not name them.
+- **Explain dialog.** The existing setup dialog, with "N files left out for privacy" listed first and Choose files
+  open. A flagged file is included only by its own checkbox; Include all skips it, and a choice restored from an
+  earlier explanation does not carry over. The dialog pins the worktree state it listed; generation refuses a worktree
+  that moved since ("Open Explain again").
+- **Saved with the explanation** (`ReviewGuide.local`): base, `from`, the worktree state, each file's `changeId`, and
+  every left-out file with its reason. The overview's "N files left out · M for privacy" note lists them.
+- **Stale banner.** When `getLocalWorkState` differs from the saved state, the tab reads the Branch inventory for the
+  explanation's base and counts files whose `changeId` differs, plus files added or gone: "N files changed since ·
+  Update explanation". It checks on open, on focus and every 60 s while shown.
+- **Update.** Opens the dialog, then generates with `update`. On the two-phase path, sections whose files all have
+  the same `changeId` and whose hunks are still exactly current hunks are kept as written. Only the remaining hunks
+  are planned and written; the overview is written again over all sections. "Other changes", sections with Focused
+  slices, a different base, and the single-shot path write everything again (fail closed).
+- **Reading.** The Explanation tab renders through `PrExplanation` and `ReviewPage`, like a PR. Comments and Submit
+  review are off for worktree urls (line notes are phase 5).
