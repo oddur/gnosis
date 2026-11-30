@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 /**
  * Runs Git for Local work (main process only). It never prompts, takes no optional locks (so `git status` does not
@@ -57,7 +58,9 @@ export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGit
         }
         const detail =
           error.code === 'ENOENT'
-            ? `Cannot open ${cwd}.`
+            ? existsSync(cwd)
+              ? 'Git isn’t installed or isn’t on PATH.'
+              : `Cannot open ${cwd}.`
             : error.killed
               ? 'Git took too long to answer.'
               : stderr.toString('utf8').trim().split('\n').at(-1);
@@ -75,13 +78,15 @@ export function createLimiter(count: number) {
   let active = 0;
   const waiting: (() => void)[] = [];
   return async <T>(task: () => Promise<T>): Promise<T> => {
+    // A finishing task hands its slot straight to the next waiter, so no new caller can take it in between.
     if (active >= count) await new Promise<void>((resolve) => waiting.push(resolve));
-    active++;
+    else active++;
     try {
       return await task();
     } finally {
-      active--;
-      waiting.shift()?.();
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
   };
 }
