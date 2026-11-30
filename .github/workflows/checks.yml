@@ -2,30 +2,42 @@ name: Checks
 
 on:
   pull_request:
-    # ready_for_review: a draft marked ready runs again, now with the macOS and Windows suites (see `changes`).
-    types: [opened, synchronize, reopened, ready_for_review]
+    # labeled and unlabeled: adding or removing `full-ci` or `native-ci` starts a run with the new set (see `changes`).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push supersedes the older run on the same PR or on main. Each main commit contains every earlier
-# one (squash merges), so the newest run still checks them all, and the account's 5 concurrent macOS
-# runners are not spent on a commit that is already behind.
+# A newer push to a PR supersedes the PR's older run. Every push to main finishes its run: the heavy suites run only
+# there, so each merged commit needs its own result (and a release needs the tagged commit's). A push to main, a manual
+# run, and a run for a label other than `full-ci` or `native-ci` (which runs nothing, see `changes`) get a group of
+# their own: they don't cancel another run, and nothing cancels them.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
+    (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+    ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+    github.event.label.name != 'full-ci' && github.event.label.name != 'native-ci'))
+    && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 jobs:
   changes:
-    # What this run needs, from the files it changes: the app's checks, the website build, the browser extension
-    # build, and the full macOS and Windows browser suites. dorny/paths-filter lists the files: from the API for a pull
-    # request, and against the commit before for a push to main. Documentation alone runs nothing, and the website
-    # alone runs only its build. `app` is every path except the ones known not to affect the app, so a new kind of file
-    # runs it. Everything runs for a change to dependencies, the TypeScript config or this workflow, for the
-    # `native-ci` label (read from the API when the job runs, so re-running all jobs after adding it is enough), and
-    # when the files can't be listed. A draft pull request skips only the macOS and Windows browser suites.
+    # What this run needs. `heavy` decides between the light set and the full set: a pull request runs only the light
+    # set (Check on Linux, the website and extension builds) unless it has the `full-ci` label. A push to main and a
+    # manual run run the full set: the Linux browser shards, the Windows unit tests, Check on macOS and Windows, Package
+    # on every platform, and the macOS and Windows browser suites. The `native-ci` label adds only the macOS and
+    # Windows browser suites to the light set. Labels are read from the API when the job runs, so re-running all jobs
+    # after a label change is also enough. If they can't be read, everything runs.
+    # The files a run changes decide which parts run: the app's checks, the website build and the browser extension
+    # build. dorny/paths-filter lists the files: from the API for a pull request, and against the commit before for a
+    # push to main. Documentation alone runs nothing, and the website alone runs only its build. `app` is every path
+    # except the ones known not to affect the app, so a new kind of file runs it. Every part runs for a change to
+    # dependencies, the TypeScript config or this workflow, for the `native-ci` label, for a manual run, and when the
+    # files can't be listed.
     name: Which checks run
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -36,11 +48,13 @@ jobs:
       app: ${{ steps.decide.outputs.app }}
       site: ${{ steps.decide.outputs.site }}
       extension: ${{ steps.decide.outputs.extension }}
+      heavy: ${{ steps.decide.outputs.heavy }}
       native: ${{ steps.decide.outputs.native }}
     steps:
       - uses: actions/checkout@v4
       - id: filter
-        # A failure here runs everything (see `decide`).
+        # A manual run has no change to list. A failure or a skip here runs every part (see `decide`).
+        if: github.event_name != 'workflow_dispatch'
         continue-on-error: true
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
@@ -71,6 +85,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          STATE: ${{ github.event.pull_request.state }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           LISTED: ${{ steps.filter.outcome }}
@@ -81,45 +98,57 @@ jobs:
           EXTENSION: ${{ steps.filter.outputs.extension }}
         run: |
           # Actions runs this with bash -e. A grep that matches nothing must not end the step, so -e is off;
-          # every failure path below decides on its own, and fails open to running everything.
+          # every failure path below decides on its own, and fails closed to running everything.
           set +e -uo pipefail
-          everything() {
+          # heavy: the full set. native: the macOS and Windows browser suites (heavy, or the native-ci label).
+          heavy=true
+          native_label=false
+          # A label change runs only for full-ci or native-ci on an open PR. Any other runs nothing: every job skips.
+          if [ "$EVENT" = pull_request ] && { [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; } &&
+            { [ "$STATE" = closed ] || { [ "$LABEL" != full-ci ] && [ "$LABEL" != native-ci ]; }; }; then
+            echo "The $LABEL label on a $STATE PR doesn't change what runs: nothing runs."
+            printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$EVENT" = pull_request ]; then
+            if ! labels=$(gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name'); then
+              echo "Could not read the PR's labels: everything runs."
+              printf 'app=true\nsite=true\nextension=true\nheavy=true\nnative=true\n' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if printf '%s\n' "$labels" | grep -qx full-ci; then
+              echo "The PR has the full-ci label: the full set runs, as on main."
+            else
+              heavy=false
+              echo "A pull request: the light set runs. Add the full-ci label for the full set, as on main."
+            fi
+            if printf '%s\n' "$labels" | grep -qx native-ci; then
+              native_label=true
+              echo "The PR has the native-ci label: every part, and the macOS and Windows browser suites, run."
+            fi
+          else
+            echo "A $EVENT run: the full set runs."
+          fi
+          native=$heavy
+          [ "$native_label" = true ] && native=true
+          echo "heavy=$heavy" | tee -a "$GITHUB_OUTPUT"
+          every_part() {
             echo "$1"
-            printf 'app=true\nsite=true\nextension=true\nnative=true\n' >> "$GITHUB_OUTPUT"
+            printf 'app=true\nsite=true\nextension=true\nnative=%s\n' "$native" | tee -a "$GITHUB_OUTPUT"
             exit 0
           }
-          [ "$LISTED" = success ] || everything "Could not list the changed files: everything runs."
-          [ "$SHARED" = true ] && everything "Dependencies, the TypeScript config or this workflow changed: everything runs."
-          if [ "$EVENT" = pull_request ]; then
-            labels=$(gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name') ||
-              everything "Could not read the PR's labels: everything runs."
-            if printf '%s\n' "$labels" | grep -qx native-ci; then
-              everything "The PR has the native-ci label: everything runs."
-            fi
-          fi
+          [ "$EVENT" = workflow_dispatch ] && every_part "A manual run: every part runs."
+          [ "$LISTED" = success ] || every_part "Could not list the changed files: every part runs."
+          [ "$SHARED" = true ] && every_part "Dependencies, the TypeScript config or this workflow changed: every part runs."
+          [ "$native_label" = true ] && every_part "The native-ci label: every part runs."
           app=false
           if [ "$APP" = true ] || [ "$APP_MARKDOWN" = true ] || [ "$EXTENSION" = true ]; then app=true; fi
-          printf 'app=%s\nsite=%s\nextension=%s\n' "$app" "${SITE:-true}" "${EXTENSION:-true}" | tee -a "$GITHUB_OUTPUT"
           if [ "$app" != true ]; then
             echo "No app change: the app's checks, and the macOS and Windows browser suites, are skipped."
-            echo native=false >> "$GITHUB_OUTPUT"
-            exit 0
+            native=false
           fi
-          if [ "$EVENT" != pull_request ]; then
-            echo "A push that changes the app: the macOS and Windows browser suites run."
-            echo native=true >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # A draft runs the Linux suites only, so iterating on a PR doesn't spend macOS and Windows runners. Marking it
-          # ready for review runs everything once more (ready_for_review above), before it can be merged. Read live, so a
-          # re-run after marking it ready sees it. If the state can't be read, the suites run.
-          draft=$(gh api "repos/$REPO/pulls/$PR" --jq .draft) || draft=unknown
-          if [ "$draft" = true ]; then
-            echo "A draft PR: only the Linux suites run. Mark it ready for review to run the macOS and Windows suites."
-            echo native=false >> "$GITHUB_OUTPUT"
-          else
-            echo native=true >> "$GITHUB_OUTPUT"
-          fi
+          printf 'app=%s\nsite=%s\nextension=%s\nnative=%s\n' "$app" "${SITE:-true}" "${EXTENSION:-true}" "$native" |
+            tee -a "$GITHUB_OUTPUT"
 
   check:
     # Preserve the existing required-check names.
@@ -132,7 +161,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS and Windows are in the full set only (`heavy`). A failed gate leaves no output: all three run.
+        os: ${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -182,20 +212,21 @@ jobs:
           node scripts/run-browser-suites.mjs --verify 4 --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 2 --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
+      # Only when `native-browser` doesn't run the full suites in this run.
       - name: Browser smoke (PR, macOS / Windows)
-        if: github.event_name == 'pull_request' && runner.os != 'Linux'
+        if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
         run: npm run test:browser-smoke
       - name: Native swipe navigation (PR, macOS)
-        if: github.event_name == 'pull_request' && runner.os == 'macOS'
+        if: github.event_name == 'pull_request' && runner.os == 'macOS' && needs.changes.outputs.native == 'false'
         run: node scripts/test-workbench.mjs --navigation-swipe
 
   browser:
     # The full Linux browser suite, split into shards balanced by measured suite durations
-    # (scripts/browser-suite-durations.json). A failed shard reruns on its own.
+    # (scripts/browser-suite-durations.json). A failed shard reruns on its own. In the full set only (`heavy`).
     name: Browser (shard ${{ matrix.shard }}/6)
     needs: changes
     # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
-    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -243,11 +274,11 @@ jobs:
   unit-windows:
     # npm test on Windows, in two halves. Spawning git is slow there: the conflict-resolution tests alone ran for 16
     # minutes when Check ran npm test. scripts/run-unit-tests.mjs gives each half half of the other files, and half of
-    # the tests of each file that uses tests/support/test-part.ts.
+    # the tests of each file that uses tests/support/test-part.ts. In the full set only (`heavy`).
     name: Unit tests (windows-latest ${{ matrix.shard }}/2)
     needs: changes
     # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
-    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
@@ -278,8 +309,8 @@ jobs:
         run: node scripts/run-unit-tests.mjs --shard ${{ matrix.shard }}/2
 
   native-browser:
-    # The full browser suite on macOS and Windows: on pushes to main and ready pull requests that change the app (see
-    # `changes`). A draft runs the smoke suite in Check instead. The shards
+    # The full browser suite on macOS and Windows, for a change to the app: in the full set (pushes to main, manual runs
+    # and pull requests with the full-ci label), and for a pull request with the native-ci label (see `changes`). The shards
     # are balanced by each platform's measured durations (scripts/browser-suite-durations-<platform>.json); their
     # counts must match NATIVE_SHARDS (main) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs.
     # The account runs at most 5 macOS jobs at once, and Check and Package take one each.
@@ -319,7 +350,7 @@ jobs:
       - run: npm run prepare:mergiraf
       - name: Browser suites
         # Shared runners are about twice as slow as a quiet machine; see tests/perf-budget.ts. Hosted macOS runners
-        # vary much more from run to run, so they get more room; the Linux shards on every PR guard the exact budgets.
+        # vary much more from run to run, so they get more room; the Linux shards (full set) report the closest numbers.
         env:
           GNOSIS_PERF_BUDGET_SCALE: ${{ matrix.os == 'macos-latest' && '3' || '2' }}
         run: >-
@@ -396,10 +427,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
   package:
+    # In the full set only (`heavy`): a pull request runs only the fast checks.
     name: Package (${{ matrix.os }})
     needs: changes
     # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
-    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
