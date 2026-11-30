@@ -127,7 +127,7 @@ import { GitHubAuthDialog } from '../../components/GitHubAuthDialog';
 import { TeamRequestsNote } from '../../components/TeamRequestsNote';
 import { GITHUB_SIGN_IN_EVENT, type GitHubSignInRequest } from '../../lib/use-github-access';
 import { GettingStarted } from '../../components/GettingStarted';
-import { TitlebarScope, WorkspaceMenu } from '../../components/AppTitlebar';
+import { TitlebarScope, WorkspaceMenu, useTitlebarActive } from '../../components/AppTitlebar';
 import type { SettingsSection } from '../../components/SettingsDialog';
 import { applyCodeFont } from '../../lib/code-font';
 import { initialPreferences } from '../../lib/startup-preferences';
@@ -700,6 +700,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   if (!summaryItem && !deferQueue) queueMounted.current = true;
   // A deferred queue renders while it is the page on screen; behind a PR or another page only once kept.
   const queueRendered = queueMounted.current || (!summaryItem && !(deferQueue && hidden));
+  // A deferred tab builds no sidebar while it is in the background either (#355); once shown or kept, it does.
+  const tabShown = useTitlebarActive();
+  const sidebarRendered = !deferQueue || queueMounted.current || tabShown;
   // The reader acting in the queue keeps it, whatever way they came to it: its rows, search and scroll survive.
   const keepQueue = () => { queueMounted.current = true; };
   // A PR, a stack or a worktree is on screen; the sidebar stays beside it (lib/sidebar-layout.ts).
@@ -707,7 +710,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   // A worktree is the page: Local work is the current destination, not the list it was opened from.
   const worktreeShown = !!worktree && !summaryItem;
   /** A sidebar destination chosen on a subject goes there directly. The reader chose the queue, so it is kept (#355). */
-  const leaveSubject = () => { keepQueue(); closeSubject(); };
+  const leaveSubject = () => {
+    keepQueue();
+    // As Back does: the next PR opens on its Summary, and a pending PR step is dropped.
+    summaryNavigation.current++;
+    setOverviewTab('summary');
+    closeSubject();
+  };
   // Saved tabs and navigation history store the opened item, so they restore the fresh state as well.
   useEffect(() => {
     if (!openedItem) return;
@@ -1973,11 +1982,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       <UpdateBanner />
       {/* The sidebar is part of the frame: the queue, a PR, a stack and a worktree all show it (lib/sidebar-layout.ts). */}
       <div className="workbench-frame">
-        <div className="workbench-sidebar-keep" onPointerDownCapture={subjectOpen ? undefined : keepQueue} onKeyDownCapture={subjectOpen ? undefined : keepQueue}>
+        {sidebarRendered && <div className="workbench-sidebar-keep" onPointerDownCapture={subjectOpen ? undefined : keepQueue} onKeyDownCapture={subjectOpen ? undefined : keepQueue}>
         <QueueSidebar
           page={subjectOpen ? 'subject' : 'queue'}
           currentReview={
-            overviewOpen ? 'Overview' : !tool && (savedView || !activeQueueView)
+            worktreeShown ? undefined : overviewOpen ? 'Overview' : !tool && (savedView || !activeQueueView)
               ? section === 'saved'
                 ? 'Saved reviews'
                 : section === 'all'
@@ -1989,8 +1998,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                       : labels[section]
               : undefined
           }
-          currentView={!savedView && !tool ? activeQueueView?.name : undefined}
-          currentTool={mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
+          currentView={!worktreeShown && !savedView && !tool ? activeQueueView?.name : undefined}
+          currentTool={worktreeShown ? undefined : mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
           onLocalOpenChange={setLocalWorkShown}
           localCurrent={worktreeShown}
           localAction={localWork && localWork.repos.length > 0 && <LocalWorkRefresh refreshing={localWork.refreshing} onRefresh={() => void refreshLocalWork('manual')} />}
@@ -2198,7 +2207,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             </>
           }
         />
-        </div>
+        </div>}
       <div className="workbench-stage">
       {summaryItem && (
         <Suspense fallback={<LoadingState title="Opening pull request…" />}>

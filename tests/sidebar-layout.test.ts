@@ -4,10 +4,12 @@ import {
   DEFAULT_SIDEBAR_LAYOUT,
   localWorkShown,
   parseSidebarLayout,
+  serializeSidebarLayout,
   sidebarCollapsed,
   sidebarMode,
   withSectionToggled,
   withSidebarCollapsed,
+  withSubjectReset,
   type SidebarLayout,
 } from '../lib/sidebar-layout';
 
@@ -34,12 +36,12 @@ void test('unknown sections and non-boolean flags are dropped', () => {
   });
   assert.deepEqual(parseSidebarLayout('{"subjectCollapsed":false,"closed":"local"}'), {
     collapsed: false,
-    subjectCollapsed: false,
+    subjectCollapsed: true,
     closed: [],
   });
 });
 
-void test('queue and subject pages remember their own state, and it survives a save', () => {
+void test('queue and subject pages have their own state', () => {
   let layout: SidebarLayout = parseSidebarLayout(null);
   layout = withSidebarCollapsed(layout, 'subject', false);
   assert.equal(sidebarCollapsed(layout, 'subject'), false);
@@ -47,7 +49,7 @@ void test('queue and subject pages remember their own state, and it survives a s
   layout = withSidebarCollapsed(layout, 'queue', true);
   assert.equal(sidebarCollapsed(layout, 'queue'), true);
   assert.equal(sidebarCollapsed(layout, 'subject'), false);
-  assert.deepEqual(parseSidebarLayout(JSON.stringify(layout)), layout);
+  assert.deepEqual(parseSidebarLayout(serializeSidebarLayout(layout)), { ...layout, subjectCollapsed: true });
 });
 
 void test('folding a group toggles only that group', () => {
@@ -79,4 +81,15 @@ void test('Local work polls only while its list is on screen, never for the coll
   assert.equal(localWorkShown(folded, 'push', none), false);
   assert.equal(localWorkShown(folded, 'rail', { navigation: true, localWork: false }), false);
   assert.equal(localWorkShown(folded, 'rail', { navigation: false, localWork: true }), true, 'the rail picker lists it');
+});
+
+void test('an expanded sidebar on a subject page is never saved, so later PRs open on the rail', () => {
+  const open = withSidebarCollapsed({ ...DEFAULT_SIDEBAR_LAYOUT, collapsed: true, closed: ['tools'] }, 'subject', false);
+  assert.equal(sidebarMode(open, 'subject', false), 'overlay');
+  const saved = serializeSidebarLayout(open);
+  assert.deepEqual(JSON.parse(saved), { collapsed: true, closed: ['tools'] });
+  assert.deepEqual(parseSidebarLayout(saved), { collapsed: true, subjectCollapsed: true, closed: ['tools'] });
+  assert.equal(parseSidebarLayout('{"subjectCollapsed":false}').subjectCollapsed, true, 'an older saved overlay is ignored');
+  assert.equal(withSubjectReset(open).subjectCollapsed, true);
+  assert.equal(withSubjectReset(DEFAULT_SIDEBAR_LAYOUT), DEFAULT_SIDEBAR_LAYOUT, 'already on the rail: unchanged');
 });

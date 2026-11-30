@@ -175,10 +175,26 @@ void app.whenReady().then(async () => {
     await click(queueRow);
     await wait("document.querySelector('.workbench-sidebar').dataset.mode==='rail'");
     assert.equal(await js("document.querySelector('.sidebar-local-trigger')?.getAttribute('aria-current')"), 'page');
-    assert.equal(await js("!!document.querySelector('.workbench-sidebar [data-sidebar-destination][aria-current=page]')"), false, 'the list it came from is not current');
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('.workbench-sidebar [aria-current=page]')].map(e=>e.getAttribute('aria-label'))"),
+      ['Local work'],
+      'only Local work is current, not the list the worktree was opened from'
+    );
     await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
     assert.equal(await js("document.querySelector('.local-workspace h1').textContent"), 'command-queue-backpressure');
     assert.equal(await js("document.activeElement === document.querySelector('.local-workspace h1')"), true, 'the worktree name takes focus');
+    // Expanded over the worktree, only its row is current, and no folded group names another destination.
+    await shortcut();
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='overlay'");
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('.workbench-sidebar [aria-current=page]')].map(e=>e.dataset.localWorktree)"),
+      ['/Users/dev/src/engine-wt/command-queue']
+    );
+    assert.equal(await js("document.querySelectorAll('.workbench-sidebar .sidebar-current').length"), 0);
+    // Tabbing out of the panel closes it, so focus never sits under it.
+    await js("document.querySelector('.local-workspace h1').focus()");
+    await wait("document.querySelector('.workbench-sidebar').dataset.mode==='rail'");
+    assert.equal(await js("document.activeElement === document.querySelector('.local-workspace h1')"), true);
     // Phase 2: the worktree's changes render in Changes. Branch scope by default, then Uncommitted.
     await wait("!!document.querySelector('.local-workspace .local-base-trigger')");
     await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 3 files viewed'");

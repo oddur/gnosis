@@ -5558,7 +5558,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .workbench-sidebar[data-collapsed=true] [data-sidebar-destination],.workbench-sidebar .sidebar-rail-trigger { justify-content:center;width:36px;height:36px;padding:8px; }
 /* On the rail, a count is a small badge on its icon's shoulder; the tooltip names the destination. */
 .workbench-sidebar[data-collapsed=true] [data-sidebar-destination] { position:relative; }
-.workbench-sidebar[data-collapsed=true] .nav-count { position:absolute;top:1px;right:-4px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;border:1px solid var(--border);background:var(--sidebar);font-size:calc(var(--type-caption) - 2px);line-height:14px;font-weight:500;font-variant-numeric:tabular-nums;text-align:center;pointer-events:none; }
+/* The rail's scroll surface clips sideways, so it leaves the badges room: the buttons sit centred in a 44px column. */
+.workbench-sidebar[data-collapsed=true] { padding-inline:4px; }
+.workbench-sidebar[data-collapsed=true] .sidebar-scroll { align-items:center; }
+.workbench-sidebar[data-collapsed=true] .nav-count { position:absolute;top:1px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;border:1px solid var(--border);background:var(--sidebar);font-size:calc(var(--type-caption) - 2px);line-height:14px;font-weight:500;font-variant-numeric:tabular-nums;text-align:center;pointer-events:none; }
 .workbench-sidebar[data-collapsed=true] button.active .nav-count { color:var(--accent-foreground);border-color:var(--accent-foreground); }
 /* Over a subject page the expanded sidebar floats above the page, which keeps the rail's width: the diff and
    explanation measure the same whether it is open or not. Its border separates it, as the pushed sidebar's does. */

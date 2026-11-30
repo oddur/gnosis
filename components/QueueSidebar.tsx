@@ -19,10 +19,12 @@ import {
   SIDEBAR_LAYOUT_KEY,
   localWorkShown,
   parseSidebarLayout,
+  serializeSidebarLayout,
   sidebarCollapsed,
   sidebarMode,
   withSectionToggled,
   withSidebarCollapsed,
+  withSubjectReset,
   type SidebarLayout,
   type SidebarPage,
   type SidebarSection,
@@ -115,6 +117,10 @@ export function SidebarDestination({
   );
 }
 
+/** Outside the overlay's own element, what belongs to it: the toggle, and the menus and pickers it opens. */
+const OVERLAY_KEEPERS =
+  '.app-titlebar-sidebar-toggle, [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [role="alertdialog"], .sidebar-popup';
+
 /** The visible destination in `root` to focus: the current one, else the first. */
 function focusDestination(
   root: HTMLElement | null | undefined,
@@ -202,6 +208,8 @@ export function QueueSidebar({
     cancelMotion();
     return cancelMotion;
   }, [narrow, page]);
+  // An expanded subject sidebar lasts only while the reader stays on subject pages; it is never saved.
+  if (page !== 'subject' && !layout.subjectCollapsed) setLayout(withSubjectReset(layout));
   useEffect(() => {
     const query = window.matchMedia('(max-width: 850px)');
     const update = () => {
@@ -219,7 +227,7 @@ export function QueueSidebar({
     latestLayout.current = next;
     setLayout(next);
     try {
-      localStorage.setItem(SIDEBAR_LAYOUT_KEY, JSON.stringify(next));
+      localStorage.setItem(SIDEBAR_LAYOUT_KEY, serializeSidebarLayout(next));
     } catch {
       /* Optional layout preference. */
     }
@@ -306,12 +314,7 @@ export function QueueSidebar({
     const pointer = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target || sidebar.current?.contains(target)) return;
-      if (
-        target.closest(
-          '.app-titlebar-sidebar-toggle, [data-radix-popper-content-wrapper], [role="menu"], [role="dialog"], [role="alertdialog"], .sidebar-popup'
-        )
-      )
-        return;
+      if (target.closest(OVERLAY_KEEPERS)) return;
       closeOverlay();
     };
     document.addEventListener('pointerdown', pointer, true);
@@ -458,6 +461,14 @@ export function QueueSidebar({
           data-collapsed={collapsed}
           data-mode={mode}
           onClickCapture={overlay ? closeAfterNavigation : undefined}
+          onBlur={(event) => {
+            // Tabbing out of the overlay closes it, so focus never sits under the panel. Its menus and pickers keep it.
+            if (!overlay) return;
+            const next = event.relatedTarget instanceof Element ? event.relatedTarget : null;
+            if (!next || event.currentTarget.contains(next)) return;
+            if (next.closest(OVERLAY_KEEPERS)) return;
+            closeOverlay();
+          }}
           onKeyDown={(event) => {
             if (!overlay || event.key !== 'Escape' || event.defaultPrevented) return;
             const target = event.target as Node;
