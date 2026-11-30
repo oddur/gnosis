@@ -90,7 +90,8 @@ export function privacyReason(file: PrivacyInput): string | undefined {
     if (file.patch === undefined) return UNCHECKED_REASON;
     return secretContentReason(file.patch);
   }
-  if (file.patch === undefined) return undefined;
+  // Fail closed, as for new files: a changed text file without a patch (binary, large, not UTF-8) can't be checked.
+  if (file.patch === undefined) return UNCHECKED_REASON;
   const added = addedLines(file.patch);
   const hit = SECRET_CONTENT.find((rule) => rule.pattern.test(added));
   return hit && `Adds lines that look like ${hit.label}`;

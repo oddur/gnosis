@@ -43,6 +43,9 @@ export interface LocalWorkServiceOptions {
   now?: () => number;
 }
 
+/** The one form a worktree's folder takes in Local work: `path.resolve` of the path Git lists. */
+export const canonicalPath = (folder: string, impl: Pick<typeof path, 'resolve'> = path) => impl.resolve(folder);
+
 export function createLocalWorkService(options: LocalWorkServiceOptions) {
   const git = options.git ?? runLocalGit;
   const now = options.now ?? Date.now;
@@ -139,14 +142,18 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
   const cloneKey = (entry: LocalCloneEntry) => `${entry.path}\u0000${entry.remote}`;
   /** Git's version, read once: `worktree list -z` needs 2.36 and `fetch --no-write-fetch-head` 2.29. */
   let version: Promise<[number, number]> | undefined;
-  const gitVersion = (cwd: string) =>
-    (version ??= run(cwd, ['version']).then(
-      (out) => {
-        const match = /(\d+)\.(\d+)/.exec(out);
-        return match ? [Number(match[1]), Number(match[2])] : [0, 0];
-      },
-      () => [0, 0]
-    ));
+  // A failed or unreadable answer is not kept: the next pass asks again, rather than assuming an old Git for good.
+  const gitVersion = (cwd: string): Promise<[number, number]> => {
+    version ??= run(cwd, ['version']).then((out) => {
+      const match = /(\d+)\.(\d+)/.exec(out);
+      if (!match) throw new Error('Unreadable git version.');
+      return [Number(match[1]), Number(match[2])] as [number, number];
+    });
+    return version.catch(() => {
+      version = undefined;
+      return [0, 0] as [number, number];
+    });
+  };
   const atLeast = ([major, minor]: [number, number], want: [number, number]) =>
     major > want[0] || (major === want[0] && minor >= want[1]);
   async function listWorktrees(cwd: string) {
@@ -190,7 +197,9 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
     base: string | undefined
   ): Promise<LocalWorktree> {
     const worktree: LocalWorktree = {
-      path: record.path,
+      // One canonical form everywhere (urls, subject ids, history, hidden keys): path.resolve of Git's path, which on
+      // Windows turns C:/x/y into C:\x\y.
+      path: canonicalPath(record.path),
       ...(record.branch ? { branch: record.branch } : {}),
       ...(record.head ? { head: record.head } : {}),
       main,

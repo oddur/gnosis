@@ -257,3 +257,66 @@ void test('a staged new file and a secret added to a tracked file are flagged to
   assert.equal(explanationExclusion(util, options), 'Adds lines that look like a Stripe live key');
   assert.equal(explanationExclusion(util, { ...options, fileOverrides: { 'src/util.ts': true } }), undefined, 'included by its own choice');
 });
+
+void test('reads stay pinned to the list the privacy check saw, even after a later read at the same revision', async () => {
+  const { repo, base } = setup();
+  const changes = createLocalWorkChanges();
+  const request = { repo: 'acme/app', path: repo, scope: 'branch' as const, base: { kind: 'commit' as const, sha: base } };
+  const first = await changes.read(request);
+  const worktree = await WorktreeDiffSource.create(first, {
+    file: (value) => changes.file(value),
+    show: () => Promise.resolve(null),
+  });
+  assert.equal(worktree.privacy.has('src/new.ts'), false, 'checked clean');
+  // The file gains a secret, and Changes (or the stale check) reads the list again: same url, base and head.
+  write(repo, 'src/new.ts', `export const answer = 42;\nexport const t = '${TOKEN}';\n`);
+  const second = await changes.read(request);
+  assert.equal(second.metadata.headSha, first.metadata.headSha, 'the revision key did not change');
+  await assert.rejects(worktree.getFileContent('src/new.ts', 'head'), /changed on disk/);
+  // The second list's own reads work, with its own hash.
+  const entry = second.files.find((file) => file.path === 'src/new.ts');
+  const read = await changes.file({ url: second.url, baseSha: second.metadata.baseSha, headSha: second.metadata.headSha, path: 'src/new.ts', expectedBlobSha: entry?.blobSha, afterOnly: true });
+  assert.equal(read.after.kind, 'text');
+});
+
+void test('a list read while the worktree moved says so', async () => {
+  const { repo, base } = setup();
+  let wrote = false;
+  const changes = createLocalWorkChanges({
+    git: async (cwd, args, options) => {
+      const out = await runLocalGit(cwd, args, options);
+      // Someone saves a file while the untracked files are listed.
+      if (args[0] === 'ls-files' && !wrote) {
+        wrote = true;
+        write(repo, 'src/math.ts', 'export const add = 0;\n');
+      }
+      return out;
+    },
+  });
+  const moved = await changes.read({ repo: 'acme/app', path: repo, scope: 'branch', base: { kind: 'commit', sha: base } });
+  assert.equal(moved.local.moved, true);
+  const still = await changes.read({ repo: 'acme/app', path: repo, scope: 'branch', base: { kind: 'commit', sha: base } });
+  assert.equal(still.local.moved, undefined);
+  assert.notEqual(still.local.state, moved.local.state, 'the moved list keeps the state from before, so it reads as stale');
+});
+
+void test('kept lists are evicted least recently read first', async () => {
+  const { repo } = setup();
+  const commits: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    write(repo, `c${i}.txt`, `${i}\n`);
+    git(repo, 'add', `c${i}.txt`);
+    git(repo, 'commit', '-m', `c${i}`);
+    commits.push(git(repo, 'rev-parse', 'HEAD'));
+  }
+  const changes = createLocalWorkChanges();
+  const read = (sha: string) => changes.read({ repo: 'acme/app', path: repo, scope: 'branch', base: { kind: 'commit', sha } });
+  const lists: Awaited<ReturnType<typeof read>>[] = [];
+  for (const sha of commits.slice(0, 4)) lists.push(await read(sha));
+  await read(commits[0]); // read again: now the most recent
+  await read(commits[4]); // a fifth list evicts the least recently read, commits[1]
+  const open = (list: (typeof lists)[number]) =>
+    changes.file({ url: list.url, baseSha: list.metadata.baseSha, headSha: list.metadata.headSha, path: 'src/math.ts', afterOnly: true });
+  assert.equal((await open(lists[0])).after.kind, 'text');
+  await assert.rejects(open(lists[1]), /Refresh these changes/);
+});

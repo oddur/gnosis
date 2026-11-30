@@ -124,6 +124,8 @@ export class WorktreeDiffSource implements DiffSource {
       baseSha: this.changes.metadata.baseSha,
       headSha: this.changes.metadata.headSha,
       path: entry.path,
+      // Pinned to this inventory, the one the privacy check read: never bytes a later read listed.
+      ...(entry.blobSha ? { expectedBlobSha: entry.blobSha } : {}),
       ...(ref === 'head' ? { afterOnly: true } : {}),
     });
     const side = ref === 'base' ? contents.before : contents.after;

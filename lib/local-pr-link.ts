@@ -43,11 +43,20 @@ type LinkedPr = Pick<
  * upstream has no count: its HEAD is either the PR's head (nothing unpushed) or "not at PR head", since the commits
  * ahead of the default branch are mostly the PR's own.
  */
-export function prLocalBadge(worktree: LocalWorktree, pr: Pick<ReviewMember, 'headSha'>): string {
+export function prLocalBadge(
+  worktree: LocalWorktree,
+  pr: Pick<ReviewMember, 'headSha'> & Partial<Pick<ReviewMember, 'headBranch'>>,
+  remote?: string
+): string {
   const parts: string[] = [];
   const head = worktree.status?.oid ?? worktree.head;
-  if (worktree.status?.upstream) {
-    if (worktree.status.ahead) parts.push(`${worktree.status.ahead} unpushed`);
+  // The upstream's ahead count is unpushed only when the upstream is the PR's head branch. A branch that tracks
+  // another one (say origin/main) and pushes to origin/feat is compared with the PR's head commit instead.
+  const tracksPrHead =
+    !!worktree.status?.upstream &&
+    (!remote || !pr.headBranch || worktree.status.upstream === `${remote}/${pr.headBranch}`);
+  if (tracksPrHead) {
+    if (worktree.status?.ahead) parts.push(`${worktree.status.ahead} unpushed`);
   } else if (head && pr.headSha && head !== pr.headSha) parts.push('not at PR head');
   const uncommitted = uncommittedCount(worktree);
   if (uncommitted) parts.push(`${uncommitted} uncommitted`);
@@ -73,7 +82,7 @@ export function linkPrWorktrees(
       if (worktree.prunable !== undefined || worktree.detached || worktree.error) continue;
       const pr = openPrForBranch(known, repo.repo, worktree.branch ?? worktree.status?.branch);
       if (!pr) continue;
-      const link = { repo: repo.repo, path: worktree.path, worktree, badge: prLocalBadge(worktree, pr) };
+      const link = { repo: repo.repo, path: worktree.path, worktree, badge: prLocalBadge(worktree, pr, repo.remote) };
       const held = links.get(pr.url);
       if (!held || (!held.badge && link.badge)) links.set(pr.url, link);
     }
