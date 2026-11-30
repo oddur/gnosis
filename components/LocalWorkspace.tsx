@@ -190,6 +190,11 @@ export function LocalWorkspace({
   // Only a list read for the current scope and base is shown.
   const shown = loadedKey === requestKey ? changes : undefined;
   const subject = useMemo(() => (shown ? localSubject(shown) : undefined), [shown]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The reader lands on the worktree's name, as a PR's workspace lands on its title.
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
   const label = worktree
     ? worktreeLabel(worktree)
     : (changes?.metadata.title ?? target.path.split(/[\\/]/).pop() ?? target.path);
@@ -319,7 +324,7 @@ export function LocalWorkspace({
       <header className="pr-overview-heading">
         <div className="pr-heading-row">
           <div className="pr-title-with-star">
-            <h1 tabIndex={-1} title={label}>
+            <h1 ref={heading} tabIndex={-1} title={label}>
               <GitBranch size={18} aria-hidden="true" className="subject-icon" />
               <span className="pr-title-text">{label}</span>
             </h1>

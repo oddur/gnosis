@@ -64,10 +64,14 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
     snapshot = next;
     options.onChange?.(snapshot);
   };
-  const run = (cwd: string, args: string[], extra: { timeout?: number } = {}) =>
+  const run = (cwd: string, args: string[], extra: { timeout?: number; batchSsh?: { sshCommand?: string } } = {}) =>
     limit(() => {
       controller.signal.throwIfAborted();
-      return git(cwd, args, { timeout: extra.timeout ?? timeout, signal: controller.signal });
+      return git(cwd, args, {
+        timeout: extra.timeout ?? timeout,
+        signal: controller.signal,
+        ...(extra.batchSsh ? { batchSsh: extra.batchSsh } : {}),
+      });
     });
 
   /** Two repositories can share one clone folder (a fork and its upstream), each with its own remote. */
@@ -186,12 +190,24 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
         fetchedAt.set(cloneKey(entry), now());
         try {
           const quiet = atLeast(await gitVersion(entry.path), [2, 29]) ? ['--no-write-fetch-head'] : [];
+          const sshCommand = (await run(entry.path, ['config', '--get', 'core.sshCommand']).catch(() => '')).trim();
+          // No automatic gc or maintenance after a background fetch: it would run in the reader's repository.
           await run(
             entry.path,
-            ['fetch', '--quiet', '--no-tags', ...quiet, '--recurse-submodules=no', entry.remote, branch],
-            {
-              timeout: fetchTimeout,
-            }
+            [
+              '-c',
+              'gc.auto=0',
+              '-c',
+              'maintenance.auto=false',
+              'fetch',
+              '--quiet',
+              '--no-tags',
+              ...quiet,
+              '--recurse-submodules=no',
+              entry.remote,
+              branch,
+            ],
+            { timeout: fetchTimeout, batchSsh: { sshCommand } }
           );
         } catch (error) {
           controller.signal.throwIfAborted();

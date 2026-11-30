@@ -23,7 +23,13 @@ import {
   type LocalWorkSnapshot,
   type LocalWorktree,
 } from '../lib/local-work';
-import { setWorktreeHidden, showHiddenWorktrees, useHiddenWorktrees, useSessionToggle } from '../lib/use-local-work';
+import {
+  refreshLocalWork,
+  setWorktreeHidden,
+  showHiddenWorktrees,
+  useHiddenWorktrees,
+  useSessionToggle,
+} from '../lib/use-local-work';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu';
 import { toast } from './ui/toast';
 
@@ -40,13 +46,11 @@ export interface LocalWorkTarget {
 export function LocalWorkNav({
   snapshot,
   watchedRepos,
-  current,
   onOpen,
   onLinkClone,
 }: {
   snapshot: LocalWorkSnapshot | undefined;
   watchedRepos: readonly string[];
-  current?: LocalWorkTarget;
   onOpen: (target: LocalWorkTarget) => void;
   onLinkClone: () => void;
 }) {
@@ -62,7 +66,6 @@ export function LocalWorkNav({
           repo={repo}
           name={short.get(repo.repo) ?? repo.repo}
           hidden={hidden}
-          current={current}
           onOpen={onOpen}
         />
       ))}
@@ -103,28 +106,18 @@ function LocalWorkRepoGroup({
   repo,
   name,
   hidden,
-  current,
   onOpen,
 }: {
   repo: LocalWorkRepo;
   name: string;
   hidden: ReadonlySet<string>;
-  current?: LocalWorkTarget;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
   const groups = groupWorktrees(repo.repo, repo.worktrees, hidden);
   const [cleanOpen, setCleanOpen] = useSessionToggle(`local-work-clean:${repo.repo}`);
   const cleanId = useId();
-  const isCurrent = (worktree: LocalWorktree) =>
-    current?.repo.toLowerCase() === repo.repo.toLowerCase() && current.path === worktree.path;
   const row = (worktree: LocalWorktree) => (
-    <WorktreeRow
-      key={worktree.path}
-      repo={repo.repo}
-      worktree={worktree}
-      current={isCurrent(worktree)}
-      onOpen={onOpen}
-    />
+    <WorktreeRow key={worktree.path} repo={repo.repo} worktree={worktree} onOpen={onOpen} />
   );
   return (
     <section className="local-work-repo" aria-label={repo.repo}>
@@ -164,6 +157,15 @@ function LocalWorkRepoGroup({
               <span className="sidebar-label">{groups.hidden} hidden · Show</span>
             </button>
           )}
+          {repo.fetchError && (
+            <button
+              className="local-work-hidden local-work-fetch-error"
+              title={`Couldn’t fetch ${repo.defaultBranch ?? repo.remote}: ${repo.fetchError}`}
+              onClick={() => void refreshLocalWork('manual')}
+            >
+              <span className="sidebar-label">Couldn’t fetch {repo.remote} · Retry</span>
+            </button>
+          )}
           {!groups.active.length && !groups.clean.length && !groups.hidden && (
             <p className="local-work-empty">No worktrees.</p>
           )}
@@ -176,15 +178,19 @@ function LocalWorkRepoGroup({
 function WorktreeRow({
   repo,
   worktree,
-  current,
   onOpen,
 }: {
   repo: string;
   worktree: LocalWorktree;
-  current: boolean;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  // Inside the narrow layout's modal sidebar popover, the menu must render in it to take clicks and focus.
+  const [container, setContainer] = useState<HTMLElement | null>(null);
+  const open = (value: boolean) => {
+    setContainer(button.current?.closest<HTMLElement>('.sidebar-popup') ?? null);
+    setMenuOpen(value);
+  };
   const button = useRef<HTMLButtonElement>(null);
   const label = worktreeLabel(worktree);
   const summary = worktreeSummary(worktree);
@@ -194,22 +200,21 @@ function WorktreeRow({
   const Icon = worktree.locked !== undefined ? Lock : worktree.detached ? GitCommitHorizontal : GitBranch;
   const detail = [summary || 'Up to date', ...states, worktree.error, worktree.path].filter(Boolean).join(' · ');
   return (
-    <ContextMenu open={menuOpen} onOpenChange={setMenuOpen}>
+    <ContextMenu open={menuOpen} onOpenChange={open}>
       <ContextMenuTrigger
         render={
           <button
             ref={button}
             data-sidebar-destination
             data-local-worktree={worktree.path}
-            className={`local-work-worktree${current ? ' active' : ''}`}
-            aria-current={current ? 'page' : undefined}
+            className="local-work-worktree"
             aria-label={`${label}${summary ? `, ${summary}` : ', up to date'}${states.length ? `, ${states.join(', ')}` : ''}`}
             title={detail}
             onClick={() => onOpen({ repo, path: worktree.path })}
             onKeyDown={(event) => {
               if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
                 event.preventDefault();
-                setMenuOpen(true);
+                open(true);
               }
             }}
           />
@@ -226,7 +231,11 @@ function WorktreeRow({
         )}
         {dirty && <span className="local-work-dirty" aria-hidden="true" />}
       </ContextMenuTrigger>
-      <ContextMenuContent aria-label={`Actions for ${label}`} finalFocus={() => button.current}>
+      <ContextMenuContent
+        container={container ?? undefined}
+        aria-label={`Actions for ${label}`}
+        finalFocus={() => button.current}
+      >
         <ContextMenuItem
           className="entry-menu-item"
           onClick={() => {

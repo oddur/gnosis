@@ -76,7 +76,6 @@ import { QueueSidebar, SidebarDestination } from '../../components/QueueSidebar'
 import { LocalWorkNav, LocalWorkRefresh, type LocalWorkTarget } from '../../components/LocalWorkNav';
 import { LocalWorkspace } from '../../components/LocalWorkspace';
 import { refreshLocalWork, useLocalWork } from '../../lib/use-local-work';
-import { worktreeLabel } from '../../lib/local-work';
 import { SavedViewsNav, SaveViewControls } from '../../components/SavedQueueViews';
 import type { QueueViewAction } from '../../lib/saved-views';
 import { Popover } from 'radix-ui';
@@ -550,7 +549,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   // So when a PR opens, hide the open filter popover at once and close it.
   if (filtersOpen && openedItem) setFiltersOpen(false);
   const filterPopover = useRef<HTMLElement | null>(null);
-  const hasOpenedItem = !!openedItem;
+  const hasOpenedItem = !!openedItem || !!worktree;
   useLayoutEffect(() => {
     if (filterPopover.current?.isConnected) filterPopover.current.style.display = hasOpenedItem ? 'none' : '';
   }, [hasOpenedItem]);
@@ -1317,11 +1316,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
     [worktree, queue.items, queue.starredItems, queue.stacks]
   );
-  const localWorkCurrent = useMemo(() => {
-    if (!worktree) return undefined;
-    const open = localWork?.repos.find((repo) => repo.repo.toLowerCase() === worktree.repo.toLowerCase())?.worktrees.find((entry) => entry.path === worktree.path);
-    return open ? worktreeLabel(open) : worktree.path.split(/[\\/]/).pop();
-  }, [worktree, localWork]);
   const originSignature = useMemo(() => JSON.stringify({ name: originName, reviews: savedView ? saved.map(entry => ({ id: entry.id, title: entry.prTitle })) : [] }), [originName, savedView, saved]);
   useEffect(() => { onReviewOriginChange?.(JSON.parse(originSignature) as { name: string; reviews: { id: string; title: string }[] }); }, [originSignature, onReviewOriginChange]);
   const summaryChoices = useMemo(() => savedView
@@ -1338,6 +1332,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     if (initializing || loading || !prefs || viewBusy) return;
     if (navigationRestoration && restoredNavigation.current !== navigationRestoration.nonce) {
       restoredNavigation.current = navigationRestoration.nonce;
+      // Back and Forward restore a queue location: an open worktree, not in the history, closes.
+      setWorktree(null);
       const next = navigationRestoration.location;
       if (next.account !== (auth?.login ?? 'local')) return;
       summaryNavigation.current++;
@@ -1670,7 +1666,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         if (!(e.target instanceof HTMLElement) || !e.target.closest('.activity-drawer, .activity-capsule')) moveSelection(-1);
       },
     },
-    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !authOpen && !connectionRequired && section !== 'saved' }
+    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired && section !== 'saved' }
   );
   const correct = async (action: 'link' | 'unlink', parent = parentUrl, child = childUrl) => {
     setGrouping(true);
@@ -2023,7 +2019,16 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           origin={originName}
           knownPrs={knownPrs}
           preferences={prefs}
-          onBack={() => setWorktree(null)}
+          onBack={() => {
+            const opened = worktree.path;
+            setWorktree(null);
+            // Back to the row that opened it, once the queue is shown again.
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                document.querySelector<HTMLElement>(`[data-local-worktree="${CSS.escape(opened)}"]`)?.focus({ preventScroll: true })
+              )
+            );
+          }}
         />
       )}
       {/* The queue stays mounted behind a PR, so returning keeps its rows, scroll and focus target. */}
@@ -2047,13 +2052,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           currentView={!savedView && !tool ? activeQueueView?.name : undefined}
           currentTool={mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
           onLocalOpenChange={setLocalWorkShown}
-          currentLocal={worktree ? localWorkCurrent : undefined}
           localAction={localWork && localWork.repos.length > 0 && <LocalWorkRefresh refreshing={localWork.refreshing} onRefresh={() => void refreshLocalWork('manual')} />}
           local={localWork && (
             <LocalWorkNav
               snapshot={localWork}
               watchedRepos={prefs?.watchedRepos ?? []}
-              current={worktree ?? undefined}
               onOpen={(target) => {
                 closeSubject();
                 setWorktree(target);
@@ -2250,7 +2253,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 refreshing={!!storeStatus.saved}
                 visible={overviewOpen && !summaryItem}
                 live={!summaryItem && (overviewOpen || !!filters.lane)}
-                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !authOpen && !connectionRequired}
+                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired}
                 teamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
                 excluded={mutedUrls}
                 error={error}
