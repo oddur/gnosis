@@ -134,7 +134,6 @@ export function DiagramCanvas({
     const current = latest.current.view;
     move(zoomAt(current, current.scale * factor, center, art, box));
   };
-  const ready = width > 0 && box.height > 0;
 
   return (
     <div
@@ -189,18 +188,19 @@ export function DiagramCanvas({
         onPointerCancel={(event) => stopDragging(event.pointerId)}
         onLostPointerCapture={(event) => stopDragging(event.pointerId)}
       >
-        {ready && (
-          <div
-            className="diagram-canvas-art"
-            style={{
-              width: art.width * view.scale,
-              height: art.height * view.scale,
-              transform: `translate(${view.x}px, ${view.y}px)`,
-            }}
-          >
-            {markup}
-          </div>
-        )}
+        {/* The art mounts with the SVG, before the box is measured: a canvas inside skipped content (content-visibility,
+            a collapsed pane) can read 0 wide until it is shown, and the diagram must still be in the document. Its
+            position corrects when the width arrives. */}
+        <div
+          className="diagram-canvas-art"
+          style={{
+            width: art.width * view.scale,
+            height: art.height * view.scale,
+            transform: `translate(${view.x}px, ${view.y}px)`,
+          }}
+        >
+          {markup}
+        </div>
       </div>
       <span id={hintId} className={mode === 'expanded' ? 'diagram-canvas-hint' : 'sr-only'}>
         {mode === 'expanded'
