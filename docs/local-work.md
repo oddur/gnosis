@@ -18,7 +18,7 @@ while building it.
    sits on another local branch, a suggestion ("Compare against feature-1?").
 4. **Scopes.** Branch (default): base → working tree, including untracked files that are not ignored. Uncommitted:
    HEAD → working tree.
-5. **Viewed.** Working-tree files are keyed by their content hash (`git hash-object`) as the head side. A file opens
+5. **Viewed.** Working-tree files are keyed by their content hash (the Git blob SHA of the bytes on disk) as the head side. A file opens
    again when you edit it, and stays Viewed when you commit it unchanged.
 6. **Explanations** (phase 4): only on demand, for the Branch scope, with a stale banner and section-level updates.
 7. **Privacy** (phase 4): untracked secret-like files are left out of explanations, with a preview.
@@ -94,12 +94,20 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
   whose tip is in HEAD's history and not in the default branch (`for-each-ref --merged=HEAD --no-merged=<default>`).
   It appears as "Compare against feature-1?" when no PR base applies. Scope and override are kept per worktree in
   `localStorage`.
-- **Viewed** (item 5): each working-tree file's head side is `git hash-object` of the file on disk. Nothing is written
-  to the repository. A file clean in the index uses the blob SHA Git reports, which is the same value. `changeId` is
+- **Viewed** (item 5): each working-tree file's head side is the Git blob SHA of its raw bytes on disk (a symlink's
+  target), hashed in process. No `.gitattributes` filters run, so Git LFS never copies files into the repository, and
+  nothing is written. The same hash pins the file in the list and in the read check. `changeId` is
   `hash(path, previous path, status, base blob, head hash)`, so `registerChangeProgress` aliases every revision of a
   file with the same content to one mark. An edit opens the file again. A commit that leaves the content alone keeps
-  the mark. The url is the same for both scopes, so the same diff in Branch and Uncommitted shares its mark. The
-  inventory's `headSha` is a hash of HEAD, the base and every `changeId`.
+  the mark. The url is the same for both scopes, so the same diff in Branch and Uncommitted shares its mark. A file
+  that cannot be read when listed is unpinned: it gets a one-off `changeId`, so no mark sticks, and it never opens.
+- **Revision key**: the inventory's `headSha` is a hash of HEAD and the base only, so a refresh after an edit
+  re-aliases only the files that changed (Viewed aliases do not grow with every refresh). The revision key
+  (`fileRevisionKey`) therefore stays the same when a file is edited. Everything keyed on contents adds the file's
+  `changeId`: `PrFileInspection` keys its loaded contents, unsupported-preview notes and diff on
+  `revision key + changeId`, and patch previews (`previewFor`) include `changeId`. On each refresh the workspace calls
+  `forgetInspection([url])`, which drops the cached file reads, definitions, tree symbols and moved symbols for the
+  worktree.
 - **Fail closed**: a file read (`pr-change-file` and `pr-change-file-after` route worktree urls to Local work) finds
   the inventory by url and revision. It checks that the bytes on disk still hash to what the list showed, and fails
   with "This file changed on disk. Refresh to see the current changes." otherwise. Paths outside the worktree are
@@ -139,10 +147,10 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
   PR view as before; it stays mounted while a local scope shows, so its place is kept. Local scopes render
   `LocalWorkspace` in its `embedded` mode inside the PR's Changes tab, with the PR's base pinned as in phase 2 and the
   same base menu. The sidebar's row for that worktree opens the PR in Local branch scope, not a separate local page.
-- **Comments.** PR scope keeps comments, drafts and the review. In local scopes every way to post is off (Comment,
-  the gutter's +, Local notes briefs, drafted suggestions and chat's suggestion offers); Comment and Suggest change
-  say why ("Local lines aren't on GitHub. Switch to the PR scope to comment."), and the toolbar says
-  "Comments: PR scope only". The header's Review PR stays: it reviews the PR on GitHub.
+- **Comments.** PR scope keeps comments, drafts and the review. In local scopes every way to post is off: Comment,
+  Suggest change and the gutter's + are not shown, and briefs, drafted suggestions and chat's suggestion offers are
+  refused. The toolbar says "Comments: PR scope only", with the reason in its tooltip. The header's Review PR stays:
+  it reviews the PR on GitHub.
 - **Jumps and links.** A jump to a PR line (Checks, Feedback, Explanation, the first unviewed file) and any deep link
   or notification open the PR scope: they name GitHub's lines. Deep links have no local scope.
 - **Tabs.** The scope belongs to the subject it was chosen on (`shownScope`). It is saved in the tab's location as

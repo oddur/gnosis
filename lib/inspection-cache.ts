@@ -125,7 +125,8 @@ export function previewFor(key: string, file: PrChangeFile, contextLines = 3) {
     void loadChangePreview().catch(() => {});
     return;
   }
-  const id = `${key}:context:${contextLines}`;
+  // The change id too: a worktree file's revision key stays when its contents change (docs/local-work.md).
+  const id = `${key}:${file.changeId}:context:${contextLines}`;
   let saved = previews.get(id);
   if (!saved) {
     saved = { url: previewUrl(key), value: changePreview.prChangePreview(file, contextLines) ?? null };

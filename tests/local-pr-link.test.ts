@@ -167,14 +167,14 @@ void test('a shared file carries only the mark of the content it has now', async
 
   // Viewed at v1, then edited until it matches the PR head: the PR's file stays unviewed.
   registerChangeProgress(local('stale.ts', 'v1'));
-  markFileViewed(revision('stale.ts'), true);
+  void markFileViewed(revision('stale.ts'), true);
   registerSharedChangeProgress(local('stale.ts', 'v2'), new Map([['stale.ts', prKey('stale.ts')]]));
   assert.equal(isFileViewed(prRevision('stale.ts')), false);
   assert.equal(isFileViewed(revision('stale.ts')), false);
 
   // Viewed as it is, and the PR catches up to the same content: the mark carries.
   registerChangeProgress(local('same.ts', 'v1'));
-  markFileViewed(revision('same.ts'), true);
+  void markFileViewed(revision('same.ts'), true);
   registerSharedChangeProgress(local('same.ts', 'v1'), new Map([['same.ts', prKey('same.ts')]]));
   assert.equal(isFileViewed(prRevision('same.ts')), true);
 });

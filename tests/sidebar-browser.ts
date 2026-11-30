@@ -147,7 +147,8 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await wait("document.querySelectorAll('.sidebar-group-local .local-work-repo').length===2");
     assert.equal(await js("document.querySelector('.sidebar-group-local .sidebar-group-toggle').textContent"), 'Local work');
-    assert.ok((await js<string[]>('window.fixtureLocalWork.refreshes')).includes('open'), 'showing the section asks for a status pass');
+    // Showing the section asks for a status pass.
+    await wait("window.fixtureLocalWork.refreshes.includes('open')");
     const rows = () => js<string[]>("Array.from(document.querySelectorAll('.local-work-repo')[0].querySelectorAll('.local-work-worktree')).filter(el=>el.checkVisibility()).map(el=>el.querySelector('.sidebar-label').textContent)");
     assert.deepEqual(await rows(), ['agent-7f3a', 'command-queue-backpressure', 'fix-0', 'retry-limits']);
     assert.equal(await js("document.querySelector('.local-work-clean-toggle').textContent"), '2 up to date');
@@ -171,6 +172,7 @@ void app.whenReady().then(async () => {
     await click(queueRow);
     await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
     assert.equal(await js("document.querySelector('.local-workspace h1').textContent"), 'command-queue-backpressure');
+    assert.equal(await js("document.activeElement === document.querySelector('.local-workspace h1')"), true, 'the worktree name takes focus');
     // Phase 2: the worktree's changes render in Changes. Branch scope by default, then Uncommitted.
     await wait("!!document.querySelector('.local-workspace .local-base-trigger')");
     await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 3 files viewed'");
@@ -182,10 +184,15 @@ void app.whenReady().then(async () => {
     // Changes on disk are offered, never re-rendered under the reader.
     await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
     await wait("!!document.querySelector('.local-on-disk')");
+    // The diff before the edit, then Refresh: the same revision key, new contents (the file's change id moved).
+    const diffText = "(()=>{const all=[];const c=r=>{for(const el of r.querySelectorAll('*'))if(el.shadowRoot){all.push(el.shadowRoot.textContent);c(el.shadowRoot);}};c(document.querySelector('.local-workspace'));return all.join('\\n');})()";
+    assert.equal(await js(`${diffText}.includes('value35 = 37')`), false);
     await js("document.querySelector('.local-on-disk button').click()");
     await wait("!document.querySelector('.local-on-disk')");
+    await wait(`${diffText}.includes('value35 = 37') && !${diffText}.includes('value35 = 36')`);
     await click('.local-workspace-back');
     await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
+    await wait(`document.activeElement === document.querySelector('${queueRow}')`);
     // Phase 3: PR #150's head branch is checked out with work GitHub does not have, so its row carries a local badge.
     const badge = '[data-local-pr-badge="https://github.com/klang/engine/pull/150"]';
     await wait(`!!document.querySelector('${badge}')`);
@@ -199,17 +206,10 @@ void app.whenReady().then(async () => {
     assert.deepEqual([linked.base.kind, linked.base.number], ['pr', 150]);
     assert.equal(await js("!!document.querySelector('main.local-workspace')"), false, 'one subject: the PR, not a separate local page');
     await wait("document.querySelector('.pr-local-scope .local-base-name')?.textContent==='main (PR #150)'");
-    await wait("!!Array.from(document.querySelectorAll('.pr-local-scope button')).find(b=>b.textContent.trim()==='Comment')");
-    assert.match(
-      await js<string>("Array.from(document.querySelectorAll('.pr-local-scope button')).find(b=>b.textContent.trim()==='Comment').title"),
-      /aren’t on GitHub/,
-      'local lines say why they take no comments'
-    );
-    assert.equal(
-      await js("Array.from(document.querySelectorAll('.pr-local-scope button')).find(b=>b.textContent.trim()==='Comment').disabled"),
-      true
-    );
-    assert.equal(await js("document.querySelector('.pr-local-scope [data-suggest-change]')?.getAttribute('aria-disabled')"), 'true');
+    // Local lines take no comments: the actions are gone, and the toolbar says where comments go.
+    await wait("!!document.querySelector('.pr-local-scope .changes-file-header, .pr-local-scope [data-viewed-next]')");
+    assert.equal(await js("Array.from(document.querySelectorAll('.pr-local-scope button')).some(b=>b.textContent.trim()==='Comment'||b.hasAttribute('data-suggest-change'))"), false);
+    assert.equal(await js("document.querySelector('.pr-local-scope .local-comments-off')?.textContent"), 'Comments: PR scope only');
     await capture('local-pr-scope');
     const chooseScope = (scope: string) =>
       js(`Array.from(document.querySelectorAll('[data-pr-scope=${scope}]')).find(b=>b.checkVisibility()).click()`);
