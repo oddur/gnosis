@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, List, RefreshCw, LoaderCircle, Workflow, X } from 'lucide-react';
 import type { ReviewSubject } from '../lib/workbench';
 import {
+  actionsRunId,
   checkCounts,
   checkVersion,
   checkDetailsKey,
@@ -175,6 +176,20 @@ export function PrChecksView({
       operation.current++;
     };
   }, [selected]);
+  // A selected, failed Actions job starts its log read beside its details, so "Load log" opens at once (#431). Only
+  // a check run whose URL names its own job is that job.
+  const logTarget =
+    selected &&
+    checkGroup(selected.check) === 'attention' &&
+    actionsRunId(selected.check) !== undefined &&
+    /\/job\/(\d+)(?:[?#]|$)/.exec(selected.check.url ?? '')?.[1] === String(selected.check.databaseId)
+      ? JSON.stringify([selected.snapshot.url, selected.snapshot.headSha, selected.check.id])
+      : undefined;
+  useEffect(() => {
+    if (!logTarget) return;
+    const [url, headSha, id] = JSON.parse(logTarget) as [string, string, string];
+    window.electronAPI.prefetchCheckLog?.({ url, headSha, id });
+  }, [logTarget]);
   const latest = selected && values[selected.snapshot.url];
   const stale = !!selected && !!latest && latest.headSha !== selected.snapshot.headSha;
   const latestCheck =
