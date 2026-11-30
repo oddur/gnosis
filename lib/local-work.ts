@@ -155,7 +155,8 @@ export function parseLeftRight(output: string): { behind: number; ahead: number 
  * (a branch that was never pushed). Undefined when neither is known.
  */
 export function unpushedCount(worktree: LocalWorktree): number | undefined {
-  if (worktree.status?.upstream) return worktree.status.ahead;
+  // An upstream deleted on the remote has no ahead count: fall back to the base.
+  if (worktree.status?.upstream && worktree.status.ahead !== undefined) return worktree.status.ahead;
   return worktree.base?.ahead;
 }
 export const uncommittedCount = (worktree: LocalWorktree) =>

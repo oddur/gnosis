@@ -22,7 +22,8 @@ function subscribe(listener: () => void) {
     void electron
       .getLocalWork()
       .then((snapshot) => {
-        if (shared) return;
+        // Main's last snapshot, unless an event already brought a newer one.
+        if (shared?.checkedAt && (snapshot.checkedAt ?? 0) < shared.checkedAt) return;
         shared = snapshot;
         listeners.forEach((fn) => fn());
       })

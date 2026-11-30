@@ -457,7 +457,7 @@ export function PrChangesView({
   // opens, so only the view in the front workspace panel offers it.
   const editorLabel = useOpenInEditorLabel();
   const editorRepo =
-    entry && !supplied && !commit && !entry.snapshot.comparison && entry.file.status !== 'deleted'
+    entry && !combined && !commit && !entry.snapshot.comparison && entry.file.status !== 'deleted'
       ? prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo)
       : undefined;
   const editorCommands = useRef<AppCommand[]>([]);

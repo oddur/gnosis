@@ -56,9 +56,11 @@ export function prLocalBadge(worktree: LocalWorktree, pr: Pick<ReviewMember, 'he
 }
 
 /**
- * Each open PR whose head branch is checked out in a linked clone's worktree (`openPrForBranch`, which matches fork
- * clones too), by PR url. Prunable, detached and unreadable worktrees link nothing. When two worktrees hold the same
- * PR's branch (two clones), the one with local work wins.
+ * Each open PR whose head branch is checked out in a linked clone's worktree (`openPrForBranch`), by PR url. The
+ * status pass does not read where each branch pushes, so only a PR whose head repository is the clone's own links
+ * (a clone of the fork the PR comes from, or a same-repository PR); a branch that pushes to another fork does not.
+ * Prunable, detached and unreadable worktrees link nothing. When two worktrees hold the same PR's branch (two
+ * clones), the one with local work wins.
  */
 export function linkPrWorktrees<T extends LinkedPr>(
   snapshot: LocalWorkSnapshot | undefined,
