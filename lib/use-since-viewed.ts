@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import { inspectionFiles } from './inspection-cache';
 import { isWorktreeUrl } from './local-url';
+import { onLocalViewed, readLocalViewed } from './local-viewed';
 import { useFileProgress, viewedRevisionFor, progressVersion } from './file-view-progress';
 import { definiteFailure, sinceViewedKey, sinceViewedLines, trimKept, type SinceViewedLines } from './since-viewed';
 import type { PrFileRequest } from './pr-changes';
@@ -28,6 +29,8 @@ const notify = () => {
   version++;
   listeners.forEach((listener) => listener());
 };
+// A worktree's viewed versions land from main after its files show (lib/local-viewed.ts).
+if (typeof window !== 'undefined') onLocalViewed(notify);
 function keep(key: string, value: SinceViewedLines) {
   results.delete(key);
   results.set(key, value);
@@ -45,8 +48,9 @@ export interface SinceViewedFile {
 
 /**
  * The file's lines changed since the reader viewed it, once compared; undefined while that waits, and where there is
- * nothing to compare. Local work has none: a worktree's revisions share one key (its content is in the Viewed alias),
- * so the content the reader viewed is not kept anywhere to read.
+ * nothing to compare. A worktree file compares the version the reader viewed, kept by its blob SHA in the app's
+ * storage (lib/local-viewed.ts), with the bytes its listing pinned (`expectedBlobSha`); a worktree read without that
+ * pin (an explanation's diff) has nothing to compare, since its revision key stays when the file changes.
  */
 export function useSinceViewed({ fileKey, request, enabled }: SinceViewedFile): SinceViewedLines | undefined {
   // Marks change which revision the reader viewed last, and whether the file is Viewed here.
@@ -59,11 +63,21 @@ export function useSinceViewed({ fileKey, request, enabled }: SinceViewedFile): 
     () => version
   );
   const marks = progressVersion();
+  const worktree = !!request && isWorktreeUrl(request.url);
   const eligible =
-    enabled && !!request && !request.comparison && !request.stackComparison && !isWorktreeUrl(request.url);
-  const viewed = useMemo(() => (eligible ? viewedRevisionFor(fileKey) : undefined), [eligible, fileKey, marks]);
+    enabled && !!request && !request.comparison && !request.stackComparison && (!worktree || !!request.expectedBlobSha);
+  const viewed = useMemo(
+    () => (eligible ? viewedRevisionFor(fileKey) : undefined),
+    [eligible, fileKey, marks, version]
+  );
+  // A worktree's two ends are blobs: the version viewed and the bytes shown.
   const key =
-    viewed && request ? sinceViewedKey(request.url, request.path, viewed.headSha, request.headSha) : undefined;
+    viewed && request
+      ? worktree
+        ? viewed.sha &&
+          sinceViewedKey(request.url, request.path, `blob:${viewed.sha}`, `blob:${request.expectedBlobSha}`)
+        : sinceViewedKey(request.url, request.path, viewed.headSha, request.headSha)
+      : undefined;
   // Pinned while this diff shows it.
   useEffect(() => {
     if (!key) return;
@@ -82,7 +96,13 @@ export function useSinceViewed({ fileKey, request, enabled }: SinceViewedFile): 
     transient.delete(key);
     pending.add(key);
     const then = { url: viewed.url, path: viewed.path, baseSha: viewed.baseSha, headSha: viewed.headSha };
-    void Promise.all([inspectionFiles.readAfter(then, true), inspectionFiles.readAfter(request)])
+    const sha = viewed.sha;
+    const before = sha
+      ? readLocalViewed(sha).then((text): { kind: string; content?: string } =>
+          text === undefined ? { kind: 'absent' } : { kind: 'text', content: text }
+        )
+      : inspectionFiles.readAfter(then, true);
+    void Promise.all([before, inspectionFiles.readAfter(request)])
       .then(([before, after]) => {
         const old = textOf(before),
           now = textOf(after);

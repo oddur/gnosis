@@ -129,7 +129,9 @@ function focusDestination(
   const shown = [...(root?.querySelectorAll<HTMLElement>(selector) ?? [])].filter((element) =>
     element.checkVisibility()
   );
-  (shown.find((element) => element.getAttribute('aria-current') === 'page') ?? shown.at(0))?.focus({
+  // Local work with every repository collapsed has no destination: its first heading takes the keyboard.
+  const fallback = shown.length ? undefined : root?.querySelector<HTMLElement>('.local-work-repo-heading');
+  (shown.find((element) => element.getAttribute('aria-current') === 'page') ?? shown.at(0) ?? fallback)?.focus({
     preventScroll: true,
   });
 }

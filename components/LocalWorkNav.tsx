@@ -25,9 +25,11 @@ import {
 } from '../lib/local-work';
 import {
   refreshLocalWork,
+  setRepoCollapsed,
   setShowIgnored,
   setWorktreeHidden,
   showHiddenWorktrees,
+  useCollapsedRepos,
   useHiddenWorktrees,
   useSessionToggle,
   useShowIgnored,
@@ -44,7 +46,9 @@ export interface LocalWorkTarget {
  * The "Local work" sidebar section (docs/local-work.md): each repository with a linked clone, its worktrees nested and
  * named by folder. The 5 most recently active show; the rest, and every detached worktree, fold under "N more".
  * Worktrees whose folder the clone ignores are left out until "N ignored · Show". A worktree's menu hides it; Git's
- * prunable worktrees (folder gone) never show. The open worktree always shows.
+ * prunable worktrees (folder gone) never show. The open worktree always shows. A repository's heading collapses and
+ * expands it (saved per repository on this computer, shared by every window); a collapsed one still shows the open
+ * worktree. The rail's picker and the narrow layout render this same section, so they follow the same choice.
  */
 export function LocalWorkNav({
   snapshot,
@@ -62,6 +66,7 @@ export function LocalWorkNav({
 }) {
   const hidden = useHiddenWorktrees();
   const showIgnored = useShowIgnored();
+  const collapsed = useCollapsedRepos();
   const repos = snapshot?.repos ?? [];
   const unlinked = reposWithoutClone(watchedRepos, repos);
   const short = shortNames(repos.map((repo) => repo.repo));
@@ -74,6 +79,7 @@ export function LocalWorkNav({
           name={short.get(repo.repo) ?? repo.repo}
           hidden={hidden}
           showIgnored={showIgnored.has(repo.repo.toLowerCase())}
+          collapsed={collapsed.has(repo.repo.toLowerCase())}
           open={open}
           onOpen={onOpen}
         />
@@ -116,6 +122,7 @@ function LocalWorkRepoGroup({
   name,
   hidden,
   showIgnored,
+  collapsed,
   open,
   onOpen,
 }: {
@@ -123,6 +130,8 @@ function LocalWorkRepoGroup({
   name: string;
   hidden: ReadonlySet<string>;
   showIgnored: boolean;
+  /** The reader folded this repository: only the open worktree, if it is here, still shows. */
+  collapsed: boolean;
   open?: string;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
@@ -132,6 +141,9 @@ function LocalWorkRepoGroup({
     : list.ignored;
   const [moreOpen, setMoreOpen] = useSessionToggle(`local-work-more:${repo.repo}`);
   const moreId = useId();
+  const bodyId = useId();
+  const listed = list.recent.length + list.more.length;
+  const current = collapsed ? repo.worktrees.find((worktree) => worktree.path === open) : undefined;
   const row = (worktree: LocalWorktree) => (
     <WorktreeRow
       key={worktree.path}
@@ -143,73 +155,105 @@ function LocalWorkRepoGroup({
     />
   );
   return (
-    <section className="local-work-repo" aria-label={repo.repo}>
-      <div className="local-work-repo-heading" title={`${repo.repo} · ${repo.clonePath}`}>
+    <section
+      className="local-work-repo"
+      aria-label={repo.repo}
+      data-local-repo={repo.repo}
+      data-collapsed={collapsed || undefined}
+    >
+      <button
+        className="local-work-repo-heading"
+        aria-expanded={!collapsed}
+        aria-controls={bodyId}
+        title={`${repo.repo} · ${repo.clonePath}`}
+        onClick={() => setRepoCollapsed(repo.repo, !collapsed)}
+        onKeyDown={(event) => {
+          // As a tree's row: Left folds the repository, Right opens it.
+          if (event.key === 'ArrowLeft' && !collapsed) setRepoCollapsed(repo.repo, true);
+          else if (event.key === 'ArrowRight' && collapsed) setRepoCollapsed(repo.repo, false);
+          else return;
+          event.preventDefault();
+        }}
+      >
+        <ChevronRight size={12} aria-hidden="true" className="local-work-repo-chevron" />
         <FolderGit2 size={13} aria-hidden="true" />
         <span className="sidebar-label">{name}</span>
-      </div>
-      {repo.error ? (
-        <p className="local-work-error" role="status" title={repo.error}>
-          Can’t read this clone. {repo.error}
-        </p>
+        {collapsed && listed > 0 && (
+          <span className="local-work-repo-count" aria-label={`${listed} ${listed === 1 ? 'worktree' : 'worktrees'}`}>
+            {listed}
+          </span>
+        )}
+      </button>
+      {collapsed ? (
+        <div id={bodyId} className="local-work-repo-body">
+          {current && row(current)}
+        </div>
       ) : (
-        <>
-          {list.recent.map(row)}
-          {list.more.length > 0 && (
+        <div id={bodyId} className="local-work-repo-body">
+          {repo.error ? (
+            <p className="local-work-error" role="status" title={repo.error}>
+              Can’t read this clone. {repo.error}
+            </p>
+          ) : (
             <>
-              <div id={moreId} className="local-work-more" hidden={!moreOpen}>
-                {list.more.map(row)}
-              </div>
-              <button
-                className="local-work-more-toggle"
-                aria-expanded={moreOpen}
-                aria-controls={moreId}
-                title={moreOpen ? undefined : 'Older and detached worktrees'}
-                onClick={() => setMoreOpen(!moreOpen)}
-              >
-                <ChevronRight size={12} aria-hidden="true" />
-                <span className="sidebar-label">{moreOpen ? 'Show fewer' : `${list.more.length} more`}</span>
-              </button>
+              {list.recent.map(row)}
+              {list.more.length > 0 && (
+                <>
+                  <div id={moreId} className="local-work-more" hidden={!moreOpen}>
+                    {list.more.map(row)}
+                  </div>
+                  <button
+                    className="local-work-more-toggle"
+                    aria-expanded={moreOpen}
+                    aria-controls={moreId}
+                    title={moreOpen ? undefined : 'Older and detached worktrees'}
+                    onClick={() => setMoreOpen(!moreOpen)}
+                  >
+                    <ChevronRight size={12} aria-hidden="true" />
+                    <span className="sidebar-label">{moreOpen ? 'Show fewer' : `${list.more.length} more`}</span>
+                  </button>
+                </>
+              )}
+              {ignoredCount > 0 && (
+                <button
+                  className="local-work-hidden local-work-ignored"
+                  aria-pressed={showIgnored}
+                  title={
+                    showIgnored
+                      ? 'Hide worktrees whose folder this clone’s .gitignore ignores'
+                      : 'Worktrees whose folder this clone’s .gitignore ignores, such as .claude/worktrees'
+                  }
+                  onClick={() => setShowIgnored(repo.repo, !showIgnored)}
+                >
+                  <span className="sidebar-label">
+                    {showIgnored ? `Hide ${ignoredCount} ignored` : `${ignoredCount} ignored · Show`}
+                  </span>
+                </button>
+              )}
+              {list.hidden > 0 && (
+                <button
+                  className="local-work-hidden"
+                  title="Show the worktrees you hid in this repository"
+                  onClick={() => showHiddenWorktrees(repo.repo)}
+                >
+                  <span className="sidebar-label">{list.hidden} hidden · Show</span>
+                </button>
+              )}
+              {repo.fetchError && (
+                <button
+                  className="local-work-hidden local-work-fetch-error"
+                  title={`Couldn’t fetch ${repo.defaultBranch ?? repo.remote}: ${repo.fetchError}`}
+                  onClick={() => void refreshLocalWork('manual')}
+                >
+                  <span className="sidebar-label">Couldn’t fetch {repo.remote} · Retry</span>
+                </button>
+              )}
+              {!list.recent.length && !list.more.length && !list.hidden && !ignoredCount && (
+                <p className="local-work-empty">No worktrees.</p>
+              )}
             </>
           )}
-          {ignoredCount > 0 && (
-            <button
-              className="local-work-hidden local-work-ignored"
-              aria-pressed={showIgnored}
-              title={
-                showIgnored
-                  ? 'Hide worktrees whose folder this clone’s .gitignore ignores'
-                  : 'Worktrees whose folder this clone’s .gitignore ignores, such as .claude/worktrees'
-              }
-              onClick={() => setShowIgnored(repo.repo, !showIgnored)}
-            >
-              <span className="sidebar-label">
-                {showIgnored ? `Hide ${ignoredCount} ignored` : `${ignoredCount} ignored · Show`}
-              </span>
-            </button>
-          )}
-          {list.hidden > 0 && (
-            <button
-              className="local-work-hidden"
-              title="Show the worktrees you hid in this repository"
-              onClick={() => showHiddenWorktrees(repo.repo)}
-            >
-              <span className="sidebar-label">{list.hidden} hidden · Show</span>
-            </button>
-          )}
-          {repo.fetchError && (
-            <button
-              className="local-work-hidden local-work-fetch-error"
-              title={`Couldn’t fetch ${repo.defaultBranch ?? repo.remote}: ${repo.fetchError}`}
-              onClick={() => void refreshLocalWork('manual')}
-            >
-              <span className="sidebar-label">Couldn’t fetch {repo.remote} · Retry</span>
-            </button>
-          )}
-          {!list.recent.length && !list.more.length && !list.hidden && !ignoredCount && (
-            <p className="local-work-empty">No worktrees.</p>
-          )}
-        </>
+        </div>
       )}
     </section>
   );

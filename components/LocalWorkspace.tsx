@@ -41,8 +41,9 @@ import { changedSince, explainedFiles } from '../lib/local-explanation';
 import type { ChangesInitialFile } from './PrChangesView';
 import { PrScopeSwitch } from './PrScopeSwitch';
 import { sharedViewedKeys, type PrScope } from '../lib/local-pr-link';
-import { forgetInspection, inspectionData } from '../lib/inspection-cache';
+import { forgetInspection, inspectionData, inspectionFiles } from '../lib/inspection-cache';
 import { currentChanges } from '../lib/moved-symbols-plan';
+import { loadLocalViewed } from '../lib/local-viewed';
 
 /** What the Explain action sends to the Explain dialog: the worktree's Branch scope, and Update's previous explanation. */
 export type LocalExplainRequest = (
@@ -176,6 +177,10 @@ export function LocalWorkspace({
     try {
       const value = await window.electronAPI.getLocalWorkChanges({ repo: target.repo, path: target.path, scope, base });
       if (id !== request.current) return;
+      // The versions of these files the reader viewed before (lib/local-viewed.ts), before the files show: carry-over
+      // and the since-viewed lines look for them once, as a PR's earlier revisions.
+      await loadLocalViewed(value.url);
+      if (id !== request.current) return;
       // The revision is stable across edits: drop the contents read for the previous list before showing this one.
       forgetInspection([value.url]);
       // Viewed keys on each file's content: register the aliases before the files show. Inside its PR, a file that
@@ -266,6 +271,9 @@ export function LocalWorkspace({
     file?: ChangesInitialFile;
   }>();
   const url = worktreeUrl(target.path);
+  // The queue ranks PRs for the renderer's file cache, and a worktree is not in it: while it shows, its files stay
+  // ahead of the PRs being prepared in the background, which would otherwise evict them as they land.
+  useEffect(() => inspectionFiles.hold(url), [url]);
   const history = useReviewHistory();
   const entries = useMemo(
     () => history.filter((entry) => entry.prUrl === url).sort((a, b) => b.savedAt.localeCompare(a.savedAt)),

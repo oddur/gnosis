@@ -31,3 +31,27 @@ void test('hidden worktrees: a write keeps the other window’s entries, and its
   assert.ok(notified >= 3);
   stop();
 });
+
+void test('collapsed repositories: saved per repository, case-insensitively, and shared with other windows', async () => {
+  const { collapsedRepos, setRepoCollapsed, subscribeCollapsedRepos } = await import('../lib/use-local-work');
+  let notified = 0;
+  const stop = subscribeCollapsedRepos(() => notified++);
+  setRepoCollapsed('Klang/Engine', true);
+  assert.deepEqual([...collapsedRepos()], ['klang/engine']);
+  assert.deepEqual(JSON.parse(store.get('gnosis-local-work-collapsed:v1') ?? '[]'), ['klang/engine']);
+  // Another window collapses klang/tools: its storage event reaches this one.
+  store.set('gnosis-local-work-collapsed:v1', JSON.stringify(['klang/engine', 'klang/tools']));
+  const event = Object.assign(new Event('storage'), { key: 'gnosis-local-work-collapsed:v1' });
+  (globalThis as unknown as { window: EventTarget }).window.dispatchEvent(event);
+  assert.ok(collapsedRepos().has('klang/tools'));
+  // A write starts from what is saved now: expanding one keeps the other window's choice.
+  store.set('gnosis-local-work-collapsed:v1', JSON.stringify(['klang/engine', 'klang/tools', 'o/third']));
+  setRepoCollapsed('klang/engine', false);
+  assert.deepEqual(JSON.parse(store.get('gnosis-local-work-collapsed:v1') ?? '[]'), ['klang/tools', 'o/third']);
+  // Other keys do not touch it.
+  store.set('gnosis-local-work-collapsed:v1', '[]');
+  (globalThis as unknown as { window: EventTarget }).window.dispatchEvent(Object.assign(new Event('storage'), { key: 'other' }));
+  assert.ok(collapsedRepos().has('o/third'));
+  assert.ok(notified >= 3);
+  stop();
+});

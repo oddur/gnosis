@@ -140,51 +140,64 @@ export function useSessionToggle(key: string, initial = false): [boolean, (value
 }
 
 /**
- * Repositories whose ignored worktrees the reader chose to show ("N ignored · Show"), on this computer. Shared by every
- * window, like the hidden list.
+ * A set of repositories saved on this computer and shared by every window, like the hidden list: a write starts from
+ * what is saved now, so windows don't undo each other, and another window's write is picked up. Repositories are kept
+ * lowercase, as GitHub names them case-insensitively.
  */
-const SHOW_IGNORED_KEY = 'gnosis-local-work-show-ignored:v1';
-let showIgnored: ReadonlySet<string> | undefined;
-const showIgnoredListeners = new Set<() => void>();
-export function loadShowIgnored(storage: Pick<Storage, 'getItem'> = localStorage): ReadonlySet<string> {
-  try {
-    const value = JSON.parse(storage.getItem(SHOW_IGNORED_KEY) ?? '[]') as unknown;
-    return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
-  } catch {
-    return new Set();
-  }
-}
-const readShowIgnored = () => (showIgnored ??= loadShowIgnored());
-/** Shows or hides one repository's ignored worktrees. Starts from what is saved now, so windows don't undo each other. */
-export function setShowIgnored(
-  repo: string,
-  value: boolean,
-  storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage
-) {
-  const next = new Set(loadShowIgnored(storage));
-  if (value) next.add(repo.toLowerCase());
-  else next.delete(repo.toLowerCase());
-  showIgnored = next;
-  try {
-    storage.setItem(SHOW_IGNORED_KEY, JSON.stringify([...next]));
-  } catch {
-    /* Kept for this session. */
-  }
-  showIgnoredListeners.forEach((fn) => fn());
-}
-const onShowIgnoredStorage = (event: StorageEvent) => {
-  if (event.key !== SHOW_IGNORED_KEY && event.key !== null) return;
-  showIgnored = loadShowIgnored();
-  showIgnoredListeners.forEach((fn) => fn());
-};
-function subscribeShowIgnored(listener: () => void) {
-  if (!showIgnoredListeners.size) window.addEventListener('storage', onShowIgnoredStorage);
-  showIgnoredListeners.add(listener);
-  return () => {
-    showIgnoredListeners.delete(listener);
-    if (!showIgnoredListeners.size) window.removeEventListener('storage', onShowIgnoredStorage);
+function repoSet(key: string) {
+  let current: ReadonlySet<string> | undefined;
+  const listeners = new Set<() => void>();
+  const load = (storage: Pick<Storage, 'getItem'> = localStorage): ReadonlySet<string> => {
+    try {
+      const value = JSON.parse(storage.getItem(key) ?? '[]') as unknown;
+      return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+    } catch {
+      return new Set();
+    }
   };
+  const read = () => (current ??= load());
+  const set = (repo: string, value: boolean, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage) => {
+    const next = new Set(load(storage));
+    if (value) next.add(repo.toLowerCase());
+    else next.delete(repo.toLowerCase());
+    current = next;
+    try {
+      storage.setItem(key, JSON.stringify([...next]));
+    } catch {
+      /* Kept for this session. */
+    }
+    listeners.forEach((fn) => fn());
+  };
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== key && event.key !== null) return;
+    current = load();
+    listeners.forEach((fn) => fn());
+  };
+  const subscribe = (listener: () => void) => {
+    if (!listeners.size) window.addEventListener('storage', onStorage);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) window.removeEventListener('storage', onStorage);
+    };
+  };
+  return { load, read, set, subscribe, use: () => useSyncExternalStore(subscribe, read) };
 }
-export function useShowIgnored(): ReadonlySet<string> {
-  return useSyncExternalStore(subscribeShowIgnored, readShowIgnored);
-}
+
+/** Repositories whose ignored worktrees the reader chose to show ("N ignored · Show"), on this computer. */
+const showIgnored = repoSet('gnosis-local-work-show-ignored:v1');
+export const loadShowIgnored = showIgnored.load;
+/** Shows or hides one repository's ignored worktrees. */
+export const setShowIgnored = showIgnored.set;
+export const useShowIgnored = showIgnored.use;
+
+/**
+ * Repositories the reader collapsed in the Local work section (their heading's chevron), on this computer. The rail's
+ * Local work picker and the narrow layout's sidebar show the same section, so they follow the same choice.
+ */
+const collapsed = repoSet('gnosis-local-work-collapsed:v1');
+export const loadCollapsedRepos = collapsed.load;
+export const collapsedRepos = collapsed.read;
+export const setRepoCollapsed = collapsed.set;
+export const subscribeCollapsedRepos = collapsed.subscribe;
+export const useCollapsedRepos = collapsed.use;

@@ -1,3 +1,4 @@
+import { isWorktreeUrl } from './local-url';
 import type { InspectionMode, PrChangeFile, PrChanges } from './pr-changes';
 import { syntaxLanguage } from './syntax-scope';
 import { imageMimeType } from './review-images';
@@ -57,7 +58,12 @@ export interface SyntaxContentsFailure {
  * (`retries`), which a later read may still overcome.
  */
 export type SyntaxContentsFailureCause = 'content' | 'budget' | 'cap' | 'retries';
-type FailureListener = (key: string, failure: SyntaxContentsFailure, cause: SyntaxContentsFailureCause, job: SyntaxContentsJob) => void;
+type FailureListener = (
+  key: string,
+  failure: SyntaxContentsFailure,
+  cause: SyntaxContentsFailureCause,
+  job: SyntaxContentsJob
+) => void;
 /** One read, for the diagnostics export: how long it waited and ran, how many tries it took, and how it ended. */
 export interface SyntaxContentsRead {
   key: string;
@@ -126,7 +132,8 @@ export function wholeFileText(patch: string, side: 'after' | 'before'): string |
   const lines = patch.split('\n');
   const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[0] ?? '');
   if (!header) return;
-  const [start, count, otherCount] = side === 'after' ? [header[3], header[4], header[2]] : [header[1], header[2], header[4]];
+  const [start, count, otherCount] =
+    side === 'after' ? [header[3], header[4], header[2]] : [header[1], header[2], header[4]];
   if (Number(start) !== 1 || otherCount !== '0') return;
   const sign = side === 'after' ? '+' : '-';
   const text: string[] = [];
@@ -155,13 +162,13 @@ export function patchWholeSide(file: Pick<PrChangeFile, 'status' | 'patch'>): 'a
 
 /**
  * What a changed file's scopes need read, from its patch: the after side, or both sides when a hunk only deletes
- * lines (scopes of deleted lines come from the old tree). An added file needs its new side and a deleted file its old
+ * lines (scopes of deleted lines come from the old tree), or, in a worktree, when any hunk deletes lines. An added file needs its new side and a deleted file its old
  * one, which their patch already holds whole: they need a read only when it does not. Undefined for a file whose scopes
  * cannot show or need no read: added or deleted files with their whole patch, files without a patch (the view reads
  * them whole), no grammar, images, generated files, and files the patch alone shows to be too large.
  */
 export function syntaxContentsPlan(
-  snapshot: Pick<PrChanges, 'fileKinds'>,
+  snapshot: Pick<PrChanges, 'fileKinds'> & { url?: string },
   file: PrChangeFile,
   /** Whether a path's language is on in Settings (lib/code-intelligence.ts). */
   allowed: (path: string) => boolean = (path) => !!syntaxLanguage(path)
@@ -176,7 +183,8 @@ export function syntaxContentsPlan(
     if (patchWholeSide(file)) return;
     const sign = side === 'after' ? '+' : '-';
     let characters = 0;
-    for (const line of file.patch.split('\n')) if (line.startsWith(sign) || line.startsWith(' ')) characters += line.length;
+    for (const line of file.patch.split('\n'))
+      if (line.startsWith(sign) || line.startsWith(' ')) characters += line.length;
     if (characters > SYNTAX_CONTENTS_MAX_CHARACTERS) return;
     return { both: side === 'before', characters };
   }
@@ -195,10 +203,13 @@ export function syntaxContentsPlan(
   }
   if (characters > SYNTAX_CONTENTS_MAX_CHARACTERS) return;
   const old = file.previousPath ?? file.path;
-  const both = hunks.some((hunk) => hunk.deletes && !hunk.adds) && !!syntaxLanguage(old) && allowed(old);
+  // A worktree's file is read on this computer, at no cost to a rate limit, and nothing prepares it before it shows
+  // as a PR's files are (lib/pr-inspection-cache.ts): it reads its old side whenever it deletes lines, which names
+  // the symbols it removes, as a prepared PR's does.
+  const local = isWorktreeUrl(snapshot.url) && hunks.some((hunk) => hunk.deletes);
+  const both = (local || hunks.some((hunk) => hunk.deletes && !hunk.adds)) && !!syntaxLanguage(old) && allowed(old);
   return { both, characters };
 }
-
 
 interface Entry {
   job: SyntaxContentsJob;
@@ -242,7 +253,8 @@ export function createSyntaxContentsScheduler({
   const budgets = new Map<string, Set<string>>();
   const budgetKey = (job: SyntaxContentsJob) => `${job.pr}\u0000${job.budget?.name ?? ''}`;
   /** Whether a read counts against its own budget: it has one, and no view waits for it. */
-  const budgeted = (entry: { job: SyntaxContentsJob; waiters: Map<unknown, unknown> }) => !!entry.job.budget && !entry.waiters.size;
+  const budgeted = (entry: { job: SyntaxContentsJob; waiters: Map<unknown, unknown> }) =>
+    !!entry.job.budget && !entry.waiters.size;
   const failed = new Map<string, { pr: string } & SyntaxContentsFailure>();
   // When each PR in `started` or `failed` was last touched, so the idle sweep finds PRs only these still hold.
   const used = new Map<string, number>();
@@ -276,7 +288,8 @@ export function createSyntaxContentsScheduler({
     const known = failed.get(job.key);
     if (known) return { message: known.message, retryable: known.retryable };
     if (tooLarge(job)) return { message: 'This file is too large to show its structure.', retryable: false };
-    if (capped(job, waited)) return { message: 'This PR read as many files for structure as it may.', retryable: false };
+    if (capped(job, waited))
+      return { message: 'This PR read as many files for structure as it may.', retryable: false };
   };
   /** Why `refusal` refused, in the order it checks. */
   const refusalCause = (job: SyntaxContentsJob, waited = false): SyntaxContentsFailureCause => {
@@ -304,10 +317,13 @@ export function createSyntaxContentsScheduler({
   function wake(at: number) {
     if (at >= timerAt) return;
     timerAt = at;
-    setTimer(() => {
-      timerAt = Infinity;
-      pump();
-    }, Math.max(0, at - now()));
+    setTimer(
+      () => {
+        timerAt = Infinity;
+        pump();
+      },
+      Math.max(0, at - now())
+    );
   }
   /**
    * The next read: the newest view request, else the first prefetch in order when prefetch may run. A read waiting
@@ -315,7 +331,9 @@ export function createSyntaxContentsScheduler({
    */
   function next(): [string, Entry] | undefined {
     const slots = running < concurrency;
-    let view: [string, Entry] | undefined, prefetch: [string, Entry] | undefined, order = Infinity;
+    let view: [string, Entry] | undefined,
+      prefetch: [string, Entry] | undefined,
+      order = Infinity;
     const at = now();
     let retryAt = Infinity;
     for (const item of entries) {
@@ -336,7 +354,10 @@ export function createSyntaxContentsScheduler({
     }
     if (retryAt < Infinity) wake(retryAt);
     // A view read takes a free slot, or the one beside a full set of prefetch reads.
-    if (view && (slots || (runningView < concurrency && running - runningView >= concurrency && running < concurrency + 1)))
+    if (
+      view &&
+      (slots || (runningView < concurrency && running - runningView >= concurrency && running < concurrency + 1))
+    )
       return view;
     if (!prefetch || hidden || !slots) return;
     if (at < prefetchPausedUntil) {
@@ -347,7 +368,12 @@ export function createSyntaxContentsScheduler({
   }
   /** Hear of every read that is refused or fails for good, whoever asked: moved symbols mark the file's family. */
   const failureListeners = new Set<FailureListener>();
-  const told = (key: string, failure: SyntaxContentsFailure, cause: SyntaxContentsFailureCause, job: SyntaxContentsJob) => {
+  const told = (
+    key: string,
+    failure: SyntaxContentsFailure,
+    cause: SyntaxContentsFailureCause,
+    job: SyntaxContentsJob
+  ) => {
     for (const listener of failureListeners) listener(key, failure, cause, job);
   };
   function fail(key: string, entry: Entry, failure: SyntaxContentsFailure) {
@@ -579,7 +605,8 @@ export function createSyntaxContentsScheduler({
      */
     forget(prs?: ReadonlySet<string>) {
       for (const pr of [...started.keys()]) if (!prs || prs.has(pr)) started.delete(pr);
-      for (const key of [...budgets.keys()]) if (!prs || prs.has(key.slice(0, key.indexOf('\u0000')))) budgets.delete(key);
+      for (const key of [...budgets.keys()])
+        if (!prs || prs.has(key.slice(0, key.indexOf('\u0000')))) budgets.delete(key);
       for (const pr of [...used.keys()]) if (!prs || prs.has(pr)) used.delete(pr);
       for (const [key, failure] of failed) if (!prs || prs.has(failure.pr)) failed.delete(key);
       for (const [key, entry] of [...entries])
