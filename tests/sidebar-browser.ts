@@ -141,10 +141,121 @@ void app.whenReady().then(async () => {
     win.webContents.setZoomFactor(2);
     await capture('zoom');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    console.log(
-      'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom.'
-    );
     win.webContents.setZoomFactor(1);
+    // Local work (docs/local-work.md): repositories with a linked clone, recent worktrees first, the rest folded.
+    await loadWorkbenchPage(win, url + '?polish&local-work');
+    await waitForWorkbenchQueue(win.webContents);
+    await wait("document.querySelectorAll('.sidebar-group-local .local-work-repo').length===2");
+    assert.equal(await js("document.querySelector('.sidebar-group-local .sidebar-group-toggle').textContent"), 'Local work');
+    // Showing the section asks for a status pass.
+    await wait("window.fixtureLocalWork.refreshes.includes('open')");
+    const rows = () => js<string[]>("Array.from(document.querySelectorAll('.local-work-repo')[0].querySelectorAll('.local-work-worktree')).filter(el=>el.checkVisibility()).map(el=>el.querySelector('.local-work-folder').textContent)");
+    // Rows go by folder, newest activity first; five show, and the detached agent folds.
+    assert.deepEqual(await rows(), ['engine-wt/command-queue', 'engine-wt/fix-0', 'engine-wt/retry-limits', 'engine-wt/docs-refresh', 'engine']);
+    assert.equal(await js("document.querySelector('[data-local-worktree$=\"/command-queue\"] .local-work-branch').textContent"), 'command-queue-backpressure');
+    assert.equal(await js("document.querySelector('.local-work-more-toggle').textContent"), '1 more');
+    assert.equal(await js("!!document.querySelector('[data-local-worktree$=\"/gone\"]')"), false, 'prunable worktrees are not listed');
+    const queueRow = '[data-local-worktree$="/command-queue"]';
+    assert.equal(await js(`document.querySelector('${queueRow} .local-work-ahead').textContent`), '3');
+    assert.equal(await js(`!!document.querySelector('${queueRow} .local-work-dirty')`), true);
+    await click('.local-work-more-toggle');
+    assert.equal(await js("document.querySelector('[data-local-worktree$=\"/agent-7f3a\"] .local-work-state').textContent"), 'detached');
+    assert.deepEqual((await rows()).slice(5), ['/private/tmp/agent-7f3a']);
+    assert.equal(await js("document.querySelector('.local-work-more-toggle').textContent"), 'Show fewer');
+    await capture('local-work');
+    // Hide a worktree from its menu, then show it again.
+    await js(`(()=>{const r=document.querySelector('${queueRow}').getBoundingClientRect();document.querySelector('${queueRow}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:r.x+20,clientY:r.y+10}))})()`);
+    await wait("Array.from(document.querySelectorAll('.entry-menu-item')).some(el=>el.textContent==='Hide worktree')");
+    await js("Array.from(document.querySelectorAll('.entry-menu-item')).find(el=>el.textContent==='Hide worktree').click()");
+    await wait(`!document.querySelector('${queueRow}')`);
+    assert.equal(await js("document.querySelector('.local-work-hidden').textContent"), '1 hidden · Show');
+    await click('.local-work-hidden');
+    await wait(`!!document.querySelector('${queueRow}')`);
+    // Opening a worktree shows it in the workspace; Back returns to the queue.
+    await click(queueRow);
+    await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
+    assert.equal(await js("document.querySelector('.local-workspace h1').textContent"), 'command-queue-backpressure');
+    assert.equal(await js("document.activeElement === document.querySelector('.local-workspace h1')"), true, 'the worktree name takes focus');
+    // Phase 2: the worktree's changes render in Changes. Branch scope by default, then Uncommitted.
+    await wait("!!document.querySelector('.local-workspace .local-base-trigger')");
+    await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 3 files viewed'");
+    assert.equal(await js("document.querySelector('.local-base-name').textContent"), 'origin/main');
+    assert.equal(await js("!!document.querySelector('.local-base-suggestion')"), true, 'the local parent branch is suggested');
+    await js("Array.from(document.querySelectorAll('.local-workspace .stack-changes-switch button')).find(b=>b.textContent==='Uncommitted').click()");
+    await wait("window.fixtureLocalWork.requests.at(-1).scope==='uncommitted'");
+    await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 1 file viewed'");
+    // Changes on disk are offered, never re-rendered under the reader.
+    await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
+    await wait("!!document.querySelector('.local-on-disk')");
+    // The diff before the edit, then Refresh: the same revision key, new contents (the file's change id moved).
+    const diffText = "(()=>{const all=[];const c=r=>{for(const el of r.querySelectorAll('*'))if(el.shadowRoot){all.push(el.shadowRoot.textContent);c(el.shadowRoot);}};c(document.querySelector('.local-workspace'));return all.join('\\n');})()";
+    assert.equal(await js(`${diffText}.includes('value35 = 37')`), false);
+    await js("document.querySelector('.local-on-disk button').click()");
+    await wait("!document.querySelector('.local-on-disk')");
+    await wait(`${diffText}.includes('value35 = 37') && !${diffText}.includes('value35 = 36')`);
+    await click('.local-workspace-back');
+    await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
+    await wait(`document.activeElement === document.querySelector('${queueRow}')`);
+    // Phase 3: PR #150's head branch is checked out with work GitHub does not have, so its row carries a local badge.
+    const badge = '[data-local-pr-badge="https://github.com/klang/engine/pull/150"]';
+    await wait(`!!document.querySelector('${badge}')`);
+    assert.equal(await js(`document.querySelector('${badge}').textContent`), '2 unpushed · 1 uncommitted');
+    assert.equal(await js("document.querySelectorAll('[data-local-pr-badge]').length"), 1, 'only the linked PR has a badge');
+    // The badge opens the PR itself, in the local branch scope, compared from the PR's base.
+    await js(`document.querySelector('${badge}').click()`);
+    await wait("document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='branch'");
+    const linked = await js<{ path: string; base: { kind: string; number?: number } }>('window.fixtureLocalWork.requests.at(-1)');
+    assert.equal(linked.path, '/Users/dev/src/engine-wt/fix-0');
+    assert.deepEqual([linked.base.kind, linked.base.number], ['pr', 150]);
+    assert.equal(await js("!!document.querySelector('main.local-workspace')"), false, 'one subject: the PR, not a separate local page');
+    await wait("document.querySelector('.pr-local-scope .local-base-name')?.textContent==='main (PR #150)'");
+    // Local lines take no comments: the actions are gone, and the toolbar says where comments go.
+    await wait("!!document.querySelector('.pr-local-scope .changes-file-header, .pr-local-scope [data-viewed-next]')");
+    assert.equal(await js("Array.from(document.querySelectorAll('.pr-local-scope button')).some(b=>b.textContent.trim()==='Comment'||b.hasAttribute('data-suggest-change'))"), false);
+    assert.equal(await js("document.querySelector('.pr-local-scope .local-comments-off')?.textContent"), 'Comments: PR scope only');
+    await capture('local-pr-scope');
+    const chooseScope = (scope: string) =>
+      js(`Array.from(document.querySelectorAll('[data-pr-scope=${scope}]')).find(b=>b.checkVisibility()).click()`);
+    const pressedScope = "Array.from(document.querySelectorAll('[data-pr-scope]')).find(b=>b.checkVisibility()&&b.getAttribute('aria-pressed')==='true')?.dataset.prScope";
+    await chooseScope('pr');
+    await wait(`!document.querySelector('.pr-local-scope') && ${pressedScope}==='pr'`);
+    await chooseScope('uncommitted');
+    await wait(`document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='uncommitted' && window.fixtureLocalWork.requests.at(-1).scope==='uncommitted' && ${pressedScope}==='uncommitted'`);
+    // The worktree's sidebar row opens the same PR, in the local branch scope.
+    await js("document.querySelector('[data-slot=breadcrumb-list] button').click()");
+    await wait("!!document.querySelector('.queue-toolbar h1') && !document.querySelector('.pr-local-scope')");
+    await js(`document.querySelector('[data-local-worktree$="/fix-0"]').click()`);
+    await wait("document.querySelector('.pr-local-scope')?.dataset.prLocalScope==='branch' && !document.querySelector('main.local-workspace')");
+    assert.match(await js<string>("document.querySelector('.pr-overview-heading h1')?.textContent ?? ''"), /Fix reconnect handling/);
+    // Phase 4: a saved local explanation shows the files changed since, and the files it left out with reasons.
+    await loadWorkbenchPage(win, url + '?polish&local-work&local-explained');
+    await wait(`!!document.querySelector('${queueRow}')`);
+    await click(queueRow);
+    await wait("Array.from(document.querySelectorAll('.local-workspace [role=tab]')).some(t=>t.textContent==='Explanation')");
+    await js("Array.from(document.querySelectorAll('.local-workspace [role=tab]')).find(t=>t.textContent==='Explanation').click()");
+    await wait("document.querySelector('.local-workspace-explanation .explanation-status')?.textContent.startsWith('2 files changed since')");
+    await wait("!!document.querySelector('.local-workspace-explanation .explanation-left-out-files')");
+    assert.equal(await js("document.querySelector('.explanation-left-out-files summary').textContent"), '3 files left out · 2 for privacy');
+    assert.equal(await js("document.querySelectorAll('.explanation-left-out-files li[data-privacy]').length"), 2);
+    // Update opens the Explain dialog first: files left out for privacy are listed, unchecked.
+    await js("Array.from(document.querySelectorAll('.local-workspace-explanation .explanation-status button')).find(b=>b.textContent==='Update explanation').click()");
+    await wait("document.querySelectorAll('.explanation-privacy li').length===3");
+    assert.equal(await js("Array.from(document.querySelectorAll('.explanation-privacy input')).some(i=>i.checked)"), false);
+    // Many worktrees: five recent rows, one fold, and the clone's ignored .claude/worktrees left out until shown.
+    await loadWorkbenchPage(win, url + '?polish&local-work&local-work-many');
+    await wait("document.querySelectorAll('.sidebar-group-local .local-work-repo').length===2");
+    assert.equal((await rows()).length, 5);
+    assert.equal(await js("document.querySelector('.local-work-more-toggle').textContent"), '23 more');
+    assert.equal(await js("document.querySelector('.local-work-ignored').textContent"), '12 ignored · Show');
+    await capture('local-work-many');
+    await click('.local-work-ignored');
+    await wait("document.querySelector('.local-work-ignored')?.textContent==='Hide 12 ignored'");
+    assert.ok((await rows()).includes('engine/.claude/worktrees/agent-0'), 'a recent ignored worktree shows once asked');
+    await click('.local-work-ignored');
+    await wait("document.querySelector('.local-work-ignored')?.textContent==='12 ignored · Show'");
+    console.log(
+      'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work, PR link.'
+    );
     app.exit(0);
   } catch (error) {
     console.error(error);

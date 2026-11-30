@@ -127,6 +127,14 @@ import { createPrCommitsService } from './pr-commits-service';
 import type { CommitSelection } from '../lib/pr-commits';
 import { createPrChangesService } from './pr-changes-service';
 import { createLocalCloneStore } from './local-clone-store';
+import { createLocalWorkService } from './local-work-service';
+import { createLocalWorkChanges } from './local-work-changes';
+import { localSubject, validBase, type LocalChangesRequest } from '../lib/local-work-base';
+import { isWorktreeUrl, worktreeUrl } from '../lib/local-url';
+import { WorktreeDiffSource } from './worktree-diff-source';
+import { runLocalGit } from '../lib/local-work-git';
+import { explainedFiles, keptSections, numberSections, unchangedPaths, type LocalExplanationInfo } from '../lib/local-explanation';
+import { pathFileKinds } from '../lib/file-kinds';
 import { createConflictStatsStore } from './conflict-stats-store';
 import { validChoice } from '../lib/conflict-stats';
 import { localClones } from '../lib/local-clone';
@@ -1938,7 +1946,7 @@ ipcMain.handle('open-external', (_event, url: string) => {
 });
 
 // Open in editor (#405 phase 2): the editor and its command come from the saved preferences, never from the renderer.
-const openInEditor = createOpenInEditor({
+const editorDeps: Parameters<typeof createOpenInEditor>[0] = {
   clonePath: (repo) => localClones.status().find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())?.path,
   preference: () => editorPreference(loadPreferences()),
   realpath: (file) => fs.promises.realpath(file),
@@ -1972,8 +1980,18 @@ const openInEditor = createOpenInEditor({
       return response === 0;
     },
   }),
+};
+const openInEditor = createOpenInEditor(editorDeps);
+ipcMain.handle('open-in-editor', (_event, request: unknown) => {
+  const folder = request && typeof request === 'object' ? (request as { worktree?: unknown }).worktree : undefined;
+  if (folder === undefined) return openInEditor(request);
+  // A Local work worktree: that folder stands in for the clone, and there is no PR head to compare.
+  const rest = { ...(request as Record<string, unknown>) };
+  delete rest.worktree;
+  delete rest.headSha;
+  const listed = knownWorktree(rest.repo, folder);
+  return createOpenInEditor({ ...editorDeps, clonePath: () => listed })(rest);
 });
-ipcMain.handle('open-in-editor', (_event, request: unknown) => openInEditor(request));
 
 ipcMain.handle('open-logs-directory', () => {
   const logsDir = getLogsDir();
@@ -2481,6 +2499,7 @@ ipcMain.handle('local-clones', () => localClones.status());
 ipcMain.handle('connect-local-clone', async (_event, repo: string, directory: string) => {
   localClones.configure(await localCloneStore.connect(repo, directory));
   conflicts.typeCheckSettingsChanged();
+  void localWork.refresh('clones');
   return localClones.status();
 });
 ipcMain.handle('local-clone-type-check', (_event, repo: unknown, on: unknown) => {
@@ -2492,8 +2511,69 @@ ipcMain.handle('local-clone-type-check', (_event, repo: unknown, on: unknown) =>
 ipcMain.handle('disconnect-local-clone', (_event, repo: string) => {
   localClones.configure(localCloneStore.disconnect(repo));
   conflicts.typeCheckSettingsChanged();
+  void localWork.refresh('clones');
   return localClones.status();
 });
+
+// ── Local work: worktrees of linked clones (docs/local-work.md) ──
+const localWork = createLocalWorkService({
+  clones: () => localClones.status().map(({ repo, path, remote }) => ({ repo, path, remote })),
+  onChange: (snapshot) => {
+    for (const win of appWindows()) if (!win.isDestroyed()) win.webContents.send('local-work-changed', snapshot);
+  },
+});
+const localWorkReasons = new Set(['open', 'focus', 'poll', 'manual', 'clones']);
+ipcMain.handle('local-work', () => localWork.snapshot());
+ipcMain.handle('local-work-refresh', (_event, reason: unknown) => {
+  if (typeof reason !== 'string' || !localWorkReasons.has(reason)) throw new Error('Invalid refresh reason.');
+  return localWork.refresh(reason as import('../lib/local-work').LocalWorkRefreshReason);
+});
+app.on('browser-window-focus', () => void localWork.refresh('focus'));
+app.on('will-quit', () => localWork.dispose());
+// A worktree as a `local` subject (phase 2): only folders main listed as a linked clone's worktree are read.
+const localChanges = createLocalWorkChanges();
+function knownWorktree(repo: unknown, folder: unknown) {
+  if (typeof repo !== 'string' || typeof folder !== 'string') throw new Error('Invalid worktree.');
+  const listed = localWork.snapshot().repos.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
+    ?.worktrees.find((entry) => path.resolve(entry.path) === path.resolve(folder) && entry.prunable === undefined);
+  if (!listed) throw new Error('This worktree is not listed under Local work. Refresh Local work and try again.');
+  // The canonical form read() and worktreeUrl use too (listed paths are resolved already).
+  return path.resolve(listed.path);
+}
+const withKinds = <T extends import('../lib/pr-changes').PrChanges>(snapshot: T): T => ({
+  ...snapshot,
+  fileKinds: Object.fromEntries(snapshot.files.map((file) => [file.path, pathFileKinds(file.path)])),
+});
+ipcMain.handle('local-work-changes', async (_event, request: LocalChangesRequest) => {
+  const base = validBase(request?.base);
+  if (!base || (request.scope !== 'branch' && request.scope !== 'uncommitted')) throw new Error('Invalid comparison.');
+  const folder = knownWorktree(request.repo, request.path);
+  return withKinds(await localChanges.read({ repo: request.repo, path: folder, scope: request.scope, base }));
+});
+/**
+ * A worktree's Branch scope for an explanation (docs/local-work.md, item 6): the inventory Changes shows, read again,
+ * as the pipeline's source. Only worktrees Local work lists are read. Capped inventories are refused, as for PRs.
+ */
+async function worktreeExplanationSource(request: GenerateReviewRequest) {
+  const local = request.localWork;
+  const base = validBase(local?.base);
+  if (!local || !base) throw new Error('Invalid comparison.');
+  const folder = knownWorktree(local.repo, local.path);
+  if (worktreeUrl(folder) !== request.prUrl) throw new Error('The requested worktree and comparison do not match.');
+  const changes = withKinds(await localChanges.read({ repo: local.repo, path: folder, scope: 'branch', base }));
+  if (changes.local.moved) throw new Error('The worktree changed while reading. Open Explain again.');
+  if (changes.filesTruncated)
+    throw new Error(`This branch changes more than ${changes.files.length.toLocaleString()} files. Compare against a later commit to explain part of it.`);
+  if (!changes.files.length) throw new Error('This branch has no changes to explain.');
+  const source = await WorktreeDiffSource.create(changes, {
+    file: (value) => localChanges.file(value),
+    show: (cwd, commit, file) =>
+      runLocalGit(cwd, ['show', '--no-textconv', `${commit}:${file}`], { timeout: 30_000 }).catch(() => null),
+  });
+  return { source, subject: localSubject(changes) };
+}
+ipcMain.handle('local-work-state', async (_event, repo: unknown, folder: unknown) => (await localChanges.fingerprint(knownWorktree(repo, folder))).state);
+ipcMain.handle('local-work-bases', (_event, repo: unknown, folder: unknown) => localChanges.bases(knownWorktree(repo, folder)));
 
 ipcMain.handle('pick-repo-dir', async (): Promise<string | null> => {
   const win = windowSet.focused() ?? appWindows().at(0);
@@ -2730,6 +2810,7 @@ const reviewSourceDeps = (token: string | null) => ({
   token,
   workbench,
   checkAccess: (url: string) => readAccessiblePr(getGitHubClient(token), url),
+  worktreeSource: worktreeExplanationSource,
 });
 /** The newest of the PR metadata the app already holds. */
 function savedPrMetadata(client: ReturnType<typeof getGitHubClient>, url: string): PrMetadata | undefined {
@@ -2742,8 +2823,13 @@ function savedPrMetadata(client: ReturnType<typeof getGitHubClient>, url: string
 handleInteractive('explanation-setup', async (event, request: GenerateReviewRequest): Promise<ExplanationSetup> => {
   const token = getResolvedToken();
   const client = getGitHubClient(token);
+  let worktree: WorktreeDiffSource | undefined;
   const loaded = await loadExplanationSetup(request, {
-    prepare: (value) => prepareReviewSource(value, reviewSourceDeps(token)),
+    prepare: async (value) => {
+      const prepared = await prepareReviewSource(value, reviewSourceDeps(token));
+      if (prepared.source instanceof WorktreeDiffSource) worktree = prepared.source;
+      return prepared;
+    },
     saved: {
       muted: () => workbench.mutedUrls(),
       subject: (value) =>
@@ -2759,6 +2845,16 @@ handleInteractive('explanation-setup', async (event, request: GenerateReviewRequ
     options: explanationSetupOptions,
   });
   const { revalidate } = loaded;
+  if (worktree) {
+    // Local work: the state these files were listed at, so generation refuses a worktree that moved. A file left out
+    // for privacy starts out left out, even when an earlier explanation included it: its content may have changed.
+    const { setup } = loaded;
+    const flagged = new Set(setup.files.filter((file) => file.privacy).map((file) => file.path));
+    const fileOverrides = Object.fromEntries(
+      Object.entries(setup.options.fileOverrides).filter(([file, included]) => !(included === true && flagged.has(file))),
+    );
+    return { ...setup, options: { ...setup.options, fileOverrides }, localState: worktree.changes.local.state };
+  }
   if (!revalidate) return loaded.setup;
   // The saved answer shows at once. GitHub confirms it afterwards and the dialog updates in place.
   const updateId = crypto.randomUUID();
@@ -2774,6 +2870,41 @@ handleInteractive('explanation-setup', async (event, request: GenerateReviewRequ
   });
   return { ...loaded.setup, updateId };
 });
+
+/** What a local explanation covers (lib/local-explanation.ts), without its left-out files. */
+function localExplanationInfo(source: WorktreeDiffSource): Omit<LocalExplanationInfo, 'leftOut'> {
+  const { repo, path: folder, base, baseLabel, from, head, branch, state } = source.changes.local;
+  return {
+    repo, path: folder, base, baseLabel, from, ...(head ? { head } : {}), ...(branch ? { branch } : {}), state,
+    files: explainedFiles(source.changes.files),
+  };
+}
+/**
+ * Update of a local explanation: the previous explanation's sections whose files did not change and whose hunks are
+ * still current hunks, exactly. Undefined when this is no update, or the previous explanation is not one of this
+ * worktree's: then the whole explanation is written.
+ */
+function previousLocalSections(request: GenerateReviewRequest, source: WorktreeDiffSource, hunks: ReturnType<typeof buildIndexedHunks>) {
+  if (!request.localWork?.update || !request.previousReviewId) return undefined;
+  let previous: ReviewGuide;
+  try {
+    assertReviewId(request.previousReviewId);
+    previous = JSON.parse(fs.readFileSync(path.join(getReviewsDir(), `${request.previousReviewId}.json`), 'utf-8')) as ReviewGuide;
+  } catch {
+    return undefined;
+  }
+  if (previous.prUrl !== source.key || !previous.local || !Array.isArray(previous.local.files)) return undefined;
+  // Another base is another comparison: nothing carries over.
+  if (JSON.stringify(previous.local.base) !== JSON.stringify(source.changes.local.base)) return undefined;
+  const unchanged = unchangedPaths(previous.local.files, explainedFiles(source.changes.files));
+  const { kept, hunkIds } = keptSections(
+    previous.slides,
+    unchanged,
+    hunks.map((hunk) => ({ id: hunk.id, hunk: { filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent } })),
+  );
+  console.log(`[main] Local update keeps ${kept.length} of ${previous.slides.length} sections`);
+  return { previous, kept, hunkIds };
+}
 
 async function runBackgroundGeneration(
   reviewId: string,
@@ -2839,11 +2970,16 @@ async function runBackgroundGeneration(
     const normalFiles = allChangedFiles.filter((file) => !excludedPaths.has(file.filename));
     const changedFiles = normalFiles;
     if (!normalFiles.length) throw new Error('No files are included. Change the explanation file filters and try again.');
-    const filteredDiff = filterDiff(diff, excludedPaths);
-    const excludedFilesSummary = excluded.length
-      ? `<excluded_files count="${excluded.length}">
+    // Local work (item 7): files left out for privacy are never read, not even as context, and the prompt does not name them.
+    const withheld = new Set(excluded.filter((file) => file.privacy).map((file) => file.path));
+    const worktree = source instanceof WorktreeDiffSource ? source : undefined;
+    worktree?.withhold(withheld);
+    const filteredDiff = filterDiff(worktree ? await worktree.getDiff() : diff, excludedPaths);
+    const described = excluded.filter((file) => !withheld.has(file.path));
+    const excludedFilesSummary = described.length
+      ? `<excluded_files count="${described.length}">
     These files are outside the requested review scope. Do not create topics, code excerpts, or review suggestions about them. Their diffs and contents were omitted. Consult them only as supporting context when necessary to explain included code.
-    ${excluded.map((file) => `- ${file.path} (${explanationExclusion(file, options) ?? 'Excluded by you'})`).join('\n')}
+    ${described.map((file) => `- ${file.path} (${explanationExclusion(file, options) ?? 'Excluded by you'})`).join('\n')}
     </excluded_files>`
       : '';
 
@@ -2919,7 +3055,13 @@ async function runBackgroundGeneration(
       // When every hunk is noise, the noise is the change: explain it.
       if (ruleCuts.size === indexedHunks.length) ruleCuts = new Map();
     }
-    const planningHunks = indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id));
+    // Local work Update (item 6): sections of the previous explanation whose code did not change stay as they are.
+    // Only the rest is planned and written. The two-phase path only; single-shot regenerates the whole explanation.
+    const update = worktree && prefs.parallelReview ? previousLocalSections(request, worktree, indexedHunks) : undefined;
+    for (const id of update?.hunkIds ?? []) ruleCuts.delete(id);
+    // Kept sections come first, so planned sections are numbered after them (shownIn, writer context, draft ids).
+    const keptCount = update?.kept.length ?? 0;
+    const planningHunks = indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id) && !update?.hunkIds.has(hunk.id));
     const hunkIndex = formatHunkIndexForPrompt(planningHunks);
     // Focused sections (#562): large planning hunks cut into slices at definition boundaries, in the same worker.
     // Fail closed, as noise: a file the worker doesn't answer for, or a failed run, keeps whole hunks.
@@ -3012,7 +3154,9 @@ async function runBackgroundGeneration(
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel,
       }, focus));
-      plan = checkpoint.plan ?? await planReview(
+      plan = checkpoint.plan ?? (update && !planningHunks.length ? {
+        summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
+      } : await planReview(
         plannerIndex,
         plannerContext,
         provider,
@@ -3022,7 +3166,7 @@ async function runBackgroundGeneration(
         signal,
         { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort },
         noiseLevel,
-      );
+      ));
 
       await checkpoint.setPlan(plan);
       console.log(`[main] Planner produced ${plan.topics.length} topics`);
@@ -3063,7 +3207,8 @@ async function runBackgroundGeneration(
         // A hunk is placed only when every unit of it has a place; any other goes whole to "Other changes".
         for (const hunkId of leftovers.placed) assignedIds.add(hunkId);
       } else for (const id of owners.keys()) assignedIds.add(id);
-      explanationBuilds.event(reviewId, { type: 'plan', topics: sortedTopics.map((topic, idx) => ({ id: `slide-${idx + 1}`, title: topic.title })) });
+      for (const id of update?.hunkIds ?? []) assignedIds.add(id);
+      explanationBuilds.event(reviewId, { type: 'plan', topics: sortedTopics.map((topic, idx) => ({ id: `slide-${keptCount + idx + 1}`, title: topic.title })) });
       explanationBuilds.draftBase(reviewId, {
         snapshot: reviewSnapshot,
         prTitle: prData.title,
@@ -3090,7 +3235,7 @@ async function runBackgroundGeneration(
       // Fire all writers in parallel — the CLI/API handles its own rate limiting
       const slideResults: Slide[] = await collectReviewTopics(
         sortedTopics.map((topic, idx) => async () => {
-            const slideNum = idx + 1;
+            const slideNum = keptCount + idx + 1;
 
 
             // With Focused sections the writer gets its owned units, the units other sections show as read-only
@@ -3100,9 +3245,9 @@ async function runBackgroundGeneration(
               focus ? { ...topic, hunkIds: topicHunkIds } : topic, hunkMap, fileContents, headFileContents, neighborFiles,
               prData.title, prData.description, storyArc, sortedTopics,
               projectClaudeContext, contextOnlyHunks(topicHunkIds, indexedHunks, noise.cut),
-              focus ? new Map() : shownElsewhere(topic.hunkIds, owners, idx),
+              focus ? new Map() : shownElsewhere(topic.hunkIds, owners, idx, keptCount),
               focus
-                ? focusedTopicDiff(ownedHunkIds(topic.hunkIds, owners, idx), shownElsewhere(topic.hunkIds, owners, idx), focus, hunkMap, fileContents, headFileContents)
+                ? focusedTopicDiff(ownedHunkIds(topic.hunkIds, owners, idx), shownElsewhere(topic.hunkIds, owners, idx, keptCount), focus, hunkMap, fileContents, headFileContents)
                 : undefined,
               focus ? focusFileWindows(ownedHunkIds(topic.hunkIds, owners, idx), focus) : undefined,
             );
@@ -3139,7 +3284,7 @@ async function runBackgroundGeneration(
             const diffHunks = focus
               ? focusDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), focus, hunkMap)
               : resolveDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), hunkMap);
-            const shownIn = ownerSections(topic.hunkIds, owners, idx);
+            const shownIn = ownerSections(topic.hunkIds, owners, idx, keptCount);
 
             const slide = {
               id: `slide-${slideNum}`,
@@ -3293,6 +3438,9 @@ async function runBackgroundGeneration(
       model, effort, instructions, signal,
       generate: (options) => getProvider(provider).generate(options),
     });
+    // Kept sections join after the text check, which reads only the sections written now.
+    const written = resolvedSlides.length;
+    if (update) resolvedSlides = numberSections(update.kept, resolvedSlides);
     reportReviewPhase({ reviewId, phase: 'Writing overview' });
     const finalSummary = await finalizeReviewOverview({
       providerName: provider, model, effort, title: prData.title,
@@ -3356,13 +3504,23 @@ async function runBackgroundGeneration(
     }
 
     const fileMetadata = optionalMetadata.finish();
-    for (const slide of resolvedSlides) {
+    for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) {
       slide.inlineExplanations = normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, fileMetadata);
       // Again after the text edit, which may have changed an excerpt.
       slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
     }
 
+    const local: LocalExplanationInfo | undefined = worktree && {
+      ...localExplanationInfo(worktree),
+      leftOut: excluded.map((file) => ({
+        path: file.path,
+        reason: explanationExclusion(file, options) ?? 'Excluded by you',
+        ...(withheld.has(file.path) && !file.unreadable ? { privacy: true } : {}),
+      })),
+      ...(update ? { update: { kept: update.kept.length, written } } : {}),
+    };
     const reviewGuide: ReviewGuide = {
+      ...(local ? { local } : {}),
       snapshot: reviewSnapshot,
       prTitle: aiResult?.prTitle || prData.title,
       prDescription: aiResult?.prDescription || prData.description,
@@ -4002,6 +4160,16 @@ async function startReview(request: GenerateReviewRequest): Promise<StartReviewR
   const inventory = await explanationFiles(source, await source.getChangedFiles(), reviewSnapshot);
   if (!inventory.some((file) => !explanationExclusion(file, options)))
     throw new Error('Include at least one file before generating an explanation.');
+  if (source instanceof WorktreeDiffSource) {
+    // Fail closed: the files the reader checked in the Explain dialog are the files sent.
+    // The Explain dialog's list is required: without its state, nothing ties what is sent to what the reader checked.
+    if (!request.localWork?.state) throw new Error('Open Explain to check the files it sends.');
+    if (source.changes.local.moved) throw new Error('The worktree changed while reading. Open Explain again.');
+    if (request.localWork.state !== source.changes.local.state)
+      throw new Error('Files changed since you opened Explain. Open Explain again to check the files it sends.');
+    // Tool mode would let the model read the worktree, secrets included.
+    request = { ...request, localTools: false };
+  }
   if (rememberOptions) {
     const prefs = loadPreferences();
     Object.assign(prefs, rememberExplanationDefault(prefs, explanationRepository(source), options, modelChosen));
@@ -4836,6 +5004,7 @@ async function classifySnapshot(client: ReturnType<typeof changesClient>, snapsh
   return { ...snapshot, fileKinds: await fileClassifications.read(client, snapshot) };
 }
 ipcMain.handle('file-classifications', async (_event, request: PrFileRequest) => {
+  if (isWorktreeUrl(request.url)) return {};
   const client = changesClient();
   const { snapshot } = await (request.stackComparison ? stackChanges : request.comparison ? prCommits : prChanges).find(client, request);
   return fileClassifications.read(client, snapshot);
@@ -5886,6 +6055,7 @@ const markdownReview = createMarkdownReviewService(path.join(__dirname, 'markdow
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
 app.on('will-quit', () => markdownReview.dispose());
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {
+  if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: false });
   const mode = inspectionMode(raw);
   // Predictions never download LFS objects.
   if (mode.predicted && request.downloadLfs) throw new Error('Predictions do not download LFS objects.');
@@ -5893,6 +6063,7 @@ ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown =
 });
 // Context gaps reveal lines from the after side only: one read, none when its blob is cached (#299).
 ipcMain.handle('pr-change-file-after', (_event, request: PrFileRequest, raw: unknown = false) => {
+  if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: true }).then((value) => value.after);
   const mode = inspectionMode(raw);
   const afterOnly = { ...request, downloadLfs: false, afterOnly: true };
   return inspectionPriority(mode, async () => (await (request.stackComparison ? stackChanges : request.comparison ? prCommits : prChanges).content(changesClient(), afterOnly, inspectionPrefetchGuard(mode))).after);
@@ -5907,6 +6078,7 @@ ipcMain.handle('pr-changes-revision', (_event, url: string) => prChanges.revisio
  * give an error and no lines.
  */
 handleInteractive('draft-pr-suggestion', async (_event, request: SuggestionDraftRequest): Promise<SuggestionDraftResult> => {
+  if (isWorktreeUrl(request.url)) throw new Error('Suggestions are for PR comments. Edit the file in your editor instead.');
   const invalid = suggestionDraftProblem(request);
   if (invalid) throw new Error(invalid);
   if (request.comparison || request.stackComparison) throw new Error('Suggestions go on the PR’s own diff.');
@@ -5992,6 +6164,7 @@ handleInteractive('draft-pr-suggestion', async (_event, request: SuggestionDraft
   }
 });
 handleInteractive('ask-pr-file', async (_event, request: FileChatRequest) => {
+  if (isWorktreeUrl(request.url)) throw new Error('Chat about local work is not available yet. Open the file in your editor instead.');
   if (!request.question.trim() || request.question.length > 20000)
     throw new Error('Enter a question under 20,000 characters.');
   const run = beginChat(_event, request.requestId);

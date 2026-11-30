@@ -1613,6 +1613,152 @@ if (updateScenario) {
     },
   });
 }
+// Local work (docs/local-work.md): two linked clones with worktrees in every state the sidebar shows.
+if (new URLSearchParams(location.search).has('local-work')) {
+  const head = (c: string) => c.repeat(40);
+  const clean = { changed: 0, untracked: 0, conflicted: 0 };
+  const localWork: import('../../lib/local-work').LocalWorkSnapshot = {
+    refreshing: false,
+    checkedAt: Date.now(),
+    repos: [
+      { repo: 'klang/engine', clonePath: '/Users/dev/src/engine', remote: 'origin', defaultBranch: 'origin/main', checkedAt: Date.now(), worktrees: [
+        { path: '/Users/dev/src/engine', branch: 'main', head: head('a'), main: true, detached: false, status: { ...clean, oid: head('a'), branch: 'main', upstream: 'origin/main', ahead: 0, behind: 2 }, base: { ref: 'origin/main', ahead: 0, behind: 2 } },
+        { path: '/Users/dev/src/engine-wt/command-queue', branch: 'command-queue-backpressure', head: head('b'), main: false, detached: false, status: { ...clean, oid: head('b'), branch: 'command-queue-backpressure', upstream: 'origin/command-queue-backpressure', ahead: 3, behind: 0, changed: 2 }, base: { ref: 'origin/main', ahead: 5, behind: 0 } },
+        { path: '/Users/dev/src/engine-wt/retry-limits', branch: 'retry-limits', head: head('c'), main: false, detached: false, status: { ...clean, oid: head('c'), branch: 'retry-limits', untracked: 1 }, base: { ref: 'origin/main', ahead: 2, behind: 1 } },
+        { path: '/private/tmp/agent-7f3a', head: head('d'), main: false, detached: true, locked: '', status: { ...clean, oid: head('d'), changed: 4 }, base: { ref: 'origin/main', ahead: 1, behind: 0 } },
+        // Phase 3: PR #150's head branch, with work not on GitHub yet.
+        { path: '/Users/dev/src/engine-wt/fix-0', branch: 'fix-0', head: head('2'), main: false, detached: false, status: { ...clean, oid: head('2'), branch: 'fix-0', upstream: 'origin/fix-0', ahead: 2, behind: 0, changed: 1 }, base: { ref: 'origin/main', ahead: 4, behind: 0 } },
+        { path: '/Users/dev/src/engine-wt/docs-refresh', branch: 'docs-refresh', head: head('e'), main: false, detached: false, status: { ...clean, oid: head('e'), branch: 'docs-refresh', upstream: 'origin/docs-refresh', ahead: 0, behind: 0 }, base: { ref: 'origin/main', ahead: 0, behind: 4 } },
+        { path: '/Users/dev/src/engine-wt/gone', branch: 'gone', head: head('f'), main: false, detached: false, prunable: 'gitdir file points to non-existent location' },
+      ] },
+      { repo: 'klang/tools', clonePath: '/Users/dev/src/tools', remote: 'origin', defaultBranch: 'origin/main', checkedAt: Date.now(), worktrees: [
+        { path: '/Users/dev/src/tools', branch: 'main', head: head('1'), main: true, detached: false, status: { ...clean, oid: head('1'), branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0 }, base: { ref: 'origin/main', ahead: 0, behind: 0 } },
+      ] },
+    ],
+  };
+  // Last activity, for the sidebar's order: the most recent five show, detached ones fold.
+  const minutesAgo = (minutes: number) => Date.now() - minutes * 60_000;
+  const activity: Record<string, number> = { 'command-queue': 2, 'agent-7f3a': 5, 'fix-0': 10, 'retry-limits': 60, 'docs-refresh': 2 * 1440, engine: 3 * 1440 };
+  for (const worktree of localWork.repos[0].worktrees) {
+    const minutes = activity[worktree.path.split('/').pop() ?? ''];
+    if (minutes !== undefined) worktree.activity = minutesAgo(minutes);
+  }
+  // ?local-work-many: a clone with many agents' worktrees, as a busy machine has. Some sit in the clone's ignored
+  // .claude/worktrees folder, some are detached bt.agent-* checkouts.
+  if (new URLSearchParams(location.search).has('local-work-many'))
+    for (let i = 0; i < 34; i++) {
+      const kind = i % 3;
+      const name = kind === 0 ? `agent-${i}` : kind === 1 ? `bt.agent-${i.toString(16)}` : `feature-${i}`;
+      localWork.repos[0].worktrees.push({
+        path: kind === 0 ? `/Users/dev/src/engine/.claude/worktrees/${name}` : `/Users/dev/src/engine-wt/${name}`,
+        ...(kind === 1 ? {} : { branch: kind === 0 ? `agent/${name}` : `lane/${name}` }),
+        head: head('9'),
+        main: false,
+        detached: kind === 1,
+        ...(kind === 0 ? { ignored: true } : {}),
+        status: { ...clean, oid: head('9'), ...(i % 4 === 0 ? { changed: 2 } : {}) },
+        base: { ref: 'origin/main', ahead: i % 5, behind: 0 },
+        activity: minutesAgo(30 + i * 37),
+      });
+    }
+  // The fixture's PRs date from 2026-10-22: keep them listed, so PR #150's row shows its local badge (phase 3).
+  if (!sessionStorage.getItem('fixture-inactivity-days')) prefs = { ...prefs, prInactivityDays: 0 };
+  // With ?overview, the Overview's PR #321 has local work too, so its Overview row shows the badge.
+  if (new URLSearchParams(location.search).has('overview'))
+    localWork.repos[0].worktrees.push({ path: '/Users/dev/src/engine-wt/branch-321', branch: 'branch-321', head: head('3'), main: false, detached: false, status: { ...clean, oid: head('3'), branch: 'branch-321', upstream: 'origin/branch-321', ahead: 0, behind: 0, untracked: 2 }, base: { ref: 'origin/main', ahead: 1, behind: 0 } });
+  const fixtureLocalWork = { refreshes: [] as string[], requests: [] as unknown[], state: 'disk-1' };
+  Object.assign(window, { fixtureLocalWork });
+  // A worktree's changes, as main's Local work reader returns them (src/local-work-changes.ts).
+  const localChanges = (request: import('../../lib/local-work-base').LocalChangesRequest): import('../../lib/local-work-base').LocalChanges => {
+    fixtureLocalWork.requests.push(request);
+    const branch = request.scope === 'branch';
+    const from = branch ? (request.base.kind === 'commit' ? request.base.sha : head('9')) : head('b');
+    const baseLabel = !branch ? 'HEAD' : request.base.kind === 'commit' ? (request.base.label ?? request.base.sha.slice(0, 7)) : request.base.kind === 'branch' ? request.base.ref : request.base.kind === 'pr' ? `${request.base.branch} (PR #${request.base.number})` : 'origin/main';
+    // After the disk changes (state disk-2) and a Refresh, worker.ts reads 37: same revision, new change id.
+    const edited = fixtureLocalWork.state !== 'disk-1';
+    const worker = { path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: edited ? 'local-worker-v2' : 'local-worker-v1', blobSha: head(edited ? '3' : '7'), patch: `@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = ${edited ? 37 : 36};\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;` };
+    const files = branch
+      ? [worker, { path: 'src/new.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'local-new-v1', blobSha: head('6') }, { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 2, changeId: 'local-old-v1' }]
+      : [worker];
+    const url = `local:${request.path}#worktree`;
+    const localBranch = localWork.repos.flatMap((repo) => repo.worktrees).find((worktree) => worktree.path === request.path)?.branch ?? 'command-queue-backpressure';
+    return {
+      version: 1, url, comparisonBase: from, fetchedAt: Date.now(), files,
+      metadata: { ...members[0], url, title: localBranch, description: '', headBranch: localBranch, baseBranch: baseLabel, baseSha: from, headSha: head(branch ? '5' : '4'), headRepo: request.repo, baseRepo: request.repo, changedFileCount: files.length, commitCount: 3 },
+      local: { repo: request.repo, path: request.path, scope: request.scope, base: request.base, baseLabel, from, head: head('b'), branch: localBranch, state: fixtureLocalWork.state, totalFiles: files.length, warnings: [] },
+    };
+  };
+  Object.assign(mocks, {
+    getLocalWorkChanges: (request: import('../../lib/local-work-base').LocalChangesRequest) => Promise.resolve(localChanges(request)),
+    getLocalWorkState: () => Promise.resolve(fixtureLocalWork.state),
+    getLocalWorkBases: () => Promise.resolve({ defaultBranch: 'origin/main', parent: { branch: 'retry-limits', ahead: 1 }, commits: [
+      { sha: head('b'), subject: 'Bound the command queue', date: date },
+      { sha: head('8'), subject: 'Measure queue depth', date: date },
+    ] }),
+    getLocalWork: () => Promise.resolve(localWork),
+    refreshLocalWork: (reason: string) => {
+      fixtureLocalWork.refreshes.push(reason);
+      return Promise.resolve(localWork);
+    },
+    onLocalWorkChanged: () => () => {},
+  });
+  const fixtureContents = mocks.getPrChangeFile;
+  Object.assign(mocks, {
+    getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
+      if (!request.url.startsWith('local:') || request.path !== 'src/worker.ts') return fixtureContents(request);
+      const before = Array.from({ length: 90 }, (_, i) => `const value${i} = ${i};`).join('\n');
+      const value = fixtureLocalWork.state !== 'disk-1' ? 37 : 36;
+      return Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: before.replace('value35 = 35', `value35 = ${value}`) } });
+    },
+  });
+  // A saved explanation of the command-queue worktree (docs/local-work.md, item 6), with files left out for privacy
+  // and by you. `local-explained` shows it; the worktree's state then differs, so the banner counts what changed.
+  if (new URLSearchParams(location.search).has('local-explained')) {
+    const folder = '/Users/dev/src/engine-wt/command-queue';
+    const url = `local:${folder}#worktree`;
+    const changes = localChanges({ repo: 'klang/engine', path: folder, scope: 'branch', base: { kind: 'default' } });
+    fixtureLocalWork.requests.length = 0;
+    const explained: ReviewGuide = {
+      ...review,
+      reviewId: 'local-explained-review',
+      prUrl: url,
+      prTitle: 'command-queue-backpressure',
+      prDescription: 'Local work on command-queue-backpressure, compared with origin/main.',
+      snapshot: undefined,
+      local: {
+        repo: 'klang/engine', path: folder, base: { kind: 'default' }, baseLabel: 'origin/main', from: changes.local.from,
+        head: changes.local.head, branch: 'command-queue-backpressure', state: 'disk-0',
+        // src/new.ts was edited and src/old.ts restored since: two files changed.
+        files: [{ path: 'src/worker.ts', changeId: 'local-worker-v1' }, { path: 'src/new.ts', changeId: 'local-new-v0' }, { path: 'src/old.ts', changeId: 'local-old-v1' }, { path: 'src/gone.ts', changeId: 'local-gone-v1' }],
+        leftOut: [
+          { path: '.env.local', reason: 'Secret-like file name (.env*)', privacy: true },
+          { path: 'scripts/deploy.sh', reason: 'Looks like it contains a GitHub token', privacy: true },
+          { path: 'CHANGELOG.md', reason: 'Excluded by you' },
+        ],
+      },
+    };
+    const entry: ReviewHistoryEntry = { id: 'local-explained-review', prTitle: explained.prTitle, prUrl: url, author: '', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
+    const listReviews = mocks.listReviews;
+    const loadReview = mocks.loadReview;
+    const getExplanationSetup = mocks.getExplanationSetup;
+    Object.assign(mocks, {
+      listReviews: async () => [...(await listReviews()), entry],
+      loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
+      getExplanationSetup: async (request: GenerateReviewRequest) => {
+        if (!request.localWork) return getExplanationSetup(request);
+        const file = (filename: string, privacy?: string) => ({
+          ...explanationFile({ filename, status: 'added', additions: 3, deletions: 0 }, filename, `local:${folder}`),
+          ...(privacy ? { privacy } : {}),
+        });
+        return {
+          title: 'command-queue-backpressure', repository: `local:${folder}`, restored: false, localState: fixtureLocalWork.state,
+          options: normalizeExplanationOptions({}),
+          files: [file('src/worker.ts'), file('src/new.ts'), file('src/old.ts'), file('.env.local', 'Secret-like file name (.env*)'), file('scripts/deploy.sh', 'Looks like it contains a GitHub token'), file('assets/logo.bin', 'Could not be checked for secrets (binary, large, or unreadable)')],
+        };
+      },
+    });
+  }
+}
 const fixtureFileContents = mocks.getPrChangeFile;
 Object.defineProperty(window, 'electronAPI', {
   value: new Proxy(mocks, {

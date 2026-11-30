@@ -34,7 +34,13 @@ export function PrExplanation({
   onBack,
   onOpenChanges,
   onOpenChangesFile,
+  local,
 }: {
+  /**
+   * A `local` subject (docs/local-work.md, item 6): the files that changed since the shown explanation, counted from
+   * its saved worktree state. It replaces the PR's revision check. Explanations start only on demand.
+   */
+  local?: { changedFiles: number; reviewId?: string };
   item: QueueItem;
   entries: ReviewHistoryEntry[];
   destination?: ExplanationDestination;
@@ -53,6 +59,7 @@ export function PrExplanation({
   countRender('PrExplanation');
   useSyncExternalStore(inspectionData.subscribe, inspectionData.getVersion);
   const limited = item.subject.members.filter((member) => {
+    if (local) return false;
     const snapshot = inspectionData.peekChanges(member);
     return (
       (member.changedFileCount ?? 0) > GITHUB_PR_FILE_LIMIT ||
@@ -277,7 +284,7 @@ export function PrExplanation({
     [taskAction, taskPending]
   );
   const subject =
-    item.subject.kind === 'stack'
+    item.subject.kind === 'stack' || item.subject.kind === 'local'
       ? item.subject.title
       : `#${item.subject.members[0]?.number ?? ''} ${item.subject.members[0]?.title ?? item.subject.title}`;
   const generationStage = progressUnavailable
@@ -300,7 +307,10 @@ export function PrExplanation({
   // A failed first build shows its stages and each error inline, while Activity still has them.
   const failedBuild = failed && !review && !error && !loadError && !!failedTask;
   const newer = completed && review && completed.id !== review.reviewId;
-  const changed = review && (!review.snapshot || review.snapshot.fingerprint !== fingerprint(item.subject));
+  const changed = local
+    ? // The count is for the newest explanation; an older one selected shows no count.
+      !!review && review.reviewId === local.reviewId && local.changedFiles > 0
+    : review && (!review.snapshot || review.snapshot.fingerprint !== fingerprint(item.subject));
   // Reduce noise: the repository's level changed since this explanation followed it, so it is out of date.
   const noiseRepository = review?.noiseReduction?.repository;
   const currentNoise = preferences && noiseRepository ? savedNoiseLevel(preferences, noiseRepository) : undefined;
@@ -407,6 +417,8 @@ export function PrExplanation({
                 )
               ) : newer ? (
                 'Updated explanation ready.'
+              ) : local ? (
+                `${local.changedFiles.toLocaleString()} ${local.changedFiles === 1 ? 'file' : 'files'} changed since`
               ) : (
                 'This explanation covers an earlier version of the PR.'
               ))}
@@ -521,7 +533,9 @@ export function PrExplanation({
                   <p>
                     {item.subject.kind === 'stack'
                       ? `Read the changes across all ${item.subject.members.length} PRs, with each topic beside its code.`
-                      : 'Read the changes by topic, with the relevant code beside each explanation.'}
+                      : local
+                        ? 'Read your branch by topic, with its code beside each section. Uncommitted and untracked files are included. You choose the files before anything is sent.'
+                        : 'Read the changes by topic, with the relevant code beside each explanation.'}
                   </p>
                 </>
               )
@@ -529,7 +543,7 @@ export function PrExplanation({
             {!wanted && !running && !failed && !error && (
               <div className="explanation-empty-actions">
                 <Button onClick={generate} disabled={!preferences || limited.length > 0}>
-                  Generate explanation
+                  {local ? 'Explain…' : 'Generate explanation'}
                 </Button>
                 <span>
                   {provider?.label} · {model}

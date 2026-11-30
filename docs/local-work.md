@@ -1,0 +1,225 @@
+# Local work
+
+Local work lets you review your own branch before you push it. You open a worktree of a linked clone and read its
+diff the way you read a PR, then fix what you find. This note is the agreed v1 spec, shortened, plus the decisions made
+while building it.
+
+## Spec (v1)
+
+1. **Model.** A new `local` subject kind beside `pr` and `stack`, with the same tabs, Viewed progress, chat and notes. If
+   the worktree's branch has an open PR, there is one subject: the PR row gets a local badge ("3 unpushed · 2
+   uncommitted") and a scope switch: PR (GitHub), Local branch, Uncommitted. Comments and Viewed stay on the PR.
+2. **Placement.** A "Local work" sidebar section under Reviews. It lists each repository with a linked clone (Settings ›
+   Repositories) and nests its worktrees (`git worktree list --porcelain`): branch, unpushed count, dirty dot. Active
+   worktrees (uncommitted or unpushed) come first. Clean ones fold under "N up to date". Detached and locked worktrees
+   show their state. Prunable worktrees are hidden.
+3. **Base (Branch scope).** The PR's base if the branch has an open PR, else the merge base with
+   `<remote>/<default branch>`. A base menu in the header overrides it. It has "Compare commits…" and, when the branch
+   sits on another local branch, a suggestion ("Compare against feature-1?").
+4. **Scopes.** Branch (default): base → working tree, including untracked files that are not ignored. Uncommitted:
+   HEAD → working tree.
+5. **Viewed.** Working-tree files are keyed by their content hash (the Git blob SHA of the bytes on disk) as the head side. A file opens
+   again when you edit it, and stays Viewed when you commit it unchanged.
+6. **Explanations** (phase 4): only on demand, for the Branch scope, with a stale banner and section-level updates.
+7. **Privacy** (phase 4): untracked secret-like files are left out of explanations, with a preview.
+8. **Refresh.** No file watching. `git status --porcelain=v2 -b` per worktree on app focus, when the section opens,
+   every 60 s while it is shown, and on Refresh. An open diff shows "Changes on disk · Refresh" instead of
+   re-rendering under the reader.
+9. **Actions** (phase 5): line notes and Open in editor. No commit or push.
+10. **Old tool** (phase 5): "Local changes" becomes "Add a repository folder…" under Local work. Its commit-range
+    picker becomes "Compare commits…". Saved `local:` reviews still open.
+
+Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR link; 4 Explain; 5 notes and the old tool.
+
+## Phase 1: discovery
+
+- `src/local-work-service.ts` runs Git for each linked clone (`localClones.status()`): one `git worktree list
+  --porcelain -z`, and per worktree one `git status --porcelain=v2 --branch -z --untracked-files=normal` and one
+  `git rev-list --left-right --count <remote>/<default>...HEAD`. The commands take no optional locks
+  (`--no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`), never prompt, and time out after 15 s. At most 4 Git processes run
+  at once.
+- Passes are coalesced. One runs at a time. Requests during a pass share one queued pass, and a poll during a pass is
+  dropped. Focus refreshes closer than 5 s apart are dropped. `dispose` aborts the pass in progress.
+- IPC: `getLocalWork()` returns the last snapshot. `refreshLocalWork(reason)` runs a pass and resolves with the new
+  snapshot. `onLocalWorkChanged(callback)` receives every snapshot main publishes. Types are in `lib/local-work.ts`.
+- The renderer (`lib/use-local-work.ts`) asks for a pass when the section is shown, and every 60 s while the section is
+  open, the sidebar is expanded and the window is visible. Main asks on app focus and when clones are linked or
+  unlinked.
+
+### Decisions
+
+- **Default branch.** It is `refs/remotes/<remote>/HEAD`, else the first of `main`, `master`, `trunk` and `develop`
+  that exists on the remote. It is read once per session, and again on Refresh.
+- **Fetching the base.** The spec says the base is "fetched on refresh". Gnosis fetches only the default branch
+  (`git fetch --no-tags --no-write-fetch-head <remote> <branch>`, 30 s timeout, SSH in batch mode). It fetches on
+  Refresh, and on open or focus at most every 10 minutes, never on the 60 s poll. The fetch runs after the statuses
+  are shown, so the list never waits on the network. A failed fetch keeps the old counts.
+- **"Unpushed"** means commits ahead of the upstream when the branch has one. Without an upstream, it means commits
+  ahead of the base (a branch that was never pushed).
+- **Untracked count** comes from `--untracked-files=normal`: an untracked folder counts once. This keeps the status
+  cheap in big repositories. The diff (phase 2) lists every file.
+- **Other tools' worktrees** (for example agents' temporary worktrees) are listed. A worktree's context menu (right
+  click, Shift+F10) hides it, per repository and folder, on this computer. "N hidden · Show" brings them back. A
+  detached worktree goes by its folder name, with "detached" beside it.
+- **Linking a clone.** Repositories in your watch list with no linked clone get a quiet "Link a clone…" entry at the
+  end of the section. It opens Settings › Repositories, where the existing Local clone flow lives.
+- **Collapsed sidebar.** The rail does not show Local work, and the poll stops while it is not shown.
+
+## Phase 2: the `local` subject
+
+- `ReviewSubject.kind` has a third value, `local` (`lib/workbench.ts`). A local subject has one member whose url is a
+  worktree url, `local:<absolute path>#worktree` (`worktreeUrl` and `isWorktreeUrl` in `lib/local-url.ts`). Local
+  subjects never enter the queue. Queue-only code that maps a subject's kind to a document or row kind treats
+  `local` as `pr`.
+- `src/local-work-changes.ts` reads a worktree's changes into a PR-shaped inventory (`LocalChanges`: `PrChanges`
+  plus `local` details). Changes renders it through `PrChangesView` with the new `local` prop, the same components a
+  PR uses. GitHub-only parts are off: comments, review, new-commit checks and read state.
+  - Branch scope: `git diff <from>` (working tree against a commit, renames on) plus
+    `git ls-files --others --exclude-standard`. Ignored files are left out. A new file's patch is built in process,
+    not with one `git diff --no-index` per file.
+  - Uncommitted scope: the same, from HEAD (the empty tree on an unborn branch).
+  - The 3,000-file limit of PR file lists applies. Tracked changes come first, then untracked files. The view shows
+    "Partial changes · Showing 3,000 of N files".
+- **Base** (`lib/local-work-base.ts`): `openPrForBranch` finds the open PR among the PRs the workbench knows, by head
+  branch, and by head repository or base repository, so fork clones work too. `chooseBase` picks the override, else
+  that PR's base, else the default branch. Main resolves the base to a commit:
+  - PR base: merge base with `<remote>/<base branch>`, else with the PR's base SHA.
+  - Default branch: merge base with `<remote>/<default>`.
+  - Another branch: merge base with it.
+  - Compare commits…: exactly the chosen commit.
+
+  A base the clone lacks falls back to the default branch with a warning, then to HEAD.
+- **Base menu**: the PR base, the default branch, the local parent branch, and "Compare commits…", which lists the
+  branch's last 50 commits and shows the changes after the chosen one. The local parent is the nearest local branch
+  whose tip is in HEAD's history and not in the default branch (`for-each-ref --merged=HEAD --no-merged=<default>`).
+  It appears as "Compare against feature-1?" when no PR base applies. Scope and override are kept per worktree in
+  `localStorage`.
+- **Viewed** (item 5): each working-tree file's head side is the Git blob SHA of its raw bytes on disk (a symlink's
+  target), hashed in process. No `.gitattributes` filters run, so Git LFS never copies files into the repository, and
+  nothing is written. The same hash pins the file in the list and in the read check. `changeId` is
+  `hash(path, previous path, status, base blob, head hash)`, so `registerChangeProgress` aliases every revision of a
+  file with the same content to one mark. An edit opens the file again. A commit that leaves the content alone keeps
+  the mark. The url is the same for both scopes, so the same diff in Branch and Uncommitted shares its mark. A file
+  that cannot be read when listed is unpinned: it gets a one-off `changeId`, so no mark sticks, and it never opens.
+- **Revision key**: the inventory's `headSha` is a hash of HEAD and the base only, so a refresh after an edit
+  re-aliases only the files that changed (Viewed aliases do not grow with every refresh). The revision key
+  (`fileRevisionKey`) therefore stays the same when a file is edited. Everything keyed on contents adds the file's
+  `changeId`: `PrFileInspection` keys its loaded contents, unsupported-preview notes and diff on
+  `revision key + changeId`, and patch previews (`previewFor`) include `changeId`. On each refresh the workspace calls
+  `forgetInspection([url])`, which drops the cached file reads, definitions, tree symbols and moved symbols for the
+  worktree.
+- **Fail closed**: a file read (`pr-change-file` and `pr-change-file-after` route worktree urls to Local work) finds
+  the inventory by url and revision. It checks that the bytes on disk still hash to what the list showed, and fails
+  with "This file changed on disk. Refresh to see the current changes." otherwise. Paths outside the worktree are
+  refused. Only folders that discovery listed as a linked clone's worktree are read.
+- **Changes on disk**: the inventory records a fingerprint: HEAD, `git status --porcelain=v2 --untracked-files=all`,
+  and the size and modification time of each listed file. The open view compares it on window focus and every 60 s
+  while visible. When it differs, the view shows "Changes on disk · Refresh" and the diff stays as it is.
+- **Open in editor** opens the file in the worktree's folder, not the clone's, and skips the PR-head check. Chat and
+  suggestions refuse local files with a message: chat arrives with Explain in phase 4.
+
+### For phases 3–5
+
+- Renderer API: `getLocalWorkChanges({ repo, path, scope, base })` returns `LocalChanges`.
+  `getLocalWorkState(repo, path)` returns the fingerprint. `getLocalWorkBases(repo, path)` returns
+  `{ defaultBranch, parent, commits, mergeBase }`.
+- `localSubject(changes)` builds the subject. `openPrForBranch(knownPrs, repo, branch)` links a worktree to its PR,
+  which phase 3 needs for the PR row badge. `worktreeSummary(worktree)` gives the badge text ("3 unpushed · 2
+  uncommitted").
+- `LocalChanges.local.from`, `head`, `branch` and `baseLabel` describe the comparison an explanation covers
+  (phase 4). `local.state` is the staleness key for the "files changed since" banner.
+
+## Phase 3: the PR link
+
+- **One subject.** `linkPrWorktrees(snapshot, knownPrs)` (`lib/local-pr-link.ts`) maps each open PR to the worktree
+  its head branch is checked out in, through `openPrForBranch`. The status pass does not read where each branch
+  pushes, so only PRs whose head repository is the clone's repository link (a same-repository PR, or a clone of the
+  fork the PR comes from). A branch that pushes to a fork from an upstream clone does not link in v1.
+  Later: read each branch's upstream remote in the status pass (`LocalWorkBases.upstreamRepo` per worktree) and pass
+  it to `openPrForBranch`, so fork pushes link too.
+- **Badge.** The PR's queue row, a stack member's row and every Overview PR row show a quiet badge when the worktree
+  has work GitHub lacks: `prLocalBadge`, "2 unpushed · 1 uncommitted". It differs from `worktreeSummary` in one case:
+  a branch with no upstream has no unpushed count (its commits ahead of the default branch are mostly the PR's), so
+  it says "not at PR head" when HEAD is not the PR's head. No local work, no badge. Clicking the badge opens the PR's
+  Changes in the Local branch scope. Only the badge reads the links (`LocalPrLinksContext`), so a status pass
+  re-renders badges, not rows.
+- **Scope switch.** A linked PR's Changes header has PR / Local branch / Uncommitted (`PrScopeSwitch`). PR is the
+  PR view as before; it stays mounted while a local scope shows, so its place is kept. Local scopes render
+  `LocalWorkspace` in its `embedded` mode inside the PR's Changes tab, with the PR's base pinned as in phase 2 and the
+  same base menu. The sidebar's row for that worktree opens the PR in Local branch scope, not a separate local page.
+- **Comments.** PR scope keeps comments, drafts and the review. In local scopes every way to post is off: Comment,
+  Suggest change and the gutter's + are not shown, and briefs, drafted suggestions and chat's suggestion offers are
+  refused. The toolbar says "Comments: PR scope only", with the reason in its tooltip. The header's Review PR stays:
+  it reviews the PR on GitHub.
+- **Jumps and links.** A jump to a PR line (Checks, Feedback, Explanation, the first unviewed file) and any deep link
+  or notification open the PR scope: they name GitHub's lines. Deep links have no local scope.
+- **Tabs.** The scope belongs to the subject it was chosen on (`shownScope`). It is saved in the tab's location as
+  `HomeLocation.localScope` (absent for PR), so a tab and its history entries keep it, and a restored tab returns to
+  it. Another PR, or a PR whose worktree is gone, shows the PR scope.
+- **Viewed.** PR scope keeps PR keys. Local scopes keep phase 2's content keys, except that a local file that reads
+  exactly as the PR shows it shares the PR's mark (`sharedViewedKeys`): same path, status and old path, the local
+  diff starts at the PR's merge base (`local.from === comparisonBase`), and the working-tree content hash equals the
+  PR head's full blob SHA. It uses the PR's file list from the inspection cache, only for the revision now open (`currentChanges`), read in
+  the background otherwise. A mark carries into the PR's key only from the file's current local content, never from an
+  older version.
+  Anything else (Uncommitted, another base, an edited file, a deleted file) keeps its own key.
+
+## The worktree list (after phase 4)
+
+A clone used by agents can have a hundred worktrees. The list is built for that (`listWorktrees`, `lib/local-work.ts`):
+
+- **Rows go by folder**, relative to the folder that holds the main clone (`gnosis-wt/local-work-explain`), or the
+  clone's own folder name (`gnosis`). The parent path gives way first when the row is narrow. The branch is quiet
+  second text, left out when it repeats the folder name or does not fit. The full path is in the row's title and at
+  the top of its context menu.
+- **Newest activity first.** Activity is the latest of the HEAD commit's committer date, the index file's mtime and
+  the mtimes of the changed and untracked paths `git status` already listed (at most 50 per worktree, no tree walk;
+  `lastActivity`, `statusPaths`). Commit dates are cached per HEAD, so a poll adds no Git process for an unchanged
+  HEAD. Work in progress before clean is only the tiebreak. The order can change between polls when you edit a
+  worktree; that is the point (the one you touched last rises), and rows only move when activity changes.
+- **Five show.** The rest fold under "N more" ("Show fewer" once open). Detached worktrees always fold. The open
+  worktree always shows, even when it would fold, is hidden or is ignored. This replaces the old "N up to date" fold.
+- **Ignored worktrees.** A worktree inside the main clone whose folder the clone ignores (`.claude/worktrees/…`,
+  `.worktrees/…`) is left out until the repository's "N ignored · Show" (then "Hide N ignored"). One
+  `git check-ignore --stdin -z` per repository marks them; folders outside the clone are never ignored. The choice is
+  saved per repository in `localStorage` and shared by every window, like hidden worktrees. There is no global
+  setting.
+
+## Phase 4: explanations
+
+- **On demand.** The worktree's Explanation tab offers "Explain…". Nothing is briefed: local subjects never enter the
+  queue, and the briefing scheduler also skips `local` subjects explicitly. An explanation always covers the Branch
+  scope with the base chosen in the header.
+- **Pipeline.** The request carries `localWork: { repo, path, base, state?, update? }` with the worktree url as
+  `prUrl`. `prepareReviewSource` routes worktree urls to `src/worktree-diff-source.ts`, a `DiffSource` over the same
+  inventory Changes shows (`getLocalWorkChanges`): its patches as a Git-format diff, and file contents through the
+  pinned `file()` reads. Tool mode is always off, so the model cannot read the worktree itself.
+- **Privacy** (`lib/local-explanation.ts`). Every file new relative to the base (untracked, staged, or committed on
+  the branch) is checked by name (`.env*`, `*.pem`, `*.key`, SSH keys, `credentials*`, `*.p12`, `*.pfx`, keystores,
+  `.netrc`/`.npmrc`/`.pypirc`/`.pgpass`) and by content (private key headers, AWS, GitHub, Slack, Stripe live, Google,
+  Anthropic, OpenAI and npm tokens). Renamed and modified files are checked by the lines they add (and renames by
+  their new name). A new file with no text patch (binary, over 1 MB, not UTF-8) is left out as "could not be checked".
+  A file the inventory could not pin (no content hash) is always left out, even if included. Withheld files are not in
+  the diff, their contents are never read (also not as neighbours), and the prompt does not name them.
+- **Explain dialog.** The existing setup dialog, with "N files left out for privacy" listed first and Choose files
+  open. A flagged file is included only by its own checkbox; Include all and folder checkboxes skip it, and a choice restored from an
+  earlier explanation does not carry over. The dialog pins the worktree state it listed; generation refuses a worktree
+  that moved since ("Open Explain again").
+- **Saved with the explanation** (`ReviewGuide.local`): base, `from`, the worktree state, each file's `changeId`, and
+  every left-out file with its reason. The overview's "N files left out · M for privacy" note lists them.
+- **Stale banner.** When `getLocalWorkState` differs from the saved state, the tab reads the Branch inventory for the
+  explanation's base and counts files whose `changeId` differs, plus files added or gone (a rename once; a file that
+  could not be hashed only when it appears or goes): "N files changed since · Update explanation". It checks on open,
+  on focus and every 60 s while shown, and only for the newest explanation: an older one selected shows no count. The
+  tab works from the saved explanation, so it renders while Changes loads or fails. Opening a file from it switches
+  Changes to the explanation's base; lines and revision go along only when that listing has the same head and base and
+  no file changed since, and they apply once, not again on refresh.
+- **Update.** Opens the dialog, then generates with `update`. On the two-phase path, sections whose files all have
+  the same `changeId` and whose hunks are still exactly current hunks are kept as written. Only the remaining hunks
+  are planned and written, numbered after the kept sections; the overview is written again over all sections. "Other changes", sections with Focused
+  slices, a different base, and the single-shot path write everything again (fail closed).
+- **Reading.** The Explanation tab renders through `PrExplanation` and `ReviewPage`, like a PR. Comments and Submit
+  review are off for worktree urls (line notes are phase 5).
+- **Only standalone worktrees explain.** Embedded in a linked PR (phase 3's local scopes), `LocalWorkspace` shows
+  Changes only: the PR has its own Explanation tab, which explains the PR as GitHub has it. A worktree without a PR
+  (or opened on its own) has the local Explanation tab.

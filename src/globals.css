@@ -5568,6 +5568,69 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .sidebar-destination-tooltip strong { font-weight:600; }
 [data-sidebar-destination][data-sidebar-group-start] { margin-top:10px; }
 
+/* Local work (docs/local-work.md): repositories with a linked clone, their worktrees nested. */
+.sidebar-group-heading { display:flex;align-items:center;min-width:0; }
+.sidebar-group-heading > .sidebar-group-toggle { flex:1;min-width:0; }
+.workbench-sidebar .local-work-refresh,.sidebar-popup .local-work-refresh { flex-shrink:0;width:24px;height:24px;margin-bottom:4px;padding:6px;justify-content:center;color:var(--muted-foreground); }
+.local-work-refresh:disabled { opacity:.6; }
+@media (prefers-reduced-motion: reduce) { .local-work-refresh .animate-spin { animation:none; } }
+.local-work-nav { display:flex;flex-direction:column;gap:2px;min-width:0; }
+.local-work-repo { display:flex;flex-direction:column;gap:2px;min-width:0; }
+.local-work-repo + .local-work-repo { margin-top:8px; }
+.local-work-repo-heading { display:flex;align-items:center;gap:6px;min-width:0;padding:4px 8px 2px;color:var(--muted-foreground);font-size:var(--type-caption);font-weight:500; }
+.local-work-repo-heading > svg { flex-shrink:0; }
+.workbench-sidebar .local-work-worktree,.sidebar-popup .local-work-worktree { padding-left:16px; }
+.local-work-state { flex-shrink:0;font-size:var(--type-caption);color:var(--muted-foreground);font-weight:400; }
+.local-work-ahead { flex-shrink:0;margin-left:auto;display:inline-flex;align-items:center;gap:1px;font-size:var(--type-caption);font-variant-numeric:tabular-nums;color:var(--muted-foreground);font-weight:400; }
+.local-work-state + .local-work-ahead { margin-left:0; }
+.local-work-dirty { flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--color-warning); }
+.local-work-state ~ .local-work-dirty,.local-work-ahead ~ .local-work-dirty { margin-left:0; }
+.local-work-worktree > .sidebar-label { flex:1 1 auto; }
+.workbench-sidebar .local-work-more-toggle,.sidebar-popup .local-work-more-toggle,
+.workbench-sidebar .local-work-hidden,.sidebar-popup .local-work-hidden,
+.workbench-sidebar .local-work-link,.sidebar-popup .local-work-link { width:100%;min-height:28px;padding:4px 8px 4px 16px;gap:6px;font-size:var(--type-caption);color:var(--muted-foreground); }
+.local-work-more-toggle > svg { flex-shrink:0;transition:transform .15s cubic-bezier(0.16, 1, 0.3, 1); }
+.local-work-more-toggle[aria-expanded=true] > svg { transform:rotate(-90deg); }
+.local-work-more:not([hidden]) { display:flex;flex-direction:column;gap:2px; }
+/* Rows go by folder. The folder's own name stays readable; its parent path gives way first. The branch is quiet
+   second text that drops (to a hidden second line) when the row has no room for it. */
+.local-work-worktree > .local-work-names { display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;height:1lh;overflow:hidden;min-width:0; }
+.local-work-folder { display:flex;min-width:0;max-width:100%; }
+.local-work-folder-parent { flex:0 1000 auto;min-width:1ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground); }
+.local-work-folder-name { flex:0 0 auto;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.local-work-branch { flex:0 1 auto;min-width:6ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--type-caption);color:var(--muted-foreground);font-weight:400; }
+.local-work-menu-path { max-width:360px;padding:6px 8px 4px;font-family:var(--font-mono);font-size:var(--type-caption);color:var(--muted-foreground);overflow-wrap:anywhere; }
+.workbench-sidebar .local-work-link,.sidebar-popup .local-work-link { margin-top:4px;padding-left:8px; }
+.local-work-empty,.local-work-error { margin:0;padding:4px 8px 4px 16px;font-size:var(--type-caption);color:var(--muted-foreground);overflow-wrap:anywhere; }
+.local-work-error { color:var(--destructive); }
+.local-workspace-body { flex:1;min-height:0;overflow:auto;padding:24px var(--pr-frame-inset); }
+.local-workspace-repo { display:inline-flex;align-items:center;gap:6px; }
+.local-workspace-path { font-family:var(--font-mono);overflow-wrap:anywhere; }
+.local-workspace-tab { display:inline-flex;align-items:center;gap:6px; }
+.local-workspace .pr-changes-tab[hidden] { display:none; }
+.local-workspace-notices { flex-shrink:0;display:flex;flex-direction:column; }
+.local-on-disk button { display:inline-flex;align-items:center;gap:4px; }
+.local-base-trigger { gap:6px;min-width:0;max-width:280px; }
+.local-base-prefix { color:var(--muted-foreground);font-weight:400; }
+.local-base-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.local-base-menu { width:auto;min-width:240px;max-width:min(420px, 90vw); }
+.local-base-menu [data-checked] { font-weight:600; }
+.local-base-detail { margin-left:auto;padding-left:12px;color:var(--muted-foreground);font-size:var(--type-caption);font-weight:400; }
+.local-base-commits code { font-family:var(--font-mono);font-size:var(--type-caption);color:var(--muted-foreground); }
+.local-base-subject { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.local-base-suggestion { color:var(--primary); }
+/* Phase 3, the PR link: a PR row's local badge and the local scopes inside the PR's Changes. */
+.local-pr-badge { display:inline-flex;align-items:center;gap:4px;flex-shrink:1;min-width:0;max-width:16rem;padding:1px 6px;border-radius:var(--radius);color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.4;white-space:nowrap; }
+.local-pr-badge > svg { flex-shrink:0; }
+.local-pr-badge > span { min-width:0;overflow:hidden;text-overflow:ellipsis; }
+.local-pr-badge:hover { color:var(--foreground);background:var(--muted); }
+.local-pr-badge:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+.queue-row-heading .local-pr-badge { margin-top:3px; }
+.morning-row-inner .local-pr-badge { flex:none;margin-right:8px; }
+@media (max-width:1100px) { .local-pr-badge > span { display:none; } }
+.pr-local-scope { flex:1;min-height:0;display:flex;flex-direction:column; }
+.local-comments-off { flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption); }
+
 /* One model/effort control, with a searchable model and direct effort choices. */
 .model-picker-trigger { display:flex;align-items:center;gap:10px;max-width:100%;min-width:0;min-height:34px;padding:6px 10px;border:1px solid var(--input);border-radius:5px;font-size:var(--type-control);background:var(--background); }
 .model-picker-trigger:hover { background:var(--muted); }
@@ -5815,6 +5878,15 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-folder-toggle,.explanation-folder-spacer { width:18px;flex-shrink:0; }
 .explanation-file-empty { padding:20px;color:var(--muted-foreground);font-size:var(--type-control); }
 .explanation-setup-note { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+/* Local work (docs/local-work.md, item 7): untracked files that look like secrets, listed before anything is sent. */
+.explanation-privacy { display:grid;gap:6px;padding:12px;border:1px solid var(--border);border-radius:6px; }
+.explanation-privacy h3 { font-size:var(--type-control);font-weight:600; }
+.explanation-privacy ul { display:grid;gap:2px;margin:4px 0 0;padding:0;list-style:none; }
+.explanation-privacy li { display:flex;align-items:center;gap:12px;min-height:28px;font-size:var(--type-control); }
+.explanation-privacy label { display:flex;align-items:center;gap:8px;min-width:0; }
+.explanation-privacy label > input,.explanation-privacy label > svg { flex-shrink:0; }
+.explanation-privacy-path { font-family:var(--font-mono);font-size:var(--type-caption);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0; }
+.explanation-privacy-reason { margin-inline-start:auto;font-size:var(--type-caption);color:var(--muted-foreground);text-align:end; }
 .explanation-setup-error { white-space:pre-wrap;overflow-wrap:anywhere;color:var(--destructive);font-size:var(--type-control);margin-top:16px; }
 .explanation-setup-footer { display:flex;align-items:center;gap:8px;flex-shrink:0;padding-top:16px;border-top:1px solid var(--border); }
 .explanation-setup-footer>span { flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--type-caption);color:var(--muted-foreground); }

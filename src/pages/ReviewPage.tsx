@@ -45,7 +45,7 @@ import { useViewedParts } from '../../lib/use-viewed-parts';
 import { useSlideChat } from '../../lib/use-slide-chat';
 import { useKeyboardShortcuts, type ShortcutMap } from '../../lib/use-keyboard-shortcuts';
 import { buildFileUrlBase } from '../../lib/github-url';
-import { isLocalUrl } from '../../lib/local-url';
+import { isLocalUrl, isWorktreeUrl } from '../../lib/local-url';
 import type { DiffSide, ReviewGuide, FreshnessResult, Preferences, Slide } from '../../lib/types';
 import {
   rememberChatContextBudget,
@@ -937,7 +937,8 @@ function ReviewPageContent({
     checkedChecks,
     onToggleCheck: toggleCheck,
     pendingComments: comments,
-    commentCallbacks,
+    // Local work has no PR to comment on, and line notes come later (docs/local-work.md, item 9).
+    commentCallbacks: isWorktreeUrl(review.prUrl) ? undefined : commentCallbacks,
     diffLayout,
     diffAppearance,
     onDiffAppearanceChange: handleDiffAppearanceChange,

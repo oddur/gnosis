@@ -577,7 +577,7 @@ export function overviewModel(input: OverviewInput): OverviewModel {
         id,
         lane,
         item,
-        kind: subject.kind,
+        kind: subject.kind === 'stack' ? 'stack' : 'pr',
         title: stack ? subject.name || subject.title : focus.title,
         focus,
         entries,

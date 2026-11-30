@@ -30,7 +30,7 @@ export function createPrFileCache(
   /** Entries and estimated bytes, for the diagnostics export: whole files, and after sides read alone. */
   const stats = () => ({ entries: saved.size, bytes, afters: { entries: afters.size, bytes: afterBytes } });
   const keyFor = (r: PrFileRequest) =>
-    `${r.stackComparison ? `stack:${r.stackComparison}:` : r.comparison ? 'commit:' : ''}${fileRevisionKey(r.url, r.path, r.baseSha, r.headSha)}`;
+    `${r.stackComparison ? `stack:${r.stackComparison}:` : r.comparison ? 'commit:' : ''}${fileRevisionKey(r.url, r.path, r.baseSha, r.headSha)}${r.expectedBlobSha ? `:${r.expectedBlobSha}` : ''}`;
   const peek = (r: PrFileRequest) => {
     const key = keyFor(r),
       entry = saved.get(key);

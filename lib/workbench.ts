@@ -30,7 +30,8 @@ export interface ReviewSubject {
   id: string;
   /** User-owned local name; never part of generated-content identity. */
   name?: string;
-  kind: 'pr' | 'stack';
+  /** `local`: a worktree of a linked clone (docs/local-work.md). Never in the queue; one member whose url is a worktree url. */
+  kind: 'pr' | 'stack' | 'local';
   scope?: 'single';
   title: string;
   members: ReviewMember[];

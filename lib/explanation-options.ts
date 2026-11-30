@@ -66,6 +66,10 @@ export interface ExplanationFile {
   kinds: FileKinds;
   additions: number;
   deletions: number;
+  /** Local work: why this file is left out for privacy (lib/local-explanation.ts). Only an explicit choice includes it. */
+  privacy?: string;
+  /** Local work: a file Gnosis could not pin when it listed the changes. Always left out, with `privacy` as the reason. */
+  unreadable?: boolean;
 }
 export interface ExplanationSetup {
   title: string;
@@ -75,6 +79,8 @@ export interface ExplanationSetup {
   restored: boolean;
   /** Set when the setup came from saved data. A later `ExplanationSetupUpdate` with this ID replaces it. */
   updateId?: string;
+  /** Local work: the worktree state these files were listed at. Generation refuses a worktree that moved since. */
+  localState?: string;
 }
 /** GitHub's answer for a setup that came from saved data: a newer setup, or why the scope can't be explained. */
 export interface ExplanationSetupUpdate {
@@ -188,9 +194,24 @@ export function normalizeExplanationOptions(value: unknown): ExplanationOptions 
     ) as Record<string, boolean>,
   };
 }
+/**
+ * A checkbox in Choose files for one file or a folder of files. Including a folder never includes a file left out for
+ * privacy or one that can't be read: those are included only by their own checkbox. Excluding a folder excludes all.
+ */
+export function toggleFileOverrides(items: readonly ExplanationFile[], options: ExplanationOptions): ExplanationOptions['fileOverrides'] {
+  const single = items.length === 1;
+  const guarded = (file: ExplanationFile) => !single && (!!file.privacy || !!file.unreadable);
+  const include = items.some((file) => !guarded(file) && !!explanationExclusion(file, options));
+  const overrides = { ...options.fileOverrides };
+  for (const file of items) if (!include || !guarded(file)) overrides[file.path] = include;
+  return overrides;
+}
+export const UNREADABLE_REASON = 'Can’t read safely: it changed while Gnosis listed it. Refresh to try again';
 export function explanationExclusion(file: ExplanationFile, options: ExplanationOptions): string | undefined {
+  if (file.unreadable) return file.privacy ?? UNREADABLE_REASON;
   const explicit = Object.hasOwn(options.fileOverrides, file.path) ? options.fileOverrides[file.path] : undefined;
   if (explicit !== undefined) return explicit ? undefined : 'Excluded by you';
+  if (file.privacy) return file.privacy;
   if (options.hiddenExtensions.includes(fileExtension(file.displayPath)))
     return `Hidden extension: ${fileExtension(file.displayPath) || 'no extension'}`;
   if (options.excludeGenerated && file.kinds.generated.value) return file.kinds.generated.reason;

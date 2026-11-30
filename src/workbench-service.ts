@@ -1515,7 +1515,8 @@ export function createWorkbenchService(deps: Deps) {
     try {
       const s = load();
       const filters = normalizeQueueFilters(s.filters);
-      const items = (queue ?? view()).items;
+      // Local work is explained only on demand (docs/local-work.md, item 6): never briefed.
+      const items = (queue ?? view()).items.filter((item) => item.subject.kind !== 'local');
       const p = modelSettings(preferences);
       const candidates = items.filter(
         (item) =>

@@ -41,6 +41,11 @@ export interface PrFileRequest {
   baseSha: string;
   headSha: string;
   path: string;
+  /**
+   * Local work: the working-tree content hash the caller's own list showed. Main refuses the read when the file on disk
+   * hashes to anything else, whichever list it holds for this revision.
+   */
+  expectedBlobSha?: string;
 }
 export interface InspectionRevision {
   url: string;
@@ -136,6 +141,8 @@ export interface SuggestionDraftResult {
 export const changesRevision = (value: Pick<PrMetadata, 'baseSha' | 'headSha'>) => `${value.baseSha}:${value.headSha}`;
 export const fileRevisionKey = (url: string, path: string, baseSha: string, headSha: string) =>
   JSON.stringify([url, path, baseSha, headSha]);
+/** What a file revision's Viewed mark is kept under: every revision with the same change shares it. */
+export const changeContentKey = (url: string, path: string, changeId: string) => JSON.stringify([url, path, changeId]);
 
 /** Zero changed lines alone is not proof: binary replacements also report zero. */
 export function isUnchangedMove(file: PrChangeFile, contents?: PrFileContents): boolean {

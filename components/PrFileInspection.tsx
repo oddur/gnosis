@@ -60,6 +60,7 @@ import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
 import { useQuickEdit } from './QuickEdit';
+import { isWorktreeUrl } from '../lib/local-url';
 import { Button } from './ui/button';
 import { EditorLineMenu, OpenInEditorButton } from './OpenInEditor';
 import { isBeforeDiffLine } from '../lib/diff-lines';
@@ -137,7 +138,14 @@ export function PrFileInspection({
 }) {
   const commit = !!onOpenCurrentFile;
   const combined = entry.snapshot.stackComparison;
+  // A worktree (Local work): no PR to comment on, suggest to, edit through or open on GitHub.
+  const local = isWorktreeUrl(entry.snapshot.url);
   const activeKey = changeFileKey(entry);
+  /**
+   * What the read contents belong to: the revision and the file's change id. A worktree file (Local work) keeps its
+   * revision key when it is edited, so contents read before an edit must not show with the new patch.
+   */
+  const contentKey = `${activeKey}\u0000${entry.file.changeId}`;
   const progress = useFileProgress();
   const viewed = progress.isFileViewed(activeKey);
   // Jumping to a line must show it, without changing the reviewer's viewed progress.
@@ -245,7 +253,7 @@ export function PrFileInspection({
   );
   const editorTarget = editorPr ? (line: number): EditorTarget => ({ ...editorPr, path: entry.file.path, line }) : undefined;
   const preview = useMemo(() => previewFor(activeKey, entry.file, previewContext), [activeKey, entry.file, previewContext]);
-  const contents = fileCache.peek(request) ?? (loadedFile?.key === activeKey ? loadedFile.data : undefined);
+  const contents = fileCache.peek(request) ?? (loadedFile?.key === contentKey ? loadedFile.data : undefined);
   const unchangedMove = useMemo(() => isUnchangedMove(entry.file, contents), [entry.file, contents]);
   const compactMove = unchangedMove && revealedMove !== activeKey;
   // Context gaps (#299): gaps come from the patch, and revealed lines from the after side alone. Files without a
@@ -318,7 +326,7 @@ export function PrFileInspection({
   const { parts, gaps, shown, lineCount } = model;
   const revealLines = model.revealLines;
   const wantsPreview = !compactMove && markdown && markdownView.mode === 'preview' && sourceOverride !== activeKey;
-  const markdownKey = activeKey + (contents?.lfs ? ':lfs' : '');
+  const markdownKey = contentKey + (contents?.lfs ? ':lfs' : '');
   const renderedMarkdown =
     peekMarkdownReview(markdownKey) ?? (markdownResult?.key === markdownKey ? markdownResult.value : undefined);
   const showingPreview = wantsPreview && !!renderedMarkdown;
@@ -329,7 +337,7 @@ export function PrFileInspection({
     setLfsDownload({ key: activeKey, busy: true });
     try {
       const data = await fileCache.read({ ...request, downloadLfs: true });
-      if (alive.current && currentFile.current === activeKey) setLoadedFile({ key: activeKey, data });
+      if (alive.current && currentFile.current === activeKey) setLoadedFile({ key: contentKey, data });
       if (alive.current)
         setLfsDownload((previous) => (previous?.key === activeKey ? { key: activeKey, busy: false } : previous));
     } catch (e) {
@@ -344,12 +352,12 @@ export function PrFileInspection({
   useEffect(() => {
     if (collapsed) return;
     let cancelled = false;
-    setLoadedFile((previous) => (previous?.key === activeKey ? previous : undefined));
+    setLoadedFile((previous) => (previous?.key === contentKey ? previous : undefined));
     setRange(null);
     setFileError('');
     // A patch preview shows the change at once; gaps load the after side when the reader reveals one (#299).
     if (contents || (!markdown && preview)) return;
-    const unsupported = unsupportedFiles.current.get(activeKey);
+    const unsupported = unsupportedFiles.current.get(contentKey);
     if (unsupported) {
       setFileError(unsupported);
       return;
@@ -364,19 +372,19 @@ export function PrFileInspection({
         stackComparison: combined?.key,
       })
       .then((value) => {
-        if (!cancelled) setLoadedFile({ key: activeKey, data: value });
+        if (!cancelled) setLoadedFile({ key: contentKey, data: value });
       })
       .catch((e: unknown) => {
         if (!cancelled) {
           const message = e instanceof Error ? e.message : String(e);
-          if (isUnsupportedPreview(message)) unsupportedFiles.current.set(activeKey, message);
+          if (isUnsupportedPreview(message)) unsupportedFiles.current.set(contentKey, message);
           setFileError(message);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [activeKey, fileAttempt, collapsed]);
+  }, [contentKey, fileAttempt, collapsed]);
   useEffect(() => {
     if (
       !markdown ||
@@ -517,14 +525,14 @@ export function PrFileInspection({
   };
   const comments = useChangesComments({
     suggestionSource: contents?.lfs ? undefined : suggestionSource,
-    brief: briefSubject && {
+    brief: local ? undefined : briefSubject && {
       subjectId: briefSubject.id,
       pin: briefPin(briefSubject, entry.snapshot, entry.file),
       code: briefLineCode,
       onOpen: onOpenBrief,
     },
-    enabled: !commit && !combined,
-    snapshot: commit || combined ? undefined : entry.snapshot,
+    enabled: !commit && !combined && !local,
+    snapshot: commit || combined || local ? undefined : entry.snapshot,
     renderThreadOverride: combined ? renderCombinedThread : renderFeedbackThread,
     onOpenFeedback,
     path: entry.file.path,
@@ -544,7 +552,7 @@ export function PrFileInspection({
   };
   useCommandScope(
     `suggest-change:${activeKey}`,
-    range && !commit && !combined && !showingPreview && !compactMove
+    range && !commit && !combined && !local && !showingPreview && !compactMove
       ? [
           {
             id: `suggest-change:${activeKey}`,
@@ -570,7 +578,7 @@ export function PrFileInspection({
     contents,
     range,
     theme: diffThemeName(prefs.codeTheme),
-    enabled: !commit && !combined && !entry.snapshot.comparison,
+    enabled: !commit && !combined && !local && !entry.snapshot.comparison,
     commandKey: activeKey,
     // The palette lists the file's actions only for the file you're in: focused, or with lines selected.
     active: focusedFile || !!range,
@@ -586,7 +594,7 @@ export function PrFileInspection({
     return { start: Math.min(...numbers), end: Math.max(...numbers), side: 'additions' };
   };
   // A comparison's patch is not the PR's diff: it takes no suggestions (main refuses them too).
-  const draftable = !commit && !combined && !entry.snapshot.comparison && !compactMove && !contents?.lfs;
+  const draftable = !commit && !combined && !local && !entry.snapshot.comparison && !compactMove && !contents?.lfs;
   /** Why the selected lines can't be drafted for, the request's own limits included (lib/chat-context.ts). */
   const draftProblem = (range: SelectedLineRange) => {
     const problem = comments.suggestionProblem(range);
@@ -1043,7 +1051,7 @@ export function PrFileInspection({
               <span className="changes-file-action-label">Viewed & next</span>
             </Button>
           )}
-          {!commit && !showingPreview && !compactMove && (
+          {!commit && !local && !showingPreview && !compactMove && (
             <Button
               variant="ghost"
               size="sm"
@@ -1054,7 +1062,7 @@ export function PrFileInspection({
               <MessageSquare size={14} /> <span className="changes-file-action-label">Comment</span>
             </Button>
           )}
-          {!commit && !combined && !showingPreview && !compactMove && (
+          {!commit && !combined && !local && !showingPreview && !compactMove && (
             <Button
               variant="ghost"
               size="sm"
@@ -1139,6 +1147,7 @@ export function PrFileInspection({
                     Retry
                   </Button>
                 ))}
+              {!local && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -1152,6 +1161,7 @@ export function PrFileInspection({
               >
                 Open on GitHub <ExternalLink size={14} />
               </Button>
+              )}
             </div>
           )}
           {lfsSides.length > 0 && (
@@ -1209,7 +1219,7 @@ export function PrFileInspection({
               />
               {parts && !unchangedMove && (
                 <ChangesDiff
-                  key={activeKey}
+                  key={contentKey}
                   parts={parts}
                   file={{ name: entry.file.path, prevName: entry.file.previousPath, status: entry.file.status }}
                   layout={layout}

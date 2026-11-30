@@ -23,6 +23,11 @@ export interface HomeLocation {
   overview?: boolean;
   item: QueueItem | null;
   tab: WorkspaceTab;
+  /**
+   * The open PR's Changes shows its linked worktree (docs/local-work.md, phase 3): the local branch or the uncommitted
+   * work. Absent: the PR as GitHub has it.
+   */
+  localScope?: 'branch' | 'uncommitted';
   selected: string | null;
   scroll: number;
 }

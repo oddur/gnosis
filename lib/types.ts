@@ -257,6 +257,8 @@ export interface FileMetadata {
 }
 
 export interface ReviewGuide {
+  /** A local work explanation: the comparison it covers, the worktree state it read and the files it left out. */
+  local?: import('./local-explanation').LocalExplanationInfo;
   explanationOptions?: import('./explanation-options').ExplanationOptions;
   /** Reduce noise: the level and the hunks left out of the explanation, listed in the overview. */
   noiseReduction?: import('./explanation-noise').NoiseReduction;
@@ -566,6 +568,12 @@ export interface GenerateReviewRequest {
    *  discover the repo's project-local config (.mcp.json, .claude/settings.json,
    *  skills) plus run read-only shell tools like tests. Ignored for GitHub URLs. */
   localTools?: boolean;
+  /**
+   * Local work (docs/local-work.md, item 6): explain a worktree's Branch scope. `prUrl` is its worktree url. `state` is
+   * the worktree state the Explain dialog listed; generation refuses a worktree that moved since. `update` keeps the
+   * previous explanation's (`previousReviewId`) sections whose code did not change.
+   */
+  localWork?: { repo: string; path: string; base: import('./local-work-base').LocalBase; state?: string; update?: boolean };
 }
 
 export interface GenerateReviewResponse {

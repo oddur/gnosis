@@ -20,6 +20,10 @@ export interface DiffSource {
    *  expose the repo path; GitHub sources return undefined. Used to run the
    *  CLI with cwd set to the repo when tool-mode is enabled. */
   readonly cwd?: string;
+  /** Local work: untracked files that look like secrets, with the reason. An explanation leaves them out by default. */
+  readonly privacy?: ReadonlyMap<string, string>;
+  /** Local work: files that could not be pinned when listed. Always left out (their reason is in `privacy`). */
+  readonly unreadable?: ReadonlySet<string>;
 
   getMetadata(): Promise<PrMetadata>;
   assertCurrent?(): Promise<void>;

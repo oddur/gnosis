@@ -1,3 +1,4 @@
+import { isWorktreeUrl } from './local-url';
 import { clearStackChanges, forgetStackChanges, stackLastUses } from './stack-inspection-cache';
 import { clearMarkdownReviews } from './markdown-review-cache';
 import { createPrFileCache } from './pr-file-cache';
@@ -93,6 +94,8 @@ export const inspectionFileRequest = (snapshot: PrChanges, file: PrChangeFile) =
   headSha: snapshot.metadata.headSha,
   comparison: snapshot.comparison,
   stackComparison: snapshot.stackComparison?.key,
+  // Local work: this list's content hash, so main never answers with bytes another read listed.
+  ...(isWorktreeUrl(snapshot.url) && file.blobSha ? { expectedBlobSha: file.blobSha } : {}),
 });
 export const commitPositionId = (subjectId: string, snapshot?: PrChanges) =>
   `commit:${subjectId}:${snapshot?.url ?? ''}:${snapshot?.comparisonBase ?? ''}:${snapshot?.metadata.headSha ?? ''}`;
@@ -125,7 +128,8 @@ export function previewFor(key: string, file: PrChangeFile, contextLines = 3) {
     void loadChangePreview().catch(() => {});
     return;
   }
-  const id = `${key}:context:${contextLines}`;
+  // The change id too: a worktree file's revision key stays when its contents change (docs/local-work.md).
+  const id = `${key}:${file.changeId}:context:${contextLines}`;
   let saved = previews.get(id);
   if (!saved) {
     saved = { url: previewUrl(key), value: changePreview.prChangePreview(file, contextLines) ?? null };

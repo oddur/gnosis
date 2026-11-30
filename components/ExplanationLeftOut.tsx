@@ -26,8 +26,11 @@ export function ExplanationLeftOut({
   onOpen?: (target: ChangesFileTarget) => void;
 }) {
   const leftOut = review.noiseReduction?.leftOut ?? [];
-  if (!leftOut.length) return null;
+  const files = review.local?.leftOut ?? [];
+  if (!leftOut.length) return files.length ? <LocalLeftOutFiles review={review} onOpen={onOpen} /> : null;
   return (
+    <>
+    <LocalLeftOutFiles review={review} onOpen={onOpen} />
     <details className="explanation-context explanation-left-out">
       <summary>
         {leftOut.length.toLocaleString()} {leftOut.length === 1 ? 'change' : 'changes'} left out as noise
@@ -49,6 +52,40 @@ export function ExplanationLeftOut({
             </li>
           );
         })}
+      </ul>
+    </details>
+    </>
+  );
+}
+
+/**
+ * Local work (docs/local-work.md, item 7): the files the Explain dialog left out, each with its reason. Files left out
+ * for privacy were never sent; the rest were left out by filters or by you. Each opens in Changes.
+ */
+function LocalLeftOutFiles({ review, onOpen }: { review: ReviewGuide; onOpen?: (target: ChangesFileTarget) => void }) {
+  const files = review.local?.leftOut ?? [];
+  if (!files.length) return null;
+  const privacy = files.filter((file) => file.privacy).length;
+  return (
+    <details className="explanation-context explanation-left-out explanation-left-out-files">
+      <summary>
+        {files.length.toLocaleString()} {files.length === 1 ? 'file' : 'files'} left out
+        {privacy ? ` · ${privacy.toLocaleString()} for privacy` : ''}
+      </summary>
+      <ul aria-label="Files left out of this explanation">
+        {files.map((file) => (
+          <li key={file.path} data-privacy={file.privacy || undefined}>
+            <button
+              type="button"
+              disabled={!onOpen}
+              title={onOpen ? `Open ${file.path} in Changes` : file.path}
+              onClick={() => onOpen?.({ url: review.prUrl, headSha: review.headSha, path: file.path })}
+            >
+              <span className="explanation-left-out-location">{file.path}</span>
+              <span className="explanation-left-out-reason">{file.reason}</span>
+            </button>
+          </li>
+        ))}
       </ul>
     </details>
   );

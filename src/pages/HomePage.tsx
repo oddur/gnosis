@@ -70,9 +70,13 @@ import { conflictIcon as ConflictIcon, workbenchIcons, workspaceSections } from 
 import { WorkbenchIcon } from '../../components/WorkbenchIcon';
 import { PrLabels } from '../../components/PrLabels';
 import type { PrReadingPosition, PrReviewRequest } from '../../components/PrSummary';
-import { PrSummary, SettingsDialog, prefetchScreens } from '../lazy-screens';
+import { LocalWorkspace, PrSummary, SettingsDialog, prefetchScreens } from '../lazy-screens';
 import { publishQueueSignals } from '../../lib/use-queue-signals';
 import { QueueSidebar, SidebarDestination } from '../../components/QueueSidebar';
+import { LocalWorkNav, LocalWorkRefresh, type LocalWorkTarget } from '../../components/LocalWorkNav';
+import { refreshLocalWork, useLocalWork } from '../../lib/use-local-work';
+import { linkPrWorktrees, linkedPrForWorktree, shownScope, type PrScope } from '../../lib/local-pr-link';
+import { LocalPrLinksContext, type LocalPrLinks } from '../../components/LocalPrBadge';
 import { SavedViewsNav, SaveViewControls } from '../../components/SavedQueueViews';
 import type { QueueViewAction } from '../../lib/saved-views';
 import { Popover } from 'radix-ui';
@@ -336,7 +340,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     rememberHomeTab('overview');
     setTool('overview');
     setSelected(null);
-    setOpenedItem(null);
+    closeSubject();
     setError('');
   };
   const setMutedOpen = (open: boolean) => setTool(open ? 'muted' : null);
@@ -390,7 +394,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       workbenchStore.apply(next); setError('');
       if (muted) {
         if (!stay) {
-          setOpenedItem(null); setSelected(null);
+          closeSubject(); setSelected(null);
           requestAnimationFrame(() => activeWorkspaceRoot().querySelector<HTMLButtonElement>('[title="Muted PRs"]')?.focus());
         }
         const urls = request.members.map(member => member.url);
@@ -491,7 +495,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   );
   const appliedInitialSubject = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (initialSubjectId && appliedInitialSubject.current !== initialSubjectId) { appliedInitialSubject.current = initialSubjectId; setSelected(initialSubjectId); setOpenedItem(null); }
+    if (initialSubjectId && appliedInitialSubject.current !== initialSubjectId) { appliedInitialSubject.current = initialSubjectId; setSelected(initialSubjectId); closeSubject(); }
   }, [initialSubjectId]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [settings, setSettings] = useState(false);
@@ -531,11 +535,24 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const [summaryErrors, setSummaryErrors] = useState<Record<string, string>>({});
   const [openingPr, setOpeningPr] = useState(false);
   const [openedItem, setOpenedItem] = useState<QueueItem | null>(null);
+  // Local work (docs/local-work.md): the worktree open in the workspace, and whether the sidebar section is shown.
+  const [worktree, setWorktree] = useState<LocalWorkTarget | null>(null);
+  const [localWorkShown, setLocalWorkShown] = useState(false);
+  const localWork = useLocalWork(localWorkShown && !openedItem && !worktree);
+  /** Every way back to the queue, the Overview or a view also leaves an open worktree. */
+  function closeSubject() {
+    setOpenedItem(null);
+    setWorktree(null);
+  }
+  // Opening a PR or stack leaves the worktree.
+  useEffect(() => { if (openedItem) setWorktree(null); }, [openedItem]);
+  // Phase 3: the scope the open PR's Changes shows, for the subject it was chosen on. Another PR shows the PR scope.
+  const [prScope, setPrScope] = useState<{ subjectId: string; scope: PrScope }>();
   // Activity does not hide portaled content, and updates to the hidden queue wait until it is shown.
   // So when a PR opens, hide the open filter popover at once and close it.
   if (filtersOpen && openedItem) setFiltersOpen(false);
   const filterPopover = useRef<HTMLElement | null>(null);
-  const hasOpenedItem = !!openedItem;
+  const hasOpenedItem = !!openedItem || !!worktree;
   useLayoutEffect(() => {
     if (filterPopover.current?.isConnected) filterPopover.current.style.display = hasOpenedItem ? 'none' : '';
   }, [hasOpenedItem]);
@@ -653,6 +670,27 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     () => summarySource && itemWithLifecycle(summarySource, url => freshPr(statuses[url])),
     [summarySource, statuses]
   );
+  // PRs whose head branch is checked out in a linked clone's worktree (docs/local-work.md, phase 3).
+  const workspaceMembers = useMemo(() => workspaceItems.flatMap((item) => item.subject.members), [workspaceItems]);
+  const prLinks = useMemo(() => linkPrWorktrees(localWork, workspaceMembers), [localWork, workspaceMembers]);
+  const summaryLink = summaryItem?.subject.kind === 'pr' && summaryItem.subject.members.length === 1 ? prLinks.get(summaryItem.subject.members[0].url) : undefined;
+  const summaryScope = shownScope(prScope, summaryItem?.subject.id, !!summaryLink);
+  /** Opens a linked PR's Changes in a local scope: its row's badge, or its worktree in the sidebar. */
+  const openLocalPr = (url: string, scope: PrScope = 'branch') => {
+    const parent = workspaceItems.find((item) => item.subject.members.some((member) => member.url === url));
+    const member = parent?.subject.members.find((m) => m.url === url);
+    if (!parent || !member) return false;
+    const item = parent.subject.kind === 'stack' ? focusStackPr(parent, member) : parent;
+    setError(''); setFeedbackRequest(undefined); setWorktree(null);
+    setSelected(parent.subject.id);
+    setOpenedItem(item);
+    setOverviewTab('changes');
+    setPrScope({ subjectId: item.subject.id, scope });
+    return true;
+  };
+  const openLocalPrRef = useRef(openLocalPr);
+  openLocalPrRef.current = openLocalPr;
+  const localPrLinks = useMemo<LocalPrLinks>(() => ({ links: prLinks, open: (url) => void openLocalPrRef.current(url) }), [prLinks]);
   if (!summaryItem && !deferQueue) queueMounted.current = true;
   // A deferred queue renders while it is the page on screen; behind a PR or another page only once kept.
   const queueRendered = queueMounted.current || (!summaryItem && !(deferQueue && hidden));
@@ -1293,6 +1331,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
 
   const originName = overviewOpen ? 'Overview' : savedView ? 'Saved reviews' : activeQueueView?.name ??
     ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'Review requests', updated: 'Updated PRs', stacks: 'Stacks', other: 'Other changes', response: 'Needs my response' }[section]);
+  // Any change of queue destination (a palette target, a lane, a view) leaves an open worktree.
+  useEffect(() => {
+    setWorktree(null);
+  }, [section, savedView, overviewOpen, tool, activeQueueView?.id]);
+  // Every PR the workbench knows, so an open worktree finds its branch's open PR and that PR's base.
+  const knownPrs = useMemo(
+    () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
+    [worktree, queue.items, queue.starredItems, queue.stacks]
+  );
   const originSignature = useMemo(() => JSON.stringify({ name: originName, reviews: savedView ? saved.map(entry => ({ id: entry.id, title: entry.prTitle })) : [] }), [originName, savedView, saved]);
   useEffect(() => { onReviewOriginChange?.(JSON.parse(originSignature) as { name: string; reviews: { id: string; title: string }[] }); }, [originSignature, onReviewOriginChange]);
   const summaryChoices = useMemo(() => savedView
@@ -1309,6 +1356,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     if (initializing || loading || !prefs || viewBusy) return;
     if (navigationRestoration && restoredNavigation.current !== navigationRestoration.nonce) {
       restoredNavigation.current = navigationRestoration.nonce;
+      // Back and Forward restore a queue location: an open worktree, not in the history, closes.
+      setWorktree(null);
       const next = navigationRestoration.location;
       if (next.account !== (auth?.login ?? 'local')) return;
       summaryNavigation.current++;
@@ -1331,6 +1380,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setOpenedItem(next.item);
       setSelected(next.selected);
       setOverviewTab(next.tab === 'conflicts' ? 'summary' : next.tab);
+      setPrScope(next.item && next.localScope ? { subjectId: next.item.subject.id, scope: next.localScope } : undefined);
       queueScrollOffset.current = next.scroll;
       if (queueScrollElement) queueScrollElement.scrollTop = next.scroll;
       // Restore the active saved view through the local store, in the same write queue as filters.
@@ -1344,6 +1394,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       account: auth?.login ?? 'local', filters, savedView, savedQuery,
       viewId: queue.savedViews?.activeId ?? null, viewName: originName, muted: mutedOpen, snoozed: snoozedOpen, overview: overviewOpen, item: openedItem,
       tab: overviewTab, selected, scroll: queueScrollOffset.current,
+      ...(openedItem && prScope?.subjectId === openedItem.subject.id && prScope.scope !== 'pr' ? { localScope: prScope.scope } : {}),
     };
     historyLocation.current = location;
     onNavigationChange?.(location, mutedUrls);
@@ -1484,6 +1535,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       // check, first unviewed file or merge action.
       if (target.open?.tab === 'conflicts') setConflictsSubject(target.subject.subject.id);
       if (target.open?.tab) setOverviewTab(target.open.tab);
+      // Links name GitHub's lines: they open the PR scope.
+      setPrScope(undefined);
       const open = target.open;
       setLanding(open && (open.threadId || open.check || open.focus) ? { ...open, subjectId: target.subject.subject.id } : undefined);
       return;
@@ -1504,7 +1557,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setLocalOpen(true);
       return;
     }
-    setOpenedItem(null);
+    closeSubject();
     if (target.viewId) {
       setSavedView(false);
       void viewAction({ type: 'activate', id: target.viewId }).catch(() => {});
@@ -1641,7 +1694,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         if (!(e.target instanceof HTMLElement) || !e.target.closest('.activity-drawer, .activity-capsule')) moveSelection(-1);
       },
     },
-    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !authOpen && !connectionRequired && section !== 'saved' }
+    { enabled: !tool && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired && section !== 'saved' }
   );
   const correct = async (action: 'link' | 'unlink', parent = parentUrl, child = childUrl) => {
     setGrouping(true);
@@ -1886,7 +1939,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const workspaceMenu = (
     <WorkspaceMenu
       onHome={() => {
-        setOpenedItem(null);
+        closeSubject();
         setSavedView(false);
         updateFilters({ attention: 'all', kind: 'all', involvement: filters.involvement === 'response' ? 'all' : filters.involvement });
       }}
@@ -1906,6 +1959,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
 
   return (
     <PrReadContext.Provider value={readContext}>
+    <LocalPrLinksContext.Provider value={localPrLinks}>
     <div className="workbench-home">
       {workspaceMenu}
       <UpdateBanner />
@@ -1926,7 +1980,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           }
         }}
         onQueue={() => {
-          summaryNavigation.current++; setOverviewTab('summary'); setOpenedItem(null);
+          summaryNavigation.current++; setOverviewTab('summary'); closeSubject();
           requestAnimationFrame(() => rowButtons.current.get(selected ?? '')?.focus({ preventScroll: true }));
         }}
         generationActions={generationActions}
@@ -1968,7 +2022,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           if (summaryItem.parentStack) { selectScope(summaryItem.parentStack.id); return; }
           summaryNavigation.current++;
           setOverviewTab('summary');
-          setOpenedItem(null);
+          closeSubject();
           requestAnimationFrame(() => rowButtons.current.get(selected ?? '')?.focus({ preventScroll: true }));
         }}
           onGenerate={previousReviewId =>
@@ -1983,12 +2037,50 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         onRetryStatus={() => { if (!statusRefreshing) setStatusAttempt((n) => n + 1); }}
         onAiSetup={() => openSettings('integrations')}
         onGitHubAuth={() => setAuthOpen(true)}
+        local={summaryLink && {
+          link: summaryLink,
+          snapshot: localWork,
+          scope: summaryScope,
+          onScope: (scope) => setPrScope({ subjectId: summaryItem.subject.id, scope }),
+        }}
+        />
+        </Suspense>
+      )}
+      {worktree && !summaryItem && (
+        <Suspense fallback={<LoadingState title="Opening worktree…" />}>
+        <LocalWorkspace
+          key={`${worktree.repo}\u0000${worktree.path}`}
+          target={worktree}
+          snapshot={localWork}
+          origin={originName}
+          knownPrs={knownPrs}
+          prsLoaded={!loading && !initializing}
+          preferences={prefs}
+          onBack={() => {
+            const opened = worktree.path;
+            setWorktree(null);
+            // Back to the row that opened it, once the queue is shown again.
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                document.querySelector<HTMLElement>(`[data-local-worktree="${CSS.escape(opened)}"]`)?.focus({ preventScroll: true })
+              )
+            );
+          }}
+          onShowActivity={onShowActivity}
+          onExplain={(subject, localWork, previousReviewId) => {
+            // On demand only (docs/local-work.md, item 6): the Explain dialog lists what is sent before anything is.
+            const request = explanationRequest(subject.id, subject, false, true);
+            if (!request) return Promise.resolve(false);
+            request.localWork = localWork;
+            if (previousReviewId) request.previousReviewId = previousReviewId;
+            return configureExplanations([request]);
+          }}
         />
         </Suspense>
       )}
       {/* The queue stays mounted behind a PR, so returning keeps its rows, scroll and focus target. */}
-      <TitlebarScope active={!summaryItem}>
-      <Activity mode={summaryItem ? 'hidden' : 'visible'}>
+      <TitlebarScope active={!summaryItem && !worktree}>
+      <Activity mode={summaryItem || worktree ? 'hidden' : 'visible'}>
         {queueRendered && <div className="workbench-body" onPointerDownCapture={keepQueue} onKeyDownCapture={keepQueue}>
         <QueueSidebar
           currentReview={
@@ -2006,6 +2098,23 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           }
           currentView={!savedView && !tool ? activeQueueView?.name : undefined}
           currentTool={mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
+          onLocalOpenChange={setLocalWorkShown}
+          localAction={localWork && localWork.repos.length > 0 && <LocalWorkRefresh refreshing={localWork.refreshing} onRefresh={() => void refreshLocalWork('manual')} />}
+          local={localWork && (
+            <LocalWorkNav
+              snapshot={localWork}
+              open={worktree?.path}
+              watchedRepos={prefs?.watchedRepos ?? []}
+              onOpen={(target) => {
+                // A branch with an open PR is one subject with it: the PR, in the local branch scope.
+                const url = linkedPrForWorktree(prLinks, target.repo, target.path);
+                if (url && openLocalPr(url)) return;
+                closeSubject();
+                setWorktree(target);
+              }}
+              onLinkClone={() => openSettings('repositories')}
+            />
+          )}
           reviews={
             <>
               <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>
@@ -2118,7 +2227,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   onClick={() => {
                     setTool('snoozed');
                     setSelected(null);
-                    setOpenedItem(null);
+                    closeSubject();
                     setError('');
                   }}
                 >
@@ -2137,7 +2246,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   onClick={() => {
                     setMutedOpen(true);
                     setSelected(null);
-                    setOpenedItem(null);
+                    closeSubject();
                     setError('');
                   }}
                 >
@@ -2195,7 +2304,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 refreshing={!!storeStatus.saved}
                 visible={overviewOpen && !summaryItem}
                 live={!summaryItem && (overviewOpen || !!filters.lane)}
-                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !authOpen && !connectionRequired}
+                keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired}
                 teamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
                 excluded={mutedUrls}
                 error={error}
@@ -2827,7 +2936,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       {onboarding.open && onboarding.state.draft && <OnboardingSetup draft={onboarding.state.draft} onChange={onboarding.change}
         onPause={() => void onboarding.pause()} onApply={() => { void onboarding.apply().then(next => {
           if (!next) return;
-          setPrefs(next); setOpenedItem(null); setSavedView(false); setMutedOpen(false); setSelected(null);
+          setPrefs(next); closeSubject(); setSavedView(false); setMutedOpen(false); setSelected(null);
           filtersLoaded.current = false; pendingFilters.current = null; releaseFilters();
           void refresh().then(() => {
             if (filtersLoaded.current) return;
@@ -2843,7 +2952,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         onShowMenubar={offerMenubarTourStop({ platform: window.electronAPI.platform, local: !!prefs?.guestMode || !auth?.authenticated, prefs, desktop: onboarding.state.desktop }) ? () => window.electronAPI.showMenubarPanel() : undefined}
         onStep={onboarding.tourStep} onClose={onboarding.endTour} prepare={step => {
           // The queue steps, and the menu bar stop after them, show the queue.
-          if (step === 0 || step === 4) { setOpenedItem(null); setSavedView(false); setMutedOpen(false); return true; }
+          if (step === 0 || step === 4) { closeSubject(); setSavedView(false); setMutedOpen(false); return true; }
           const item = summaryItem ?? orderedItems[0];
           if (!item) return false;
           setOpenedItem(item);
@@ -2864,7 +2973,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         onSignedOut={async () => {
           onAccount?.('local');
           setAuth({ authenticated: false, login: null });
-          setOpenedItem(null);
+          closeSubject();
           setSelected(null);
           setFiltersOpen(false);
           setAuthOpen(true);
@@ -2923,6 +3032,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         }}
       />
     </div>
+    </LocalPrLinksContext.Provider>
     </PrReadContext.Provider>
   );
 }

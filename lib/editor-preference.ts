@@ -80,6 +80,8 @@ export interface OpenInEditorRequest {
   headSha?: string;
   /** Open even though the clone is not at `headSha`: the reader chose **Open anyway**. */
   force?: boolean;
+  /** A Local work worktree's folder: main opens the file there, if the folder is a listed worktree of `repo`. */
+  worktree?: string;
 }
 
 export type OpenInEditorResult =
