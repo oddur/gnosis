@@ -11,10 +11,19 @@ export function useListOrder<T>(sorted: T[], key: (item: T) => string): T[] {
   return [...sorted].sort((a, b) => (positions.get(key(a)) ?? Infinity) - (positions.get(key(b)) ?? Infinity));
 }
 
+/**
+ * Whether a reorder should put the anchor row back where it was. Not when the list scrolled since the anchor was
+ * taken (its scroll event not yet dispatched, as after scrollIntoView): that anchor is stale, and restoring it would
+ * undo the scroll and move another row under the pointer. Nor when the row left the list.
+ */
+export function restorableAnchor(anchor: { id: string; scrollTop: number }, scrollTop: number, ids: readonly string[]): boolean {
+  return Math.abs(scrollTop - anchor.scrollTop) < 1 && ids.includes(anchor.id);
+}
+
 /** Preserve a visible selected row (or the top visible row) across reorderings. */
 export function useListScrollAnchor(parent: HTMLElement | null, ids: string[], selected?: string | null, reveal?: (index: number) => void) {
   const previous = useRef('');
-  const anchor = useRef<{ id: string; offset: number } | undefined>(undefined);
+  const anchor = useRef<{ id: string; offset: number; scrollTop: number } | undefined>(undefined);
   const pending = useRef<{ id: string; offset: number; stable: number; attempts: number } | undefined>(undefined);
   const frame = useRef<number | undefined>(undefined);
   const settleRef = useRef(() => {});
@@ -27,7 +36,7 @@ export function useListScrollAnchor(parent: HTMLElement | null, ids: string[], s
     const rows = [...parent.querySelectorAll<HTMLElement>('[data-queue-id]')];
     const visible = rows.filter(row => { const r = row.getBoundingClientRect(); return r.bottom > bounds.top && r.top < bounds.bottom; });
     const row = visible.find(row => row.dataset.queueId === selectedRef.current) ?? visible.at(0);
-    anchor.current = row ? { id: row.dataset.queueId ?? '', offset: row.getBoundingClientRect().top - bounds.top } : undefined;
+    anchor.current = row ? { id: row.dataset.queueId ?? '', offset: row.getBoundingClientRect().top - bounds.top, scrollTop: parent.scrollTop } : undefined;
   };
   // Virtual rows are measured after mounting. Keep the same anchor through those
   // measurements, then release it once the layout has settled for two frames.
@@ -49,8 +58,9 @@ export function useListScrollAnchor(parent: HTMLElement | null, ids: string[], s
   useLayoutEffect(() => {
     if (!parent) { previous.current = ''; anchor.current = undefined; pending.current = undefined; return; }
     const signature = JSON.stringify(ids);
-    if (previous.current && previous.current !== signature && anchor.current && ids.includes(anchor.current.id)) {
-      pending.current = { ...anchor.current, stable: 0, attempts: 0 };
+    const current = anchor.current;
+    if (previous.current && previous.current !== signature && current && restorableAnchor(current, parent.scrollTop, ids)) {
+      pending.current = { id: current.id, offset: current.offset, stable: 0, attempts: 0 };
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
       frame.current = undefined;
       settleRef.current();
