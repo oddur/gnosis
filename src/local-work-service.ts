@@ -245,11 +245,14 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
     try {
       const [list, base] = await Promise.all([listWorktrees(entry.path), defaultBranch(entry, refreshDefault)]);
       if (base) repo.defaultBranch = base;
-      const records = parseWorktreeList(list).filter((record) => !record.bare);
+      const all = parseWorktreeList(list);
+      const records = all.filter((record) => !record.bare);
       repo.worktrees = await Promise.all(
-        records.map((record) => readWorktree(record, path.resolve(record.path) === path.resolve(entry.path), base))
+        // The first record is the clone's own checkout, in Git's spelling of its path. Comparing with the configured
+        // path would miss it when the two are spelled differently (Windows short names such as RUNNER~1, case).
+        records.map((record) => readWorktree(record, record === all[0], base))
       );
-      await markIgnored(entry.path, repo.worktrees);
+      await markIgnored(all[0] && !all[0].bare ? canonicalPath(all[0].path) : entry.path, repo.worktrees);
     } catch (error) {
       controller.signal.throwIfAborted();
       repo.error = error instanceof Error ? error.message : String(error);

@@ -34,7 +34,8 @@ const env: NodeJS.ProcessEnv = {
   GIT_CONFIG_NOSYSTEM: '1',
 };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
-const tmp = (name: string) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gnosis-local-work-${name}-`)));
+// The native realpath spells the folder as Git does (long names on Windows, /private/tmp on macOS).
+const tmp = (name: string) => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `gnosis-local-work-${name}-`)));
 
 void test('parses git worktree list --porcelain, with and without -z', () => {
   const text = [
@@ -462,7 +463,7 @@ void test('worktree folders take one canonical form, the same on Windows', () =>
   assert.equal(canonicalPath('C:/Users/me/gnosis-wt/x', path.win32), 'C:\\Users\\me\\gnosis-wt\\x');
   assert.equal(canonicalPath('C:\\Users\\me\\gnosis-wt\\x', path.win32), 'C:\\Users\\me\\gnosis-wt\\x');
   assert.equal(canonicalPath(canonicalPath('C:/a/./b/../c', path.win32), path.win32), 'C:\\a\\c');
-  assert.equal(canonicalPath('/src/r/../r-wt/x'), '/src/r-wt/x');
+  assert.equal(canonicalPath('/src/r/../r-wt/x', path.posix), '/src/r-wt/x');
 });
 
 void test('a failed git version is asked again on the next pass', async () => {

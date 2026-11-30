@@ -70,11 +70,10 @@ import { conflictIcon as ConflictIcon, workbenchIcons, workspaceSections } from 
 import { WorkbenchIcon } from '../../components/WorkbenchIcon';
 import { PrLabels } from '../../components/PrLabels';
 import type { PrReadingPosition, PrReviewRequest } from '../../components/PrSummary';
-import { PrSummary, SettingsDialog, prefetchScreens } from '../lazy-screens';
+import { LocalWorkspace, PrSummary, SettingsDialog, prefetchScreens } from '../lazy-screens';
 import { publishQueueSignals } from '../../lib/use-queue-signals';
 import { QueueSidebar, SidebarDestination } from '../../components/QueueSidebar';
 import { LocalWorkNav, LocalWorkRefresh, type LocalWorkTarget } from '../../components/LocalWorkNav';
-import { LocalWorkspace } from '../../components/LocalWorkspace';
 import { refreshLocalWork, useLocalWork } from '../../lib/use-local-work';
 import { linkPrWorktrees, linkedPrForWorktree, shownScope, type PrScope } from '../../lib/local-pr-link';
 import { LocalPrLinksContext, type LocalPrLinks } from '../../components/LocalPrBadge';
@@ -2048,6 +2047,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         </Suspense>
       )}
       {worktree && !summaryItem && (
+        <Suspense fallback={<LoadingState title="Opening worktree…" />}>
         <LocalWorkspace
           key={`${worktree.repo}\u0000${worktree.path}`}
           target={worktree}
@@ -2076,6 +2076,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             return configureExplanations([request]);
           }}
         />
+        </Suspense>
       )}
       {/* The queue stays mounted behind a PR, so returning keeps its rows, scroll and focus target. */}
       <TitlebarScope active={!summaryItem && !worktree}>

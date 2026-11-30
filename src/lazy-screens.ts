@@ -4,6 +4,14 @@ import { preloadMarkdown } from '../components/LazyMarkdown';
 // Screens outside the startup bundle. Each loads once per window, so kept tabs never suspend again.
 export const ReviewPage = lazyScreen(() => import('./pages/ReviewPage').then((module) => module.ReviewPage));
 export const PrSummary = lazyScreen(() => import('../components/PrSummary').then((module) => module.PrSummary));
+/** A worktree opened from Local work: its Changes load the diff libraries, which stay out of the startup bundle. */
+export const LocalWorkspace = lazyScreen(() =>
+  import('../components/LocalWorkspace').then((module) => module.LocalWorkspace)
+);
+/** A local worktree's Explanation tab: it renders the review page, which stays out of the startup bundle. */
+export const PrExplanation = lazyScreen(() =>
+  import('../components/PrExplanation').then((module) => module.PrExplanation)
+);
 export const SettingsDialog = lazyScreen(() =>
   import('../components/SettingsDialog').then((module) => module.SettingsDialog)
 );
