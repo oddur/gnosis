@@ -130,24 +130,29 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
   `prUrl`. `prepareReviewSource` routes worktree urls to `src/worktree-diff-source.ts`, a `DiffSource` over the same
   inventory Changes shows (`getLocalWorkChanges`): its patches as a Git-format diff, and file contents through the
   pinned `file()` reads. Tool mode is always off, so the model cannot read the worktree itself.
-- **Privacy** (`lib/local-explanation.ts`). Untracked files are checked by name (`.env*`, `*.pem`, `*.key`, SSH keys,
-  `credentials*`, `*.p12`, `*.pfx`, keystores, `.netrc`/`.npmrc`/`.pypirc`/`.pgpass`) and by content (private key
-  headers, AWS, GitHub, Slack, Stripe live, Google, Anthropic, OpenAI and npm tokens). An untracked file with no text
-  patch (binary, over 1 MB, not UTF-8) is left out as "could not be checked". A file the inventory could not pin
-  (no content hash) is always left out, even if included. Withheld files are not in the diff, their contents are never
-  read (also not as neighbours), and the prompt does not name them.
+- **Privacy** (`lib/local-explanation.ts`). Every file new relative to the base (untracked, staged, or committed on
+  the branch) is checked by name (`.env*`, `*.pem`, `*.key`, SSH keys, `credentials*`, `*.p12`, `*.pfx`, keystores,
+  `.netrc`/`.npmrc`/`.pypirc`/`.pgpass`) and by content (private key headers, AWS, GitHub, Slack, Stripe live, Google,
+  Anthropic, OpenAI and npm tokens). Renamed and modified files are checked by the lines they add (and renames by
+  their new name). A new file with no text patch (binary, over 1 MB, not UTF-8) is left out as "could not be checked".
+  A file the inventory could not pin (no content hash) is always left out, even if included. Withheld files are not in
+  the diff, their contents are never read (also not as neighbours), and the prompt does not name them.
 - **Explain dialog.** The existing setup dialog, with "N files left out for privacy" listed first and Choose files
-  open. A flagged file is included only by its own checkbox; Include all skips it, and a choice restored from an
+  open. A flagged file is included only by its own checkbox; Include all and folder checkboxes skip it, and a choice restored from an
   earlier explanation does not carry over. The dialog pins the worktree state it listed; generation refuses a worktree
   that moved since ("Open Explain again").
 - **Saved with the explanation** (`ReviewGuide.local`): base, `from`, the worktree state, each file's `changeId`, and
   every left-out file with its reason. The overview's "N files left out · M for privacy" note lists them.
 - **Stale banner.** When `getLocalWorkState` differs from the saved state, the tab reads the Branch inventory for the
-  explanation's base and counts files whose `changeId` differs, plus files added or gone: "N files changed since ·
-  Update explanation". It checks on open, on focus and every 60 s while shown.
+  explanation's base and counts files whose `changeId` differs, plus files added or gone (a rename once; a file that
+  could not be hashed only when it appears or goes): "N files changed since · Update explanation". It checks on open,
+  on focus and every 60 s while shown, and only for the newest explanation: an older one selected shows no count. The
+  tab works from the saved explanation, so it renders while Changes loads or fails. Opening a file from it switches
+  Changes to the explanation's base; lines and revision go along only when that listing has the same head and base and
+  no file changed since, and they apply once, not again on refresh.
 - **Update.** Opens the dialog, then generates with `update`. On the two-phase path, sections whose files all have
   the same `changeId` and whose hunks are still exactly current hunks are kept as written. Only the remaining hunks
-  are planned and written; the overview is written again over all sections. "Other changes", sections with Focused
+  are planned and written, numbered after the kept sections; the overview is written again over all sections. "Other changes", sections with Focused
   slices, a different base, and the single-shot path write everything again (fail closed).
 - **Reading.** The Explanation tab renders through `PrExplanation` and `ReviewPage`, like a PR. Comments and Submit
   review are off for worktree urls (line notes are phase 5).

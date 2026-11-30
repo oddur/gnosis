@@ -55,7 +55,6 @@ export class WorktreeDiffSource implements DiffSource {
   }
 
   static async create(changes: LocalChanges, deps: WorktreeSourceDeps): Promise<WorktreeDiffSource> {
-    const untracked = changes.local.untracked ? new Set(changes.local.untracked) : undefined;
     const isEmpty =
       deps.isEmpty ??
       ((file: string) =>
@@ -64,15 +63,13 @@ export class WorktreeDiffSource implements DiffSource {
           () => false
         ));
     const privacy = new Map<string, string>();
+    // Every file, tracked or not: new files by name and content, other files by the lines they add.
     for (const file of changes.files) {
-      // Fail closed: an inventory without the untracked list treats every added file as untracked.
-      const isUntracked = untracked ? untracked.has(file.path) : file.status === 'added';
-      if (!isUntracked) continue;
       const reason = privacyReason({
         path: file.path,
-        untracked: true,
-        text: file.patch,
-        empty: file.patch === undefined ? await isEmpty(file.path) : false,
+        status: file.status,
+        patch: file.patch,
+        empty: file.status === 'added' && file.patch === undefined ? await isEmpty(file.path) : false,
       });
       if (reason) privacy.set(file.path, reason);
     }

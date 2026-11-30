@@ -40,7 +40,7 @@ export function PrExplanation({
    * A `local` subject (docs/local-work.md, item 6): the files that changed since the shown explanation, counted from
    * its saved worktree state. It replaces the PR's revision check. Explanations start only on demand.
    */
-  local?: { changedFiles: number };
+  local?: { changedFiles: number; reviewId?: string };
   item: QueueItem;
   entries: ReviewHistoryEntry[];
   destination?: ExplanationDestination;
@@ -308,7 +308,8 @@ export function PrExplanation({
   const failedBuild = failed && !review && !error && !loadError && !!failedTask;
   const newer = completed && review && completed.id !== review.reviewId;
   const changed = local
-    ? !!review && local.changedFiles > 0
+    ? // The count is for the newest explanation; an older one selected shows no count.
+      !!review && review.reviewId === local.reviewId && local.changedFiles > 0
     : review && (!review.snapshot || review.snapshot.fingerprint !== fingerprint(item.subject));
   // Reduce noise: the repository's level changed since this explanation followed it, so it is out of date.
   const noiseRepository = review?.noiseReduction?.repository;

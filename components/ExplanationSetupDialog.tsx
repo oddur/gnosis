@@ -9,6 +9,7 @@ import { FileTypeIcon } from './FileTypeIcon';
 import { ExplanationPreferencesFields } from './ExplanationPreferencesFields';
 import {
   explanationExclusion,
+  toggleFileOverrides,
   type ExplanationFile,
   type ExplanationOptions,
   type ExplanationSetup,
@@ -89,10 +90,7 @@ function FileTree({
     overscan: 10,
   });
   function toggleFiles(items: ExplanationFile[]) {
-    const include = items.some((file) => !!explanationExclusion(file, options));
-    const overrides = { ...options.fileOverrides };
-    for (const file of items) overrides[file.path] = include;
-    onChange({ ...options, fileOverrides: overrides });
+    onChange({ ...options, fileOverrides: toggleFileOverrides(items, options) });
   }
   return (
     <div ref={scroll} className="explanation-file-tree" role="group" aria-label="Files to include">
@@ -203,7 +201,7 @@ function PrivacyFiles({
           : `${left.toLocaleString()} of ${flagged.length.toLocaleString()} flagged files left out for privacy`}
       </h3>
       <p className="explanation-setup-note">
-        Untracked files that look like secrets are not sent to the model or read as context. Include one only if it
+        Files that look like secrets are not sent to the model or read as context. Include one only if it
         holds nothing private.
       </p>
       <ul>

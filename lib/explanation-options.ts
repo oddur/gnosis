@@ -194,6 +194,18 @@ export function normalizeExplanationOptions(value: unknown): ExplanationOptions 
     ) as Record<string, boolean>,
   };
 }
+/**
+ * A checkbox in Choose files for one file or a folder of files. Including a folder never includes a file left out for
+ * privacy or one that can't be read: those are included only by their own checkbox. Excluding a folder excludes all.
+ */
+export function toggleFileOverrides(items: readonly ExplanationFile[], options: ExplanationOptions): ExplanationOptions['fileOverrides'] {
+  const single = items.length === 1;
+  const guarded = (file: ExplanationFile) => !single && (!!file.privacy || !!file.unreadable);
+  const include = items.some((file) => !guarded(file) && !!explanationExclusion(file, options));
+  const overrides = { ...options.fileOverrides };
+  for (const file of items) if (!include || !guarded(file)) overrides[file.path] = include;
+  return overrides;
+}
 export const UNREADABLE_REASON = 'Can’t read safely: it changed while Gnosis listed it. Refresh to try again';
 export function explanationExclusion(file: ExplanationFile, options: ExplanationOptions): string | undefined {
   if (file.unreadable) return file.privacy ?? UNREADABLE_REASON;

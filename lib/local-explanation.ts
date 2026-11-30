@@ -56,33 +56,66 @@ export function secretContentReason(text: string): string | undefined {
 /** What the classifier knows about one changed file. */
 export interface PrivacyInput {
   path: string;
-  /** Untracked (not in Git yet). Only these are checked. */
-  untracked: boolean;
-  /** The file's text: for an untracked file, its patch is the whole file. Undefined when it could not be read as text. */
-  text?: string;
+  status: 'added' | 'modified' | 'deleted' | 'renamed';
+  /** The file's patch. For a new file it is the whole file. Undefined when there is no text patch (binary, large). */
+  patch?: string;
   /** The file is known to be empty, so there is nothing to check. */
   empty?: boolean;
 }
 
 export const UNCHECKED_REASON = 'Could not be checked for secrets (binary, large, or unreadable)';
 
+/** The lines a patch adds, without the `+`. */
+const addedLines = (patch: string) =>
+  patch
+    .split('\n')
+    .filter((line) => line.startsWith('+'))
+    .map((line) => line.slice(1))
+    .join('\n');
+
 /**
- * Why an explanation leaves this file out for privacy, or undefined to send it. Fail closed: an untracked file whose
- * text could not be read is left out with that reason.
+ * Why an explanation leaves this file out for privacy, or undefined to send it.
+ * - A file new relative to the base (untracked, staged or committed on the branch) is checked by name and content.
+ *   Fail closed: one without a text patch is left out as unchecked.
+ * - A renamed file is checked by its new name. A renamed or modified file is checked by the lines it adds.
  */
 export function privacyReason(file: PrivacyInput): string | undefined {
-  if (!file.untracked) return undefined;
-  const name = secretNameReason(file.path);
-  if (name) return name;
-  if (file.empty) return undefined;
-  if (file.text === undefined) return UNCHECKED_REASON;
-  return secretContentReason(file.text);
+  if (file.status === 'deleted') return undefined;
+  if (file.status === 'added' || file.status === 'renamed') {
+    const name = secretNameReason(file.path);
+    if (name) return name;
+  }
+  if (file.status === 'added') {
+    if (file.empty) return undefined;
+    if (file.patch === undefined) return UNCHECKED_REASON;
+    return secretContentReason(file.patch);
+  }
+  if (file.patch === undefined) return undefined;
+  const added = addedLines(file.patch);
+  const hit = SECRET_CONTENT.find((rule) => rule.pattern.test(added));
+  return hit && `Adds lines that look like ${hit.label}`;
 }
 
 /** One file of the comparison an explanation covers: the same key Viewed uses, so an edit changes it. */
 export interface LocalExplainedFile {
   path: string;
   changeId: string;
+  /** The old path of a rename. */
+  previousPath?: string;
+  /** The list could not hash this file, so its `changeId` is a one-off value that never compares equal. */
+  unpinned?: boolean;
+}
+
+/** The comparison's files as an explanation saves them. */
+export function explainedFiles(
+  files: readonly { path: string; changeId: string; previousPath?: string; status: string; blobSha?: string }[]
+): LocalExplainedFile[] {
+  return files.map((file) => ({
+    path: file.path,
+    changeId: file.changeId,
+    ...(file.previousPath ? { previousPath: file.previousPath } : {}),
+    ...(file.status !== 'deleted' && !file.blobSha ? { unpinned: true } : {}),
+  }));
 }
 
 /** A file an explanation left out, with the reason the Explain dialog showed. */
@@ -110,23 +143,44 @@ export interface LocalExplanationInfo {
   update?: { kept: number; written: number };
 }
 
-/** How many files changed since an explanation: changed, added or removed, renames counted once. */
+/**
+ * How many files changed since an explanation: a file whose change differs, a new file and a file gone each count once.
+ * A rename counts once: the new path pairs with its old path when the explanation listed only the old one. A file that
+ * either side could not hash has no comparable change id: it counts only when it appears or disappears.
+ */
 export function changedSince(explained: readonly LocalExplainedFile[], current: readonly LocalExplainedFile[]): number {
-  const before = new Map(explained.map((file) => [file.path, file.changeId]));
-  const now = new Map(current.map((file) => [file.path, file.changeId]));
+  const before = new Map(explained.map((file) => [file.path, file]));
+  const now = new Set(current.map((file) => file.path));
+  const paired = new Set<string>();
   let count = 0;
-  for (const [path, id] of now) if (before.get(path) !== id) count++;
-  for (const path of before.keys()) if (!now.has(path)) count++;
+  for (const file of current) {
+    const old = before.get(file.path);
+    if (old) {
+      if (!old.unpinned && !file.unpinned && old.changeId !== file.changeId) count++;
+    } else {
+      if (file.previousPath && before.has(file.previousPath) && !now.has(file.previousPath))
+        paired.add(file.previousPath);
+      count++;
+    }
+  }
+  for (const path of before.keys()) if (!now.has(path) && !paired.has(path)) count++;
   return count;
 }
 
-/** The paths whose change is the same in both lists. */
+/** The paths whose change is the same in both lists. A file either side could not hash is never unchanged. */
 export function unchangedPaths(
   explained: readonly LocalExplainedFile[],
   current: readonly LocalExplainedFile[]
 ): Set<string> {
-  const before = new Map(explained.map((file) => [file.path, file.changeId]));
-  return new Set(current.filter((file) => before.get(file.path) === file.changeId).map((file) => file.path));
+  const before = new Map(explained.map((file) => [file.path, file]));
+  return new Set(
+    current
+      .filter((file) => {
+        const old = before.get(file.path);
+        return !!old && !old.unpinned && !file.unpinned && old.changeId === file.changeId;
+      })
+      .map((file) => file.path)
+  );
 }
 
 const hunkKey = (hunk: Pick<DiffHunk, 'filePath' | 'hunkHeader' | 'content'>) =>

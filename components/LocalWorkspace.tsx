@@ -38,7 +38,7 @@ import { PrExplanation } from './PrExplanation';
 import { useReviewHistory } from '../lib/workbench-store';
 import { loadExplanation } from '../lib/explanation-workspace';
 import { worktreeUrl } from '../lib/local-url';
-import { changedSince } from '../lib/local-explanation';
+import { changedSince, explainedFiles } from '../lib/local-explanation';
 import type { ChangesInitialFile } from './PrChangesView';
 
 /** What the Explain action sends to the Explain dialog: the worktree's Branch scope, and Update's previous explanation. */
@@ -213,7 +213,15 @@ export function LocalWorkspace({
   // compared with the worktree's; when it moved, the banner counts the files whose change differs.
   const [tab, setTab] = useState<'changes' | 'explanation'>('changes');
   const [explanationVisited, setExplanationVisited] = useState(false);
-  const [initialFile, setInitialFile] = useState<ChangesInitialFile>();
+  // A file opened from the explanation. It resolves against the first Branch listing for the explanation's base, and is
+  // passed to Changes only with that listing, so a later refresh does not jump back to it.
+  const [jump, setJump] = useState<{
+    target: ChangesInitialFile;
+    headSha?: string;
+    base: LocalBase;
+    snapshot?: LocalChanges;
+    file?: ChangesInitialFile;
+  }>();
   const url = worktreeUrl(target.path);
   const history = useReviewHistory();
   const entries = useMemo(
@@ -239,6 +247,18 @@ export function LocalWorkspace({
   const [staleCheck, setStaleCheck] = useState(0);
   const explainedLocal = explained?.reviewId === completedId ? explained?.local : undefined;
   useEffect(() => {
+    if (!jump || jump.snapshot || !shown || shown.local.scope !== 'branch' || !sameBase(shown.local.base, jump.base))
+      return;
+    // Lines belong to the listing the explanation read: the same head and base, and no file changed since.
+    const current = !!jump.headSha && shown.metadata.headSha === jump.headSha && changedFiles === 0;
+    setJump({
+      ...jump,
+      snapshot: shown,
+      file: current ? { ...jump.target, headSha: jump.headSha } : { url: jump.target.url, path: jump.target.path },
+    });
+  }, [jump, shown, changedFiles]);
+  const initialFile = jump?.snapshot && jump.snapshot === shown ? jump.file : undefined;
+  useEffect(() => {
     if (!explainedLocal) {
       setChangedFiles(0);
       return;
@@ -260,7 +280,7 @@ export function LocalWorkspace({
               scope: 'branch',
               base: explainedLocal.base,
             });
-      return changedSince(explainedLocal.files, current.files);
+      return changedSince(explainedLocal.files, explainedFiles(current.files));
     })()
       .then((count) => {
         if (alive) setChangedFiles(count);
@@ -282,15 +302,21 @@ export function LocalWorkspace({
       window.removeEventListener('focus', check);
     };
   }, [tab, explainedLocal]);
+  // The Explanation tab does not depend on the current Changes listing: while it loads or fails, the last listing's
+  // subject or the saved explanation's stands in.
+  const lastSubject = useRef<ReviewSubject>(undefined);
+  if (subject) lastSubject.current = subject;
+  const explanationSubject = subject ?? lastSubject.current ?? explained?.snapshot?.subject;
   const explanationItem = useMemo<QueueItem | undefined>(
-    () => (subject ? { subject, review: entries.at(0), attention: 'other' } : undefined),
-    [subject, entries]
+    () => (explanationSubject ? { subject: explanationSubject, review: entries.at(0), attention: 'other' } : undefined),
+    [explanationSubject, entries]
   );
   function openTab(next: 'changes' | 'explanation') {
     setTab(next);
     if (next === 'explanation') setExplanationVisited(true);
   }
   function explain(previousReviewId?: string) {
+    const subject = explanationSubject;
     if (!subject || !onExplain) return;
     // Update keeps the sections whose code did not change; a first explanation (or a retry of one) writes them all.
     const update = !!previousReviewId && !!completedId;
@@ -518,6 +544,18 @@ export function LocalWorkspace({
           ))}
         </div>
       )}
+      {explanationVisited && !explanationItem && tab === 'explanation' && (
+        <div className="changes-empty" role={error ? 'alert' : 'status'}>
+          {error ? (
+            <>
+              <strong>Can’t read this worktree</strong>
+              <p>{error}</p>
+            </>
+          ) : (
+            <LoadingState title="Reading local changes…" />
+          )}
+        </div>
+      )}
       {explanationVisited && explanationItem && (
         <div
           className="pr-changes-tab local-workspace-explanation"
@@ -533,20 +571,20 @@ export function LocalWorkspace({
             active={tab === 'explanation'}
             starting={false}
             error=""
-            local={{ changedFiles }}
+            local={{ changedFiles, reviewId: completedId }}
             onGenerate={explain}
             onShowActivity={onShowActivity ?? (() => {})}
             onBack={onBack}
             onOpenChanges={() => openTab('changes')}
             onOpenChangesFile={(file) => {
-              // Lines apply only while no file changed since the explanation; otherwise just the file opens.
-              const current = changedFiles === 0;
-              setInitialFile({
-                url: file.url,
-                path: file.path,
-                ...(current ? { headSha: file.headSha, line: file.line, endLine: file.endLine, side: file.side } : {}),
+              // Changes follows the explanation's comparison: Branch scope with its base.
+              const target = explainedLocal?.base ?? base;
+              setJump({
+                target: { url: file.url, path: file.path, line: file.line, endLine: file.endLine, side: file.side },
+                headSha: file.headSha,
+                base: target,
               });
-              if (scope !== 'branch') save({ ...saved, scope: 'branch' });
+              if (scope !== 'branch' || !sameBase(base, target)) save({ ...saved, scope: 'branch', base: target });
               openTab('changes');
             }}
           />

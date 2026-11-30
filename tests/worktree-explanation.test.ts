@@ -233,3 +233,27 @@ void test('a file the list could not pin is always left out, whatever the reader
   const options = normalizeExplanationOptions({ fileOverrides: { 'src/new.ts': true } });
   assert.match(explanationExclusion(file, options) ?? '', /^Can’t read safely/, 'an explicit include does not override it');
 });
+
+void test('a staged new file and a secret added to a tracked file are flagged too', async () => {
+  const { repo, base } = setup();
+  write(repo, 'config/.env', 'DB_PASSWORD=hunter2\n');
+  write(repo, 'src/pay.ts', 'export const pay = 1;\n');
+  git(repo, 'add', 'config/.env', 'src/pay.ts');
+  // A tracked file that gains a live Stripe key, built at run time.
+  write(repo, 'src/util.ts', `export const id = <T>(x: T) => x;\nexport const key = '${'sk' + '_live_' + 'Q'.repeat(24)}';\n`);
+  const { source: worktree } = await source(repo, base);
+  assert.equal(worktree.privacy.get('config/.env'), 'Secret-like file name (.env*)', 'staged, never committed');
+  assert.equal(worktree.privacy.get('src/util.ts'), 'Adds lines that look like a Stripe live key');
+  assert.equal(worktree.privacy.has('src/pay.ts'), false);
+  assert.equal(worktree.privacy.has('src/math.ts'), false, 'an ordinary edit is sent');
+  const files = await explanationFiles(
+    { overrides: () => ({}), inventory: () => Promise.resolve(undefined), kinds: () => Promise.resolve({}) },
+    worktree,
+    await worktree.getChangedFiles()
+  );
+  const util = files.find((file) => file.path === 'src/util.ts');
+  assert.ok(util);
+  const options = normalizeExplanationOptions({});
+  assert.equal(explanationExclusion(util, options), 'Adds lines that look like a Stripe live key');
+  assert.equal(explanationExclusion(util, { ...options, fileOverrides: { 'src/util.ts': true } }), undefined, 'included by its own choice');
+});

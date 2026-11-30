@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   UNCHECKED_REASON,
   changedSince,
+  explainedFiles,
   keptSections,
   numberSections,
   privacyReason,
@@ -10,7 +11,8 @@ import {
   secretNameReason,
   unchangedPaths,
 } from '../lib/local-explanation';
-import { explanationExclusion, explanationFile, normalizeExplanationOptions } from '../lib/explanation-options';
+import { explanationExclusion, explanationFile, normalizeExplanationOptions, toggleFileOverrides } from '../lib/explanation-options';
+import { hunkOwners, ownerSections, shownElsewhere } from '../lib/hunk-ownership';
 import type { DiffHunk, Slide } from '../lib/types';
 
 // Built at run time, so this file never holds a string a secret scanner would flag.
@@ -71,14 +73,47 @@ void test('secret-scanner rules flag credentials in content', () => {
     assert.equal(secretContentReason(text), undefined, text);
 });
 
-void test('only untracked files are checked, and an unreadable one is left out', () => {
-  assert.equal(privacyReason({ path: '.env', untracked: false, text: 'A=1' }), undefined, 'tracked files are sent');
-  assert.equal(privacyReason({ path: '.env', untracked: true, text: 'A=1' }), 'Secret-like file name (.env*)');
-  assert.equal(privacyReason({ path: 'src/a.ts', untracked: true, text: '+export const a = 1;' }), undefined);
-  assert.equal(privacyReason({ path: 'src/a.ts', untracked: true, text: `+const k = '${fake.github}';` }), 'Looks like it contains a GitHub token');
-  assert.equal(privacyReason({ path: 'logo.png', untracked: true }), UNCHECKED_REASON, 'fail closed: no text');
-  assert.equal(privacyReason({ path: 'empty.txt', untracked: true, empty: true }), undefined, 'an empty file holds nothing');
-  assert.equal(privacyReason({ path: '.env', untracked: true, empty: true }), 'Secret-like file name (.env*)', 'the name still counts');
+void test('new files are checked by name and content, changed files by the lines they add', () => {
+  assert.equal(privacyReason({ path: '.env', status: 'added', patch: '+A=1' }), 'Secret-like file name (.env*)');
+  assert.equal(privacyReason({ path: 'src/a.ts', status: 'added', patch: '+export const a = 1;' }), undefined);
+  assert.equal(privacyReason({ path: 'src/a.ts', status: 'added', patch: `+const k = '${fake.github}';` }), 'Looks like it contains a GitHub token');
+  assert.equal(privacyReason({ path: 'logo.png', status: 'added' }), UNCHECKED_REASON, 'fail closed: no text');
+  assert.equal(privacyReason({ path: 'empty.txt', status: 'added', empty: true }), undefined, 'an empty file holds nothing');
+  assert.equal(privacyReason({ path: '.env', status: 'added', empty: true }), 'Secret-like file name (.env*)', 'the name still counts');
+  // A tracked file: only the lines it adds. A removed secret, or one already there as context, is not new.
+  const modified = (patch: string) => privacyReason({ path: 'config/settings.ts', status: 'modified', patch });
+  assert.equal(modified(`@@ -1,2 +1,3 @@\n const a = 1;\n+const key = '${fake.stripe}';`), 'Adds lines that look like a Stripe live key');
+  assert.equal(modified(`@@ -1,2 +1,1 @@\n-const key = '${fake.stripe}';\n const a = 1;`), undefined);
+  assert.equal(modified(`@@ -1,2 +1,2 @@\n const key = '${fake.stripe}';\n-a\n+b`), undefined);
+  assert.equal(modified('+const a = 2;'), undefined);
+  assert.equal(privacyReason({ path: 'config/settings.ts', status: 'modified' }), undefined, 'a tracked binary file is sent as before');
+  assert.equal(privacyReason({ path: 'keys/.env', status: 'renamed', patch: '' }), 'Secret-like file name (.env*)');
+  assert.equal(privacyReason({ path: '.env', status: 'modified', patch: '+A=1' }), undefined, 'a tracked .env is checked by content only');
+  assert.equal(privacyReason({ path: '.env', status: 'deleted' }), undefined);
+});
+
+void test('a folder checkbox never includes a flagged file, its own checkbox does', () => {
+  const options = normalizeExplanationOptions({});
+  const file = (path: string, flags: { privacy?: string; unreadable?: boolean } = {}) => ({
+    ...explanationFile({ filename: path, status: 'added', additions: 1, deletions: 0 }, path, 'repo'),
+    ...flags,
+  });
+  const files = [file('src/a.ts'), file('.env', { privacy: 'Secret-like file name (.env*)' }), file('x.bin', { privacy: 'Can’t read safely', unreadable: true })];
+  const excludedAll = { ...options, fileOverrides: toggleFileOverrides(files, options) };
+  assert.deepEqual(excludedAll.fileOverrides, { 'src/a.ts': false, '.env': false, 'x.bin': false }, 'excluding covers every file');
+  const included = toggleFileOverrides(files, excludedAll);
+  assert.deepEqual(included, { 'src/a.ts': true, '.env': false, 'x.bin': false }, 'including skips flagged files');
+  // With only flagged files left out, the folder checkbox excludes the rest rather than including them.
+  assert.deepEqual(toggleFileOverrides(files, options), { 'src/a.ts': false, '.env': false, 'x.bin': false });
+  assert.deepEqual(toggleFileOverrides([files[1]], options), { '.env': true }, 'a file’s own checkbox includes it');
+});
+
+void test('sections planned after kept ones name owners by their final numbers', () => {
+  // Two kept sections come first, so planned section 0 is section 3 and planned section 1 is section 4.
+  const owners = hunkOwners([['h1'], ['h1', 'h2']], new Map([['h1', 0], ['h2', 0]]));
+  assert.deepEqual([...shownElsewhere(['h1', 'h2'], owners, 1, 2)], [['h1', 3]]);
+  assert.deepEqual(ownerSections(['h1', 'h2'], owners, 1, 2), [3]);
+  assert.deepEqual(ownerSections(['h1', 'h2'], owners, 1), [1], 'no offset without kept sections');
 });
 
 void test('a privacy reason excludes a file until the reader includes it explicitly', () => {
@@ -112,6 +147,13 @@ void test('files changed since counts edits, new files and removed files once ea
   assert.equal(changedSince(explained, current), 3);
   assert.deepEqual([...unchangedPaths(explained, current)].sort(), ['a.ts', 'c.ts']);
   assert.equal(changedSince([], current), 4);
+  // A rename counts once, and a file the list could not hash counts only when it appears or goes.
+  assert.equal(changedSince([{ path: 'a.ts', changeId: '1' }], [{ path: 'b.ts', changeId: '9', previousPath: 'a.ts' }]), 1);
+  const unpinned = explainedFiles([{ path: 'u.ts', changeId: 'unpinned-1', status: 'modified' }]);
+  assert.deepEqual(unpinned, [{ path: 'u.ts', changeId: 'unpinned-1', unpinned: true }]);
+  assert.equal(changedSince(unpinned, explainedFiles([{ path: 'u.ts', changeId: 'unpinned-2', status: 'modified' }])), 0);
+  assert.equal(unchangedPaths(unpinned, unpinned).size, 0, 'never kept by Update');
+  assert.equal(changedSince(unpinned, []), 1);
   assert.equal(changedSince(explained, []), 4);
 });
 

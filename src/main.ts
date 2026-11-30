@@ -133,7 +133,7 @@ import { localSubject, validBase, type LocalChangesRequest } from '../lib/local-
 import { isWorktreeUrl, worktreeUrl } from '../lib/local-url';
 import { WorktreeDiffSource } from './worktree-diff-source';
 import { runLocalGit } from '../lib/local-work-git';
-import { keptSections, numberSections, unchangedPaths, type LocalExplanationInfo } from '../lib/local-explanation';
+import { explainedFiles, keptSections, numberSections, unchangedPaths, type LocalExplanationInfo } from '../lib/local-explanation';
 import { pathFileKinds } from '../lib/file-kinds';
 import { createConflictStatsStore } from './conflict-stats-store';
 import { validChoice } from '../lib/conflict-stats';
@@ -2874,7 +2874,7 @@ function localExplanationInfo(source: WorktreeDiffSource): Omit<LocalExplanation
   const { repo, path: folder, base, baseLabel, from, head, branch, state } = source.changes.local;
   return {
     repo, path: folder, base, baseLabel, from, ...(head ? { head } : {}), ...(branch ? { branch } : {}), state,
-    files: source.changes.files.map((file) => ({ path: file.path, changeId: file.changeId })),
+    files: explainedFiles(source.changes.files),
   };
 }
 /**
@@ -2894,7 +2894,7 @@ function previousLocalSections(request: GenerateReviewRequest, source: WorktreeD
   if (previous.prUrl !== source.key || !previous.local || !Array.isArray(previous.local.files)) return undefined;
   // Another base is another comparison: nothing carries over.
   if (JSON.stringify(previous.local.base) !== JSON.stringify(source.changes.local.base)) return undefined;
-  const unchanged = unchangedPaths(previous.local.files, source.changes.files);
+  const unchanged = unchangedPaths(previous.local.files, explainedFiles(source.changes.files));
   const { kept, hunkIds } = keptSections(
     previous.slides,
     unchanged,
@@ -3057,6 +3057,8 @@ async function runBackgroundGeneration(
     // Only the rest is planned and written. The two-phase path only; single-shot regenerates the whole explanation.
     const update = worktree && prefs.parallelReview ? previousLocalSections(request, worktree, indexedHunks) : undefined;
     for (const id of update?.hunkIds ?? []) ruleCuts.delete(id);
+    // Kept sections come first, so planned sections are numbered after them (shownIn, writer context, draft ids).
+    const keptCount = update?.kept.length ?? 0;
     const planningHunks = indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id) && !update?.hunkIds.has(hunk.id));
     const hunkIndex = formatHunkIndexForPrompt(planningHunks);
     // Focused sections (#562): large planning hunks cut into slices at definition boundaries, in the same worker.
@@ -3204,7 +3206,7 @@ async function runBackgroundGeneration(
         for (const hunkId of leftovers.placed) assignedIds.add(hunkId);
       } else for (const id of owners.keys()) assignedIds.add(id);
       for (const id of update?.hunkIds ?? []) assignedIds.add(id);
-      explanationBuilds.event(reviewId, { type: 'plan', topics: sortedTopics.map((topic, idx) => ({ id: `slide-${(update?.kept.length ?? 0) + idx + 1}`, title: topic.title })) });
+      explanationBuilds.event(reviewId, { type: 'plan', topics: sortedTopics.map((topic, idx) => ({ id: `slide-${keptCount + idx + 1}`, title: topic.title })) });
       explanationBuilds.draftBase(reviewId, {
         snapshot: reviewSnapshot,
         prTitle: prData.title,
@@ -3231,7 +3233,7 @@ async function runBackgroundGeneration(
       // Fire all writers in parallel — the CLI/API handles its own rate limiting
       const slideResults: Slide[] = await collectReviewTopics(
         sortedTopics.map((topic, idx) => async () => {
-            const slideNum = (update?.kept.length ?? 0) + idx + 1;
+            const slideNum = keptCount + idx + 1;
 
 
             // With Focused sections the writer gets its owned units, the units other sections show as read-only
@@ -3241,9 +3243,9 @@ async function runBackgroundGeneration(
               focus ? { ...topic, hunkIds: topicHunkIds } : topic, hunkMap, fileContents, headFileContents, neighborFiles,
               prData.title, prData.description, storyArc, sortedTopics,
               projectClaudeContext, contextOnlyHunks(topicHunkIds, indexedHunks, noise.cut),
-              focus ? new Map() : shownElsewhere(topic.hunkIds, owners, idx),
+              focus ? new Map() : shownElsewhere(topic.hunkIds, owners, idx, keptCount),
               focus
-                ? focusedTopicDiff(ownedHunkIds(topic.hunkIds, owners, idx), shownElsewhere(topic.hunkIds, owners, idx), focus, hunkMap, fileContents, headFileContents)
+                ? focusedTopicDiff(ownedHunkIds(topic.hunkIds, owners, idx), shownElsewhere(topic.hunkIds, owners, idx, keptCount), focus, hunkMap, fileContents, headFileContents)
                 : undefined,
               focus ? focusFileWindows(ownedHunkIds(topic.hunkIds, owners, idx), focus) : undefined,
             );
@@ -3280,7 +3282,7 @@ async function runBackgroundGeneration(
             const diffHunks = focus
               ? focusDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), focus, hunkMap)
               : resolveDiffHunks(ownedHunkIds(topic.hunkIds, owners, idx), hunkMap);
-            const shownIn = ownerSections(topic.hunkIds, owners, idx);
+            const shownIn = ownerSections(topic.hunkIds, owners, idx, keptCount);
 
             const slide = {
               id: `slide-${slideNum}`,
