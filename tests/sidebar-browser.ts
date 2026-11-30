@@ -384,7 +384,9 @@ void app.whenReady().then(async () => {
       await wait(`${reviewState} !== ${JSON.stringify(before)}`);
     }
     await wait(`${localProgress}.startsWith('6 / 6 files viewed')`);
-    assert.equal(await js("window.treeDecoration('added')"), '✓');
+    // The tree lists a file's symbol rows again once the walk leaves it, and their ticks land with the next settled
+    // render: wait for the tick, not for a moment.
+    await wait("window.treeDecoration('added')==='✓'");
     // What was viewed is kept by blob SHA in the app's storage (here, the fixture's), never in the worktree.
     await wait("[...window.fixtureLocalWork.viewed.values()].some(e=>e.path==='src/symbols/store.ts'&&e.sha==='c'.repeat(40)&&e.kept)");
     // store.ts is edited on disk: only `added` changes.
@@ -393,6 +395,7 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.local-on-disk button').click()");
     await wait(`!document.querySelector('.local-on-disk') && ${localProgress}.includes('changed')`);
     await wait("window.treeDecoration('added').includes('Changed')");
+    // An unchanged symbol keeps its tick (carried over); the rows render together, so they read at once.
     assert.equal(await js("window.treeDecoration('flush')"), '✓', 'an unchanged symbol keeps its tick');
     assert.equal(await js("window.treeDecoration('gone')"), '✓');
     await wait("window.deepAll('[data-since-start]').some(e=>e.dataset.line==='47')");

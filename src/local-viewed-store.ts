@@ -72,6 +72,11 @@ export function createLocalViewedStore({
   maxEntries = LOCAL_VIEWED_MAX_ENTRIES,
   now = Date.now,
   saveDelayMs = 5_000,
+  schedule = (run: () => void, ms: number) => {
+    const handle = setTimeout(run, ms);
+    handle.unref();
+    return () => clearTimeout(handle);
+  },
 }: {
   directory: string;
   maxBytes?: number;
@@ -80,6 +85,8 @@ export function createLocalViewedStore({
   now?: () => number;
   /** How long a read's use waits before the index is saved: reads only reorder eviction, so they are batched. */
   saveDelayMs?: number;
+  /** Runs `run` after `ms`, returning a cancel: tests pass their own to run the save when they choose. */
+  schedule?: (run: () => void, ms: number) => () => void;
 }) {
   let index: Promise<Index> | undefined;
   // One change at a time, so the index on disk is always one the store held.
@@ -126,19 +133,18 @@ export function createLocalViewedStore({
       throw error;
     }));
   // A read's use is saved later, with whatever else changed by then.
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: (() => void) | undefined;
   const saveLater = (value: Index) => {
     if (timer) return;
-    timer = setTimeout(() => {
+    timer = schedule(() => {
       timer = undefined;
       void serial(() => save(value)).catch(() => {});
     }, saveDelayMs);
-    timer.unref();
   };
   /** Saves a batched index now (on quit). */
   const flush = () => {
     if (!timer) return queue.then(() => undefined);
-    clearTimeout(timer);
+    timer();
     timer = undefined;
     return serial(async () => save(await load())).catch(() => {});
   };

@@ -197,17 +197,30 @@ void test('a read does not rewrite the index at once; its use is saved later', a
   const directory = tempDirectory();
   try {
     let clock = 0;
-    const store = createLocalViewedStore({ directory, now: () => ++clock, saveDelayMs: 20 });
-    // Records batch too: flush first, so the index is on disk.
+    // The save waits on this scheduler, so the test runs it when it chooses: no timers, the same on every system.
+    const scheduled: (() => void)[] = [];
+    const store = createLocalViewedStore({
+      directory,
+      now: () => ++clock,
+      schedule: (run) => {
+        scheduled.push(run);
+        return () => scheduled.splice(scheduled.indexOf(run), 1);
+      },
+    });
     const text = 'a\n';
     await store.record({ content: 'a', url, path: 'a.ts', sha: sha(text), at: 0 }, b(text));
+    // Records batch too: flush first, so the index is on disk.
     await store.flush();
+    assert.equal(scheduled.length, 0, 'flush cancels the batch it saved');
     const file = path.join(directory, 'index.json');
     const before = fs.readFileSync(file, 'utf8');
     assert.equal(await store.read(sha(text)), text);
     assert.equal(await store.read(sha(text)), text);
     assert.equal(fs.readFileSync(file, 'utf8'), before, 'reads leave the index as it is');
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(scheduled.length, 1, 'two reads schedule one save');
+    scheduled.shift()?.();
+    // The save runs in the store's queue: anything queued after it sees it done.
+    await store.stats();
     assert.notEqual(fs.readFileSync(file, 'utf8'), before, 'the use is saved once, later');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
