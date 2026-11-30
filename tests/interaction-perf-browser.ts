@@ -542,7 +542,7 @@ void app.whenReady().then(async () => {
       for(const type of ['click','dblclick'])window.addEventListener(type,e=>{if(!e.isTrusted)return;const aimed=document.querySelector('[data-perf-aim]');const held=stray(e);
         const record={type,detail:e.detail,x:e.clientX,y:e.clientY,target:describe(e.target),aimed:aimed?describe(aimed):null,onAim:!!aimed?.contains(e.target),held,at:Math.round(performance.now())};
         window.__perfClicks.push(record);if(window.__perfClicks.length>12)window.__perfClicks.shift();
-        const q=window.__perfQueue;if(q&&type==='click'){q.clicks++;if(record.onAim)q.onAim++;if(held)q.held.push(record.target);}
+        const q=window.__perfQueue;if(q&&type==='click'){q.clicks++;if(record.onAim)q.onAim++;else q.misses.push({...record,aimedRect:aimed?(r=>[r.left,r.top,r.width,r.height].map(Math.round).join(' '))(aimed.getBoundingClientRect()):null});if(held)q.held.push(record.target);}
         if(held){e.preventDefault();e.stopPropagation();}},true);
     })()`);
     let lastClick: { expression: string; x: number; y: number } | null = null;
@@ -661,7 +661,7 @@ void app.whenReady().then(async () => {
     assert.ok(statusRows.length >= 2, `Several queue rows show a status to click: ${statusRows.length}`);
     const badge = (i: number) =>
       `document.querySelector('[data-workspace-active=true] [data-queue-id=${JSON.stringify(statusRows[i % statusRows.length])}] .queue-metadata .queue-status-line')`;
-    await js('window.__perfQueue={clicks:0,onAim:0,held:[]}');
+    await js('window.__perfQueue={clicks:0,onAim:0,held:[],misses:[]}');
     for (let i = 0; i < 8; i++) {
       await measure('idle queue row', idle(click(row(i % 8))), 'true');
       await sleep(120);
@@ -674,9 +674,11 @@ void app.whenReady().then(async () => {
       await measure('bg queue badge', synced(click(badge(i))), 'true');
       await sleep(120);
     }
-    const queueClicks = await js<{ clicks: number; onAim: number; held: string[] }>('window.__perfQueue');
+    const queueClicks = await js<{ clicks: number; onAim: number; held: string[]; misses: unknown[] }>('window.__perfQueue');
     await js('window.__perfQueue=null');
     console.log(`Queue clicks: ${queueClicks.clicks}, ${queueClicks.onAim} on their target, ${queueClicks.held.length} held back from another control${queueClicks.held.length ? `: ${queueClicks.held.join('; ')}` : ''}`);
+    // Each click that missed: where it landed (x, y, target) and where the aimed element was when it arrived.
+    for (const miss of queueClicks.misses) console.log(`  Queue click off target: ${JSON.stringify(miss)}`);
     // Not vacuous: every input arrived as a click. Rows hold still under the pointer (#549), so nearly all land where
     // the test aimed: 48 of 48 in Docker, against 33-37 before. Three may miss on a slow runner.
     assert.equal(queueClicks.clicks, 48, 'Every queue row and badge input arrives as a click');
