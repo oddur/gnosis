@@ -1,4 +1,5 @@
 import { LoadingState, LoadingIndicator } from './LoadingState';
+import { isWorktreeUrl } from '../lib/local-url';
 import { DIFF_HIGHLIGHTER } from '../lib/diff-highlighter';
 import { stackFileProgressKey, stackFileSourcePath, stackFileDiscussions } from '../lib/stack-changes';
 import { GitHubReviewThread } from './GitHubReviewThread';
@@ -65,6 +66,8 @@ import { EditorLineMenu, OpenInEditorButton } from './OpenInEditor';
 import { isBeforeDiffLine } from '../lib/diff-lines';
 import { EditorPrContext, firstChangedLine, prRepository, type EditorTarget } from '../lib/open-in-editor';
 
+/** Why Comment and Suggest change are off on a worktree's files. */
+const LOCAL_COMMENT_REASON = 'Local lines aren’t on GitHub. Switch to the PR scope to comment.';
 export interface ChangeFileEntry {
   key: string;
   snapshot: PrChanges;
@@ -536,7 +539,11 @@ export function PrFileInspection({
   });
   const annotations = comments.annotations;
   // Suggest change (#405): the selected new lines start a comment holding a suggestion of them, or say why they can't.
-  const suggestProblem = contents?.lfs
+  // A worktree's file (docs/local-work.md): its lines are not on GitHub, so nothing can be posted on them.
+  const localFile = isWorktreeUrl(entry.snapshot.url);
+  const suggestProblem = localFile
+    ? LOCAL_COMMENT_REASON
+    : contents?.lfs
     ? 'This file is stored in Git LFS, so it can’t take a suggestion.'
     : comments.suggestionProblem(range);
   const suggestChange = () => {
@@ -1049,7 +1056,7 @@ export function PrFileInspection({
               size="sm"
               disabled={!range || !comments.canComment || contents?.lfs}
               onClick={() => range && !contents?.lfs && comments.begin(range)}
-              title="Select lines in the diff to comment"
+              title={localFile ? LOCAL_COMMENT_REASON : 'Select lines in the diff to comment'}
             >
               <MessageSquare size={14} /> <span className="changes-file-action-label">Comment</span>
             </Button>

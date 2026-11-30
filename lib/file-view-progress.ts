@@ -2,7 +2,7 @@ import { readReviewState, patchFileProgress } from './renderer-review-state';
 import { FILE_PROGRESS_KEY, type FileProgressPatch } from './review-state';
 import { useSyncExternalStore } from 'react';
 import { span } from './perf-spans';
-import { fileRevisionKey, type PrChanges } from './pr-changes';
+import { changeContentKey, fileRevisionKey, type PrChanges } from './pr-changes';
 import { commitViewedKey } from './pr-commits';
 import { UNTICKED, itemPrint, readSavedPrint, savedPrint, type EarlierTick } from './review-prints';
 export interface Progress {
@@ -102,7 +102,18 @@ export function filePrint(fileKey: string): string | undefined {
 }
 /** Whether a file revision is registered (`registerChangeProgress`): carry-over waits for it. */
 export const isRegistered = (fileKey: string) => revisionFiles.has(fileKey);
+/** Aliases each file revision to its change's mark. */
 export function registerChangeProgress(snapshot: PrChanges) {
+  registerChanges(snapshot);
+}
+/**
+ * The same, with another content key for some paths: a worktree's file that reads exactly as its PR shows it keeps
+ * the PR's mark (lib/local-pr-link.ts `sharedViewedKeys`).
+ */
+export function registerSharedChangeProgress(snapshot: PrChanges, shared: ReadonlyMap<string, string>) {
+  registerChanges(snapshot, shared);
+}
+function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, string>) {
   const store = load();
   const now = Date.now();
   let dirty = false;
@@ -112,9 +123,11 @@ export function registerChangeProgress(snapshot: PrChanges) {
     revisionFiles.set(revision, { url: snapshot.url, patch: file.patch, at: now });
     // A rename's earlier revisions are under its old path.
     if (file.previousPath && file.previousPath !== file.path) renamedFrom.set(revision, file.previousPath);
-    const content = JSON.stringify([snapshot.url, file.path, file.changeId]);
-    if (store.aliases[revision] === content) continue;
-    if (store.marks[revision]) {
+    const content = shared?.get(file.path) ?? changeContentKey(snapshot.url, file.path, file.changeId);
+    const previous = store.aliases[revision];
+    if (previous === content) continue;
+    // A shared file reads the same either way: a mark made under its own key carries to the PR's.
+    if (store.marks[revision] || (shared?.has(file.path) && previous && store.marks[previous])) {
       store.marks[content] = true;
       patch.marks[content] = true;
     }

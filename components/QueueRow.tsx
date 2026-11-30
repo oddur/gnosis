@@ -7,6 +7,7 @@ import { PrLabels } from './PrLabels';
 import { QueueMetadata } from './QueueMetadata';
 import { PrStateIcon } from './PrStateIcon';
 import { UnreadPrMarker } from './UnreadPrMarker';
+import { LocalPrBadge } from './LocalPrBadge';
 import { awaitingReplyLabel, needsResponse } from '../lib/response-needed';
 import { focusStackPr, matchingStackMembers } from '../lib/stack-workspace';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
@@ -162,6 +163,7 @@ export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, t
             ) : null}
           </span>
         )}
+        {s.kind !== 'stack' && <LocalPrBadge url={s.members[0].url} />}
         {/* The actions menu ends every row, whether or not the entry shows a status. */}
         <UnreadPrMarker urls={s.members.filter(member => !snoozed.includes(member.url)).map(member => member.url)} />
         <PrStarMarker members={s.members} starredUrls={starredUrls} />
@@ -196,6 +198,7 @@ export const QueueRow = memo(function QueueRow({ item, active, multiple, bulk, t
                 <QueueMetadata onChecks={() => actions.openChecks(focusStackPr(item, m))} subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={account} />
                 {snoozed.includes(m.url) && <span className="queue-member-snoozed"><AlarmClock size={12} aria-hidden="true" />Snoozed</span>}
               </div>
+              <LocalPrBadge url={m.url} />
               {!snoozed.includes(m.url) && <UnreadPrMarker urls={[m.url]} />}
               <PrStarMarker members={[m]} starredUrls={starredUrls} />{menu}
             </div>}</PrEntryActions>

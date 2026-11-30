@@ -38,6 +38,10 @@ import type { ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { Tabs } from 'radix-ui';
 import { PrCommitsView } from './PrCommitsView';
 import { PrChangesView, type ChangesInitialFile } from './PrChangesView';
+import { LocalWorkspace } from './LocalWorkspace';
+import { PrScopeSwitch } from './PrScopeSwitch';
+import type { PrScope, PrWorktreeLink } from '../lib/local-pr-link';
+import type { LocalWorkSnapshot } from '../lib/local-work';
 import { AgentBriefView } from './AgentBriefView';
 import { useAgentBrief, type AgentBriefComment } from '../lib/agent-brief';
 import type { WorkspaceTab } from '../lib/navigation-history';
@@ -242,6 +246,7 @@ function PrSummaryContent({
   navigation,
   positions,
   shortcutsEnabled = true,
+  local,
 }: {
   item: QueueItem;
   feedbackRequest?: FeedbackRequest;
@@ -291,6 +296,11 @@ function PrSummaryContent({
   };
   positions: Map<string, PrReadingPosition>;
   shortcutsEnabled?: boolean;
+  /**
+   * The PR's head branch is checked out in a linked clone (docs/local-work.md, phase 3): Changes switches between the
+   * PR on GitHub and the worktree's local branch or uncommitted work.
+   */
+  local?: { link: PrWorktreeLink; snapshot: LocalWorkSnapshot | undefined; scope: PrScope; onScope: (scope: PrScope) => void };
 }) {
   countRender('PrSummaryContent');
   usePrReadVisit(item.subject.members, tab === 'summary' && item.subject.kind === 'pr', 'summary');
@@ -323,6 +333,18 @@ function PrSummaryContent({
   useEffect(() => {
     if (tab !== 'changes') setInitialFile(undefined);
   }, [tab]);
+  // A jump names the PR's lines on GitHub: it shows the PR scope.
+  const localScope = local?.scope ?? 'pr';
+  const onLocalScope = useRef(local?.onScope);
+  onLocalScope.current = local?.onScope;
+  useEffect(() => {
+    if (initialFile && localScope !== 'pr') onLocalScope.current?.('pr');
+  }, [initialFile]);
+  // Kept stable, so the memoized Changes view does not render again for it.
+  const scopeSwitch = useMemo(
+    () => (local ? <PrScopeSwitch scope="pr" onChange={(scope) => onLocalScope.current?.(scope)} /> : undefined),
+    [!!local]
+  );
   // Focused sections (#564): Changes marks which section of the PR's current explanation shows each part of a file,
   // and a marker opens that section here. An explanation made with Focused sections is read when Changes shows; any
   // other is used only once the Explanation has loaded it.
@@ -799,16 +821,33 @@ function PrSummaryContent({
           <ExplainedChangesContext.Provider value={explained}>
           <PrHeaderReviewContext.Provider value={stacked ? undefined : setChangesReview}>
           {preferences && (stacked ? <StackChangesView key={`${account}:${item.subject.id}`} subject={item.subject} preferences={preferences} account={account ?? ''} initialFile={initialFile} onOpenFeedback={openFeedback} onOpenPr={changeScope} onOpenBrief={openBrief} /> :
-            <KeptChangesView
-              key={item.subject.id}
-              subject={item.subject}
-              preferences={preferences}
-              account={account ?? ''}
-              onOpenFeedback={openFeedback}
-              initialFile={initialFile}
-              landOnUnviewed={unviewedLanding}
-              onOpenBrief={openBrief}
-            />
+            <>
+              <Activity mode={localScope === 'pr' ? 'visible' : 'hidden'}>
+                <KeptChangesView
+                  key={item.subject.id}
+                  subject={item.subject}
+                  preferences={preferences}
+                  account={account ?? ''}
+                  onOpenFeedback={openFeedback}
+                  initialFile={initialFile}
+                  landOnUnviewed={unviewedLanding}
+                  onOpenBrief={openBrief}
+                  toolbar={scopeSwitch}
+                />
+              </Activity>
+              {local && localScope !== 'pr' && (
+                <LocalWorkspace
+                  key={`${local.link.repo}\u0000${local.link.path}`}
+                  target={{ repo: local.link.repo, path: local.link.path }}
+                  snapshot={local.snapshot}
+                  origin=""
+                  knownPrs={item.subject.members}
+                  preferences={preferences}
+                  onBack={() => local.onScope('pr')}
+                  embedded={{ pr: item.subject.members[0], scope: localScope, onScope: local.onScope }}
+                />
+              )}
+            </>
           )}
           </PrHeaderReviewContext.Provider>
           </ExplainedChangesContext.Provider>

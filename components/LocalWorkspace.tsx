@@ -29,10 +29,13 @@ import {
   type LocalScope,
   type LocalWorkBases,
 } from '../lib/local-work-base';
-import { registerChangeProgress } from '../lib/file-view-progress';
+import { registerSharedChangeProgress } from '../lib/file-view-progress';
 import type { ReviewMember } from '../lib/workbench';
 import type { Preferences } from '../lib/types';
 import type { LocalWorkTarget } from './LocalWorkNav';
+import { PrScopeSwitch } from './PrScopeSwitch';
+import { sharedViewedKeys, type PrScope } from '../lib/local-pr-link';
+import { inspectionData } from '../lib/inspection-cache';
 
 /** How often an open worktree checks whether its changes on disk moved, while the window is visible. */
 const DISK_CHECK_MS = 60_000;
@@ -80,6 +83,7 @@ export function LocalWorkspace({
   knownPrs,
   preferences,
   onBack,
+  embedded,
 }: {
   target: LocalWorkTarget;
   snapshot: LocalWorkSnapshot | undefined;
@@ -88,13 +92,18 @@ export function LocalWorkspace({
   knownPrs: readonly ReviewMember[];
   preferences: Preferences | null;
   onBack: () => void;
+  /**
+   * Phase 3: the worktree inside its open PR's Changes tab. The PR's workspace holds the header and tabs; this shows
+   * the local scope the PR's scope switch chose, and switches back to the PR.
+   */
+  embedded?: { pr: ReviewMember; scope: LocalScope; onScope: (scope: PrScope) => void };
 }) {
   const repo = snapshot?.repos.find((entry) => entry.repo.toLowerCase() === target.repo.toLowerCase());
   const worktree = repo?.worktrees.find((entry) => entry.path === target.path);
   const branch = worktree?.branch ?? worktree?.status?.branch;
-  const pr = openPrForBranch(knownPrs, target.repo, branch);
+  const pr = embedded ? embedded.pr : openPrForBranch(knownPrs, target.repo, branch);
   const [saved, setSaved] = useState(() => readSaved(target.path));
-  const scope = saved.scope ?? 'branch';
+  const scope = embedded?.scope ?? saved.scope ?? 'branch';
   const base = chooseBase(pr, saved.base);
   const [changes, setChanges] = useState<LocalChanges>();
   const [loading, setLoading] = useState(true);
@@ -115,8 +124,17 @@ export function LocalWorkspace({
     try {
       const value = await window.electronAPI.getLocalWorkChanges({ repo: target.repo, path: target.path, scope, base });
       if (id !== request.current) return;
-      // Viewed keys on each file's content: register the aliases before the files show.
-      registerChangeProgress(value);
+      // Viewed keys on each file's content: register the aliases before the files show. Inside its PR, a file that
+      // reads exactly as the PR shows it keeps the PR's mark, when the PR's file list is at hand.
+      const prChanges = embedded && inspectionData.peekChanges(embedded.pr);
+      registerSharedChangeProgress(value, sharedViewedKeys(value, prChanges || undefined));
+      if (embedded && !prChanges)
+        void inspectionData
+          .readChanges(embedded.pr, false, true)
+          .then((read) => {
+            if (id === request.current) registerSharedChangeProgress(value, sharedViewedKeys(value, read));
+          })
+          .catch(() => {});
       setChanges(value);
       setOnDisk(false);
     } catch (reason) {
@@ -172,9 +190,16 @@ export function LocalWorkspace({
   const defaultBranch = bases?.defaultBranch ?? repo?.defaultBranch;
   const parent = bases?.parent;
   const suggestParent = scope === 'branch' && parent && !saved.base && base.kind !== 'pr';
-  const choose = (next: LocalBase | undefined) => save({ ...saved, scope: 'branch', base: next });
+  const choose = (next: LocalBase | undefined) => {
+    if (embedded) {
+      save({ ...saved, base: next });
+      embedded.onScope('branch');
+    } else save({ ...saved, scope: 'branch', base: next });
+  };
 
-  const scopeSwitch = (
+  const scopeSwitch = embedded ? (
+    <PrScopeSwitch scope={scope} onChange={embedded.onScope} />
+  ) : (
     <div className="stack-changes-switch" role="group" aria-label="Compare">
       <Button
         size="sm"
@@ -276,8 +301,66 @@ export function LocalWorkspace({
           Compare against {parent.branch}?
         </Button>
       )}
+      {embedded && (
+        <span
+          className="local-comments-off"
+          title="Local lines aren’t on GitHub, so comments and suggestions are off here. Switch to PR to comment."
+        >
+          Comments: PR scope only
+        </span>
+      )}
     </>
   );
+  const notices = (onDisk || !!changes?.local.warnings.length) && (
+    <div className="local-workspace-notices">
+      {onDisk && (
+        <div className="changes-notice local-on-disk" role="status">
+          <span>
+            <strong>Changes on disk</strong> These files changed since you opened them.
+          </span>
+          <button disabled={loading} onClick={() => void load()}>
+            <RefreshCw size={13} aria-hidden="true" className={loading ? 'animate-spin' : undefined} />
+            Refresh
+          </button>
+        </div>
+      )}
+      {changes?.local.warnings.map((warning) => (
+        <p className="changes-notice" role="status" key={warning}>
+          {warning}
+        </p>
+      ))}
+    </div>
+  );
+  const body = (
+    <div className="pr-changes-tab local-workspace-changes">
+      {changes && subject && preferences ? (
+        <PrChangesView
+          key={`${subject.id}:${changes.local.scope}:${JSON.stringify(changes.local.base)}`}
+          subject={subject}
+          preferences={preferences}
+          local={{ snapshot: changes }}
+          toolbar={toolbar}
+        />
+      ) : error ? (
+        <div className="changes-empty" role="alert">
+          <strong>Can’t read this worktree</strong>
+          <p>{error}</p>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            Try again
+          </Button>
+        </div>
+      ) : loading ? (
+        <LoadingState title="Reading local changes…" />
+      ) : null}
+    </div>
+  );
+  if (embedded)
+    return (
+      <div className="pr-local-scope" data-pr-local-scope={scope} data-local-workspace={target.path}>
+        {notices}
+        {body}
+      </div>
+    );
 
   return (
     <main className="pr-summary-page showing-changes local-workspace" data-local-workspace={target.path}>
@@ -320,47 +403,8 @@ export function LocalWorkspace({
           </button>
         </div>
       </div>
-      {(onDisk || !!changes?.local.warnings.length) && (
-        <div className="local-workspace-notices">
-          {onDisk && (
-            <div className="changes-notice local-on-disk" role="status">
-              <span>
-                <strong>Changes on disk</strong> These files changed since you opened them.
-              </span>
-              <button disabled={loading} onClick={() => void load()}>
-                <RefreshCw size={13} aria-hidden="true" className={loading ? 'animate-spin' : undefined} />
-                Refresh
-              </button>
-            </div>
-          )}
-          {changes?.local.warnings.map((warning) => (
-            <p className="changes-notice" role="status" key={warning}>
-              {warning}
-            </p>
-          ))}
-        </div>
-      )}
-      <div className="pr-changes-tab local-workspace-changes">
-        {changes && subject && preferences ? (
-          <PrChangesView
-            key={`${subject.id}:${changes.local.scope}:${JSON.stringify(changes.local.base)}`}
-            subject={subject}
-            preferences={preferences}
-            local={{ snapshot: changes }}
-            toolbar={toolbar}
-          />
-        ) : error ? (
-          <div className="changes-empty" role="alert">
-            <strong>Can’t read this worktree</strong>
-            <p>{error}</p>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              Try again
-            </Button>
-          </div>
-        ) : loading ? (
-          <LoadingState title="Reading local changes…" />
-        ) : null}
-      </div>
+      {notices}
+      {body}
     </main>
   );
 }

@@ -36,6 +36,7 @@
  * assistive technology, and count changes are announced once by a polite live region. Rows are memoized on what they
  * show, so a sync tick that changes nothing renders nothing, and a moved row gets its focus back without scrolling.
  */
+import { LocalPrBadge } from './LocalPrBadge';
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { AlertCircle, ArrowDown, ArrowUp, ChevronRight, ListChecks, MessageSquare, Play, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
@@ -1560,6 +1561,7 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
         </span>
       )}
       {status}
+      {preview && <LocalPrBadge url={preview.url} />}
       {/* The age (or a header's count) and the actions always hold their columns, so ages line up down the page. */}
       {waited ? <Age waited={waited} /> : <span className="morning-meta">{meta}</span>}
       <span className="morning-actions">{quick}{trigger}</span>
