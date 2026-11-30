@@ -12,12 +12,23 @@ export function useListOrder<T>(sorted: T[], key: (item: T) => string): T[] {
 }
 
 /**
- * Whether a reorder should put the anchor row back where it was. Not when the list scrolled since the anchor was
- * taken (its scroll event not yet dispatched, as after scrollIntoView): that anchor is stale, and restoring it would
- * undo the scroll and move another row under the pointer. Nor when the row left the list.
+ * Whether a reorder should put the anchor row back where it was. `renderScrollTop` is the list's scrollTop when the
+ * reordering render started, before its commit: the commit itself may move scrollTop (the virtualizer's size
+ * corrections, the browser's scroll anchoring, clamping a shorter list), and that must not count. A scroll before
+ * the render that the anchor has not seen (its scroll event not yet dispatched, as after scrollIntoView) makes the
+ * anchor stale: restoring it would undo the scroll and move another row under the pointer. While a settle for the
+ * same row is in flight, its own scroll writes are expected, so it continues. A row that left the list is not
+ * restored.
  */
-export function restorableAnchor(anchor: { id: string; scrollTop: number }, scrollTop: number, ids: readonly string[]): boolean {
-  return Math.abs(scrollTop - anchor.scrollTop) < 1 && ids.includes(anchor.id);
+export function restorableAnchor(
+  anchor: { id: string; scrollTop: number },
+  renderScrollTop: number | undefined,
+  ids: readonly string[],
+  settling?: string
+): boolean {
+  if (!ids.includes(anchor.id)) return false;
+  if (settling === anchor.id || renderScrollTop === undefined) return true;
+  return Math.abs(renderScrollTop - anchor.scrollTop) < 1;
 }
 
 /** Preserve a visible selected row (or the top visible row) across reorderings. */
@@ -29,6 +40,9 @@ export function useListScrollAnchor(parent: HTMLElement | null, ids: string[], s
   const settleRef = useRef(() => {});
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  // Where the list was when this render started, before its commit can move it (see restorableAnchor).
+  const renderScrollTop = useRef<number | undefined>(undefined);
+  renderScrollTop.current = parent?.scrollTop;
   const captureRef = useRef(() => {});
   captureRef.current = () => {
     if (!parent || pending.current) return;
@@ -49,6 +63,8 @@ export function useListScrollAnchor(parent: HTMLElement | null, ids: string[], s
       target.stable = Math.abs(delta) < 1 ? target.stable + 1 : 0;
       parent.scrollTop += delta;
     } else reveal?.(ids.indexOf(target.id));
+    // The settle's own scroll is seen: a reorder before the next frame compares with where it put the list.
+    if (anchor.current?.id === target.id) anchor.current = { ...anchor.current, offset: target.offset, scrollTop: parent.scrollTop };
     target.attempts++;
     if (target.stable >= 2 || target.attempts >= 12) {
       pending.current = undefined;
@@ -59,7 +75,7 @@ export function useListScrollAnchor(parent: HTMLElement | null, ids: string[], s
     if (!parent) { previous.current = ''; anchor.current = undefined; pending.current = undefined; return; }
     const signature = JSON.stringify(ids);
     const current = anchor.current;
-    if (previous.current && previous.current !== signature && current && restorableAnchor(current, parent.scrollTop, ids)) {
+    if (previous.current && previous.current !== signature && current && restorableAnchor(current, renderScrollTop.current, ids, pending.current?.id)) {
       pending.current = { id: current.id, offset: current.offset, stable: 0, attempts: 0 };
       if (frame.current !== undefined) cancelAnimationFrame(frame.current);
       frame.current = undefined;
