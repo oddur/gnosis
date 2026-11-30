@@ -6,6 +6,7 @@ import {
   type ComponentProps,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -242,7 +243,7 @@ export function QueueSidebar({
     // Opened over a subject, the panel takes focus, so the keyboard and Escape work in it at once.
     const opensOverlay = current === 'subject' && !next;
     const enter = () => {
-      if (opensOverlay) requestAnimationFrame(() => focusDestination(sidebar.current));
+      enterOverlay.current = opensOverlay;
     };
     // Folding the overlay is instant: animating its width in the page's flow would narrow the page as it went.
     if (!nav || (current === 'subject' && next) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -292,6 +293,13 @@ export function QueueSidebar({
       })
       .catch(() => {});
   }
+  // Focus moves in once the expanded panel has rendered: the rail's buttons it replaces are gone by then.
+  const enterOverlay = useRef(false);
+  useLayoutEffect(() => {
+    if (!overlay || !enterOverlay.current) return;
+    enterOverlay.current = false;
+    focusDestination(sidebar.current);
+  }, [overlay]);
   // The overlay closes when the reader works on the page beside it. Menus and dialogs it opened keep it.
   useEffect(() => {
     if (!overlay) return;

@@ -705,6 +705,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const keepQueue = () => { queueMounted.current = true; };
   // A PR, a stack or a worktree is on screen; the sidebar stays beside it (lib/sidebar-layout.ts).
   const subjectOpen = !!summaryItem || !!worktree;
+  // A worktree is the page: Local work is the current destination, not the list it was opened from.
+  const worktreeShown = !!worktree && !summaryItem;
   /** A sidebar destination chosen on a subject goes there directly. The reader chose the queue, so it is kept (#355). */
   const leaveSubject = () => { keepQueue(); closeSubject(); };
   // Saved tabs and navigation history store the opened item, so they restore the fresh state as well.
@@ -1991,7 +1993,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           currentView={!savedView && !tool ? activeQueueView?.name : undefined}
           currentTool={mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
           onLocalOpenChange={setLocalWorkShown}
-          localCurrent={!!worktree && !summaryItem}
+          localCurrent={worktreeShown}
           localAction={localWork && localWork.repos.length > 0 && <LocalWorkRefresh refreshing={localWork.refreshing} onRefresh={() => void refreshLocalWork('manual')} />}
           local={localWork && (
             <LocalWorkNav
@@ -2016,8 +2018,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   data-sidebar-destination
                   aria-label="Overview"
                   title="Overview: what you can act on now"
-                  aria-current={overviewOpen ? 'page' : undefined}
-                  className={overviewOpen ? 'active' : ''}
+                  aria-current={overviewOpen && !worktreeShown ? 'page' : undefined}
+                  className={overviewOpen && !worktreeShown ? 'active' : ''}
                   disabled={viewBusy}
                   onClick={() => {
                     // Another tab already shows the Overview: go there rather than make this tab a second one.
@@ -2058,8 +2060,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                               ? 'PR content or stack changes since a saved AI explanation'
                               : (label as string)
                       }
-                      aria-current={!tool && section === id && (id === 'saved' || !activeQueueView) ? 'page' : undefined}
-                      className={!tool && section === id && (id === 'saved' || !activeQueueView) ? 'active' : ''}
+                      aria-current={!worktreeShown && !tool && section === id && (id === 'saved' || !activeQueueView) ? 'page' : undefined}
+                      className={!worktreeShown && !tool && section === id && (id === 'saved' || !activeQueueView) ? 'active' : ''}
                       disabled={viewBusy}
                       onPointerEnter={id === 'saved' ? undefined : () => onViewIntent(`section:${id as string}`)}
                       onPointerLeave={id === 'saved' ? undefined : () => onViewIntent(null)}
@@ -2107,7 +2109,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 <SavedViewsNav
                   heading={false}
                   state={queue.savedViews}
-                  active={!savedView && !tool}
+                  active={!savedView && !tool && !worktreeShown}
                   busy={viewBusy}
                   onAction={(action) => {
                     if (action.type !== 'activate') return viewAction(action);
@@ -2128,8 +2130,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   data-sidebar-destination
                   aria-label="Snoozed"
                   title="Snoozed"
-                  className={snoozedOpen ? 'active' : ''}
-                  aria-current={snoozedOpen ? 'page' : undefined}
+                  className={snoozedOpen && !worktreeShown ? 'active' : ''}
+                  aria-current={snoozedOpen && !worktreeShown ? 'page' : undefined}
                   onClick={() => {
                     keepQueue();
                     setTool('snoozed');
@@ -2148,8 +2150,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   data-sidebar-destination
                   aria-label="Muted PRs"
                   title="Muted PRs"
-                  className={mutedOpen ? 'active' : ''}
-                  aria-current={mutedOpen ? 'page' : undefined}
+                  className={mutedOpen && !worktreeShown ? 'active' : ''}
+                  aria-current={mutedOpen && !worktreeShown ? 'page' : undefined}
                   onClick={() => {
                     keepQueue();
                     setMutedOpen(true);
