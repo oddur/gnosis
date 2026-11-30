@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { parse } from 'yaml';
 import { DURATION_FILES, NATIVE_PR_SHARDS, NATIVE_SHARDS, browserSuites, shardSuites } from '../scripts/run-browser-suites.mjs';
 import { shardRuns, unitShard, unitTestFiles, usesTestPart } from '../scripts/run-unit-tests.mjs';
 import { inPart, testPart } from './support/test-part';
@@ -83,6 +86,86 @@ void test('the native browser jobs match NATIVE_SHARDS and NATIVE_PR_SHARDS and 
       );
     }
   }
+});
+
+type Job = { if?: string; strategy?: { matrix?: { os?: unknown } }; steps?: { id?: string; run?: string }[] };
+const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
+
+// Pull requests run the light set; main, manual runs and the full-ci label run the full set. One output, `heavy`,
+// gates every heavy job, and a gate without output (a failed `changes` job) runs them.
+void test('checks.yml gates the heavy jobs on the one `heavy` output, and the native suites on `native`', () => {
+  const on = (parse(workflow) as { on: { pull_request: { types: string[] }; workflow_dispatch?: unknown } }).on;
+  assert.ok(on.pull_request.types.includes('labeled') && on.pull_request.types.includes('unlabeled'));
+  assert.ok('workflow_dispatch' in on);
+  for (const name of ['browser', 'unit-windows'])
+    assert.match(jobs[name].if ?? '', /needs\.changes\.outputs\.heavy != 'false'/, name);
+  assert.match(jobs['native-browser'].if ?? '', /needs\.changes\.outputs\.native != 'false'/);
+  for (const [name, linux] of [
+    ['check', 'ubuntu-latest'],
+    ['package', 'ubuntu-24.04'],
+  ] as const) {
+    assert.equal(
+      jobs[name].strategy?.matrix?.os,
+      `\${{ fromJSON(needs.changes.outputs.heavy == 'false' && '["${linux}"]' || '["${linux}","macos-latest","windows-latest"]') }}`,
+      name
+    );
+    assert.doesNotMatch(jobs[name].if ?? '', /heavy/, `${name} runs its Linux row in the light set`);
+  }
+  for (const name of ['extension', 'site']) assert.doesNotMatch(jobs[name].if ?? '', /heavy|native/, name);
+});
+
+/** Runs the `decide` step of the `changes` job with a fake `gh`, and returns its outputs. */
+function decide(env: Record<string, string>, labels: string[] | 'fail') {
+  const script = jobs.changes.steps?.find((step) => step.id === 'decide')?.run;
+  assert.ok(script);
+  const dir = mkdtempSync(path.join(tmpdir(), 'gnosis-decide-'));
+  try {
+    const gh = path.join(dir, 'gh');
+    writeFileSync(gh, labels === 'fail' ? '#!/bin/sh\nexit 1\n' : `#!/bin/sh\nprintf '%s\\n' ${labels.map((l) => `'${l}'`).join(' ')}\n`);
+    chmodSync(gh, 0o755);
+    const output = path.join(dir, 'output');
+    writeFileSync(output, '');
+    const result = spawnSync('bash', ['-e', '-c', script], {
+      encoding: 'utf8',
+      env: {
+        PATH: `${dir}:${process.env.PATH ?? ''}`,
+        GITHUB_OUTPUT: output,
+        REPO: 'o/r',
+        PR: '1',
+        LISTED: 'success',
+        SHARED: 'false',
+        APP: 'true',
+        APP_MARKDOWN: 'false',
+        SITE: 'false',
+        EXTENSION: 'false',
+        ...env,
+      },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return Object.fromEntries(
+      readFileSync(output, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => line.split('=') as [string, string])
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+void test('the changes job runs the light set on a PR, and the full set on main, for full-ci, and when labels fail', { skip: process.platform === 'win32' }, () => {
+  const pr = { EVENT: 'pull_request' };
+  const all = { app: 'true', site: 'true', extension: 'true' };
+  assert.deepEqual(decide(pr, ['bug']), { heavy: 'false', app: 'true', site: 'false', extension: 'false', native: 'false' });
+  assert.deepEqual(decide(pr, ['full-ci']), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
+  assert.deepEqual(decide(pr, ['native-ci']), { heavy: 'false', ...all, native: 'true' });
+  assert.deepEqual(decide(pr, 'fail'), { ...all, heavy: 'true', native: 'true' });
+  assert.deepEqual(decide({ ...pr, SHARED: 'true' }, []), { heavy: 'false', ...all, native: 'false' });
+  assert.deepEqual(decide({ ...pr, APP: 'false' }, ['full-ci']), { heavy: 'true', app: 'false', site: 'false', extension: 'false', native: 'false' });
+  assert.deepEqual(decide({ ...pr, LISTED: 'failure' }, []), { heavy: 'false', ...all, native: 'false' });
+  assert.deepEqual(decide({ EVENT: 'push', PR: '' }, 'fail'), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
+  assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', native: 'false' });
+  assert.deepEqual(decide({ EVENT: 'workflow_dispatch', PR: '', LISTED: 'skipped' }, 'fail'), { heavy: 'true', ...all, native: 'true' });
 });
 
 /** Runs `tsx --test` on files with an environment, and returns how many tests passed and failed. */

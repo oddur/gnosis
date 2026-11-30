@@ -16,9 +16,10 @@
   - `npm run test:perf`;
   - the conflict lab or resolver audit;
   - any repeated or looped run.
-- **Open PRs as drafts, and mark them ready (`gh pr ready <n>`) only after review fixes are in.** A draft skips the macOS and Windows browser suites. Marking it ready starts a run with them. Merge only after that run's macOS and Windows browser jobs have passed: `main` has no required checks, so nothing else stops an early merge.
+- **PR CI runs the light set:** `Check (ubuntu-latest)` (TypeScript, unit tests, startup bundle, Electron smoke), `Package (ubuntu-24.04)`, and the website and extension builds when they change. The browser suites, the Windows unit tests, and Check and Package on macOS and Windows run on `main` after the merge. Add the `full-ci` label to run them on the PR too, for a change to platform code, packaging, the browser suites or CI ([details](docs/continuous-integration.md#labels)).
+- **A red `main` comes first:** fix it, or revert the PR that broke it, before you merge anything else.
 - **Push once per round:** batch the fixes from one review into a single push, and don't update a PR from `main` while its CI is running. Each push cancels the run in progress, and its runner time is lost.
-- **Push the branch and let the PR's CI run them.** CI runs the Linux browser shards on every PR, and the macOS and Windows shards on any ready (non-draft) PR that changes more than docs ([list](docs/continuous-integration.md#native-browser-suites-on-pull-requests)). To reproduce a flaky failure, rerun the job or add diagnostics. Don't loop it locally.
+- **Push the branch and let CI run them:** the PR's run with `full-ci`, or `main`'s run after the merge ([list](docs/continuous-integration.md)). To reproduce a flaky failure, rerun the job or add diagnostics. Don't loop it locally.
 - **Read failures from the job logs:** `gh api repos/oddur/gnosis/actions/jobs/<id>/logs` (`gh run view --log-failed` can come back empty).
 - Never set `GNOSIS_BROWSER_ON_HOST=1`.
 
@@ -34,7 +35,7 @@ npm run test:native-local -- --shard 1/4                # the suites of Browser 
 ## Performance budgets
 
 - CI does not enforce timing budgets. When `CI` is set, every suite still runs its functional assertions, and timing assertions only log their value against the budget as `[perf]` lines.
-- After you change rendering, scrolling, sync, diff or queue code, copy the `[perf]` lines for the suites you touched from the PR's CI job logs into the PR description, and say which budgets went over. Don't run `npm run test:perf` locally unless the user asks.
+- After you change rendering, scrolling, sync, diff or queue code, copy the `[perf]` lines for the suites you touched into the PR description, and say which budgets went over. Take them from the PR's CI job logs when it ran with `full-ci`; otherwise from `main`'s run after the merge, as a PR comment. Don't run `npm run test:perf` locally unless the user asks.
 - Use `assertPerf` or `withinPerf` from `tests/perf-budget.ts` for any new timing budget, never a plain `assert`. `npm run test:perf` finds the tests that use it by itself. A check that guards behaviour (order, a leak, a timeout) must not depend on the machine's speed: use mocked timers, or check order instead of milliseconds.
 - See [Performance tests](docs/continuous-integration.md#performance-tests).
 
