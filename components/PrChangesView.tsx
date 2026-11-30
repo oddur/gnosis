@@ -156,6 +156,7 @@ export function PrChangesView({
   commit,
   initialFile,
   combined,
+  local,
   toolbar,
   preferredPath,
   onActiveFile,
@@ -171,6 +172,11 @@ export function PrChangesView({
   preferences: Preferences;
   commit?: CommitWorkspace;
   combined?: { snapshot: PrChanges; onOpenSource: (url: string, path: string) => void };
+  /**
+   * A worktree's changes (docs/local-work.md): read by the caller, shown as is. No GitHub reads, comments or review;
+   * Viewed keys on each file's content (`changeId`).
+   */
+  local?: { snapshot: PrChanges };
   toolbar?: ReactNode;
   preferredPath?: string;
   onActiveFile?: (path: string) => void;
@@ -179,7 +185,9 @@ export function PrChangesView({
 }) {
   useRenderSpan('changes render');
   countRender('PrChangesView');
-  const positionId = combined ? `combined:${subject.id}` : commit ? commitPositionId(subject.id, commit.snapshot) : subject.id;
+  // A snapshot the caller supplies: the stack's combined diff or a worktree's changes.
+  const supplied = combined ?? local;
+  const positionId = combined ? `combined:${subject.id}` : local ? `local:${subject.id}` : commit ? commitPositionId(subject.id, commit.snapshot) : subject.id;
   const stream = useRef<CommitDiffStreamHandle>(null);
   // A file chosen in the tree is scrolled to a frame later (select, below), and the stream then holds it in place: the
   // browser checks count that hold from the choice, not from the scroll.
@@ -194,15 +202,15 @@ export function PrChangesView({
   const jump = chatJump ?? initialFile;
   const [position] = useState<Position>(() => structuredClone(loadPosition(positionId)));
   const [loadedSnapshots, setSnapshots] = useState<PrChanges[]>(() =>
-    combined ? [] : subject.members.flatMap((member) => inspectionData.peekChanges(member) ?? [])
+    supplied ? [] : subject.members.flatMap((member) => inspectionData.peekChanges(member) ?? [])
   );
   const snapshots = useMemo(
-    () => combined ? [combined.snapshot] : (commit ? (commit.snapshot ? [commit.snapshot] : []) : loadedSnapshots),
-    [combined?.snapshot, commit?.snapshot, !!commit, loadedSnapshots]
+    () => supplied ? [supplied.snapshot] : (commit ? (commit.snapshot ? [commit.snapshot] : []) : loadedSnapshots),
+    [supplied?.snapshot, commit?.snapshot, !!commit, loadedSnapshots]
   );
   usePrReadVisit(
     snapshots.map((snapshot) => ({ url: snapshot.url, headSha: snapshot.metadata.headSha })),
-    !commit && !combined
+    !commit && !supplied
   );
   const [selected, setSelected] = useState(position.selected);
   const hoverCancel = useRef<() => void>(() => {});
@@ -257,7 +265,7 @@ export function PrChangesView({
     [preferences.provider, preferences.model, preferences.codeTheme, preferences.diffLayout, preferences.diffAppearance, preferences.codeIntelligence]
   );
   const progress = useFileProgress();
-  const discussion = usePrDiscussions(commit ? [] : subject.members.map((member) => member.url));
+  const discussion = usePrDiscussions(commit || local ? [] : subject.members.map((member) => member.url));
   const [chatOpen, setChatOpen] = useState(false),
     [selection, setSelection] = useState('');
   const alive = useRef(true),
@@ -273,7 +281,7 @@ export function PrChangesView({
   const loadController = useRef<AbortController | undefined>(undefined);
   const [pendingMembers, setPendingMembers] = useState<string[]>([]);
   async function load(refresh: boolean, onlyUrl?: string) {
-    if (commit || combined) return;
+    if (commit || supplied) return;
     const current = ++generation.current;
     setLoading(true);
     setError('');
@@ -317,7 +325,7 @@ export function PrChangesView({
    * changes does.
    */
   useEffect(() => {
-    if (commit || combined) return;
+    if (commit || supplied) return;
     const stops = subject.members.map((member) =>
       staleDiffRefresh.register(member.url, async (url, revision, paths, interactive) => {
         const value = await inspectionData.readChanges(member, true, interactive ? false : 'view', undefined, { ...revision, paths });
@@ -342,11 +350,11 @@ export function PrChangesView({
       })
     );
     return () => stops.forEach((stop) => stop());
-  }, [subject.id, !!commit, !!combined]);
+  }, [subject.id, !!commit, !!supplied]);
   useEffect(() => {
     alive.current = true;
-    if (!commit && !combined && loadedSnapshots.length === subject.members.length) loadedSnapshots.forEach(registerChangeProgress);
-    else if (!commit && !combined) void load(false);
+    if (!commit && !supplied && loadedSnapshots.length === subject.members.length) loadedSnapshots.forEach(registerChangeProgress);
+    else if (!commit && !supplied) void load(false);
     return () => {
       alive.current = false;
       generation.current++;
@@ -356,7 +364,7 @@ export function PrChangesView({
   }, [subject.id]);
   const revision = snapshots.map((s) => `${s.url}:${changesRevision(s.metadata)}`).join('|');
   useEffect(() => {
-    if (commit || combined || !snapshots.length) return;
+    if (commit || supplied || !snapshots.length) return;
     let cancelled = false;
     const check = async () => {
       if (document.visibilityState === 'hidden') return;
@@ -387,7 +395,7 @@ export function PrChangesView({
   // A kept tab can outlive a queue update. A newer head the queue already knows needs no GitHub check.
   const queueHeads = subject.members.map((member) => `${member.url}:${member.headSha}`).join('|');
   useEffect(() => {
-    if (commit || combined || !snapshots.length) return;
+    if (commit || supplied || !snapshots.length) return;
     const moved = snapshots.some((snapshot) => {
       const member = subject.members.find((m) => m.url === snapshot.url);
       return !!member?.headSha && member.headSha !== snapshot.metadata.headSha;
@@ -400,17 +408,17 @@ export function PrChangesView({
         snapshots.flatMap((snapshot) => {
           const index = subject.members.findIndex(member => member.url === snapshot.url);
           const prefix =
-            subject.kind === 'stack' && !commit && !combined
+            subject.kind === 'stack' && !commit && !supplied
               ? `${String(index + 1).padStart(2, '0')} · ${snapshot.metadata.baseRepo?.replace('/', ' · ') ?? 'PR'} #${snapshot.url.split('/').pop()}/`
               : '';
           return snapshot.files.map((file) => ({ key: prefix + file.path, snapshot, file }));
         }),
         (entry) => entry.key
       ),
-    [snapshots, subject.kind, !!commit, !!combined]
+    [snapshots, subject.kind, !!commit, !!supplied]
   );
   const incomplete = snapshots.some(s => s.filesTruncated) || loadErrors.length > 0 ||
-    (!commit && !combined && snapshots.length < subject.members.length);
+    (!commit && !supplied && snapshots.length < subject.members.length);
   const filters = useRawFileFilters(snapshots);
   const kinds = new Map(entries.map((e) => [e.key, filters.kind(e.snapshot, e.file)]));
   const allowed = entries.filter(
@@ -449,7 +457,7 @@ export function PrChangesView({
   // opens, so only the view in the front workspace panel offers it.
   const editorLabel = useOpenInEditorLabel();
   const editorRepo =
-    entry && !combined && !commit && !entry.snapshot.comparison && entry.file.status !== 'deleted'
+    entry && !supplied && !commit && !entry.snapshot.comparison && entry.file.status !== 'deleted'
       ? prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo)
       : undefined;
   const editorCommands = useRef<AppCommand[]>([]);
@@ -590,7 +598,7 @@ export function PrChangesView({
     const match = entries.find(
       (e) =>
         // The combined diff has one source; its tip may have changed since a brief comment was written.
-        (!!combined || e.snapshot.url === initialFile.url) &&
+        (!!supplied || e.snapshot.url === initialFile.url) &&
         (e.file.path === initialFile.path || e.file.previousPath === initialFile.path)
     );
     if (match && !initialFile.view && initialFile.headSha && match.snapshot.metadata.headSha !== initialFile.headSha) {
@@ -1241,7 +1249,7 @@ export function PrChangesView({
     commit ? 'commits' : 'changes',
     [
       ...(commit?.breadcrumbs ?? []),
-      ...(!commit && !combined && subject.kind === 'stack' && entry
+      ...(!commit && !supplied && subject.kind === 'stack' && entry
         ? [
             {
               id: 'member', kind: 'pr' as const,
@@ -1345,7 +1353,7 @@ export function PrChangesView({
   }
   const refreshThreads = discussion.refresh;
   const comments = useChangesComments({
-    enabled: !commit && !combined,
+    enabled: !commit && !supplied,
     snapshot: commit || combined
       ? undefined
       : (entry?.snapshot ?? entries.find((e) => e.key === selected)?.snapshot ?? snapshots.at(0)),
@@ -1361,7 +1369,7 @@ export function PrChangesView({
   const headerReview = useRef(comments.header);
   headerReview.current = comments.header;
   const { draftCount, draftsDisabled, reviewBlocked } = comments.header;
-  const ownReview = !commit && !combined;
+  const ownReview = !commit && !supplied;
   useEffect(() => {
     if (!toHeader || !ownReview) return;
     toHeader({
@@ -1457,8 +1465,8 @@ export function PrChangesView({
         )}
         <span className="changes-toolbar-spacer" />
         {commit?.tools}
-        {!commit && !combined && !toHeader && comments.controls}
-        {!commit && !combined && entry && (
+        {!commit && !supplied && !toHeader && comments.controls}
+        {!commit && !supplied && entry && (
           <Button
             variant="ghost"
             size="icon-sm"
@@ -1492,20 +1500,29 @@ export function PrChangesView({
           value={appearance}
           onChange={(diffAppearance) => savePreferences({ diffAppearance })}
         />
-        {!commit && !combined && (
+        {!commit && !supplied && (
           <Button variant="ghost" size="sm" disabled={loading} aria-label="Update changes" title="Update changes" onClick={() => void load(true)}>
             <RefreshCw size={14} className={loading ? 'motion-safe:animate-spin' : undefined} />
             <span>{loading ? 'Loading…' : <>Update<span className="toolbar-label-extra"> changes</span></>}</span>
           </Button>
         )}
       </div>
-      {!commit && !combined && (
+      {!commit && !supplied && (
         <SuggestionBatchBar
           urls={snapshots.map((snapshot) => snapshot.url)}
           heads={Object.fromEntries(snapshots.filter((snapshot) => !snapshot.comparison).map((snapshot) => [snapshot.url, snapshot.metadata.headSha]))}
         />
       )}
-      {snapshots.filter(s => s.filesTruncated && !s.stackComparison).map(snapshot => (
+      {local && local.snapshot.filesTruncated && (
+        <div className="changes-notice" role="status">
+          <span>
+            <strong>Partial changes</strong>{' '}
+            {`Showing ${local.snapshot.files.length.toLocaleString('en-US')} of ${local.snapshot.metadata.changedFileCount?.toLocaleString('en-US') ?? 'more'} files. Gnosis limits file lists to 3,000, as GitHub does for PRs.`}{' '}
+            Files load as you open them.
+          </span>
+        </div>
+      )}
+      {snapshots.filter(s => s.filesTruncated && !s.stackComparison && !local).map(snapshot => (
         <div className="changes-notice" role="status" key={snapshot.url}>
           <span>
             <strong>Partial changes · PR #{snapshot.url.split('/').pop()}</strong>{' '}
@@ -1557,7 +1574,7 @@ export function PrChangesView({
           {error && <button onClick={() => void load(true)}>Retry</button>}
         </div>
       )}
-      {!commit && !combined && comments.panel}
+      {!commit && !supplied && comments.panel}
       <div
         className={`changes-workspace${treeOpen ? '' : ' tree-hidden'}${chatOpen ? ' chat-open' : ''}`}
         style={{ '--changes-tree-width': `${treeWidth}px` } as CSSProperties}
@@ -1653,7 +1670,7 @@ export function PrChangesView({
                   )}
                 </div>
                 {incomplete && <p className="file-filter-group">Search covers available files only.</p>}
-                {!commit && !combined &&
+                {!commit && !supplied &&
                   subject.kind === 'stack' &&
                   snapshots
                     .filter((s) => s.files.length > 0 && !visible.some((e) => e.snapshot.url === s.url))
@@ -1842,6 +1859,7 @@ export function PrChangesView({
                           : commit
                           ? 'You’ve finished this comparison. Choose another commit to continue.'
                           : combined ? 'You’ve viewed the net changes. Per-PR review progress is separate.'
+                          : local ? 'You’ve viewed every changed file. An edit opens a file again.'
                           : 'You’ve viewed every file. Submit your review when you’re ready.'}
                       </p>
                       {unviewed && (

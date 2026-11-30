@@ -5598,6 +5598,18 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .local-workspace-body { flex:1;min-height:0;overflow:auto;padding:24px var(--pr-frame-inset); }
 .local-workspace-repo { display:inline-flex;align-items:center;gap:6px; }
 .local-workspace-path { font-family:var(--font-mono);overflow-wrap:anywhere; }
+.local-workspace-tab { display:inline-flex;align-items:center;gap:6px;cursor:default; }
+.local-workspace-notices { flex-shrink:0;display:flex;flex-direction:column; }
+.local-on-disk button { display:inline-flex;align-items:center;gap:4px; }
+.local-base-trigger { gap:6px;min-width:0;max-width:280px; }
+.local-base-prefix { color:var(--muted-foreground);font-weight:400; }
+.local-base-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.local-base-menu { width:auto;min-width:240px;max-width:min(420px, 90vw); }
+.local-base-menu [data-checked] { font-weight:600; }
+.local-base-detail { margin-left:auto;padding-left:12px;color:var(--muted-foreground);font-size:var(--type-caption);font-weight:400; }
+.local-base-commits code { font-family:var(--font-mono);font-size:var(--type-caption);color:var(--muted-foreground); }
+.local-base-subject { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.local-base-suggestion { color:var(--primary); }
 
 /* One model/effort control, with a searchable model and direct effort choices. */
 .model-picker-trigger { display:flex;align-items:center;gap:10px;max-width:100%;min-width:0;min-height:34px;padding:6px 10px;border:1px solid var(--input);border-radius:5px;font-size:var(--type-control);background:var(--background); }

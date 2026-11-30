@@ -662,6 +662,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getLocalWork: (): Promise<import('../lib/local-work').LocalWorkSnapshot> => ipcRenderer.invoke('local-work'),
   refreshLocalWork: (reason: import('../lib/local-work').LocalWorkRefreshReason): Promise<import('../lib/local-work').LocalWorkSnapshot> =>
     ipcRenderer.invoke('local-work-refresh', reason),
+  getLocalWorkChanges: (request: import('../lib/local-work-base').LocalChangesRequest): Promise<import('../lib/local-work-base').LocalChanges> =>
+    ipcRenderer.invoke('local-work-changes', request),
+  getLocalWorkState: (repo: string, path: string): Promise<string> => ipcRenderer.invoke('local-work-state', repo, path),
+  getLocalWorkBases: (repo: string, path: string): Promise<import('../lib/local-work-base').LocalWorkBases> =>
+    ipcRenderer.invoke('local-work-bases', repo, path),
   onLocalWorkChanged: (callback: (snapshot: import('../lib/local-work').LocalWorkSnapshot) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, snapshot: import('../lib/local-work').LocalWorkSnapshot) => callback(snapshot);
     ipcRenderer.on('local-work-changed', listener);

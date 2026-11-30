@@ -1,3 +1,4 @@
+import { isWorktreeUrl, worktreePath } from './local-url';
 import { createContext, useSyncExternalStore } from 'react';
 import { DEFAULT_EDITOR, editorName, editorPreference, type EditorPreference, type OpenInEditorResult } from './editor-preference';
 import type { Preferences } from './types';
@@ -75,15 +76,26 @@ export async function openInEditor(target: EditorTarget, force = false): Promise
   let result: OpenInEditorResult;
   try {
     // Only the keys that are set: the request crosses IPC as it is.
-    result = await window.electronAPI.openInEditor({
-      repo: target.repo,
-      ...(target.headRepo && target.headRepo !== target.repo ? { headRepo: target.headRepo } : {}),
-      path: target.path,
-      line: target.line,
-      ...(target.column !== undefined ? { column: target.column } : {}),
-      headSha: target.headSha,
-      force,
-    });
+    result = await window.electronAPI.openInEditor(
+      isWorktreeUrl(target.prUrl)
+        ? // A worktree (Local work): its own folder, as it is on disk. There is no PR head to check.
+          {
+            repo: target.repo,
+            path: target.path,
+            line: target.line,
+            ...(target.column !== undefined ? { column: target.column } : {}),
+            worktree: worktreePath(target.prUrl),
+          }
+        : {
+            repo: target.repo,
+            ...(target.headRepo && target.headRepo !== target.repo ? { headRepo: target.headRepo } : {}),
+            path: target.path,
+            line: target.line,
+            ...(target.column !== undefined ? { column: target.column } : {}),
+            headSha: target.headSha,
+            force,
+          }
+    );
   } catch (error) {
     result = { status: 'failed', message: error instanceof Error ? error.message : String(error) };
   }

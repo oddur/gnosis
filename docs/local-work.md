@@ -67,4 +67,56 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
 
 ## Phase 2: the `local` subject
 
-See the section below once phase 2 lands.
+- `ReviewSubject.kind` has a third value, `local` (`lib/workbench.ts`). A local subject has one member whose url is a
+  worktree url, `local:<absolute path>#worktree` (`worktreeUrl` and `isWorktreeUrl` in `lib/local-url.ts`). Local
+  subjects never enter the queue. Queue-only code that maps a subject's kind to a document or row kind treats
+  `local` as `pr`.
+- `src/local-work-changes.ts` reads a worktree's changes into a PR-shaped inventory (`LocalChanges`: `PrChanges`
+  plus `local` details). Changes renders it through `PrChangesView` with the new `local` prop, the same components a
+  PR uses. GitHub-only parts are off: comments, review, new-commit checks and read state.
+  - Branch scope: `git diff <from>` (working tree against a commit, renames on) plus
+    `git ls-files --others --exclude-standard`. Ignored files are left out. A new file's patch is built in process,
+    not with one `git diff --no-index` per file.
+  - Uncommitted scope: the same, from HEAD (the empty tree on an unborn branch).
+  - The 3,000-file limit of PR file lists applies. Tracked changes come first, then untracked files. The view shows
+    "Partial changes · Showing 3,000 of N files".
+- **Base** (`lib/local-work-base.ts`): `openPrForBranch` finds the open PR among the PRs the workbench knows, by head
+  branch, and by head repository or base repository, so fork clones work too. `chooseBase` picks the override, else
+  that PR's base, else the default branch. Main resolves the base to a commit:
+  - PR base: merge base with `<remote>/<base branch>`, else with the PR's base SHA.
+  - Default branch: merge base with `<remote>/<default>`.
+  - Another branch: merge base with it.
+  - Compare commits…: exactly the chosen commit.
+
+  A base the clone lacks falls back to the default branch with a warning, then to HEAD.
+- **Base menu**: the PR base, the default branch, the local parent branch, and "Compare commits…", which lists the
+  branch's last 50 commits and shows the changes after the chosen one. The local parent is the nearest local branch
+  whose tip is in HEAD's history and not in the default branch (`for-each-ref --merged=HEAD --no-merged=<default>`).
+  It appears as "Compare against feature-1?" when no PR base applies. Scope and override are kept per worktree in
+  `localStorage`.
+- **Viewed** (item 5): each working-tree file's head side is `git hash-object` of the file on disk. Nothing is written
+  to the repository. A file clean in the index uses the blob SHA Git reports, which is the same value. `changeId` is
+  `hash(path, previous path, status, base blob, head hash)`, so `registerChangeProgress` aliases every revision of a
+  file with the same content to one mark. An edit opens the file again. A commit that leaves the content alone keeps
+  the mark. The url is the same for both scopes, so the same diff in Branch and Uncommitted shares its mark. The
+  inventory's `headSha` is a hash of HEAD, the base and every `changeId`.
+- **Fail closed**: a file read (`pr-change-file` and `pr-change-file-after` route worktree urls to Local work) finds
+  the inventory by url and revision. It checks that the bytes on disk still hash to what the list showed, and fails
+  with "This file changed on disk. Refresh to see the current changes." otherwise. Paths outside the worktree are
+  refused. Only folders that discovery listed as a linked clone's worktree are read.
+- **Changes on disk**: the inventory records a fingerprint: HEAD, `git status --porcelain=v2 --untracked-files=all`,
+  and the size and modification time of each listed file. The open view compares it on window focus and every 60 s
+  while visible. When it differs, the view shows "Changes on disk · Refresh" and the diff stays as it is.
+- **Open in editor** opens the file in the worktree's folder, not the clone's, and skips the PR-head check. Chat and
+  suggestions refuse local files with a message: chat arrives with Explain in phase 4.
+
+### For phases 3–5
+
+- Renderer API: `getLocalWorkChanges({ repo, path, scope, base })` returns `LocalChanges`.
+  `getLocalWorkState(repo, path)` returns the fingerprint. `getLocalWorkBases(repo, path)` returns
+  `{ defaultBranch, parent, commits, mergeBase }`.
+- `localSubject(changes)` builds the subject. `openPrForBranch(knownPrs, repo, branch)` links a worktree to its PR,
+  which phase 3 needs for the PR row badge. `worktreeSummary(worktree)` gives the badge text ("3 unpushed · 2
+  uncommitted").
+- `LocalChanges.local.from`, `head`, `branch` and `baseLabel` describe the comparison an explanation covers
+  (phase 4). `local.state` is the staleness key for the "files changed since" banner.

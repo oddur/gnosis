@@ -1634,9 +1634,32 @@ if (new URLSearchParams(location.search).has('local-work')) {
       ] },
     ],
   };
-  const fixtureLocalWork = { refreshes: [] as string[] };
+  const fixtureLocalWork = { refreshes: [] as string[], requests: [] as unknown[], state: 'disk-1' };
   Object.assign(window, { fixtureLocalWork });
+  // A worktree's changes, as main's Local work reader returns them (src/local-work-changes.ts).
+  const localChanges = (request: import('../../lib/local-work-base').LocalChangesRequest): import('../../lib/local-work-base').LocalChanges => {
+    fixtureLocalWork.requests.push(request);
+    const branch = request.scope === 'branch';
+    const from = branch ? (request.base.kind === 'commit' ? request.base.sha : head('9')) : head('b');
+    const baseLabel = !branch ? 'HEAD' : request.base.kind === 'commit' ? (request.base.label ?? request.base.sha.slice(0, 7)) : request.base.kind === 'branch' ? request.base.ref : request.base.kind === 'pr' ? `${request.base.branch} (PR #${request.base.number})` : 'origin/main';
+    const worker = { path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'local-worker-v1', blobSha: head('7'), patch: '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;' };
+    const files = branch
+      ? [worker, { path: 'src/new.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'local-new-v1', blobSha: head('6') }, { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 2, changeId: 'local-old-v1' }]
+      : [worker];
+    const url = `local:${request.path}#worktree`;
+    return {
+      version: 1, url, comparisonBase: from, fetchedAt: Date.now(), files,
+      metadata: { ...members[0], url, title: 'command-queue-backpressure', description: '', headBranch: 'command-queue-backpressure', baseBranch: baseLabel, baseSha: from, headSha: head(branch ? '5' : '4'), headRepo: request.repo, baseRepo: request.repo, changedFileCount: files.length, commitCount: 3 },
+      local: { repo: request.repo, path: request.path, scope: request.scope, base: request.base, baseLabel, from, head: head('b'), branch: 'command-queue-backpressure', state: fixtureLocalWork.state, totalFiles: files.length, warnings: [] },
+    };
+  };
   Object.assign(mocks, {
+    getLocalWorkChanges: (request: import('../../lib/local-work-base').LocalChangesRequest) => Promise.resolve(localChanges(request)),
+    getLocalWorkState: () => Promise.resolve(fixtureLocalWork.state),
+    getLocalWorkBases: () => Promise.resolve({ defaultBranch: 'origin/main', parent: { branch: 'retry-limits', ahead: 1 }, commits: [
+      { sha: head('b'), subject: 'Bound the command queue', date: date },
+      { sha: head('8'), subject: 'Measure queue depth', date: date },
+    ] }),
     getLocalWork: () => Promise.resolve(localWork),
     refreshLocalWork: (reason: string) => {
       fixtureLocalWork.refreshes.push(reason);

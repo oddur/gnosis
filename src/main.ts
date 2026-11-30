@@ -128,6 +128,10 @@ import type { CommitSelection } from '../lib/pr-commits';
 import { createPrChangesService } from './pr-changes-service';
 import { createLocalCloneStore } from './local-clone-store';
 import { createLocalWorkService } from './local-work-service';
+import { createLocalWorkChanges } from './local-work-changes';
+import { validBase, type LocalChangesRequest } from '../lib/local-work-base';
+import { isWorktreeUrl } from '../lib/local-url';
+import { pathFileKinds } from '../lib/file-kinds';
 import { createConflictStatsStore } from './conflict-stats-store';
 import { validChoice } from '../lib/conflict-stats';
 import { localClones } from '../lib/local-clone';
@@ -1939,7 +1943,7 @@ ipcMain.handle('open-external', (_event, url: string) => {
 });
 
 // Open in editor (#405 phase 2): the editor and its command come from the saved preferences, never from the renderer.
-const openInEditor = createOpenInEditor({
+const editorDeps: Parameters<typeof createOpenInEditor>[0] = {
   clonePath: (repo) => localClones.status().find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())?.path,
   preference: () => editorPreference(loadPreferences()),
   realpath: (file) => fs.promises.realpath(file),
@@ -1973,8 +1977,18 @@ const openInEditor = createOpenInEditor({
       return response === 0;
     },
   }),
+};
+const openInEditor = createOpenInEditor(editorDeps);
+ipcMain.handle('open-in-editor', (_event, request: unknown) => {
+  const folder = request && typeof request === 'object' ? (request as { worktree?: unknown }).worktree : undefined;
+  if (folder === undefined) return openInEditor(request);
+  // A Local work worktree: that folder stands in for the clone, and there is no PR head to compare.
+  const rest = { ...(request as Record<string, unknown>) };
+  delete rest.worktree;
+  delete rest.headSha;
+  const listed = knownWorktree(rest.repo, folder);
+  return createOpenInEditor({ ...editorDeps, clonePath: () => listed })(rest);
 });
-ipcMain.handle('open-in-editor', (_event, request: unknown) => openInEditor(request));
 
 ipcMain.handle('open-logs-directory', () => {
   const logsDir = getLogsDir();
@@ -2513,6 +2527,27 @@ ipcMain.handle('local-work-refresh', (_event, reason: unknown) => {
 });
 app.on('browser-window-focus', () => void localWork.refresh('focus'));
 app.on('will-quit', () => localWork.dispose());
+// A worktree as a `local` subject (phase 2): only folders main listed as a linked clone's worktree are read.
+const localChanges = createLocalWorkChanges();
+function knownWorktree(repo: unknown, folder: unknown) {
+  if (typeof repo !== 'string' || typeof folder !== 'string') throw new Error('Invalid worktree.');
+  const listed = localWork.snapshot().repos.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())
+    ?.worktrees.find((entry) => path.resolve(entry.path) === path.resolve(folder) && entry.prunable === undefined);
+  if (!listed) throw new Error('This worktree is not listed under Local work. Refresh Local work and try again.');
+  return listed.path;
+}
+const withKinds = <T extends import('../lib/pr-changes').PrChanges>(snapshot: T): T => ({
+  ...snapshot,
+  fileKinds: Object.fromEntries(snapshot.files.map((file) => [file.path, pathFileKinds(file.path)])),
+});
+ipcMain.handle('local-work-changes', async (_event, request: LocalChangesRequest) => {
+  const base = validBase(request?.base);
+  if (!base || (request.scope !== 'branch' && request.scope !== 'uncommitted')) throw new Error('Invalid comparison.');
+  const folder = knownWorktree(request.repo, request.path);
+  return withKinds(await localChanges.read({ repo: request.repo, path: folder, scope: request.scope, base }));
+});
+ipcMain.handle('local-work-state', async (_event, repo: unknown, folder: unknown) => (await localChanges.fingerprint(knownWorktree(repo, folder))).state);
+ipcMain.handle('local-work-bases', (_event, repo: unknown, folder: unknown) => localChanges.bases(knownWorktree(repo, folder)));
 
 ipcMain.handle('pick-repo-dir', async (): Promise<string | null> => {
   const win = windowSet.focused() ?? appWindows().at(0);
@@ -4855,6 +4890,7 @@ async function classifySnapshot(client: ReturnType<typeof changesClient>, snapsh
   return { ...snapshot, fileKinds: await fileClassifications.read(client, snapshot) };
 }
 ipcMain.handle('file-classifications', async (_event, request: PrFileRequest) => {
+  if (isWorktreeUrl(request.url)) return {};
   const client = changesClient();
   const { snapshot } = await (request.stackComparison ? stackChanges : request.comparison ? prCommits : prChanges).find(client, request);
   return fileClassifications.read(client, snapshot);
@@ -5905,6 +5941,7 @@ const markdownReview = createMarkdownReviewService(path.join(__dirname, 'markdow
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
 app.on('will-quit', () => markdownReview.dispose());
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {
+  if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: false });
   const mode = inspectionMode(raw);
   // Predictions never download LFS objects.
   if (mode.predicted && request.downloadLfs) throw new Error('Predictions do not download LFS objects.');
@@ -5912,6 +5949,7 @@ ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown =
 });
 // Context gaps reveal lines from the after side only: one read, none when its blob is cached (#299).
 ipcMain.handle('pr-change-file-after', (_event, request: PrFileRequest, raw: unknown = false) => {
+  if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: true }).then((value) => value.after);
   const mode = inspectionMode(raw);
   const afterOnly = { ...request, downloadLfs: false, afterOnly: true };
   return inspectionPriority(mode, async () => (await (request.stackComparison ? stackChanges : request.comparison ? prCommits : prChanges).content(changesClient(), afterOnly, inspectionPrefetchGuard(mode))).after);
@@ -5926,6 +5964,7 @@ ipcMain.handle('pr-changes-revision', (_event, url: string) => prChanges.revisio
  * give an error and no lines.
  */
 handleInteractive('draft-pr-suggestion', async (_event, request: SuggestionDraftRequest): Promise<SuggestionDraftResult> => {
+  if (isWorktreeUrl(request.url)) throw new Error('Suggestions are for PR comments. Edit the file in your editor instead.');
   const invalid = suggestionDraftProblem(request);
   if (invalid) throw new Error(invalid);
   if (request.comparison || request.stackComparison) throw new Error('Suggestions go on the PR’s own diff.');
@@ -6011,6 +6050,7 @@ handleInteractive('draft-pr-suggestion', async (_event, request: SuggestionDraft
   }
 });
 handleInteractive('ask-pr-file', async (_event, request: FileChatRequest) => {
+  if (isWorktreeUrl(request.url)) throw new Error('Chat about local work is not available yet. Open the file in your editor instead.');
   if (!request.question.trim() || request.question.length > 20000)
     throw new Error('Enter a question under 20,000 characters.');
   const run = beginChat(_event, request.requestId);

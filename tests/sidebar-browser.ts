@@ -171,6 +171,19 @@ void app.whenReady().then(async () => {
     await click(queueRow);
     await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
     assert.equal(await js("document.querySelector('.local-workspace h1').textContent"), 'command-queue-backpressure');
+    // Phase 2: the worktree's changes render in Changes. Branch scope by default, then Uncommitted.
+    await wait("!!document.querySelector('.local-workspace .local-base-trigger')");
+    await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 3 files viewed'");
+    assert.equal(await js("document.querySelector('.local-base-name').textContent"), 'origin/main');
+    assert.equal(await js("!!document.querySelector('.local-base-suggestion')"), true, 'the local parent branch is suggested');
+    await js("Array.from(document.querySelectorAll('.local-workspace .stack-changes-switch button')).find(b=>b.textContent==='Uncommitted').click()");
+    await wait("window.fixtureLocalWork.requests.at(-1).scope==='uncommitted'");
+    await wait("document.querySelector('.local-workspace .changes-progress')?.textContent==='0 / 1 file viewed'");
+    // Changes on disk are offered, never re-rendered under the reader.
+    await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
+    await wait("!!document.querySelector('.local-on-disk')");
+    await js("document.querySelector('.local-on-disk button').click()");
+    await wait("!document.querySelector('.local-on-disk')");
     await click('.local-workspace-back');
     await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
     console.log(

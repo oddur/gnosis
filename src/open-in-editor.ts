@@ -39,7 +39,7 @@ export function position(value: unknown, name: string): number {
 }
 
 /** The request as main accepts it. Anything a renderer sends is checked again here. */
-export function validateRequest(raw: unknown): Required<Omit<OpenInEditorRequest, 'headRepo' | 'headSha'>> &
+export function validateRequest(raw: unknown): Required<Omit<OpenInEditorRequest, 'headRepo' | 'headSha' | 'worktree'>> &
   Pick<OpenInEditorRequest, 'headRepo' | 'headSha'> {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const repoName = (value: unknown) =>

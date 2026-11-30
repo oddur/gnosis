@@ -210,7 +210,7 @@ export function subjectDocuments(item: QueueItem): SearchDocument[] {
   docs.push({
     ...common,
     id: `subject:${s.id}`,
-    kind: s.kind,
+    kind: s.kind === 'stack' ? 'stack' : 'pr',
     title: s.title,
     preview: item.briefing?.summary || descriptions.join('\n\n'),
     text: [...s.members.map(memberLine), ...descriptions].join('\n'),
@@ -322,7 +322,7 @@ export function reviewDocuments(
     docs.push({
       ...common,
       id: `review:${entry.id}`,
-      kind: subject?.kind ?? 'pr',
+      kind: subject?.kind === 'stack' ? 'stack' : 'pr',
       title: entry.prTitle,
       text: `${review.prDescription}\n${review.summary}`,
       destination: subject

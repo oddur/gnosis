@@ -1303,6 +1303,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
 
   const originName = overviewOpen ? 'Overview' : savedView ? 'Saved reviews' : activeQueueView?.name ??
     ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'Review requests', updated: 'Updated PRs', stacks: 'Stacks', other: 'Other changes', response: 'Needs my response' }[section]);
+  // Every PR the workbench knows, so an open worktree finds its branch's open PR and that PR's base.
+  const knownPrs = useMemo(
+    () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
+    [worktree, queue.items, queue.starredItems, queue.stacks]
+  );
   const localWorkCurrent = useMemo(() => {
     if (!worktree) return undefined;
     const open = localWork?.repos.find((repo) => repo.repo.toLowerCase() === worktree.repo.toLowerCase())?.worktrees.find((entry) => entry.path === worktree.path);
@@ -2007,6 +2012,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           target={worktree}
           snapshot={localWork}
           origin={originName}
+          knownPrs={knownPrs}
+          preferences={prefs}
           onBack={() => setWorktree(null)}
         />
       )}
