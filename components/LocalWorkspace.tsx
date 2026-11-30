@@ -29,8 +29,7 @@ import {
   type LocalScope,
   type LocalWorkBases,
 } from '../lib/local-work-base';
-import { registerChangeProgress } from '../lib/file-view-progress';
-import { forgetInspection } from '../lib/inspection-cache';
+import { registerSharedChangeProgress } from '../lib/file-view-progress';
 import type { QueueItem, ReviewMember, ReviewSubject } from '../lib/workbench';
 import type { GenerateReviewRequest, Preferences, ReviewGuide } from '../lib/types';
 import type { LocalWorkTarget } from './LocalWorkNav';
@@ -40,6 +39,10 @@ import { loadExplanation } from '../lib/explanation-workspace';
 import { worktreeUrl } from '../lib/local-url';
 import { changedSince, explainedFiles } from '../lib/local-explanation';
 import type { ChangesInitialFile } from './PrChangesView';
+import { PrScopeSwitch } from './PrScopeSwitch';
+import { sharedViewedKeys, type PrScope } from '../lib/local-pr-link';
+import { forgetInspection, inspectionData } from '../lib/inspection-cache';
+import { currentChanges } from '../lib/moved-symbols-plan';
 
 /** What the Explain action sends to the Explain dialog: the worktree's Branch scope, and Update's previous explanation. */
 export type LocalExplainRequest = (
@@ -47,7 +50,6 @@ export type LocalExplainRequest = (
   localWork: NonNullable<GenerateReviewRequest['localWork']>,
   previousReviewId?: string
 ) => Promise<boolean>;
-
 /** How often an open worktree checks whether its changes on disk moved, while the window is visible. */
 const DISK_CHECK_MS = 60_000;
 const message = (reason: unknown) =>
@@ -95,10 +97,14 @@ export function LocalWorkspace({
   prsLoaded = true,
   preferences,
   onBack,
+  embedded,
   onExplain,
   onShowActivity,
 }: {
-  /** Opens the Explain dialog (docs/local-work.md, items 6 and 7). Without it, the Explanation tab is not offered. */
+  /**
+   * Opens the Explain dialog (docs/local-work.md, items 6 and 7). Only a standalone worktree offers it: embedded in a
+   * PR, the PR's own Explanation tab applies, and the local scopes show Changes only.
+   */
   onExplain?: LocalExplainRequest;
   onShowActivity?: () => void;
   target: LocalWorkTarget;
@@ -110,16 +116,25 @@ export function LocalWorkspace({
   prsLoaded?: boolean;
   preferences: Preferences | null;
   onBack: () => void;
+  /**
+   * Phase 3: the worktree inside its open PR's Changes tab. The PR's workspace holds the header and tabs; this shows
+   * the local scope the PR's scope switch chose, and switches back to the PR.
+   */
+  embedded?: { pr: ReviewMember; scope: LocalScope; onScope: (scope: PrScope) => void };
 }) {
   const repo = snapshot?.repos.find((entry) => entry.repo.toLowerCase() === target.repo.toLowerCase());
   const worktree = repo?.worktrees.find((entry) => entry.path === target.path);
   const branch = worktree?.branch ?? worktree?.status?.branch;
   const [saved, setSaved] = useState(() => readSaved(target.path));
-  const scope = saved.scope ?? 'branch';
+  const scope = embedded?.scope ?? saved.scope ?? 'branch';
   const [bases, setBases] = useState<LocalWorkBases>();
   const [basesRead, setBasesRead] = useState(false);
   // The branch's open PR, once the base menu knows where the branch pushes (a stranger's fork never matches).
-  const livePr = basesRead ? openPrForBranch(knownPrs, target.repo, branch, bases?.upstreamRepo) : undefined;
+  const livePr = embedded
+    ? embedded.pr
+    : basesRead
+      ? openPrForBranch(knownPrs, target.repo, branch, bases?.upstreamRepo)
+      : undefined;
   const liveBase = livePr ? chooseBase(livePr) : undefined;
   // The PR base is pinned once per visit: a queue update never moves the diff under the reader; a change is offered.
   const [pinned, setPinned] = useState<LocalBase | null>();
@@ -163,8 +178,25 @@ export function LocalWorkspace({
       if (id !== request.current) return;
       // The revision is stable across edits: drop the contents read for the previous list before showing this one.
       forgetInspection([value.url]);
-      // Viewed keys on each file's content: register the aliases before the files show.
-      registerChangeProgress(value);
+      // Viewed keys on each file's content: register the aliases before the files show. Inside its PR, a file that
+      // reads exactly as the PR shows it keeps the PR's mark, when the PR's file list is at hand.
+      // Only the PR's current revision: the cache's latest entry for its url may be an older head.
+      const prChanges = embedded && currentChanges(embedded.pr, inspectionData.peekChanges);
+      registerSharedChangeProgress(value, sharedViewedKeys(value, prChanges || undefined));
+      if (embedded && !prChanges)
+        void inspectionData
+          .readChanges(embedded.pr, false, true)
+          .then((read) => {
+            if (id === request.current)
+              registerSharedChangeProgress(
+                value,
+                sharedViewedKeys(
+                  value,
+                  currentChanges(embedded.pr, () => read)
+                )
+              );
+          })
+          .catch(() => {});
       setChanges(value);
       setLoadedKey(key);
       setOnDisk(false);
@@ -350,9 +382,16 @@ export function LocalWorkspace({
   const parent = bases?.parent;
   const suggestParent = scope === 'branch' && parent && !saved.base && base.kind !== 'pr';
   const pr = prBase;
-  const choose = (next: LocalBase | undefined) => save({ ...saved, scope: 'branch', base: next });
+  const choose = (next: LocalBase | undefined) => {
+    if (embedded) {
+      save({ ...saved, base: next });
+      embedded.onScope('branch');
+    } else save({ ...saved, scope: 'branch', base: next });
+  };
 
-  const scopeSwitch = (
+  const scopeSwitch = embedded ? (
+    <PrScopeSwitch scope={scope} onChange={embedded.onScope} />
+  ) : (
     <div className="stack-changes-switch" role="group" aria-label="Compare">
       <Button
         size="sm"
@@ -454,8 +493,96 @@ export function LocalWorkspace({
           Compare against {parent.branch}?
         </Button>
       )}
+      {embedded && (
+        <span
+          className="local-comments-off"
+          title="Local lines aren’t on GitHub, so comments and suggestions are off here. Switch to PR to comment."
+        >
+          Comments: PR scope only
+        </span>
+      )}
     </>
   );
+  const notices = (onDisk || prMoved || (!!shown && !!error) || !!shown?.local.warnings.length) && (
+    <div className="local-workspace-notices">
+      {onDisk && (
+        <div className="changes-notice local-on-disk" role="status">
+          <span>
+            <strong>Changes on disk</strong> These files changed since you opened them.
+          </span>
+          <button disabled={loading} onClick={() => void load()}>
+            <RefreshCw size={13} aria-hidden="true" className={loading ? 'animate-spin' : undefined} />
+            Refresh
+          </button>
+        </div>
+      )}
+      {shown && error && (
+        <div className="changes-notice" role="alert">
+          <span>
+            <strong>Couldn’t refresh</strong> {error} Showing the changes as they were.
+          </span>
+        </div>
+      )}
+      {prMoved && (
+        <div className="changes-notice" role="status">
+          <span>
+            {liveBase?.kind === 'pr'
+              ? `This branch’s PR now targets ${liveBase.branch} (PR #${liveBase.number}).`
+              : 'This branch no longer has an open PR.'}
+          </span>
+          <button onClick={() => setPinned(liveBase ?? null)}>
+            {liveBase?.kind === 'pr' ? 'Compare against it' : 'Compare against the default branch'}
+          </button>
+        </div>
+      )}
+      {shown?.local.warnings.map((warning) => (
+        <p className="changes-notice" role="status" key={warning}>
+          {warning}
+        </p>
+      ))}
+    </div>
+  );
+  const body = (
+    <div
+      className="pr-changes-tab local-workspace-changes"
+      {...(embedded
+        ? {}
+        : {
+            role: 'tabpanel',
+            id: 'local-panel-changes',
+            'aria-labelledby': 'local-tab-changes',
+            hidden: tab !== 'changes',
+          })}
+    >
+      {shown && subject && preferences ? (
+        <PrChangesView
+          key={`${subject.id}:${shown.local.scope}:${JSON.stringify(shown.local.base)}`}
+          subject={subject}
+          preferences={preferences}
+          local={{ snapshot: shown }}
+          toolbar={toolbar}
+          initialFile={embedded ? undefined : initialFile}
+        />
+      ) : error ? (
+        <div className="changes-empty" role="alert">
+          <strong>Can’t read this worktree</strong>
+          <p>{error}</p>
+          <Button variant="outline" size="sm" onClick={() => void load()}>
+            Try again
+          </Button>
+        </div>
+      ) : loading || !ready || (shown && !preferences) ? (
+        <LoadingState title="Reading local changes…" />
+      ) : null}
+    </div>
+  );
+  if (embedded)
+    return (
+      <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
+        {notices}
+        {body}
+      </div>
+    );
 
   return (
     <main className="pr-summary-page showing-changes local-workspace" data-local-workspace={target.path}>
@@ -520,45 +647,7 @@ export function LocalWorkspace({
           )}
         </div>
       </div>
-      {(onDisk || prMoved || (!!shown && !!error) || !!shown?.local.warnings.length) && (
-        <div className="local-workspace-notices">
-          {onDisk && (
-            <div className="changes-notice local-on-disk" role="status">
-              <span>
-                <strong>Changes on disk</strong> These files changed since you opened them.
-              </span>
-              <button disabled={loading} onClick={() => void load()}>
-                <RefreshCw size={13} aria-hidden="true" className={loading ? 'animate-spin' : undefined} />
-                Refresh
-              </button>
-            </div>
-          )}
-          {shown && error && (
-            <div className="changes-notice" role="alert">
-              <span>
-                <strong>Couldn’t refresh</strong> {error} Showing the changes as they were.
-              </span>
-            </div>
-          )}
-          {prMoved && (
-            <div className="changes-notice" role="status">
-              <span>
-                {liveBase?.kind === 'pr'
-                  ? `This branch’s PR now targets ${liveBase.branch} (PR #${liveBase.number}).`
-                  : 'This branch no longer has an open PR.'}
-              </span>
-              <button onClick={() => setPinned(liveBase ?? null)}>
-                {liveBase?.kind === 'pr' ? 'Compare against it' : 'Compare against the default branch'}
-              </button>
-            </div>
-          )}
-          {shown?.local.warnings.map((warning) => (
-            <p className="changes-notice" role="status" key={warning}>
-              {warning}
-            </p>
-          ))}
-        </div>
-      )}
+      {notices}
       {explanationVisited && !explanationItem && tab === 'explanation' && (
         <div className="changes-empty" role={error ? 'alert' : 'status'}>
           {error ? (
@@ -605,34 +694,7 @@ export function LocalWorkspace({
           />
         </div>
       )}
-      <div
-        className="pr-changes-tab local-workspace-changes"
-        role="tabpanel"
-        id="local-panel-changes"
-        aria-labelledby="local-tab-changes"
-        hidden={tab !== 'changes'}
-      >
-        {shown && subject && preferences ? (
-          <PrChangesView
-            key={`${subject.id}:${shown.local.scope}:${JSON.stringify(shown.local.base)}`}
-            subject={subject}
-            preferences={preferences}
-            local={{ snapshot: shown }}
-            toolbar={toolbar}
-            initialFile={initialFile}
-          />
-        ) : error ? (
-          <div className="changes-empty" role="alert">
-            <strong>Can’t read this worktree</strong>
-            <p>{error}</p>
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              Try again
-            </Button>
-          </div>
-        ) : loading || !ready || (shown && !preferences) ? (
-          <LoadingState title="Reading local changes…" />
-        ) : null}
-      </div>
+      {body}
     </main>
   );
 }

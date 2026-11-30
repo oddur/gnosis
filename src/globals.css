@@ -5611,6 +5611,17 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .local-base-commits code { font-family:var(--font-mono);font-size:var(--type-caption);color:var(--muted-foreground); }
 .local-base-subject { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .local-base-suggestion { color:var(--primary); }
+/* Phase 3, the PR link: a PR row's local badge and the local scopes inside the PR's Changes. */
+.local-pr-badge { display:inline-flex;align-items:center;gap:4px;flex-shrink:1;min-width:0;max-width:16rem;padding:1px 6px;border-radius:var(--radius);color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.4;white-space:nowrap; }
+.local-pr-badge > svg { flex-shrink:0; }
+.local-pr-badge > span { min-width:0;overflow:hidden;text-overflow:ellipsis; }
+.local-pr-badge:hover { color:var(--foreground);background:var(--muted); }
+.local-pr-badge:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+.queue-row-heading .local-pr-badge { margin-top:3px; }
+.morning-row-inner .local-pr-badge { flex:none;margin-right:8px; }
+@media (max-width:1100px) { .local-pr-badge > span { display:none; } }
+.pr-local-scope { flex:1;min-height:0;display:flex;flex-direction:column; }
+.local-comments-off { flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption); }
 
 /* One model/effort control, with a searchable model and direct effort choices. */
 .model-picker-trigger { display:flex;align-items:center;gap:10px;max-width:100%;min-width:0;min-height:34px;padding:6px 10px;border:1px solid var(--input);border-radius:5px;font-size:var(--type-control);background:var(--background); }

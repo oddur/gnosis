@@ -525,7 +525,7 @@ export function PrFileInspection({
   };
   const comments = useChangesComments({
     suggestionSource: contents?.lfs ? undefined : suggestionSource,
-    brief: briefSubject && {
+    brief: local ? undefined : briefSubject && {
       subjectId: briefSubject.id,
       pin: briefPin(briefSubject, entry.snapshot, entry.file),
       code: briefLineCode,

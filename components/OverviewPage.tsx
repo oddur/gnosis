@@ -36,6 +36,7 @@
  * assistive technology, and count changes are announced once by a polite live region. Rows are memoized on what they
  * show, so a sync tick that changes nothing renders nothing, and a moved row gets its focus back without scrolling.
  */
+import { LocalPrBadge } from './LocalPrBadge';
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { AlertCircle, ArrowDown, ArrowUp, ChevronRight, ListChecks, MessageSquare, Play, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
@@ -1551,6 +1552,8 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
       </span>
       {icon}
       {preview ? <PrPreviewTooltip url={preview.url} number={preview.number} title={preview.title}>{button}</PrPreviewTooltip> : button}
+      {/* Local work on the PR's branch (docs/local-work.md, phase 3): beside the title, so the columns stay aligned. */}
+      {preview && <LocalPrBadge url={preview.url} />}
       <span className="sr-only" id={descriptionId} data-overview-description>{description}</span>
       {/* One compact status cell: the check state, then the comments. */}
       {check && (

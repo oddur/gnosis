@@ -76,6 +76,8 @@ import { QueueSidebar, SidebarDestination } from '../../components/QueueSidebar'
 import { LocalWorkNav, LocalWorkRefresh, type LocalWorkTarget } from '../../components/LocalWorkNav';
 import { LocalWorkspace } from '../../components/LocalWorkspace';
 import { refreshLocalWork, useLocalWork } from '../../lib/use-local-work';
+import { linkPrWorktrees, linkedPrForWorktree, shownScope, type PrScope } from '../../lib/local-pr-link';
+import { LocalPrLinksContext, type LocalPrLinks } from '../../components/LocalPrBadge';
 import { SavedViewsNav, SaveViewControls } from '../../components/SavedQueueViews';
 import type { QueueViewAction } from '../../lib/saved-views';
 import { Popover } from 'radix-ui';
@@ -545,6 +547,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   }
   // Opening a PR or stack leaves the worktree.
   useEffect(() => { if (openedItem) setWorktree(null); }, [openedItem]);
+  // Phase 3: the scope the open PR's Changes shows, for the subject it was chosen on. Another PR shows the PR scope.
+  const [prScope, setPrScope] = useState<{ subjectId: string; scope: PrScope }>();
   // Activity does not hide portaled content, and updates to the hidden queue wait until it is shown.
   // So when a PR opens, hide the open filter popover at once and close it.
   if (filtersOpen && openedItem) setFiltersOpen(false);
@@ -667,6 +671,27 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     () => summarySource && itemWithLifecycle(summarySource, url => freshPr(statuses[url])),
     [summarySource, statuses]
   );
+  // PRs whose head branch is checked out in a linked clone's worktree (docs/local-work.md, phase 3).
+  const workspaceMembers = useMemo(() => workspaceItems.flatMap((item) => item.subject.members), [workspaceItems]);
+  const prLinks = useMemo(() => linkPrWorktrees(localWork, workspaceMembers), [localWork, workspaceMembers]);
+  const summaryLink = summaryItem?.subject.kind === 'pr' && summaryItem.subject.members.length === 1 ? prLinks.get(summaryItem.subject.members[0].url) : undefined;
+  const summaryScope = shownScope(prScope, summaryItem?.subject.id, !!summaryLink);
+  /** Opens a linked PR's Changes in a local scope: its row's badge, or its worktree in the sidebar. */
+  const openLocalPr = (url: string, scope: PrScope = 'branch') => {
+    const parent = workspaceItems.find((item) => item.subject.members.some((member) => member.url === url));
+    const member = parent?.subject.members.find((m) => m.url === url);
+    if (!parent || !member) return false;
+    const item = parent.subject.kind === 'stack' ? focusStackPr(parent, member) : parent;
+    setError(''); setFeedbackRequest(undefined); setWorktree(null);
+    setSelected(parent.subject.id);
+    setOpenedItem(item);
+    setOverviewTab('changes');
+    setPrScope({ subjectId: item.subject.id, scope });
+    return true;
+  };
+  const openLocalPrRef = useRef(openLocalPr);
+  openLocalPrRef.current = openLocalPr;
+  const localPrLinks = useMemo<LocalPrLinks>(() => ({ links: prLinks, open: (url) => void openLocalPrRef.current(url) }), [prLinks]);
   if (!summaryItem && !deferQueue) queueMounted.current = true;
   // A deferred queue renders while it is the page on screen; behind a PR or another page only once kept.
   const queueRendered = queueMounted.current || (!summaryItem && !(deferQueue && hidden));
@@ -1356,6 +1381,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setOpenedItem(next.item);
       setSelected(next.selected);
       setOverviewTab(next.tab === 'conflicts' ? 'summary' : next.tab);
+      setPrScope(next.item && next.localScope ? { subjectId: next.item.subject.id, scope: next.localScope } : undefined);
       queueScrollOffset.current = next.scroll;
       if (queueScrollElement) queueScrollElement.scrollTop = next.scroll;
       // Restore the active saved view through the local store, in the same write queue as filters.
@@ -1369,6 +1395,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       account: auth?.login ?? 'local', filters, savedView, savedQuery,
       viewId: queue.savedViews?.activeId ?? null, viewName: originName, muted: mutedOpen, snoozed: snoozedOpen, overview: overviewOpen, item: openedItem,
       tab: overviewTab, selected, scroll: queueScrollOffset.current,
+      ...(openedItem && prScope?.subjectId === openedItem.subject.id && prScope.scope !== 'pr' ? { localScope: prScope.scope } : {}),
     };
     historyLocation.current = location;
     onNavigationChange?.(location, mutedUrls);
@@ -1509,6 +1536,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       // check, first unviewed file or merge action.
       if (target.open?.tab === 'conflicts') setConflictsSubject(target.subject.subject.id);
       if (target.open?.tab) setOverviewTab(target.open.tab);
+      // Links name GitHub's lines: they open the PR scope.
+      setPrScope(undefined);
       const open = target.open;
       setLanding(open && (open.threadId || open.check || open.focus) ? { ...open, subjectId: target.subject.subject.id } : undefined);
       return;
@@ -1931,6 +1960,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
 
   return (
     <PrReadContext.Provider value={readContext}>
+    <LocalPrLinksContext.Provider value={localPrLinks}>
     <div className="workbench-home">
       {workspaceMenu}
       <UpdateBanner />
@@ -2008,6 +2038,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         onRetryStatus={() => { if (!statusRefreshing) setStatusAttempt((n) => n + 1); }}
         onAiSetup={() => openSettings('integrations')}
         onGitHubAuth={() => setAuthOpen(true)}
+        local={summaryLink && {
+          link: summaryLink,
+          snapshot: localWork,
+          scope: summaryScope,
+          onScope: (scope) => setPrScope({ subjectId: summaryItem.subject.id, scope }),
+        }}
         />
         </Suspense>
       )}
@@ -2068,6 +2104,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               snapshot={localWork}
               watchedRepos={prefs?.watchedRepos ?? []}
               onOpen={(target) => {
+                // A branch with an open PR is one subject with it: the PR, in the local branch scope.
+                const url = linkedPrForWorktree(prLinks, target.repo, target.path);
+                if (url && openLocalPr(url)) return;
                 closeSubject();
                 setWorktree(target);
               }}
@@ -2991,6 +3030,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         }}
       />
     </div>
+    </LocalPrLinksContext.Provider>
     </PrReadContext.Provider>
   );
 }

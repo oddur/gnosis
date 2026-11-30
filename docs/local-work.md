@@ -129,6 +129,41 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
 - `LocalChanges.local.from`, `head`, `branch` and `baseLabel` describe the comparison an explanation covers
   (phase 4). `local.state` is the staleness key for the "files changed since" banner.
 
+## Phase 3: the PR link
+
+- **One subject.** `linkPrWorktrees(snapshot, knownPrs)` (`lib/local-pr-link.ts`) maps each open PR to the worktree
+  its head branch is checked out in, through `openPrForBranch`. The status pass does not read where each branch
+  pushes, so only PRs whose head repository is the clone's repository link (a same-repository PR, or a clone of the
+  fork the PR comes from). A branch that pushes to a fork from an upstream clone does not link in v1.
+  Later: read each branch's upstream remote in the status pass (`LocalWorkBases.upstreamRepo` per worktree) and pass
+  it to `openPrForBranch`, so fork pushes link too.
+- **Badge.** The PR's queue row, a stack member's row and every Overview PR row show a quiet badge when the worktree
+  has work GitHub lacks: `prLocalBadge`, "2 unpushed · 1 uncommitted". It differs from `worktreeSummary` in one case:
+  a branch with no upstream has no unpushed count (its commits ahead of the default branch are mostly the PR's), so
+  it says "not at PR head" when HEAD is not the PR's head. No local work, no badge. Clicking the badge opens the PR's
+  Changes in the Local branch scope. Only the badge reads the links (`LocalPrLinksContext`), so a status pass
+  re-renders badges, not rows.
+- **Scope switch.** A linked PR's Changes header has PR / Local branch / Uncommitted (`PrScopeSwitch`). PR is the
+  PR view as before; it stays mounted while a local scope shows, so its place is kept. Local scopes render
+  `LocalWorkspace` in its `embedded` mode inside the PR's Changes tab, with the PR's base pinned as in phase 2 and the
+  same base menu. The sidebar's row for that worktree opens the PR in Local branch scope, not a separate local page.
+- **Comments.** PR scope keeps comments, drafts and the review. In local scopes every way to post is off: Comment,
+  Suggest change and the gutter's + are not shown, and briefs, drafted suggestions and chat's suggestion offers are
+  refused. The toolbar says "Comments: PR scope only", with the reason in its tooltip. The header's Review PR stays:
+  it reviews the PR on GitHub.
+- **Jumps and links.** A jump to a PR line (Checks, Feedback, Explanation, the first unviewed file) and any deep link
+  or notification open the PR scope: they name GitHub's lines. Deep links have no local scope.
+- **Tabs.** The scope belongs to the subject it was chosen on (`shownScope`). It is saved in the tab's location as
+  `HomeLocation.localScope` (absent for PR), so a tab and its history entries keep it, and a restored tab returns to
+  it. Another PR, or a PR whose worktree is gone, shows the PR scope.
+- **Viewed.** PR scope keeps PR keys. Local scopes keep phase 2's content keys, except that a local file that reads
+  exactly as the PR shows it shares the PR's mark (`sharedViewedKeys`): same path, status and old path, the local
+  diff starts at the PR's merge base (`local.from === comparisonBase`), and the working-tree content hash equals the
+  PR head's full blob SHA. It uses the PR's file list from the inspection cache, only for the revision now open (`currentChanges`), read in
+  the background otherwise. A mark carries into the PR's key only from the file's current local content, never from an
+  older version.
+  Anything else (Uncommitted, another base, an edited file, a deleted file) keeps its own key.
+
 ## Phase 4: explanations
 
 - **On demand.** The worktree's Explanation tab offers "Explain…". Nothing is briefed: local subjects never enter the
@@ -164,3 +199,6 @@ Phases: 1 discovery and sidebar; 2 the `local` subject and Changes; 3 the PR lin
   slices, a different base, and the single-shot path write everything again (fail closed).
 - **Reading.** The Explanation tab renders through `PrExplanation` and `ReviewPage`, like a PR. Comments and Submit
   review are off for worktree urls (line notes are phase 5).
+- **Only standalone worktrees explain.** Embedded in a linked PR (phase 3's local scopes), `LocalWorkspace` shows
+  Changes only: the PR has its own Explanation tab, which explains the PR as GitHub has it. A worktree without a PR
+  (or opened on its own) has the local Explanation tab.

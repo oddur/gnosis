@@ -302,10 +302,12 @@ export function restoreWorkspaceTabs(value: unknown, account: string): Workspace
       )
         return [];
       if (h.subjectId !== undefined && typeof h.subjectId !== 'string') return [];
+      const { localScope, ...rest } = h;
       tab = {
         ...tab,
         home: {
-          ...h,
+          ...rest,
+          ...(localScope === 'branch' || localScope === 'uncommitted' ? { localScope } : {}),
           account,
           filters: normalizeQueueFilters(h.filters),
           scroll: Number.isFinite(h.scroll) ? Math.max(0, h.scroll) : 0,

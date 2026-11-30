@@ -1626,6 +1626,8 @@ if (new URLSearchParams(location.search).has('local-work')) {
         { path: '/Users/dev/src/engine-wt/command-queue', branch: 'command-queue-backpressure', head: head('b'), main: false, detached: false, status: { ...clean, oid: head('b'), branch: 'command-queue-backpressure', upstream: 'origin/command-queue-backpressure', ahead: 3, behind: 0, changed: 2 }, base: { ref: 'origin/main', ahead: 5, behind: 0 } },
         { path: '/Users/dev/src/engine-wt/retry-limits', branch: 'retry-limits', head: head('c'), main: false, detached: false, status: { ...clean, oid: head('c'), branch: 'retry-limits', untracked: 1 }, base: { ref: 'origin/main', ahead: 2, behind: 1 } },
         { path: '/private/tmp/agent-7f3a', head: head('d'), main: false, detached: true, locked: '', status: { ...clean, oid: head('d'), changed: 4 }, base: { ref: 'origin/main', ahead: 1, behind: 0 } },
+        // Phase 3: PR #150's head branch, with work not on GitHub yet.
+        { path: '/Users/dev/src/engine-wt/fix-0', branch: 'fix-0', head: head('2'), main: false, detached: false, status: { ...clean, oid: head('2'), branch: 'fix-0', upstream: 'origin/fix-0', ahead: 2, behind: 0, changed: 1 }, base: { ref: 'origin/main', ahead: 4, behind: 0 } },
         { path: '/Users/dev/src/engine-wt/docs-refresh', branch: 'docs-refresh', head: head('e'), main: false, detached: false, status: { ...clean, oid: head('e'), branch: 'docs-refresh', upstream: 'origin/docs-refresh', ahead: 0, behind: 0 }, base: { ref: 'origin/main', ahead: 0, behind: 4 } },
         { path: '/Users/dev/src/engine-wt/gone', branch: 'gone', head: head('f'), main: false, detached: false, prunable: 'gitdir file points to non-existent location' },
       ] },
@@ -1634,6 +1636,11 @@ if (new URLSearchParams(location.search).has('local-work')) {
       ] },
     ],
   };
+  // The fixture's PRs date from 2026-10-22: keep them listed, so PR #150's row shows its local badge (phase 3).
+  if (!sessionStorage.getItem('fixture-inactivity-days')) prefs = { ...prefs, prInactivityDays: 0 };
+  // With ?overview, the Overview's PR #321 has local work too, so its Overview row shows the badge.
+  if (new URLSearchParams(location.search).has('overview'))
+    localWork.repos[0].worktrees.push({ path: '/Users/dev/src/engine-wt/branch-321', branch: 'branch-321', head: head('3'), main: false, detached: false, status: { ...clean, oid: head('3'), branch: 'branch-321', upstream: 'origin/branch-321', ahead: 0, behind: 0, untracked: 2 }, base: { ref: 'origin/main', ahead: 1, behind: 0 } });
   const fixtureLocalWork = { refreshes: [] as string[], requests: [] as unknown[], state: 'disk-1' };
   Object.assign(window, { fixtureLocalWork });
   // A worktree's changes, as main's Local work reader returns them (src/local-work-changes.ts).
@@ -1649,10 +1656,11 @@ if (new URLSearchParams(location.search).has('local-work')) {
       ? [worker, { path: 'src/new.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'local-new-v1', blobSha: head('6') }, { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 2, changeId: 'local-old-v1' }]
       : [worker];
     const url = `local:${request.path}#worktree`;
+    const localBranch = localWork.repos.flatMap((repo) => repo.worktrees).find((worktree) => worktree.path === request.path)?.branch ?? 'command-queue-backpressure';
     return {
       version: 1, url, comparisonBase: from, fetchedAt: Date.now(), files,
-      metadata: { ...members[0], url, title: 'command-queue-backpressure', description: '', headBranch: 'command-queue-backpressure', baseBranch: baseLabel, baseSha: from, headSha: head(branch ? '5' : '4'), headRepo: request.repo, baseRepo: request.repo, changedFileCount: files.length, commitCount: 3 },
-      local: { repo: request.repo, path: request.path, scope: request.scope, base: request.base, baseLabel, from, head: head('b'), branch: 'command-queue-backpressure', state: fixtureLocalWork.state, totalFiles: files.length, warnings: [] },
+      metadata: { ...members[0], url, title: localBranch, description: '', headBranch: localBranch, baseBranch: baseLabel, baseSha: from, headSha: head(branch ? '5' : '4'), headRepo: request.repo, baseRepo: request.repo, changedFileCount: files.length, commitCount: 3 },
+      local: { repo: request.repo, path: request.path, scope: request.scope, base: request.base, baseLabel, from, head: head('b'), branch: localBranch, state: fixtureLocalWork.state, totalFiles: files.length, warnings: [] },
     };
   };
   Object.assign(mocks, {
