@@ -11,14 +11,14 @@ on:
 permissions:
   contents: read
 
-# A newer push supersedes the older run on the same PR or on main. Each main commit contains every earlier
-# one (squash merges), so the newest run still checks them all, and the account's 5 concurrent macOS
-# runners are not spent on a commit that is already behind. A manual run, and a run for a label other than
-# `full-ci` or `native-ci`, get a group of their own: they don't cancel the run in progress.
+# A newer push to a PR supersedes the PR's older run. Every push to main finishes its run: the heavy suites run only
+# there, so each merged commit needs its own result (and a release needs the tagged commit's). A push to main, a manual
+# run, and a run for a label other than `full-ci` or `native-ci` (which runs nothing, see `changes`) get a group of
+# their own: they don't cancel another run, and nothing cancels them.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
-    (github.event_name == 'workflow_dispatch' ||
+    (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
     ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
     github.event.label.name != 'full-ci' && github.event.label.name != 'native-ci'))
     && format('-{0}', github.run_id) || '' }}
@@ -85,6 +85,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          STATE: ${{ github.event.pull_request.state }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           LISTED: ${{ steps.filter.outcome }}
@@ -100,6 +103,13 @@ jobs:
           # heavy: the full set. native: the macOS and Windows browser suites (heavy, or the native-ci label).
           heavy=true
           native_label=false
+          # A label change runs only for full-ci or native-ci on an open PR. Any other runs nothing: every job skips.
+          if [ "$EVENT" = pull_request ] && { [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; } &&
+            { [ "$STATE" = closed ] || { [ "$LABEL" != full-ci ] && [ "$LABEL" != native-ci ]; }; }; then
+            echo "The $LABEL label on a $STATE PR doesn't change what runs: nothing runs."
+            printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$EVENT" = pull_request ]; then
             if ! labels=$(gh api --paginate "repos/$REPO/issues/$PR/labels" --jq '.[].name'); then
               echo "Could not read the PR's labels: everything runs."
@@ -202,12 +212,12 @@ jobs:
           node scripts/run-browser-suites.mjs --verify 4 --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 2 --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
-      # A pull request with the full-ci label runs these too; the full suites run in `native-browser`.
+      # Only when `native-browser` doesn't run the full suites in this run.
       - name: Browser smoke (PR, macOS / Windows)
-        if: github.event_name == 'pull_request' && runner.os != 'Linux'
+        if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
         run: npm run test:browser-smoke
       - name: Native swipe navigation (PR, macOS)
-        if: github.event_name == 'pull_request' && runner.os == 'macOS'
+        if: github.event_name == 'pull_request' && runner.os == 'macOS' && needs.changes.outputs.native == 'false'
         run: node scripts/test-workbench.mjs --navigation-swipe
 
   browser:
@@ -340,7 +350,7 @@ jobs:
       - run: npm run prepare:mergiraf
       - name: Browser suites
         # Shared runners are about twice as slow as a quiet machine; see tests/perf-budget.ts. Hosted macOS runners
-        # vary much more from run to run, so they get more room; the Linux shards on every PR guard the exact budgets.
+        # vary much more from run to run, so they get more room; the Linux shards (full set) report the closest numbers.
         env:
           GNOSIS_PERF_BUDGET_SCALE: ${{ matrix.os == 'macos-latest' && '3' || '2' }}
         run: >-

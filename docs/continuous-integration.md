@@ -20,13 +20,13 @@ The table is for a change to the app; see [What each change runs](#what-each-cha
 - **`full-ci`** runs the full set on the PR, as on `main`. Add it to a PR that changes platform code, packaging, the browser suites or CI itself, or when you want the heavy results before the merge.
 - **`native-ci`** adds only the macOS and Windows browser suites to the light set, and runs every part, also for a docs-only PR. It is kept for older PRs and scripts; prefer `full-ci`.
 
-Adding or removing either label starts a new run that replaces the one in progress. Any other label starts a run that does not cancel the run in progress. The `changes` job reads the labels when it runs, so re-running all jobs after a label change also works. If it can't read them, everything runs.
+Adding or removing either label on an open PR starts a new run that replaces the one in progress. Any other label, and any label change on a closed PR, starts a run in which every job skips; it does not cancel the run in progress. The `changes` job reads the labels when it runs, so re-running all jobs after a label change also works. If it can't read them, everything runs.
 
 ### A red `main`
 
 The heavy suites first run on `main`, so a PR can merge green and still break `main`. **Fix a red `main`, or revert the PR that broke it, before you merge anything else.** Each merge after it hides which commit broke it, and a release needs a green `main` run on the tagged commit (see [Releases](#releases)).
 
-A new commit on a PR cancels that PR's obsolete Checks run. A newer push to `main` cancels the older run on `main` too: each commit contains every earlier one, so the newest run still checks them all.
+A new commit on a PR cancels that PR's obsolete Checks run. Every push to `main` finishes its run: the heavy suites run only there, so each merged commit gets its own result, and a later push doesn't cancel it.
 
 ## What each change runs
 
@@ -59,9 +59,9 @@ It uses the CI shards for this platform, opens the test windows no larger than t
 
 `npm run check:startup-bundle` builds the renderer and fails if the entry chunk, or a chunk it imports, contains `@pierre/diffs`, `@pierre/words`, `shiki`, `react-markdown` or `@xyflow`. These load with the screens that use them. It also fails if the review page loads `@xyflow`, and prints the size of each lazy screen. See [Startup](startup.md).
 
-`npm run test:browser-smoke` runs the explainer sandbox tests, review navigation tests, and command palette tests. These cover playback, isolation, mouse navigation, keyboard navigation, and search in Electron. `Check` on macOS and Windows runs it on a PR with `full-ci`, and on macOS also the native swipe navigation case. The full suites include that case.
+`npm run test:browser-smoke` runs the explainer sandbox tests, review navigation tests, and command palette tests. These cover playback, isolation, mouse navigation, keyboard navigation, and search in Electron. `Check` on macOS and Windows runs it, and on macOS also the native swipe navigation case, only on a PR whose run doesn't also run the macOS and Windows browser suites. Those suites include both.
 
-The existing `Check (ubuntu-latest)`, `Check (macos-latest)`, and `Check (windows-latest)` names remain stable for branch protection. Separate `Package (...)` jobs report installer-build failures without waiting for the browser suites.
+The `Check (ubuntu-latest)`, `Check (macos-latest)`, and `Check (windows-latest)` names stay stable. Only `Check (ubuntu-latest)` reports on a PR without `full-ci`: `Check (macos-latest)`, `Check (windows-latest)` and every `Package (...)` job don't appear there at all, so don't make them required checks. Separate `Package (...)` jobs report installer-build failures without waiting for the browser suites.
 
 ## Browser shards
 
@@ -127,7 +127,7 @@ These preview builds are unsigned and do not use signing, notarization, publishi
 
 ## Releases
 
-A pushed tag starts the Release workflow. It releases only a commit whose Checks run on `main` (a push run, which always has the full set) passed. `vX.Y.Z` publishes a stable release and `vX.Y.Z-beta.N` publishes a GitHub prerelease for the Pre-release update channel. See [Releasing](releasing.md).
+A pushed tag starts the Release workflow. It releases only a commit whose Checks run on `main` (a push run, which always has the full set) passed. Its `Free macOS runners` job then cancels the Checks runs still in flight, so the release's macOS build gets a runner. It never cancels the tagged commit's run, which has already passed. It warns for each `main` run it cancels: that is a later commit's only full run, so re-run it after the release. `vX.Y.Z` publishes a stable release and `vX.Y.Z-beta.N` publishes a GitHub prerelease for the Pre-release update channel. See [Releasing](releasing.md).
 
 ## Local checks
 

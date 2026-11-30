@@ -126,6 +126,9 @@ function decide(env: Record<string, string>, labels: string[] | 'fail') {
         GITHUB_OUTPUT: output,
         REPO: 'o/r',
         PR: '1',
+        ACTION: 'synchronize',
+        LABEL: '',
+        STATE: 'open',
         LISTED: 'success',
         SHARED: 'false',
         APP: 'true',
@@ -150,6 +153,13 @@ function decide(env: Record<string, string>, labels: string[] | 'fail') {
 void test('the changes job runs the light set on a PR, and the full set on main, for full-ci, and when labels fail', { skip: process.platform === 'win32' }, () => {
   const pr = { EVENT: 'pull_request' };
   const all = { app: 'true', site: 'true', extension: 'true' };
+  const none = { app: 'false', site: 'false', extension: 'false', heavy: 'false', native: 'false' };
+  const label = (name: string, state = 'open') => ({ ...pr, ACTION: 'labeled', LABEL: name, STATE: state });
+  assert.deepEqual(decide(label('bug'), ['bug', 'full-ci']), none, 'another label runs nothing');
+  assert.deepEqual(decide({ ...label('bug'), ACTION: 'unlabeled' }, ['full-ci']), none);
+  assert.deepEqual(decide(label('full-ci', 'closed'), ['full-ci']), none, 'nothing runs on a closed PR');
+  assert.deepEqual(decide(label('full-ci'), ['full-ci']), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
+  assert.deepEqual(decide({ ...label('native-ci'), ACTION: 'unlabeled' }, []), { heavy: 'false', app: 'true', site: 'false', extension: 'false', native: 'false' });
   assert.deepEqual(decide(pr, ['bug']), { heavy: 'false', app: 'true', site: 'false', extension: 'false', native: 'false' });
   assert.deepEqual(decide(pr, ['full-ci']), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
   assert.deepEqual(decide(pr, ['native-ci']), { heavy: 'false', ...all, native: 'true' });
