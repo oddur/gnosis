@@ -15,10 +15,20 @@ export interface LocalGitOptions {
   encoding?: 'utf8' | 'buffer';
   /** Written to the command's standard input, which is then closed. */
   input?: string;
+  /**
+   * A fetch: keep SSH from waiting on a prompt nobody sees (BatchMode), unless the reader configured their own SSH
+   * command (`GIT_SSH`, `GIT_SSH_COMMAND` or the repository's `core.sshCommand`, passed as `sshCommand`).
+   */
+  batchSsh?: { sshCommand?: string };
 }
 export type LocalGitRunner = (cwd: string, args: string[], options?: LocalGitOptions) => Promise<string>;
 
-export function localGitEnvironment(): NodeJS.ProcessEnv {
+/** Whether a fetch may set `GIT_SSH_COMMAND` to BatchMode: never over the reader's own SSH setup. */
+export function batchSshAllowed(env: NodeJS.ProcessEnv, sshCommand: string | undefined) {
+  return !env.GIT_SSH_COMMAND && !env.GIT_SSH && !sshCommand?.trim();
+}
+
+export function localGitEnvironment(batchSsh?: { sshCommand?: string }): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     GIT_TERMINAL_PROMPT: '0',
@@ -27,7 +37,7 @@ export function localGitEnvironment(): NodeJS.ProcessEnv {
     LC_ALL: 'C',
   };
   // A fetch must not wait on a passphrase or host-key prompt nobody sees.
-  if (!env.GIT_SSH_COMMAND) env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
+  if (batchSsh && batchSshAllowed(env, batchSsh.sshCommand)) env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;
   delete env.GIT_INDEX_FILE;
@@ -42,7 +52,7 @@ export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGit
       {
         cwd,
         encoding: 'buffer',
-        env: localGitEnvironment(),
+        env: localGitEnvironment(options.batchSsh),
         maxBuffer: options.maxBuffer ?? 64 * 1024 * 1024,
         timeout: options.timeout,
         signal: options.signal,

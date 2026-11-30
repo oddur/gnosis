@@ -92,6 +92,7 @@ export function LocalWorkspace({
   snapshot,
   origin,
   knownPrs,
+  prsLoaded = true,
   preferences,
   onBack,
   onExplain,
@@ -105,6 +106,8 @@ export function LocalWorkspace({
   origin: string;
   /** The PRs the workbench knows, to find this branch's open PR and its base. */
   knownPrs: readonly ReviewMember[];
+  /** The queue has loaded, so `knownPrs` is complete enough to pin the PR base. */
+  prsLoaded?: boolean;
   preferences: Preferences | null;
   onBack: () => void;
 }) {
@@ -120,12 +123,19 @@ export function LocalWorkspace({
   const liveBase = livePr ? chooseBase(livePr) : undefined;
   // The PR base is pinned once per visit: a queue update never moves the diff under the reader; a change is offered.
   const [pinned, setPinned] = useState<LocalBase | null>();
+  // Pin once the queue has loaded: before, a PR the queue will show is not known yet. A queue that never loads (not
+  // signed in) waits no more than a few seconds.
+  const [queueWaitOver, setQueueWaitOver] = useState(false);
   useEffect(() => {
-    if (basesRead && pinned === undefined) setPinned(liveBase ?? null);
-  }, [basesRead, liveBase?.kind === 'pr' ? liveBase.url : '']);
+    const timer = setTimeout(() => setQueueWaitOver(true), 4_000);
+    return () => clearTimeout(timer);
+  }, []);
+  useEffect(() => {
+    if (basesRead && pinned === undefined && (prsLoaded || queueWaitOver)) setPinned(liveBase ?? null);
+  }, [basesRead, prsLoaded, queueWaitOver, liveBase?.kind === 'pr' ? liveBase.url : '']);
   const prKey = (value: LocalBase | null | undefined) =>
     value?.kind === 'pr' ? `${value.url}\u0000${value.branch}` : '';
-  const prMoved = pinned !== undefined && !saved.base && prKey(liveBase) !== prKey(pinned);
+  const prMoved = scope === 'branch' && pinned !== undefined && !saved.base && prKey(liveBase) !== prKey(pinned);
   const prBase = pinned?.kind === 'pr' ? pinned : undefined;
   const base: LocalBase = saved.base ?? prBase ?? { kind: 'default' };
   const [changes, setChanges] = useState<LocalChanges>();
@@ -326,6 +336,11 @@ export function LocalWorkspace({
       update ? completedId : undefined
     );
   }
+  const heading = useRef<HTMLHeadingElement>(null);
+  // The reader lands on the worktree's name, as a PR's workspace lands on its title.
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
   const label = worktree
     ? worktreeLabel(worktree)
     : (changes?.metadata.title ?? target.path.split(/[\\/]/).pop() ?? target.path);
@@ -455,7 +470,7 @@ export function LocalWorkspace({
       <header className="pr-overview-heading">
         <div className="pr-heading-row">
           <div className="pr-title-with-star">
-            <h1 tabIndex={-1} title={label}>
+            <h1 ref={heading} tabIndex={-1} title={label}>
               <GitBranch size={18} aria-hidden="true" className="subject-icon" />
               <span className="pr-title-text">{label}</span>
             </h1>
@@ -614,7 +629,7 @@ export function LocalWorkspace({
               Try again
             </Button>
           </div>
-        ) : loading || !ready ? (
+        ) : loading || !ready || (shown && !preferences) ? (
           <LoadingState title="Reading local changes…" />
         ) : null}
       </div>

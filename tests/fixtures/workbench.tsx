@@ -1642,7 +1642,9 @@ if (new URLSearchParams(location.search).has('local-work')) {
     const branch = request.scope === 'branch';
     const from = branch ? (request.base.kind === 'commit' ? request.base.sha : head('9')) : head('b');
     const baseLabel = !branch ? 'HEAD' : request.base.kind === 'commit' ? (request.base.label ?? request.base.sha.slice(0, 7)) : request.base.kind === 'branch' ? request.base.ref : request.base.kind === 'pr' ? `${request.base.branch} (PR #${request.base.number})` : 'origin/main';
-    const worker = { path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'local-worker-v1', blobSha: head('7'), patch: '@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = 36;\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;' };
+    // After the disk changes (state disk-2) and a Refresh, worker.ts reads 37: same revision, new change id.
+    const edited = fixtureLocalWork.state !== 'disk-1';
+    const worker = { path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: edited ? 'local-worker-v2' : 'local-worker-v1', blobSha: head(edited ? '3' : '7'), patch: `@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = ${edited ? 37 : 36};\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;` };
     const files = branch
       ? [worker, { path: 'src/new.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'local-new-v1', blobSha: head('6') }, { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 2, changeId: 'local-old-v1' }]
       : [worker];
@@ -1666,6 +1668,15 @@ if (new URLSearchParams(location.search).has('local-work')) {
       return Promise.resolve(localWork);
     },
     onLocalWorkChanged: () => () => {},
+  });
+  const fixtureContents = mocks.getPrChangeFile;
+  Object.assign(mocks, {
+    getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
+      if (!request.url.startsWith('local:') || request.path !== 'src/worker.ts') return fixtureContents(request);
+      const before = Array.from({ length: 90 }, (_, i) => `const value${i} = ${i};`).join('\n');
+      const value = fixtureLocalWork.state !== 'disk-1' ? 37 : 36;
+      return Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: before.replace('value35 = 35', `value35 = ${value}`) } });
+    },
   });
   // A saved explanation of the command-queue worktree (docs/local-work.md, item 6), with files left out for privacy
   // and by you. `local-explained` shows it; the worktree's state then differs, so the banner counts what changed.

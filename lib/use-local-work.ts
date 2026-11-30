@@ -73,17 +73,21 @@ export function useLocalWork(shown: boolean): LocalWorkSnapshot | undefined {
 const HIDDEN_KEY = 'gnosis-local-work-hidden:v1';
 let hidden: ReadonlySet<string> | undefined;
 const hiddenListeners = new Set<() => void>();
-function readHidden(): ReadonlySet<string> {
-  if (hidden) return hidden;
+/** Every window shares the list: a write starts from what is saved now, and another window's write is picked up. */
+function loadHidden(): ReadonlySet<string> {
   try {
     const value = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]') as unknown;
-    hidden = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+    return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
   } catch {
-    hidden = new Set();
+    return hidden ?? new Set();
   }
-  return hidden;
 }
-function writeHidden(next: Set<string>) {
+function readHidden(): ReadonlySet<string> {
+  return (hidden ??= loadHidden());
+}
+function writeHidden(change: (current: Set<string>) => void) {
+  const next = new Set(loadHidden());
+  change(next);
   hidden = next;
   try {
     localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
@@ -92,21 +96,34 @@ function writeHidden(next: Set<string>) {
   }
   hiddenListeners.forEach((fn) => fn());
 }
+const onStorage = (event: StorageEvent) => {
+  if (event.key !== HIDDEN_KEY && event.key !== null) return;
+  hidden = loadHidden();
+  hiddenListeners.forEach((fn) => fn());
+};
 export function setWorktreeHidden(repo: string, path: string, value: boolean) {
-  const next = new Set(readHidden());
-  if (value) next.add(worktreeKey(repo, path));
-  else next.delete(worktreeKey(repo, path));
-  writeHidden(next);
+  writeHidden((next) => {
+    if (value) next.add(worktreeKey(repo, path));
+    else next.delete(worktreeKey(repo, path));
+  });
 }
 export function showHiddenWorktrees(repo: string) {
   const prefix = worktreeKey(repo, '');
-  writeHidden(new Set([...readHidden()].filter((key) => !key.startsWith(prefix))));
+  writeHidden((next) => {
+    for (const key of [...next]) if (key.startsWith(prefix)) next.delete(key);
+  });
 }
+export function subscribeHiddenWorktrees(listener: () => void) {
+  if (!hiddenListeners.size) window.addEventListener('storage', onStorage);
+  hiddenListeners.add(listener);
+  return () => {
+    hiddenListeners.delete(listener);
+    if (!hiddenListeners.size) window.removeEventListener('storage', onStorage);
+  };
+}
+export const hiddenWorktrees = readHidden;
 export function useHiddenWorktrees(): ReadonlySet<string> {
-  return useSyncExternalStore((listener) => {
-    hiddenListeners.add(listener);
-    return () => hiddenListeners.delete(listener);
-  }, readHidden);
+  return useSyncExternalStore(subscribeHiddenWorktrees, readHidden);
 }
 
 /** A small local toggle state that survives remounts within the session. */

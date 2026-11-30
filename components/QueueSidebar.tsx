@@ -123,7 +123,6 @@ export function QueueSidebar({
   views,
   tools,
   currentReview,
-  currentLocal,
   currentView,
   currentTool,
 }: {
@@ -136,7 +135,6 @@ export function QueueSidebar({
   views?: ReactNode;
   tools: ReactNode;
   currentReview?: string;
-  currentLocal?: string;
   currentView?: string;
   currentTool?: string;
 }) {
@@ -287,7 +285,6 @@ export function QueueSidebar({
           name="local"
           label="Local work"
           open={!layout.closed.includes('local')}
-          current={currentLocal}
           toggle={() => toggleSection('local')}
           action={localAction}
         >

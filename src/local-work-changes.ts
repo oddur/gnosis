@@ -52,6 +52,33 @@ export function newFilePatch(bytes: Buffer): { patch?: string; additions: number
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const sha1 = (value: unknown) => createHash('sha1').update(JSON.stringify(value)).digest('hex');
+/** The Git blob SHA of a working-tree path's raw bytes: a symlink's target, a file's contents (streamed). */
+export async function hashWorktreeFile(file: string): Promise<string | undefined> {
+  const stat = await fs.lstat(file).catch(() => undefined);
+  if (stat?.isSymbolicLink()) {
+    const target = await fs.readlink(file, { encoding: 'buffer' }).catch(() => undefined);
+    return target && blobSha(target);
+  }
+  if (!stat?.isFile()) return undefined;
+  const digest = createHash('sha1').update(`blob ${stat.size}\0`);
+  try {
+    const handle = await fs.open(file, 'r');
+    try {
+      let read = 0;
+      for await (const chunk of handle.createReadStream({ autoClose: false })) {
+        digest.update(chunk as Buffer);
+        read += (chunk as Buffer).length;
+      }
+      // Changed size while reading: not the file the header promised.
+      if (read !== stat.size) return undefined;
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return undefined;
+  }
+  return digest.digest('hex');
+}
 /** Git's blob SHA of these bytes. */
 export const blobSha = (bytes: Buffer) =>
   createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
@@ -77,6 +104,11 @@ export function createLocalWorkChanges(
   const limit = createLimiter(options.concurrency ?? 6);
   /** The inventories read, by url and revision, so file reads pin exactly what the list showed. */
   const snapshots = new Map<string, LocalChanges>();
+  /** When each kept list's read started: the newest start wins. */
+  const snapshotOrder = new Map<string, number>();
+  let reads = 0;
+  /** Working-tree file reads at once, so 3,000 untracked files never run out of file descriptors. */
+  const files_ = createLimiter(16);
   const run = (cwd: string, args: string[], okCodes?: number[]) =>
     limit(() => git(cwd, args, { timeout, okCodes, maxBuffer: 512 * 1024 * 1024 }));
   const tryRun = (cwd: string, args: string[]) =>
@@ -197,55 +229,43 @@ export function createLocalWorkChanges(
   }
 
   /**
-   * Each working-tree file's blob SHA as Git would store it, without writing objects. A symlink's blob is its target,
-   * hashed here (`git hash-object` would follow the link). Regular files go to one `git hash-object --stdin-paths`;
-   * if that fails, each file is hashed alone, so one bad path never drops the others. A path that cannot be hashed
-   * (gone, a folder, unreadable) has no entry: callers treat it as unpinned.
+   * Each working-tree file's content hash: the Git blob SHA of its raw bytes (a symlink's of its target), hashed here.
+   * No Git process and no `.gitattributes` filters (a clean filter such as Git LFS would copy files into the
+   * repository). Every working-tree file is pinned this way, in the list and in the read check alike. A path that
+   * cannot be read (gone, a folder, no permission) has no entry: callers treat it as unpinned.
    */
   async function hashFiles(cwd: string, files: string[]): Promise<Map<string, string>> {
     const result = new Map<string, string>();
-    const regular: string[] = [];
     await Promise.all(
-      files.map(async (file) => {
-        const stat = await fs.lstat(path.join(cwd, file)).catch(() => undefined);
-        if (stat?.isSymbolicLink()) {
-          const target = await fs.readlink(path.join(cwd, file), { encoding: 'buffer' }).catch(() => undefined);
-          if (target) result.set(file, blobSha(target));
-        } else if (stat?.isFile()) regular.push(file);
-      })
-    );
-    const alone = regular.filter((file) => file.includes('\n'));
-    const batch = regular.filter((file) => !file.includes('\n'));
-    if (batch.length) {
-      const out = await limit(() =>
-        git(cwd, ['hash-object', '--stdin-paths'], { timeout, input: batch.join('\n') + '\n' })
-      ).catch(() => undefined);
-      const lines = out?.split('\n').filter(Boolean) ?? [];
-      if (lines.length === batch.length) batch.forEach((file, index) => result.set(file, lines[index]));
-      else alone.push(...batch);
-    }
-    await Promise.all(
-      alone.map(async (file) => {
-        const sha = (await tryRun(cwd, ['hash-object', '--', file]))?.trim();
-        if (sha && /^[a-f\d]{40,64}$/.test(sha)) result.set(file, sha);
-      })
+      files.map((file) =>
+        files_(async () => {
+          const sha = await hashWorktreeFile(path.join(cwd, file));
+          if (sha) result.set(file, sha);
+        })
+      )
     );
     return result;
   }
 
   /** A new file's patch, made here rather than with one `git diff --no-index` per file. None for binary or large files. */
-  async function untrackedPatch(cwd: string, file: string): Promise<{ patch?: string; additions: number }> {
-    try {
-      const stat = await fs.lstat(path.join(cwd, file));
-      if (!stat.isFile() || stat.size > UNTRACKED_PATCH_BYTES) return { additions: 0 };
-      const bytes = await fs.readFile(path.join(cwd, file));
-      return newFilePatch(bytes);
-    } catch {
-      return { additions: 0 };
-    }
+  async function untrackedPatch(
+    cwd: string,
+    file: string
+  ): Promise<{ patch?: string; additions: number; unreadable?: true }> {
+    return files_(async () => {
+      try {
+        const stat = await fs.lstat(path.join(cwd, file));
+        if (!stat.isFile() || stat.size > UNTRACKED_PATCH_BYTES) return { additions: 0 };
+        return newFilePatch(await fs.readFile(path.join(cwd, file)));
+      } catch {
+        // Listed but unreadable (too many open files, permissions, gone): it lists unpinned and refuses to open.
+        return { additions: 0, unreadable: true };
+      }
+    });
   }
 
   async function read(request: LocalChangesRequest): Promise<LocalChanges> {
+    const order = ++reads;
     const cwd = path.resolve(request.path);
     const [head, branch, before] = await Promise.all([headOf(cwd), branchOf(cwd), fingerprint(cwd)]);
     const remote = await remoteOf(cwd, branch);
@@ -276,10 +296,10 @@ export function createLocalWorkChanges(
     // The same limit as a PR's file list: tracked changes first, then untracked files, in Git's order.
     const keptEntries = entries.slice(0, fileLimit);
     const keptUntracked = untracked.slice(0, Math.max(0, fileLimit - keptEntries.length));
-    const dirty = keptEntries
-      .filter((entry) => entry.status[0] !== 'D' && entry.newBlob === NULL_BLOB)
-      .map((entry) => entry.path);
-    const hashes = await hashFiles(cwd, [...dirty, ...keptUntracked]);
+    // Every working-tree side is hashed from its raw bytes, also where Git reports the index's blob: a filtered file's
+    // blob (CRLF, LFS pointer) is not its bytes on disk, and the read check hashes the bytes.
+    const present = keptEntries.filter((entry) => entry.status[0] !== 'D').map((entry) => entry.path);
+    const hashes = await hashFiles(cwd, [...present, ...keptUntracked]);
     const files: PrChangeFile[] = [];
     let section = 0;
     for (const entry of keptEntries) {
@@ -297,8 +317,7 @@ export function createLocalWorkChanges(
                 ? 'modified'
                 : undefined;
       if (!status) continue;
-      const after =
-        status === 'deleted' ? undefined : entry.newBlob !== NULL_BLOB ? entry.newBlob : hashes.get(entry.path);
+      const after = status === 'deleted' ? undefined : hashes.get(entry.path);
       // A file Git could not hash cannot be pinned: it lists, and opening it reads what is on disk now.
       files.push({
         path: entry.path,
@@ -320,8 +339,8 @@ export function createLocalWorkChanges(
     }
     const untrackedFiles = await Promise.all(
       keptUntracked.map(async (file): Promise<PrChangeFile> => {
-        const { patch, additions } = await untrackedPatch(cwd, file);
-        const after = hashes.get(file);
+        const { patch, additions, unreadable } = await untrackedPatch(cwd, file);
+        const after = unreadable ? undefined : hashes.get(file);
         return {
           path: file,
           status: 'added',
@@ -396,10 +415,17 @@ export function createLocalWorkChanges(
         untracked: keptUntracked,
       },
     };
-    snapshots.set(`${url}\u0000${from}\u0000${headSha}`, value);
+    // A slower read that started earlier never replaces a newer one's list at the same revision.
+    const key = `${url}\u0000${from}\u0000${headSha}`;
+    if ((snapshotOrder.get(key) ?? -1) > order) return value;
+    snapshotOrder.set(key, order);
+    snapshots.set(key, value);
     // Keep the last few per worktree: an open view's reads, and the one before a refresh.
     const mine = [...snapshots.keys()].filter((key) => key.startsWith(`${url}\u0000`));
-    for (const key of mine.slice(0, Math.max(0, mine.length - 4))) snapshots.delete(key);
+    for (const old of mine.slice(0, Math.max(0, mine.length - 4))) {
+      snapshots.delete(old);
+      snapshotOrder.delete(old);
+    }
     return value;
   }
 

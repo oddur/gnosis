@@ -18,7 +18,7 @@ import {
   type LocalWorktree,
 } from '../lib/local-work';
 import { createLocalWorkService } from '../src/local-work-service';
-import { createLimiter, type LocalGitRunner } from '../lib/local-work-git';
+import { batchSshAllowed, createLimiter, localGitEnvironment, type LocalGitRunner } from '../lib/local-work-git';
 
 const env: NodeJS.ProcessEnv = {
   ...process.env,
@@ -198,12 +198,14 @@ void test('refreshes coalesce: one pass at a time, one queued pass for everyone 
     if (args[0] === 'symbolic-ref') return 'origin/main\n';
     if (args[0] === 'status') return '# branch.oid ' + 'a'.repeat(40) + '\0# branch.head main\0';
     if (args[0] === 'rev-list') return '0\t0\n';
-    if (args[0] === 'fetch') return '';
+    if (args.includes('fetch')) return '';
     throw new Error(`unexpected ${args.join(' ')}`);
   };
   let clock = 0;
   const service = createLocalWorkService({ clones: () => [{ repo: 'o/r', path: '/r', remote: 'origin' }], git: fake, now: () => clock, fetchIntervalMs: 1_000, focusGapMs: 100 });
   const first = service.refresh('open');
+  // Past the focus gap, so the focus request is not dropped but joins the queued pass.
+  clock = 200;
   const second = service.refresh('manual');
   const third = service.refresh('focus');
   const poll = service.refresh('poll');
@@ -213,15 +215,16 @@ void test('refreshes coalesce: one pass at a time, one queued pass for everyone 
   await Promise.all([first, second, third]);
   assert.equal(service.passes(), 2, 'the three requests share one queued pass');
   // The open pass fetched (first fetch is due); the queued pass came from a manual refresh, so it fetched again.
-  assert.equal(calls.filter((args) => args[0] === 'fetch').length, 2);
+  assert.equal(calls.filter((args) => args.includes('fetch')).length, 2);
   gate = Promise.resolve();
-  clock = 50;
+  // The queued pass started at 200: a focus 50 ms later is dropped.
+  clock = 250;
   await service.refresh('focus');
   assert.equal(service.passes(), 2, 'focus right after a pass is dropped');
   clock = 500;
   await service.refresh('poll');
   assert.equal(service.passes(), 3);
-  assert.equal(calls.filter((args) => args[0] === 'fetch').length, 2, 'polls never fetch');
+  assert.equal(calls.filter((args) => args.includes('fetch')).length, 2, 'polls never fetch');
   service.dispose();
 });
 
@@ -275,10 +278,13 @@ void test('dispose stops queued Git work and publishes nothing more', async () =
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
   let disposedAt = -1;
+  let listing!: () => void;
+  const listed = new Promise<void>((resolve) => (listing = resolve));
   const calls: { args: string[]; aborted: boolean }[] = [];
   const fake: LocalGitRunner = async (_cwd, args, options) => {
     calls.push({ args, aborted: !!options?.signal?.aborted });
     if (args[0] === 'worktree') {
+      listing();
       await gate;
       return ['worktree /a', 'HEAD ' + 'a'.repeat(40), 'branch refs/heads/main', '', 'worktree /b', 'HEAD ' + 'b'.repeat(40), 'branch refs/heads/b', ''].join('\n');
     }
@@ -292,7 +298,8 @@ void test('dispose stops queued Git work and publishes nothing more', async () =
     onChange: () => published.push(calls.length),
   });
   const pass = service.refresh('open');
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  // The pass is inside its worktree listing, with the rest of its Git work queued behind it.
+  await listed;
   service.dispose();
   disposedAt = calls.length;
   const publishedBefore = published.length;
@@ -309,7 +316,7 @@ void test('a fork and its upstream sharing one clone folder keep their own defau
       if (args[0] === 'version') return 'git version 2.45.0\n';
       if (args[0] === 'worktree') return 'worktree /c\0HEAD ' + 'c'.repeat(40) + '\0branch refs/heads/main\0\0';
       if (args[0] === 'symbolic-ref') return `${/refs\/remotes\/([^/]+)\/HEAD/.exec(args[3])?.[1] ?? ''}/main\n`;
-      if (args[0] === 'fetch') {
+      if (args.includes('fetch')) {
         fetches.push(args);
         return '';
       }
@@ -347,7 +354,33 @@ void test('older Git: worktree list without -z, fetch without --no-write-fetch-h
     assert.equal(snapshot.repos[0].error, undefined);
     assert.equal(snapshot.repos[0].worktrees[0].branch, 'main');
     assert.ok(!calls.some((args) => args[0] === 'worktree' && args.includes('-z')), 'no -z before 2.36');
-    assert.equal(calls.find((args) => args[0] === 'fetch')?.includes('--no-write-fetch-head'), quiet);
+    assert.equal(calls.find((args) => args.includes('fetch'))?.includes('--no-write-fetch-head'), quiet);
     service.dispose();
   }
+});
+
+void test('a fetch uses SSH BatchMode only when the reader set no SSH command of their own', () => {
+  assert.equal(batchSshAllowed({}, undefined), true);
+  assert.equal(batchSshAllowed({}, ''), true);
+  assert.equal(batchSshAllowed({ GIT_SSH_COMMAND: 'ssh -i key' }, undefined), false);
+  assert.equal(batchSshAllowed({ GIT_SSH: '/usr/bin/plink' }, undefined), false);
+  assert.equal(batchSshAllowed({}, 'ssh -F ~/.ssh/work'), false);
+  assert.equal(localGitEnvironment().GIT_SSH_COMMAND, process.env.GIT_SSH_COMMAND, 'other commands never touch SSH');
+});
+
+void test('a background fetch turns off automatic gc and maintenance', async () => {
+  const calls: string[][] = [];
+  const fake: LocalGitRunner = (_cwd, args) =>
+    Promise.resolve().then(() => {
+      calls.push(args);
+      if (args[0] === 'version') return 'git version 2.45.0\n';
+      if (args[0] === 'worktree') return 'worktree /c\0HEAD ' + 'c'.repeat(40) + '\0branch refs/heads/main\0\0';
+      if (args[0] === 'symbolic-ref') return 'origin/main\n';
+      return '';
+    });
+  const service = createLocalWorkService({ clones: () => [{ repo: 'o/r', path: '/c', remote: 'origin' }], git: fake });
+  await service.refresh('manual');
+  const fetch = calls.find((args) => args.includes('fetch'));
+  assert.deepEqual(fetch?.slice(0, 5), ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch']);
+  service.dispose();
 });
