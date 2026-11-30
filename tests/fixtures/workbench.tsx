@@ -34,6 +34,7 @@ import { installSettledRegistry } from '../../lib/test-settled';
 import { createRoot } from 'react-dom/client';
 import { imageMocks } from './review-images';
 import { threadMocks } from './review-threads';
+import { QUEUE_LAYOUT_UNREAD, queueLayoutItems, queueLayoutSignals } from './queue-layout';
 import '../../src/globals.css';
 import { fixtureTheme } from './fixture-theme';
 import { applyTheme } from '../../lib/theme';
@@ -627,6 +628,9 @@ if (new URLSearchParams(location.search).has('stacks')) {
     items[index].attention = attention;
   }
 }
+// ?queue-layout: varied, recent PRs and a four-PR stack for reviewing the queue row layout (tests/fixtures/queue-layout.ts).
+const queueLayoutScenario = new URLSearchParams(location.search).has('queue-layout');
+if (queueLayoutScenario) items.push(...queueLayoutItems(members[0]));
 if (new URLSearchParams(location.search).has('pr-summary')) {
   const pr = items[1].subject.members[0];
   pr.description = `## Preserve queued messages across reconnects
@@ -894,7 +898,7 @@ let deepLinkSequence = 0;
 const unreadScenario = new URLSearchParams(location.search).has('unread');
 const fixtureReads: Record<string, PrReadState> = unreadScenario ? JSON.parse(sessionStorage.getItem('fixture-read-state') ?? 'null') ?? Object.fromEntries(items.flatMap(item => item.subject.members).map(member => {
   const versions = emptyReadVersions();
-  const unread = member.number === 121 || member.number === 152 ? ['commits' as const] : [];
+  const unread = member.number === 121 || member.number === 152 || (queueLayoutScenario && QUEUE_LAYOUT_UNREAD.includes(member.number)) ? ['commits' as const] : [];
   if (unread.length) versions.commits = 1;
   return [member.url, { url: member.url, headSha: member.headSha, versions, unread }];
 })) : {};
@@ -1351,6 +1355,10 @@ if (new URLSearchParams(location.search).has('shell-startup-failure')) {
     if (key === 'gnosis-queue-selection') throw new Error('Storage full');
     return write.call(this, key, value);
   };
+}
+if (queueLayoutScenario) {
+  const readSignals = mocks.getQueueSignals;
+  mocks.getQueueSignals = async requests => (await readSignals(requests)).map((value, i) => queueLayoutSignals(requests[i]) ?? value);
 }
 if (new URLSearchParams(location.search).has('checks')) {
   Object.assign(mocks, checksMocks());

@@ -169,6 +169,7 @@ One quiet 38px title bar row replaces the native title bar, tab strip, and works
 
 Explanation sections have 28px vertical and 24px horizontal padding, reduced to 24px and 20px in the stacked layout. Other review prose retains 20px vertical and 22px horizontal padding; code panes use 16px.
 Queue rows use 13px vertical padding, 14px on the left, and 20px on the right.
+A queue row is two lines. The title (with its labels) leads; below it, one quiet run of 12px muted text carries the plain facts (repository · #number opened … by author, or the stack's PR count and last update) with no chip fills or borders, and right-aligned cells carry the signals so they line up down the list: one status, then checks, then comments. The status is the one that most needs action (lib/queue-status.ts): problems lead, then good news; defaults most rows share, such as "No review required", show nothing and are read out after the lead and in its tooltip. When the line is short, the time gives way first, then the repository name; in a very narrow list the status and checks keep their icons and move their words to the tooltip.
 The spacing tokens cover common intervals. Existing optical adjustments mean this is not a strict grid.
 
 ## Elevation & Depth
