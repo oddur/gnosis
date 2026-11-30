@@ -144,6 +144,16 @@ export function wholeFileText(patch: string, side: 'after' | 'before'): string |
 }
 
 /**
+ * The side an added or deleted file's patch holds whole (`wholeFileText`), so nothing about that file needs reading;
+ * undefined for other files and for patches that are not the whole side. Changes parses that side from the patch, and
+ * background preparation skips the read, by this one rule.
+ */
+export function patchWholeSide(file: Pick<PrChangeFile, 'status' | 'patch'>): 'after' | 'before' | undefined {
+  const side = file.status === 'added' ? 'after' : file.status === 'deleted' ? 'before' : undefined;
+  return side && file.patch && wholeFileText(file.patch, side) !== undefined ? side : undefined;
+}
+
+/**
  * What a changed file's scopes need read, from its patch: the after side, or both sides when a hunk only deletes
  * lines (scopes of deleted lines come from the old tree). An added file needs its new side and a deleted file its old
  * one, which their patch already holds whole: they need a read only when it does not. Undefined for a file whose scopes
@@ -163,7 +173,7 @@ export function syntaxContentsPlan(
   if ((snapshot.fileKinds?.[file.path] ?? pathFileKinds(file.path)).generated.value) return;
   if (file.status === 'added' || file.status === 'deleted') {
     const side = file.status === 'added' ? 'after' : 'before';
-    if (wholeFileText(file.patch, side) !== undefined) return;
+    if (patchWholeSide(file)) return;
     const sign = side === 'after' ? '+' : '-';
     let characters = 0;
     for (const line of file.patch.split('\n')) if (line.startsWith(sign) || line.startsWith(' ')) characters += line.length;

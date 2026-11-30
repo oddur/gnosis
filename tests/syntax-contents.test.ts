@@ -6,6 +6,7 @@ import {
   permanentFailure,
   syntaxContentsDiagnostics,
   syntaxContentsPlan,
+  patchWholeSide,
   wholeFileText,
   syntaxReadMode,
   SYNTAX_CONTENTS_MAX_CHARACTERS,
@@ -658,4 +659,15 @@ void test('Failures say what ended them: a scope cap is not a moves read’s bud
   scheduler.prefetch('binary', [job('m4', { budget: { name: 'moves:other', limit: 5 } })], 1);
   await finish('m4', new Error('This binary file has no text preview'));
   assert.ok(heard.includes('m4:content'), heard.join(','));
+});
+
+void test('Which files hold a whole side in their patch, so neither Changes nor background preparation reads them', () => {
+  assert.equal(patchWholeSide(file('src/a.ts', '@@ -0,0 +1,2 @@\n+a\n+b', { status: 'added' })), 'after');
+  assert.equal(patchWholeSide(file('src/a.ts', '@@ -1,2 +0,0 @@\n-a\n-b', { status: 'deleted' })), 'before');
+  // Markdown and other languages alike: the rule is about the patch, not the grammar.
+  assert.equal(patchWholeSide(file('notes.rb', '@@ -0,0 +1 @@\n+x', { status: 'added' })), 'after');
+  assert.equal(patchWholeSide(file('src/a.ts', '@@ -0,0 +4,2 @@\n+a\n+b', { status: 'added' })), undefined, 'Some lines of the file');
+  assert.equal(patchWholeSide(file('src/a.ts', undefined, { status: 'added' })), undefined, 'GitHub left the patch out');
+  assert.equal(patchWholeSide(file('src/a.ts', '@@ -1,3 +1,3 @@\n a\n-b\n+c\n d')), undefined, 'A modified file');
+  assert.equal(patchWholeSide(file('src/a.ts', '@@ -0,0 +1,2 @@\n+a\n+b', { status: 'renamed' })), undefined, 'A renamed file');
 });

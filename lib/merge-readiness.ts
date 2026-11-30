@@ -11,6 +11,8 @@ export interface MergeReadiness {
   details: string[];
   checkedAt?: number;
   stale: boolean;
+  /** The tone GitHub's last answer had; `tone` turns muted once that answer is out of date. Undefined means `tone`. */
+  reportedTone?: 'success' | 'danger' | 'warning' | 'muted';
   blockedCount?: number;
   /**
    * GitHub reports BLOCKED, yet every requirement Gnosis can see is met: GitHub evaluates merge rules per account and
@@ -37,6 +39,10 @@ export const WORKFLOW_SCOPE_DETAIL =
   'Gnosis’s sign-in can’t update workflow files. If this PR changes GitHub Actions workflows, GitHub needs that permission to merge it. Sign in again to allow it.';
 /** GitHub allows the merge in these states, so the branch rules do not require an up-to-date branch. */
 const MERGE_ALLOWED = ['CLEAN', 'UNSTABLE', 'HAS_HOOKS'];
+
+/** Readiness as its badge words it: "Ready to merge", or "Ready to merge · Out of date" when stale. */
+export const readinessLabel = (readiness: MergeReadiness, staleLabel = 'Out of date') =>
+  `${readiness.label}${readiness.stale && readiness.label !== 'Readiness out of date' ? ` · ${staleLabel}` : ''}`;
 
 /** GitHub evaluates merge policy. Counts of approvals or passing checks cannot replace that decision. */
 export function mergeReadiness(
@@ -65,6 +71,7 @@ export function mergeReadiness(
     ...extra,
     label: stale && ready ? 'Readiness out of date' : label,
     tone: stale ? 'muted' : tone,
+    reportedTone: tone,
     ready: ready && !stale,
     details: stale ? [`Last reported: ${label}. Refresh status before relying on it.`, ...details] : details,
     checkedAt,

@@ -212,8 +212,9 @@ void app.whenReady().then(async () => {
           rows:[...o.querySelectorAll('.diff-outline-row')].map(r=>r.dataset.change+':'+r.querySelector('.diff-outline-go').textContent.trim()+':'+(r.querySelector('input').checked?'ticked':'open')),
           progress:o.querySelector('.diff-outline-end')?.textContent.trim()??null,height:Math.round(o.querySelector('.diff-outline-bar').getBoundingClientRect().height)}};
       // Every contents read, by path: added and deleted files read nothing, their patch is the file.
-      if(!window.navReads){window.navReads=[];for(const name of ['getPrChangeFile','getPrChangeFileAfter']){const read=window.electronAPI[name];
-        window.electronAPI[name]=(r,...rest)=>{window.navReads.push(r.path);return read(r,...rest)}}}
+      // By PR too: the queue prepares other PRs in the background, and in this fixture every PR lists the same files.
+      if(!window.navReads){window.navReads=[];window.navReadUrls=[];for(const name of ['getPrChangeFile','getPrChangeFileAfter']){const read=window.electronAPI[name];
+        window.electronAPI[name]=(r,...rest)=>{window.navReads.push(r.path);window.navReadUrls.push(r.url+' '+r.path);return read(r,...rest)}}}
       void 0`);
   const select = async (name: string) => {
     await js(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${JSON.stringify(name)}).click()`);
@@ -938,8 +939,12 @@ void app.whenReady().then(async () => {
       assert.ok(pinned.stuck && pinned.live === 'scope', `${w.file}: the one hunk's header pins and follows the reader`);
       assert.equal(pinned.crumbs.at(-1), w.innermost, `${w.file}: the pinned breadcrumb names where the reader is`);
     }
+    // Every read of these paths, by PR: the PR under review and the PRs the queue prepares in the background, which in
+    // this fixture list the same added and deleted files.
+    const wholeReads = await js<string[]>(`window.navReadUrls.filter(r=>${JSON.stringify(wholeFiles.map((w) => w.path))}.includes(r.split(' ')[1]))`);
+    console.log('Reads of added and deleted files, by PR:', JSON.stringify(wholeReads));
     assert.deepEqual(
-      await js<string[]>(`window.navReads.filter(p=>${JSON.stringify(wholeFiles.map((w) => w.path))}.includes(p))`),
+      wholeReads,
       [],
       'Added and deleted files read nothing: the patch is the file'
     );
