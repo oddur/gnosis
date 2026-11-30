@@ -278,6 +278,8 @@ declare global {
       getCachedCheckDetails: (target: CheckSelection) => Promise<CheckDetails | undefined>;
       getCheckDetails: (target: CheckSelection, options?: { force?: boolean }) => Promise<CheckDetails>;
       getCheckLog: (target: CheckSelection) => Promise<CheckLog>;
+      /** Starts a completed Actions job's log read when Checks selects it. Absent in fixtures. */
+      prefetchCheckLog?: (target: CheckSelection) => void;
       rerunChecks: (target: CheckSelection & { mode: 'failed' | 'all' }) => Promise<void>;
       getPrStatus: {
         /** The saved status for this head revision, or null. Never contacts GitHub. */
