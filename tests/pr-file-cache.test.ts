@@ -211,3 +211,23 @@ void test('a dropped file reads again, and a read in flight before the drop keep
   assert.deepEqual(cache.peekAfter(request), { kind: 'text', content: 'fresh' });
   assert.deepEqual(reads, ['both', 'after', 'after']);
 });
+
+void test('a held subject keeps its after sides while other PRs fill the after-side cache', async () => {
+  const side = { kind: 'text' as const, content: 'x' };
+  const cache = createPrFileCache(
+    () => Promise.reject(new Error('whole files are not read here')),
+    undefined,
+    () => Promise.resolve(side)
+  );
+  const at = (url: string, path: string) => ({ url, path, baseSha: 'b', headSha: 'h' });
+  const worktree = 'local:/wt#worktree';
+  const release = cache.hold(worktree);
+  await cache.readAfter(at(worktree, 'held.ts'));
+  await cache.readAfter(at('https://github.com/o/r/pull/9', 'early.ts'));
+  for (let i = 0; i < 450; i++) await cache.readAfter(at('https://github.com/o/r/pull/1', `f${i}.ts`));
+  assert.deepEqual(cache.peekAfter(at(worktree, 'held.ts')), side, 'the held worktree keeps its after side');
+  assert.equal(cache.peekAfter(at('https://github.com/o/r/pull/9', 'early.ts')), undefined, 'the oldest unheld one went');
+  release();
+  for (let i = 450; i < 900; i++) await cache.readAfter(at('https://github.com/o/r/pull/1', `f${i}.ts`));
+  assert.equal(cache.peekAfter(at(worktree, 'held.ts')), undefined, 'released, it is evicted like any other');
+});

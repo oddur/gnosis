@@ -464,7 +464,7 @@ export function createLocalWorkChanges(
    * A listed file's bytes on disk, exactly as the listing pinned them: refused when they no longer hash to the blob SHA
    * the caller's listing showed (a later read at the same revision may list other bytes).
    */
-  async function afterBytes(request: PrFileRequest): Promise<Buffer> {
+  async function afterBytes(request: PrFileRequest, maxBytes = Infinity): Promise<Buffer> {
     const { snapshot, file: entry } = find(request);
     const cwd = snapshot.local.path;
     const target = path.resolve(cwd, entry.path);
@@ -472,6 +472,8 @@ export function createLocalWorkChanges(
     if (entry.status === 'deleted') throw new Error('This file was deleted.');
     const stat = await fs.lstat(target).catch(() => undefined);
     if (!stat) throw new Error('This file changed on disk. Refresh to see the current changes.');
+    // Checked before reading: a large file is never read whole for a caller that would not keep it.
+    if (stat.size > maxBytes) throw new Error('This file is too large to keep.');
     // A file the list could not pin is never shown: there is nothing to check its bytes against.
     if (!entry.blobSha)
       throw new Error('Gnosis could not read this file when it listed the changes. Refresh to try again.');

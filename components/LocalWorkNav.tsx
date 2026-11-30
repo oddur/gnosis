@@ -168,7 +168,9 @@ function LocalWorkRepoGroup({
         title={`${repo.repo} · ${repo.clonePath}`}
         onClick={() => setRepoCollapsed(repo.repo, !collapsed)}
         onKeyDown={(event) => {
-          // As a tree's row: Left folds the repository, Right opens it.
+          // As a tree's row: Left folds the repository, Right opens it. With a modifier (Alt+Left goes back) the keys
+          // are not this row's.
+          if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
           if (event.key === 'ArrowLeft' && !collapsed) setRepoCollapsed(repo.repo, true);
           else if (event.key === 'ArrowRight' && collapsed) setRepoCollapsed(repo.repo, false);
           else return;

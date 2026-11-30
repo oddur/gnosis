@@ -541,6 +541,8 @@ export interface SendSlideChatRequest {
   revision?: { baseSha?: string; headSha?: string };
   /** A worktree's explanation: the worktree state it was written at. Its context is that listing, or none. */
   localState?: string;
+  /** A worktree's explanation: the files it left out (by the reader, or for privacy). Its chat never sends them. */
+  excludedPaths?: string[];
   /** Tokens of PR context to send. */
   contextTokens?: number;
 }

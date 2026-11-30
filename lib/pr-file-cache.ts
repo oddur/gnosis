@@ -132,7 +132,10 @@ export function createPrFileCache(
           afters.delete(key);
           afters.set(key, { value, bytes: size, url: r.url, at: now() });
           afterBytes += size;
-          for (const [oldKey, old] of afters) {
+          // A held subject's after sides go last, as its whole files do; least recently stored first otherwise.
+          const over = afterBytes > maxBytes / 2 || afters.size > AFTER_ENTRIES;
+          const order = over && held.size ? [...afters].sort((a, b) => Number(held.has(a[1].url)) - Number(held.has(b[1].url))) : afters;
+          for (const [oldKey, old] of order) {
             if (afterBytes <= maxBytes / 2 && afters.size <= AFTER_ENTRIES) break;
             afters.delete(oldKey);
             afterBytes -= old.bytes;

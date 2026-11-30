@@ -75,7 +75,8 @@ void test('the store stays under its size cap, evicting the least recently used 
     const big = 'd'.repeat(30);
     assert.equal(await store.record({ content: '4', url, path: 'big', sha: sha(big), at: 0 }, b(big)), true);
     assert.equal((await store.stats()).bytes <= 30, true);
-    // A second store over the same folder reads the saved index.
+    // A second store over the same folder reads the saved index (saved in a batch: flushed here, as on quit).
+    await store.flush();
     const again = createLocalViewedStore({ directory, maxBytes: 25, now });
     const history = await again.history(url);
     assert.deepEqual(history.map((item) => item.content), ['4', '3', '2', '1']);
@@ -171,6 +172,7 @@ void test('the store reconciles its folder with the index: orphan blobs count, s
     const store = createLocalViewedStore({ directory });
     const text = 'kept\n';
     await store.record({ content: 'k', url, path: 'k.ts', sha: sha(text), at: 0 }, b(text));
+    await store.flush();
     // A crash after a blob was written and before the index: the blob is on disk, unnamed.
     const orphan = 'orphan\n';
     fs.writeFileSync(path.join(directory, 'blobs', sha(orphan)), orphan);
@@ -196,8 +198,10 @@ void test('a read does not rewrite the index at once; its use is saved later', a
   try {
     let clock = 0;
     const store = createLocalViewedStore({ directory, now: () => ++clock, saveDelayMs: 20 });
+    // Records batch too: flush first, so the index is on disk.
     const text = 'a\n';
     await store.record({ content: 'a', url, path: 'a.ts', sha: sha(text), at: 0 }, b(text));
+    await store.flush();
     const file = path.join(directory, 'index.json');
     const before = fs.readFileSync(file, 'utf8');
     assert.equal(await store.read(sha(text)), text);
@@ -235,6 +239,56 @@ void test('a worktree explanation diff reads the listing it was written from, pi
     local: { files: [{ path: 'a.ts', changeId: 'v2', blobSha: '2'.repeat(40) }, { path: 'gone.ts', changeId: 'g' }] },
   } as unknown as import('../lib/types').ReviewGuide;
   assert.deepEqual(reviewDiffSource(review, 'a.ts'), { url, path: 'a.ts', previousPath: undefined, baseSha: 'b', headSha: 'h', blobSha: '2'.repeat(40) });
-  // A file without explained bytes (a deleted one, an older explanation) is not pinned: it has no since-viewed lines.
-  assert.equal(reviewDiffSource(review, 'gone.ts')?.blobSha, undefined);
+  // A file without explained bytes (an explanation saved before pins, a file the listing could not hash) gets no
+  // source: its diff shows the lines it saved, never today's bytes under old hunks. A deleted file has no new bytes.
+  assert.equal(reviewDiffSource(review, 'gone.ts'), undefined);
+  const deleted = { ...review, changedFiles: [{ filename: 'gone.ts', status: 'deleted', additions: 0, deletions: 1 }] } as typeof review;
+  assert.deepEqual(reviewDiffSource(deleted, 'gone.ts'), { url, path: 'gone.ts', previousPath: undefined, baseSha: 'b', headSha: 'h' });
+});
+
+void test('a pinned worktree topic falls back to its saved lines once its bytes or listing are gone; Changes never does', async () => {
+  const { pinnedTopicLost } = await import('../lib/local-explanation');
+  const pinned = { url, expectedBlobSha: '2'.repeat(40) };
+  assert.equal(pinnedTopicLost(pinned, true, { read: true }), true);
+  assert.equal(pinnedTopicLost(pinned, true, { structure: true }), true);
+  assert.equal(pinnedTopicLost(pinned, true, {}), false);
+  // Changes (not a topic) keeps its errors and Refresh; a PR topic and an unpinned one are not worktree pins.
+  assert.equal(pinnedTopicLost(pinned, false, { read: true }), false);
+  assert.equal(pinnedTopicLost({ url: 'https://github.com/o/r/pull/1', expectedBlobSha: 'x' }, true, { read: true }), false);
+  assert.equal(pinnedTopicLost({ url }, true, { read: true }), false);
+});
+
+void test('explanation chat never sends the files the explanation left out, nor ones that look like secrets', async () => {
+  const { explanationChatFiles } = await import('../lib/local-explanation');
+  const file = (path: string, extra: Record<string, unknown> = {}) => ({ path, status: 'modified' as const, patch: '@@ -1 +1 @@\n-a\n+b', blobSha: '1'.repeat(40), ...extra });
+  const files = [file('kept.ts'), file('excluded.ts'), file('renamed.ts', { status: 'renamed', previousPath: 'old-name.ts' }), file('.env', { status: 'added' }), file('private.ts', { patch: '@@ -1 +1 @@\n+-----BEGIN RSA PRIVATE KEY-----' })];
+  assert.deepEqual(explanationChatFiles(files, ['excluded.ts', 'old-name.ts']).map((f) => f.path), ['kept.ts']);
+});
+
+void test('Viewed marks batch the index: a burst of records writes it once, later, and flush writes it now', async () => {
+  const directory = tempDirectory();
+  try {
+    const store = createLocalViewedStore({ directory, saveDelayMs: 60_000 });
+    for (const content of ['a', 'b', 'c']) await store.record({ content, url, path: content, sha: sha(content), at: 0 }, b(content));
+    assert.equal(fs.existsSync(path.join(directory, 'index.json')), false, 'not saved per mark');
+    // The blobs are on disk at once: a crash now loses only the batch, and the next load counts them back in.
+    assert.equal((await createLocalViewedStore({ directory }).stats()).blobs, 3);
+    await store.flush();
+    assert.equal(Object.keys((JSON.parse(fs.readFileSync(path.join(directory, 'index.json'), 'utf8')) as { viewed: object }).viewed).length, 3);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+void test('a stray entry in the blob folder does not stop the load', async () => {
+  const directory = tempDirectory();
+  try {
+    fs.mkdirSync(path.join(directory, 'blobs', 'e'.repeat(40)), { recursive: true });
+    fs.writeFileSync(path.join(directory, 'blobs', sha('ok')), 'ok');
+    const store = createLocalViewedStore({ directory });
+    assert.equal((await store.stats()).blobs, 1);
+    assert.equal(fs.existsSync(path.join(directory, 'blobs', 'e'.repeat(40))), false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
 });

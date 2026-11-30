@@ -288,6 +288,9 @@ void app.whenReady().then(async () => {
       js(`(()=>{const h=document.querySelector('${tools} .local-work-repo-heading');h.focus();h.dispatchEvent(new KeyboardEvent('keydown',{key:'${name}',bubbles:true}))})()`);
     await key('ArrowRight');
     await wait(`${toolsOpen}==='true' && !!document.querySelector('${tools} .local-work-worktree')`);
+    // With a modifier the keys are history's (Alt+Left goes back), not the heading's.
+    await js(`(()=>{const h=document.querySelector('${tools} .local-work-repo-heading');h.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true}))})()`);
+    assert.equal(await js(toolsOpen), 'true', 'Alt+Left leaves the repository open');
     await key('ArrowLeft');
     await wait(`${toolsOpen}==='false'`);
     await capture('local-work-collapsed');

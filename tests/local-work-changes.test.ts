@@ -388,3 +388,19 @@ void test('an untracked file that cannot be read lists unpinned and refuses to o
     fs.chmodSync(path.join(feature, 'locked.txt'), 0o644);
   }
 });
+
+void test('viewed-version bytes: exactly the listed bytes, a BOM kept, and a file over the limit never read whole', async () => {
+  const { feature } = setup();
+  const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('with bom\n')]);
+  fs.writeFileSync(path.join(feature, 'bom.txt'), bom);
+  write(feature, 'big.txt', 'x'.repeat(2_000));
+  const reader = createLocalWorkChanges();
+  const changes = await reader.read({ repo: 'o/r', path: feature, scope: 'branch', base: { kind: 'default' } });
+  const at = (file: string) => ({ url: changes.url, baseSha: changes.metadata.baseSha, headSha: changes.metadata.headSha, path: file });
+  assert.deepEqual(await reader.bytes(at('bom.txt')), bom);
+  await assert.rejects(reader.bytes(at('big.txt'), 1_000), /too large/);
+  assert.equal((await reader.bytes(at('big.txt'), 5_000)).length, 2_000);
+  // Edited since the listing: refused, as Changes refuses it.
+  write(feature, 'bom.txt', 'edited\n');
+  await assert.rejects(reader.bytes(at('bom.txt')), /changed on disk/);
+});

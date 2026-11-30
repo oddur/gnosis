@@ -127,7 +127,11 @@ export function reviewDiffSource(review: ReviewGuide, filePath: string) {
   // its diffs read structure and since-viewed lines as Changes does. Comments stay GitHub's (threadSource).
   if (isWorktreeUrl(review.prUrl) && review.local && review.baseSha && review.headSha) {
     const blobSha = review.local.files.find((f) => f.path === filePath)?.blobSha;
-    const previous = review.changedFiles?.find((f) => f.filename === filePath)?.previousFilename;
+    const changed = review.changedFiles?.find((f) => f.filename === filePath);
+    const previous = changed?.previousFilename;
+    // Bytes not pinned (an explanation saved before blobs were, or a file the listing could not hash): no source, so
+    // the diff shows the lines it saved and never today's bytes under old hunks. A deleted file has no new bytes.
+    if (!blobSha && changed?.status !== 'deleted') return undefined;
     return { url: review.prUrl, path: filePath, previousPath: previous, baseSha: review.baseSha, headSha: review.headSha, ...(blobSha ? { blobSha } : {}) };
   }
   const source = threadSource(review, filePath);

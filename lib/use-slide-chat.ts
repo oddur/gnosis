@@ -235,7 +235,12 @@ export function useSlideChat(
         // A worktree's explanation gets its listing as context, when it is still the one the explanation read.
         ...(/^https:\/\/github\.com\//.test(review.prUrl) || (isWorktreeUrl(review.prUrl) && review.local)
           ? {
-              ...(review.local ? { localState: review.local.state } : {}),
+              ...(review.local
+                ? {
+                    localState: review.local.state,
+                    excludedPaths: [...(review.excludedFiles ?? []), ...review.local.leftOut.map((file) => file.path)],
+                  }
+                : {}),
               prUrl: review.prUrl,
               anchorFiles: [...new Set([...slide.diffHunks.map((h) => h.filePath), ...slide.affectedFiles])],
               anchorHunks: slide.diffHunks.reduce<Record<string, number[]>>((all, h) => {

@@ -129,12 +129,12 @@ import { createPrChangesService } from './pr-changes-service';
 import { createLocalCloneStore } from './local-clone-store';
 import { createLocalWorkService } from './local-work-service';
 import { createLocalWorkChanges } from './local-work-changes';
-import { createLocalViewedStore } from './local-viewed-store';
+import { LOCAL_VIEWED_MAX_BLOB, createLocalViewedStore } from './local-viewed-store';
 import { localSubject, validBase, type LocalChangesRequest } from '../lib/local-work-base';
 import { isWorktreeUrl, worktreeUrl } from '../lib/local-url';
 import { WorktreeDiffSource } from './worktree-diff-source';
 import { runLocalGit } from '../lib/local-work-git';
-import { chatContextKey, chatFileReason, chatPrivacy, explainedFiles, explanationListing, keptSections, numberSections, unchangedPaths, type LocalExplanationInfo } from '../lib/local-explanation';
+import { chatContextKey, chatFileReason, chatPrivacy, explainedFiles, explanationChatFiles, explanationListing, keptSections, numberSections, unchangedPaths, type LocalExplanationInfo } from '../lib/local-explanation';
 import { pathFileKinds } from '../lib/file-kinds';
 import { createConflictStatsStore } from './conflict-stats-store';
 import { validChoice } from '../lib/conflict-stats';
@@ -1220,6 +1220,8 @@ function saveBeforeQuit(): Promise<boolean> {
         flush: (targets) => rendererFlush.flush(targets),
         close: () => appData.close(),
       });
+      // Viewed versions of worktree files: their batched index (src/local-viewed-store.ts).
+      await Promise.race([localViewed.flush(), new Promise(resolve => setTimeout(resolve, 1500))]);
       await Promise.race([githubClients.closeStorage(), new Promise(resolve => setTimeout(resolve, 1500))])
         .catch((error: unknown) => console.warn('Disposable cache flush failed:', error));
       cacheFlushed = true;
@@ -2588,7 +2590,10 @@ ipcMain.handle('local-viewed-save', async (_event, entry: import('../lib/local-v
     throw new Error('Invalid viewed file.');
   // The bytes the listing pinned, read as Changes reads them: only a listed worktree, only inside it, only if they
   // still hash to `sha`. A file that moved on since is recorded without bytes: nothing to compare later, fail closed.
-  const bytes = await localChanges.bytes({ url, path: file, baseSha, headSha, expectedBlobSha: sha }).catch(() => undefined);
+  // Sized first: a file the store would not keep is never read.
+  const bytes = await localChanges
+    .bytes({ url, path: file, baseSha, headSha, expectedBlobSha: sha }, LOCAL_VIEWED_MAX_BLOB)
+    .catch(() => undefined);
   return localViewed.record({ url, path: file, sha, content, at: Date.now() }, bytes);
 });
 
@@ -4287,21 +4292,28 @@ ipcMain.handle('send-slide-chat', async (_event, req: SendSlideChatRequest) => {
       ? explanationListing(localChanges.listing(req.prUrl, req.revision.baseSha, req.revision.headSha), req.localState)
       : undefined;
     if (listed) {
-      context = await chatPrContext({
-        key: chatContextKey(listed),
-        title: listed.metadata.title,
-        description: listed.metadata.description,
-        files: chatPrivacy(listed.files).files,
-        anchor: req.anchorFiles ?? req.affectedFiles,
-        anchorName: 'the topic',
-        anchorHunks: req.anchorHunks,
-        question: req.question,
-        history: req.history,
-        note: 'This context is the local work the explanation was written from. Files that look like secrets are left out.',
-        budgetTokens: normalizeChatContextBudget(req.contextTokens ?? loadPreferences().chatContextTokens),
-      });
-      if (!run.controller.signal.aborted && !_event.sender.isDestroyed())
-        _event.sender.send('chat-trace', { requestId: req.requestId, steps: chatContextTrace(context, 0).steps, citable: context.citable });
+      try {
+        context = await chatPrContext({
+          key: chatContextKey(listed),
+          title: listed.metadata.title,
+          description: listed.metadata.description,
+          // Without the files the explanation left out, by the reader or for privacy, and any that look like secrets.
+          files: explanationChatFiles(listed.files, req.excludedPaths ?? []),
+          anchor: req.anchorFiles ?? req.affectedFiles,
+          anchorName: 'the topic',
+          anchorHunks: req.anchorHunks,
+          question: req.question,
+          history: req.history,
+          note: 'This context is the local work the explanation was written from. Files that look like secrets, and files the explanation left out, are not included.',
+          budgetTokens: normalizeChatContextBudget(req.contextTokens ?? loadPreferences().chatContextTokens),
+        });
+        if (!run.controller.signal.aborted && !_event.sender.isDestroyed())
+          _event.sender.send('chat-trace', { requestId: req.requestId, steps: chatContextTrace(context, 0).steps, citable: context.citable });
+      } catch (error) {
+        run.controller.signal.throwIfAborted();
+        context = undefined;
+        console.warn('[chat] Local context unavailable; the topic diff stands alone.', error);
+      }
     } else if (req.prUrl && !isWorktreeUrl(req.prUrl) && getResolvedToken())
       try {
         // The revision the explanation was written at, when its changes are still readable; else the current one.

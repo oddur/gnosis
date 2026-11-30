@@ -1,3 +1,4 @@
+import { isWorktreeUrl } from './local-url';
 /**
  * Explanations of local work (docs/local-work.md, items 6 and 7). Pure and renderer-safe.
  *
@@ -112,6 +113,19 @@ export function chatPrivacy<T extends PrivacyInput & { blobSha?: string }>(
     if (reason) withheld.set(file.path, reason);
   }
   return { files: files.filter((file) => !withheld.has(file.path)), withheld };
+}
+
+/**
+ * The files an explanation's chat may send from the listing it was written from: none the explanation left out (the
+ * reader's exclusions and its privacy left-outs, by path or old path), and none that look like secrets.
+ */
+export function explanationChatFiles<T extends PrivacyInput & { blobSha?: string; previousPath?: string }>(
+  files: readonly T[],
+  excluded: readonly string[]
+): T[] {
+  const out = new Set(excluded);
+  return chatPrivacy(files.filter((file) => !out.has(file.path) && !(file.previousPath && out.has(file.previousPath))))
+    .files;
 }
 
 /**
@@ -271,3 +285,19 @@ export function keptSections(
 export function numberSections(kept: readonly Slide[], written: readonly Slide[]): Slide[] {
   return [...kept, ...written].map((slide, index) => ({ ...slide, id: `slide-${index + 1}`, slideNumber: index + 1 }));
 }
+
+/**
+ * Whether a diff is a worktree explanation's topic pinned to the bytes it was written from (lib/review-threads.ts
+ * `reviewDiffSource`), and so reads nothing once those bytes, or the listing it was written from, are gone: an edit,
+ * a commit, or main dropping the listing. Such a topic then shows the lines it saved, as before pins, with no error.
+ */
+export const pinnedTopicLost = (
+  request: { url: string; expectedBlobSha?: string } | undefined,
+  partial: boolean,
+  failed: { read?: boolean; structure?: boolean }
+) =>
+  !!request &&
+  partial &&
+  isWorktreeUrl(request.url) &&
+  !!request.expectedBlobSha &&
+  !!(failed.read || failed.structure);

@@ -230,9 +230,11 @@ export function ReviewDiff({
       deletions: 0,
       changeId: '',
       patch: saved.patch,
+      // A worktree topic's explained bytes: its structure reads them under the same cache key as Changes.
+      ...(source.blobSha ? { blobSha: source.blobSha } : {}),
     };
     return { key: fileKey, snapshot, file };
-  }, [fileKey, source?.previousPath, fileStatus, saved.patch]);
+  }, [fileKey, source?.previousPath, fileStatus, saved.patch, source?.blobSha]);
   // The same quiet changes as Changes (#396), from the same appearance.
   const noiseFilter = useNoiseFilter(appearance);
   const model = useDiffFileModel({

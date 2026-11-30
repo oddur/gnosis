@@ -104,18 +104,27 @@ export function createLocalViewedStore({
       const files = await fs.readdir(path.join(directory, 'blobs')).catch(() => [] as string[]);
       const onDisk = new Set<string>();
       for (const name of files) {
-        const stat = SHA.test(name) ? await fs.stat(blobFile(name)).catch(() => undefined) : undefined;
-        if (!stat?.isFile() || stat.size > maxBlob) {
-          await fs.rm(path.join(directory, 'blobs', name), { recursive: true, force: true });
-          continue;
+        // One unreadable entry never stops the rest: it is left out, and tried again next session.
+        try {
+          const stat = SHA.test(name) ? await fs.stat(blobFile(name)).catch(() => undefined) : undefined;
+          if (!stat?.isFile() || stat.size > maxBlob) {
+            await fs.rm(path.join(directory, 'blobs', name), { recursive: true, force: true });
+            continue;
+          }
+          onDisk.add(name);
+          const known = value.blobs.get(name);
+          if (!known || known.size !== stat.size) value.blobs.set(name, { size: stat.size, used: known?.used ?? 0 });
+        } catch {
+          /* Left out of the index. */
         }
-        onDisk.add(name);
-        const known = value.blobs.get(name);
-        if (!known || known.size !== stat.size) value.blobs.set(name, { size: stat.size, used: known?.used ?? 0 });
       }
       for (const sha of [...value.blobs.keys()]) if (!onDisk.has(sha)) value.blobs.delete(sha);
       return value;
-    })());
+    })().catch((error: unknown) => {
+      // A failed load is not kept: the next call reads again.
+      index = undefined;
+      throw error;
+    }));
   // A read's use is saved later, with whatever else changed by then.
   let timer: ReturnType<typeof setTimeout> | undefined;
   const saveLater = (value: Index) => {
@@ -125,6 +134,13 @@ export function createLocalViewedStore({
       void serial(() => save(value)).catch(() => {});
     }, saveDelayMs);
     timer.unref();
+  };
+  /** Saves a batched index now (on quit). */
+  const flush = () => {
+    if (!timer) return queue.then(() => undefined);
+    clearTimeout(timer);
+    timer = undefined;
+    return serial(async () => save(await load())).catch(() => {});
   };
   async function save(value: Index) {
     await fs.mkdir(directory, { recursive: true });
@@ -153,6 +169,7 @@ export function createLocalViewedStore({
   }
 
   return {
+    flush,
     /**
      * Keeps `bytes` as the version of `path` the reader viewed under `content`. They are stored, as read, only when they
      * hash to `sha` (content addressing: what is read back is exactly what was viewed), are UTF-8 text and not too
@@ -176,7 +193,9 @@ export function createLocalViewedStore({
           }
         }
         await trim(value, entry.sha);
-        await save(value);
+        // Saved with the next batch: Mark all viewed records many files at once. A crash before it leaves blobs the
+        // next load counts back in.
+        saveLater(value);
         return value.blobs.has(entry.sha);
       });
     },
