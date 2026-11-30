@@ -5,6 +5,7 @@ import { span } from './perf-spans';
 import { changeContentKey, fileRevisionKey, type PrChanges } from './pr-changes';
 import { commitViewedKey } from './pr-commits';
 import { UNTICKED, itemPrint, readSavedPrint, savedPrint, type EarlierTick } from './review-prints';
+import { lastViewedRevision, type ViewedRevision } from './since-viewed';
 export interface Progress {
   aliases: Record<string, string>;
   marks: Partial<Record<string, boolean>>;
@@ -357,6 +358,23 @@ export function earlierTicks(fileKey: string, ids: readonly string[]): Map<strin
   // This revision's own unticks: what the reader unticked here, or reset, never comes back.
   for (const id of ids) consider(own, id, true);
   return out;
+}
+/**
+ * The earlier revision of this PR file the reader last marked Viewed, for "since you viewed" lines (lib/since-viewed.ts):
+ * undefined while the file is Viewed here, or without such a mark. Earlier revisions are the PR's other registered
+ * revisions of the same path, or of the path it was renamed from.
+ */
+export function viewedRevisionFor(fileKey: string): ViewedRevision | undefined {
+  let url: string, path: string;
+  try {
+    [url, path] = JSON.parse(fileKey) as [string, string];
+  } catch {
+    return undefined;
+  }
+  const s = load();
+  const index = revisionsByPath(s);
+  const paths = new Set([path, ...(renamedFrom.get(fileKey) ? [renamedFrom.get(fileKey) as string] : [])]);
+  return lastViewedRevision(s, fileKey, [...paths].flatMap((one) => index.get(`${url}\u0000${one}`) ?? []));
 }
 /**
  * Ticks carried from an earlier revision, saved under this one with the print they carried by: one notification, one

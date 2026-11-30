@@ -124,6 +124,17 @@ If you press <Kbd keys="v" /> by mistake, press <Kbd keys="⇧ V" /> to undo it 
 - A file without symbols stays viewed if its changes are the same.
 - Marks that you made before this version of Gnosis do not carry over.
 
+### Lines changed since you viewed
+
+When you marked a file as viewed and the author changed it later, the diff marks the lines that changed between the version you viewed and this one. This works for every file, also without symbols.
+
+- A changed line has a purple bar beside its line number and a light purple background. A line can be both a change in the PR and a change since you viewed.
+- Where lines were removed since you viewed, a note says **3 lines removed since you viewed**, for example. Hold the pointer over the note, or move focus to it, to see the removed lines.
+- The hunk header shows **Changed since you viewed**. Select it to go to the first changed line.
+- Press <Kbd keys="y" /> to go to the next changed line, and <Kbd keys="⇧ Y" /> to go to the previous one.
+- To turn the marks off, open **Diff appearance** and clear **Since you viewed**.
+- Gnosis does not mark lines in files that are very large, in commits and stack views, and in local work. In these files, the hunk header still shows **Changed since you viewed** for the symbols that changed.
+
 ### Mark files as viewed
 
 Select the **Viewed** checkbox of a file when you finish it, or select the file in the file tree and press <Kbd keys="v" />. This works for every file, also files without symbols, such as JSON or Markdown files. To mark a whole folder, right-click it in the file tree and select **Mark folder as viewed**. This marks only the files that match your filters. To start again, select **Reset viewed** under the file tree. This clears **Viewed** for every file and symbol in these changes, also the files that your filters hide. Select **Undo** in the message that shows to get them back.

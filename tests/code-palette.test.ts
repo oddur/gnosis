@@ -191,3 +191,38 @@ void test('An open conflict’s sides wear neutral tints, the same in the code a
   assert.deepEqual([...beside.added], [[2, 'base']]);
   assert.deepEqual([...beside.removed], []);
 });
+
+void test('"Since you viewed" lines show on every theme and surface, and their text stays readable', async () => {
+  const { SINCE_BAR, SINCE_TINT, toOklab } = await import('../lib/code-palette');
+  const { SINCE_CSS } = await import('../lib/since-viewed-marks');
+  const { mixColor } = await import('../lib/code-contrast');
+  const distance = (a: string, b: string) => {
+    const x = toOklab(a),
+      y = toOklab(b);
+    return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+  };
+  const themes = [
+    ...THEMES.map(([bg, fg]) => [bg, fg]),
+    ['#282a36', '#f8f8f2'],
+    ['#2e3440', '#d8dee9'],
+    ['#1a1b26', '#a9b1d6'],
+    ['#1e1e2e', '#cdd6f4'],
+    ['#07090f', '#bbc3cf'],
+  ];
+  for (const [bg, fg] of themes)
+    for (const [name, surface] of Object.entries(diffSurfaces(bg))) {
+      const tinted = mixColor(surface, SINCE_BAR, SINCE_TINT);
+      // Visible, on green and red lines too, and quieter than the "here" band.
+      assert.ok(distance(tinted, surface) >= 0.025, `${bg} ${name}: the tint shows (${distance(tinted, surface)})`);
+      const kept = contrastRatio(fg, tinted) / contrastRatio(fg, surface);
+      assert.ok(kept >= 0.8, `${bg} ${name}: text keeps ${kept.toFixed(2)} of its contrast`);
+      // The bar on the line number's edge reads as a mark: 3:1 against the code it edges.
+      assert.ok(contrastRatio(SINCE_BAR, tinted) >= 3, `${bg} ${name}: the bar shows (${contrastRatio(SINCE_BAR, tinted)})`);
+    }
+  // The CSS draws the same ink, from the code tier's token, and never moves.
+  assert.ok(SINCE_CSS.includes(`var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%`), 'the tint in SINCE_CSS');
+  assert.ok(!/animation|@keyframes|transition/.test(SINCE_CSS));
+  const tokens = (await import('node:fs')).readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
+  assert.ok(tokens.includes(`--code-info: ${SINCE_BAR};`), '--code-info in tokens.css is the same ink');
+  assert.ok(tokens.includes(`--color-info: ${SINCE_BAR};`), 'the ink is the dark theme’s --color-info');
+});

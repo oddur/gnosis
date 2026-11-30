@@ -6,6 +6,7 @@ import { SlidersHorizontal } from 'lucide-react';
 import { Button } from './ui/button';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, noiseFilterOf, type DiffAppearance } from '@/lib/review-diff';
 import { DIFF_LAYOUT_KEYS } from '@/lib/diff-layout';
+import { SINCE_VIEWED_KEYS } from '@/lib/since-viewed-nav';
 import { anchorReader } from '@/lib/quiet-changes';
 import { QuietChangesOptions } from './QuietChanges';
 
@@ -31,6 +32,7 @@ export function DiffAppearanceMenu({
   const descriptionId = useId();
   const contextDescriptionId = useId();
   const layoutDescriptionId = useId();
+  const sinceDescriptionId = useId();
   const noise = noiseFilterOf(value);
   const change = (next: DiffAppearance) => {
     publishDiffAppearance(next);
@@ -148,6 +150,22 @@ export function DiffAppearanceMenu({
                 />
               </label>
             ))}
+            <div>
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                Since you viewed
+                <input
+                  type="checkbox"
+                  className="size-4 accent-[var(--ring)]"
+                  aria-describedby={sinceDescriptionId}
+                  checked={value.sinceViewed !== false}
+                  onChange={(e) => change({ ...value, sinceViewed: e.target.checked })}
+                />
+              </label>
+              <p id={sinceDescriptionId} className="text-xs text-muted-foreground leading-relaxed mt-1">
+                When a file changed after you marked it viewed, marks the lines that changed since. Press{' '}
+                <kbd className="kbd">{SINCE_VIEWED_KEYS.next}</kbd> to go to the next.
+              </p>
+            </div>
             <div className="pt-3 border-t">
               <QuietChangesOptions
                 filter={noise}

@@ -38,6 +38,7 @@ import { TOP_LEVEL_ID, changedSymbols } from '../lib/symbol-outline';
 import { outlineListing } from '../lib/outline-listing';
 import { isUpdated, useCarry } from '../lib/symbol-carry';
 import { progressVersion, useFileProgress } from '../lib/file-view-progress';
+import { useSinceViewed } from '../lib/use-since-viewed';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
@@ -136,6 +137,7 @@ export function useDiffFileModel({
   sectionRef,
   status,
   noiseFilter,
+  sinceViewed = true,
 }: {
   /** The file's revision key (changeFileKey): reveals, pins and parsed definitions are kept under it. */
   fileKey: string;
@@ -174,6 +176,8 @@ export function useDiffFileModel({
   status?: string;
   /** What the reader hides as noise (Diff appearance): formatting-only and comment-only changes (#396). */
   noiseFilter: NoiseFilter;
+  /** Diff appearance › Since you viewed: mark the lines changed since the reader viewed an earlier revision. */
+  sinceViewed?: boolean;
 }) {
   const alive = useRef(true);
   const currentFile = useRef(fileKey);
@@ -514,6 +518,11 @@ export function useDiffFileModel({
     for (const symbol of symbols ?? []) if (isUpdated(fileKey, symbol.id)) for (const line of symbolLines?.get(symbol.id) ?? []) out.add(line);
     return out.size ? out : undefined;
   }, [symbols, symbolLines, fileKey, carry, progressVersion()]);
+  // The lines themselves (lib/since-viewed.ts): what changed between the commit the reader viewed and this one. A
+  // deleted file has no lines to mark.
+  const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' });
+  // Only where the contents agree with the patch: the lines are numbered by the contents, the rows by the patch.
+  const since = afterMatches === false ? undefined : sinceRead;
   // Symbols whose every change is hidden, for the outline's quiet note: definitions only.
   const quietSymbols = useMemo(() => {
     if (!listed || !quietLines || !fileDefinitions.after || !baseHunks) return 0;
@@ -658,6 +667,7 @@ export function useDiffFileModel({
     symbols,
     symbolLines,
     changedLines,
+    since,
     quietSymbols,
     outlinePending,
     noise: diffNoise,

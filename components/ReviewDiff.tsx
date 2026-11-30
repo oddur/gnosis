@@ -243,6 +243,7 @@ export function ReviewDiff({
     sectionRef: root,
     status: lfs ? undefined : fileStatus,
     noiseFilter,
+    sinceViewed: appearance.sinceViewed !== false,
   });
   useEffect(() => {
     if (outlineKey && model.symbols)
@@ -548,6 +549,7 @@ export function ReviewDiff({
           }
           stickyUnder={stickyUnder}
           changedLines={model.changedLines}
+          since={model.since}
           target={sourceLocation ? { side: sourceLocation.side, line: sourceLocation.start } : undefined}
           lineCount={model.lineCount}
           plainGaps={plainGaps}

@@ -1,0 +1,50 @@
+import { SINCE_BAR, SINCE_TINT } from './code-palette';
+
+/**
+ * "Since you viewed" (lib/since-viewed.ts) on a diff's rows: each new line changed since the reader viewed the file
+ * keeps a thin purple bar on its line number's leading edge, its number in purple, and a faint purple tint under its text, over the line's own
+ * green, red or plain surface, for as long as it shows. Purple is what the file tree and the outline say "changed since
+ * you viewed" in. The code surface is a dark theme in both app themes, so the ink is the dark theme's `--color-info`,
+ * as `--code-info` (tokens.css), like the code tier's other inks. Both are backgrounds and a shadow of the cells
+ * themselves: no element, nothing moves, and the transient "here" band still plays on top.
+ *
+ * The rows live in Pierre's shadow roots, so the CSS is part of ChangesDiff's.
+ */
+export const SINCE_CSS = `
+[data-line][data-since-line] {
+  background-image: linear-gradient(color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%, transparent), color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%, transparent));
+}
+[data-column-number][data-since-line] { box-shadow: inset 3px 0 0 var(--code-info, ${SINCE_BAR}); color: var(--code-info, ${SINCE_BAR}); }`;
+
+/** What a marked line says to assistive technology, and in its line number's tooltip: read when the reader reaches it. */
+export const SINCE_LINE_DESCRIPTION = 'Changed since you viewed';
+
+/**
+ * Marks the new side's rows changed since the reader viewed the file (`data-since-line`), context or added, with their
+ * gutter cells; the first row of each run also carries `data-since-start`, for the browser checks. Each marked row is
+ * described for assistive technology, with no live region, so nothing is announced as the reader scrolls. Attributes
+ * change only where they differ; a diff with nothing to mark and nothing marked costs one query.
+ */
+export function markSince(host: Element, lines: ReadonlySet<number>) {
+  const root = host.shadowRoot;
+  if (!root) return;
+  if (!lines.size && !root.querySelector('[data-since-line]')) return;
+  const gutters = new Map<string, Element>();
+  for (const cell of root.querySelectorAll('[data-column-number]'))
+    if (!cell.closest('[data-deletions]')) gutters.set(cell.getAttribute('data-line-index') ?? '', cell);
+  const write = (element: Element | undefined, on: boolean, attribute: string) => {
+    if (!element || element.hasAttribute('data-since-line') === on) return;
+    element.toggleAttribute('data-since-line', on);
+    if (on) element.setAttribute(attribute, SINCE_LINE_DESCRIPTION);
+    else element.removeAttribute(attribute);
+  };
+  for (const row of root.querySelectorAll<HTMLElement>('[data-line]')) {
+    if (row.closest('[data-deletions]')) continue;
+    const line = Number(row.dataset.line);
+    const on = row.dataset.lineType !== 'change-deletion' && lines.has(line);
+    write(row, on, 'aria-description');
+    write(gutters.get(row.getAttribute('data-line-index') ?? ''), on, 'title');
+    const start = on && !lines.has(line - 1);
+    if (row.hasAttribute('data-since-start') !== start) row.toggleAttribute('data-since-start', start);
+  }
+}
