@@ -2889,6 +2889,10 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .changes-other-threads>p { font-size:var(--type-caption);color:var(--muted-foreground);margin:6px 0 12px; }
 .chat-panel { min-height:0;display:flex;flex-direction:column;background:var(--background);overflow:hidden;container:chat-panel / inline-size; }
 .chat-panel-dock { position:relative;width:var(--chat-panel-width,400px);max-width:max(45%,calc(100% - 480px));min-width:280px;flex-shrink:0;border-left:1px solid var(--border);animation:drawer-edge-in 300ms var(--drawer-ease); }
+/* Inside the app frame the sidebar rail takes 52px of the window, so the dock's share is taken of the window, not of
+   what the rail leaves: the same chat width as before the rail at every window size (the explanation's breakpoint does
+   the same, at 798px). */
+.workbench-stage .chat-panel-dock { max-width:max(calc((100% + 52px) * 0.45),calc(100% - 480px)); }
 /* The dock's left edge resizes it: a 7px target over the border, which shows a 2px rule while hovered, focused or dragged. */
 .panel-resize-handle { touch-action:none;cursor:col-resize;outline:none; }
 .chat-panel-resize { position:absolute;inset:0 auto 0 0;width:7px;z-index:6; }
