@@ -15,6 +15,8 @@ import { mapBounded } from './bounded';
 import {
   aliasedGraphql,
   readBlobs,
+  readPathHistories,
+  type PathHistoryAnswer,
   REGULAR_FILE_MODES,
   TREE_MODE,
   type AliasedAnswer,
@@ -687,7 +689,8 @@ async function getFileLastModified(
   repo: string,
   filePath: string,
   baseSha: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onLimit?: () => void
 ): Promise<string | null> {
   try {
     const { data } = await octokit.repos.listCommits({
@@ -699,52 +702,154 @@ async function getFileLastModified(
       ...(signal ? { request: { signal } } : {}),
     });
     return data[0]?.commit?.committer?.date ?? null;
-  } catch {
+  } catch (error) {
+    // A rate limit is null too, as before; `onLimit` hears of it, so the caller can stop reading.
+    if (githubRateLimit(error)) onLimit?.();
     return null;
   }
 }
 
+type PrCommit = { sha: string; parents?: { sha: string }[]; commit?: { committer?: { date?: string } | null } };
+
 // Count how many commits in the PR touch each file. >1 = churn
 // (the file was revised across multiple commits, indicating
-// iteration or complexity).
-async function getPrFileChurn(
+// iteration or complexity). This reads each commit's file list; see
+// `getFileMetadata` for the history read that replaces it on linear PRs.
+async function churnFromCommitFiles(
   octokit: Octokit,
   owner: string,
   repo: string,
-  pullNumber: number,
+  commits: readonly PrCommit[],
   signal?: AbortSignal
 ): Promise<Map<string, number>> {
   const churn = new Map<string, number>();
+  // For each commit, fetch its files and increment the counter. The reads are independent, so they run 10 at a time.
+  const files = await mapBounded(commits, 10, async (commit) => {
+    signal?.throwIfAborted();
+    try {
+      const { data } = await octokit.repos.getCommit({
+        owner,
+        repo,
+        ref: commit.sha,
+        ...(signal ? { request: { signal } } : {}),
+      });
+      return data.files ?? [];
+    } catch {
+      // Individual commit fetch failed — skip silently
+      return [];
+    }
+  });
+  for (const list of files) for (const f of list) churn.set(f.filename, (churn.get(f.filename) ?? 0) + 1);
+  return churn;
+}
+
+/**
+ * The PR's first 30 commits, oldest first; at most 30 to avoid API rate limit issues on very large PRs. Empty when the
+ * listing fails, as churn then counts nothing.
+ */
+async function listPrCommits(octokit: Octokit, owner: string, repo: string, pullNumber: number, signal?: AbortSignal) {
   try {
-    const { data: commits } = await octokit.pulls.listCommits({
+    const { data } = await octokit.pulls.listCommits({
       owner,
       repo,
       pull_number: pullNumber,
       per_page: 30,
       ...(signal ? { request: { signal } } : {}),
     });
-    // For each commit, fetch its files and increment the counter.
-    // Limit to first 30 commits to avoid API rate limit issues on
-    // very large PRs. The reads are independent, so they run 10 at a time.
-    const toFetch = commits.slice(0, 30);
-    const files = await mapBounded(toFetch, 10, async (commit) => {
-      signal?.throwIfAborted();
-      try {
-        const { data } = await octokit.repos.getCommit({
-          owner,
-          repo,
-          ref: commit.sha,
-          ...(signal ? { request: { signal } } : {}),
-        });
-        return data.files ?? [];
-      } catch {
-        // Individual commit fetch failed — skip silently
-        return [];
-      }
-    });
-    for (const list of files) for (const f of list) churn.set(f.filename, (churn.get(f.filename) ?? 0) + 1);
+    return (data as PrCommit[]).slice(0, 30);
   } catch {
-    // Commit listing failed — return empty map
+    signal?.throwIfAborted();
+    return [];
+  }
+}
+
+/**
+ * True when every commit has one parent, the one listed before it. Then `history(path:)` from the last commit walks
+ * the PR's commits first, one by one, and includes exactly those whose diff to their parent touches the path: the
+ * same commits whose file lists name it. A merge, or a list that is not one chain, keeps the file lists.
+ */
+const isLinearChain = (commits: readonly PrCommit[]) =>
+  commits.every((c, i) => c.parents?.length === 1 && (i === 0 || c.parents[0].sha === commits[i - 1].sha));
+
+/**
+ * Last-modified dates before `baseSha` from aliased `history(path:, first:1)` reads. A path the batch could not
+ * answer, or whose query hit GraphQL's rate limit, is read through REST as before: REST has its own budget. Once a
+ * REST read is rate-limited too, the paths not yet read stay null, as those REST reads would have given.
+ */
+async function lastModifiedDates(
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  paths: readonly string[],
+  baseSha: string,
+  signal?: AbortSignal
+): Promise<(string | null)[]> {
+  const histories = await readPathHistories(octokit, owner, repo, baseSha, paths, { first: 1, signal });
+  let restLimited = false;
+  // An absent base commit is the REST read's 404 or 422: null.
+  return mapBounded(paths, 10, async (path, i) => {
+    const history = histories[i];
+    if (history === 'absent') return null;
+    if (typeof history !== 'string') return history[0]?.committedDate ?? null;
+    signal?.throwIfAborted();
+    if (restLimited) return null;
+    return getFileLastModified(octokit, owner, repo, path, baseSha, signal, () => (restLimited = true));
+  });
+}
+
+/**
+ * Churn for `paths`. When the PR's commits are one linear chain, each path's count is its `history(path:)` from the
+ * last listed commit, intersected with the listed commits. Paths the PR deletes, paths whose history could not be read,
+ * and every path of a PR that is not one chain count from each commit's file list instead, as before.
+ */
+async function getPrFileChurn(
+  octokit: Octokit,
+  owner: string,
+  repo: string,
+  pullNumber: number,
+  paths: readonly string[],
+  removed: ReadonlySet<string>,
+  signal?: AbortSignal
+): Promise<Map<string, number>> {
+  const commits = await listPrCommits(octokit, owner, repo, pullNumber, signal);
+  if (!commits.length) return new Map();
+  const churn = new Map<string, number>();
+  // A deleted path is not in the last commit's tree, where its history may read empty.
+  const linear = isLinearChain(commits);
+  const historyPaths = linear ? paths.filter((path) => !removed.has(path)) : [];
+  const rest = linear ? paths.filter((path) => removed.has(path)) : [...paths];
+  if (historyPaths.length) {
+    const ours = new Set(commits.map((c) => c.sha));
+    // GitHub stops the walk at commits older than `since`: the oldest listed commit's committer date, a day early so
+    // no listed commit sits on the edge. Without every date the walk is unbounded, as `first` still caps it.
+    const dates = commits.map((c) => Date.parse(c.commit?.committer?.date ?? ''));
+    const since = dates.every(Number.isFinite) ? new Date(Math.min(...dates) - 86_400_000).toISOString() : undefined;
+    let histories: PathHistoryAnswer[];
+    try {
+      // The PR's commits come first in the walk, so `commits.length` nodes hold every one that touches a path.
+      histories = await readPathHistories(octokit, owner, repo, commits[commits.length - 1].sha, historyPaths, {
+        first: commits.length,
+        since,
+        signal,
+      });
+    } catch {
+      signal?.throwIfAborted();
+      histories = historyPaths.map(() => 'failed');
+    }
+    for (const [i, history] of histories.entries()) {
+      if (typeof history === 'string') rest.push(historyPaths[i]);
+      else {
+        const count = history.filter((node) => node && ours.has(node.oid)).length;
+        if (count) churn.set(historyPaths[i], count);
+      }
+    }
+  }
+  if (rest.length) {
+    const lists = await churnFromCommitFiles(octokit, owner, repo, commits, signal);
+    for (const path of rest) {
+      const count = lists.get(path);
+      if (count) churn.set(path, count);
+    }
   }
   return churn;
 }
@@ -753,6 +858,10 @@ async function getPrFileChurn(
 // age (last modified before the PR) and churn (commit count within
 // the PR) in parallel. Designed to be called during review
 // generation and stored in ReviewGuide.changedFiles.
+//
+// Both come from aliased GraphQL `history(path:)` reads, 20 paths per
+// query: one PR with 30 commits and 200 files takes 1 REST call and 20
+// queries instead of about 230 REST calls.
 export async function getFileMetadata(
   octokit: Octokit,
   owner: string,
@@ -762,23 +871,33 @@ export async function getFileMetadata(
   changedFiles: ChangedFile[],
   signal?: AbortSignal
 ): Promise<FileMetadata[]> {
+  signal?.throwIfAborted();
+  if (!changedFiles.length) return [];
+  // A renamed or copied file is dated by its old path, which is the one that exists at the base. An added file has none.
+  const basePath = (f: ChangedFile) => f.previous_filename ?? f.filename;
+  const dated = [...new Set(changedFiles.filter((f) => f.status !== 'added').map(basePath))];
   // Churn (once for the whole PR) and every file's last-modified date are independent reads, so they run together.
-  // The dates run 10 at a time to stay well under GitHub's rate limit.
-  const [churnMap, lastModified] = await Promise.all([
-    getPrFileChurn(octokit, owner, repo, pullNumber, signal),
-    mapBounded(changedFiles, 10, async (f) => {
-      signal?.throwIfAborted();
-      return f.status === 'added' ? null : getFileLastModified(octokit, owner, repo, f.filename, baseSha, signal);
-    }),
+  const [churnMap, dates] = await Promise.all([
+    getPrFileChurn(
+      octokit,
+      owner,
+      repo,
+      pullNumber,
+      [...new Set(changedFiles.map((f) => f.filename))],
+      new Set(changedFiles.filter((f) => f.status === 'deleted').map((f) => f.filename)),
+      signal
+    ),
+    lastModifiedDates(octokit, owner, repo, dated, baseSha, signal),
   ]);
-  const metadata: FileMetadata[] = changedFiles.map((f, i) => ({
+  const lastModified = new Map(dated.map((path, i) => [path, dates[i]]));
+  const metadata: FileMetadata[] = changedFiles.map((f) => ({
     filename: f.filename,
     previousFilename: f.previous_filename,
     status: f.status,
     additions: f.additions,
     deletions: f.deletions,
     prCommitCount: churnMap.get(f.filename) ?? 1,
-    lastModified: lastModified[i],
+    lastModified: f.status === 'added' ? null : (lastModified.get(basePath(f)) ?? null),
   }));
 
   return metadata;
