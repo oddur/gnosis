@@ -2015,6 +2015,15 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           knownPrs={knownPrs}
           preferences={prefs}
           onBack={() => setWorktree(null)}
+          onShowActivity={onShowActivity}
+          onExplain={(subject, localWork, previousReviewId) => {
+            // On demand only (docs/local-work.md, item 6): the Explain dialog lists what is sent before anything is.
+            const request = explanationRequest(subject.id, subject, false, true);
+            if (!request) return Promise.resolve(false);
+            request.localWork = localWork;
+            if (previousReviewId) request.previousReviewId = previousReviewId;
+            return configureExplanations([request]);
+          }}
         />
       )}
       {/* The queue stays mounted behind a PR, so returning keeps its rows, scroll and focus target. */}

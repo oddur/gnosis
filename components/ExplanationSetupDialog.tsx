@@ -157,6 +157,8 @@ function FileTree({
                     ? explanationExclusion(row.file, options)
                       ? options.fileOverrides[row.file.path] === false
                         ? 'Excluded'
+                        : row.file.privacy
+                          ? 'Privacy'
                         : options.fileOverrides[row.file.path] === undefined &&
                             options.hiddenExtensions.includes(fileExtension(row.file.displayPath))
                           ? 'Extension'
@@ -174,6 +176,60 @@ function FileTree({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Local work (docs/local-work.md, item 7): untracked files that look like secrets, shown before anything is sent. Each
+ * is left out until the reader includes it here or in Choose files.
+ */
+function PrivacyFiles({
+  files,
+  options,
+  onChange,
+}: {
+  files: ExplanationFile[];
+  options: ExplanationOptions;
+  onChange: (options: ExplanationOptions) => void;
+}) {
+  const flagged = files.filter((file) => file.privacy);
+  if (!flagged.length) return null;
+  const left = flagged.filter((file) => explanationExclusion(file, options)).length;
+  return (
+    <section className="explanation-privacy" aria-labelledby="explanation-privacy-title">
+      <h3 id="explanation-privacy-title">
+        {left === flagged.length
+          ? `${flagged.length.toLocaleString()} ${flagged.length === 1 ? 'file' : 'files'} left out for privacy`
+          : `${left.toLocaleString()} of ${flagged.length.toLocaleString()} flagged files left out for privacy`}
+      </h3>
+      <p className="explanation-setup-note">
+        Untracked files that look like secrets are not sent to the model or read as context. Include one only if it
+        holds nothing private.
+      </p>
+      <ul>
+        {flagged.map((file) => {
+          const included = !explanationExclusion(file, options);
+          return (
+            <li key={file.path}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={included}
+                  onChange={() =>
+                    onChange({ ...options, fileOverrides: { ...options.fileOverrides, [file.path]: !included } })
+                  }
+                />
+                <FileTypeIcon filePath={file.displayPath} />
+                <span className="explanation-privacy-path" title={file.displayPath}>
+                  {file.displayPath}
+                </span>
+              </label>
+              <span className="explanation-privacy-reason">{included ? 'Included by you' : file.privacy}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -211,7 +267,9 @@ export function ExplanationSetupDialog({
   const [remember, setRemember] = useState(false);
   const [useDefaults, setUseDefaults] = useState(requests.length > 1);
   const [common, setCommon] = useState<ExplanationOptions>();
-  const [expanded, setExpanded] = useState(false);
+  // Local work lists its files at once: what is sent is the point of the dialog (docs/local-work.md, item 7).
+  const local = requests.length === 1 ? requests[0].localWork : undefined;
+  const [expanded, setExpanded] = useState(!!local);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const started = useRef(new Set<number>());
@@ -323,8 +381,11 @@ export function ExplanationSetupDialog({
     for (const [index, entry] of setups.entries()) {
       if (started.current.has(index)) continue;
       try {
+        const request = requests[index];
         await onGenerate({
-          ...requests[index],
+          ...request,
+          // Local work: generation refuses a worktree that moved since these files were listed.
+          ...(request.localWork && entry.localState ? { localWork: { ...request.localWork, state: entry.localState } } : {}),
           explanationOptions: resolvedOptions(entry),
           rememberExplanationOptions: remember,
           explanationModelChosen: modelChosen.has(requests.length > 1 && !useDefaults ? 'common' : index),
@@ -349,7 +410,15 @@ export function ExplanationSetupDialog({
     >
       <DialogContent className="explanation-setup-dialog" showCloseButton={!busy}>
         <DialogHeader>
-          <DialogTitle>{requests.length > 1 ? 'Generate explanations' : 'Generate explanation'}</DialogTitle>
+          <DialogTitle>
+            {local
+              ? local.update
+                ? 'Update explanation'
+                : 'Explain local work'
+              : requests.length > 1
+                ? 'Generate explanations'
+                : 'Generate explanation'}
+          </DialogTitle>
           <DialogDescription>{setup?.title ?? 'Choose the depth and files for this explanation.'}</DialogDescription>
         </DialogHeader>
         {!setups.length ? (
@@ -414,6 +483,7 @@ export function ExplanationSetupDialog({
                       stack.
                     </p>
                   )}
+                  <PrivacyFiles files={setup.files} options={options} onChange={change} />
                   <button
                     type="button"
                     className="explanation-files-disclosure"
@@ -464,7 +534,10 @@ export function ExplanationSetupDialog({
                           onClick={() =>
                             change({
                               ...options,
-                              fileOverrides: Object.fromEntries(setup.files.map((file) => [file.path, true])),
+                              // Files left out for privacy are included one by one, never in bulk.
+                              fileOverrides: Object.fromEntries(
+                                setup.files.map((file) => [file.path, file.privacy ? options.fileOverrides[file.path] : true])
+                              ),
                             })
                           }
                         >
@@ -492,7 +565,7 @@ export function ExplanationSetupDialog({
                       <FileTree key={selected} files={setup.files} options={options} query={query} onChange={change} />
                       <p className="explanation-setup-note">
                         Explicit file choices override filters. Excluded files may still be consulted as supporting
-                        context.
+                        context{setup.files.some((file) => file.privacy) ? ', except files left out for privacy' : ''}.
                       </p>
                     </div>
                   )}
@@ -533,9 +606,13 @@ export function ExplanationSetupDialog({
                   ? 'Starting…'
                   : completed
                     ? 'Retry remaining'
-                    : requests.length > 1
-                      ? `Generate ${requests.length} explanations`
-                      : 'Generate explanation'}
+                    : local
+                      ? local.update
+                        ? 'Update explanation'
+                        : 'Explain'
+                      : requests.length > 1
+                        ? `Generate ${requests.length} explanations`
+                        : 'Generate explanation'}
               </Button>
             </div>
           </>

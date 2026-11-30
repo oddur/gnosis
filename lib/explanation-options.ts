@@ -66,6 +66,8 @@ export interface ExplanationFile {
   kinds: FileKinds;
   additions: number;
   deletions: number;
+  /** Local work: why this file is left out for privacy (lib/local-explanation.ts). Only an explicit choice includes it. */
+  privacy?: string;
 }
 export interface ExplanationSetup {
   title: string;
@@ -75,6 +77,8 @@ export interface ExplanationSetup {
   restored: boolean;
   /** Set when the setup came from saved data. A later `ExplanationSetupUpdate` with this ID replaces it. */
   updateId?: string;
+  /** Local work: the worktree state these files were listed at. Generation refuses a worktree that moved since. */
+  localState?: string;
 }
 /** GitHub's answer for a setup that came from saved data: a newer setup, or why the scope can't be explained. */
 export interface ExplanationSetupUpdate {
@@ -191,6 +195,7 @@ export function normalizeExplanationOptions(value: unknown): ExplanationOptions 
 export function explanationExclusion(file: ExplanationFile, options: ExplanationOptions): string | undefined {
   const explicit = Object.hasOwn(options.fileOverrides, file.path) ? options.fileOverrides[file.path] : undefined;
   if (explicit !== undefined) return explicit ? undefined : 'Excluded by you';
+  if (file.privacy) return file.privacy;
   if (options.hiddenExtensions.includes(fileExtension(file.displayPath)))
     return `Hidden extension: ${fileExtension(file.displayPath) || 'no extension'}`;
   if (options.excludeGenerated && file.kinds.generated.value) return file.kinds.generated.reason;

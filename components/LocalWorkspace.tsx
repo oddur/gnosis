@@ -30,9 +30,22 @@ import {
   type LocalWorkBases,
 } from '../lib/local-work-base';
 import { registerChangeProgress } from '../lib/file-view-progress';
-import type { ReviewMember } from '../lib/workbench';
-import type { Preferences } from '../lib/types';
+import type { QueueItem, ReviewMember, ReviewSubject } from '../lib/workbench';
+import type { GenerateReviewRequest, Preferences, ReviewGuide } from '../lib/types';
 import type { LocalWorkTarget } from './LocalWorkNav';
+import { PrExplanation } from './PrExplanation';
+import { useReviewHistory } from '../lib/workbench-store';
+import { loadExplanation } from '../lib/explanation-workspace';
+import { worktreeUrl } from '../lib/local-url';
+import { changedSince } from '../lib/local-explanation';
+import type { ChangesInitialFile } from './PrChangesView';
+
+/** What the Explain action sends to the Explain dialog: the worktree's Branch scope, and Update's previous explanation. */
+export type LocalExplainRequest = (
+  subject: ReviewSubject,
+  localWork: NonNullable<GenerateReviewRequest['localWork']>,
+  previousReviewId?: string
+) => Promise<boolean>;
 
 /** How often an open worktree checks whether its changes on disk moved, while the window is visible. */
 const DISK_CHECK_MS = 60_000;
@@ -80,7 +93,12 @@ export function LocalWorkspace({
   knownPrs,
   preferences,
   onBack,
+  onExplain,
+  onShowActivity,
 }: {
+  /** Opens the Explain dialog (docs/local-work.md, items 6 and 7). Without it, the Explanation tab is not offered. */
+  onExplain?: LocalExplainRequest;
+  onShowActivity?: () => void;
   target: LocalWorkTarget;
   snapshot: LocalWorkSnapshot | undefined;
   origin: string;
@@ -164,6 +182,95 @@ export function LocalWorkspace({
   }, [state, target.repo, target.path]);
 
   const subject = useMemo(() => (changes ? localSubject(changes) : undefined), [changes]);
+
+  // Explanation (item 6): on demand only, for the Branch scope. The newest explanation's saved worktree state is
+  // compared with the worktree's; when it moved, the banner counts the files whose change differs.
+  const [tab, setTab] = useState<'changes' | 'explanation'>('changes');
+  const [explanationVisited, setExplanationVisited] = useState(false);
+  const [initialFile, setInitialFile] = useState<ChangesInitialFile>();
+  const url = worktreeUrl(target.path);
+  const history = useReviewHistory();
+  const entries = useMemo(
+    () => history.filter((entry) => entry.prUrl === url).sort((a, b) => b.savedAt.localeCompare(a.savedAt)),
+    [history, url]
+  );
+  const completedId = entries.find((entry) => !entry.status || entry.status === 'completed')?.id;
+  const [explained, setExplained] = useState<ReviewGuide>();
+  useEffect(() => {
+    let alive = true;
+    if (!completedId) setExplained(undefined);
+    else
+      void loadExplanation(completedId)
+        .then((value) => {
+          if (alive) setExplained(value);
+        })
+        .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [completedId]);
+  const [changedFiles, setChangedFiles] = useState(0);
+  const [staleCheck, setStaleCheck] = useState(0);
+  const explainedLocal = explained?.reviewId === completedId ? explained?.local : undefined;
+  useEffect(() => {
+    if (!explainedLocal) {
+      setChangedFiles(0);
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      const now = await window.electronAPI.getLocalWorkState(target.repo, target.path);
+      if (now === explainedLocal.state) return 0;
+      // The open Branch view already holds the current inventory for the explanation's base.
+      const current =
+        changes && changes.local.scope === 'branch' && changes.local.state === now && sameBase(changes.local.base, explainedLocal.base)
+          ? changes
+          : await window.electronAPI.getLocalWorkChanges({
+              repo: target.repo,
+              path: target.path,
+              scope: 'branch',
+              base: explainedLocal.base,
+            });
+      return changedSince(explainedLocal.files, current.files);
+    })()
+      .then((count) => {
+        if (alive) setChangedFiles(count);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [explainedLocal, changes?.local.state, staleCheck, target.repo, target.path]);
+  useEffect(() => {
+    if (tab !== 'explanation' || !explainedLocal) return;
+    const check = () => {
+      if (document.visibilityState === 'visible') setStaleCheck((n) => n + 1);
+    };
+    const timer = setInterval(check, DISK_CHECK_MS);
+    window.addEventListener('focus', check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', check);
+    };
+  }, [tab, explainedLocal]);
+  const explanationItem = useMemo<QueueItem | undefined>(
+    () => (subject ? { subject, review: entries.at(0), attention: 'other' } : undefined),
+    [subject, entries]
+  );
+  function openTab(next: 'changes' | 'explanation') {
+    setTab(next);
+    if (next === 'explanation') setExplanationVisited(true);
+  }
+  function explain(previousReviewId?: string) {
+    if (!subject || !onExplain) return;
+    // Update keeps the sections whose code did not change; a first explanation (or a retry of one) writes them all.
+    const update = !!previousReviewId && !!completedId;
+    void onExplain(
+      subject,
+      { repo: target.repo, path: target.path, base, ...(update ? { update: true } : {}) },
+      update ? completedId : undefined
+    );
+  }
   const label = worktree
     ? worktreeLabel(worktree)
     : (changes?.metadata.title ?? target.path.split(/[\\/]/).pop() ?? target.path);
@@ -314,10 +421,32 @@ export function LocalWorkspace({
       </header>
       <div className="pr-workspace-navigation">
         <div className="pr-overview-tabs" role="tablist" aria-label="Local work">
-          <button role="tab" aria-selected="true" data-state="active" className="local-workspace-tab">
+          <button
+            role="tab"
+            id="local-tab-changes"
+            aria-controls="local-panel-changes"
+            aria-selected={tab === 'changes'}
+            data-state={tab === 'changes' ? 'active' : 'inactive'}
+            className="local-workspace-tab"
+            onClick={() => openTab('changes')}
+          >
             <WorkspaceIcon tab="changes" />
             <span>Changes</span>
           </button>
+          {onExplain && (
+            <button
+              role="tab"
+              id="local-tab-explanation"
+              aria-controls="local-panel-explanation"
+              aria-selected={tab === 'explanation'}
+              data-state={tab === 'explanation' ? 'active' : 'inactive'}
+              className="local-workspace-tab"
+              onClick={() => openTab('explanation')}
+            >
+              <WorkspaceIcon tab="explanation" />
+              <span>Explanation</span>
+            </button>
+          )}
         </div>
       </div>
       {(onDisk || !!changes?.local.warnings.length) && (
@@ -340,7 +469,47 @@ export function LocalWorkspace({
           ))}
         </div>
       )}
-      <div className="pr-changes-tab local-workspace-changes">
+      {explanationVisited && explanationItem && (
+        <div
+          className="pr-changes-tab local-workspace-explanation"
+          role="tabpanel"
+          id="local-panel-explanation"
+          aria-labelledby="local-tab-explanation"
+          hidden={tab !== 'explanation'}
+        >
+          <PrExplanation
+            item={explanationItem}
+            entries={entries}
+            preferences={preferences}
+            active={tab === 'explanation'}
+            starting={false}
+            error=""
+            local={{ changedFiles }}
+            onGenerate={explain}
+            onShowActivity={onShowActivity ?? (() => {})}
+            onBack={onBack}
+            onOpenChanges={() => openTab('changes')}
+            onOpenChangesFile={(file) => {
+              // Lines apply only to the inventory the explanation read; a moved worktree opens just the file.
+              const current = !!file.headSha && file.headSha === changes?.metadata.headSha;
+              setInitialFile({
+                url: file.url,
+                path: file.path,
+                ...(current ? { headSha: file.headSha, line: file.line, endLine: file.endLine, side: file.side } : {}),
+              });
+              if (scope !== 'branch') save({ ...saved, scope: 'branch' });
+              openTab('changes');
+            }}
+          />
+        </div>
+      )}
+      <div
+        className="pr-changes-tab local-workspace-changes"
+        role="tabpanel"
+        id="local-panel-changes"
+        aria-labelledby="local-tab-changes"
+        hidden={tab !== 'changes'}
+      >
         {changes && subject && preferences ? (
           <PrChangesView
             key={`${subject.id}:${changes.local.scope}:${JSON.stringify(changes.local.base)}`}
@@ -348,6 +517,7 @@ export function LocalWorkspace({
             preferences={preferences}
             local={{ snapshot: changes }}
             toolbar={toolbar}
+            initialFile={initialFile}
           />
         ) : error ? (
           <div className="changes-empty" role="alert">

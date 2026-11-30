@@ -46,6 +46,8 @@ export interface LocalChangesInfo {
   totalFiles: number;
   /** Why the requested base could not be used, and what was used instead. */
   warnings: string[];
+  /** The listed files that are untracked (not in Git yet). Explanations check these for secrets (phase 4). */
+  untracked?: string[];
 }
 export type LocalChanges = PrChanges & { local: LocalChangesInfo };
 

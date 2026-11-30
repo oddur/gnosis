@@ -334,6 +334,7 @@ export function createLocalWorkChanges(
         state: before.state === after.state ? after.state : before.state,
         totalFiles: total,
         warnings: resolved.warnings,
+        untracked: keptUntracked,
       },
     };
     snapshots.set(`${url}\u0000${from}\u0000${headSha}`, value);

@@ -1,7 +1,7 @@
 import { createDiffSource, type DiffSource } from '../lib/diffSource';
 import { StackDiffSource } from '../lib/stack-source';
 import { parsePrUrl } from '../lib/github';
-import { isLocalUrl } from '../lib/local-url';
+import { isLocalUrl, isWorktreeUrl } from '../lib/local-url';
 import { snapshot, type ReviewSubject } from '../lib/workbench';
 import type { GenerateReviewRequest, PrMetadata } from '../lib/types';
 import type { createWorkbenchService } from './workbench-service';
@@ -13,6 +13,8 @@ interface Dependencies {
   checkAccess: (url: string) => Promise<PrMetadata | undefined>;
   prSource?: (url: string, metadata?: PrMetadata) => Promise<DiffSource>;
   stackSource?: (subject: ReviewSubject, verified: ReadonlyMap<string, PrMetadata>) => DiffSource;
+  /** Local work (docs/local-work.md, item 6): a worktree's Branch scope and its `local` subject. */
+  worktreeSource?: (request: GenerateReviewRequest) => Promise<{ source: DiffSource; subject: ReviewSubject }>;
 }
 
 export const MUTED_PR_MESSAGE = 'This PR is muted. Restore it from Muted PRs first.';
@@ -61,6 +63,11 @@ export function reviewSubjectFor(
 
 /** Prepare the requested scope before creating history or starting a model. */
 export async function prepareReviewSource(request: GenerateReviewRequest, deps: Dependencies) {
+  if (isWorktreeUrl(request.prUrl)) {
+    if (!deps.worktreeSource || !request.localWork) throw new Error('Open this worktree from Local work to explain it.');
+    const { source, subject } = await deps.worktreeSource(request);
+    return { source, prData: await source.getMetadata(), reviewSnapshot: snapshot(subject) };
+  }
   const singlePr = singlePrRequest(request);
   if (singlePr && request.subjectId && request.subjectId !== request.prUrl) {
     throw new Error('The requested PR and review scope do not match. Open the PR again and retry.');
