@@ -30,13 +30,13 @@ import {
   type LocalWorkBases,
 } from '../lib/local-work-base';
 import { registerSharedChangeProgress } from '../lib/file-view-progress';
-import { forgetInspection } from '../lib/inspection-cache';
 import type { ReviewMember } from '../lib/workbench';
 import type { Preferences } from '../lib/types';
 import type { LocalWorkTarget } from './LocalWorkNav';
 import { PrScopeSwitch } from './PrScopeSwitch';
 import { sharedViewedKeys, type PrScope } from '../lib/local-pr-link';
-import { inspectionData } from '../lib/inspection-cache';
+import { forgetInspection, inspectionData } from '../lib/inspection-cache';
+import { currentChanges } from '../lib/moved-symbols-plan';
 
 /** How often an open worktree checks whether its changes on disk moved, while the window is visible. */
 const DISK_CHECK_MS = 60_000;
@@ -150,13 +150,21 @@ export function LocalWorkspace({
       forgetInspection([value.url]);
       // Viewed keys on each file's content: register the aliases before the files show. Inside its PR, a file that
       // reads exactly as the PR shows it keeps the PR's mark, when the PR's file list is at hand.
-      const prChanges = embedded && inspectionData.peekChanges(embedded.pr);
+      // Only the PR's current revision: the cache's latest entry for its url may be an older head.
+      const prChanges = embedded && currentChanges(embedded.pr, inspectionData.peekChanges);
       registerSharedChangeProgress(value, sharedViewedKeys(value, prChanges || undefined));
       if (embedded && !prChanges)
         void inspectionData
           .readChanges(embedded.pr, false, true)
           .then((read) => {
-            if (id === request.current) registerSharedChangeProgress(value, sharedViewedKeys(value, read));
+            if (id === request.current)
+              registerSharedChangeProgress(
+                value,
+                sharedViewedKeys(
+                  value,
+                  currentChanges(embedded.pr, () => read)
+                )
+              );
           })
           .catch(() => {});
       setChanges(value);

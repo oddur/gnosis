@@ -518,16 +518,19 @@ export function PrFileInspection({
     if (where.line > lines.length) return { problem: 'These lines are past the end of the file.' };
     return { lines: lines.slice(start - 1, where.line).map((line) => line.replace(/\r$/, '')) };
   };
+  // A worktree's file (docs/local-work.md): its lines are not on GitHub, so nothing can be posted on them. Comments,
+  // the gutter's +, briefs, drafted suggestions and chat's offers are all off.
+  const localFile = isWorktreeUrl(entry.snapshot.url);
   const comments = useChangesComments({
     suggestionSource: contents?.lfs ? undefined : suggestionSource,
-    brief: briefSubject && {
+    brief: localFile ? undefined : briefSubject && {
       subjectId: briefSubject.id,
       pin: briefPin(briefSubject, entry.snapshot, entry.file),
       code: briefLineCode,
       onOpen: onOpenBrief,
     },
-    enabled: !commit && !combined,
-    snapshot: commit || combined ? undefined : entry.snapshot,
+    enabled: !commit && !combined && !localFile,
+    snapshot: commit || combined || localFile ? undefined : entry.snapshot,
     renderThreadOverride: combined ? renderCombinedThread : renderFeedbackThread,
     onOpenFeedback,
     path: entry.file.path,
@@ -539,8 +542,6 @@ export function PrFileInspection({
   });
   const annotations = comments.annotations;
   // Suggest change (#405): the selected new lines start a comment holding a suggestion of them, or say why they can't.
-  // A worktree's file (docs/local-work.md): its lines are not on GitHub, so nothing can be posted on them.
-  const localFile = isWorktreeUrl(entry.snapshot.url);
   const suggestProblem = localFile
     ? LOCAL_COMMENT_REASON
     : contents?.lfs
@@ -593,7 +594,7 @@ export function PrFileInspection({
     return { start: Math.min(...numbers), end: Math.max(...numbers), side: 'additions' };
   };
   // A comparison's patch is not the PR's diff: it takes no suggestions (main refuses them too).
-  const draftable = !commit && !combined && !entry.snapshot.comparison && !compactMove && !contents?.lfs;
+  const draftable = !commit && !combined && !localFile && !entry.snapshot.comparison && !compactMove && !contents?.lfs;
   /** Why the selected lines can't be drafted for, the request's own limits included (lib/chat-context.ts). */
   const draftProblem = (range: SelectedLineRange) => {
     const problem = comments.suggestionProblem(range);

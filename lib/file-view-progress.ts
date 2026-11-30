@@ -126,8 +126,10 @@ function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, strin
     const content = shared?.get(file.path) ?? changeContentKey(snapshot.url, file.path, file.changeId);
     const previous = store.aliases[revision];
     if (previous === content) continue;
-    // A shared file reads the same either way: a mark made under its own key carries to the PR's.
-    if (store.marks[revision] || (shared?.has(file.path) && previous && store.marks[previous])) {
+    // A shared file reads the same either way: a mark made under its own key carries to the PR's, but only the mark of
+    // this content. An older local version's mark is for lines the reader never saw in this form.
+    const own = changeContentKey(snapshot.url, file.path, file.changeId);
+    if (store.marks[revision] || (shared?.has(file.path) && previous === own && store.marks[own])) {
       store.marks[content] = true;
       patch.marks[content] = true;
     }

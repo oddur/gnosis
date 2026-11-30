@@ -205,6 +205,11 @@ void app.whenReady().then(async () => {
       /aren’t on GitHub/,
       'local lines say why they take no comments'
     );
+    assert.equal(
+      await js("Array.from(document.querySelectorAll('.pr-local-scope button')).find(b=>b.textContent.trim()==='Comment').disabled"),
+      true
+    );
+    assert.equal(await js("document.querySelector('.pr-local-scope [data-suggest-change]')?.getAttribute('aria-disabled')"), 'true');
     await capture('local-pr-scope');
     const chooseScope = (scope: string) =>
       js(`Array.from(document.querySelectorAll('[data-pr-scope=${scope}]')).find(b=>b.checkVisibility()).click()`);

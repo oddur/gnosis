@@ -146,3 +146,45 @@ void test('a local file shares Viewed with the PR only when it reads exactly as 
   assert.equal(sharedViewedKeys(local, undefined).size, 0);
   assert.equal(sharedViewedKeys(local, { ...prChanges, comparison: {} as unknown as PrChanges['comparison'] }).size, 0);
 });
+
+void test('a shared file carries only the mark of the content it has now', async () => {
+  const data = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => data.set(k, v) },
+  });
+  const { registerChangeProgress, registerSharedChangeProgress, markFileViewed, isFileViewed } = await import('../lib/file-view-progress');
+  const { fileRevisionKey } = await import('../lib/pr-changes');
+  const url = 'local:/src/engine-wt/carry#worktree';
+  // The worktree's revision key is stable across edits; its change id follows the content.
+  const local = (path: string, changeId: string) =>
+    ({ version: 1, url, comparisonBase: sha('0'), fetchedAt: 0, metadata: { baseSha: sha('0'), headSha: 'h' } as PrChanges['metadata'], files: [{ path, status: 'modified', additions: 1, deletions: 1, changeId }] }) satisfies PrChanges;
+  const prKey = (path: string) => changeContentKey(pr().url, path, `pr-${path}`);
+  const revision = (path: string) => fileRevisionKey(url, path, sha('0'), 'h');
+  const prRevision = (path: string) => fileRevisionKey(pr().url, path, 'b', 'p');
+  // The PR's own revision of each file, so its Viewed state can be read.
+  registerChangeProgress({ version: 1, url: pr().url, comparisonBase: sha('0'), fetchedAt: 0, metadata: { baseSha: 'b', headSha: 'p' } as PrChanges['metadata'], files: ['stale.ts', 'same.ts'].map((path) => ({ path, status: 'modified' as const, additions: 1, deletions: 1, changeId: `pr-${path}` })) });
+
+  // Viewed at v1, then edited until it matches the PR head: the PR's file stays unviewed.
+  registerChangeProgress(local('stale.ts', 'v1'));
+  markFileViewed(revision('stale.ts'), true);
+  registerSharedChangeProgress(local('stale.ts', 'v2'), new Map([['stale.ts', prKey('stale.ts')]]));
+  assert.equal(isFileViewed(prRevision('stale.ts')), false);
+  assert.equal(isFileViewed(revision('stale.ts')), false);
+
+  // Viewed as it is, and the PR catches up to the same content: the mark carries.
+  registerChangeProgress(local('same.ts', 'v1'));
+  markFileViewed(revision('same.ts'), true);
+  registerSharedChangeProgress(local('same.ts', 'v1'), new Map([['same.ts', prKey('same.ts')]]));
+  assert.equal(isFileViewed(prRevision('same.ts')), true);
+});
+
+void test('only the PR revision now open shares Viewed: an older cached head does not', async () => {
+  const { currentChanges } = await import('../lib/moved-symbols-plan');
+  const cached = (headSha: string, baseSha = 'b') =>
+    ({ version: 1, url: pr().url, comparisonBase: sha('0'), fetchedAt: 0, metadata: { headSha, baseSha } as PrChanges['metadata'], files: [] }) satisfies PrChanges;
+  const open = { url: pr().url, headSha: 'p2', baseSha: 'b' };
+  assert.equal(currentChanges(open, () => cached('p1')), undefined, 'the latest cached entry may be an older head');
+  assert.equal(currentChanges(open, () => cached('p2', 'other')), undefined);
+  assert.equal(currentChanges(open, () => cached('p2'))?.metadata.headSha, 'p2');
+});
