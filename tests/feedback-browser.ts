@@ -194,8 +194,9 @@ void app.whenReady().then(async () => {
     await wait(`[...${entry('r-120')}.querySelectorAll('[role=status]')].some(el=>el.textContent.includes('Reply posted'))`);
     assert.equal(await js('window.feedbackWrites.at(-1).sourceId'), 'r-120');
 
-    // Review requests stay in their popover and never resolve threads.
-    await js('document.querySelector(\'[aria-label="Review requests"]\').click()');
+    // Review requests stay in their popover and never resolve threads. The sidebar has a 'Review requests'
+    // destination too, so the query skips it.
+    await js('document.querySelector(\'[aria-label="Review requests"]:not(.workbench-sidebar *)\').click()');
     await wait("!!document.querySelector('[data-request-review]')");
     await capture('review-requests-light');
     await js("document.querySelector('[data-request-review]').click()");
@@ -251,7 +252,7 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('[role=option]')].find(o=>o.textContent.includes('#121')).click()");
     await wait("document.querySelector('.feedback-filters button').textContent.trim()==='All 3'");
     assert.ok(await js("[...document.querySelectorAll('.feedback-entry[data-feedback-id]')].every(e=>e.dataset.feedbackId.endsWith('121'))"));
-    await js('document.querySelector(\'[aria-label="Review requests"]\').click()');
+    await js('document.querySelector(\'[aria-label="Review requests"]:not(.workbench-sidebar *)\').click()');
     await wait("document.querySelectorAll('[data-request-review]').length===1");
     assert.equal(await js("document.querySelector('[data-request-review]').getAttribute('data-request-review')"), '121');
     await capture('filtered-requests-light');
