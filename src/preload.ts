@@ -557,6 +557,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getCheckDetails: (target: CheckSelection, options?: { force?: boolean }): Promise<CheckDetails> =>
     ipcRenderer.invoke('check-details', target, options),
   getCheckLog: (target: CheckSelection): Promise<CheckLog> => ipcRenderer.invoke('check-log', target),
+  prefetchCheckLog: (target: CheckSelection) => ipcRenderer.send('prefetch-check-log', target),
   rerunChecks: (target: CheckSelection & { mode: 'failed' | 'all' }): Promise<void> =>
     ipcRenderer.invoke('rerun-checks', target),
   getPrStatus: (prUrl: string, force?: boolean, options?: PrStatusOptions): Promise<PrStatus | null> =>
