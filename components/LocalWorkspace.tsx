@@ -30,6 +30,7 @@ import {
   type LocalWorkBases,
 } from '../lib/local-work-base';
 import { registerChangeProgress } from '../lib/file-view-progress';
+import { forgetInspection } from '../lib/inspection-cache';
 import type { QueueItem, ReviewMember, ReviewSubject } from '../lib/workbench';
 import type { GenerateReviewRequest, Preferences, ReviewGuide } from '../lib/types';
 import type { LocalWorkTarget } from './LocalWorkNav';
@@ -110,16 +111,30 @@ export function LocalWorkspace({
   const repo = snapshot?.repos.find((entry) => entry.repo.toLowerCase() === target.repo.toLowerCase());
   const worktree = repo?.worktrees.find((entry) => entry.path === target.path);
   const branch = worktree?.branch ?? worktree?.status?.branch;
-  const pr = openPrForBranch(knownPrs, target.repo, branch);
   const [saved, setSaved] = useState(() => readSaved(target.path));
   const scope = saved.scope ?? 'branch';
-  const base = chooseBase(pr, saved.base);
+  const [bases, setBases] = useState<LocalWorkBases>();
+  const [basesRead, setBasesRead] = useState(false);
+  // The branch's open PR, once the base menu knows where the branch pushes (a stranger's fork never matches).
+  const livePr = basesRead ? openPrForBranch(knownPrs, target.repo, branch, bases?.upstreamRepo) : undefined;
+  const liveBase = livePr ? chooseBase(livePr) : undefined;
+  // The PR base is pinned once per visit: a queue update never moves the diff under the reader; a change is offered.
+  const [pinned, setPinned] = useState<LocalBase | null>();
+  useEffect(() => {
+    if (basesRead && pinned === undefined) setPinned(liveBase ?? null);
+  }, [basesRead, liveBase?.kind === 'pr' ? liveBase.url : '']);
+  const prKey = (value: LocalBase | null | undefined) =>
+    value?.kind === 'pr' ? `${value.url}\u0000${value.branch}` : '';
+  const prMoved = pinned !== undefined && !saved.base && prKey(liveBase) !== prKey(pinned);
+  const prBase = pinned?.kind === 'pr' ? pinned : undefined;
+  const base: LocalBase = saved.base ?? prBase ?? { kind: 'default' };
   const [changes, setChanges] = useState<LocalChanges>();
+  const [loadedKey, setLoadedKey] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [onDisk, setOnDisk] = useState(false);
-  const [bases, setBases] = useState<LocalWorkBases>();
   const request = useRef(0);
+  const ready = pinned !== undefined;
   const requestKey = JSON.stringify([target.repo, target.path, scope, base]);
 
   function save(next: Saved) {
@@ -128,14 +143,20 @@ export function LocalWorkspace({
   }
   async function load() {
     const id = ++request.current;
+    const key = requestKey;
     setLoading(true);
     setError('');
+    // Another scope or base: the old diff must not stay on screen under the new choice.
+    if (key !== loadedKey) setChanges(undefined);
     try {
       const value = await window.electronAPI.getLocalWorkChanges({ repo: target.repo, path: target.path, scope, base });
       if (id !== request.current) return;
+      // The revision is stable across edits: drop the contents read for the previous list before showing this one.
+      forgetInspection([value.url]);
       // Viewed keys on each file's content: register the aliases before the files show.
       registerChangeProgress(value);
       setChanges(value);
+      setLoadedKey(key);
       setOnDisk(false);
     } catch (reason) {
       if (id === request.current) setError(message(reason));
@@ -144,8 +165,8 @@ export function LocalWorkspace({
     }
   }
   useEffect(() => {
-    void load();
-  }, [requestKey]);
+    if (ready) void load();
+  }, [requestKey, ready]);
   useEffect(() => {
     let alive = true;
     void window.electronAPI
@@ -153,7 +174,10 @@ export function LocalWorkspace({
       .then((value) => {
         if (alive) setBases(value);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setBasesRead(true);
+      });
     return () => {
       alive = false;
     };
@@ -181,7 +205,9 @@ export function LocalWorkspace({
     };
   }, [state, target.repo, target.path]);
 
-  const subject = useMemo(() => (changes ? localSubject(changes) : undefined), [changes]);
+  // Only a list read for the current scope and base is shown.
+  const shown = loadedKey === requestKey ? changes : undefined;
+  const subject = useMemo(() => (shown ? localSubject(shown) : undefined), [shown]);
 
   // Explanation (item 6): on demand only, for the Branch scope. The newest explanation's saved worktree state is
   // compared with the worktree's; when it moved, the banner counts the files whose change differs.
@@ -223,7 +249,10 @@ export function LocalWorkspace({
       if (now === explainedLocal.state) return 0;
       // The open Branch view already holds the current inventory for the explanation's base.
       const current =
-        changes && changes.local.scope === 'branch' && changes.local.state === now && sameBase(changes.local.base, explainedLocal.base)
+        changes &&
+        changes.local.scope === 'branch' &&
+        changes.local.state === now &&
+        sameBase(changes.local.base, explainedLocal.base)
           ? changes
           : await window.electronAPI.getLocalWorkChanges({
               repo: target.repo,
@@ -279,6 +308,7 @@ export function LocalWorkspace({
   const defaultBranch = bases?.defaultBranch ?? repo?.defaultBranch;
   const parent = bases?.parent;
   const suggestParent = scope === 'branch' && parent && !saved.base && base.kind !== 'pr';
+  const pr = prBase;
   const choose = (next: LocalBase | undefined) => save({ ...saved, scope: 'branch', base: next });
 
   const scopeSwitch = (
@@ -315,7 +345,7 @@ export function LocalWorkspace({
               title="The commit these changes start from"
             >
               <span className="local-base-prefix">Base</span>
-              <span className="local-base-name">{changes?.local.baseLabel ?? describeBase(base, defaultBranch)}</span>
+              <span className="local-base-name">{shown?.local.baseLabel ?? describeBase(base, defaultBranch)}</span>
               <ChevronDown size={14} aria-hidden="true" />
             </Button>
           }
@@ -325,7 +355,7 @@ export function LocalWorkspace({
             <DropdownMenuLabel>Compare against</DropdownMenuLabel>
             {pr && (
               <DropdownMenuItem onClick={() => choose(undefined)} data-checked={!saved.base || undefined}>
-                {describeBase(chooseBase(pr))}
+                {describeBase(pr)}
                 <span className="local-base-detail">PR base</span>
               </DropdownMenuItem>
             )}
@@ -449,7 +479,7 @@ export function LocalWorkspace({
           )}
         </div>
       </div>
-      {(onDisk || !!changes?.local.warnings.length) && (
+      {(onDisk || prMoved || (!!shown && !!error) || !!shown?.local.warnings.length) && (
         <div className="local-workspace-notices">
           {onDisk && (
             <div className="changes-notice local-on-disk" role="status">
@@ -462,7 +492,26 @@ export function LocalWorkspace({
               </button>
             </div>
           )}
-          {changes?.local.warnings.map((warning) => (
+          {shown && error && (
+            <div className="changes-notice" role="alert">
+              <span>
+                <strong>Couldn’t refresh</strong> {error} Showing the changes as they were.
+              </span>
+            </div>
+          )}
+          {prMoved && (
+            <div className="changes-notice" role="status">
+              <span>
+                {liveBase?.kind === 'pr'
+                  ? `This branch’s PR now targets ${liveBase.branch} (PR #${liveBase.number}).`
+                  : 'This branch no longer has an open PR.'}
+              </span>
+              <button onClick={() => setPinned(liveBase ?? null)}>
+                {liveBase?.kind === 'pr' ? 'Compare against it' : 'Compare against the default branch'}
+              </button>
+            </div>
+          )}
+          {shown?.local.warnings.map((warning) => (
             <p className="changes-notice" role="status" key={warning}>
               {warning}
             </p>
@@ -490,8 +539,8 @@ export function LocalWorkspace({
             onBack={onBack}
             onOpenChanges={() => openTab('changes')}
             onOpenChangesFile={(file) => {
-              // Lines apply only to the inventory the explanation read; a moved worktree opens just the file.
-              const current = !!file.headSha && file.headSha === changes?.metadata.headSha;
+              // Lines apply only while no file changed since the explanation; otherwise just the file opens.
+              const current = changedFiles === 0;
               setInitialFile({
                 url: file.url,
                 path: file.path,
@@ -510,12 +559,12 @@ export function LocalWorkspace({
         aria-labelledby="local-tab-changes"
         hidden={tab !== 'changes'}
       >
-        {changes && subject && preferences ? (
+        {shown && subject && preferences ? (
           <PrChangesView
-            key={`${subject.id}:${changes.local.scope}:${JSON.stringify(changes.local.base)}`}
+            key={`${subject.id}:${shown.local.scope}:${JSON.stringify(shown.local.base)}`}
             subject={subject}
             preferences={preferences}
-            local={{ snapshot: changes }}
+            local={{ snapshot: shown }}
             toolbar={toolbar}
             initialFile={initialFile}
           />
@@ -527,7 +576,7 @@ export function LocalWorkspace({
               Try again
             </Button>
           </div>
-        ) : loading ? (
+        ) : loading || !ready ? (
           <LoadingState title="Reading local changes…" />
         ) : null}
       </div>

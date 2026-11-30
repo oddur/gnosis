@@ -111,10 +111,7 @@ export interface LocalExplanationInfo {
 }
 
 /** How many files changed since an explanation: changed, added or removed, renames counted once. */
-export function changedSince(
-  explained: readonly LocalExplainedFile[],
-  current: readonly LocalExplainedFile[]
-): number {
+export function changedSince(explained: readonly LocalExplainedFile[], current: readonly LocalExplainedFile[]): number {
   const before = new Map(explained.map((file) => [file.path, file.changeId]));
   const now = new Map(current.map((file) => [file.path, file.changeId]));
   let count = 0;
@@ -153,9 +150,12 @@ export function keptSections(
   for (const slide of slides) {
     if (slide.id === 'other-changes' || slide.draftStatus || !slide.diffHunks.length) continue;
     if (slide.diffHunks.some((hunk) => hunk.sliceId || hunk.lineRanges || hunk.movedFrom)) continue;
-    const ids = slide.diffHunks.map((hunk) => (unchanged.has(hunk.filePath) ? byKey.get(hunkKey(hunk)) : undefined));
-    if (ids.some((id) => !id || hunkIds.has(id))) continue;
-    for (const id of ids) hunkIds.add(id!);
+    const ids = slide.diffHunks.flatMap((hunk) => {
+      const id = unchanged.has(hunk.filePath) ? byKey.get(hunkKey(hunk)) : undefined;
+      return id && !hunkIds.has(id) ? [id] : [];
+    });
+    if (ids.length !== slide.diffHunks.length || new Set(ids).size !== ids.length) continue;
+    for (const id of ids) hunkIds.add(id);
     const copy: Slide = { ...slide };
     delete copy.shownIn;
     kept.push(copy);

@@ -22,6 +22,8 @@ export interface DiffSource {
   readonly cwd?: string;
   /** Local work: untracked files that look like secrets, with the reason. An explanation leaves them out by default. */
   readonly privacy?: ReadonlyMap<string, string>;
+  /** Local work: files that could not be pinned when listed. Always left out (their reason is in `privacy`). */
+  readonly unreadable?: ReadonlySet<string>;
 
   getMetadata(): Promise<PrMetadata>;
   assertCurrent?(): Promise<void>;

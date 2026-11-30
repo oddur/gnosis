@@ -59,6 +59,8 @@ export interface LocalWorkBases {
   /** The branch's commits since the default branch, newest first (at most 50), for Compare commits…. */
   commits: { sha: string; subject: string; date: string }[];
   mergeBase?: string;
+  /** The GitHub repository the branch's upstream remote points at, for `openPrForBranch`. */
+  upstreamRepo?: string;
 }
 
 /** The same file-count limit as a PR's file list (GitHub's 3,000). */
@@ -76,18 +78,22 @@ type KnownPr = Pick<
 export function openPrForBranch<T extends KnownPr>(
   known: readonly T[],
   repo: string,
-  branch: string | undefined
+  branch: string | undefined,
+  /** The GitHub repository the branch's upstream remote points at (`LocalWorkBases.upstreamRepo`). */
+  upstreamRepo?: string
 ): T | undefined {
   if (!branch) return undefined;
   const name = repo.toLowerCase();
+  const upstream = upstreamRepo?.toLowerCase();
   return known
-    .filter(
-      (pr) =>
-        pr.state === 'open' &&
-        !pr.merged &&
-        pr.headBranch === branch &&
-        ((pr.headRepo as string | undefined)?.toLowerCase() === name || pr.repo.toLowerCase() === name)
-    )
+    .filter((pr) => {
+      if (pr.state !== 'open' || pr.merged || pr.headBranch !== branch) return false;
+      const head = (pr.headRepo as string | undefined)?.toLowerCase();
+      // A PR from another repository (a stranger's fork with the same branch name) is this branch's only when the
+      // branch pushes there. Without a head repository, the base repository decides.
+      if (head) return head === name || head === upstream;
+      return pr.repo.toLowerCase() === name;
+    })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
 }
 
@@ -115,14 +121,27 @@ export function describeBase(base: LocalBase, defaultBranch?: string): string {
   return defaultBranch ?? 'default branch';
 }
 
+/**
+ * A branch or remote-tracking name Git accepts (`git check-ref-format` rules), and that no Git command can read as an
+ * option: no leading '-', no '..', '@{', control characters, spaces or `~^:?*[\\`, no component starting with '.' or
+ * ending with '.lock', no empty component, and not '@' alone.
+ */
+export function validRefName(text: unknown): text is string {
+  if (typeof text !== 'string' || !text || text.length > 255 || text === '@') return false;
+  if (text.startsWith('-') || text.startsWith('/') || text.endsWith('/') || text.endsWith('.')) return false;
+  if (text.includes('..') || text.includes('@{') || text.includes('//')) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x20\x7f~^:?*[\\]/.test(text)) return false;
+  return text.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock'));
+}
+
 /** Validates a base from the renderer: refs Git could mistake for options or ranges are refused. */
 export function validBase(value: unknown): LocalBase | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const base = value as Partial<Record<string, unknown>>;
-  const ref = (text: unknown) =>
-    typeof text === 'string' && /^[\w./-]+$/.test(text) && !text.startsWith('-') && !text.includes('..');
+  const ref = validRefName;
   if (base.kind === 'default') return { kind: 'default' };
-  if (base.kind === 'branch' && ref(base.ref)) return { kind: 'branch', ref: base.ref as string };
+  if (base.kind === 'branch' && ref(base.ref)) return { kind: 'branch', ref: base.ref };
   if (base.kind === 'commit' && typeof base.sha === 'string' && /^[a-f\d]{7,40}$/i.test(base.sha))
     return {
       kind: 'commit',
@@ -134,7 +153,7 @@ export function validBase(value: unknown): LocalBase | undefined {
       kind: 'pr',
       url: base.url,
       number: base.number,
-      branch: base.branch as string,
+      branch: base.branch,
       ...(typeof base.sha === 'string' && /^[a-f\d]{40}$/i.test(base.sha) ? { sha: base.sha } : {}),
     };
   return undefined;

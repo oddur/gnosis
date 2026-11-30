@@ -1,15 +1,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { EMPTY_TREE, parseNumstat, parseRawDiff, splitPatches } from '../lib/local-clone';
+import { EMPTY_TREE, parseGitHubRemote, parseNumstat, parseRawDiff, splitPatches } from '../lib/local-clone';
 import { createLimiter, runLocalGit, runLocalGitBuffer, type LocalGitRunner } from '../lib/local-work-git';
 import { parseLeftRight } from '../lib/local-work';
 import {
   LOCAL_FILE_LIMIT,
   describeBase,
+  validRefName,
   type LocalBase,
   type LocalChanges,
   type LocalChangesRequest,
+  type LocalWorkBases,
 } from '../lib/local-work-base';
 import { worktreeUrl } from '../lib/local-url';
 import { imageMimeType } from '../lib/review-images';
@@ -50,6 +52,9 @@ export function newFilePatch(bytes: Buffer): { patch?: string; additions: number
 }
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const sha1 = (value: unknown) => createHash('sha1').update(JSON.stringify(value)).digest('hex');
+/** Git's blob SHA of these bytes. */
+export const blobSha = (bytes: Buffer) =>
+  createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 
 export interface LocalStatusFingerprint {
   state: string;
@@ -101,6 +106,18 @@ export function createLocalWorkChanges(
         return `${remote}/${name}`;
     return undefined;
   }
+  /** The remotes whose URL is this GitHub repository. */
+  async function remotesFor(cwd: string, repo: string) {
+    const listed = (await tryRun(cwd, ['config', '--get-regexp', '^remote\\..*\\.url$'])) ?? '';
+    return listed
+      .split('\n')
+      .map((line) => /^remote\.(.+)\.url (.+)$/.exec(line))
+      .filter(
+        (match): match is RegExpExecArray =>
+          !!match && parseGitHubRemote(match[2])?.toLowerCase() === repo.toLowerCase()
+      )
+      .map((match) => match[1]);
+  }
   const commitOf = async (cwd: string, ref: string) =>
     (await tryRun(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))?.trim() || undefined;
   const mergeBase = async (cwd: string, ref: string) =>
@@ -119,10 +136,19 @@ export function createLocalWorkChanges(
       if (sha) return { from: sha, label: describeBase(base), warnings, defaultBranch: fallback };
       warnings.push(`Commit ${base.sha.slice(0, 7)} is not in this clone. Showing changes since the default branch.`);
     } else if (base.kind === 'pr') {
-      const ref = remote ? `${remote}/${base.branch}` : base.branch;
-      const from =
-        ((await commitOf(cwd, ref)) && (await mergeBase(cwd, ref))) ||
-        (base.sha && (await commitOf(cwd, base.sha)) && (await mergeBase(cwd, base.sha)));
+      // The PR's base repository's remote first: in a fork clone, `origin/main` is the fork's, often behind. Then the
+      // PR's base commit, then the branch's own remote.
+      const baseRepo = /github\.com\/([\w.-]+\/[\w.-]+)\/pull\//.exec(base.url)?.[1];
+      const refs = [
+        ...(baseRepo ? (await remotesFor(cwd, baseRepo)).map((name) => `${name}/${base.branch}`) : []),
+        ...(base.sha ? [base.sha] : []),
+        remote ? `${remote}/${base.branch}` : base.branch,
+      ];
+      let from: string | undefined;
+      for (const ref of refs) {
+        from = (await commitOf(cwd, ref)) && (await mergeBase(cwd, ref));
+        if (from) break;
+      }
       if (from) return { from, label: describeBase(base), warnings, defaultBranch: fallback };
       warnings.push(
         `The PR’s base ${base.branch} is not in this clone. Fetch it to compare against it. Showing changes since the default branch.`
@@ -170,17 +196,40 @@ export function createLocalWorkChanges(
     return { state: hash([head ?? null, status, stats]), head };
   }
 
-  /** `git hash-object` for working-tree files, without writing objects. Undefined for a path it could not hash. */
+  /**
+   * Each working-tree file's blob SHA as Git would store it, without writing objects. A symlink's blob is its target,
+   * hashed here (`git hash-object` would follow the link). Regular files go to one `git hash-object --stdin-paths`;
+   * if that fails, each file is hashed alone, so one bad path never drops the others. A path that cannot be hashed
+   * (gone, a folder, unreadable) has no entry: callers treat it as unpinned.
+   */
   async function hashFiles(cwd: string, files: string[]): Promise<Map<string, string>> {
     const result = new Map<string, string>();
-    // --stdin-paths reads one path per line; a path with a newline is hashed on its own.
-    const plain = files.filter((file) => !file.includes('\n'));
-    for (let i = 0; i < plain.length; i += 500) {
-      const batch = plain.slice(i, i + 500);
-      const out = await tryRun(cwd, ['hash-object', '--', ...batch]);
+    const regular: string[] = [];
+    await Promise.all(
+      files.map(async (file) => {
+        const stat = await fs.lstat(path.join(cwd, file)).catch(() => undefined);
+        if (stat?.isSymbolicLink()) {
+          const target = await fs.readlink(path.join(cwd, file), { encoding: 'buffer' }).catch(() => undefined);
+          if (target) result.set(file, blobSha(target));
+        } else if (stat?.isFile()) regular.push(file);
+      })
+    );
+    const alone = regular.filter((file) => file.includes('\n'));
+    const batch = regular.filter((file) => !file.includes('\n'));
+    if (batch.length) {
+      const out = await limit(() =>
+        git(cwd, ['hash-object', '--stdin-paths'], { timeout, input: batch.join('\n') + '\n' })
+      ).catch(() => undefined);
       const lines = out?.split('\n').filter(Boolean) ?? [];
       if (lines.length === batch.length) batch.forEach((file, index) => result.set(file, lines[index]));
+      else alone.push(...batch);
     }
+    await Promise.all(
+      alone.map(async (file) => {
+        const sha = (await tryRun(cwd, ['hash-object', '--', file]))?.trim();
+        if (sha && /^[a-f\d]{40,64}$/.test(sha)) result.set(file, sha);
+      })
+    );
     return result;
   }
 
@@ -221,7 +270,8 @@ export function createLocalWorkChanges(
     const stats = parseNumstat(numstat);
     const sections = splitPatches(patches);
     const aligned = sections.length === entries.reduce((total, entry) => total + (entry.status === 'T' ? 2 : 1), 0);
-    const untracked = untrackedList.split('\0').filter(Boolean);
+    // A nested repository lists as a folder (`nested/`): it is not a file of this worktree.
+    const untracked = untrackedList.split('\0').filter((file) => file && !file.endsWith('/'));
     const total = entries.length + untracked.length;
     // The same limit as a PR's file list: tracked changes first, then untracked files, in Git's order.
     const keptEntries = entries.slice(0, fileLimit);
@@ -258,7 +308,14 @@ export function createLocalWorkChanges(
         deletions: stats.get(entry.path)?.deletions ?? 0,
         ...(patch !== undefined ? { patch } : {}),
         ...(after ? { blobSha: after } : {}),
-        changeId: hash([entry.path, entry.previousPath ?? null, status, entry.oldBlob, after ?? null]),
+        // Unpinned (Git could not hash it): a fresh id, so no Viewed mark ever sticks to unchecked content.
+        changeId: hash([
+          entry.path,
+          entry.previousPath ?? null,
+          status,
+          entry.oldBlob,
+          status === 'deleted' ? null : (after ?? `unpinned:${Date.now()}:${Math.random()}`),
+        ]),
       });
     }
     const untrackedFiles = await Promise.all(
@@ -272,7 +329,7 @@ export function createLocalWorkChanges(
           deletions: 0,
           ...(patch !== undefined ? { patch } : {}),
           ...(after ? { blobSha: after } : {}),
-          changeId: hash([file, null, 'added', NULL_BLOB, after ?? null]),
+          changeId: hash([file, null, 'added', NULL_BLOB, after ?? `unpinned:${Date.now()}:${Math.random()}`]),
         };
       })
     );
@@ -280,7 +337,9 @@ export function createLocalWorkChanges(
     files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     // The diff took a while: a working tree that moved meanwhile is reported as changed on disk at once.
     const after = await fingerprint(cwd);
-    const headSha = sha1([head ?? null, from, files.map((file) => file.changeId)]);
+    // Stable for HEAD and the base: content lives in each file's changeId, so a refresh after an edit re-aliases only
+    // the files that changed. The renderer forgets its cached contents for this url on every refresh.
+    const headSha = sha1([head ?? null, from]);
     const now = new Date().toISOString();
     const label = branch ?? path.basename(cwd);
     const url = worktreeUrl(cwd);
@@ -380,11 +439,14 @@ export function createLocalWorkChanges(
       if (entry.status === 'deleted') return { kind: 'absent' };
       const stat = await fs.lstat(target).catch(() => undefined);
       if (!stat) throw new Error('This file changed on disk. Refresh to see the current changes.');
-      const bytes = stat.isSymbolicLink() ? Buffer.from(await fs.readlink(target)) : await fs.readFile(target);
-      if (entry.blobSha) {
-        const now = (await hashFiles(cwd, [entry.path])).get(entry.path);
-        if (now !== entry.blobSha) throw new Error('This file changed on disk. Refresh to see the current changes.');
-      }
+      // A file the list could not pin is never shown: there is nothing to check its bytes against.
+      if (!entry.blobSha)
+        throw new Error('Gnosis could not read this file when it listed the changes. Refresh to try again.');
+      const bytes = stat.isSymbolicLink()
+        ? await fs.readlink(target, { encoding: 'buffer' })
+        : await fs.readFile(target);
+      const now = (await hashFiles(cwd, [entry.path])).get(entry.path);
+      if (now !== entry.blobSha) throw new Error('This file changed on disk. Refresh to see the current changes.');
       return sideFrom(bytes, entry.path);
     };
     if (request.afterOnly) return { before: { kind: 'absent' }, after: await after() };
@@ -397,7 +459,7 @@ export function createLocalWorkChanges(
    * in HEAD's history, has commits the default branch lacks, and is not HEAD), plus the branch's recent commits for
    * Compare commits….
    */
-  async function bases(worktree: string) {
+  async function bases(worktree: string): Promise<LocalWorkBases> {
     const cwd = path.resolve(worktree);
     const [head, branch] = await Promise.all([headOf(cwd), branchOf(cwd)]);
     const remote = await remoteOf(cwd, branch);
@@ -414,7 +476,7 @@ export function createLocalWorkChanges(
       const candidates = (listed ?? '')
         .split('\n')
         .map((line) => line.split('\0'))
-        .filter(([name, sha]) => name && sha && name !== branch && sha !== head)
+        .filter(([name, sha]) => validRefName(name) && sha && name !== branch && sha !== head)
         .slice(0, 30);
       for (const [name] of candidates) {
         const sides = parseLeftRight(
@@ -441,7 +503,16 @@ export function createLocalWorkChanges(
         const [sha, subject, date] = line.split('\0');
         return { sha, subject, date };
       });
-    return { defaultBranch, ...(parent ? { parent } : {}), commits, ...(from ? { mergeBase: from } : {}) };
+    // The repository the branch pushes to, so a stranger's fork PR with the same branch name is not this branch's.
+    const remoteUrl = remote && (await tryRun(cwd, ['remote', 'get-url', remote]))?.trim();
+    const upstreamRepo = remoteUrl ? parseGitHubRemote(remoteUrl) : undefined;
+    return {
+      defaultBranch,
+      ...(parent ? { parent } : {}),
+      commits,
+      ...(from ? { mergeBase: from } : {}),
+      ...(upstreamRepo ? { upstreamRepo } : {}),
+    };
   }
 
   return { read, file, fingerprint, bases };

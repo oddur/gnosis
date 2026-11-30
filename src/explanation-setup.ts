@@ -9,7 +9,7 @@ import type { PrChanges } from '../lib/pr-changes';
 import type { ChangedFile, GenerateReviewRequest, PrMetadata } from '../lib/types';
 
 /** What the setup needs to know about a source: its kind and its key. */
-export type SourceIdentity = Pick<DiffSource, 'kind' | 'key' | 'cwd' | 'privacy'>;
+export type SourceIdentity = Pick<DiffSource, 'kind' | 'key' | 'cwd' | 'privacy' | 'unreadable'>;
 
 export function explanationRepository(source: SourceIdentity): string {
   if (source.kind === 'local') return `local:${source.cwd ?? source.key.split('#')[0].slice(6)}`;
@@ -63,7 +63,8 @@ export async function explanationFiles(
       overrides[fileOverrideKey(repo, displayPath)],
     );
     const privacy = source.privacy?.get(file.filename);
-    return privacy ? { ...entry, privacy } : entry;
+    const unreadable = source.unreadable?.has(file.filename);
+    return privacy ? { ...entry, privacy, ...(unreadable ? { unreadable } : {}) } : entry;
   });
 }
 

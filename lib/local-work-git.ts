@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 /**
  * Runs Git for Local work (main process only). It never prompts, takes no optional locks (so `git status` does not
@@ -12,6 +13,8 @@ export interface LocalGitOptions {
   /** Exit codes that still mean success, such as 1 for `git diff --no-index` when the files differ. */
   okCodes?: number[];
   encoding?: 'utf8' | 'buffer';
+  /** Written to the command's standard input, which is then closed. */
+  input?: string;
 }
 export type LocalGitRunner = (cwd: string, args: string[], options?: LocalGitOptions) => Promise<string>;
 
@@ -33,7 +36,7 @@ export function localGitEnvironment(): NodeJS.ProcessEnv {
 
 export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGitOptions = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       ['--no-optional-locks', '-c', 'core.quotePath=false', ...args],
       {
@@ -57,13 +60,16 @@ export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGit
         }
         const detail =
           error.code === 'ENOENT'
-            ? `Cannot open ${cwd}.`
+            ? existsSync(cwd)
+              ? 'Git isn’t installed or isn’t on PATH.'
+              : `Cannot open ${cwd}.`
             : error.killed
               ? 'Git took too long to answer.'
               : stderr.toString('utf8').trim().split('\n').at(-1);
         reject(Object.assign(new Error(detail || error.message), { code: error.code, killed: error.killed }));
       }
     );
+    if (options.input !== undefined) child.stdin?.end(options.input);
   });
 }
 
@@ -75,13 +81,15 @@ export function createLimiter(count: number) {
   let active = 0;
   const waiting: (() => void)[] = [];
   return async <T>(task: () => Promise<T>): Promise<T> => {
+    // A finishing task hands its slot straight to the next waiter, so no new caller can take it in between.
     if (active >= count) await new Promise<void>((resolve) => waiting.push(resolve));
-    active++;
+    else active++;
     try {
       return await task();
     } finally {
-      active--;
-      waiting.shift()?.();
+      const next = waiting.shift();
+      if (next) next();
+      else active--;
     }
   };
 }

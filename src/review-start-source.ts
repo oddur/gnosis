@@ -64,7 +64,8 @@ export function reviewSubjectFor(
 /** Prepare the requested scope before creating history or starting a model. */
 export async function prepareReviewSource(request: GenerateReviewRequest, deps: Dependencies) {
   if (isWorktreeUrl(request.prUrl)) {
-    if (!deps.worktreeSource || !request.localWork) throw new Error('Open this worktree from Local work to explain it.');
+    if (!deps.worktreeSource || !request.localWork)
+      throw new Error('Open this worktree from Local work to explain it.');
     const { source, subject } = await deps.worktreeSource(request);
     return { source, prData: await source.getMetadata(), reviewSnapshot: snapshot(subject) };
   }

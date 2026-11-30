@@ -68,6 +68,8 @@ export interface ExplanationFile {
   deletions: number;
   /** Local work: why this file is left out for privacy (lib/local-explanation.ts). Only an explicit choice includes it. */
   privacy?: string;
+  /** Local work: a file Gnosis could not pin when it listed the changes. Always left out, with `privacy` as the reason. */
+  unreadable?: boolean;
 }
 export interface ExplanationSetup {
   title: string;
@@ -192,7 +194,9 @@ export function normalizeExplanationOptions(value: unknown): ExplanationOptions 
     ) as Record<string, boolean>,
   };
 }
+export const UNREADABLE_REASON = 'Can’t read safely: it changed while Gnosis listed it. Refresh to try again';
 export function explanationExclusion(file: ExplanationFile, options: ExplanationOptions): string | undefined {
+  if (file.unreadable) return file.privacy ?? UNREADABLE_REASON;
   const explicit = Object.hasOwn(options.fileOverrides, file.path) ? options.fileOverrides[file.path] : undefined;
   if (explicit !== undefined) return explicit ? undefined : 'Excluded by you';
   if (file.privacy) return file.privacy;

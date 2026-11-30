@@ -185,7 +185,7 @@ void test('a worktree url prepares the worktree source and its local subject, ne
   const prepared = await prepareReviewSource(request, deps);
   assert.equal(prepared.source, worktree);
   assert.equal(prepared.reviewSnapshot?.subject.kind, 'local');
-  assert.equal(prepared.reviewSnapshot?.subject.id, worktreeUrl(repo));
+  assert.equal(prepared.reviewSnapshot.subject.id, worktreeUrl(repo));
   assert.equal(prepared.prData.headSha, inventory.metadata.headSha);
   await assert.rejects(prepareReviewSource({ ...request, localWork: undefined }, deps), /Open this worktree from Local work/);
 });
@@ -203,4 +203,33 @@ void test('the unified diff follows Git for renames and deletions', () => {
     'diff --git a/a.ts b/b.ts\nrename from a.ts\nrename to b.ts\n--- a/a.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-a\n+b\n' +
       'diff --git a/gone.ts b/gone.ts\n--- a/gone.ts\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n'
   );
+});
+
+void test('a file the list could not pin is always left out, whatever the reader chooses', async () => {
+  const { repo, base } = setup();
+  const { inventory } = await source(repo, base);
+  const changes = {
+    ...inventory,
+    files: inventory.files.map((file) => (file.path === 'src/new.ts' ? { ...file, blobSha: undefined } : file)),
+  };
+  const worktree = await WorktreeDiffSource.create(changes, {
+    file: () => Promise.reject(new Error('never read')),
+    show: () => Promise.resolve(null),
+  });
+  assert.ok(worktree.unreadable.has('src/new.ts'));
+  assert.match(worktree.privacy.get('src/new.ts') ?? '', /^Can’t read safely/);
+  assert.doesNotMatch(await worktree.getDiff(), /src\/new\.ts/, 'withheld before anything is chosen');
+  worktree.withhold([]);
+  assert.doesNotMatch(await worktree.getDiff(), /src\/new\.ts/, 'and after');
+  assert.equal(await worktree.getFileContent('src/new.ts', 'head'), null);
+  const [file] = (
+    await explanationFiles(
+      { overrides: () => ({}), inventory: () => Promise.resolve(undefined), kinds: () => Promise.resolve({}) },
+      worktree,
+      await worktree.getChangedFiles()
+    )
+  ).filter((entry) => entry.path === 'src/new.ts');
+  assert.equal(file.unreadable, true);
+  const options = normalizeExplanationOptions({ fileOverrides: { 'src/new.ts': true } });
+  assert.match(explanationExclusion(file, options) ?? '', /^Can’t read safely/, 'an explicit include does not override it');
 });

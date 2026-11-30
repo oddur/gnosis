@@ -4,6 +4,7 @@ import type { DiffSource } from '../lib/diffSource';
 import { probeClaudeContext } from '../lib/claude-context';
 import { extractRelativeImports, makeFsClaudeIO } from '../lib/localGit';
 import { privacyReason, secretNameReason } from '../lib/local-explanation';
+import { UNREADABLE_REASON } from '../lib/explanation-options';
 import { EMPTY_TREE } from '../lib/local-clone';
 import type { LocalChanges } from '../lib/local-work-base';
 import type { PrFileContents, PrFileRequest } from '../lib/pr-changes';
@@ -32,7 +33,9 @@ export class WorktreeDiffSource implements DiffSource {
   readonly cwd: string;
   /** Untracked files that look like secrets, with the reason. */
   readonly privacy: ReadonlyMap<string, string>;
-  private withheld = new Set<string>();
+  /** Files the inventory could not pin (no content hash): never read, and always left out. */
+  readonly unreadable: ReadonlySet<string>;
+  private withheld: Set<string>;
   private readonly listed: Map<string, LocalChanges['files'][number]>;
 
   private constructor(
@@ -43,7 +46,12 @@ export class WorktreeDiffSource implements DiffSource {
     this.key = changes.url;
     this.cwd = changes.local.path;
     this.privacy = privacy;
+    this.unreadable = new Set(
+      changes.files.filter((file) => file.status !== 'deleted' && !file.blobSha).map((file) => file.path)
+    );
+    for (const file of this.unreadable) privacy.set(file, UNREADABLE_REASON);
     this.listed = new Map(changes.files.map((file) => [file.path, file]));
+    this.withheld = new Set(this.unreadable);
   }
 
   static async create(changes: LocalChanges, deps: WorktreeSourceDeps): Promise<WorktreeDiffSource> {
@@ -73,7 +81,7 @@ export class WorktreeDiffSource implements DiffSource {
 
   /** The files this explanation leaves out for privacy. Their contents are never read. */
   withhold(paths: Iterable<string>) {
-    this.withheld = new Set(paths);
+    this.withheld = new Set([...paths, ...this.unreadable]);
   }
   private refused(file: string) {
     return this.withheld.has(file) || (!this.listed.has(file) && !!secretNameReason(file));
@@ -154,7 +162,9 @@ export class WorktreeDiffSource implements DiffSource {
           if (!paths.includes(imported)) neighbors.add(imported);
     }
     const result: Record<string, string> = {};
-    const extensions = smartImportsProvider ? [''] : ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx', '/index.js'];
+    const extensions = smartImportsProvider
+      ? ['']
+      : ['', '.ts', '.tsx', '.js', '.jsx', '/index.ts', '/index.tsx', '/index.js'];
     await Promise.all(
       [...neighbors].slice(0, 30).map(async (base) => {
         for (const extension of extensions) {

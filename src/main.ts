@@ -2847,8 +2847,10 @@ handleInteractive('explanation-setup', async (event, request: GenerateReviewRequ
     // Local work: the state these files were listed at, so generation refuses a worktree that moved. A file left out
     // for privacy starts out left out, even when an earlier explanation included it: its content may have changed.
     const { setup } = loaded;
-    const fileOverrides = { ...setup.options.fileOverrides };
-    for (const file of setup.files) if (file.privacy && fileOverrides[file.path] === true) delete fileOverrides[file.path];
+    const flagged = new Set(setup.files.filter((file) => file.privacy).map((file) => file.path));
+    const fileOverrides = Object.fromEntries(
+      Object.entries(setup.options.fileOverrides).filter(([file, included]) => !(included === true && flagged.has(file))),
+    );
     return { ...setup, options: { ...setup.options, fileOverrides }, localState: worktree.changes.local.state };
   }
   if (!revalidate) return loaded.setup;
@@ -3509,7 +3511,7 @@ async function runBackgroundGeneration(
       leftOut: excluded.map((file) => ({
         path: file.path,
         reason: explanationExclusion(file, options) ?? 'Excluded by you',
-        ...(withheld.has(file.path) ? { privacy: true } : {}),
+        ...(withheld.has(file.path) && !file.unreadable ? { privacy: true } : {}),
       })),
       ...(update ? { update: { kept: update.kept.length, written } } : {}),
     };

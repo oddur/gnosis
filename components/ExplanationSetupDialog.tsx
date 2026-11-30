@@ -215,6 +215,8 @@ function PrivacyFiles({
                 <input
                   type="checkbox"
                   checked={included}
+                  disabled={file.unreadable}
+                  aria-label={`Include ${file.displayPath}`}
                   onChange={() =>
                     onChange({ ...options, fileOverrides: { ...options.fileOverrides, [file.path]: !included } })
                   }

@@ -49,7 +49,8 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
   let running: Promise<void> | undefined;
   let queued: Promise<void> | undefined;
   let queuedFetch = false;
-  let controller = new AbortController();
+  // One controller for the service's life: dispose aborts it for good, so queued work never starts afterwards.
+  const controller = new AbortController();
   let disposed = false;
   let lastStart = -Infinity;
   const fetchedAt = new Map<string, number>();
@@ -59,6 +60,7 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
   let passes = 0;
 
   const publish = (next: LocalWorkSnapshot) => {
+    if (disposed) return;
     snapshot = next;
     options.onChange?.(snapshot);
   };
@@ -68,8 +70,34 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
       return git(cwd, args, { timeout: extra.timeout ?? timeout, signal: controller.signal });
     });
 
+  /** Two repositories can share one clone folder (a fork and its upstream), each with its own remote. */
+  const cloneKey = (entry: LocalCloneEntry) => `${entry.path}\u0000${entry.remote}`;
+  /** Git's version, read once: `worktree list -z` needs 2.36 and `fetch --no-write-fetch-head` 2.29. */
+  let version: Promise<[number, number]> | undefined;
+  const gitVersion = (cwd: string) =>
+    (version ??= run(cwd, ['version']).then(
+      (out) => {
+        const match = /(\d+)\.(\d+)/.exec(out);
+        return match ? [Number(match[1]), Number(match[2])] : [0, 0];
+      },
+      () => [0, 0]
+    ));
+  const atLeast = ([major, minor]: [number, number], want: [number, number]) =>
+    major > want[0] || (major === want[0] && minor >= want[1]);
+  async function listWorktrees(cwd: string) {
+    if (atLeast(await gitVersion(cwd), [2, 36]))
+      try {
+        return await run(cwd, ['worktree', 'list', '--porcelain', '-z']);
+      } catch (error) {
+        controller.signal.throwIfAborted();
+        if ((error as { killed?: boolean }).killed) throw error;
+      }
+    // Older Git: newline-separated records, which the parser also reads.
+    return run(cwd, ['worktree', 'list', '--porcelain']);
+  }
+
   async function defaultBranch(entry: LocalCloneEntry, refresh: boolean): Promise<string | undefined> {
-    if (!refresh && defaults.has(entry.path)) return defaults.get(entry.path) ?? undefined;
+    if (!refresh && defaults.has(cloneKey(entry))) return defaults.get(cloneKey(entry)) ?? undefined;
     let found: string | undefined;
     try {
       found =
@@ -87,7 +115,7 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
         } catch {
           /* Not this one. */
         }
-    defaults.set(entry.path, found ?? null);
+    defaults.set(cloneKey(entry), found ?? null);
     return found;
   }
 
@@ -134,10 +162,7 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
   async function readRepo(entry: LocalCloneEntry, refreshDefault: boolean): Promise<LocalWorkRepo> {
     const repo: LocalWorkRepo = { repo: entry.repo, clonePath: entry.path, remote: entry.remote, worktrees: [] };
     try {
-      const [list, base] = await Promise.all([
-        run(entry.path, ['worktree', 'list', '--porcelain', '-z']),
-        defaultBranch(entry, refreshDefault),
-      ]);
+      const [list, base] = await Promise.all([listWorktrees(entry.path), defaultBranch(entry, refreshDefault)]);
       if (base) repo.defaultBranch = base;
       const records = parseWorktreeList(list).filter((record) => !record.bare);
       repo.worktrees = await Promise.all(
@@ -156,14 +181,17 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
     const updated = await Promise.all(
       repos.map(async (repo) => {
         const entry = entries.find((value) => value.repo.toLowerCase() === repo.repo.toLowerCase());
-        if (!entry || !repo.defaultBranch) return repo;
+        if (!entry || !repo.defaultBranch?.startsWith(`${entry.remote}/`)) return repo;
         const branch = repo.defaultBranch.slice(entry.remote.length + 1);
-        fetchedAt.set(entry.path, now());
+        fetchedAt.set(cloneKey(entry), now());
         try {
+          const quiet = atLeast(await gitVersion(entry.path), [2, 29]) ? ['--no-write-fetch-head'] : [];
           await run(
             entry.path,
-            ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', entry.remote, branch],
-            { timeout: fetchTimeout }
+            ['fetch', '--quiet', '--no-tags', ...quiet, '--recurse-submodules=no', entry.remote, branch],
+            {
+              timeout: fetchTimeout,
+            }
           );
         } catch (error) {
           controller.signal.throwIfAborted();
@@ -201,7 +229,8 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
       };
       const due = entries.filter(
         (entry) =>
-          fetch === 'always' || (fetch === 'due' && now() - (fetchedAt.get(entry.path) ?? -Infinity) >= fetchInterval)
+          fetch === 'always' ||
+          (fetch === 'due' && now() - (fetchedAt.get(cloneKey(entry)) ?? -Infinity) >= fetchInterval)
       );
       // Earlier fetch failures stay shown until a fetch succeeds.
       const previous = new Map(snapshot.repos.map((repo) => [repo.repo.toLowerCase(), repo.fetchError]));
@@ -269,7 +298,6 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
     dispose() {
       disposed = true;
       controller.abort();
-      controller = new AbortController();
     },
   };
 }
