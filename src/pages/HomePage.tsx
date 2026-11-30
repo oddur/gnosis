@@ -1997,7 +1997,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             <LocalWorkNav
               snapshot={localWork}
               watchedRepos={prefs?.watchedRepos ?? []}
-              current={!summaryItem ? worktree?.path : undefined}
+              open={worktree?.path}
               onOpen={(target) => {
                 keepQueue();
                 // A branch with an open PR is one subject with it: the PR, in the local branch scope.

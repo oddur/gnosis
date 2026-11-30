@@ -12,9 +12,9 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import {
-  groupWorktrees,
+  listWorktrees,
   reposWithoutClone,
-  worktreeLabel,
+  worktreeFolderLabel,
   worktreeStates,
   worktreeSummary,
   unpushedCount,
@@ -25,10 +25,12 @@ import {
 } from '../lib/local-work';
 import {
   refreshLocalWork,
+  setShowIgnored,
   setWorktreeHidden,
   showHiddenWorktrees,
   useHiddenWorktrees,
   useSessionToggle,
+  useShowIgnored,
 } from '../lib/use-local-work';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu';
 import { toast } from './ui/toast';
@@ -39,25 +41,27 @@ export interface LocalWorkTarget {
 }
 
 /**
- * The "Local work" sidebar section (docs/local-work.md): each repository with a linked clone, its worktrees nested.
- * Work in progress (uncommitted or unpushed) is listed first; clean worktrees fold under "N up to date". A worktree's
- * menu hides it; Git's prunable worktrees (folder gone) never show.
+ * The "Local work" sidebar section (docs/local-work.md): each repository with a linked clone, its worktrees nested and
+ * named by folder. The 5 most recently active show; the rest, and every detached worktree, fold under "N more".
+ * Worktrees whose folder the clone ignores are left out until "N ignored · Show". A worktree's menu hides it; Git's
+ * prunable worktrees (folder gone) never show. The open worktree always shows.
  */
 export function LocalWorkNav({
   snapshot,
   watchedRepos,
-  current,
   onOpen,
   onLinkClone,
+  open,
 }: {
+  /** The worktree open in the workspace, if any: it always shows. */
+  open?: string;
   snapshot: LocalWorkSnapshot | undefined;
   watchedRepos: readonly string[];
-  /** The path of the worktree on screen, marked as the current destination. */
-  current?: string;
   onOpen: (target: LocalWorkTarget) => void;
   onLinkClone: () => void;
 }) {
   const hidden = useHiddenWorktrees();
+  const showIgnored = useShowIgnored();
   const repos = snapshot?.repos ?? [];
   const unlinked = reposWithoutClone(watchedRepos, repos);
   const short = shortNames(repos.map((repo) => repo.repo));
@@ -69,7 +73,8 @@ export function LocalWorkNav({
           repo={repo}
           name={short.get(repo.repo) ?? repo.repo}
           hidden={hidden}
-          current={current}
+          showIgnored={showIgnored.has(repo.repo.toLowerCase())}
+          open={open}
           onOpen={onOpen}
         />
       ))}
@@ -110,24 +115,30 @@ function LocalWorkRepoGroup({
   repo,
   name,
   hidden,
-  current,
+  showIgnored,
+  open,
   onOpen,
 }: {
   repo: LocalWorkRepo;
   name: string;
   hidden: ReadonlySet<string>;
-  current?: string;
+  showIgnored: boolean;
+  open?: string;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
-  const groups = groupWorktrees(repo.repo, repo.worktrees, hidden);
-  const [cleanOpen, setCleanOpen] = useSessionToggle(`local-work-clean:${repo.repo}`);
-  const cleanId = useId();
+  const list = listWorktrees(repo.repo, repo.worktrees, { hidden, showIgnored, open, clonePath: repo.clonePath });
+  const ignoredCount = showIgnored
+    ? repo.worktrees.filter((w) => w.ignored && w.prunable === undefined).length
+    : list.ignored;
+  const [moreOpen, setMoreOpen] = useSessionToggle(`local-work-more:${repo.repo}`);
+  const moreId = useId();
   const row = (worktree: LocalWorktree) => (
     <WorktreeRow
       key={worktree.path}
       repo={repo.repo}
+      clonePath={repo.clonePath}
       worktree={worktree}
-      current={worktree.path === current}
+      current={worktree.path === open}
       onOpen={onOpen}
     />
   );
@@ -143,30 +154,47 @@ function LocalWorkRepoGroup({
         </p>
       ) : (
         <>
-          {groups.active.map(row)}
-          {groups.clean.length > 0 && (
+          {list.recent.map(row)}
+          {list.more.length > 0 && (
             <>
+              <div id={moreId} className="local-work-more" hidden={!moreOpen}>
+                {list.more.map(row)}
+              </div>
               <button
-                className="local-work-clean-toggle"
-                aria-expanded={cleanOpen}
-                aria-controls={cleanId}
-                onClick={() => setCleanOpen(!cleanOpen)}
+                className="local-work-more-toggle"
+                aria-expanded={moreOpen}
+                aria-controls={moreId}
+                title={moreOpen ? undefined : 'Older and detached worktrees'}
+                onClick={() => setMoreOpen(!moreOpen)}
               >
                 <ChevronRight size={12} aria-hidden="true" />
-                <span className="sidebar-label">{groups.clean.length} up to date</span>
+                <span className="sidebar-label">{moreOpen ? 'Show fewer' : `${list.more.length} more`}</span>
               </button>
-              <div id={cleanId} className="local-work-clean" hidden={!cleanOpen}>
-                {groups.clean.map(row)}
-              </div>
             </>
           )}
-          {groups.hidden > 0 && (
+          {ignoredCount > 0 && (
+            <button
+              className="local-work-hidden local-work-ignored"
+              aria-pressed={showIgnored}
+              title={
+                showIgnored
+                  ? 'Hide worktrees whose folder this clone’s .gitignore ignores'
+                  : 'Worktrees whose folder this clone’s .gitignore ignores, such as .claude/worktrees'
+              }
+              onClick={() => setShowIgnored(repo.repo, !showIgnored)}
+            >
+              <span className="sidebar-label">
+                {showIgnored ? `Hide ${ignoredCount} ignored` : `${ignoredCount} ignored · Show`}
+              </span>
+            </button>
+          )}
+          {list.hidden > 0 && (
             <button
               className="local-work-hidden"
               title="Show the worktrees you hid in this repository"
               onClick={() => showHiddenWorktrees(repo.repo)}
             >
-              <span className="sidebar-label">{groups.hidden} hidden · Show</span>
+              <span className="sidebar-label">{list.hidden} hidden · Show</span>
             </button>
           )}
           {repo.fetchError && (
@@ -178,7 +206,7 @@ function LocalWorkRepoGroup({
               <span className="sidebar-label">Couldn’t fetch {repo.remote} · Retry</span>
             </button>
           )}
-          {!groups.active.length && !groups.clean.length && !groups.hidden && (
+          {!list.recent.length && !list.more.length && !list.hidden && !ignoredCount && (
             <p className="local-work-empty">No worktrees.</p>
           )}
         </>
@@ -189,12 +217,15 @@ function LocalWorkRepoGroup({
 
 function WorktreeRow({
   repo,
+  clonePath,
   worktree,
   current,
   onOpen,
 }: {
   repo: string;
+  clonePath: string;
   worktree: LocalWorktree;
+  /** The worktree on screen: the current destination. */
   current: boolean;
   onOpen: (target: LocalWorkTarget) => void;
 }) {
@@ -206,13 +237,17 @@ function WorktreeRow({
     setMenuOpen(value);
   };
   const button = useRef<HTMLButtonElement>(null);
-  const label = worktreeLabel(worktree);
+  // Named by folder: agents' worktrees often share branch-like names. The branch is the quiet second label.
+  const label = worktreeFolderLabel(worktree.path, clonePath);
+  const branch = worktree.branch ?? worktree.status?.branch;
   const summary = worktreeSummary(worktree);
   const states = worktreeStates(worktree);
   const unpushed = unpushedCount(worktree) ?? 0;
   const dirty = uncommittedCount(worktree) > 0;
   const Icon = worktree.locked !== undefined ? Lock : worktree.detached ? GitCommitHorizontal : GitBranch;
-  const detail = [summary || 'Up to date', ...states, worktree.error, worktree.path].filter(Boolean).join(' · ');
+  const detail = [worktree.path, branch, summary || 'Up to date', ...states, worktree.error]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <ContextMenu open={menuOpen} onOpenChange={open}>
       <ContextMenuTrigger
@@ -223,7 +258,7 @@ function WorktreeRow({
             data-local-worktree={worktree.path}
             className={`local-work-worktree${current ? ' active' : ''}`}
             aria-current={current ? 'page' : undefined}
-            aria-label={`${label}${summary ? `, ${summary}` : ', up to date'}${states.length ? `, ${states.join(', ')}` : ''}`}
+            aria-label={`${label}${branch ? `, branch ${branch}` : ''}${summary ? `, ${summary}` : ', up to date'}${states.length ? `, ${states.join(', ')}` : ''}`}
             title={detail}
             onClick={() => onOpen({ repo, path: worktree.path })}
             onKeyDown={(event) => {
@@ -236,7 +271,15 @@ function WorktreeRow({
         }
       >
         <Icon size={14} aria-hidden="true" />
-        <span className="sidebar-label">{label}</span>
+        <span className="sidebar-label local-work-names">
+          <span className="local-work-folder">
+            {label.includes('/') && (
+              <span className="local-work-folder-parent">{label.slice(0, label.lastIndexOf('/') + 1)}</span>
+            )}
+            <span className="local-work-folder-name">{label.slice(label.lastIndexOf('/') + 1)}</span>
+          </span>
+          {branch && branch !== label.split('/').pop() && <span className="local-work-branch">{branch}</span>}
+        </span>
         {states.length > 0 && <span className="local-work-state">{states[0]}</span>}
         {unpushed > 0 && (
           <span className="local-work-ahead" aria-hidden="true">
@@ -251,6 +294,9 @@ function WorktreeRow({
         aria-label={`Actions for ${label}`}
         finalFocus={() => button.current}
       >
+        <div className="local-work-menu-path" title={worktree.path}>
+          {worktree.path}
+        </div>
         <ContextMenuItem
           className="entry-menu-item"
           onClick={() => {

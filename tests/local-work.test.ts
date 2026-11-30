@@ -5,7 +5,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  groupWorktrees,
+  lastActivity,
+  listWorktrees,
+  statusPaths,
+  worktreeFolderLabel,
   isActiveWorktree,
   parseLeftRight,
   parseStatus,
@@ -18,6 +21,7 @@ import {
   type LocalWorktree,
 } from '../lib/local-work';
 import { createLocalWorkService } from '../src/local-work-service';
+import { loadShowIgnored, setShowIgnored } from '../lib/use-local-work';
 import { batchSshAllowed, createLimiter, localGitEnvironment, type LocalGitRunner } from '../lib/local-work-git';
 
 const env: NodeJS.ProcessEnv = {
@@ -108,21 +112,51 @@ void test('unpushed counts against the upstream, or the base for a branch never 
   assert.equal(worktreeLabel(worktree({ path: '/x/feature', branch: 'feature/x' })), 'feature/x');
 });
 
-void test('groups worktrees: active first by name, clean apart, prunable and hidden left out', () => {
+void test('lists worktrees by recent activity, five at a time, detached folded, hidden and ignored left out', () => {
+  const at = (minutes: number) => Date.UTC(2026, 10, 30, 12, minutes);
   const list = [
-    worktree({ path: '/r', branch: 'main', main: true, status: clean }),
-    worktree({ path: '/w/zeta', branch: 'zeta', status: { ...clean, changed: 1 } }),
-    worktree({ path: '/w/alpha', branch: 'alpha', status: clean, base: { ref: 'o/m', ahead: 2, behind: 0 } }),
-    worktree({ path: '/w/old', branch: 'old', status: clean }),
-    worktree({ path: '/w/gone', branch: 'gone', prunable: '' }),
-    worktree({ path: '/w/agent', detached: true, head: 'f'.repeat(40), status: { ...clean, untracked: 3 } }),
-    worktree({ path: '/w/hide', branch: 'hide-me', status: { ...clean, changed: 2 } }),
+    worktree({ path: '/src/r', branch: 'main', main: true, status: clean, activity: at(1) }),
+    worktree({ path: '/src/r-wt/zeta', branch: 'zeta', status: { ...clean, changed: 1 }, activity: at(9) }),
+    worktree({ path: '/src/r-wt/alpha', branch: 'alpha', status: clean, base: { ref: 'o/m', ahead: 2, behind: 0 }, activity: at(5) }),
+    worktree({ path: '/src/r-wt/old', branch: 'old', status: clean }),
+    worktree({ path: '/src/r-wt/gone', branch: 'gone', prunable: '' }),
+    worktree({ path: '/src/r-wt/agent', detached: true, head: 'f'.repeat(40), status: { ...clean, untracked: 3 }, activity: at(30) }),
+    worktree({ path: '/src/r-wt/hide', branch: 'hide-me', status: { ...clean, changed: 2 }, activity: at(40) }),
+    worktree({ path: '/src/r/.claude/worktrees/x', branch: 'x', status: clean, ignored: true, activity: at(50) }),
+    worktree({ path: '/src/r-wt/b', branch: 'b', status: clean, activity: at(3) }),
+    worktree({ path: '/src/r-wt/c', branch: 'c', status: clean, activity: at(2) }),
+    // Same time as c: work in progress first.
+    worktree({ path: '/src/r-wt/d', branch: 'd', status: { ...clean, changed: 1 }, activity: at(2) }),
   ];
-  const groups = groupWorktrees('o/R', list, new Set([worktreeKey('O/r', '/w/hide')]));
-  assert.deepEqual(groups.active.map((w) => w.path), ['/w/agent', '/w/alpha', '/w/zeta']);
-  assert.deepEqual(groups.clean.map((w) => w.path), ['/r', '/w/old']);
-  assert.equal(groups.hidden, 1);
+  const options = { hidden: new Set([worktreeKey('O/r', '/src/r-wt/hide')]), clonePath: '/src/r' };
+  const result = listWorktrees('o/R', list, options);
+  assert.deepEqual(result.recent.map((w) => w.path), ['/src/r-wt/zeta', '/src/r-wt/alpha', '/src/r-wt/b', '/src/r-wt/d', '/src/r-wt/c']);
+  assert.deepEqual(result.more.map((w) => w.path), ['/src/r-wt/agent', '/src/r', '/src/r-wt/old'], 'detached always folds');
+  assert.equal(result.hidden, 1);
+  assert.equal(result.ignored, 1);
+  const shown = listWorktrees('o/r', list, { ...options, showIgnored: true });
+  assert.equal(shown.ignored, 0);
+  assert.equal(shown.recent[0].path, '/src/r/.claude/worktrees/x');
+  // The open worktree always shows, even detached, hidden or ignored.
+  for (const open of ['/src/r-wt/agent', '/src/r-wt/hide', '/src/r/.claude/worktrees/x'])
+    assert.ok(listWorktrees('o/r', list, { ...options, open }).recent.some((w) => w.path === open), open);
   assert.deepEqual(reposWithoutClone(['o/a', 'O/B', 'o/c'], [{ repo: 'o/b' }]), ['o/a', 'o/c']);
+});
+
+void test('activity is the latest known time, from status paths capped at 50', () => {
+  assert.equal(lastActivity({ commit: 10, index: 30, paths: [20, undefined] }), 30);
+  assert.equal(lastActivity({ commit: 10, paths: [50] }), 50);
+  assert.equal(lastActivity({ paths: [undefined, Number.NaN] }), undefined);
+  const status = ['# branch.oid ' + 'a'.repeat(40), '1 .M N... 100644 100644 100644 ' + 'b'.repeat(40) + ' ' + 'b'.repeat(40) + ' src/a b.ts', '2 R. N... 100644 100644 100644 ' + 'c'.repeat(40) + ' ' + 'c'.repeat(40) + ' R100 new.ts', 'old.ts', '? notes/', ''].join('\0');
+  assert.deepEqual(statusPaths(status), ['src/a b.ts', 'new.ts', 'notes/']);
+  assert.equal(statusPaths(Array.from({ length: 80 }, (_, i) => `? f${i}`).join('\0')).length, 50);
+});
+
+void test('rows go by folder relative to the clone’s parent folder', () => {
+  assert.equal(worktreeFolderLabel('/Users/me/gnosis', '/Users/me/gnosis'), 'gnosis');
+  assert.equal(worktreeFolderLabel('/Users/me/gnosis-wt/local-work-explain', '/Users/me/gnosis'), 'gnosis-wt/local-work-explain');
+  assert.equal(worktreeFolderLabel('/Users/me/gnosis/.claude/worktrees/a', '/Users/me/gnosis/'), 'gnosis/.claude/worktrees/a');
+  assert.equal(worktreeFolderLabel('/private/tmp/agent-7f3a', '/Users/me/gnosis'), '/private/tmp/agent-7f3a');
 });
 
 void test('the service reads real worktrees: status, upstream and base counts, detached and locked', async () => {
@@ -178,9 +212,11 @@ void test('the service reads real worktrees: status, upstream and base counts, d
   assert.equal(agent.locked, '');
   assert.ok(byPath.get(gone)?.prunable !== undefined, 'a deleted worktree folder is prunable');
   assert.equal(byPath.get(gone)?.status, undefined);
-  const groups = groupWorktrees('o/r', repo.worktrees, new Set());
-  assert.deepEqual(groups.active.map((w) => w.path), [feature]);
-  assert.deepEqual(groups.clean.map((w) => w.path).sort(), [clone, detached].sort());
+  // The feature worktree was edited last; the detached one folds.
+  const listed = listWorktrees('o/r', repo.worktrees, { hidden: new Set() });
+  assert.equal(listed.recent[0].path, feature);
+  assert.ok((work.activity ?? 0) >= (byPath.get(clone)?.activity ?? 0));
+  assert.deepEqual(listed.more.map((w) => w.path), [detached]);
   assert.ok(changes.length >= 2, 'refreshing, then the result');
   service.dispose();
 });
@@ -383,4 +419,41 @@ void test('a background fetch turns off automatic gc and maintenance', async () 
   const fetch = calls.find((args) => args.includes('fetch'));
   assert.deepEqual(fetch?.slice(0, 5), ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', 'fetch']);
   service.dispose();
+});
+
+void test('worktrees inside the clone that its .gitignore ignores are marked; others never are', async () => {
+  const clone = tmp('ignore');
+  git(clone, 'init', '-b', 'main');
+  fs.writeFileSync(path.join(clone, '.gitignore'), '.worktrees/\n.claude/\n');
+  git(clone, 'add', '.');
+  git(clone, 'commit', '-m', 'one');
+  const agent = path.join(clone, '.claude', 'worktrees', 'agent-x');
+  const dotted = path.join(clone, '.worktrees', 'x');
+  const inside = path.join(clone, 'scratch');
+  const outside = path.join(tmp('ignore-wt'), 'feature');
+  git(clone, 'worktree', 'add', '--detach', agent);
+  git(clone, 'worktree', 'add', '-b', 'x', dotted);
+  git(clone, 'worktree', 'add', '-b', 'scratch', inside);
+  git(clone, 'worktree', 'add', '-b', 'feature', outside);
+  const service = createLocalWorkService({ clones: () => [{ repo: 'o/r', path: clone, remote: 'origin' }], fetchIntervalMs: Infinity });
+  const [repo] = (await service.refresh('open')).repos;
+  const ignored = Object.fromEntries(repo.worktrees.map((w) => [w.path, !!w.ignored]));
+  assert.deepEqual(ignored, { [clone]: false, [agent]: true, [dotted]: true, [inside]: false, [outside]: false });
+  assert.ok(repo.worktrees.every((w) => typeof w.activity === 'number'), 'every readable worktree has an activity time');
+  const listed = listWorktrees('o/r', repo.worktrees, { hidden: new Set(), clonePath: clone });
+  assert.equal(listed.ignored, 2);
+  service.dispose();
+});
+
+void test('showing ignored worktrees is saved per repository and starts from what is saved', () => {
+  const saved = new Map<string, string>();
+  const storage = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => void saved.set(key, value) };
+  assert.equal(loadShowIgnored(storage).size, 0);
+  setShowIgnored('O/R', true, storage);
+  // Another window saved a repository meanwhile: both are kept.
+  saved.set('gnosis-local-work-show-ignored:v1', JSON.stringify([...(JSON.parse(saved.get('gnosis-local-work-show-ignored:v1') ?? '[]') as string[]), 'o/other']));
+  setShowIgnored('o/third', true, storage);
+  assert.deepEqual([...loadShowIgnored(storage)].sort(), ['o/other', 'o/r', 'o/third']);
+  setShowIgnored('o/r', false, storage);
+  assert.deepEqual([...loadShowIgnored(storage)].sort(), ['o/other', 'o/third']);
 });

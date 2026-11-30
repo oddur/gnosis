@@ -1,7 +1,10 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { LocalCloneEntry } from '../lib/local-clone';
 import {
+  lastActivity,
   parseLeftRight,
+  statusPaths,
   parseStatus,
   parseWorktreeList,
   type LocalWorkRefreshReason,
@@ -20,6 +23,9 @@ import { createLimiter, runLocalGit, type LocalGitRunner } from '../lib/local-wo
  *   until it starts; a poll during a pass is dropped.
  * - Cheap: per worktree one `git status --porcelain=v2 -b` (untracked folders collapsed, no optional locks) and one
  *   `git rev-list --count` against the base, at most `concurrency` Git processes at once, each with a timeout.
+ *   Activity (for the sidebar's order) adds one `git show -s` per new HEAD, the index's mtime and the mtimes of at
+ *   most 50 paths status listed, without walking the tree. Per repository, one `git check-ignore --stdin -z` marks
+ *   worktrees whose folder the main clone ignores.
  * - The default branch is fetched on the reader's Refresh, and on open or focus at most every `fetchIntervalMs`,
  *   after the statuses are shown: the list never waits on the network.
  * - Cancellation: `dispose` stops the pass in progress; a clone unlinked during a pass is left out of its result.
@@ -64,15 +70,70 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
     snapshot = next;
     options.onChange?.(snapshot);
   };
-  const run = (cwd: string, args: string[], extra: { timeout?: number; batchSsh?: { sshCommand?: string } } = {}) =>
+  const run = (
+    cwd: string,
+    args: string[],
+    extra: { timeout?: number; batchSsh?: { sshCommand?: string }; input?: string; okCodes?: number[] } = {}
+  ) =>
     limit(() => {
       controller.signal.throwIfAborted();
       return git(cwd, args, {
         timeout: extra.timeout ?? timeout,
         signal: controller.signal,
         ...(extra.batchSsh ? { batchSsh: extra.batchSsh } : {}),
+        ...(extra.input !== undefined ? { input: extra.input } : {}),
+        ...(extra.okCodes ? { okCodes: extra.okCodes } : {}),
       });
     });
+  /** Committer time (ms) of each HEAD read so far: a commit's date never changes. */
+  const commitTimes = new Map<string, number>();
+  async function commitTime(cwd: string, head: string | undefined) {
+    if (!head) return undefined;
+    if (!commitTimes.has(head)) {
+      const seconds = Number(
+        await run(cwd, ['show', '-s', '--no-show-signature', '--format=%ct', head])
+          .then((out) => out.trim())
+          .catch(() => '')
+      );
+      if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+      commitTimes.set(head, seconds * 1000);
+    }
+    return commitTimes.get(head);
+  }
+  const mtime = (file: string) =>
+    fs.lstat(file).then(
+      (stat) => stat.mtimeMs,
+      () => undefined
+    );
+  /** A worktree's index file: `.git/index` in the clone, or `<gitdir>/index` where a linked worktree's `.git` points. */
+  async function indexTime(folder: string) {
+    const dotGit = path.join(folder, '.git');
+    const pointer = await fs.readFile(dotGit, 'utf8').catch(() => undefined);
+    const gitdir = pointer?.startsWith('gitdir: ') ? path.resolve(folder, pointer.slice(8).trim()) : dotGit;
+    return mtime(path.join(gitdir, 'index'));
+  }
+  /**
+   * Worktrees whose folder is inside the clone and ignored there. One `git check-ignore --stdin -z` per repository;
+   * folders outside the clone cannot be ignored by it. A failed check marks nothing.
+   */
+  async function markIgnored(clonePath: string, worktrees: LocalWorktree[]) {
+    const clone = path.resolve(clonePath);
+    const inside = worktrees.flatMap((worktree) => {
+      if (worktree.main || worktree.prunable !== undefined) return [];
+      const relative = path.relative(clone, path.resolve(worktree.path));
+      if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return [];
+      return [{ worktree, relative: relative.split(path.sep).join('/') }];
+    });
+    if (!inside.length) return;
+    const listed = await run(clone, ['check-ignore', '--stdin', '-z'], {
+      input: inside.map((entry) => `${entry.relative}/\0`).join(''),
+      okCodes: [1],
+    })
+      .then((out) => out.split('\0'))
+      .catch(() => [] as string[]);
+    const ignored = new Set(listed.filter(Boolean).map((entry) => entry.replace(/\/$/, '')));
+    for (const entry of inside) if (ignored.has(entry.relative)) entry.worktree.ignored = true;
+  }
 
   /** Two repositories can share one clone folder (a fork and its upstream), each with its own remote. */
   const cloneKey = (entry: LocalCloneEntry) => `${entry.path}\u0000${entry.remote}`;
@@ -156,6 +217,13 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
       worktree.status = parseStatus(status);
       const sides = parseLeftRight(counts);
       if (base && sides) worktree.base = { ref: base, ...sides };
+      const [commit, index, paths] = await Promise.all([
+        commitTime(record.path, worktree.status.oid ?? record.head),
+        indexTime(record.path),
+        Promise.all(statusPaths(status).map((file) => mtime(path.join(record.path, file)))),
+      ]);
+      const activity = lastActivity({ commit, index, paths });
+      if (activity !== undefined) worktree.activity = activity;
     } catch (error) {
       controller.signal.throwIfAborted();
       worktree.error = error instanceof Error ? error.message : String(error);
@@ -172,6 +240,7 @@ export function createLocalWorkService(options: LocalWorkServiceOptions) {
       repo.worktrees = await Promise.all(
         records.map((record) => readWorktree(record, path.resolve(record.path) === path.resolve(entry.path), base))
       );
+      await markIgnored(entry.path, repo.worktrees);
     } catch (error) {
       controller.signal.throwIfAborted();
       repo.error = error instanceof Error ? error.message : String(error);

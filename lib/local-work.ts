@@ -50,6 +50,10 @@ export interface LocalWorktree {
   base?: { ref: string; ahead: number; behind: number };
   /** Why the status could not be read. */
   error?: string;
+  /** Last activity (ms since the epoch): see `lastActivity`. Absent when nothing could be read. */
+  activity?: number;
+  /** The folder is inside the main clone and Git ignores it there (`.claude/worktrees/…`, `.worktrees/…`). */
+  ignored?: boolean;
 }
 
 export interface LocalWorkRepo {
@@ -198,39 +202,111 @@ export function worktreeStates(worktree: LocalWorktree): string[] {
 /** A hidden worktree's key: per repository and folder, so a reused folder name in another clone stays listed. */
 export const worktreeKey = (repo: string, path: string) => `${repo.toLowerCase()}\u0000${path}`;
 
-export interface WorktreeGroups {
-  /** Work in progress, listed open. */
-  active: LocalWorktree[];
-  /** Nothing to review: collapsed under "N up to date". */
-  clean: LocalWorktree[];
-  /** Worktrees the reader hid. */
-  hidden: number;
+/**
+ * When a worktree last saw work: the latest of its HEAD commit's committer date, its index file's modification time,
+ * and the modification times of the changed and untracked paths `git status` reported. Undefined when none is known.
+ */
+export function lastActivity(times: {
+  commit?: number;
+  index?: number;
+  paths?: readonly (number | undefined)[];
+}): number | undefined {
+  const known = [times.commit, times.index, ...(times.paths ?? [])].filter(
+    (time): time is number => typeof time === 'number' && Number.isFinite(time) && time > 0
+  );
+  return known.length ? Math.max(...known) : undefined;
 }
 
 /**
- * The sidebar's order for one repository: active worktrees first, clean ones apart; each group by name, the clone's
- * own checkout first on a tie. Worktrees Git would prune (their folder is gone) are left out; the service drops bare
- * entries before this.
+ * The paths `git status --porcelain=v2 -z` lists as changed, conflicted or untracked, at most `cap`, in its order.
+ * Their modification times feed `lastActivity`. A rename lists its new path.
  */
-export function groupWorktrees(
+export function statusPaths(output: string, cap = 50): string[] {
+  const fields = output.split('\0');
+  const paths: string[] = [];
+  for (let i = 0; i < fields.length && paths.length < cap; i++) {
+    const field = fields[i];
+    if (!field || field.startsWith('# ')) continue;
+    if (field[0] === '1') paths.push(field.split(' ').slice(8).join(' '));
+    else if (field[0] === '2') {
+      paths.push(field.split(' ').slice(9).join(' '));
+      i++;
+    } else if (field[0] === 'u') paths.push(field.split(' ').slice(10).join(' '));
+    else if (field[0] === '?') paths.push(field.slice(2));
+  }
+  return paths.filter(Boolean);
+}
+
+const segments = (value: string) => value.split(/[\\/]+/).filter(Boolean);
+/**
+ * The name a worktree's row shows: its folder, relative to the folder that holds the main clone
+ * (`gnosis-wt/local-work-explain`), or the clone's own folder name (`gnosis`). A folder elsewhere shows in full.
+ */
+export function worktreeFolderLabel(worktreePath: string, clonePath: string): string {
+  const clone = segments(clonePath);
+  const folder = segments(worktreePath);
+  const parent = clone.slice(0, -1);
+  const under = folder.length > parent.length && parent.every((part, i) => folder[i] === part);
+  return under ? folder.slice(parent.length).join('/') : worktreePath;
+}
+
+/** How many worktrees a repository lists before "N more". */
+export const RECENT_WORKTREES = 5;
+
+export interface WorktreeList {
+  /** Listed open: the most recent, detached ones only when open. */
+  recent: LocalWorktree[];
+  /** Folded under "N more", in the same order. */
+  more: LocalWorktree[];
+  /** Worktrees the reader hid. */
+  hidden: number;
+  /** Worktrees left out because Git ignores their folder in the clone, while ignored ones are not shown. */
+  ignored: number;
+}
+
+/**
+ * The sidebar's list for one repository: newest activity first; on a tie (or no known activity) work in progress
+ * before clean, then by name, the clone's own checkout first. The `limit` most recent show; the rest fold, and
+ * detached worktrees always fold. The open worktree always shows, and is never hidden by an ignore rule. Worktrees Git
+ * would prune (their folder is gone) are left out; the service drops bare entries before this.
+ */
+export function listWorktrees(
   repo: string,
   worktrees: readonly LocalWorktree[],
-  hidden: ReadonlySet<string>
-): WorktreeGroups {
-  const groups: WorktreeGroups = { active: [], clean: [], hidden: 0 };
+  options: { hidden: ReadonlySet<string>; showIgnored?: boolean; open?: string; limit?: number; clonePath?: string }
+): WorktreeList {
+  const list: WorktreeList = { recent: [], more: [], hidden: 0, ignored: 0 };
+  const listed: LocalWorktree[] = [];
   for (const worktree of worktrees) {
     if (worktree.prunable !== undefined) continue;
-    if (hidden.has(worktreeKey(repo, worktree.path))) {
-      groups.hidden++;
+    const open = worktree.path === options.open;
+    if (!open && options.hidden.has(worktreeKey(repo, worktree.path))) {
+      list.hidden++;
       continue;
     }
-    (isActiveWorktree(worktree) ? groups.active : groups.clean).push(worktree);
+    if (!open && worktree.ignored && !options.showIgnored) {
+      list.ignored++;
+      continue;
+    }
+    listed.push(worktree);
   }
-  const order = (a: LocalWorktree, b: LocalWorktree) =>
-    worktreeLabel(a).localeCompare(worktreeLabel(b)) || Number(b.main) - Number(a.main) || a.path.localeCompare(b.path);
-  groups.active.sort(order);
-  groups.clean.sort(order);
-  return groups;
+  const name = (worktree: LocalWorktree) =>
+    options.clonePath ? worktreeFolderLabel(worktree.path, options.clonePath) : worktreeLabel(worktree);
+  listed.sort(
+    (a, b) =>
+      (b.activity ?? 0) - (a.activity ?? 0) ||
+      Number(isActiveWorktree(b)) - Number(isActiveWorktree(a)) ||
+      Number(b.main) - Number(a.main) ||
+      name(a).localeCompare(name(b)) ||
+      a.path.localeCompare(b.path)
+  );
+  const limit = options.limit ?? RECENT_WORKTREES;
+  for (const worktree of listed) {
+    const open = worktree.path === options.open;
+    if (open || (!worktree.detached && list.recent.length < limit)) list.recent.push(worktree);
+    else list.more.push(worktree);
+  }
+  return list;
 }
 
 /** Watched repositories that have no linked clone yet, for "Link a clone…". */
