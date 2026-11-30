@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createLocalWorkChanges, newFilePatch } from '../src/local-work-changes';
-import { chooseBase, describeBase, localSubject, openPrForBranch, validBase, type LocalChanges } from '../lib/local-work-base';
+import { chooseBase, describeBase, localSubject, openPrForBranch, validBase, validRefName, type LocalChanges } from '../lib/local-work-base';
 import { isWorktreeUrl, worktreePath, worktreeUrl } from '../lib/local-url';
 import { parseLocalUrl } from '../lib/localGit';
 import { EMPTY_TREE } from '../lib/local-clone';
@@ -170,11 +170,90 @@ void test('Viewed keys follow content: reopen when edited, stay when committed u
   assert.equal(after.get('a.txt')?.changeId, first.get('a.txt')?.changeId, 'committing unchanged keeps Viewed');
   assert.equal(after.get('notes/new.md')?.changeId, edited.get('notes/new.md')?.changeId);
   assert.equal(after.get('gone.txt')?.changeId, first.get('gone.txt')?.changeId);
-  // The per-revision key changes with the head, so Viewed rides on the content alias (registerChangeProgress).
-  assert.notEqual(
-    fileRevisionKey(committed.url, 'a.txt', committed.metadata.baseSha, committed.metadata.headSha),
-    fileRevisionKey(committed.url, 'a.txt', committed.metadata.baseSha, 'x')
-  );
+});
+
+void test('the revision is stable across edits, so a refresh re-aliases only the files that changed', async () => {
+  const { feature } = setup();
+  const reader = createLocalWorkChanges();
+  const read = () => reader.read({ repo: 'o/r', path: feature, scope: 'branch', base: { kind: 'default' } });
+  const one = await read();
+  write(feature, 'a.txt', 'edited\n');
+  const two = await read();
+  assert.equal(two.metadata.headSha, one.metadata.headSha);
+  const key = (changes: LocalChanges, file: string) => fileRevisionKey(changes.url, file, changes.metadata.baseSha, changes.metadata.headSha);
+  assert.equal(key(two, 'gone.txt'), key(one, 'gone.txt'));
+  assert.notEqual(byPath(two).get('a.txt')?.changeId, byPath(one).get('a.txt')?.changeId);
+  assert.equal(byPath(two).get('gone.txt')?.changeId, byPath(one).get('gone.txt')?.changeId);
+  // The newest list answers file reads at that revision.
+  assert.deepEqual((await reader.file({ url: two.url, baseSha: two.metadata.baseSha, headSha: two.metadata.headSha, path: 'a.txt' })).after, { kind: 'text', content: 'edited\n' });
+});
+
+void test('symlinks, dangling links, vanished files and nested repositories', async () => {
+  const { feature } = setup();
+  fs.symlinkSync('a.txt', path.join(feature, 'link'));
+  fs.symlinkSync('missing-target', path.join(feature, 'dangling'));
+  const nested = path.join(feature, 'nested');
+  fs.mkdirSync(nested);
+  git(nested, 'init', '-b', 'main');
+  write(nested, 'inner.txt', 'x\n');
+  const reader = createLocalWorkChanges();
+  const changes = await reader.read({ repo: 'o/r', path: feature, scope: 'branch', base: { kind: 'default' } });
+  const files = byPath(changes);
+  assert.ok(!files.has('nested/') && !files.has('nested'), 'a nested repository is not a file');
+  // A link's head side is its target, as Git stores it, and the link opens.
+  assert.equal(files.get('link')?.blobSha, execFileSync('git', ['hash-object', '--stdin'], { input: 'a.txt' }).toString().trim());
+  assert.ok(files.get('dangling')?.blobSha);
+  const request = (file: string) => ({ url: changes.url, baseSha: changes.metadata.baseSha, headSha: changes.metadata.headSha, path: file });
+  assert.deepEqual((await reader.file(request('link'))).after, { kind: 'text', content: 'a.txt' });
+  assert.deepEqual((await reader.file(request('dangling'))).after, { kind: 'text', content: 'missing-target' });
+  // Every other file still has its hash; one that vanishes after listing never opens.
+  assert.ok(files.get('a.txt')?.blobSha && files.get('notes/new.md')?.blobSha);
+  fs.rmSync(path.join(feature, 'notes/new.md'));
+  await assert.rejects(reader.file(request('notes/new.md')), /changed on disk/);
+});
+
+void test('a stranger’s fork PR with the same branch name is not this branch’s', () => {
+  const pr = { url: 'https://github.com/up/r/pull/8', number: 8, repo: 'up/r', headRepo: 'stranger/r', headBranch: 'patch-1', baseBranch: 'main', baseSha: 'c'.repeat(40), state: 'open' as const, merged: false, updatedAt: '2026-11-01T00:00:00Z' };
+  assert.equal(openPrForBranch([pr], 'up/r', 'patch-1'), undefined);
+  assert.equal(openPrForBranch([pr], 'up/r', 'patch-1', 'up/r'), undefined);
+  assert.equal(openPrForBranch([pr], 'up/r', 'patch-1', 'Stranger/R')?.number, 8, 'the branch pushes to that fork');
+  assert.equal(openPrForBranch([pr], 'stranger/r', 'patch-1')?.number, 8, 'the clone is the head repository');
+  assert.equal(openPrForBranch([{ ...pr, headRepo: undefined } as unknown as typeof pr], 'up/r', 'patch-1')?.number, 8);
+});
+
+void test('branch names follow Git’s ref rules', () => {
+  for (const ok of ['feature/x', 'fix+1', 'issue#12', 'me@work', 'a,b', 'ünïcode', 'origin/release-1.2'])
+    assert.ok(validRefName(ok), ok);
+  for (const bad of ['-x', 'a..b', 'a@{1}', '@', 'a b', 'a~1', 'a^', 'a:b', 'a?', 'a*', 'a[', 'a\\b', 'a/', '/a', 'a//b', '.a', 'a/.b', 'a.lock', 'a.', 'tab\tx', ''])
+    assert.ok(!validRefName(bad), JSON.stringify(bad));
+  assert.deepEqual(validBase({ kind: 'branch', ref: 'fix+1' }), { kind: 'branch', ref: 'fix+1' });
+});
+
+void test('a PR base in a fork clone uses the base repository’s remote, not the fork’s stale origin', async () => {
+  const { origin, clone, base } = setup();
+  // An upstream remote whose main moved on; the clone's own origin/main stays behind.
+  const upstream = tmp('upstream');
+  git(upstream, 'clone', '--bare', '-q', origin, '.');
+  const work = tmp('upwork');
+  git(work, 'clone', '-q', upstream, '.');
+  write(work, 'upstream.txt', 'u\n');
+  git(work, 'add', '.');
+  git(work, 'commit', '-m', 'upstream moves');
+  git(work, 'push', '-q', 'origin', 'main');
+  const moved = git(work, 'rev-parse', 'HEAD');
+  // GitHub-shaped remote urls, rewritten to the local folders.
+  git(clone, 'config', `url.${upstream}.insteadOf`, 'https://github.com/up/r');
+  git(clone, 'remote', 'add', 'upstream', 'https://github.com/up/r');
+  git(clone, 'fetch', '-q', 'upstream');
+  const feature = path.join(tmp('wt'), 'fork-feature');
+  git(clone, 'worktree', 'add', '-b', 'fork-feature', feature, 'upstream/main');
+  write(feature, 'mine.txt', 'm\n');
+  git(feature, 'add', '.');
+  git(feature, 'commit', '-m', 'mine');
+  const changes = await createLocalWorkChanges().read({ repo: 'me/r', path: feature, scope: 'branch', base: { kind: 'pr', url: 'https://github.com/up/r/pull/3', number: 3, branch: 'main' } });
+  assert.equal(changes.local.from, moved, 'merge base with upstream/main');
+  assert.notEqual(changes.local.from, base);
+  assert.deepEqual(changes.files.map((file) => file.path), ['mine.txt']);
 });
 
 void test('file reads: both sides, and fail closed when the file changed on disk', async () => {

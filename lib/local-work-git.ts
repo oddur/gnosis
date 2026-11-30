@@ -13,6 +13,8 @@ export interface LocalGitOptions {
   /** Exit codes that still mean success, such as 1 for `git diff --no-index` when the files differ. */
   okCodes?: number[];
   encoding?: 'utf8' | 'buffer';
+  /** Written to the command's standard input, which is then closed. */
+  input?: string;
 }
 export type LocalGitRunner = (cwd: string, args: string[], options?: LocalGitOptions) => Promise<string>;
 
@@ -34,7 +36,7 @@ export function localGitEnvironment(): NodeJS.ProcessEnv {
 
 export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGitOptions = {}): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       ['--no-optional-locks', '-c', 'core.quotePath=false', ...args],
       {
@@ -67,6 +69,7 @@ export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGit
         reject(Object.assign(new Error(detail || error.message), { code: error.code, killed: error.killed }));
       }
     );
+    if (options.input !== undefined) child.stdin?.end(options.input);
   });
 }
 
