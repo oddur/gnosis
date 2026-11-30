@@ -874,6 +874,26 @@ ul.review-focus-content > li::before {
 .mermaid-zoom-art { position:absolute; }
 .mermaid-zoom-art svg { display:block;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important; }
 @media (max-width:700px) { .mermaid-pan-hint { display:none; } }
+.mermaid-diagram > .diagram-canvas { box-sizing:content-box;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--card); }
+/* Diagram canvas (components/DiagramCanvas.tsx): readable scale, drag/keys to pan, controls on hover or focus. */
+.diagram-canvas { position:relative;min-width:0;overflow:hidden; }
+.diagram-canvas[data-mode=expanded] { flex:1;min-height:0;border-top:1px solid var(--border);background:var(--card); }
+.diagram-canvas-viewport { position:absolute;inset:0;overflow:hidden;cursor:grab;touch-action:pan-y; }
+.diagram-canvas[data-mode=expanded] .diagram-canvas-viewport { touch-action:none; }
+.diagram-canvas[data-dragging=true] .diagram-canvas-viewport { cursor:grabbing;user-select:none; }
+/* The ring sits above the art: an inset outline on the viewport would be painted over by the diagram. */
+.diagram-canvas-viewport:focus-visible { outline:none; }
+.diagram-canvas:has(> .diagram-canvas-viewport:focus-visible)::after { content:"";position:absolute;inset:0;border:2px solid var(--ring);border-radius:inherit;pointer-events:none; }
+.diagram-canvas-art { position:absolute;left:0;top:0;transform-origin:0 0; }
+.diagram-canvas-svg, .diagram-canvas-svg svg { display:block;width:100% !important;height:100% !important;max-width:none !important;max-height:none !important; }
+.diagram-canvas-controls { position:absolute;top:8px;right:8px;display:flex;gap:12px;transition:opacity 120ms ease-out; }
+.diagram-canvas-zoom, .diagram-canvas-actions { display:flex;gap:4px; }
+.diagram-canvas-controls button { background:var(--background); }
+.diagram-canvas-hint { position:absolute;left:12px;bottom:12px;padding:2px 6px;border-radius:var(--radius-sm);background:var(--background);font-size:var(--type-caption);color:var(--muted-foreground);pointer-events:none; }
+@media (max-width:700px) { .diagram-canvas-hint { display:none; } }
+.diagram-canvas[data-mode=preview]:not(:hover):not(:focus-within) .diagram-canvas-controls { opacity:0; }
+@media (hover:none) { .diagram-canvas[data-mode=preview] .diagram-canvas-controls { opacity:1 !important; } }
+@media (prefers-reduced-motion:reduce) { .diagram-canvas-controls { transition:none; } }
 
 /* ─── Slide transitions (Priority 3) ─────────────────────────── */
 
