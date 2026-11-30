@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   SINCE_MAX_LINES,
+  definiteFailure,
+  trimKept,
   lastViewedRevision,
   sinceLines,
   sinceViewedKey,
@@ -10,6 +12,7 @@ import {
   type ViewedMarks,
 } from '../lib/since-viewed';
 import { nextStop } from '../lib/since-viewed-nav';
+import { SINCE_LINE_DESCRIPTION, WRITTEN_LINE_DESCRIPTION, lineDescription } from '../lib/line-descriptions';
 
 const text = (...lines: string[]) => lines.join('\n') + '\n';
 const lines = (value: SinceViewedLines) => {
@@ -130,12 +133,79 @@ void test('a revision with the same content is the same review, not an earlier o
   assert.deepEqual(lastViewedRevision({ aliases: { [old]: 'o1', [two]: 'c2' }, marks: { o1: true } }, two, [old, two])?.path, 'src/old.ts');
 });
 
+void test('only revisions registered before the one shown count: an older revision never compares with a later mark', () => {
+  const one = revision('src/a.ts', 'base', 'h1'),
+    two = revision('src/a.ts', 'base', 'h2'),
+    three = revision('src/a.ts', 'base', 'h3');
+  const state: ViewedMarks = {
+    aliases: { [one]: 'c1', [two]: 'c2', [three]: 'c3' },
+    marks: { c1: true, c3: true },
+    prints: { c1: at(100), c3: at(300) },
+  };
+  // An explanation of h2, after the reader viewed h3: only h1 is before it.
+  assert.equal(lastViewedRevision(state, two, [one, two, three])?.headSha, 'h1');
+  assert.equal(lastViewedRevision({ ...state, marks: { c3: true } }, two, [one, two, three]), undefined);
+  // A revision not registered has no place in the order: nothing is compared.
+  assert.equal(lastViewedRevision(state, revision('src/a.ts', 'base', 'h9'), [one, two, three]), undefined);
+});
+
+void test('between marks of the same time, or without one, the later registered revision wins', () => {
+  const one = revision('src/a.ts', 'base', 'h1'),
+    two = revision('src/a.ts', 'base', 'h2'),
+    three = revision('src/a.ts', 'base', 'h3');
+  const aliases = { [one]: 'c1', [two]: 'c2', [three]: 'c3' };
+  assert.equal(lastViewedRevision({ aliases, marks: { c1: true, c2: true } }, three, [one, two, three])?.headSha, 'h2');
+  assert.equal(lastViewedRevision({ aliases, marks: { c1: true, c2: true }, prints: { c1: at(5), c2: at(5) } }, three, [one, two, three])?.headSha, 'h2');
+  // A timed mark still beats an older-format one with none.
+  assert.equal(lastViewedRevision({ aliases, marks: { c1: true, c2: true }, prints: { c1: at(5) } }, three, [one, two, three])?.headSha, 'h1');
+});
+
 void test('y goes to the first stop below the top of the code, Shift+Y to the last above it', () => {
   const target = { landing: () => 100 };
-  const stops = [10, 102, 103, 150, 400].map((y) => ({ y, target }));
+  const stops = [10, 102, 103, 150, 400].map((y, line) => ({ y, line, target }));
   // A stop at the landing place, or within a few pixels of it, is the one a jump just landed on.
   assert.equal(nextStop(stops, 1)?.y, 150);
   assert.equal(nextStop(stops, -1)?.y, 10);
-  assert.equal(nextStop([{ y: 50, target }], 1), undefined);
-  assert.equal(nextStop([{ y: 500, target }], -1), undefined);
+  assert.equal(nextStop([{ y: 50, line: 1, target }], 1), undefined);
+  assert.equal(nextStop([{ y: 500, line: 1, target }], -1), undefined);
+});
+
+void test('after a press, y goes on by order from its stop, though the view could not bring it up to the top', () => {
+  const target = { landing: () => 100 };
+  // Near the end of the diff: the view scrolled as far as it goes, and the stops sit low on the screen.
+  const stops = [600, 640, 700].map((y, i) => ({ y, line: i + 1, target }));
+  assert.equal(nextStop(stops, 1, { target, line: 1 })?.line, 2);
+  assert.equal(nextStop(stops, 1, { target, line: 2 })?.line, 3);
+  assert.equal(nextStop(stops, 1, { target, line: 3 }), undefined);
+  assert.equal(nextStop(stops, -1, { target, line: 2 })?.line, 1);
+  assert.equal(nextStop(stops, -1, { target, line: 1 }), undefined);
+  // A last stop the diff no longer has: the view decides.
+  assert.equal(nextStop(stops, 1, { target, line: 9 })?.line, 1);
+});
+
+void test('only failures that will happen again are kept: others are tried again', () => {
+  assert.equal(definiteFailure(new Error('This binary file has no text preview.')), true);
+  assert.equal(definiteFailure(new Error('This file is too large to preview.')), true);
+  assert.equal(definiteFailure(new Error('Reload this PR’s file list before opening the file.')), true);
+  assert.equal(definiteFailure(new Error('GitHub could not load this data (HTTP 503).')), false);
+  assert.equal(definiteFailure(new Error('Failed to fetch')), false);
+  assert.equal(definiteFailure('aborted'), false);
+});
+
+void test('kept comparisons drop oldest first, never one a mounted diff shows', () => {
+  const kept = new Map([['a', 1], ['b', 2], ['c', 3], ['d', 4]]);
+  trimKept(kept, 2, new Set(['a']));
+  assert.deepEqual([...kept.keys()], ['a', 'd']);
+  // All pinned: more than the limit stay.
+  const all = new Map([['a', 1], ['b', 2]]);
+  trimKept(all, 1, new Set(['a', 'b']));
+  assert.deepEqual([...all.keys()], ['a', 'b']);
+});
+
+void test('a row with two marks describes both: neither mark overwrites the other', () => {
+  const has = (...marks: string[]) => (attribute: string) => marks.includes(attribute);
+  assert.equal(lineDescription(has('data-since-line')), SINCE_LINE_DESCRIPTION);
+  assert.equal(lineDescription(has('data-written-line')), WRITTEN_LINE_DESCRIPTION);
+  assert.equal(lineDescription(has('data-written-line', 'data-since-line')), `${WRITTEN_LINE_DESCRIPTION} ${SINCE_LINE_DESCRIPTION}`);
+  assert.equal(lineDescription(has()), undefined);
 });

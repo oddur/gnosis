@@ -1,3 +1,4 @@
+import { describeLine } from './line-descriptions';
 /**
  * "You are here" (#417): the one signal Gnosis gives a place it took the reader to.
  *
@@ -98,7 +99,7 @@ export const WRITTEN_CSS = `
 export const WRITTEN_SWATCH = `linear-gradient(to right, var(--primary) 0 2px, transparent 2px), linear-gradient(rgb(${BAND} / 12%), rgb(${BAND} / 12%)), rgb(${BAND} / 12%)`;
 
 /** What a marked written line says to assistive technology, and in its line number's tooltip. */
-export const WRITTEN_LINE_DESCRIPTION = 'Neither side had this line. Read it carefully.';
+export { WRITTEN_LINE_DESCRIPTION } from './line-descriptions';
 /**
  * Marks the new side's rows a conflict resolver wrote (#445 item 10, `data-written-line`), context or added, with their
  * gutter cells. Each marked row is described for assistive technology and its line number has the same tooltip.
@@ -115,8 +116,8 @@ export function markWritten(host: Element, lines: ReadonlySet<number>) {
   const write = (element: Element | undefined, on: boolean, attribute: string) => {
     if (!element || element.hasAttribute('data-written-line') === on) return;
     element.toggleAttribute('data-written-line', on);
-    if (on) element.setAttribute(attribute, WRITTEN_LINE_DESCRIPTION);
-    else element.removeAttribute(attribute);
+    // With any other mark's text (lib/line-descriptions.ts).
+    describeLine(element, attribute);
   };
   for (const row of root.querySelectorAll<HTMLElement>('[data-line]')) {
     if (row.closest('[data-deletions]')) continue;

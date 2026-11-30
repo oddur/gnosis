@@ -1,4 +1,5 @@
 import { SINCE_BAR, SINCE_TINT } from './code-palette';
+import { describeLine } from './line-descriptions';
 
 /**
  * "Since you viewed" (lib/since-viewed.ts) on a diff's rows: each new line changed since the reader viewed the file
@@ -17,7 +18,7 @@ export const SINCE_CSS = `
 [data-column-number][data-since-line] { box-shadow: inset 3px 0 0 var(--code-info, ${SINCE_BAR}); color: var(--code-info, ${SINCE_BAR}); }`;
 
 /** What a marked line says to assistive technology, and in its line number's tooltip: read when the reader reaches it. */
-export const SINCE_LINE_DESCRIPTION = 'Changed since you viewed';
+export { SINCE_LINE_DESCRIPTION } from './line-descriptions';
 
 /**
  * Marks the new side's rows changed since the reader viewed the file (`data-since-line`), context or added, with their
@@ -35,8 +36,8 @@ export function markSince(host: Element, lines: ReadonlySet<number>) {
   const write = (element: Element | undefined, on: boolean, attribute: string) => {
     if (!element || element.hasAttribute('data-since-line') === on) return;
     element.toggleAttribute('data-since-line', on);
-    if (on) element.setAttribute(attribute, SINCE_LINE_DESCRIPTION);
-    else element.removeAttribute(attribute);
+    // With any other mark's text, such as a line a resolver wrote (lib/line-descriptions.ts).
+    describeLine(element, attribute);
   };
   for (const row of root.querySelectorAll<HTMLElement>('[data-line]')) {
     if (row.closest('[data-deletions]')) continue;

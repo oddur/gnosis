@@ -2206,7 +2206,20 @@ export function ChangesDiff<A>({
     return registerSinceTarget({
       root: element,
       stops: () => stops,
-      top: (line) => lineElement(element, 'after', line)?.getBoundingClientRect().top,
+      // The row; else, as a jump aims, the gap bar that hides the line or the slice that will hold its row.
+      top: (line) => {
+        const row = lineElement(element, 'after', line);
+        if (row) return row.getBoundingClientRect().top;
+        const place = placeOfLine(latestParts.current, 'after', line);
+        if (place.kind === 'top') return element.getBoundingClientRect().top;
+        if (place.kind === 'gap') return element.querySelector(`[data-gap="${place.gap}"]`)?.getBoundingClientRect().top;
+        const block = latestBlocks.current.find((b) => b.kind === 'hunk' && b.key === place.key);
+        if (block?.kind !== 'hunk' || !block.slices.length) return undefined;
+        const index = Math.min(block.slices.length - 1, Math.floor(place.row / HUNK_SLICE_SIZE));
+        const holder = element.querySelector(`[data-slice="${CSS.escape(block.slices[index].key)}"]`);
+        const row0 = block.slices.length > 1 ? place.row - index * HUNK_SLICE_SIZE : place.row;
+        return holder ? holder.getBoundingClientRect().top + SLICE_CHROME / 2 + row0 * CODE_LINE_HEIGHT : undefined;
+      },
       landing: () => {
         // As a jump places it: under the file header, less the pinned hunk header's top border, which it covers.
         const bar = element.querySelector<HTMLElement>('[data-hunk-header]');

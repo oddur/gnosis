@@ -766,7 +766,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js(sinceRows), [11, 22, 23], 'The lines changed since the viewed revision are marked');
     assert.equal(
       await js("window.deepAll('[data-line][data-since-line]',document.querySelector('#large-stream-test'))[0].getAttribute('aria-description')"),
-      'Changed since you viewed'
+      'Changed since you viewed.'
     );
     await wait("document.querySelector('#large-stream-test [data-since-removed]')?.textContent==='3 lines removed since you viewed'");
     // Focus shows the removed lines.

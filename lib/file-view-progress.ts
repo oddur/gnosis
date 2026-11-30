@@ -69,6 +69,13 @@ function revisionsByPath(s: Progress): Map<string, string[]> {
   }
   return byPath;
 }
+/** Each registered revision's place in the order revisions were registered: built with `byPath`, dropped with it. */
+let registered: Map<string, number> | undefined;
+function registrationOrder(s: Progress): Map<string, number> {
+  if (registered) return registered;
+  registered = new Map(Object.keys(s.aliases).map((key, index) => [key, index]));
+  return registered;
+}
 /** A renamed file's old path, by its revision key, as the PR's file list reports it. */
 const renamedFrom = new Map<string, string>();
 /** Each registered file revision's patch, for the print a file's Viewed mark saves: no read, nothing hashed till then. */
@@ -137,6 +144,7 @@ function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, strin
     store.aliases[revision] = content;
     patch.aliases[revision] = content;
     byPath = undefined;
+    registered = undefined;
     dirty = true;
   }
   if (dirty) void changed(patch);
@@ -374,7 +382,11 @@ export function viewedRevisionFor(fileKey: string): ViewedRevision | undefined {
   const s = load();
   const index = revisionsByPath(s);
   const paths = new Set([path, ...(renamedFrom.get(fileKey) ? [renamedFrom.get(fileKey) as string] : [])]);
-  return lastViewedRevision(s, fileKey, [...paths].flatMap((one) => index.get(`${url}\u0000${one}`) ?? []));
+  // In the order they were registered: the aliases' own order, as saved.
+  const order = registrationOrder(s);
+  const revisions = [...paths].flatMap((one) => index.get(`${url}\u0000${one}`) ?? []);
+  revisions.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
+  return lastViewedRevision(s, fileKey, revisions);
 }
 /**
  * Ticks carried from an earlier revision, saved under this one with the print they carried by: one notification, one

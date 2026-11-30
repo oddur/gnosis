@@ -58,6 +58,7 @@ function parityConflict() {
  * - Show whole function reveals the method in the topic; a header pins under the file header while the topic's code
  *   scrolls in the explanation document; the inline explanation and a draft comment sit on their line.
  * - In both, a pinned crumb scrolls to its definition by mouse and by keyboard, revealing nothing (#417).
+ * - A topic marks the lines changed since the reader viewed the file, as Changes does (lib/since-viewed.ts).
  *
  * With GNOSIS_PARITY_SHOTS=1 it prints `PARITYSHOT <name> <base64 PNG>` lines of both surfaces, light and dark.
  */
@@ -826,6 +827,39 @@ void app.whenReady().then(async () => {
       `window.deepAll('[data-line][data-here]',document.querySelector('[data-explanation-section="1"] .review-file-group[data-file-path$="/src/legacy-dispatch.ts"]')??document.createElement('div')).some(e=>e.textContent.includes('export function runDirect'))`,
       500
     );
+    // ── Since you viewed (lib/since-viewed.ts), as Changes shows it (tests/pr-changes-browser.ts) ──
+    // scope.ts was viewed at an earlier push, registered before the explanation registers the one it shows: its topic
+    // marks the line changed since, notes the line removed since, and its header's label goes to the first of them.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity`);
+    await waitForWorkbenchQueue(win.webContents);
+    await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
+    const sinceLine = await js<number>(`(async()=>{const queue=await window.electronAPI.workbenchQueue();
+      const urls=queue.items.flatMap(i=>i.subject.members.map(m=>m.url));
+      return (await import('/tests/fixtures/since-viewed.ts')).installSinceViewedTopic([...new Set(urls)])})()`);
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await wait("!!document.querySelector('.briefing-panel')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    const sinceTopic = '[data-explanation-section="1"] .review-file-group';
+    const sinceRows = `window.deepAll('[data-line][data-since-line]',document.querySelector(${JSON.stringify(sinceTopic)})).map(e=>Number(e.dataset.line))`;
+    await wait(`${sinceRows}.length>0`, 500);
+    assert.deepEqual(await js(sinceRows), [sinceLine], 'The topic marks the line changed since the viewed revision');
+    assert.equal(
+      await js(`window.deepAll('[data-line][data-since-line]',document.querySelector(${JSON.stringify(sinceTopic)}))[0].getAttribute('aria-description')`),
+      'Changed since you viewed.'
+    );
+    await wait(`document.querySelector(${JSON.stringify(sinceTopic)}+' [data-since-removed]')?.textContent==='1 line removed since you viewed'`);
+    await js("document.querySelector('.explanation-document').scrollTop=0");
+    await js(`document.querySelector(${JSON.stringify(sinceTopic)}+' button.diff-gap-since').click()`);
+    await waitSettled(win.webContents, 'changes-jump');
+    assert.equal(
+      await js<boolean>(`(()=>{const row=window.deepAll('[data-line="${sinceLine}"][data-since-line]',document.querySelector(${JSON.stringify(sinceTopic)}))[0];
+        const s=document.querySelector('.explanation-document').getBoundingClientRect();const r=row.getBoundingClientRect();return r.top>=s.top&&r.bottom<=s.top+s.height/2})()`),
+      true,
+      'The topic’s Changed since you viewed goes to the changed line'
+    );
+    await capture('explanation-since-viewed', region('.explanation-document', 0, 460));
     assert.deepEqual(errors, []);
     if (shots) await sideBySide();
     console.log('Explanation parity checks passed');

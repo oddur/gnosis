@@ -71,3 +71,39 @@ export async function mountSinceViewed() {
   const preferences = { ...(await api.loadPreferences()), diffLayout: 'unified' as const, diffAppearance: { ...DEFAULT_DIFF_APPEARANCE } };
   mountLargeComparison(subject, now, preferences, true);
 }
+
+/**
+ * The Explanation side (tests/explanation-parity-browser.ts): src/scope.ts of the syntax-scope fixture, as the reader
+ * viewed it at an earlier push of each PR in `urls`, before the explanation registers the revision it shows. Since
+ * then the 30th flush step was doubled and a line two below it removed. Call it before opening the explanation, so the
+ * earlier revision is registered first.
+ */
+export async function installSinceViewedTopic(urls: readonly string[]) {
+  const { scopeAfter } = await import('./syntax-scope');
+  const flush = scopeAfter.indexOf('    total += 30 * 2;');
+  const viewedLines = [...scopeAfter];
+  // Viewed: the 30th step not doubled yet, and a step after the 31st that was removed since.
+  viewedLines.splice(flush, 2, '    total += 30;', scopeAfter[flush + 1], '    total += 0;');
+  const viewedText = `${viewedLines.join('\n')}\n`;
+  const api = window.electronAPI;
+  const getPrChangeFileAfter = api.getPrChangeFileAfter;
+  Object.assign(api, {
+    getPrChangeFileAfter: (request: PrFileRequest, ...rest: unknown[]) =>
+      request.headSha === 'since-earlier' && request.path === 'src/scope.ts'
+        ? Promise.resolve({ kind: 'text' as const, content: viewedText })
+        : (getPrChangeFileAfter as (...a: unknown[]) => unknown)(request, ...rest),
+  });
+  for (const url of urls) {
+    registerChangeProgress({
+      version: 1,
+      url,
+      metadata: { baseSha: 'since-base', headSha: 'since-earlier' },
+      comparisonBase: 'since-base',
+      files: [{ path: 'src/scope.ts', status: 'modified', additions: 1, deletions: 1, changeId: `since-earlier:${url}`, patch: '@@ -1 +1 @@\n-a\n+b' }],
+      fetchedAt: 0,
+    } as unknown as PrChanges);
+    await markFileViewed(fileRevisionKey(url, 'src/scope.ts', 'since-base', 'since-earlier'), true);
+  }
+  // The line changed since, in the new file's numbers.
+  return flush + 1;
+}

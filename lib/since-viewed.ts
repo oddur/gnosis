@@ -98,6 +98,23 @@ export function sinceViewedLines(viewed: string, now: string): SinceViewedLines 
 export const sinceViewedKey = (url: string, path: string, viewedSha: string, headSha: string) =>
   JSON.stringify(['since-viewed', url, path, viewedSha, headSha]);
 
+/**
+ * Whether a failed read will fail the same way every time: the side is not text, too large, or its revision is no
+ * longer listed. Any other failure (offline, a rate limit, a cancelled read) can pass, and is tried again.
+ */
+export function definiteFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /too large to preview|binary file has no text preview|not UTF-8 text|Reload this PR/.test(message);
+}
+
+/** Drops the oldest entries of `kept` (oldest first) past `max`, but never one in `pinned`. */
+export function trimKept<K, V>(kept: Map<K, V>, max: number, pinned: { has: (key: K) => boolean }) {
+  for (const key of [...kept.keys()]) {
+    if (kept.size <= max) break;
+    if (!pinned.has(key)) kept.delete(key);
+  }
+}
+
 /** A PR file revision the reader marked Viewed. */
 export interface ViewedRevision {
   url: string;
@@ -115,10 +132,13 @@ export interface ViewedMarks {
 }
 
 /**
- * The revision whose Viewed mark the reader made last among `revisions`, the file's other registered revisions in the
- * same PR (by path, or the path it was renamed from), when the file is not Viewed at `fileKey`. A revision whose
- * content is this one's (the same alias) is the same review, not an earlier one. Undefined when the file is Viewed
- * here, has no earlier Viewed mark, or `fileKey` is not a PR file revision (a commit's, a stack's or a topic's key).
+ * The revision whose Viewed mark the reader made last among `revisions`, the file's registered revisions in the same PR
+ * (by path, or the path it was renamed from) in the order they were registered, when the file is not Viewed at
+ * `fileKey`. Only revisions registered before `fileKey` count: an older revision on screen (an explanation of an
+ * earlier push) never compares backwards against a later one. A revision whose content is this one's (the same alias)
+ * is the same review, not an earlier one. Between marks of the same time, or marks saved without one, the later
+ * registered wins. Undefined when the file is Viewed here, has no earlier Viewed mark, `fileKey` is not registered (its
+ * place in the order is not known), or it is not a PR file revision (a commit's, a stack's or a topic's key).
  */
 export function lastViewedRevision(
   state: ViewedMarks,
@@ -128,9 +148,10 @@ export function lastViewedRevision(
   if (!fileKey.startsWith('["')) return undefined;
   const own = state.aliases[fileKey] ?? fileKey;
   if (state.marks[own] || state.marks[fileKey]) return undefined;
+  const shown = revisions.indexOf(fileKey);
+  if (shown < 0) return undefined;
   let best: ViewedRevision | undefined;
-  for (const revision of revisions) {
-    if (revision === fileKey) continue;
+  for (const revision of revisions.slice(0, shown)) {
     const resolved = state.aliases[revision] ?? revision;
     if (resolved === own || !(state.marks[resolved] || state.marks[revision])) continue;
     let parsed: unknown;
@@ -142,8 +163,8 @@ export function lastViewedRevision(
     if (!Array.isArray(parsed) || parsed.length !== 4 || !parsed.every((part) => typeof part === 'string')) continue;
     const [url, path, baseSha, headSha] = parsed;
     const at = readSavedPrint(state.prints?.[resolved])?.at ?? 0;
-    // The newest mark wins; between marks of the same time, the revision listed first.
-    if (!best || at > best.at) best = { url, path, baseSha, headSha, at };
+    // The newest mark wins; between marks of the same time, the later registered.
+    if (!best || at >= best.at) best = { url, path, baseSha, headSha, at };
   }
   return best;
 }
