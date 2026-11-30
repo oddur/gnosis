@@ -18,7 +18,7 @@ import {
   type LocalWorktree,
 } from '../lib/local-work';
 import { createLocalWorkService } from '../src/local-work-service';
-import type { LocalGitRunner } from '../lib/local-work-git';
+import { createLimiter, type LocalGitRunner } from '../lib/local-work-git';
 
 const env: NodeJS.ProcessEnv = {
   ...process.env,
@@ -241,4 +241,113 @@ void test('a clone that cannot be read reports its error and keeps the others', 
   assert.equal(snapshot.repos[1].worktrees[0].error, 'Git took too long to answer.');
   assert.equal(isActiveWorktree(snapshot.repos[1].worktrees[0]), true);
   service.dispose();
+});
+
+void test('an upstream deleted on the remote counts unpushed against the base', () => {
+  const gone = worktree({ path: '/g', status: { ...clean, upstream: 'origin/g' }, base: { ref: 'origin/main', ahead: 4, behind: 0 } });
+  assert.equal(unpushedCount(gone), 4);
+});
+
+void test('the limiter never runs more than its count, even when callers arrive as a slot frees', async () => {
+  const limit = createLimiter(2);
+  let active = 0;
+  let peak = 0;
+  const task = (delay: number) =>
+    limit(async () => {
+      active++;
+      peak = Math.max(peak, active);
+      for (let i = 0; i < delay; i++) await Promise.resolve();
+      active--;
+    });
+  const burst: Promise<void>[] = [];
+  for (let i = 0; i < 12; i++) {
+    burst.push(task(i % 3));
+    // A new caller right after a task settles races the waiter for the freed slot.
+    void burst[i].then(() => burst.push(task(1)));
+  }
+  await Promise.all(burst);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  await Promise.all(burst);
+  assert.equal(peak, 2);
+});
+
+void test('dispose stops queued Git work and publishes nothing more', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let disposedAt = -1;
+  const calls: { args: string[]; aborted: boolean }[] = [];
+  const fake: LocalGitRunner = async (_cwd, args, options) => {
+    calls.push({ args, aborted: !!options?.signal?.aborted });
+    if (args[0] === 'worktree') {
+      await gate;
+      return ['worktree /a', 'HEAD ' + 'a'.repeat(40), 'branch refs/heads/main', '', 'worktree /b', 'HEAD ' + 'b'.repeat(40), 'branch refs/heads/b', ''].join('\n');
+    }
+    return '';
+  };
+  const published: number[] = [];
+  const service = createLocalWorkService({
+    clones: () => [{ repo: 'o/r', path: '/a', remote: 'origin' }],
+    git: fake,
+    concurrency: 1,
+    onChange: () => published.push(calls.length),
+  });
+  const pass = service.refresh('open');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  service.dispose();
+  disposedAt = calls.length;
+  const publishedBefore = published.length;
+  release();
+  await pass;
+  assert.equal(calls.length, disposedAt, 'no Git process starts after dispose');
+  assert.equal(published.length, publishedBefore, 'nothing is published after dispose');
+});
+
+void test('a fork and its upstream sharing one clone folder keep their own default branch and fetch their own remote', async () => {
+  const fetches: string[][] = [];
+  const fake: LocalGitRunner = (_cwd, args) =>
+    Promise.resolve().then(() => {
+      if (args[0] === 'version') return 'git version 2.45.0\n';
+      if (args[0] === 'worktree') return 'worktree /c\0HEAD ' + 'c'.repeat(40) + '\0branch refs/heads/main\0\0';
+      if (args[0] === 'symbolic-ref') return `${/refs\/remotes\/([^/]+)\/HEAD/.exec(args[3])?.[1] ?? ''}/main\n`;
+      if (args[0] === 'fetch') {
+        fetches.push(args);
+        return '';
+      }
+      return '';
+    });
+  const service = createLocalWorkService({
+    clones: () => [
+      { repo: 'me/r', path: '/c', remote: 'origin' },
+      { repo: 'up/r', path: '/c', remote: 'upstream' },
+    ],
+    git: fake,
+  });
+  const snapshot = await service.refresh('manual');
+  assert.deepEqual(snapshot.repos.map((repo) => repo.defaultBranch), ['origin/main', 'upstream/main']);
+  assert.deepEqual(fetches.map((args) => args.slice(-2)).sort(), [['origin', 'main'], ['upstream', 'main']]);
+  service.dispose();
+});
+
+void test('older Git: worktree list without -z, fetch without --no-write-fetch-head', async () => {
+  for (const [version, quiet] of [['2.30.1', true], ['2.25.0', false]] as const) {
+    const calls: string[][] = [];
+    const fake: LocalGitRunner = (_cwd, args) =>
+      Promise.resolve().then(() => {
+        calls.push(args);
+        if (args[0] === 'version') return `git version ${version}\n`;
+        if (args[0] === 'worktree') {
+          if (args.includes('-z')) throw new Error('error: unknown switch `z`');
+          return 'worktree /c\nHEAD ' + 'c'.repeat(40) + '\nbranch refs/heads/main\n';
+        }
+        if (args[0] === 'symbolic-ref') return 'origin/main\n';
+        return '';
+      });
+    const service = createLocalWorkService({ clones: () => [{ repo: 'o/r', path: '/c', remote: 'origin' }], git: fake });
+    const snapshot = await service.refresh('manual');
+    assert.equal(snapshot.repos[0].error, undefined);
+    assert.equal(snapshot.repos[0].worktrees[0].branch, 'main');
+    assert.ok(!calls.some((args) => args[0] === 'worktree' && args.includes('-z')), 'no -z before 2.36');
+    assert.equal(calls.find((args) => args[0] === 'fetch')?.includes('--no-write-fetch-head'), quiet);
+    service.dispose();
+  }
 });

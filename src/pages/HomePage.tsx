@@ -340,7 +340,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     rememberHomeTab('overview');
     setTool('overview');
     setSelected(null);
-    setOpenedItem(null);
+    closeSubject();
     setError('');
   };
   const setMutedOpen = (open: boolean) => setTool(open ? 'muted' : null);
@@ -394,7 +394,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       workbenchStore.apply(next); setError('');
       if (muted) {
         if (!stay) {
-          setOpenedItem(null); setSelected(null);
+          closeSubject(); setSelected(null);
           requestAnimationFrame(() => activeWorkspaceRoot().querySelector<HTMLButtonElement>('[title="Muted PRs"]')?.focus());
         }
         const urls = request.members.map(member => member.url);
@@ -495,7 +495,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   );
   const appliedInitialSubject = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (initialSubjectId && appliedInitialSubject.current !== initialSubjectId) { appliedInitialSubject.current = initialSubjectId; setSelected(initialSubjectId); setOpenedItem(null); }
+    if (initialSubjectId && appliedInitialSubject.current !== initialSubjectId) { appliedInitialSubject.current = initialSubjectId; setSelected(initialSubjectId); closeSubject(); }
   }, [initialSubjectId]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [settings, setSettings] = useState(false);
@@ -538,7 +538,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   // Local work (docs/local-work.md): the worktree open in the workspace, and whether the sidebar section is shown.
   const [worktree, setWorktree] = useState<LocalWorkTarget | null>(null);
   const [localWorkShown, setLocalWorkShown] = useState(false);
-  const localWork = useLocalWork(localWorkShown);
+  const localWork = useLocalWork(localWorkShown && !openedItem && !worktree);
+  /** Every way back to the queue, the Overview or a view also leaves an open worktree. */
+  function closeSubject() {
+    setOpenedItem(null);
+    setWorktree(null);
+  }
   // Opening a PR or stack leaves the worktree.
   useEffect(() => { if (openedItem) setWorktree(null); }, [openedItem]);
   // Activity does not hide portaled content, and updates to the hidden queue wait until it is shown.
@@ -1303,6 +1308,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
 
   const originName = overviewOpen ? 'Overview' : savedView ? 'Saved reviews' : activeQueueView?.name ??
     ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'Review requests', updated: 'Updated PRs', stacks: 'Stacks', other: 'Other changes', response: 'Needs my response' }[section]);
+  // Any change of queue destination (a palette target, a lane, a view) leaves an open worktree.
+  useEffect(() => {
+    setWorktree(null);
+  }, [section, savedView, overviewOpen, tool, activeQueueView?.id]);
   // Every PR the workbench knows, so an open worktree finds its branch's open PR and that PR's base.
   const knownPrs = useMemo(
     () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
@@ -1524,7 +1533,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setLocalOpen(true);
       return;
     }
-    setOpenedItem(null);
+    closeSubject();
     if (target.viewId) {
       setSavedView(false);
       void viewAction({ type: 'activate', id: target.viewId }).catch(() => {});
@@ -1906,7 +1915,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const workspaceMenu = (
     <WorkspaceMenu
       onHome={() => {
-        setOpenedItem(null);
+        closeSubject();
         setSavedView(false);
         updateFilters({ attention: 'all', kind: 'all', involvement: filters.involvement === 'response' ? 'all' : filters.involvement });
       }}
@@ -1946,7 +1955,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           }
         }}
         onQueue={() => {
-          summaryNavigation.current++; setOverviewTab('summary'); setOpenedItem(null);
+          summaryNavigation.current++; setOverviewTab('summary'); closeSubject();
           requestAnimationFrame(() => rowButtons.current.get(selected ?? '')?.focus({ preventScroll: true }));
         }}
         generationActions={generationActions}
@@ -1988,7 +1997,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           if (summaryItem.parentStack) { selectScope(summaryItem.parentStack.id); return; }
           summaryNavigation.current++;
           setOverviewTab('summary');
-          setOpenedItem(null);
+          closeSubject();
           requestAnimationFrame(() => rowButtons.current.get(selected ?? '')?.focus({ preventScroll: true }));
         }}
           onGenerate={previousReviewId =>
@@ -2046,7 +2055,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               watchedRepos={prefs?.watchedRepos ?? []}
               current={worktree ?? undefined}
               onOpen={(target) => {
-                setOpenedItem(null);
+                closeSubject();
                 setWorktree(target);
               }}
               onLinkClone={() => openSettings('repositories')}
@@ -2164,7 +2173,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   onClick={() => {
                     setTool('snoozed');
                     setSelected(null);
-                    setOpenedItem(null);
+                    closeSubject();
                     setError('');
                   }}
                 >
@@ -2183,7 +2192,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   onClick={() => {
                     setMutedOpen(true);
                     setSelected(null);
-                    setOpenedItem(null);
+                    closeSubject();
                     setError('');
                   }}
                 >
@@ -2873,7 +2882,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       {onboarding.open && onboarding.state.draft && <OnboardingSetup draft={onboarding.state.draft} onChange={onboarding.change}
         onPause={() => void onboarding.pause()} onApply={() => { void onboarding.apply().then(next => {
           if (!next) return;
-          setPrefs(next); setOpenedItem(null); setSavedView(false); setMutedOpen(false); setSelected(null);
+          setPrefs(next); closeSubject(); setSavedView(false); setMutedOpen(false); setSelected(null);
           filtersLoaded.current = false; pendingFilters.current = null; releaseFilters();
           void refresh().then(() => {
             if (filtersLoaded.current) return;
@@ -2889,7 +2898,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         onShowMenubar={offerMenubarTourStop({ platform: window.electronAPI.platform, local: !!prefs?.guestMode || !auth?.authenticated, prefs, desktop: onboarding.state.desktop }) ? () => window.electronAPI.showMenubarPanel() : undefined}
         onStep={onboarding.tourStep} onClose={onboarding.endTour} prepare={step => {
           // The queue steps, and the menu bar stop after them, show the queue.
-          if (step === 0 || step === 4) { setOpenedItem(null); setSavedView(false); setMutedOpen(false); return true; }
+          if (step === 0 || step === 4) { closeSubject(); setSavedView(false); setMutedOpen(false); return true; }
           const item = summaryItem ?? orderedItems[0];
           if (!item) return false;
           setOpenedItem(item);
@@ -2910,7 +2919,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         onSignedOut={async () => {
           onAccount?.('local');
           setAuth({ authenticated: false, login: null });
-          setOpenedItem(null);
+          closeSubject();
           setSelected(null);
           setFiltersOpen(false);
           setAuthOpen(true);

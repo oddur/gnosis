@@ -266,7 +266,11 @@ export function QueueSidebar({
   }
   const collapsed = narrow || layout.collapsed;
   const localShown = !!local && !layout.closed.includes('local') && (!collapsed || mobileOpen);
-  useEffect(() => onLocalOpenChange?.(localShown), [localShown]);
+  // Hidden behind a PR or a worktree (Activity runs this cleanup), the section is not shown: its poll stops.
+  useEffect(() => {
+    onLocalOpenChange?.(localShown);
+    return () => onLocalOpenChange?.(false);
+  }, [localShown]);
   const groups = (
     <>
       <Group
