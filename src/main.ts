@@ -127,6 +127,7 @@ import { createPrCommitsService } from './pr-commits-service';
 import type { CommitSelection } from '../lib/pr-commits';
 import { createPrChangesService } from './pr-changes-service';
 import { createLocalCloneStore } from './local-clone-store';
+import { createLocalWorkService } from './local-work-service';
 import { createConflictStatsStore } from './conflict-stats-store';
 import { validChoice } from '../lib/conflict-stats';
 import { localClones } from '../lib/local-clone';
@@ -2481,6 +2482,7 @@ ipcMain.handle('local-clones', () => localClones.status());
 ipcMain.handle('connect-local-clone', async (_event, repo: string, directory: string) => {
   localClones.configure(await localCloneStore.connect(repo, directory));
   conflicts.typeCheckSettingsChanged();
+  void localWork.refresh('clones');
   return localClones.status();
 });
 ipcMain.handle('local-clone-type-check', (_event, repo: unknown, on: unknown) => {
@@ -2492,8 +2494,25 @@ ipcMain.handle('local-clone-type-check', (_event, repo: unknown, on: unknown) =>
 ipcMain.handle('disconnect-local-clone', (_event, repo: string) => {
   localClones.configure(localCloneStore.disconnect(repo));
   conflicts.typeCheckSettingsChanged();
+  void localWork.refresh('clones');
   return localClones.status();
 });
+
+// ── Local work: worktrees of linked clones (docs/local-work.md) ──
+const localWork = createLocalWorkService({
+  clones: () => localClones.status().map(({ repo, path, remote }) => ({ repo, path, remote })),
+  onChange: (snapshot) => {
+    for (const win of appWindows()) if (!win.isDestroyed()) win.webContents.send('local-work-changed', snapshot);
+  },
+});
+const localWorkReasons = new Set(['open', 'focus', 'poll', 'manual', 'clones']);
+ipcMain.handle('local-work', () => localWork.snapshot());
+ipcMain.handle('local-work-refresh', (_event, reason: unknown) => {
+  if (typeof reason !== 'string' || !localWorkReasons.has(reason)) throw new Error('Invalid refresh reason.');
+  return localWork.refresh(reason as import('../lib/local-work').LocalWorkRefreshReason);
+});
+app.on('browser-window-focus', () => void localWork.refresh('focus'));
+app.on('will-quit', () => localWork.dispose());
 
 ipcMain.handle('pick-repo-dir', async (): Promise<string | null> => {
   const win = windowSet.focused() ?? appWindows().at(0);

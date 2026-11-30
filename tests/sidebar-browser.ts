@@ -141,10 +141,41 @@ void app.whenReady().then(async () => {
     win.webContents.setZoomFactor(2);
     await capture('zoom');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    console.log(
-      'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom.'
-    );
     win.webContents.setZoomFactor(1);
+    // Local work (docs/local-work.md): repositories with a linked clone, active worktrees first, clean ones folded.
+    await loadWorkbenchPage(win, url + '?polish&local-work');
+    await waitForWorkbenchQueue(win.webContents);
+    await wait("document.querySelectorAll('.sidebar-group-local .local-work-repo').length===2");
+    assert.equal(await js("document.querySelector('.sidebar-group-local .sidebar-group-toggle').textContent"), 'Local work');
+    assert.ok((await js<string[]>('window.fixtureLocalWork.refreshes')).includes('open'), 'showing the section asks for a status pass');
+    const rows = () => js<string[]>("Array.from(document.querySelectorAll('.local-work-repo')[0].querySelectorAll('.local-work-worktree')).filter(el=>el.checkVisibility()).map(el=>el.querySelector('.sidebar-label').textContent)");
+    assert.deepEqual(await rows(), ['agent-7f3a', 'command-queue-backpressure', 'retry-limits']);
+    assert.equal(await js("document.querySelector('.local-work-clean-toggle').textContent"), '2 up to date');
+    assert.equal(await js("!!document.querySelector('[data-local-worktree$=\"/gone\"]')"), false, 'prunable worktrees are not listed');
+    const queueRow = '[data-local-worktree$="/command-queue"]';
+    assert.equal(await js(`document.querySelector('${queueRow} .local-work-ahead').textContent`), '3');
+    assert.equal(await js(`!!document.querySelector('${queueRow} .local-work-dirty')`), true);
+    assert.equal(await js("document.querySelector('[data-local-worktree$=\"/agent-7f3a\"] .local-work-state').textContent"), 'detached');
+    await click('.local-work-clean-toggle');
+    assert.deepEqual((await rows()).slice(3), ['docs-refresh', 'main']);
+    await capture('local-work');
+    // Hide a worktree from its menu, then show it again.
+    await js(`(()=>{const r=document.querySelector('${queueRow}').getBoundingClientRect();document.querySelector('${queueRow}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:r.x+20,clientY:r.y+10}))})()`);
+    await wait("Array.from(document.querySelectorAll('.entry-menu-item')).some(el=>el.textContent==='Hide worktree')");
+    await js("Array.from(document.querySelectorAll('.entry-menu-item')).find(el=>el.textContent==='Hide worktree').click()");
+    await wait(`!document.querySelector('${queueRow}')`);
+    assert.equal(await js("document.querySelector('.local-work-hidden').textContent"), '1 hidden · Show');
+    await click('.local-work-hidden');
+    await wait(`!!document.querySelector('${queueRow}')`);
+    // Opening a worktree shows it in the workspace; Back returns to the queue.
+    await click(queueRow);
+    await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
+    assert.equal(await js("document.querySelector('.local-workspace h1').textContent"), 'command-queue-backpressure');
+    await click('.local-workspace-back');
+    await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
+    console.log(
+      'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work.'
+    );
     app.exit(0);
   } catch (error) {
     console.error(error);

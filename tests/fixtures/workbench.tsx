@@ -1613,6 +1613,38 @@ if (updateScenario) {
     },
   });
 }
+// Local work (docs/local-work.md): two linked clones with worktrees in every state the sidebar shows.
+if (new URLSearchParams(location.search).has('local-work')) {
+  const head = (c: string) => c.repeat(40);
+  const clean = { changed: 0, untracked: 0, conflicted: 0 };
+  const localWork: import('../../lib/local-work').LocalWorkSnapshot = {
+    refreshing: false,
+    checkedAt: Date.now(),
+    repos: [
+      { repo: 'klang/engine', clonePath: '/Users/dev/src/engine', remote: 'origin', defaultBranch: 'origin/main', checkedAt: Date.now(), worktrees: [
+        { path: '/Users/dev/src/engine', branch: 'main', head: head('a'), main: true, detached: false, status: { ...clean, oid: head('a'), branch: 'main', upstream: 'origin/main', ahead: 0, behind: 2 }, base: { ref: 'origin/main', ahead: 0, behind: 2 } },
+        { path: '/Users/dev/src/engine-wt/command-queue', branch: 'command-queue-backpressure', head: head('b'), main: false, detached: false, status: { ...clean, oid: head('b'), branch: 'command-queue-backpressure', upstream: 'origin/command-queue-backpressure', ahead: 3, behind: 0, changed: 2 }, base: { ref: 'origin/main', ahead: 5, behind: 0 } },
+        { path: '/Users/dev/src/engine-wt/retry-limits', branch: 'retry-limits', head: head('c'), main: false, detached: false, status: { ...clean, oid: head('c'), branch: 'retry-limits', untracked: 1 }, base: { ref: 'origin/main', ahead: 2, behind: 1 } },
+        { path: '/private/tmp/agent-7f3a', head: head('d'), main: false, detached: true, locked: '', status: { ...clean, oid: head('d'), changed: 4 }, base: { ref: 'origin/main', ahead: 1, behind: 0 } },
+        { path: '/Users/dev/src/engine-wt/docs-refresh', branch: 'docs-refresh', head: head('e'), main: false, detached: false, status: { ...clean, oid: head('e'), branch: 'docs-refresh', upstream: 'origin/docs-refresh', ahead: 0, behind: 0 }, base: { ref: 'origin/main', ahead: 0, behind: 4 } },
+        { path: '/Users/dev/src/engine-wt/gone', branch: 'gone', head: head('f'), main: false, detached: false, prunable: 'gitdir file points to non-existent location' },
+      ] },
+      { repo: 'klang/tools', clonePath: '/Users/dev/src/tools', remote: 'origin', defaultBranch: 'origin/main', checkedAt: Date.now(), worktrees: [
+        { path: '/Users/dev/src/tools', branch: 'main', head: head('1'), main: true, detached: false, status: { ...clean, oid: head('1'), branch: 'main', upstream: 'origin/main', ahead: 0, behind: 0 }, base: { ref: 'origin/main', ahead: 0, behind: 0 } },
+      ] },
+    ],
+  };
+  const fixtureLocalWork = { refreshes: [] as string[] };
+  Object.assign(window, { fixtureLocalWork });
+  Object.assign(mocks, {
+    getLocalWork: () => Promise.resolve(localWork),
+    refreshLocalWork: (reason: string) => {
+      fixtureLocalWork.refreshes.push(reason);
+      return Promise.resolve(localWork);
+    },
+    onLocalWorkChanged: () => () => {},
+  });
+}
 const fixtureFileContents = mocks.getPrChangeFile;
 Object.defineProperty(window, 'electronAPI', {
   value: new Proxy(mocks, {

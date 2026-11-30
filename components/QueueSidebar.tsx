@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from './ui/t
 import { TitlebarPortal } from './AppTitlebar';
 
 const storageKey = 'gnosis-sidebar-layout:v1';
-type Section = 'reviews' | 'views' | 'tools';
+type Section = 'reviews' | 'local' | 'views' | 'tools';
 interface Layout {
   collapsed: boolean;
   closed: Section[];
@@ -29,7 +29,7 @@ function restore(): Layout {
     return {
       collapsed: value?.collapsed === true,
       closed: Array.isArray(value?.closed)
-        ? value.closed.filter((key) => ['reviews', 'views', 'tools'].includes(key))
+        ? value.closed.filter((key) => ['reviews', 'local', 'views', 'tools'].includes(key))
         : [],
     };
   } catch {
@@ -42,6 +42,7 @@ function Group({
   open,
   current,
   toggle,
+  action,
   children,
 }: {
   name: Section;
@@ -49,20 +50,25 @@ function Group({
   open: boolean;
   current?: string;
   toggle: () => void;
+  /** A control at the end of the heading, such as Local work's Refresh. */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
   return (
     <section className={`sidebar-group sidebar-group-${name}`}>
-      <button className="sidebar-group-toggle" aria-expanded={open} aria-controls={id} onClick={toggle}>
-        <span>{label}</span>
-        <ChevronRight size={12} aria-hidden="true" />
-        {!open && current && (
-          <span className="sidebar-current" title={current}>
-            {current}
-          </span>
-        )}
-      </button>
+      <div className="sidebar-group-heading">
+        <button className="sidebar-group-toggle" aria-expanded={open} aria-controls={id} onClick={toggle}>
+          <span>{label}</span>
+          <ChevronRight size={12} aria-hidden="true" />
+          {!open && current && (
+            <span className="sidebar-current" title={current}>
+              {current}
+            </span>
+          )}
+        </button>
+        {action}
+      </div>
       <div id={id} className="sidebar-group-items" hidden={!open}>
         {children}
       </div>
@@ -111,16 +117,26 @@ export function SidebarDestination({
 /** Navigation layout is local UI state; opening or folding it never reloads the queue. */
 export function QueueSidebar({
   reviews,
+  local,
+  localAction,
+  onLocalOpenChange,
   views,
   tools,
   currentReview,
+  currentLocal,
   currentView,
   currentTool,
 }: {
   reviews: ReactNode;
+  /** Local work (docs/local-work.md), under Reviews. Not in the collapsed rail. */
+  local?: ReactNode;
+  localAction?: ReactNode;
+  /** Whether Local work is shown: open and the sidebar expanded. Its status poll runs only then. */
+  onLocalOpenChange?: (shown: boolean) => void;
   views?: ReactNode;
   tools: ReactNode;
   currentReview?: string;
+  currentLocal?: string;
   currentView?: string;
   currentTool?: string;
 }) {
@@ -249,6 +265,8 @@ export function QueueSidebar({
     }
   }
   const collapsed = narrow || layout.collapsed;
+  const localShown = !!local && !layout.closed.includes('local') && (!collapsed || mobileOpen);
+  useEffect(() => onLocalOpenChange?.(localShown), [localShown]);
   const groups = (
     <>
       <Group
@@ -260,6 +278,18 @@ export function QueueSidebar({
       >
         {reviews}
       </Group>
+      {local && (
+        <Group
+          name="local"
+          label="Local work"
+          open={!layout.closed.includes('local')}
+          current={currentLocal}
+          toggle={() => toggleSection('local')}
+          action={localAction}
+        >
+          {local}
+        </Group>
+      )}
       {views && (
         <Group
           name="views"

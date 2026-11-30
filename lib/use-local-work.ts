@@ -1,0 +1,122 @@
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { worktreeKey, type LocalWorkSnapshot } from './local-work';
+
+/** How often a shown Local work section asks for a status pass. */
+export const LOCAL_WORK_POLL_MS = 60_000;
+
+const api = () => (typeof window === 'undefined' ? undefined : window.electronAPI);
+const available = () => typeof api()?.getLocalWork === 'function';
+
+let shared: LocalWorkSnapshot | undefined;
+const listeners = new Set<() => void>();
+let unsubscribe: (() => void) | undefined;
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  const electron = api();
+  if (!unsubscribe && electron && available()) {
+    const off: unknown = electron.onLocalWorkChanged((snapshot) => {
+      shared = snapshot;
+      listeners.forEach((fn) => fn());
+    });
+    unsubscribe = typeof off === 'function' ? (off as () => void) : () => {};
+    void electron
+      .getLocalWork()
+      .then((snapshot) => {
+        if (shared) return;
+        shared = snapshot;
+        listeners.forEach((fn) => fn());
+      })
+      .catch(() => {});
+  }
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) {
+      unsubscribe?.();
+      unsubscribe = undefined;
+    }
+  };
+}
+
+/** Asks main for a status pass. Main coalesces passes, so callers need not. */
+export function refreshLocalWork(reason: 'open' | 'poll' | 'manual') {
+  const electron = api();
+  if (!electron || !available()) return Promise.resolve(undefined);
+  return electron
+    .refreshLocalWork(reason)
+    .then((snapshot) => {
+      shared = snapshot;
+      listeners.forEach((fn) => fn());
+      return snapshot;
+    })
+    .catch(() => undefined);
+}
+
+/**
+ * The worktrees of the linked clones (main's last pass). While `shown`, it asks for a pass on showing and every
+ * 60 s while the window is visible; app focus and the reader's Refresh ask from elsewhere.
+ */
+export function useLocalWork(shown: boolean): LocalWorkSnapshot | undefined {
+  const snapshot = useSyncExternalStore(subscribe, () => shared);
+  useEffect(() => {
+    if (!shown) return;
+    void refreshLocalWork('open');
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshLocalWork('poll');
+    }, LOCAL_WORK_POLL_MS);
+    return () => clearInterval(timer);
+  }, [shown]);
+  return snapshot;
+}
+
+/** Worktrees the reader hid from the sidebar, on this computer. */
+const HIDDEN_KEY = 'gnosis-local-work-hidden:v1';
+let hidden: ReadonlySet<string> | undefined;
+const hiddenListeners = new Set<() => void>();
+function readHidden(): ReadonlySet<string> {
+  if (hidden) return hidden;
+  try {
+    const value = JSON.parse(localStorage.getItem(HIDDEN_KEY) ?? '[]') as unknown;
+    hidden = new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+  } catch {
+    hidden = new Set();
+  }
+  return hidden;
+}
+function writeHidden(next: Set<string>) {
+  hidden = next;
+  try {
+    localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
+  } catch {
+    /* Kept for this session. */
+  }
+  hiddenListeners.forEach((fn) => fn());
+}
+export function setWorktreeHidden(repo: string, path: string, value: boolean) {
+  const next = new Set(readHidden());
+  if (value) next.add(worktreeKey(repo, path));
+  else next.delete(worktreeKey(repo, path));
+  writeHidden(next);
+}
+export function showHiddenWorktrees(repo: string) {
+  const prefix = worktreeKey(repo, '');
+  writeHidden(new Set([...readHidden()].filter((key) => !key.startsWith(prefix))));
+}
+export function useHiddenWorktrees(): ReadonlySet<string> {
+  return useSyncExternalStore((listener) => {
+    hiddenListeners.add(listener);
+    return () => hiddenListeners.delete(listener);
+  }, readHidden);
+}
+
+/** A small local toggle state that survives remounts within the session. */
+const opened = new Map<string, boolean>();
+export function useSessionToggle(key: string, initial = false): [boolean, (value: boolean) => void] {
+  const [value, setValue] = useState(() => opened.get(key) ?? initial);
+  return [
+    value,
+    (next) => {
+      opened.set(key, next);
+      setValue(next);
+    },
+  ];
+}

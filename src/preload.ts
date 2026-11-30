@@ -659,6 +659,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('disconnect-local-clone', repo),
   setLocalCloneTypeCheck: (repo: string, on: boolean): Promise<import('../lib/local-clone').LocalCloneStatus[]> =>
     ipcRenderer.invoke('local-clone-type-check', repo, on),
+  getLocalWork: (): Promise<import('../lib/local-work').LocalWorkSnapshot> => ipcRenderer.invoke('local-work'),
+  refreshLocalWork: (reason: import('../lib/local-work').LocalWorkRefreshReason): Promise<import('../lib/local-work').LocalWorkSnapshot> =>
+    ipcRenderer.invoke('local-work-refresh', reason),
+  onLocalWorkChanged: (callback: (snapshot: import('../lib/local-work').LocalWorkSnapshot) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, snapshot: import('../lib/local-work').LocalWorkSnapshot) => callback(snapshot);
+    ipcRenderer.on('local-work-changed', listener);
+    return () => {
+      // Return nothing: removeListener returns ipcRenderer itself, which must not cross the context bridge.
+      ipcRenderer.removeListener('local-work-changed', listener);
+    };
+  },
   listRepoRefs: (
     repoPath: string
   ): Promise<{

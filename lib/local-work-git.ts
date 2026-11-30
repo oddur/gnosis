@@ -1,0 +1,87 @@
+import { execFile } from 'node:child_process';
+
+/**
+ * Runs Git for Local work (main process only). It never prompts, takes no optional locks (so `git status` does not
+ * rewrite the index under the reader's own Git), and reads the repository the command names, not one an inherited
+ * GIT_DIR points at.
+ */
+export interface LocalGitOptions {
+  timeout?: number;
+  signal?: AbortSignal;
+  maxBuffer?: number;
+  /** Exit codes that still mean success, such as 1 for `git diff --no-index` when the files differ. */
+  okCodes?: number[];
+  encoding?: 'utf8' | 'buffer';
+}
+export type LocalGitRunner = (cwd: string, args: string[], options?: LocalGitOptions) => Promise<string>;
+
+export function localGitEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_OPTIONAL_LOCKS: '0',
+    SSH_ASKPASS_REQUIRE: 'never',
+    LC_ALL: 'C',
+  };
+  // A fetch must not wait on a passphrase or host-key prompt nobody sees.
+  if (!env.GIT_SSH_COMMAND) env.GIT_SSH_COMMAND = 'ssh -o BatchMode=yes';
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return env;
+}
+
+export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGitOptions = {}): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      ['--no-optional-locks', '-c', 'core.quotePath=false', ...args],
+      {
+        cwd,
+        encoding: 'buffer',
+        env: localGitEnvironment(),
+        maxBuffer: options.maxBuffer ?? 64 * 1024 * 1024,
+        timeout: options.timeout,
+        signal: options.signal,
+        windowsHide: true,
+      },
+      (error, stdout, stderr) => {
+        if (!error) {
+          resolve(stdout);
+          return;
+        }
+        const code = typeof error.code === 'number' ? error.code : undefined;
+        if (code !== undefined && options.okCodes?.includes(code)) {
+          resolve(stdout);
+          return;
+        }
+        const detail =
+          error.code === 'ENOENT'
+            ? `Cannot open ${cwd}.`
+            : error.killed
+              ? 'Git took too long to answer.'
+              : stderr.toString('utf8').trim().split('\n').at(-1);
+        reject(Object.assign(new Error(detail || error.message), { code: error.code, killed: error.killed }));
+      }
+    );
+  });
+}
+
+export const runLocalGit: LocalGitRunner = async (cwd, args, options) =>
+  (await runLocalGitBuffer(cwd, args, options)).toString('utf8');
+
+/** At most `count` tasks at once, in the order they asked. */
+export function createLimiter(count: number) {
+  let active = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active >= count) await new Promise<void>((resolve) => waiting.push(resolve));
+    active++;
+    try {
+      return await task();
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
+  };
+}

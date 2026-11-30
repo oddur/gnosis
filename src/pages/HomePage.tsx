@@ -73,6 +73,10 @@ import type { PrReadingPosition, PrReviewRequest } from '../../components/PrSumm
 import { PrSummary, SettingsDialog, prefetchScreens } from '../lazy-screens';
 import { publishQueueSignals } from '../../lib/use-queue-signals';
 import { QueueSidebar, SidebarDestination } from '../../components/QueueSidebar';
+import { LocalWorkNav, LocalWorkRefresh, type LocalWorkTarget } from '../../components/LocalWorkNav';
+import { LocalWorkspace } from '../../components/LocalWorkspace';
+import { refreshLocalWork, useLocalWork } from '../../lib/use-local-work';
+import { worktreeLabel } from '../../lib/local-work';
 import { SavedViewsNav, SaveViewControls } from '../../components/SavedQueueViews';
 import type { QueueViewAction } from '../../lib/saved-views';
 import { Popover } from 'radix-ui';
@@ -531,6 +535,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const [summaryErrors, setSummaryErrors] = useState<Record<string, string>>({});
   const [openingPr, setOpeningPr] = useState(false);
   const [openedItem, setOpenedItem] = useState<QueueItem | null>(null);
+  // Local work (docs/local-work.md): the worktree open in the workspace, and whether the sidebar section is shown.
+  const [worktree, setWorktree] = useState<LocalWorkTarget | null>(null);
+  const [localWorkShown, setLocalWorkShown] = useState(false);
+  const localWork = useLocalWork(localWorkShown);
+  // Opening a PR or stack leaves the worktree.
+  useEffect(() => { if (openedItem) setWorktree(null); }, [openedItem]);
   // Activity does not hide portaled content, and updates to the hidden queue wait until it is shown.
   // So when a PR opens, hide the open filter popover at once and close it.
   if (filtersOpen && openedItem) setFiltersOpen(false);
@@ -1293,6 +1303,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
 
   const originName = overviewOpen ? 'Overview' : savedView ? 'Saved reviews' : activeQueueView?.name ??
     ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'Review requests', updated: 'Updated PRs', stacks: 'Stacks', other: 'Other changes', response: 'Needs my response' }[section]);
+  const localWorkCurrent = useMemo(() => {
+    if (!worktree) return undefined;
+    const open = localWork?.repos.find((repo) => repo.repo.toLowerCase() === worktree.repo.toLowerCase())?.worktrees.find((entry) => entry.path === worktree.path);
+    return open ? worktreeLabel(open) : worktree.path.split(/[\\/]/).pop();
+  }, [worktree, localWork]);
   const originSignature = useMemo(() => JSON.stringify({ name: originName, reviews: savedView ? saved.map(entry => ({ id: entry.id, title: entry.prTitle })) : [] }), [originName, savedView, saved]);
   useEffect(() => { onReviewOriginChange?.(JSON.parse(originSignature) as { name: string; reviews: { id: string; title: string }[] }); }, [originSignature, onReviewOriginChange]);
   const summaryChoices = useMemo(() => savedView
@@ -1986,9 +2001,18 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         />
         </Suspense>
       )}
+      {worktree && !summaryItem && (
+        <LocalWorkspace
+          key={`${worktree.repo}\u0000${worktree.path}`}
+          target={worktree}
+          snapshot={localWork}
+          origin={originName}
+          onBack={() => setWorktree(null)}
+        />
+      )}
       {/* The queue stays mounted behind a PR, so returning keeps its rows, scroll and focus target. */}
-      <TitlebarScope active={!summaryItem}>
-      <Activity mode={summaryItem ? 'hidden' : 'visible'}>
+      <TitlebarScope active={!summaryItem && !worktree}>
+      <Activity mode={summaryItem || worktree ? 'hidden' : 'visible'}>
         {queueRendered && <div className="workbench-body" onPointerDownCapture={keepQueue} onKeyDownCapture={keepQueue}>
         <QueueSidebar
           currentReview={
@@ -2006,6 +2030,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           }
           currentView={!savedView && !tool ? activeQueueView?.name : undefined}
           currentTool={mutedOpen ? 'Muted PRs' : snoozedOpen ? 'Snoozed' : undefined}
+          onLocalOpenChange={setLocalWorkShown}
+          currentLocal={worktree ? localWorkCurrent : undefined}
+          localAction={localWork && localWork.repos.length > 0 && <LocalWorkRefresh refreshing={localWork.refreshing} onRefresh={() => void refreshLocalWork('manual')} />}
+          local={localWork && (
+            <LocalWorkNav
+              snapshot={localWork}
+              watchedRepos={prefs?.watchedRepos ?? []}
+              current={worktree ?? undefined}
+              onOpen={(target) => {
+                setOpenedItem(null);
+                setWorktree(target);
+              }}
+              onLinkClone={() => openSettings('repositories')}
+            />
+          )}
           reviews={
             <>
               <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>

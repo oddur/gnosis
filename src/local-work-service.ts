@@ -1,0 +1,276 @@
+import path from 'node:path';
+import type { LocalCloneEntry } from '../lib/local-clone';
+import {
+  parseLeftRight,
+  parseStatus,
+  parseWorktreeList,
+  type LocalWorkRefreshReason,
+  type LocalWorkRepo,
+  type LocalWorkSnapshot,
+  type LocalWorktree,
+} from '../lib/local-work';
+import { createLimiter, runLocalGit, type LocalGitRunner } from '../lib/local-work-git';
+
+/**
+ * Local work discovery (docs/local-work.md): for each linked clone, its worktrees and their status. No file watching.
+ * A pass runs on app focus, when the sidebar section opens, every 60 s while it is shown (the renderer asks), on the
+ * reader's Refresh, and when the linked clones change.
+ *
+ * - Coalesced: one pass at a time. A request during a pass queues one more pass, shared by every request that arrives
+ *   until it starts; a poll during a pass is dropped.
+ * - Cheap: per worktree one `git status --porcelain=v2 -b` (untracked folders collapsed, no optional locks) and one
+ *   `git rev-list --count` against the base, at most `concurrency` Git processes at once, each with a timeout.
+ * - The default branch is fetched on the reader's Refresh, and on open or focus at most every `fetchIntervalMs`,
+ *   after the statuses are shown: the list never waits on the network.
+ * - Cancellation: `dispose` stops the pass in progress; a clone unlinked during a pass is left out of its result.
+ */
+export interface LocalWorkServiceOptions {
+  clones: () => LocalCloneEntry[];
+  onChange?: (snapshot: LocalWorkSnapshot) => void;
+  git?: LocalGitRunner;
+  concurrency?: number;
+  timeoutMs?: number;
+  fetchTimeoutMs?: number;
+  fetchIntervalMs?: number;
+  /** Focus refreshes closer together than this are dropped. */
+  focusGapMs?: number;
+  now?: () => number;
+}
+
+export function createLocalWorkService(options: LocalWorkServiceOptions) {
+  const git = options.git ?? runLocalGit;
+  const now = options.now ?? Date.now;
+  const timeout = options.timeoutMs ?? 15_000;
+  const fetchTimeout = options.fetchTimeoutMs ?? 30_000;
+  const fetchInterval = options.fetchIntervalMs ?? 10 * 60_000;
+  const focusGap = options.focusGapMs ?? 5_000;
+  const limit = createLimiter(options.concurrency ?? 4);
+  let snapshot: LocalWorkSnapshot = { repos: [], refreshing: false };
+  let running: Promise<void> | undefined;
+  let queued: Promise<void> | undefined;
+  let queuedFetch = false;
+  let controller = new AbortController();
+  let disposed = false;
+  let lastStart = -Infinity;
+  const fetchedAt = new Map<string, number>();
+  /** Default branch per clone path, found once per session (and again on the reader's Refresh). */
+  const defaults = new Map<string, string | null>();
+  /** Passes started, for tests and diagnostics. */
+  let passes = 0;
+
+  const publish = (next: LocalWorkSnapshot) => {
+    snapshot = next;
+    options.onChange?.(snapshot);
+  };
+  const run = (cwd: string, args: string[], extra: { timeout?: number } = {}) =>
+    limit(() => {
+      controller.signal.throwIfAborted();
+      return git(cwd, args, { timeout: extra.timeout ?? timeout, signal: controller.signal });
+    });
+
+  async function defaultBranch(entry: LocalCloneEntry, refresh: boolean): Promise<string | undefined> {
+    if (!refresh && defaults.has(entry.path)) return defaults.get(entry.path) ?? undefined;
+    let found: string | undefined;
+    try {
+      found =
+        (await run(entry.path, ['symbolic-ref', '--quiet', '--short', `refs/remotes/${entry.remote}/HEAD`])).trim() ||
+        undefined;
+    } catch {
+      /* No remote HEAD recorded: try the usual names. */
+    }
+    if (!found)
+      for (const name of ['main', 'master', 'trunk', 'develop'])
+        try {
+          await run(entry.path, ['rev-parse', '--verify', '--quiet', `refs/remotes/${entry.remote}/${name}^{commit}`]);
+          found = `${entry.remote}/${name}`;
+          break;
+        } catch {
+          /* Not this one. */
+        }
+    defaults.set(entry.path, found ?? null);
+    return found;
+  }
+
+  async function readWorktree(
+    record: ReturnType<typeof parseWorktreeList>[number],
+    main: boolean,
+    base: string | undefined
+  ): Promise<LocalWorktree> {
+    const worktree: LocalWorktree = {
+      path: record.path,
+      ...(record.branch ? { branch: record.branch } : {}),
+      ...(record.head ? { head: record.head } : {}),
+      main,
+      detached: record.detached,
+      ...(record.locked !== undefined ? { locked: record.locked } : {}),
+      ...(record.prunable !== undefined ? { prunable: record.prunable } : {}),
+    };
+    // A folder Git would prune is gone: nothing to read.
+    if (record.prunable !== undefined) return worktree;
+    try {
+      const [status, counts] = await Promise.all([
+        run(record.path, [
+          'status',
+          '--porcelain=v2',
+          '--branch',
+          '-z',
+          '--untracked-files=normal',
+          '--ignore-submodules=dirty',
+        ]),
+        base && record.head
+          ? run(record.path, ['rev-list', '--left-right', '--count', `${base}...HEAD`]).catch(() => '')
+          : Promise.resolve(''),
+      ]);
+      worktree.status = parseStatus(status);
+      const sides = parseLeftRight(counts);
+      if (base && sides) worktree.base = { ref: base, ...sides };
+    } catch (error) {
+      controller.signal.throwIfAborted();
+      worktree.error = error instanceof Error ? error.message : String(error);
+    }
+    return worktree;
+  }
+
+  async function readRepo(entry: LocalCloneEntry, refreshDefault: boolean): Promise<LocalWorkRepo> {
+    const repo: LocalWorkRepo = { repo: entry.repo, clonePath: entry.path, remote: entry.remote, worktrees: [] };
+    try {
+      const [list, base] = await Promise.all([
+        run(entry.path, ['worktree', 'list', '--porcelain', '-z']),
+        defaultBranch(entry, refreshDefault),
+      ]);
+      if (base) repo.defaultBranch = base;
+      const records = parseWorktreeList(list).filter((record) => !record.bare);
+      repo.worktrees = await Promise.all(
+        records.map((record) => readWorktree(record, path.resolve(record.path) === path.resolve(entry.path), base))
+      );
+    } catch (error) {
+      controller.signal.throwIfAborted();
+      repo.error = error instanceof Error ? error.message : String(error);
+    }
+    repo.checkedAt = now();
+    return repo;
+  }
+
+  /** Updates `<remote>/<default>` and then the base counts. A failed fetch keeps the counts and says so. */
+  async function fetchBases(repos: LocalWorkRepo[], entries: LocalCloneEntry[]) {
+    const updated = await Promise.all(
+      repos.map(async (repo) => {
+        const entry = entries.find((value) => value.repo.toLowerCase() === repo.repo.toLowerCase());
+        if (!entry || !repo.defaultBranch) return repo;
+        const branch = repo.defaultBranch.slice(entry.remote.length + 1);
+        fetchedAt.set(entry.path, now());
+        try {
+          await run(
+            entry.path,
+            ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--recurse-submodules=no', entry.remote, branch],
+            { timeout: fetchTimeout }
+          );
+        } catch (error) {
+          controller.signal.throwIfAborted();
+          return { ...repo, fetchError: error instanceof Error ? error.message : String(error) };
+        }
+        const ref = repo.defaultBranch;
+        const worktrees = await Promise.all(
+          repo.worktrees.map(async (worktree) => {
+            if (!worktree.status || !worktree.head) return worktree;
+            const sides = parseLeftRight(
+              await run(worktree.path, ['rev-list', '--left-right', '--count', `${ref}...HEAD`]).catch(() => '')
+            );
+            return sides ? { ...worktree, base: { ref, ...sides } } : worktree;
+          })
+        );
+        const rest = { ...repo, worktrees };
+        delete rest.fetchError;
+        return rest;
+      })
+    );
+    return updated;
+  }
+
+  async function pass(fetch: 'always' | 'due' | 'never') {
+    passes++;
+    lastStart = now();
+    const entries = options.clones();
+    publish({ ...snapshot, refreshing: true });
+    try {
+      const repos = await Promise.all(entries.map((entry) => readRepo(entry, fetch === 'always')));
+      const current = () => {
+        // A clone unlinked during the pass is left out.
+        const linked = new Set(options.clones().map((entry) => entry.repo.toLowerCase()));
+        return (list: LocalWorkRepo[]) => list.filter((repo) => linked.has(repo.repo.toLowerCase()));
+      };
+      const due = entries.filter(
+        (entry) =>
+          fetch === 'always' || (fetch === 'due' && now() - (fetchedAt.get(entry.path) ?? -Infinity) >= fetchInterval)
+      );
+      // Earlier fetch failures stay shown until a fetch succeeds.
+      const previous = new Map(snapshot.repos.map((repo) => [repo.repo.toLowerCase(), repo.fetchError]));
+      const withFailures = repos.map((repo) => {
+        const failure = previous.get(repo.repo.toLowerCase());
+        return failure ? { ...repo, fetchError: failure } : repo;
+      });
+      if (!due.length) {
+        publish({ repos: current()(withFailures), refreshing: false, checkedAt: now() });
+        return;
+      }
+      publish({ repos: current()(withFailures), refreshing: true, checkedAt: now() });
+      const dueRepos = new Set(due.map((entry) => entry.repo.toLowerCase()));
+      const fetched = await fetchBases(
+        withFailures.filter((repo) => dueRepos.has(repo.repo.toLowerCase())),
+        due
+      );
+      const byRepo = new Map(fetched.map((repo) => [repo.repo.toLowerCase(), repo]));
+      publish({
+        repos: current()(withFailures.map((repo) => byRepo.get(repo.repo.toLowerCase()) ?? repo)),
+        refreshing: false,
+        checkedAt: now(),
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      publish({ ...snapshot, refreshing: false });
+      throw error;
+    }
+  }
+
+  function start(fetch: 'always' | 'due' | 'never') {
+    const work = pass(fetch).finally(() => {
+      if (running === work) running = undefined;
+    });
+    running = work;
+    return work;
+  }
+
+  return {
+    snapshot: () => snapshot,
+    passes: () => passes,
+    /** Resolves with the snapshot after a pass that started at or after this call. */
+    async refresh(reason: LocalWorkRefreshReason): Promise<LocalWorkSnapshot> {
+      if (disposed) return snapshot;
+      if (reason === 'focus' && now() - lastStart < focusGap) return snapshot;
+      const fetch = reason === 'manual' ? 'always' : reason === 'poll' ? 'never' : 'due';
+      if (!running) {
+        await start(fetch).catch(() => {});
+        return snapshot;
+      }
+      if (reason === 'poll') return snapshot;
+      if (fetch === 'always') queuedFetch = true;
+      queued ??= running
+        .catch(() => {})
+        .then(() => {
+          queued = undefined;
+          const always = queuedFetch;
+          queuedFetch = false;
+          if (disposed) return;
+          return start(always ? 'always' : 'due');
+        });
+      await queued.catch(() => {});
+      return snapshot;
+    },
+    dispose() {
+      disposed = true;
+      controller.abort();
+      controller = new AbortController();
+    },
+  };
+}
+export type LocalWorkService = ReturnType<typeof createLocalWorkService>;

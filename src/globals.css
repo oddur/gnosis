@@ -5568,6 +5568,37 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .sidebar-destination-tooltip strong { font-weight:600; }
 [data-sidebar-destination][data-sidebar-group-start] { margin-top:10px; }
 
+/* Local work (docs/local-work.md): repositories with a linked clone, their worktrees nested. */
+.sidebar-group-heading { display:flex;align-items:center;min-width:0; }
+.sidebar-group-heading > .sidebar-group-toggle { flex:1;min-width:0; }
+.workbench-sidebar .local-work-refresh,.sidebar-popup .local-work-refresh { flex-shrink:0;width:24px;height:24px;margin-bottom:4px;padding:6px;justify-content:center;color:var(--muted-foreground); }
+.local-work-refresh:disabled { opacity:.6; }
+@media (prefers-reduced-motion: reduce) { .local-work-refresh .animate-spin { animation:none; } }
+.local-work-nav { display:flex;flex-direction:column;gap:2px;min-width:0; }
+.local-work-repo { display:flex;flex-direction:column;gap:2px;min-width:0; }
+.local-work-repo + .local-work-repo { margin-top:8px; }
+.local-work-repo-heading { display:flex;align-items:center;gap:6px;min-width:0;padding:4px 8px 2px;color:var(--muted-foreground);font-size:var(--type-caption);font-weight:500; }
+.local-work-repo-heading > svg { flex-shrink:0; }
+.workbench-sidebar .local-work-worktree,.sidebar-popup .local-work-worktree { padding-left:16px; }
+.local-work-state { flex-shrink:0;font-size:var(--type-caption);color:var(--muted-foreground);font-weight:400; }
+.local-work-ahead { flex-shrink:0;margin-left:auto;display:inline-flex;align-items:center;gap:1px;font-size:var(--type-caption);font-variant-numeric:tabular-nums;color:var(--muted-foreground);font-weight:400; }
+.local-work-state + .local-work-ahead { margin-left:0; }
+.local-work-dirty { flex-shrink:0;width:7px;height:7px;border-radius:50%;background:var(--color-warning); }
+.local-work-state ~ .local-work-dirty,.local-work-ahead ~ .local-work-dirty { margin-left:0; }
+.local-work-worktree > .sidebar-label { flex:1 1 auto; }
+.workbench-sidebar .local-work-clean-toggle,.sidebar-popup .local-work-clean-toggle,
+.workbench-sidebar .local-work-hidden,.sidebar-popup .local-work-hidden,
+.workbench-sidebar .local-work-link,.sidebar-popup .local-work-link { width:100%;min-height:28px;padding:4px 8px 4px 16px;gap:6px;font-size:var(--type-caption);color:var(--muted-foreground); }
+.local-work-clean-toggle > svg { flex-shrink:0;transition:transform .15s cubic-bezier(0.16, 1, 0.3, 1); }
+.local-work-clean-toggle[aria-expanded=true] > svg { transform:rotate(90deg); }
+.local-work-clean:not([hidden]) { display:flex;flex-direction:column;gap:2px; }
+.workbench-sidebar .local-work-link,.sidebar-popup .local-work-link { margin-top:4px;padding-left:8px; }
+.local-work-empty,.local-work-error { margin:0;padding:4px 8px 4px 16px;font-size:var(--type-caption);color:var(--muted-foreground);overflow-wrap:anywhere; }
+.local-work-error { color:var(--destructive); }
+.local-workspace-body { flex:1;min-height:0;overflow:auto;padding:24px var(--pr-frame-inset); }
+.local-workspace-repo { display:inline-flex;align-items:center;gap:6px; }
+.local-workspace-path { font-family:var(--font-mono);overflow-wrap:anywhere; }
+
 /* One model/effort control, with a searchable model and direct effort choices. */
 .model-picker-trigger { display:flex;align-items:center;gap:10px;max-width:100%;min-width:0;min-height:34px;padding:6px 10px;border:1px solid var(--input);border-radius:5px;font-size:var(--type-control);background:var(--background); }
 .model-picker-trigger:hover { background:var(--muted); }

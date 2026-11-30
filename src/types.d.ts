@@ -343,6 +343,9 @@ declare global {
       connectLocalClone: (repo: string, directory: string) => Promise<import('../lib/local-clone').LocalCloneStatus[]>;
       disconnectLocalClone: (repo: string) => Promise<import('../lib/local-clone').LocalCloneStatus[]>;
       setLocalCloneTypeCheck: (repo: string, on: boolean) => Promise<import('../lib/local-clone').LocalCloneStatus[]>;
+      getLocalWork: () => Promise<import('../lib/local-work').LocalWorkSnapshot>;
+      refreshLocalWork: (reason: import('../lib/local-work').LocalWorkRefreshReason) => Promise<import('../lib/local-work').LocalWorkSnapshot>;
+      onLocalWorkChanged: (callback: (snapshot: import('../lib/local-work').LocalWorkSnapshot) => void) => () => void;
       listRepoRefs: (
         repoPath: string,
       ) => Promise<{
