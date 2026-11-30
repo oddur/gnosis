@@ -147,7 +147,8 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await wait("document.querySelectorAll('.sidebar-group-local .local-work-repo').length===2");
     assert.equal(await js("document.querySelector('.sidebar-group-local .sidebar-group-toggle').textContent"), 'Local work');
-    assert.ok((await js<string[]>('window.fixtureLocalWork.refreshes')).includes('open'), 'showing the section asks for a status pass');
+    // Showing the section asks for a status pass.
+    await wait("window.fixtureLocalWork.refreshes.includes('open')");
     const rows = () => js<string[]>("Array.from(document.querySelectorAll('.local-work-repo')[0].querySelectorAll('.local-work-worktree')).filter(el=>el.checkVisibility()).map(el=>el.querySelector('.sidebar-label').textContent)");
     assert.deepEqual(await rows(), ['agent-7f3a', 'command-queue-backpressure', 'retry-limits']);
     assert.equal(await js("document.querySelector('.local-work-clean-toggle').textContent"), '2 up to date');
@@ -171,8 +172,10 @@ void app.whenReady().then(async () => {
     await click(queueRow);
     await wait("document.querySelector('[data-local-workspace]')?.dataset.localWorkspace==='/Users/dev/src/engine-wt/command-queue'");
     assert.equal(await js("document.querySelector('.local-workspace h1').textContent"), 'command-queue-backpressure');
+    assert.equal(await js("document.activeElement === document.querySelector('.local-workspace h1')"), true, 'the worktree name takes focus');
     await click('.local-workspace-back');
     await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
+    await wait(`document.activeElement === document.querySelector('${queueRow}')`);
     console.log(
       'Sidebar passed: section and rail persistence, navigation, saved-view picker, large lists, themes, narrow layout, keyboard focus, zoom, Local work.'
     );
