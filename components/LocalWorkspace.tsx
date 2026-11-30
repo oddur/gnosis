@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, FolderGit2, GitBranch, RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
 import {
@@ -33,7 +33,7 @@ import { registerSharedChangeProgress } from '../lib/file-view-progress';
 import type { QueueItem, ReviewMember, ReviewSubject } from '../lib/workbench';
 import type { GenerateReviewRequest, Preferences, ReviewGuide } from '../lib/types';
 import type { LocalWorkTarget } from './LocalWorkNav';
-import { PrExplanation } from './PrExplanation';
+import { PrExplanation } from '../src/lazy-screens';
 import { useReviewHistory } from '../lib/workbench-store';
 import { loadExplanation } from '../lib/explanation-workspace';
 import { worktreeUrl } from '../lib/local-url';
@@ -669,30 +669,32 @@ export function LocalWorkspace({
           aria-labelledby="local-tab-explanation"
           hidden={tab !== 'explanation'}
         >
-          <PrExplanation
-            item={explanationItem}
-            entries={entries}
-            preferences={preferences}
-            active={tab === 'explanation'}
-            starting={false}
-            error=""
-            local={{ changedFiles, reviewId: completedId }}
-            onGenerate={explain}
-            onShowActivity={onShowActivity ?? (() => {})}
-            onBack={onBack}
-            onOpenChanges={() => openTab('changes')}
-            onOpenChangesFile={(file) => {
-              // Changes follows the explanation's comparison: Branch scope with its base.
-              const target = explainedLocal?.base ?? base;
-              setJump({
-                target: { url: file.url, path: file.path, line: file.line, endLine: file.endLine, side: file.side },
-                headSha: file.headSha,
-                base: target,
-              });
-              if (scope !== 'branch' || !sameBase(base, target)) save({ ...saved, scope: 'branch', base: target });
-              openTab('changes');
-            }}
-          />
+          <Suspense fallback={<LoadingState title="Opening explanation…" />}>
+            <PrExplanation
+              item={explanationItem}
+              entries={entries}
+              preferences={preferences}
+              active={tab === 'explanation'}
+              starting={false}
+              error=""
+              local={{ changedFiles, reviewId: completedId }}
+              onGenerate={explain}
+              onShowActivity={onShowActivity ?? (() => {})}
+              onBack={onBack}
+              onOpenChanges={() => openTab('changes')}
+              onOpenChangesFile={(file) => {
+                // Changes follows the explanation's comparison: Branch scope with its base.
+                const target = explainedLocal?.base ?? base;
+                setJump({
+                  target: { url: file.url, path: file.path, line: file.line, endLine: file.endLine, side: file.side },
+                  headSha: file.headSha,
+                  base: target,
+                });
+                if (scope !== 'branch' || !sameBase(base, target)) save({ ...saved, scope: 'branch', base: target });
+                openTab('changes');
+              }}
+            />
+          </Suspense>
         </div>
       )}
       {body}
