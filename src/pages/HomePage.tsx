@@ -212,6 +212,19 @@ function markQueuePainted() {
 function NavCount({ value }: { value: number }) {
   return <span className="nav-count" data-zero={value === 0 || undefined}>{value}</span>;
 }
+/**
+ * The sidebar's Triage count: the open steps as this window's page counts them (lib/triage-store.ts,
+ * `publishTriageCount`), else as the day on disk has them, for the day it is now. Its own component, so the status
+ * clock's tick (which notices the morning boundary) re-renders only the count, never the page. Before anything has
+ * counted the new day it shows no number.
+ */
+function TriageNavCount({ account }: { account: string | null }) {
+  const day = useTriageDay(account);
+  const counted = useTriageCount(account);
+  const today = triageDayStart(useStatusNow() || Date.now());
+  const open = counted?.day === today ? counted.open : day?.day === today ? day.open : undefined;
+  return open === undefined ? null : <NavCount value={open} />;
+}
 
 export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavigationChange, onReviewOriginChange, onReviewReady, prefillPrUrl, prefillReviewId, initialSubjectId, deferQueue, hidden, commandDestination, explanationDestination, onShowActivity, onSyncStatus }: Props) {
   useRenderSpan('queue page render');
@@ -1727,14 +1740,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setLanding(focus ? { nonce: Date.now(), focus, subjectId: item.subject.id } : undefined);
     return true;
   };
-  // The sidebar's Triage count: the open steps as this window's page counts them (lib/triage-store.ts,
-  // `publishTriageCount`), else as the day on disk has them, for the day it is now. The status clock's tick notices the
-  // morning boundary; before anything has counted the new day, the badge shows no number.
-  const triageAccount = auth?.authenticated ? auth.login : null;
-  const triageDay = useTriageDay(triageAccount);
-  const triageCounted = useTriageCount(triageAccount);
-  const today = triageDayStart(useStatusNow() || Date.now());
-  const triageOpenSteps = triageCounted?.day === today ? triageCounted.open : triageDay?.day === today ? triageDay.open : undefined;
   const snoozeMembers = (members: QueueItem['subject']['members']) => {
     const item = orderedItems.find(entry => entry.subject.members.length === members.length && entry.subject.members.every(member => members.some(m => m.url === member.url)));
     return item ? snoozeEntries([item]) : openSnoozePicker({ groups: [members] });
@@ -2083,7 +2088,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 >
                   <WorkbenchIcon name="triage" size={16} />
                   <span className="sidebar-label">Triage</span>
-                  {triageOpenSteps !== undefined && <NavCount value={triageOpenSteps} />}
+                  <TriageNavCount account={auth?.authenticated ? auth.login : null} />
                 </button>
               </SidebarDestination>
               <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>

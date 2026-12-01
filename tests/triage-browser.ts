@@ -140,6 +140,12 @@ void app.whenReady().then(async () => {
     await onStep(321);
     await key('Escape');
     await wait(`!document.querySelector('[role=menu]')`);
+    // j and k still move the list from a control in the card.
+    await js(`document.querySelector('${STEP} [aria-label="Snooze until…"]').focus()`);
+    await key('j');
+    await onStep(324);
+    await key('k');
+    await onStep(321);
     await js(`document.querySelector('${TRIAGE}').focus()`);
 
     step = 'approve guard';

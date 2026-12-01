@@ -193,12 +193,12 @@ export function GuidedSession(props: GuidedSessionProps) {
     // Keys typed into the reply or the approval comment are theirs, as are a menu's or a dialog's the card opened.
     if ((event.target as Element).closest('input, textarea, [role=menu], [role=dialog], [role=listbox]')) return;
     const key = event.key;
-    // The list's own keys work on the root and on a list line a click left the keyboard on; elsewhere in the card a
-    // control keeps them (a menu trigger opens on ↓, a split button's parts).
+    // j and k move the list from anywhere in Triage. The arrows do on the root and on a list line a click left the
+    // keyboard on; elsewhere a control keeps them (a menu trigger opens on ↓, a split button's parts).
     const onList = event.target === root.current || !!(event.target as Element).closest('[data-triage-row]');
-    if ((key === 'j' || key === 'ArrowDown' || key === 'ArrowRight') && onList) onMove(1);
-    else if ((key === 'k' || key === 'ArrowUp' || key === 'ArrowLeft') && onList) onMove(-1);
-    else if (key.startsWith('Arrow') || key === 'j' || key === 'k') return;
+    if (key === 'j' || ((key === 'ArrowDown' || key === 'ArrowRight') && onList)) onMove(1);
+    else if (key === 'k' || ((key === 'ArrowUp' || key === 'ArrowLeft') && onList)) onMove(-1);
+    else if (key.startsWith('Arrow')) return;
     else if (!current) {
       if (key === 'o' && kept && props.onOpenKept) props.onOpenKept(kept);
       else return;

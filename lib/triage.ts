@@ -17,7 +17,7 @@
  *   the sidebar's badge and the page's "N open"; Decide's count is on its own group heading only, as a long backlog
  *   of decisions is a list to work through, not a count of what needs you now.
  */
-import type { Park, ParkResult, SessionStep, StepKind, StepOutcome } from './guided-session';
+import { settlePark, type Park, type ParkResult, type SessionStep, type StepKind, type StepOutcome } from './guided-session';
 import type { QueueSignals } from './queue-signals';
 import { MORNING_HOUR } from './snooze';
 import type { ReviewMember } from './workbench';
@@ -216,9 +216,107 @@ export function selectedEntry(day: Pick<TriageDay, 'selected'>, entries: readonl
  * wins not handled. It needs no merged list, so a page that is not on screen can count.
  */
 export function liveOpenCount(day: Pick<TriageDay, 'marks'>, live: readonly Pick<SessionStep, 'id' | 'source'>[]): number {
-  return live.filter((step) => step.source !== 'decide' && isOpen(day.marks[step.id], true)).length;
+  return live.filter((step) => {
+    const mark = day.marks[step.id];
+    // The same wake rule as `mergeTriage`: a snoozed or muted step that left the page and is back is open again.
+    const woke = !!mark && setAside(mark.outcome) && mark.left;
+    return step.source !== 'decide' && isOpen(woke ? undefined : mark, true);
+  }).length;
 }
 
+/** What the parked steps' actions came to, against the page now (`settlePark`), with the park each was read from. */
+export interface ParkPlan {
+  settled: Partial<Record<string, ParkResult>>;
+  going: Partial<Record<string, Park>>;
+  /** The park each id was settled from (`Park.at`): a park another window already settled or restarted is left alone. */
+  from: Partial<Record<string, number>>;
+}
+/**
+ * Settles the day's parked steps against the page. A step missing from the page moved on only when `readComplete`
+ * (the page has read every PR's status and the PR list now): a step gone for one render while a new head is unread is
+ * not done. Undefined when nothing changes.
+ */
+export function planParks(
+  day: Pick<TriageDay, 'marks'>,
+  live: ReadonlyMap<string, { member: { headSha: string; url: string } }>,
+  statusOf: (member: { url: string }) => QueueSignals | undefined,
+  now: number,
+  readComplete: boolean
+): ParkPlan | undefined {
+  const plan: ParkPlan = { settled: {}, going: {}, from: {} };
+  let changed = false;
+  for (const [id, value] of Object.entries(day.marks)) {
+    if (value?.outcome !== 'parked' || !value.park) continue;
+    const park = value.park;
+    const step = live.get(id);
+    if (!step) {
+      if (!readComplete) continue;
+      plan.settled[id] = { outcome: 'done', tone: 'success', text: 'It left your list.' };
+    } else {
+      const next = settlePark(park, step.member.headSha, statusOf(step.member), now);
+      if ('result' in next) plan.settled[id] = next.result;
+      else if (next.park !== park) plan.going[id] = next.park;
+      else continue;
+    }
+    plan.from[id] = park.at;
+    changed = true;
+  }
+  return changed ? plan : undefined;
+}
+/**
+ * The plan applied to the day as saved now: only to parks still the ones it was read from, so a window with an older
+ * day never overwrites what another window settled. `resolved`: the parks this update settled, for their toasts.
+ */
+export function applyParks(day: TriageDay, plan: ParkPlan, now: number): { day: TriageDay; resolved: string[] } {
+  const current = (id: string) => day.marks[id]?.park?.at === plan.from[id] && day.marks[id]?.outcome === 'parked';
+  let marks = { ...day.marks };
+  const results = { ...day.results };
+  const resolved: string[] = [];
+  for (const [id, park] of Object.entries(plan.going)) {
+    const kept = marks[id];
+    if (park && kept && current(id)) marks[id] = { ...kept, park };
+  }
+  // A resolved step is open again, or moved on when its action came to that.
+  for (const [id, result] of Object.entries(plan.settled)) {
+    if (!result || !current(id)) continue;
+    resolved.push(id);
+    if (result.outcome === 'done') marks[id] = { outcome: 'done', at: now };
+    else marks = without(marks, id);
+    results[id] = result;
+  }
+  return { day: { ...day, marks, results }, resolved };
+}
+
+/**
+ * A day this window could not save, laid over the day on disk: per step, the newer mark wins, and a step only this
+ * window listed keeps its row. A day that has ended gives way to the newer one.
+ */
+export function overlayDay(disk: TriageDay, mine: TriageDay): TriageDay {
+  if (mine.day !== disk.day) return mine.day > disk.day ? mine : disk;
+  const order = [...disk.order];
+  const steps = { ...disk.steps };
+  const marks = { ...disk.marks };
+  for (const id of mine.order) {
+    const kept = mine.steps[id];
+    if (!order.includes(id) && kept) {
+      order.push(id);
+      steps[id] = kept;
+    }
+  }
+  for (const [id, mark] of Object.entries(mine.marks)) {
+    const other = disk.marks[id];
+    if (mark && (!other || mark.at >= other.at)) marks[id] = mark;
+  }
+  return {
+    ...disk,
+    seen: disk.seen || mine.seen,
+    order,
+    steps,
+    marks,
+    fresh: [...new Set([...disk.fresh, ...mine.fresh])],
+    read: [...new Set([...disk.read, ...mine.read])],
+  };
+}
 export const markTriage = (day: TriageDay, id: string, mark: TriageMark): TriageDay => ({ ...day, marks: { ...day.marks, [id]: mark } });
 export const selectTriage = (day: TriageDay, id: string | undefined): TriageDay => {
   if (day.selected === id) return day;

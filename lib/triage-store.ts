@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { parseTriage, serializeTriage, triageDayAt, type TriageDay } from './triage';
+import { overlayDay, parseTriage, serializeTriage, triageDayAt, type TriageDay } from './triage';
 
 /**
  * Triage's day on disk (lib/triage.ts), one per account, shared by every window like the Local work folds
@@ -22,21 +22,25 @@ const days = new Map<string, TriageDay>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
-/** Accounts whose last write did not reach storage (full, or not available): this window's day is the newer one. */
-const unsaved = new Set<string>();
+/**
+ * Days this window could not save (storage full, or not available), apart from the read cache: another window's write
+ * clears the cache, never these. Each load lays the unsaved day over what is on disk (`overlayDay`).
+ */
+const unsaved = new Map<string, TriageDay>();
 function load(account: string, now: number, store: Store | undefined): TriageDay {
   const key = account.toLowerCase();
   const cached = days.get(key);
+  let disk: TriageDay;
   try {
     const text = store?.getItem(triageKey(account));
-    // Nothing saved, or saved before this window's last write failed: start from what this window has, so its
-    // changes are not lost.
-    if (cached && (unsaved.has(key) || text === null || text === undefined)) return triageDayAt(cached, now);
-    return parseTriage(text, now);
+    // Nothing saved: start from what this window has, so its changes are not lost.
+    disk = cached && (text === null || text === undefined) ? triageDayAt(cached, now) : parseTriage(text, now);
   } catch {
     // Storage that can't be read: the day this window has, else a new one.
-    return triageDayAt(cached, now);
+    disk = triageDayAt(cached, now);
   }
+  const mine = unsaved.get(key);
+  return mine ? triageDayAt(overlayDay(disk, mine), now) : disk;
 }
 /** The account's day as this window has it, read from disk once. It may have ended: see `triageDayAt`. */
 export function readTriage(account: string, now = Date.now(), store: Store | undefined = local()): TriageDay {
@@ -64,8 +68,8 @@ export function updateTriage(account: string, change: (day: TriageDay) => Triage
     store.setItem(triageKey(account), serializeTriage(next));
     unsaved.delete(key);
   } catch {
-    // Kept for this window: the next update starts from it.
-    unsaved.add(key);
+    // Kept for this window: each later load lays it over the disk until a write gets through.
+    unsaved.set(key, next);
   }
   notify();
   return next;
@@ -95,14 +99,19 @@ export function useTriageDay(account: string | null | undefined): TriageDay | un
  * for Triage or the Overview to be shown; it is published after the render.
  */
 const counts = new Map<string, { day: number; open: number }>();
+/** The latest count each account's page rendered, committed after the render: the last render wins. */
+const pending = new Map<string, { day: number; open: number }>();
 export function publishTriageCount(account: string, day: number, open: number) {
   const key = account.toLowerCase();
-  const known = counts.get(key);
-  if (known?.day === day && known.open === open) return;
+  const waiting = pending.has(key);
+  pending.set(key, { day, open });
+  if (waiting) return;
   queueMicrotask(() => {
-    const latest = counts.get(key);
-    if (latest?.day === day && latest.open === open) return;
-    counts.set(key, { day, open });
+    const latest = pending.get(key);
+    pending.delete(key);
+    const known = counts.get(key);
+    if (!latest || (known?.day === latest.day && known.open === latest.open)) return;
+    counts.set(key, latest);
     notify();
   });
 }
@@ -114,5 +123,6 @@ export function useTriageCount(account: string | null | undefined): { day: numbe
 export const resetTriageStore = () => {
   days.clear();
   counts.clear();
+  pending.clear();
   unsaved.clear();
 };

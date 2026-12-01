@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import type { SessionStep } from '../lib/guided-session';
 import {
   DECIDE_SHOWN,
+  applyParks,
+  overlayDay,
+  planParks,
   doneCount,
   likelyToLand,
   liveOpenCount,
@@ -24,7 +27,7 @@ import {
   triageTally,
   type TriageDay,
 } from '../lib/triage';
-import { readTriage, resetTriageStore, triageKey, updateTriage } from '../lib/triage-store';
+import { publishTriageCount, readTriage, resetTriageStore, triageCount, triageKey, updateTriage } from '../lib/triage-store';
 import { MORNING_HOUR } from '../lib/snooze';
 
 /** Triage (lib/triage.ts): the live list with kept outcomes, New at the bottom, the day, the badge and the disk. */
@@ -258,5 +261,60 @@ void test('the store keeps this window’s changes when storage fails or comes b
   saved.clear();
   updateTriage('sam', (day) => day, NOW, store);
   assert.equal(Object.keys(readTriage('sam', NOW, store).marks).length, 2);
+  resetTriageStore();
+});
+
+void test('round 2: parks settle only on a complete read and only where they are still the same park', () => {
+  const live = [step(1), step(2)];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  const park = (at: number) => ({ action: 'rerun-failed' as const, headSha: 'h', at });
+  day = markTriage(markTriage(day, step(1).id, { outcome: 'parked', at: NOW, park: park(NOW) }), step(2).id, { outcome: 'parked', at: NOW, park: park(NOW) });
+  // #1 is missing from the page for a moment while a read runs: not done.
+  const page = new Map([[step(2).id, { member: { headSha: 'h', url: step(2).member.url } }]]);
+  assert.equal(planParks(day, page, () => undefined, NOW + 1000, false), undefined);
+  // The read is complete and #1 is still gone: it moved on.
+  const plan = planParks(day, page, () => undefined, NOW + 1000, true);
+  assert.deepEqual(Object.keys(plan?.settled ?? {}), [step(1).id]);
+  // Another window restarted #1's park meanwhile: this plan leaves it alone.
+  const elsewhere = markTriage(day, step(1).id, { outcome: 'parked', at: NOW + 500, park: park(NOW + 500) });
+  const applied = applyParks(elsewhere, plan as NonNullable<typeof plan>, NOW + 1000);
+  assert.deepEqual(applied.resolved, []);
+  assert.equal(applied.day.marks[step(1).id]?.park?.at, NOW + 500);
+  // On the day it was read from, it settles, once.
+  const once = applyParks(day, plan as NonNullable<typeof plan>, NOW + 1000);
+  assert.deepEqual([once.resolved, once.day.marks[step(1).id]?.outcome], [[step(1).id], 'done']);
+  assert.deepEqual(applyParks(once.day, plan as NonNullable<typeof plan>, NOW + 2000).resolved, [], 'Already settled: nothing to announce');
+});
+
+void test('round 2: a woken snooze counts in the badge, and the last count published wins', async () => {
+  const live = [step(1), step(2)];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  day = markTriage(day, step(1).id, { outcome: 'snoozed', at: NOW, left: true });
+  assert.equal(liveOpenCount(day, live), 2, 'Back on the page after leaving it: open again');
+  assert.equal(liveOpenCount(markTriage(day, step(1).id, { outcome: 'snoozed', at: NOW }), live), 1, 'Just snoozed, still on the page: not open');
+  resetTriageStore();
+  publishTriageCount('sam', NOW, 3);
+  publishTriageCount('sam', NOW, 5);
+  await Promise.resolve();
+  assert.deepEqual(triageCount('sam'), { day: NOW, open: 5 });
+  resetTriageStore();
+});
+
+void test('round 2: a day this window could not save is laid over the disk, newer marks winning', () => {
+  const saved = new Map<string, string>();
+  let full = false;
+  const store = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { if (full) throw new Error('QuotaExceededError'); saved.set(key, value); } };
+  resetTriageStore();
+  updateTriage('sam', (day) => seeTriage(mergeTriage(day, [step(1), step(2)])), NOW, store);
+  full = true;
+  updateTriage('sam', (day) => markTriage(day, step(1).id, { outcome: 'skipped', at: NOW + 10 }), NOW, store);
+  // Another window saves a mark for #2, and an older one for #1.
+  const other = markTriage(markTriage(parseTriage(saved.get(triageKey('sam')), NOW), step(2).id, { outcome: 'muted', at: NOW + 5 }), step(1).id, { outcome: 'opened', at: NOW + 1 });
+  full = false;
+  saved.set(triageKey('sam'), serializeTriage(other));
+  const day = updateTriage('sam', (value) => selectTriage(value, step(2).id), NOW, store);
+  assert.deepEqual([day.marks[step(1).id]?.outcome, day.marks[step(2).id]?.outcome], ['skipped', 'muted']);
+  assert.equal(parseTriage(saved.get(triageKey('sam')), NOW).marks[step(1).id]?.outcome, 'skipped', 'Saved once storage takes it');
+  assert.equal(overlayDay(newTriageDay(NOW + 86_400_000), day).day, triageDayStart(NOW + 86_400_000), 'An ended day gives way');
   resetTriageStore();
 });

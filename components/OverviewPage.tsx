@@ -103,9 +103,9 @@ import { Button } from './ui/button';
 import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } from './GuidedSession';
 import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
-import { decideEvidence, heldForkRuns, plainText, sessionSteps, settlePark, type DepthContext, type Park, type ParkAction, type ParkResult, type SessionStep, type StepOutcome } from '../lib/guided-session';
+import { decideEvidence, heldForkRuns, plainText, sessionSteps, type DepthContext, type Park, type ParkAction, type SessionStep, type StepOutcome } from '../lib/guided-session';
 import { openedFromTriage, publishSession } from '../lib/session-store';
-import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, doneCount, likelyToLand, liveOpenCount, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
+import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
 import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
 import { snoozeChoiceLabel } from '../lib/snooze';
 import type { WorkspaceTab } from '../lib/navigation-history';
@@ -386,50 +386,21 @@ export function OverviewPage(props: OverviewPageProps) {
   );
   const announced = useRef(new Set<string>());
   const parkKey = day ? JSON.stringify(Object.entries(day.marks).filter(([, value]) => value?.park)) : '';
+  // Parks settle once the list is loaded and every status has been read since launch, with or without PRs. A step
+  // missing from the page moved on only while the current read is complete (no PR unread, no list read running).
+  const listLoaded = authenticated && !loading && statusSettled;
+  const readComplete = !refreshing && queue.sync?.status !== 'checking' && view.status.missing === 0;
   useEffect(() => {
-    // Only on a page that has read every status since launch: before that, a step missing from the page has not
-    // necessarily left it, and a park must not settle on that.
-    if (!day || !parkKey || !listReady || !statusSettled) return;
-    const settled: Partial<Record<string, ParkResult>> = {};
-    const going: Partial<Record<string, Park>> = {};
-    let changed = false;
-    for (const [id, value] of Object.entries(day.marks)) {
-      if (value?.outcome !== 'parked' || !value.park) continue;
-      const park = value.park;
-      const step = liveById.get(id);
-      // A step that left the page moved on: its park has nothing left to wait for.
-      if (!step) {
-        settled[id] = { outcome: 'done', tone: 'success', text: 'It left your list.' };
-        changed = true;
-        continue;
-      }
-      const next = settlePark(park, step.member.headSha, view.statusOf(step.member), now);
-      if ('result' in next) {
-        settled[id] = next.result;
-        changed = true;
-      } else if (next.park !== park) {
-        going[id] = next.park;
-        changed = true;
-      }
-    }
-    if (!changed) return;
+    if (!day || !parkKey || !listLoaded) return;
+    const plan = planParks(day, liveById, view.statusOf, now, readComplete);
+    if (!plan) return;
+    const settled = plan.settled;
     // The parks this update resolves: another window may have resolved them already, and then it announces them.
-    const resolvedHere = new Set<string>();
+    let resolvedHere = new Set<string>();
     writeDay((value) => {
-      for (const id of Object.keys(settled)) if (value.marks[id]?.park) resolvedHere.add(id);
-      let marks = { ...value.marks };
-      for (const [id, park] of Object.entries(going)) {
-        const kept = marks[id];
-        if (park && kept) marks[id] = { ...kept, park };
-      }
-      // A resolved step is open again, or moved on when its action came to that.
-      for (const [id, result] of Object.entries(settled)) {
-        if (result?.outcome === 'done') marks[id] = { outcome: 'done', at: Date.now() };
-        else if (result) marks = without(marks, id);
-      }
-      const results = { ...value.results };
-      for (const [id, result] of Object.entries(settled)) if (result) results[id] = result;
-      return { ...value, marks, results };
+      const applied = applyParks(value, plan, Date.now());
+      resolvedHere = new Set(applied.resolved);
+      return applied.day;
     });
     // The step comes back: a toast says what its action came to, with the way back to it.
     for (const [id, result] of Object.entries(settled)) {
@@ -443,7 +414,7 @@ export function OverviewPage(props: OverviewPageProps) {
         actionProps: { children: 'Show', onClick: () => { toast.close(toastId); select(id); callbacks.current.onTriage?.(); } },
       });
     }
-  }, [parkKey, liveById, view, now, writeDay, select, listReady, statusSettled]);
+  }, [parkKey, liveById, view, now, writeDay, select, listLoaded, readComplete]);
   // The selected step's card: as the page has it now, or as this app last saw it.
   const currentStep = selected ? (liveById.get(selected.id) ?? seenSteps.get(selected.id)) : undefined;
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
