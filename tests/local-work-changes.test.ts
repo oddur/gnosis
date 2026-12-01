@@ -11,7 +11,8 @@ import { isWorktreeUrl, worktreePath, worktreeUrl } from '../lib/local-url';
 import { parseLocalUrl } from '../lib/localGit';
 import { EMPTY_TREE } from '../lib/local-clone';
 import { fileRevisionKey } from '../lib/pr-changes';
-import { LOCAL_COMMIT_LIMIT, isCommitSha, localCommitSelection, rangeSelection, selectedLocalCommits, splitMessage } from '../lib/local-commits';
+import { commitViewedKey } from '../lib/pr-commits';
+import { LOCAL_COMMIT_LIMIT, commitSummaryKey, isCommitSha, localCommitSelection, rangeSelection, selectedLocalCommits, splitMessage } from '../lib/local-commits';
 import type { CommitSelection } from '../lib/pr-commits';
 
 const env: NodeJS.ProcessEnv = {
@@ -522,6 +523,56 @@ void test('commit comparisons: one commit or a range, both sides from Git object
   await assert.rejects(at({ url: worktreeUrl('/elsewhere') }), /Invalid/);
   await assert.rejects(at({ parentSha: base }), /parent/);
   await assert.rejects(at({ firstSha: '0'.repeat(40), lastSha: '0'.repeat(40) }), /not in this clone/);
+});
+
+void test('commit file reads rebuild a comparison main no longer holds, only for a worktree the Commits tab read', async () => {
+  const { feature } = setup();
+  const first = git(feature, 'rev-parse', 'HEAD');
+  const parent = git(feature, 'rev-parse', 'HEAD^');
+  const lister = createLocalWorkChanges();
+  const list = await lister.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  const comparison = localCommitSelection(list, first);
+  const request = { url: list.url, baseSha: parent, headSha: first, comparison, path: 'committed.txt' };
+  // A reader that read this worktree's commits but not this comparison (as after eviction): it reads it again.
+  assert.deepEqual(await lister.file(request), { before: { kind: 'absent' }, after: { kind: 'text', content: 'in a commit\n' } });
+  // A revision the selection does not produce is refused, not read.
+  await assert.rejects(lister.file({ ...request, baseSha: first }), /Refresh/);
+  // A reader that never read this worktree's commits rebuilds nothing.
+  await assert.rejects(createLocalWorkChanges().file(request), /Refresh/);
+});
+
+void test('commits: a submodule pointer shows as Git shows it, never read as a blob; nested repositories are not counted', async () => {
+  const { feature } = setup();
+  const pointer = 'a'.repeat(40);
+  git(feature, 'update-index', '--add', '--cacheinfo', `160000,${pointer},vendor/lib`);
+  git(feature, 'commit', '-m', 'add submodule pointer');
+  const sha = git(feature, 'rev-parse', 'HEAD');
+  const reader = createLocalWorkChanges();
+  const list = await reader.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  const changes = await reader.commit({ repo: 'o/r', path: feature, selection: localCommitSelection(list, sha) });
+  const sub = changes.files.find((file) => file.path === 'vendor/lib');
+  assert.ok(sub);
+  assert.equal(sub.status, 'added');
+  assert.equal(sub.blobSha, undefined, 'a gitlink names a commit, not a blob');
+  const read = await reader.file({ url: changes.url, baseSha: changes.metadata.baseSha, headSha: sha, comparison: changes.comparison, path: 'vendor/lib' });
+  assert.deepEqual(read, { before: { kind: 'absent' }, after: { kind: 'text', content: `Subproject commit ${pointer}\n` } });
+  // An untracked nested repository lists as `nested/`: Changes leaves it out, and so does the uncommitted count.
+  const before = list.uncommitted;
+  const nested = path.join(feature, 'nested');
+  fs.mkdirSync(nested);
+  git(nested, 'init', '-b', 'main');
+  write(nested, 'inner.txt', 'inner\n');
+  assert.equal((await reader.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } })).uncommitted, before);
+});
+
+void test('a commit’s Viewed mark: the row and the comparison use one key, a root commit’s parent is empty', () => {
+  const url = worktreeUrl('/w');
+  const root = { sha: 'a'.repeat(40), parents: [] as string[], message: 'root', url: '', verified: false, author: { name: 'Dev' }, committer: 'Dev', authoredAt: '', committedAt: '' };
+  const child = { ...root, sha: 'b'.repeat(40), parents: ['a'.repeat(40), 'c'.repeat(40)] };
+  const list = { url, repo: 'o/r', path: '/w', base: { kind: 'default' as const }, baseLabel: 'origin/main', from: 'f'.repeat(40), head: child.sha, commits: [root, child], total: 2, uncommitted: 0, state: 's', warnings: [] };
+  assert.equal(commitSummaryKey(url, localCommitSelection(list, root.sha), root), commitViewedKey(url, root.sha, ''));
+  assert.equal(commitSummaryKey(url, localCommitSelection(list, child.sha), child), commitViewedKey(url, child.sha, 'a'.repeat(40)));
+  assert.equal(commitSummaryKey(url, { ...localCommitSelection(list, child.sha), parentSha: 'c'.repeat(40) }, child), commitViewedKey(url, child.sha, 'c'.repeat(40)));
 });
 
 void test('commit selections: consecutive ranges of the reading they came from', async () => {

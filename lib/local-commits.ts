@@ -2,7 +2,7 @@
  * A worktree's Commits tab (docs/local-work.md, iteration 3): the branch's commits since the base the Branch scope
  * uses, read from the local clone. Pure and renderer-safe; main reads them in src/local-work-changes.ts.
  */
-import type { CommitSelection, PrCommit } from './pr-commits';
+import { commitViewedKey, type CommitSelection, type PrCommit } from './pr-commits';
 import type { LocalBase } from './local-work-base';
 
 /** At most this many commits list, the newest. The rest are counted ("N more"). */
@@ -88,6 +88,13 @@ export function selectedLocalCommits(list: LocalCommits, selection: CommitSelect
   if (first < 0 || last < first) throw new Error('Choose a consecutive range of commits.');
   return list.commits.slice(first, last + 1);
 }
+
+/**
+ * The Viewed mark a single commit's comparison sets when all its files are viewed, and its row reads: keyed on the
+ * commit and the parent compared with ('' for a root commit), as a PR's commit is (`commitViewedKey`).
+ */
+export const commitSummaryKey = (url: string, selection: CommitSelection, commit: PrCommit) =>
+  commitViewedKey(url, commit.sha, selection.parentSha ?? commit.parents.at(0) ?? '');
 
 /** The selection a reader's click makes: one commit, or with an anchor the range between them in history order. */
 export function rangeSelection(list: LocalCommits, sha: string, anchor?: string): CommitSelection | undefined {

@@ -541,6 +541,18 @@ export function LocalWorkspace({
       )}
     </>
   );
+  const prMovedNotice = prMoved && (
+    <div className="changes-notice" role="status">
+      <span>
+        {liveBase?.kind === 'pr'
+          ? `This branch’s PR now targets ${liveBase.branch} (PR #${liveBase.number}).`
+          : 'This branch no longer has an open PR.'}
+      </span>
+      <button onClick={() => setPinned(liveBase ?? null)}>
+        {liveBase?.kind === 'pr' ? 'Compare against it' : 'Compare against the default branch'}
+      </button>
+    </div>
+  );
   const notices = (onDisk || prMoved || (!!shown && !!error) || !!shown?.local.warnings.length) && (
     <div className="local-workspace-notices">
       {onDisk && (
@@ -561,18 +573,7 @@ export function LocalWorkspace({
           </span>
         </div>
       )}
-      {prMoved && (
-        <div className="changes-notice" role="status">
-          <span>
-            {liveBase?.kind === 'pr'
-              ? `This branch’s PR now targets ${liveBase.branch} (PR #${liveBase.number}).`
-              : 'This branch no longer has an open PR.'}
-          </span>
-          <button onClick={() => setPinned(liveBase ?? null)}>
-            {liveBase?.kind === 'pr' ? 'Compare against it' : 'Compare against the default branch'}
-          </button>
-        </div>
-      )}
+      {prMovedNotice}
       {shown?.local.warnings.map((warning) => (
         <p className="changes-notice" role="status" key={warning}>
           {warning}
@@ -698,7 +699,7 @@ export function LocalWorkspace({
         </div>
       </div>
       {/* Commits shows its own: its list, not Changes', is what a refresh there reads again. */}
-      {tab !== 'commits' && notices}
+      {tab !== 'commits' ? notices : prMovedNotice && <div className="local-workspace-notices">{prMovedNotice}</div>}
       {commitsVisited && (
         <div
           className="pr-changes-tab local-workspace-commits"
@@ -713,6 +714,7 @@ export function LocalWorkspace({
               base={base}
               subject={explanationSubject}
               preferences={preferences}
+              active={tab === 'commits'}
               onOpenCurrentFile={(fileUrl, path) => {
                 // The file as the branch has it now: Changes, Branch scope, with the same base.
                 setJump({ target: { url: fileUrl, path }, base });
@@ -724,6 +726,9 @@ export function LocalWorkspace({
             <div className="changes-empty" role="alert">
               <strong>Can’t read this worktree</strong>
               <p>{error}</p>
+              <Button variant="outline" size="sm" onClick={() => void load()}>
+                Try again
+              </Button>
             </div>
           ) : (
             <LoadingState title="Reading local changes…" />

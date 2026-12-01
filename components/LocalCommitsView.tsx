@@ -7,7 +7,14 @@ import { CommitBadge } from './EntityBadge';
 import { changeFileKey } from './PrFileInspection';
 import { useFileProgress, registerSharedChangeProgress } from '../lib/file-view-progress';
 import { commitSelectionKey, commitViewedKey, type CommitSelection, type PrCommit } from '../lib/pr-commits';
-import { rangeSelection, selectedLocalCommits, splitMessage, type LocalCommits } from '../lib/local-commits';
+import {
+  commitSummaryKey,
+  rangeSelection,
+  selectedLocalCommits,
+  splitMessage,
+  type LocalCommits,
+} from '../lib/local-commits';
+import { worktreeUrl } from '../lib/local-url';
 import type { LocalBase } from '../lib/local-work-base';
 import type { PrChanges } from '../lib/pr-changes';
 import type { Preferences } from '../lib/types';
@@ -63,8 +70,11 @@ export function LocalCommitsView({
   base,
   subject,
   preferences,
+  active,
   onOpenCurrentFile,
 }: {
+  /** The tab shows: only then does it check the worktree on disk. */
+  active: boolean;
   target: { repo: string; path: string };
   /** The Branch scope's base (the header's base menu): the commits listed are the ones after it. */
   base: LocalBase;
@@ -92,6 +102,9 @@ export function LocalCommitsView({
 
   const load = useCallback(async () => {
     const id = ++request.current;
+    // A refresh reads every comparison again: main may have dropped its copy, and file reads need it.
+    const url = worktreeUrl(target.path);
+    for (const [saved, value] of comparisons) if (value.url === url) comparisons.delete(saved);
     setLoading(true);
     setError('');
     try {
@@ -143,7 +156,7 @@ export function LocalCommitsView({
   // Changes on disk (a commit, an edit): offered, never re-rendered under the reader.
   const state = list?.state;
   useEffect(() => {
-    if (!state) return;
+    if (!state || !active) return;
     let alive = true;
     const check = () => {
       if (document.visibilityState !== 'visible') return;
@@ -154,6 +167,8 @@ export function LocalCommitsView({
         })
         .catch(() => {});
     };
+    // Once on showing the tab again, then on focus and every minute while it shows.
+    check();
     const timer = setInterval(check, DISK_CHECK_MS);
     window.addEventListener('focus', check);
     return () => {
@@ -161,7 +176,7 @@ export function LocalCommitsView({
       clearInterval(timer);
       window.removeEventListener('focus', check);
     };
-  }, [state, target.repo, target.path]);
+  }, [state, active, target.repo, target.path]);
 
   let chosen: PrCommit[] = [];
   try {
@@ -174,11 +189,15 @@ export function LocalCommitsView({
   const shown = snapshot?.key === key && key ? snapshot.value : undefined;
   // Read the comparison the reader chose: a commit's from Git objects, the uncommitted work from the working tree.
   useEffect(() => {
-    if (!key || !choice || !list) return;
-    let alive = true;
     setComparisonError('');
+    if (!key || !choice || !list) {
+      setOpening('');
+      return;
+    }
+    let alive = true;
     const saved = choice.kind === 'commits' ? comparisons.get(key) : undefined;
     if (saved) {
+      setOpening('');
       setSnapshot({ key, value: saved });
       return;
     }
@@ -220,7 +239,8 @@ export function LocalCommitsView({
     const viewed =
       !shown.filesTruncated &&
       shown.files.every((file) => progress.isFileViewed(changeFileKey({ snapshot: shown, file, key: file.path })));
-    const summary = commitViewedKey(shown.url, first.sha, shown.metadata.baseSha);
+    // The same key the row reads: a root commit's parent is '' (not the empty tree).
+    const summary = commitSummaryKey(shown.url, choice.selection, first);
     if (progress.isFileViewed(summary) !== viewed) void progress.markFileViewed(summary, viewed);
   }, [shown, first, chosen.length, progress]);
 
@@ -462,7 +482,14 @@ export function LocalCommitsView({
     ) : comparisonError ? (
       <div className="changes-notice" role="alert">
         {comparisonError}
-        <button onClick={() => setAttempt((n) => n + 1)}>Retry</button>
+        <button
+          onClick={() => {
+            comparisons.delete(key);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Retry
+        </button>
       </div>
     ) : !shown ? (
       key || loading ? (

@@ -290,3 +290,9 @@ Explanation. It is shaped as a PR's Commits tab (`PrCommitsView`), in `component
 - **Not here.** A worktree shown inside its PR (phase 3's local scopes) uses the PR's own Commits tab. The tab is not
   in deep links; the choice of commit is kept per worktree in `localStorage` (`gnosis-local-commits:v1:<path>`). The tab
   label has no count, as a PR's has none. Summary and Checks stay PR-only.
+- **Main's copy.** Main keeps the last 40 commit comparisons for file reads, shared by every window. A file read for a
+  comparison it no longer holds reads it again from the SHAs in the request, with the same checks, and only for a
+  worktree whose commits it read; the result must be the revision asked for. Retry and Refresh also read again.
+- **Submodules.** A submodule pointer (a gitlink) shows as Git shows it, `Subproject commit <sha>`, and is never read as
+  a blob. Untracked nested repositories do not count as uncommitted files, as Changes leaves them out.
+- **Known limit.** In a SHA-256 repository a root commit compares with the SHA-1 empty tree, so its diff fails to read.

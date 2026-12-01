@@ -244,7 +244,12 @@ export function createLocalWorkChanges(
         )
       )
     );
-    return { state: hash([head ?? null, status, stats]), head, changed: paths.length };
+    // A nested repository lists as a folder (`nested/`): Changes leaves it out, so the count does too.
+    return {
+      state: hash([head ?? null, status, stats]),
+      head,
+      changed: paths.filter((file) => !file.endsWith('/')).length,
+    };
   }
 
   /**
@@ -459,6 +464,7 @@ export function createLocalWorkChanges(
    */
   async function commits(request: LocalCommitsRequest): Promise<LocalCommits> {
     const cwd = path.resolve(request.path);
+    commitWorktrees.set(worktreeUrl(cwd), request.repo);
     const [branch, status] = await Promise.all([branchOf(cwd), fingerprint(cwd)]);
     const head = status.head;
     const empty = {
@@ -499,8 +505,17 @@ export function createLocalWorkChanges(
     return { ...listed, commits: list, total: Math.max(Number(count.trim()) || 0, list.length) };
   }
 
-  /** Commit comparisons read, by url, parent and last commit: file reads find them here, never in `snapshots`. */
-  const commitSnapshots = new Map<string, PrChanges>();
+  /**
+   * Commit comparisons read, by url, parent and last commit: file reads find them here, never in `snapshots`. With each,
+   * its submodule pointers (gitlinks, mode 160000) by path: a side that is a gitlink is its commit, not a blob.
+   */
+  const commitSnapshots = new Map<
+    string,
+    { value: PrChanges; gitlinks: Map<string, { before?: string; after?: string }> }
+  >();
+  /** The worktrees the Commits tab read (main checked each is listed), with their repository: only these rebuild. */
+  const commitWorktrees = new Map<string, string>();
+  const GITLINK = '160000';
   const commitKey = (url: string, baseSha: string, headSha: string) => `${url}\u0000${baseSha}\u0000${headSha}`;
 
   /**
@@ -512,6 +527,7 @@ export function createLocalWorkChanges(
     const cwd = path.resolve(request.path);
     const selection = request.selection;
     const url = worktreeUrl(cwd);
+    commitWorktrees.set(url, request.repo);
     if (
       selection.url !== url ||
       !isCommitSha(selection.firstSha) ||
@@ -546,11 +562,13 @@ export function createLocalWorkChanges(
     const sections = splitPatches(patches);
     const aligned = sections.length === entries.reduce((total, entry) => total + (entry.status === 'T' ? 2 : 1), 0);
     const files: PrChangeFile[] = [];
+    const gitlinks = new Map<string, { before?: string; after?: string }>();
     let section = 0;
     for (const entry of entries) {
       const letter = entry.status[0];
       const patch = !aligned || letter === 'T' ? undefined : sections[section];
       section += letter === 'T' ? 2 : 1;
+      const submodule = entry.oldMode === GITLINK || entry.newMode === GITLINK;
       const status =
         letter === 'A' || letter === 'C'
           ? 'added'
@@ -562,6 +580,12 @@ export function createLocalWorkChanges(
                 ? 'modified'
                 : undefined;
       if (!status || files.length >= fileLimit) continue;
+      // A submodule's pointer moved: its sides are commit SHAs, shown as Git shows them, never read as blobs.
+      if (submodule)
+        gitlinks.set(entry.path, {
+          ...(entry.oldMode === GITLINK ? { before: entry.oldBlob } : {}),
+          ...(entry.newMode === GITLINK ? { after: entry.newBlob } : {}),
+        });
       files.push({
         path: entry.path,
         ...(entry.previousPath && status === 'renamed' ? { previousPath: entry.previousPath } : {}),
@@ -569,7 +593,9 @@ export function createLocalWorkChanges(
         additions: stats.get(entry.path)?.additions ?? 0,
         deletions: stats.get(entry.path)?.deletions ?? 0,
         ...(patch !== undefined ? { patch } : {}),
-        ...(status !== 'deleted' && isCommitSha(entry.newBlob) ? { blobSha: entry.newBlob } : {}),
+        ...(status !== 'deleted' && entry.newMode !== GITLINK && isCommitSha(entry.newBlob)
+          ? { blobSha: entry.newBlob }
+          : {}),
         // Both sides are Git objects: the same change always has the same id.
         changeId: hash([entry.path, entry.previousPath ?? null, status, entry.oldBlob, entry.newBlob]),
       });
@@ -614,7 +640,7 @@ export function createLocalWorkChanges(
     };
     const key = commitKey(url, parent, lastSha);
     commitSnapshots.delete(key);
-    commitSnapshots.set(key, value);
+    commitSnapshots.set(key, { value, gitlinks });
     // A few dozen: the reader's recent commits and the neighbours read ahead.
     for (const old of [...commitSnapshots.keys()].slice(0, Math.max(0, commitSnapshots.size - 40)))
       commitSnapshots.delete(old);
@@ -622,18 +648,25 @@ export function createLocalWorkChanges(
   }
 
   /** A file of a commit comparison: both sides are blobs of the two commits; the after side is checked by its SHA. */
-  async function commitFile(snapshot: PrChanges, request: PrFileRequest): Promise<PrFileContents> {
+  async function commitFile(
+    { value: snapshot, gitlinks }: { value: PrChanges; gitlinks: Map<string, { before?: string; after?: string }> },
+    request: PrFileRequest
+  ): Promise<PrFileContents> {
     const entry = snapshot.files.find((item) => item.path === request.path);
     if (!entry) throw new Error('Refresh these changes before opening the file.');
     const cwd = worktreePath(snapshot.url);
     const blob = (spec: string) =>
       limit(() => readBlob(cwd, ['cat-file', 'blob', spec], { timeout, maxBuffer: 64 * 1024 * 1024 }));
+    const gitlink = gitlinks.get(entry.path);
+    const pointer = (sha: string): PrFileSide => ({ kind: 'text', content: `Subproject commit ${sha}\n` });
     const before = async (): Promise<PrFileSide> => {
+      if (gitlink?.before) return pointer(gitlink.before);
       if (entry.status === 'added' || snapshot.metadata.baseSha === EMPTY_TREE) return { kind: 'absent' };
       const name = entry.previousPath ?? entry.path;
       return sideFrom(await blob(`${snapshot.metadata.baseSha}:${name}`), name);
     };
     const after = async (): Promise<PrFileSide> => {
+      if (gitlink?.after) return pointer(gitlink.after);
       if (entry.status === 'deleted') return { kind: 'absent' };
       if (!entry.blobSha || (request.expectedBlobSha && request.expectedBlobSha !== entry.blobSha))
         throw new Error('Refresh these changes before opening the file.');
@@ -700,7 +733,15 @@ export function createLocalWorkChanges(
   async function file(request: PrFileRequest): Promise<PrFileContents> {
     // A commit comparison (the Commits tab): Git objects only, never the working tree.
     if (request.comparison) {
-      const listed = commitSnapshots.get(commitKey(request.url, request.baseSha, request.headSha));
+      const key = commitKey(request.url, request.baseSha, request.headSha);
+      let listed = commitSnapshots.get(key);
+      // Left the few kept (another window read more): read it again from the SHAs the request names, with every check
+      // `commit` makes, and only for a worktree the Commits tab read. It must come out as the revision asked for.
+      const repo = commitWorktrees.get(request.url);
+      if (!listed && repo !== undefined && request.comparison.url === request.url) {
+        await commit({ repo, path: worktreePath(request.url), selection: request.comparison });
+        listed = commitSnapshots.get(key);
+      }
       if (!listed) throw new Error('Refresh these changes before opening the file.');
       return commitFile(listed, request);
     }
