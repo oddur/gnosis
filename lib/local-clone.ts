@@ -117,15 +117,23 @@ export function parseGitHubRemote(url: string): string | undefined {
 
 export function parseRawDiff(output: string) {
   const fields = output.split('\0');
-  const entries: { status: string; path: string; previousPath?: string; oldBlob: string; newBlob: string }[] = [];
+  const entries: {
+    status: string;
+    path: string;
+    previousPath?: string;
+    oldBlob: string;
+    newBlob: string;
+    oldMode: string;
+    newMode: string;
+  }[] = [];
   for (let i = 0; i < fields.length; i++) {
     if (!fields[i].startsWith(':')) continue;
-    const [, , oldBlob, newBlob, status] = fields[i].slice(1).split(' ');
+    const [oldMode, newMode, oldBlob, newBlob, status] = fields[i].slice(1).split(' ');
     if (status.startsWith('R') || status.startsWith('C')) {
-      entries.push({ status, previousPath: fields[i + 1], path: fields[i + 2], oldBlob, newBlob });
+      entries.push({ status, previousPath: fields[i + 1], path: fields[i + 2], oldBlob, newBlob, oldMode, newMode });
       i += 2;
     } else {
-      entries.push({ status, path: fields[i + 1], oldBlob, newBlob });
+      entries.push({ status, path: fields[i + 1], oldBlob, newBlob, oldMode, newMode });
       i++;
     }
   }
