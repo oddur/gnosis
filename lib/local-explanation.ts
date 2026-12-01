@@ -1,3 +1,4 @@
+import { isWorktreeUrl } from './local-url';
 /**
  * Explanations of local work (docs/local-work.md, items 6 and 7). Pure and renderer-safe.
  *
@@ -97,6 +98,65 @@ export function privacyReason(file: PrivacyInput): string | undefined {
   return hit && `Adds lines that look like ${hit.label}`;
 }
 
+/**
+ * Chat about a worktree file (docs/local-work.md): the files whose diffs may go to the model, as an explanation would
+ * send them unless the reader includes a flagged one. Nothing asks the reader here, so every flagged file stays out,
+ * and a file that could not be pinned (no content hash) too. A new file without a patch is unchecked: left out.
+ */
+export function chatPrivacy<T extends PrivacyInput & { blobSha?: string }>(
+  files: readonly T[]
+): { files: T[]; withheld: Map<string, string> } {
+  const withheld = new Map<string, string>();
+  for (const file of files) {
+    const reason =
+      privacyReason(file) ?? (file.status !== 'deleted' && !file.blobSha ? 'Could not be read when listed' : undefined);
+    if (reason) withheld.set(file.path, reason);
+  }
+  return { files: files.filter((file) => !withheld.has(file.path)), withheld };
+}
+
+/**
+ * The files an explanation's chat may send from the listing it was written from: none the explanation left out (the
+ * reader's exclusions and its privacy left-outs, by path or old path), and none that look like secrets.
+ */
+export function explanationChatFiles<T extends PrivacyInput & { blobSha?: string; previousPath?: string }>(
+  files: readonly T[],
+  excluded: readonly string[]
+): T[] {
+  const out = new Set(excluded);
+  return chatPrivacy(files.filter((file) => !out.has(file.path) && !(file.previousPath && out.has(file.previousPath))))
+    .files;
+}
+
+/**
+ * Why chat must not send the worktree file asked about, or undefined. Chat sends the file's whole new text, not only
+ * the lines it adds, so the secret rules run over all of it, as for a new file in Explain.
+ */
+export function chatFileReason(withheld: ReadonlyMap<string, string>, path: string, text: string | undefined) {
+  return withheld.get(path) ?? (text === undefined ? undefined : secretContentReason(text));
+}
+
+/**
+ * What a chat's context is cached under (lib/chat-context-definitions.ts): the PR revision, and for a worktree its
+ * state too, since its revision key stays when a file is edited.
+ */
+export const chatContextKey = (snapshot: {
+  url: string;
+  comparisonBase: string;
+  metadata: { headSha: string };
+  local?: { state: string };
+}) =>
+  `${snapshot.url}:${snapshot.comparisonBase}:${snapshot.metadata.headSha}${snapshot.local ? `:${snapshot.local.state}` : ''}`;
+
+/**
+ * The worktree listing an explanation's chat may use as context: only the one it was written from (the same worktree
+ * state). Otherwise none, and the topic's saved diff stands alone.
+ */
+export const explanationListing = <T extends { local: { state: string } }>(
+  listing: T | undefined,
+  state: string | undefined
+) => (listing && state && listing.local.state === state ? listing : undefined);
+
 /** One file of the comparison an explanation covers: the same key Viewed uses, so an edit changes it. */
 export interface LocalExplainedFile {
   path: string;
@@ -105,6 +165,8 @@ export interface LocalExplainedFile {
   previousPath?: string;
   /** The list could not hash this file, so its `changeId` is a one-off value that never compares equal. */
   unpinned?: boolean;
+  /** The Git blob SHA of the bytes explained: its diff's since-viewed lines compare those bytes. */
+  blobSha?: string;
 }
 
 /** The comparison's files as an explanation saves them. */
@@ -116,6 +178,7 @@ export function explainedFiles(
     changeId: file.changeId,
     ...(file.previousPath ? { previousPath: file.previousPath } : {}),
     ...(file.status !== 'deleted' && !file.blobSha ? { unpinned: true } : {}),
+    ...(file.status !== 'deleted' && file.blobSha ? { blobSha: file.blobSha } : {}),
   }));
 }
 
@@ -222,3 +285,19 @@ export function keptSections(
 export function numberSections(kept: readonly Slide[], written: readonly Slide[]): Slide[] {
   return [...kept, ...written].map((slide, index) => ({ ...slide, id: `slide-${index + 1}`, slideNumber: index + 1 }));
 }
+
+/**
+ * Whether a diff is a worktree explanation's topic pinned to the bytes it was written from (lib/review-threads.ts
+ * `reviewDiffSource`), and so reads nothing once those bytes, or the listing it was written from, are gone: an edit,
+ * a commit, or main dropping the listing. Such a topic then shows the lines it saved, as before pins, with no error.
+ */
+export const pinnedTopicLost = (
+  request: { url: string; expectedBlobSha?: string } | undefined,
+  partial: boolean,
+  failed: { read?: boolean; structure?: boolean }
+) =>
+  !!request &&
+  partial &&
+  isWorktreeUrl(request.url) &&
+  !!request.expectedBlobSha &&
+  !!(failed.read || failed.structure);

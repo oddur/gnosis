@@ -1,5 +1,6 @@
 import { diffArrays } from 'diff';
 import { readSavedPrint } from './review-prints';
+import type { LocalViewedListed } from './local-viewed';
 
 /**
  * "Since you viewed" lines: when a file reopens because its revision changed, the lines that changed between the
@@ -27,7 +28,9 @@ export type SinceViewedLines =
       removed: readonly SinceRemoved[];
     }
   /** One side is past the limits below: nothing is highlighted, and the diff says so quietly. */
-  | { kind: 'too-large' };
+  | { kind: 'too-large' }
+  /** A worktree file shown at an earlier version (an explanation written before an edit): nothing is compared. */
+  | { kind: 'moved' };
 
 /** Past this many lines on either side, or characters (as the noise comparison's limit), nothing is compared. */
 export const SINCE_MAX_LINES = 20_000;
@@ -123,6 +126,11 @@ export interface ViewedRevision {
   headSha: string;
   /** When the mark was made; 0 for a mark saved before marks kept their time. */
   at: number;
+  /**
+   * A worktree file's version (lib/local-viewed.ts): the blob SHA of the bytes viewed, kept in the app's storage. Its
+   * `baseSha` and `headSha` are empty: a worktree's revision key does not change with its content.
+   */
+  sha?: string;
 }
 /** The progress state the lookup reads (lib/file-view-progress.ts `Progress`). */
 export interface ViewedMarks {
@@ -167,4 +175,27 @@ export function lastViewedRevision(
     if (!best || at >= best.at) best = { url, path, baseSha, headSha, at };
   }
   return best;
+}
+
+/**
+ * A worktree file's `lastViewedRevision` (lib/local-viewed.ts): the version the reader marked Viewed last, among the
+ * versions viewed, when the file is not Viewed now. A version counts while its content key still has its mark (an
+ * untick takes it back, as a PR revision's), its text is still kept, and it is not the content shown now (by alias or
+ * by bytes).
+ */
+export function lastViewedVersion(
+  state: ViewedMarks,
+  fileKey: string,
+  versions: readonly LocalViewedListed[],
+  shownSha?: string
+): ViewedRevision | undefined {
+  const own = state.aliases[fileKey] ?? fileKey;
+  if (state.marks[own] || state.marks[fileKey]) return undefined;
+  let best: LocalViewedListed | undefined;
+  for (const version of versions) {
+    if (!version.kept || version.content === own || !state.marks[version.content]) continue;
+    if (shownSha && version.sha === shownSha) continue;
+    if (!best || version.at > best.at) best = version;
+  }
+  return best && { url: best.url, path: best.path, baseSha: '', headSha: '', at: best.at, sha: best.sha };
 }

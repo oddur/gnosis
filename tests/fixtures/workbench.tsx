@@ -15,7 +15,7 @@ import { syntaxLargeContents, syntaxLargeFiles } from './syntax-large';
 import { NOISE_FILES, noiseFilterContents, noiseFilterFiles } from './noise-filter';
 import { MOVE_FILES, movedSymbolsContents, movedSymbolsFiles, movedSymbolsLargeContents, movedSymbolsLargeFiles } from './moved-symbols';
 import { NAV_TOPIC_FILES, breadcrumbNavContents, breadcrumbNavFiles } from './breadcrumb-nav';
-import { treeSymbolsContents, treeSymbolsFiles } from './tree-symbols';
+import { localSymbolsContents, localSymbolsFile, treeSymbolsContents, treeSymbolsFiles } from './tree-symbols';
 import { peekReviewTarget } from '../../lib/tree-symbol-sync';
 import { pagerKeys, pagerOf } from '../../lib/review-paging';
 import { emptyReadVersions, type PrReadState, type MarkPrReadRequest } from '../../lib/pr-read-state';
@@ -1677,9 +1677,14 @@ if (new URLSearchParams(location.search).has('local-work')) {
     // After the disk changes (state disk-2) and a Refresh, worker.ts reads 37: same revision, new change id.
     const edited = fixtureLocalWork.state !== 'disk-1';
     const worker = { path: 'src/worker.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: edited ? 'local-worker-v2' : 'local-worker-v1', blobSha: head(edited ? '3' : '7'), patch: `@@ -33,7 +33,7 @@\n const value32 = 32;\n const value33 = 33;\n const value34 = 34;\n-const value35 = 35;\n+const value35 = ${edited ? 37 : 36};\n const value36 = 36;\n const value37 = 37;\n const value38 = 38;` };
+    // ?local-symbols: store.ts with changed symbols too, for the symbol walk and since-viewed lines on a worktree.
+    // With a function moved from one file to another (#398), as the PR fixture's zmoves pair.
+    const symbols = new URLSearchParams(location.search).has('local-symbols')
+      ? [localSymbolsFile(edited), ...treeSymbolsFiles.filter((file) => file.path.startsWith('src/zmoves/')).map((file, index) => ({ ...file, blobSha: String(index + 1).repeat(40) }))]
+      : [];
     const files = branch
-      ? [worker, { path: 'src/new.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'local-new-v1', blobSha: head('6') }, { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 2, changeId: 'local-old-v1' }]
-      : [worker];
+      ? [worker, { path: 'src/new.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'local-new-v1', blobSha: head('6') }, { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 2, changeId: 'local-old-v1' }, ...symbols]
+      : [worker, ...symbols];
     const url = `local:${request.path}#worktree`;
     const localBranch = localWork.repos.flatMap((repo) => repo.worktrees).find((worktree) => worktree.path === request.path)?.branch ?? 'command-queue-backpressure';
     return {
@@ -1703,13 +1708,29 @@ if (new URLSearchParams(location.search).has('local-work')) {
     onLocalWorkChanged: () => () => {},
   });
   const fixtureContents = mocks.getPrChangeFile;
+  // The versions of worktree files the reader viewed (lib/local-viewed.ts), as main's store keeps them: by blob SHA.
+  const viewedTexts = new Map<string, string>();
+  const viewedEntries = new Map<string, import('../../lib/local-viewed').LocalViewedListed>();
+  Object.assign(fixtureLocalWork, { viewed: viewedEntries });
   Object.assign(mocks, {
     getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
+      if (request.url.startsWith('local:') && request.path === 'src/symbols/store.ts') {
+        const edited = request.expectedBlobSha === 'd'.repeat(40) || (!request.expectedBlobSha && fixtureLocalWork.state !== 'disk-1');
+        return Promise.resolve(localSymbolsContents(edited));
+      }
       if (!request.url.startsWith('local:') || request.path !== 'src/worker.ts') return fixtureContents(request);
       const before = Array.from({ length: 90 }, (_, i) => `const value${i} = ${i};`).join('\n');
       const value = fixtureLocalWork.state !== 'disk-1' ? 37 : 36;
       return Promise.resolve({ before: { kind: 'text' as const, content: before }, after: { kind: 'text' as const, content: before.replace('value35 = 35', `value35 = ${value}`) } });
     },
+    getLocalViewedHistory: (url: string) => Promise.resolve([...viewedEntries.values()].filter((entry) => entry.url === url)),
+    saveLocalViewed: async (entry: import('../../lib/local-viewed').LocalViewedSave) => {
+      const read = (await mocks.getPrChangeFile({ url: entry.url, path: entry.path, baseSha: entry.baseSha, headSha: entry.headSha, expectedBlobSha: entry.sha })) as import('../../lib/pr-changes').PrFileContents;
+      if (read.after.kind === 'text') viewedTexts.set(entry.sha, read.after.content);
+      viewedEntries.set(entry.content, { content: entry.content, url: entry.url, path: entry.path, sha: entry.sha, at: Date.now(), kept: viewedTexts.has(entry.sha) });
+      return viewedTexts.has(entry.sha);
+    },
+    readLocalViewed: (sha: string) => Promise.resolve(viewedTexts.get(sha)),
   });
   // A saved explanation of the command-queue worktree (docs/local-work.md, item 6), with files left out for privacy
   // and by you. `local-explained` shows it; the worktree's state then differs, so the banner counts what changed.
@@ -1737,6 +1758,20 @@ if (new URLSearchParams(location.search).has('local-work')) {
         ],
       },
     };
+    // ?local-symbols too: the explanation was written after store.ts's edit (its bytes are blob d), and covers its
+    // added() hunk, so its diff marks the lines changed since the reader viewed the earlier version.
+    if (new URLSearchParams(location.search).has('local-symbols')) {
+      const store = localSymbolsFile(true);
+      const last = store.patch?.slice((store.patch.lastIndexOf('\n@@') + 1)) ?? '';
+      const [hunkHeader, ...lines] = last.split('\n');
+      const base = review.slides[0];
+      Object.assign(explained, {
+        baseSha: head('9'), headSha: head('5'),
+        changedFiles: [{ filename: store.path, status: 'modified', additions: store.additions, deletions: store.deletions }],
+        slides: [{ ...base, title: 'Replace gone with added', narrative: 'The store drops `gone` and adds `added`, which returns early on a random draw.', diffHunks: [{ ...base.diffHunks[0], filePath: store.path, hunkHeader, content: lines.join('\n'), renderedHtml: '' }], affectedFiles: [store.path], fileSummaries: [], inlineExplanations: [], explainer: undefined, reviewChecks: [] }],
+      });
+      explained.local?.files.push({ path: store.path, changeId: 'local-store-v2', blobSha: store.blobSha });
+    }
     const entry: ReviewHistoryEntry = { id: 'local-explained-review', prTitle: explained.prTitle, prUrl: url, author: '', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
     const listReviews = mocks.listReviews;
     const loadReview = mocks.loadReview;

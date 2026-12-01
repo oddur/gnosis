@@ -131,7 +131,8 @@ export function ChangesSymbolTree({
 }) {
   const progress = useFileProgress();
   // Which files list symbols: only their paths and revisions matter, not their decorations.
-  const sourceSignature = entries.map((e) => `${e.key}\u0000${e.source?.fileKey ?? ''}`).join('\n');
+  // The change id too: a worktree file keeps its revision key when its content changes (docs/local-work.md).
+  const sourceSignature = entries.map((e) => `${e.key}\u0000${e.source?.fileKey ?? ''}\u0000${e.source?.file.changeId ?? ''}`).join('\n');
   const supported = useMemo(() => {
     const files = new Map<string, TreeSymbolSource>();
     for (const e of entries) if (e.source && treeSymbolsSupported(e.source, codeSettings)) files.set(e.key, e.source);

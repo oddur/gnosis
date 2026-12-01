@@ -449,6 +449,40 @@ export function createLocalWorkChanges(
     }
   }
 
+  /** A listing this reader made, by its worktree url and revision; undefined once it has left the few kept. */
+  const listing = (url: string, baseSha: string, headSha: string): LocalChanges | undefined =>
+    snapshots.get(`${url}\u0000${baseSha}\u0000${headSha}`);
+  /** The listing a request names and its file, as `file` finds them: only what a read of this worktree listed. */
+  function find(request: Pick<PrFileRequest, 'url' | 'path' | 'baseSha' | 'headSha'>) {
+    const snapshot = snapshots.get(`${request.url}\u0000${request.baseSha}\u0000${request.headSha}`);
+    const entry = snapshot?.files.find((item) => item.path === request.path);
+    if (!snapshot || !entry) throw new Error('Refresh these changes before opening the file.');
+    return { snapshot, file: entry };
+  }
+
+  /**
+   * A listed file's bytes on disk, exactly as the listing pinned them: refused when they no longer hash to the blob SHA
+   * the caller's listing showed (a later read at the same revision may list other bytes).
+   */
+  async function afterBytes(request: PrFileRequest, maxBytes = Infinity): Promise<Buffer> {
+    const { snapshot, file: entry } = find(request);
+    const cwd = snapshot.local.path;
+    const target = path.resolve(cwd, entry.path);
+    if (target !== cwd && !target.startsWith(cwd + path.sep)) throw new Error('This file is outside the worktree.');
+    if (entry.status === 'deleted') throw new Error('This file was deleted.');
+    const stat = await fs.lstat(target).catch(() => undefined);
+    if (!stat) throw new Error('This file changed on disk. Refresh to see the current changes.');
+    // Checked before reading: a large file is never read whole for a caller that would not keep it.
+    if (stat.size > maxBytes) throw new Error('This file is too large to keep.');
+    // A file the list could not pin is never shown: there is nothing to check its bytes against.
+    if (!entry.blobSha)
+      throw new Error('Gnosis could not read this file when it listed the changes. Refresh to try again.');
+    const bytes = stat.isSymbolicLink() ? await fs.readlink(target, { encoding: 'buffer' }) : await fs.readFile(target);
+    const expected = request.expectedBlobSha ?? entry.blobSha;
+    if (blobSha(bytes) !== expected) throw new Error('This file changed on disk. Refresh to see the current changes.');
+    return bytes;
+  }
+
   async function file(request: PrFileRequest): Promise<PrFileContents> {
     const snapshot = snapshots.get(`${request.url}\u0000${request.baseSha}\u0000${request.headSha}`);
     const entry = snapshot?.files.find((item) => item.path === request.path);
@@ -468,19 +502,7 @@ export function createLocalWorkChanges(
     };
     const after = async (): Promise<PrFileSide> => {
       if (entry.status === 'deleted') return { kind: 'absent' };
-      const stat = await fs.lstat(target).catch(() => undefined);
-      if (!stat) throw new Error('This file changed on disk. Refresh to see the current changes.');
-      // A file the list could not pin is never shown: there is nothing to check its bytes against.
-      if (!entry.blobSha)
-        throw new Error('Gnosis could not read this file when it listed the changes. Refresh to try again.');
-      const bytes = stat.isSymbolicLink()
-        ? await fs.readlink(target, { encoding: 'buffer' })
-        : await fs.readFile(target);
-      // The caller's own list pins the content: a later read at the same revision may list other bytes.
-      const expected = request.expectedBlobSha ?? entry.blobSha;
-      const now = (await hashFiles(cwd, [entry.path])).get(entry.path);
-      if (now !== expected) throw new Error('This file changed on disk. Refresh to see the current changes.');
-      return sideFrom(bytes, entry.path);
+      return sideFrom(await afterBytes(request), entry.path);
     };
     if (request.afterOnly) return { before: { kind: 'absent' }, after: await after() };
     const [b, a] = await Promise.all([before(), after()]);
@@ -548,6 +570,6 @@ export function createLocalWorkChanges(
     };
   }
 
-  return { read, file, fingerprint, bases };
+  return { read, file, bytes: afterBytes, find, listing, fingerprint, bases };
 }
 export type LocalWorkChanges = ReturnType<typeof createLocalWorkChanges>;

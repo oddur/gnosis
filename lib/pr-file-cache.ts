@@ -12,6 +12,9 @@ export function createPrFileCache(
   // `at` is the entry's last use, so files of PRs no longer read can be dropped (#355).
   const saved = new Map<string, { value: PrFileContents; bytes: number; url: string; at: number }>();
   let priorities = new Map<string, number>();
+  /** Subjects on screen that the queue does not rank (an open worktree): kept before every ranked PR. */
+  const held = new Map<string, number>();
+  const rank = (url: string) => (held.has(url) ? -1 : (priorities.get(url) ?? Infinity));
   const pending = new Map<string, { promise: Promise<PrFileContents>; background: InspectionMode }>();
   let bytes = 0,
     epoch = 0;
@@ -79,7 +82,7 @@ export function createPrFileCache(
           // preparation stores hundreds of files, and sorting on each one kept the main thread busy (#346).
           if (bytes <= maxBytes && saved.size <= 128) return value;
           const eviction = [...saved].sort(
-            (a, b) => (priorities.get(b[1].url) ?? Infinity) - (priorities.get(a[1].url) ?? Infinity)
+            (a, b) => rank(b[1].url) - rank(a[1].url)
           );
           for (const [oldKey, old] of eviction) {
             if (bytes <= maxBytes && saved.size <= 128) break;
@@ -129,7 +132,10 @@ export function createPrFileCache(
           afters.delete(key);
           afters.set(key, { value, bytes: size, url: r.url, at: now() });
           afterBytes += size;
-          for (const [oldKey, old] of afters) {
+          // A held subject's after sides go last, as its whole files do; least recently stored first otherwise.
+          const over = afterBytes > maxBytes / 2 || afters.size > AFTER_ENTRIES;
+          const order = over && held.size ? [...afters].sort((a, b) => Number(held.has(a[1].url)) - Number(held.has(b[1].url))) : afters;
+          for (const [oldKey, old] of order) {
             if (afterBytes <= maxBytes / 2 && afters.size <= AFTER_ENTRIES) break;
             afters.delete(oldKey);
             afterBytes -= old.bytes;
@@ -197,6 +203,15 @@ export function createPrFileCache(
     readAfter,
     prioritize(urls: string[]) {
       priorities = new Map(urls.map((url, index) => [url, index]));
+    },
+    /** Keeps `url`'s files over every ranked PR's until the returned release (an open worktree's view). */
+    hold(url: string) {
+      held.set(url, (held.get(url) ?? 0) + 1);
+      return () => {
+        const count = (held.get(url) ?? 1) - 1;
+        if (count > 0) held.set(url, count);
+        else held.delete(url);
+      };
     },
     clear() {
       epoch++;

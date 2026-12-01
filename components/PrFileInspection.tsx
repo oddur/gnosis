@@ -22,7 +22,7 @@ import type { SelectionPlace } from '../lib/selection-suggest';
 import { useCommandScope } from '../lib/command-center';
 import { toast } from './ui/toast';
 import { parsePatchValidLines } from '../lib/diff-lines';
-import { inspectionFiles as fileCache, previewFor } from '../lib/inspection-cache';
+import { inspectionFileRequest, inspectionFiles as fileCache, previewFor } from '../lib/inspection-cache';
 import {
   isUnchangedMove,
   fileRevisionKey,
@@ -235,14 +235,9 @@ export function PrFileInspection({
     observer.observe(header);
     return () => observer.disconnect();
   }, [markdown]);
-  const request = {
-    url: entry.snapshot.url,
-    path: entry.file.path,
-    baseSha: entry.snapshot.metadata.baseSha,
-    headSha: entry.snapshot.metadata.headSha,
-    comparison: entry.snapshot.comparison,
-    stackComparison: combined?.key,
-  };
+  // The same request the structure reads, the tree and the prefetch make (lib/inspection-cache.ts), so all of them
+  // find one cached copy: a worktree file's carries its listed content hash, which its cache key includes.
+  const request = { ...inspectionFileRequest(entry.snapshot, entry.file), stackComparison: combined?.key };
   // Open in editor (#405 phase 2): the PR's own files, at its head. A combined stack view, a commit or range view (whose
   // lines are not the head's) and deleted files have none.
   const editorRepo = combined || commit || entry.snapshot.comparison || entry.file.status === 'deleted' ? undefined : prRepository(entry.snapshot.url, entry.snapshot.metadata.baseRepo);
@@ -364,14 +359,7 @@ export function PrFileInspection({
       return;
     }
     void fileCache
-      .read({
-        url: entry.snapshot.url,
-        baseSha: entry.snapshot.metadata.baseSha,
-        headSha: entry.snapshot.metadata.headSha,
-        path: entry.file.path,
-        comparison: entry.snapshot.comparison,
-        stackComparison: combined?.key,
-      })
+      .read(request)
       .then((value) => {
         if (!cancelled) setLoadedFile({ key: contentKey, data: value });
       })

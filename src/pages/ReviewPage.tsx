@@ -1001,6 +1001,14 @@ function ReviewPageContent({
         </div>
       )}
       {!isLocal && sharedReview.controls}
+      {isWorktreeUrl(review.prUrl) && (
+        <span
+          className="local-comments-off review-local-note"
+          title="Local lines aren’t on GitHub, so comments, drafts and reviews are for PRs. Push the branch and open a PR to comment."
+        >
+          Comments and reviews: PRs only
+        </span>
+      )}
     </div>
   );
   return (

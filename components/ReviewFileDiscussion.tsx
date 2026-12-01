@@ -84,7 +84,7 @@ export function ReviewFileDiscussion({ review, enabled = true, onAsk, fileHunks,
   const resolved = review ? reviewDiffSource(review, diff.filePath) : undefined;
   const diffSource = useMemo(
     () => resolved,
-    [resolved?.url, resolved?.path, resolved?.previousPath, resolved?.baseSha, resolved?.headSha]
+    [resolved?.url, resolved?.path, resolved?.previousPath, resolved?.baseSha, resolved?.headSha, resolved?.blobSha]
   );
   const [data, setData] = useState<GitHubReviewThreads | null>(() => (prUrl ? (peekDiscussion(prUrl) ?? null) : null));
   const [busy, setBusy] = useState(false);

@@ -38,6 +38,8 @@ export interface ReviewDiffSource {
   previousPath?: string;
   baseSha: string;
   headSha: string;
+  /** A worktree file's bytes the topic was written from, for its since-viewed lines. */
+  blobSha?: string;
 }
 
 interface Props {
@@ -191,8 +193,18 @@ export function ReviewDiff({
   const lfs = hunks.some((hunk) => hunk.content.includes(LFS_VERSION));
   const path = source?.path ?? filePath;
   const request = useMemo<PrFileRequest | undefined>(
-    () => (source ? { url: source.url, path: source.path, baseSha: source.baseSha, headSha: source.headSha } : undefined),
-    [source?.url, source?.path, source?.baseSha, source?.headSha]
+    () =>
+      source
+        ? {
+            url: source.url,
+            path: source.path,
+            baseSha: source.baseSha,
+            headSha: source.headSha,
+            // A worktree's topic reads only the bytes it was written from: an edit since fails the read (fail closed).
+            ...(source.blobSha ? { expectedBlobSha: source.blobSha } : {}),
+          }
+        : undefined,
+    [source?.url, source?.path, source?.baseSha, source?.headSha, source?.blobSha]
   );
   // The revision key Changes uses for the same file, so both read and parse it once.
   const fileKey = source
@@ -218,9 +230,11 @@ export function ReviewDiff({
       deletions: 0,
       changeId: '',
       patch: saved.patch,
+      // A worktree topic's explained bytes: its structure reads them under the same cache key as Changes.
+      ...(source.blobSha ? { blobSha: source.blobSha } : {}),
     };
     return { key: fileKey, snapshot, file };
-  }, [fileKey, source?.previousPath, fileStatus, saved.patch]);
+  }, [fileKey, source?.previousPath, fileStatus, saved.patch, source?.blobSha]);
   // The same quiet changes as Changes (#396), from the same appearance.
   const noiseFilter = useNoiseFilter(appearance);
   const model = useDiffFileModel({

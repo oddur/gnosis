@@ -5,7 +5,8 @@ import { span } from './perf-spans';
 import { changeContentKey, fileRevisionKey, type PrChanges } from './pr-changes';
 import { commitViewedKey } from './pr-commits';
 import { UNTICKED, itemPrint, readSavedPrint, savedPrint, type EarlierTick } from './review-prints';
-import { lastViewedRevision, type ViewedRevision } from './since-viewed';
+import { lastViewedRevision, lastViewedVersion, type ViewedRevision } from './since-viewed';
+import { isLocalRevision, localRevisionSha, localViewedVersions, noteLocalViewed, registerLocalRevision } from './local-viewed';
 export interface Progress {
   aliases: Record<string, string>;
   marks: Partial<Record<string, boolean>>;
@@ -129,6 +130,8 @@ function registerChanges(snapshot: PrChanges, shared?: ReadonlyMap<string, strin
   for (const file of snapshot.files) {
     const revision = fileRevisionKey(snapshot.url, file.path, snapshot.metadata.baseSha, snapshot.metadata.headSha);
     revisionFiles.set(revision, { url: snapshot.url, patch: file.patch, at: now });
+    // A worktree's file: what a mark on it keeps, for its later versions (lib/local-viewed.ts).
+    registerLocalRevision(revision, { url: snapshot.url, path: file.path, baseSha: snapshot.metadata.baseSha, headSha: snapshot.metadata.headSha, sha: file.blobSha });
     // A rename's earlier revisions are under its old path.
     if (file.previousPath && file.previousPath !== file.path) renamedFrom.set(revision, file.previousPath);
     const content = shared?.get(file.path) ?? changeContentKey(snapshot.url, file.path, file.changeId);
@@ -167,6 +170,8 @@ export function markFilesViewed(keys: readonly string[], viewed: boolean) {
       // Unmarked, it shadows its earlier revisions' marks, which then carry no more.
       const print = viewed ? filePrint(key) : UNTICKED;
       if (print) prints[resolved] = (s.prints ??= {})[resolved] = savedPrint(print, Date.now());
+      // A worktree file's version the reader viewed is kept, for its next version's since-viewed lines.
+      if (viewed) noteLocalViewed(key, resolved);
     }
     // Clearing any file must also clear the completed-commit summary.
     if (!viewed && key.startsWith('commit:')) {
@@ -224,6 +229,7 @@ export function markSymbolsViewed(fileKey: string, symbolIds: readonly string[],
     s.marks[key] = viewed;
     marks[key] = viewed;
     if (viewed && prints?.[id]) saved[key] = (s.prints ??= {})[key] = savedPrint(prints[id], at);
+    if (viewed) noteLocalViewed(fileKey, resolvedFile, at);
     // An untick shadows the earlier revisions' ticks of the item: none carries past it (`earlierTicks`).
     if (!viewed) saved[key] = (s.prints ??= {})[key] = savedPrint(UNTICKED, at);
   }
@@ -356,9 +362,16 @@ export function earlierTicks(fileKey: string, ids: readonly string[]): Map<strin
     if (!known || tick.at > known.at) out.set(id, tick);
   };
   const seen = new Set<string>([own]);
+  // A worktree file has one revision key: its earlier versions are the contents the reader viewed (lib/local-viewed.ts).
+  const local = isLocalRevision(fileKey) ? localViewedVersions(url, [...paths]).map((entry) => entry.content) : [];
   for (const revision of [...paths].flatMap((one) => index.get(`${url}\u0000${one}`) ?? [])) {
     const resolved = s.aliases[revision] ?? revision;
     // The same content is the same marks already; each content once.
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    for (const id of ids) consider(resolved, id, false);
+  }
+  for (const resolved of local) {
     if (seen.has(resolved)) continue;
     seen.add(resolved);
     for (const id of ids) consider(resolved, id, false);
@@ -380,8 +393,9 @@ export function viewedRevisionFor(fileKey: string): ViewedRevision | undefined {
     return undefined;
   }
   const s = load();
-  const index = revisionsByPath(s);
   const paths = new Set([path, ...(renamedFrom.get(fileKey) ? [renamedFrom.get(fileKey) as string] : [])]);
+  if (isLocalRevision(fileKey)) return lastViewedVersion(s, fileKey, localViewedVersions(url, [...paths]), localRevisionSha(fileKey));
+  const index = revisionsByPath(s);
   // In the order they were registered: the aliases' own order, as saved.
   const order = registrationOrder(s);
   const revisions = [...paths].flatMap((one) => index.get(`${url}\u0000${one}`) ?? []);
@@ -412,6 +426,7 @@ export function carryTicks(
   if (file && !s.marks[resolvedFile]) {
     s.marks[resolvedFile] = true;
     marks[resolvedFile] = true;
+    noteLocalViewed(fileKey, resolvedFile);
     if (file.print) prints[resolvedFile] = (s.prints ??= {})[resolvedFile] = savedPrint(file.print, Date.now());
   }
   return Object.keys(marks).length ? changed({ aliases: {}, marks, prints }) : Promise.resolve(true);

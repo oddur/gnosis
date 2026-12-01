@@ -113,3 +113,18 @@ export function treeSymbolsContents(path: string): PrFileContents | undefined {
               : undefined;
   return sides && { before: { kind: 'text', content: text(sides[0]) }, after: { kind: 'text', content: text(sides[1]) } };
 }
+
+/**
+ * Local work (`?local-work&local-symbols`, tests/sidebar-browser.ts): store.ts in a worktree, as listed before and after
+ * an edit on disk. The edit changes only `added`, so after it `flush` keeps its tick and `added` reads Changed, and its
+ * lines changed since the reader viewed the file show purple.
+ */
+const editedAfter = after.map((line) => (line === '  return 4;' ? '  return 5;' : line));
+export const localSymbolsFile = (edited: boolean): PrChangeFile => ({
+  ...changed(TREE_SYMBOLS_FILE, edited ? 'local-store-v2' : 'local-store-v1', before, edited ? editedAfter : after),
+  blobSha: (edited ? 'd' : 'c').repeat(40),
+});
+export const localSymbolsContents = (edited: boolean): PrFileContents => ({
+  before: { kind: 'text', content: text(before) },
+  after: { kind: 'text', content: text(edited ? editedAfter : after) },
+});

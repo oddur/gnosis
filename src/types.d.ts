@@ -348,6 +348,10 @@ declare global {
       getLocalWorkChanges: (request: import('../lib/local-work-base').LocalChangesRequest) => Promise<import('../lib/local-work-base').LocalChanges>;
       getLocalWorkState: (repo: string, path: string) => Promise<string>;
       getLocalWorkBases: (repo: string, path: string) => Promise<import('../lib/local-work-base').LocalWorkBases>;
+      /** Local work's viewed versions (lib/local-viewed.ts): kept by blob SHA in the app's storage. */
+      getLocalViewedHistory: (url: string) => Promise<import('../lib/local-viewed').LocalViewedListed[]>;
+      saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave) => Promise<boolean>;
+      readLocalViewed: (sha: string) => Promise<string | undefined>;
       onLocalWorkChanged: (callback: (snapshot: import('../lib/local-work').LocalWorkSnapshot) => void) => () => void;
       listRepoRefs: (
         repoPath: string,

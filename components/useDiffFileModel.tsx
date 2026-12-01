@@ -39,6 +39,7 @@ import { outlineListing } from '../lib/outline-listing';
 import { isUpdated, useCarry } from '../lib/symbol-carry';
 import { progressVersion, useFileProgress } from '../lib/file-view-progress';
 import { useSinceViewed } from '../lib/use-since-viewed';
+import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
@@ -200,8 +201,11 @@ export function useDiffFileModel({
   // A file whose contents do not match its patch refreshes by itself, once (lib/stale-diff-refresh.ts).
   const attemptKey = request ? staleAttemptKey({ request, fileKey }) : undefined;
   const attempt = useStaleAttempt(attemptKey);
+  // A worktree topic whose pinned bytes are gone reads nothing more (lib/local-explanation.ts `pinnedTopicLost`).
+  const [lostKey, setLostKey] = useState<string>();
+  const lost = lostKey === fileKey;
   function readAfter(retry = false) {
-    if (!request || ready || attempt === 'refreshing' || (currentAfter && !currentAfter.error && !retry)) return;
+    if (!request || lost || ready || attempt === 'refreshing' || (currentAfter && !currentAfter.error && !retry)) return;
     const key = fileKey;
     setAfterRead({ key });
     const read: Promise<{ key: string; side?: PrFileSide; before?: PrFileSide }> = partial
@@ -212,8 +216,9 @@ export function useDiffFileModel({
         if (alive.current && currentFile.current === key) setAfterRead(value);
       },
       (error: unknown) => {
-        if (alive.current && currentFile.current === key)
-          setAfterRead({ key, error: error instanceof Error ? error.message : String(error) });
+        if (!alive.current || currentFile.current !== key) return;
+        if (pinnedTopicLost(request, partial, { read: true })) setLostKey(key);
+        else setAfterRead({ key, error: error instanceof Error ? error.message : String(error) });
       }
     );
   }
@@ -293,12 +298,16 @@ export function useDiffFileModel({
   const structureRead = useSyntaxContents(
     sectionRef,
     readStructure &&
+      !lost &&
       scopePlan &&
       active &&
       (wholeSide ? wholeText === undefined : expandable && !!gaps && (scopePlan.both ? !contents : !afterSide))
       ? scopeFile
       : undefined
   );
+  useEffect(() => {
+    if (pinnedTopicLost(request, partial, { structure: structureRead.state === 'failed' })) setLostKey(fileKey);
+  }, [structureRead.state, fileKey]);
   const parseable = structure && active && (whole ? !!baseHunks : expandable && !!gaps);
   // Files on screen parse first, then files near the view, then the rest (lib/syntax-parse-queue.ts).
   const tier = useRef<SyntaxPriority>('near');
@@ -520,7 +529,7 @@ export function useDiffFileModel({
   }, [symbols, symbolLines, fileKey, carry, progressVersion()]);
   // The lines themselves (lib/since-viewed.ts): what changed between the commit the reader viewed and this one. A
   // deleted file has no lines to mark.
-  const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' });
+  const sinceRead = useSinceViewed({ fileKey, request, enabled: sinceViewed && active && status !== 'deleted' && !lost });
   // Only where the contents agree with the patch: the lines are numbered by the contents, the rows by the patch.
   const since = afterMatches === false ? undefined : sinceRead;
   // Symbols whose every change is hidden, for the outline's quiet note: definitions only.
@@ -542,7 +551,7 @@ export function useDiffFileModel({
       scopes ? (point: LinePoint): readonly SyntaxDefinition[] | undefined => chainAt(fileDefinitions, point) : undefined,
     [scopes, fileDefinitions]
   );
-  const scopeNote: ReactNode = scopes ? undefined : structureRead.state === 'failed' ? (
+  const scopeNote: ReactNode = scopes || lost ? undefined : structureRead.state === 'failed' ? (
     <span className="diff-gap-structure" data-structure="failed">
       <span className="diff-gap-message">Couldn’t load structure.</span>
       <button type="button" className="diff-context-button diff-gap-text" onClick={structureRead.retry}>
@@ -608,7 +617,9 @@ export function useDiffFileModel({
     });
   }, [mismatched, attemptKey]);
   const contentsStatus = staleStatus(stale, !!request, attempt);
-  const gapStatus: GapStatus = contentsStatus
+  const gapStatus: GapStatus = lost
+    ? { kind: 'idle' }
+    : contentsStatus
     ? { kind: contentsStatus }
     : currentAfter?.error
         ? { kind: 'error', message: `Could not load more lines. ${currentAfter.error}` }
@@ -632,7 +643,7 @@ export function useDiffFileModel({
     );
   };
   const canReveal = (gap: DiffGap) =>
-    gap.opaque ? !!(gap.revealDown || gap.revealUp) : !!request || nextToHunk(gap);
+    gap.opaque ? !!(gap.revealDown || gap.revealUp) : (!!request && !lost) || nextToHunk(gap);
   /** A gap bar's Retry, or after a refresh that did not help, the reader's own Refresh. */
   const retry = () => {
     if (mismatched && staleTarget) staleDiffRefresh.retry(staleTarget);

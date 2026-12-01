@@ -1,3 +1,4 @@
+import { isWorktreeUrl } from './local-url';
 import type { InspectionMode, PrChangeFile, PrChanges } from './pr-changes';
 import { syntaxLanguage } from './syntax-scope';
 import { imageMimeType } from './review-images';
@@ -155,13 +156,13 @@ export function patchWholeSide(file: Pick<PrChangeFile, 'status' | 'patch'>): 'a
 
 /**
  * What a changed file's scopes need read, from its patch: the after side, or both sides when a hunk only deletes
- * lines (scopes of deleted lines come from the old tree). An added file needs its new side and a deleted file its old
+ * lines (scopes of deleted lines come from the old tree), or, in a worktree, when any hunk deletes lines. An added file needs its new side and a deleted file its old
  * one, which their patch already holds whole: they need a read only when it does not. Undefined for a file whose scopes
  * cannot show or need no read: added or deleted files with their whole patch, files without a patch (the view reads
  * them whole), no grammar, images, generated files, and files the patch alone shows to be too large.
  */
 export function syntaxContentsPlan(
-  snapshot: Pick<PrChanges, 'fileKinds'>,
+  snapshot: Pick<PrChanges, 'fileKinds'> & { url?: string },
   file: PrChangeFile,
   /** Whether a path's language is on in Settings (lib/code-intelligence.ts). */
   allowed: (path: string) => boolean = (path) => !!syntaxLanguage(path)
@@ -195,7 +196,11 @@ export function syntaxContentsPlan(
   }
   if (characters > SYNTAX_CONTENTS_MAX_CHARACTERS) return;
   const old = file.previousPath ?? file.path;
-  const both = hunks.some((hunk) => hunk.deletes && !hunk.adds) && !!syntaxLanguage(old) && allowed(old);
+  // A worktree's file is read on this computer, at no cost to a rate limit, and nothing prepares it before it shows
+  // as a PR's files are (lib/pr-inspection-cache.ts): it reads its old side whenever it deletes lines, which names
+  // the symbols it removes, as a prepared PR's does.
+  const local = isWorktreeUrl(snapshot.url) && hunks.some((hunk) => hunk.deletes);
+  const both = (local || hunks.some((hunk) => hunk.deletes && !hunk.adds)) && !!syntaxLanguage(old) && allowed(old);
   return { both, characters };
 }
 
