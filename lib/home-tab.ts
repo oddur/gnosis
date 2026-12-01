@@ -47,7 +47,8 @@ export function isPlainQueue(home: HomeLocation): boolean {
  * The tool a restored location shows. A location saved before the Overview existed has no `overview` field: a plain
  * queue there opens the home tab preference, and anything more specific keeps its list.
  */
-export function restoredTool(home: HomeLocation, preference: HomeTab = homeTabPreference()): 'overview' | 'muted' | 'snoozed' | null {
+export function restoredTool(home: HomeLocation, preference: HomeTab = homeTabPreference()): 'overview' | 'triage' | 'muted' | 'snoozed' | null {
+  if (home.triage) return 'triage';
   if (home.overview) return 'overview';
   if (home.muted) return 'muted';
   if (home.snoozed) return 'snoozed';

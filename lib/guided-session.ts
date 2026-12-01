@@ -63,18 +63,21 @@ export const DECIDE_IN_RUN = 10;
 /**
  * Next up's items, then the quick wins it had no room for, then the decisions, at most `QUICK_IN_RUN` and
  * `DECIDE_IN_RUN` of each, in the Overview's order. Each PR once: a step whose PR an earlier step lists is left out.
+ * Triage's list (lib/triage.ts) is always what needs you now, so it passes `caps: false` and takes them all.
  */
-export function sessionSteps(page: { next: Pick<MorningPage['next'], 'items'> & Partial<Pick<MorningPage['next'], 'overflow'>>; decide: MorningPage['decide'] }): SessionStep[] {
+export function sessionSteps(page: { next: Pick<MorningPage['next'], 'items'> & Partial<Pick<MorningPage['next'], 'overflow'>>; decide: MorningPage['decide'] }, { caps = true }: { caps?: boolean } = {}): SessionStep[] {
+  const quick = caps ? QUICK_IN_RUN : Infinity;
+  const decide = caps ? DECIDE_IN_RUN : Infinity;
   const steps: SessionStep[] = page.next.items.map((item) => nextStep(item, 'next'));
   const listed = new Set(steps.flatMap((step) => step.urls));
   for (const item of page.next.overflow ?? []) {
-    if (steps.filter((step) => step.source === 'more').length >= QUICK_IN_RUN) break;
+    if (steps.filter((step) => step.source === 'more').length >= quick) break;
     if (item.urls.some((url) => listed.has(url))) continue;
     steps.push(nextStep(item, 'more'));
     for (const url of item.urls) listed.add(url);
   }
   for (const item of page.decide) {
-    if (steps.filter((step) => step.source === 'decide').length >= DECIDE_IN_RUN) break;
+    if (steps.filter((step) => step.source === 'decide').length >= decide) break;
     if (listed.has(item.member.url)) continue;
     steps.push({ id: stepId(item.id, item.member), source: 'decide', kind: 'decide', row: item.row, member: item.member, title: item.member.title, why: item.label, urls: [item.member.url], check: item.check, decide: item });
   }
@@ -150,6 +153,15 @@ export function plainText(markdown: string): string {
 const REVIEW_VERB: Readonly<Record<string, string>> = { APPROVED: 'approved', CHANGES_REQUESTED: 'requested changes', COMMENTED: 'commented', DISMISSED: 'reviewed' };
 const MAX_QUOTE = 140;
 
+/**
+ * The update since your review is bigger than the PR's own diff (a rebase, a reworked branch): it is effectively the
+ * whole PR again, not an update to read on its own. False when the PR's size is not known.
+ */
+export function wholeUpdate(member: Pick<ReviewMember, 'additions' | 'deletions'>, rereviewLines: number | undefined): boolean {
+  const size = (member.additions ?? 0) + (member.deletions ?? 0);
+  return rereviewLines !== undefined && size > 0 && rereviewLines > size;
+}
+
 /** What changed since you last looked, from GitHub data only. At most five lines, most pressing first. */
 export function stepDigest({ step, signals, login, now, since, rereviewLines, reply }: DigestInput): StepDigest {
   const { member } = step;
@@ -169,7 +181,13 @@ export function stepDigest({ step, signals, login, now, since, rereviewLines, re
     const text = plainText(reply.text);
     lines.push({ tone: 'attention', text: `${reply.author} replied`, quote: text.length > MAX_QUOTE ? `${text.slice(0, MAX_QUOTE - 1).trimEnd()}…` : text });
   }
-  if (rereviewLines !== undefined && rereviewLines > 0) lines.push({ tone: 'neutral', text: `${rereviewLines} line${rereviewLines === 1 ? '' : 's'} changed since your review` });
+  if (rereviewLines !== undefined && rereviewLines > 0)
+    lines.push({
+      tone: 'neutral',
+      text: wholeUpdate(member, rereviewLines)
+        ? `${rereviewLines} lines changed since your review, more than the PR's own diff: read it again`
+        : `${rereviewLines} line${rereviewLines === 1 ? '' : 's'} changed since your review`,
+    });
   else if (!mine && !own && step.kind !== 'rereview') lines.push({ tone: 'neutral', text: `${member.commitCount} commit${member.commitCount === 1 ? '' : 's'} · +${member.additions ?? 0} −${member.deletions ?? 0} in ${member.changedFileCount ?? 0} file${member.changedFileCount === 1 ? '' : 's'}` });
   // The since-log's check turns, newest first, after your review: the latest is what the checks are now.
   const turns = since.filter((event) => event.url === member.url && event.at > after && (event.type === 'checks-red' || event.type === 'checks-green')).sort((a, b) => b.at - a.at);
@@ -391,6 +409,7 @@ export function suggestDepth(step: Pick<SessionStep, 'kind' | 'member'>, rerevie
     case 'rereview':
       if (rereviewLines !== undefined && rereviewLines < SUMMARY_LINES)
         return { depth: 'summary', reason: `Small update to code you reviewed (${rereviewLines} line${rereviewLines === 1 ? '' : 's'}).` };
+      if (wholeUpdate(step.member, rereviewLines)) return { depth: 'deep', reason: `More changed since your review than the PR's own diff (${rereviewLines} lines): read it again.` };
       return { depth: 'deep', reason: rereviewLines !== undefined ? `Large update since your review (${rereviewLines} lines).` : 'Updated since your review.' };
     case 'review':
       return { depth: 'deep', reason: `You haven’t read this PR yet${size ? ` (${size} lines)` : ''}.` };

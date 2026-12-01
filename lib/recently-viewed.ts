@@ -15,7 +15,9 @@ export function homeVisit(home: HomeLocation): RecentVisit {
   const subject = home.item?.subject;
   const member = subject?.members[0];
   // Muted PRs replaces whichever list was open, so it names the visit and its workspace tab.
-  const section = home.overview
+  const section = home.triage
+    ? 'Triage'
+    : home.overview
     ? 'Overview'
     : home.muted
     ? 'Muted PRs'
@@ -33,7 +35,7 @@ export function homeVisit(home: HomeLocation): RecentVisit {
             : home.filters.attention === 'updated'
               ? 'Updated PRs'
               : 'Review queue';
-  const tool = home.muted || !!home.snoozed || !!home.overview;
+  const tool = home.muted || !!home.snoozed || !!home.overview || !!home.triage;
   const view = tool ? null : home.viewId;
   return {
     id: subject

@@ -307,6 +307,8 @@ export function snoozeTime(at: number, now: number): string {
   if (at - now < 6 * DAY) return `${date.toLocaleDateString([], { weekday: 'short' })} ${timeOf(date)}`;
   return `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${timeOf(date)}`;
 }
+/** "Tomorrow morning" is this hour, local time: the snooze presets' morning, and the day Triage keeps (lib/triage.ts). */
+export const MORNING_HOUR = 9;
 export interface SnoozePreset {
   id: 'later' | 'tomorrow' | 'week';
   label: string;
@@ -321,10 +323,10 @@ export function snoozePresets(now: number): SnoozePreset[] {
   const later = new Date(now + 3 * 3_600_000);
   later.setSeconds(0, 0);
   later.setMinutes(later.getMinutes() <= 30 ? (later.getMinutes() === 0 ? 0 : 30) : 60);
-  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 9);
+  const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, MORNING_HOUR);
   const toMonday = (8 - today.getDay()) % 7 || 7;
   // On Sunday, tomorrow morning is already Monday: next week is the Monday after.
-  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + (toMonday === 1 ? 8 : toMonday), 9);
+  const monday = new Date(today.getFullYear(), today.getMonth(), today.getDate() + (toMonday === 1 ? 8 : toMonday), MORNING_HOUR);
   return [
     ...(sameDay(later, today) && later.getHours() <= 21 ? [{ id: 'later' as const, label: 'Later today', until: later.getTime() }] : []),
     { id: 'tomorrow', label: 'Tomorrow morning', until: tomorrow.getTime() },

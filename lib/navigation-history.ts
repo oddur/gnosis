@@ -21,6 +21,8 @@ export interface HomeLocation {
   snoozed?: boolean;
   /** The Overview is open (#390). Absent in locations saved before it existed. */
   overview?: boolean;
+  /** Triage is open (lib/triage.ts). Absent unless it is. */
+  triage?: boolean;
   item: QueueItem | null;
   tab: WorkspaceTab;
   /**
@@ -45,6 +47,7 @@ export function locationKey(location: AppLocation): string {
     h.muted,
     !!h.snoozed,
     !!h.overview,
+    !!h.triage,
     h.viewId,
     h.filters.attention,
     h.filters.kind,
