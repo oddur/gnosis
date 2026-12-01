@@ -113,6 +113,11 @@ export function createLocalWorkChanges(
     fileLimit?: number;
     /** The Commits tab lists at most this many commits (`LOCAL_COMMIT_LIMIT`). */
     commitLimit?: number;
+    /**
+     * Whether Local work still lists this worktree of this repository (main's `knownWorktree`). A commit comparison main
+     * no longer holds is read again only when it does; without this, never (fail closed).
+     */
+    listed?: (repo: string, path: string) => boolean;
   } = {}
 ) {
   const git = options.git ?? runLocalGit;
@@ -515,6 +520,24 @@ export function createLocalWorkChanges(
   >();
   /** The worktrees the Commits tab read (main checked each is listed), with their repository: only these rebuild. */
   const commitWorktrees = new Map<string, string>();
+  /** Rebuilds in flight, by comparison key: reads of one evicted comparison wait for one rebuild. */
+  const rebuilds = new Map<string, Promise<unknown>>();
+  /**
+   * The repository's empty tree: SHA-1 and SHA-256 repositories name it differently. Hashed, never written
+   * (`hash-object` without `-w`), once per worktree.
+   */
+  const emptyTrees = new Map<string, Promise<string>>();
+  const emptyTree = (cwd: string) => {
+    let known = emptyTrees.get(cwd);
+    if (!known) {
+      known = limit(() => git(cwd, ['hash-object', '-t', 'tree', '--stdin'], { timeout, input: '' })).then(
+        (sha) => (isCommitSha(sha.trim()) ? sha.trim() : EMPTY_TREE),
+        () => EMPTY_TREE
+      );
+      emptyTrees.set(cwd, known);
+    }
+    return known;
+  };
   const GITLINK = '160000';
   const commitKey = (url: string, baseSha: string, headSha: string) => `${url}\u0000${baseSha}\u0000${headSha}`;
 
@@ -549,7 +572,8 @@ export function createLocalWorkChanges(
     const parents = (await run(cwd, ['rev-list', '--parents', '-n', '1', firstSha])).trim().split(' ').slice(1);
     if (selection.parentSha && !parents.includes(selection.parentSha))
       throw new Error('Choose a parent of the first selected commit.');
-    const parent = selection.parentSha ?? parents.at(0) ?? EMPTY_TREE;
+    const empty = await emptyTree(cwd);
+    const parent = selection.parentSha ?? parents.at(0) ?? empty;
     const diff = ['diff', ...PATCH_ARGS];
     const [raw, numstat, patches, branch] = await Promise.all([
       run(cwd, [...diff, '-z', '--raw', '--no-abbrev', parent, lastSha]),
@@ -606,7 +630,7 @@ export function createLocalWorkChanges(
       title: branch ?? path.basename(cwd),
       description: '',
       author: '',
-      baseBranch: parent === EMPTY_TREE ? 'the empty tree' : parent.slice(0, 7),
+      baseBranch: parent === empty ? 'the empty tree' : parent.slice(0, 7),
       headBranch: branch ?? lastSha.slice(0, 7),
       baseSha: parent,
       headSha: lastSha,
@@ -661,7 +685,7 @@ export function createLocalWorkChanges(
     const pointer = (sha: string): PrFileSide => ({ kind: 'text', content: `Subproject commit ${sha}\n` });
     const before = async (): Promise<PrFileSide> => {
       if (gitlink?.before) return pointer(gitlink.before);
-      if (entry.status === 'added' || snapshot.metadata.baseSha === EMPTY_TREE) return { kind: 'absent' };
+      if (entry.status === 'added' || snapshot.metadata.baseSha === (await emptyTree(cwd))) return { kind: 'absent' };
       const name = entry.previousPath ?? entry.path;
       return sideFrom(await blob(`${snapshot.metadata.baseSha}:${name}`), name);
     };
@@ -737,9 +761,22 @@ export function createLocalWorkChanges(
       let listed = commitSnapshots.get(key);
       // Left the few kept (another window read more): read it again from the SHAs the request names, with every check
       // `commit` makes, and only for a worktree the Commits tab read. It must come out as the revision asked for.
+      // A worktree Local work no longer lists (removed, pruned) is never read again.
       const repo = commitWorktrees.get(request.url);
-      if (!listed && repo !== undefined && request.comparison.url === request.url) {
-        await commit({ repo, path: worktreePath(request.url), selection: request.comparison });
+      if (
+        !listed &&
+        repo !== undefined &&
+        request.comparison.url === request.url &&
+        options.listed?.(repo, worktreePath(request.url))
+      ) {
+        let pending = rebuilds.get(key);
+        if (!pending) {
+          pending = commit({ repo, path: worktreePath(request.url), selection: request.comparison }).finally(() =>
+            rebuilds.delete(key)
+          );
+          rebuilds.set(key, pending);
+        }
+        await pending;
         listed = commitSnapshots.get(key);
       }
       if (!listed) throw new Error('Refresh these changes before opening the file.');

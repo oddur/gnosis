@@ -160,10 +160,12 @@ export function LocalCommitsView({
     let alive = true;
     const check = () => {
       if (document.visibilityState !== 'visible') return;
+      // A reply to a check made before a later read describes an older list: dropped.
+      const generation = request.current;
       void window.electronAPI
         .getLocalWorkState(target.repo, target.path)
         .then((now) => {
-          if (alive && now !== state) setOnDisk(true);
+          if (alive && generation === request.current && now !== state) setOnDisk(true);
         })
         .catch(() => {});
     };

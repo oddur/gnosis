@@ -2534,7 +2534,17 @@ ipcMain.handle('local-work-refresh', (_event, reason: unknown) => {
 app.on('browser-window-focus', () => void localWork.refresh('focus'));
 app.on('will-quit', () => localWork.dispose());
 // A worktree as a `local` subject (phase 2): only folders main listed as a linked clone's worktree are read.
-const localChanges = createLocalWorkChanges();
+const localChanges = createLocalWorkChanges({
+  // A commit comparison is read again only for a worktree Local work still lists.
+  listed: (repo, folder) => {
+    try {
+      knownWorktree(repo, folder);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+});
 function knownWorktree(repo: unknown, folder: unknown) {
   if (typeof repo !== 'string' || typeof folder !== 'string') throw new Error('Invalid worktree.');
   const listed = localWork.snapshot().repos.find((entry) => entry.repo.toLowerCase() === repo.toLowerCase())

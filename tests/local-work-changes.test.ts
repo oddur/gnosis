@@ -529,16 +529,64 @@ void test('commit file reads rebuild a comparison main no longer holds, only for
   const { feature } = setup();
   const first = git(feature, 'rev-parse', 'HEAD');
   const parent = git(feature, 'rev-parse', 'HEAD^');
-  const lister = createLocalWorkChanges();
+  // Count the rebuilds: each runs `rev-list --parents` once.
+  let rebuilds = 0;
+  const counting: LocalGitRunner = (cwd, args, options) => {
+    if (args[0] === 'rev-list' && args[1] === '--parents') rebuilds++;
+    return runLocalGit(cwd, args, options);
+  };
+  let listed = true;
+  const lister = createLocalWorkChanges({ git: counting, listed: (repo, folder) => listed && repo === 'o/r' && folder === feature });
   const list = await lister.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
   const comparison = localCommitSelection(list, first);
   const request = { url: list.url, baseSha: parent, headSha: first, comparison, path: 'committed.txt' };
-  // A reader that read this worktree's commits but not this comparison (as after eviction): it reads it again.
-  assert.deepEqual(await lister.file(request), { before: { kind: 'absent' }, after: { kind: 'text', content: 'in a commit\n' } });
+  // A reader that read this worktree's commits but not this comparison (as after eviction): it reads it again, once
+  // for reads that arrive together.
+  const reads = await Promise.all([lister.file(request), lister.file(request), lister.file({ ...request, afterOnly: true })]);
+  assert.deepEqual(reads[0], { before: { kind: 'absent' }, after: { kind: 'text', content: 'in a commit\n' } });
+  assert.deepEqual(reads[1], reads[0]);
+  assert.equal(rebuilds, 1, 'one rebuild for concurrent reads');
   // A revision the selection does not produce is refused, not read.
   await assert.rejects(lister.file({ ...request, baseSha: first }), /Refresh/);
   // A reader that never read this worktree's commits rebuilds nothing.
-  await assert.rejects(createLocalWorkChanges().file(request), /Refresh/);
+  await assert.rejects(createLocalWorkChanges({ listed: () => true }).file(request), /Refresh/);
+  // A worktree Local work no longer lists is never read again, even after its commits were read.
+  listed = false;
+  const dropped = createLocalWorkChanges({ listed: () => listed });
+  await dropped.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  await assert.rejects(dropped.file(request), /Refresh/);
+  // Without the check at all: fail closed.
+  const unchecked = createLocalWorkChanges();
+  await unchecked.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  await assert.rejects(unchecked.file(request), /Refresh/);
+});
+
+void test('a root commit compares with the repository’s own empty tree, SHA-256 too', async (t) => {
+  const emptyTrees: Record<string, string> = {
+    sha1: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+    sha256: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',
+  };
+  for (const [format, emptyTree] of Object.entries(emptyTrees)) {
+    const repo = tmp(`root-${format}`);
+    try {
+      git(repo, 'init', '-b', 'main', `--object-format=${format}`);
+    } catch {
+      t.diagnostic(`git cannot make a ${format} repository here; skipped`);
+      continue;
+    }
+    write(repo, 'first.txt', 'first\n');
+    git(repo, 'add', 'first.txt');
+    git(repo, 'commit', '-m', 'root');
+    const root = git(repo, 'rev-parse', 'HEAD');
+    const reader = createLocalWorkChanges();
+    const list = await reader.commits({ repo: 'o/r', path: repo, base: { kind: 'commit', sha: root } });
+    const changes = await reader.commit({ repo: 'o/r', path: repo, selection: localCommitSelection(list, root) });
+    assert.equal(changes.metadata.baseSha, emptyTree);
+    assert.equal(changes.metadata.baseBranch, 'the empty tree');
+    assert.deepEqual(changes.files.map((file) => [file.path, file.status]), [['first.txt', 'added']]);
+    const read = await reader.file({ url: changes.url, baseSha: changes.metadata.baseSha, headSha: root, comparison: changes.comparison, path: 'first.txt' });
+    assert.deepEqual(read.after, { kind: 'text', content: 'first\n' });
+  }
 });
 
 void test('commits: a submodule pointer shows as Git shows it, never read as a blob; nested repositories are not counted', async () => {

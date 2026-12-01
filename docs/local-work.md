@@ -292,7 +292,9 @@ Explanation. It is shaped as a PR's Commits tab (`PrCommitsView`), in `component
   label has no count, as a PR's has none. Summary and Checks stay PR-only.
 - **Main's copy.** Main keeps the last 40 commit comparisons for file reads, shared by every window. A file read for a
   comparison it no longer holds reads it again from the SHAs in the request, with the same checks, and only for a
-  worktree whose commits it read; the result must be the revision asked for. Retry and Refresh also read again.
+  worktree whose commits it read and that Local work still lists (`knownWorktree`); the result must be the revision
+  asked for. Reads of the same comparison share one rebuild. Retry and Refresh also read again.
 - **Submodules.** A submodule pointer (a gitlink) shows as Git shows it, `Subproject commit <sha>`, and is never read as
   a blob. Untracked nested repositories do not count as uncommitted files, as Changes leaves them out.
-- **Known limit.** In a SHA-256 repository a root commit compares with the SHA-1 empty tree, so its diff fails to read.
+- **Root commits** compare with the repository's own empty tree (`git hash-object -t tree --stdin`, not written), so
+  SHA-256 repositories work too.
