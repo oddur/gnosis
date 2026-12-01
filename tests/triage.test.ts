@@ -182,7 +182,9 @@ void test('a restart keeps the day: the browser check’s saved day survives sav
   // status read has finished. Every mark stays, and so does #309, which is no longer on the page.
   let after = seeTriage(mergeTriage(read, [], { settled: false }));
   after = mergeTriage(after, steps.slice(0, 3), { settled: false });
-  after = mergeTriage(after, steps, { settled: false });
+  // The page lists them in another order after the restart: the day's rows stay where they were.
+  after = mergeTriage(after, [...steps].reverse(), { settled: false });
+  assert.deepEqual(after.order, read.order, 'A restart does not reorder the day');
   after = mergeTriage(after, steps, { settled: true });
   assert.equal(Object.keys(after.marks).length, 12);
   assert.ok(after.order.includes(s309.id), '#309 keeps its row');

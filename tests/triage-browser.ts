@@ -252,7 +252,7 @@ void app.whenReady().then(async () => {
 
     step = 'kept on disk';
     // A reload keeps the day: g t comes back to Triage, done, every outcome where it was.
-    const kept = await outcomes();
+    const kept = await js<[string, string][]>(`[...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? ''])`);
     // keep-progress: the fixture keeps localStorage across this load, as the app keeps it across a restart. The tab
     // may come back on Triage itself; from the Overview, g t goes there.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session&keep-progress`);
@@ -263,7 +263,10 @@ void app.whenReady().then(async () => {
       await key('t');
     }
     await wait(`!!document.querySelector('${TRIAGE} [data-triage-done]')`);
-    await wait(`${JSON.stringify(kept)}.every((outcome, i) => (document.querySelectorAll('${ROWS}')[i]?.dataset.outcome ?? '') === outcome)`);
+    // Every row keeps its place and its mark. The fixture starts over on reload, so #308 is unmerged again and #309,
+    // the stack's next PR, is no longer on the page: its row reads as moved on.
+    const expected = kept.map(([id, outcome]) => [id, id.endsWith('|#309') ? 'done' : outcome]);
+    await wait(`${JSON.stringify(JSON.stringify(expected))} === JSON.stringify([...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? '']))`);
 
     step = 'narrow';
     // Narrow, the list folds to one line above the card, and opens as a popover.

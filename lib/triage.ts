@@ -114,10 +114,13 @@ export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { sett
   let order = day.order;
   let fresh = day.fresh;
   if (!day.seen || !settled) {
-    // Before the baseline the list follows the page: what left it unhandled is gone, and nothing new is New. Steps
-    // marked New after an earlier baseline today keep their mark while they are listed.
-    const kept = day.order.filter((id) => !here.has(id) && !!day.marks[id]);
-    const next = [...ids, ...kept];
+    // Before the baseline the list follows the page: what left it unhandled is gone, and nothing new is New. Once
+    // anything was handled today, rows already listed keep their place (a restart does not reorder the day) and
+    // what joins goes after them in the page's order. Steps marked New after an earlier baseline keep their mark.
+    const handled = Object.keys(day.marks).length > 0;
+    const kept = day.order.filter((id) => (handled && here.has(id)) || !!day.marks[id]);
+    const listedBefore = new Set(kept);
+    const next = handled ? [...kept, ...ids.filter((id) => !listedBefore.has(id))] : [...ids, ...kept];
     if (next.length !== order.length || next.some((id, i) => id !== order[i])) order = next;
     const listed = new Set(next);
     if (fresh.some((id) => !listed.has(id))) fresh = fresh.filter((id) => listed.has(id));
