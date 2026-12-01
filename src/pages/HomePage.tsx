@@ -843,6 +843,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       window.removeEventListener('gnosis-pr-action-completed', afterPrAction);
     };
   }, [refresh, initialize]);
+  // Browser checks: the queue has not settled while filter edits wait to be saved, since saving them reads it again.
+  useEffect(() => registerSettled('workbench-store', () => (pendingFilters.current ? 'filter edits are waiting to be saved' : true)), []);
   useEffect(() => {
     if (!pendingFilters.current || !auth?.authenticated) return;
     const version = filterVersion.current;

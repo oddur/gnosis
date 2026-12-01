@@ -3192,8 +3192,13 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-metadata-line .queue-meta > .entity-badge[data-entity-kind=repository] { flex-shrink:1; min-width:3em; }
 /* Only defaults: no visible cell, no gap and nothing to click beside Checks; the words stay for assistive technology. */
 .queue-status-line.is-quiet { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-.queue-signals > .queue-checks { flex-shrink:0; min-width:6.5em; margin-left:6px; }
-.queue-comments-cell { display:flex; flex-shrink:0; min-width:3.5em; margin-left:6px; }
+/* Checks and comments are cells of one fixed width each, whatever they say: the signals are right-aligned, so a cell
+   that grew or shrank when sync changed its words would slide the status beside it under a pointer aimed at it (a
+   comment count gaining a digit moved the status icon about 7 px). The checks label is short and ends in an ellipsis
+   if it does not fit; the count shows up to 99+. Both say everything in their tooltip and accessible name. */
+.queue-signals > .queue-checks { flex:0 0 7.5em; width:7.5em; min-width:0; margin-left:6px; }
+.queue-signals > .queue-checks .queue-checks-label { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.queue-comments-cell { display:flex; flex:0 0 3.5em; width:3.5em; margin-left:6px; }
 /* The status cell is 13rem, and a longer status ends in an ellipsis; its tooltip starts with the whole label.
    When the line is short, the time gives way first, then the repository name (which truncates in the middle as
    entity badges do) and the status. The PR badge, the author, checks and comments never truncate (#549).
@@ -3204,9 +3209,9 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   .queue-status-line .pr-review-status > span:not(.sr-only), .queue-status-line .merge-readiness-badge > span, .queue-status-line .merge-readiness-blocked { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .queue-status-line { flex:0 0 auto; }
   .queue-signals > .queue-checks, .queue-comments-cell { margin-left:2px; }
-  .queue-signals > .queue-checks { min-width:0; }
+  /* The checks cell is its icon alone; the comments cell keeps its fixed width, empty or not. */
+  .queue-signals > .queue-checks { flex:0 0 auto; width:auto; }
   .queue-checks-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-  .queue-comments-cell { min-width:0; }
 }
 /* A queue row keeps its height whatever sync reports (#549). Badges appear and disappear and labels change length as
    sync runs; if that changed a row's height, the rows below would move under the pointer, and a click aimed at one

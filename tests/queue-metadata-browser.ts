@@ -25,8 +25,10 @@ void app.whenReady().then(async () => {
       win.webContents.capturePage(rect),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('capturePage did not finish within 10 s')), 10_000)),
     ]);
+  // Screenshots for review, not checks: taken once fonts have loaded and the queue (when there is one) has settled.
   const capture = async (name: string) => {
-    await new Promise((r) => setTimeout(r, 250));
+    await js('document.fonts.ready.then(()=>true)');
+    if (await js('!!document.querySelector(".queue-list")')) await waitSettled(win.webContents, 'queue-list', 5_000).catch(() => {});
     fs.writeFileSync(path.join(os.tmpdir(), `gnosis-queue-metadata-${name}.png`), (await capturePage()).toPNG());
   };
   /**
@@ -66,9 +68,16 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('[data-queue-total=\"60\"]') && !!document.querySelector('.queue-list [data-queue-id] .queue-checks.is-success')");
     // Rows whose status is on screen: those are the ones that watch sync.
     const rows = `[...document.querySelectorAll('.queue-list [data-queue-id]')].filter(row=>{const r=(row.querySelector('.queue-metadata')??row).getBoundingClientRect(),list=document.querySelector('.queue-list').getBoundingClientRect();return r.bottom>Math.max(0,list.top)&&r.top<Math.min(innerHeight,list.bottom)})`;
-    type Row = { id: string; top: number; height: number; status: string };
+    /** A box as [left, top, width, height]. */
+    type Box = [number, number, number, number];
+    type Row = { id: string; top: number; height: number; status: string; cells: Record<string, Box | null> };
+    // The metadata line's cells. Sync changes their words, never their place: the status icon is what a pointer
+    // aims at, and before the checks and comments cells had fixed widths it moved about 7 px when a count changed.
+    const cells = `{line:'.queue-metadata-line',status:'.queue-status-line:not(.is-quiet)',icon:'.queue-status-line:not(.is-quiet) svg',checks:'.queue-checks',comments:'.queue-comments-cell'}`;
     const geometry = () =>
-      js<Row[]>(`${rows}.map(row=>{const r=row.getBoundingClientRect();return {id:row.dataset.queueId,top:r.top,height:r.height,status:row.querySelector('.queue-metadata')?.textContent??''}})`);
+      js<Row[]>(`${rows}.map(row=>{const r=row.getBoundingClientRect();
+        const cells=Object.fromEntries(Object.entries(${cells}).map(([name,selector])=>{const e=row.querySelector('.queue-metadata '+selector);if(!e)return [name,null];const b=e.getBoundingClientRect();return [name,[b.left,b.top,b.width,b.height]]}));
+        return {id:row.dataset.queueId,top:r.top,height:r.height,status:row.querySelector('.queue-metadata')?.textContent??'',cells}})`);
     // GNOSIS_QUEUE_ROW_SHOTS=1 prints the top rows as `QRSHOT <name> <part>/<parts> <base64 PNG part>` lines, for
     // review. Short lines keep other output from splitting them.
     const shot = async (name: string) => {
@@ -107,6 +116,21 @@ void app.whenReady().then(async () => {
           : [];
       });
       assert.deepEqual(moved, [], `${label}: rows keep their place and height`);
+      // Within each row, the metadata cells keep their boxes to half a pixel. The status icon is compared by its left
+      // edge and its middle: a review status and a merge readiness status draw different 14 px icons.
+      const shifted = after.flatMap((row, i) => {
+        const was = before[i];
+        return Object.entries(row.cells).flatMap(([name, box]) => {
+          const old = was.cells[name];
+          if (!box || !old) return [];
+          const deltas = name === 'icon' ? [box[0] - old[0], box[1] + box[3] / 2 - (old[1] + old[3] / 2)] : box.map((v, k) => v - old[k]);
+          return deltas.some((d) => Math.abs(d) > 0.5) ? [`${row.id} ${name}: ${old.map(Math.round).join(' ')} -> ${box.map(Math.round).join(' ')}`] : [];
+        });
+      });
+      assert.deepEqual(shifted, [], `${label}: the status, checks and comments cells hold still`);
+      // Not vacuous: each row's cells were measured, the status icon on at least one row.
+      assert.ok(after.every((row) => row.cells.line && row.cells.checks && row.cells.comments), `${label}: every row has its cells`);
+      assert.ok(after.some((row, i) => row.cells.icon && before[i].cells.icon), `${label}: a status icon was measured before and after`);
     };
     for (const [width, height] of [[1280, 800], [1024, 677], [860, 760], [720, 760]] as const) {
       win.setSize(width, height);
@@ -147,7 +171,8 @@ void app.whenReady().then(async () => {
       resting = null;
       win.webContents.sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
       await wait(`Number(document.querySelector('[data-queue-id="${moved.id}"]')?.getAttribute('aria-posinset'))<${moved.position}`);
-      console.log(`Rows stay in place at ${width}px: ${plain.length} rows, heights ${[...new Set(plain.map((row) => Math.round(row.height)))].join('/')} px.`);
+      // A metadata line of 440 px or less shows the narrow layout (icons only): the log says which this size checked.
+      console.log(`Rows stay in place at ${width}px: ${plain.length} rows, heights ${[...new Set(plain.map((row) => Math.round(row.height)))].join('/')} px, metadata line ${Math.round(plain[0].cells.line?.[2] ?? 0)} px.`);
     }
     win.setSize(1280, 800);
     await wait(`innerWidth===${win.getContentSize()[0]}`);
@@ -198,7 +223,7 @@ void app.whenReady().then(async () => {
     await wait('!!window.firstQueueFrame');
     const first = await js<{ rows: number; checks: { text: string; label: string; stale: boolean }[] }>('window.firstQueueFrame');
     assert.ok(first.checks.length > 0, 'The first queue frame shows check badges: ' + JSON.stringify(first));
-    assert.ok(first.checks.every((check) => !check.text.includes('Checks not loaded')), 'No badge waits for GitHub: ' + JSON.stringify(first.checks));
+    assert.ok(first.checks.every((check) => check.label !== 'Checks not loaded'), 'No badge waits for GitHub: ' + JSON.stringify(first.checks));
     assert.ok(first.checks.every((check) => check.stale && /Last checked/.test(check.label)), 'Old saved status is marked out of date: ' + JSON.stringify(first.checks));
     console.log(`Saved badges in the first queue frame: ${first.checks.length} of ${first.rows} rows.`);
     await loadWorkbenchPage(win, url + '?polish');
@@ -250,7 +275,7 @@ void app.whenReady().then(async () => {
     );
     await js(`document.querySelector('[data-queue-id="signals-4"]').scrollIntoView({block:'center'})`);
     await wait(
-      `document.querySelector('[data-queue-id="signals-4"] .queue-checks')?.textContent.includes('Checks unavailable')`
+      `document.querySelector('[data-queue-id="signals-4"] .queue-checks')?.getAttribute('aria-label')==='Checks unavailable'`
     );
     await js("document.querySelector('.queue-list').scrollTop=0");
     await wait(`!!document.querySelector('[data-queue-id="signals-0"]')`);
@@ -265,11 +290,16 @@ void app.whenReady().then(async () => {
     await capture('expanded');
 
     const calls = await js<number>('window.signalCalls.length');
+    // The refresh reads the queue (counted), the queue renders what it read, and every row on screen has asked for
+    // whatever status it needed: only then is "no new status read" a result rather than a read still on its way.
+    await js(`(()=>{const read=window.electronAPI.workbenchQueue;window.queueReads=0;window.electronAPI.workbenchQueue=(...args)=>{window.queueReads++;return read(...args)}})()`);
     await js("document.querySelector('.queue-toolbar button[aria-label]').click()");
-    await new Promise((r) => setTimeout(r, 400));
+    await wait('window.queueReads>0');
+    for (const key of ['workbench-store', 'queue-list', 'queue-signals']) await waitSettled(win.webContents, key);
     assert.equal(await js('window.signalCalls.length'), calls, 'Queue refresh reuses recent status data');
     win.setSize(1100, 760);
-    await new Promise((r) => setTimeout(r, 150));
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await waitSettled(win.webContents, 'queue-list');
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     win.webContents.setZoomFactor(2);
     await capture('zoom');
