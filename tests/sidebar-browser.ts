@@ -369,45 +369,61 @@ void app.whenReady().then(async () => {
       "window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];" +
         "window.treeDecoration=n=>{const e=window.deepAll('[role=treeitem]').find(e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'')===n);return e?.querySelector('[data-item-section=decoration]')?.textContent.trim()??''};void 0"
     );
+    // Diagnostics for a timed-out wait in this block: one JSON line, `[sidebar-diag]`, with what the page shows and
+    // what the progress store holds for store.ts, and the last keys and progress changes.
+    await js(
+      "window.__diagEvents=[];document.addEventListener('keydown',e=>{window.__diagEvents.push({t:Math.round(performance.now()),key:e.key,target:(e.target&&e.target.tagName)||'',progress:document.querySelector('.local-workspace .changes-progress')?.textContent??''});window.__diagEvents=window.__diagEvents.slice(-10)},true);" +
+        "window.__diag=()=>{const name=e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'');let progress={};try{const s=JSON.parse(localStorage.getItem('gnosis-file-progress:v1')||'{}');const pick=o=>Object.fromEntries(Object.entries(o||{}).filter(([k])=>k.includes('store.ts')));progress={aliases:pick(s.aliases),marks:pick(s.marks)}}catch(e){progress={error:String(e)}}" +
+        "let a=document.activeElement;while(a&&a.shadowRoot&&a.shadowRoot.activeElement)a=a.shadowRoot.activeElement;" +
+        "return JSON.stringify({window:[innerWidth,innerHeight],progress:document.querySelector('.local-workspace .changes-progress')?.textContent??null,rows:window.deepAll('[role=treeitem]').map(e=>({name:name(e),level:e.getAttribute('aria-level'),expanded:e.getAttribute('aria-expanded'),selected:e.getAttribute('aria-selected'),lit:e.getAttribute('data-item-git-status'),decoration:e.querySelector('[data-item-section=decoration]')?.textContent.trim()??'',text:e.textContent.trim().slice(0,80)})),outlines:[...document.querySelectorAll('.local-workspace .diff-outline')].map(e=>e.textContent.trim().slice(0,160)),headers:[...document.querySelectorAll('.local-workspace .changes-file-header')].map(h=>h.textContent.trim().slice(0,60)+(h.querySelector('input[type=checkbox]')?.checked?' [viewed]':'')),active:a?(a.tagName+' '+(a.getAttribute&&(a.getAttribute('aria-label')||a.className||''))).slice(0,120):null,reviewTarget:[...document.querySelectorAll('.local-workspace [data-review-current],.local-workspace [aria-current=true]')].map(e=>e.textContent.trim().slice(0,60)),storeProgress:progress,viewedStore:[...(window.fixtureLocalWork.viewed?.values()??[])],events:window.__diagEvents})};void 0"
+    );
+    const diagWait = async (code: string) => {
+      try {
+        await wait(code);
+      } catch (error) {
+        console.log('[sidebar-diag] ' + (await js<string>('window.__diag()').catch((e: unknown) => JSON.stringify({ diagFailed: String(e) }))));
+        throw error;
+      }
+    };
     await click('.workbench-sidebar [data-local-worktree$="/command-queue"]');
     const localProgress = "document.querySelector('.local-workspace .changes-progress')?.textContent ?? ''";
-    await wait(`${localProgress}.startsWith('0 / 6 files viewed')`);
+    await diagWait(`${localProgress}.startsWith('0 / 6 files viewed')`);
     // The worktree's diff has the PR's structure: the outline names removed symbols too, from the old side.
-    await wait("[...document.querySelectorAll('.local-workspace .diff-outline-summary')].some(e=>e.textContent==='Changes 3 functions')");
-    await wait("window.treeDecoration('gone')!==''");
+    await diagWait("[...document.querySelectorAll('.local-workspace .diff-outline-summary')].some(e=>e.textContent==='Changes 3 functions')");
+    await diagWait("window.treeDecoration('gone')!==''");
     await js("document.querySelector('.local-workspace .commit-diff-stream').focus()");
     // Each V ticks an item (or a file without symbols): the progress or a row's tick changes before the next press.
     const reviewState = `${localProgress} + '|' + window.deepAll('[role=treeitem]').map(e=>(e.querySelector('[data-item-section=decoration]')?.textContent??'')+(e.getAttribute('data-item-git-status')??'')).join(',') + '|' + [...document.querySelectorAll('.local-workspace .diff-outline')].map(e=>e.textContent).join(',')`;
     for (let i = 0; i < 40 && !(await js<boolean>(`${localProgress}.startsWith('6 / 6')`)); i++) {
       const before = await js<string>(reviewState);
       await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'v',bubbles:true,composed:true}))");
-      await wait(`${reviewState} !== ${JSON.stringify(before)}`);
+      await diagWait(`${reviewState} !== ${JSON.stringify(before)}`);
     }
-    await wait(`${localProgress}.startsWith('6 / 6 files viewed')`);
+    await diagWait(`${localProgress}.startsWith('6 / 6 files viewed')`);
     // A file whose last item V ticked is Viewed, and the tree folds its symbol rows once the walk moves on (as for a
     // PR, tests/tree-symbols-browser.ts): its row says Viewed, and its chevron shows the ticks.
-    await wait("window.treeDecoration('store.ts')==='Viewed'");
+    await diagWait("window.treeDecoration('store.ts')==='Viewed'");
     const expandStore =
       "(()=>{const r=window.deepAll('[role=treeitem]').find(e=>(e.getAttribute('aria-label')||'').replace(/[\\u2061-\\u2064\\u200b\\u200c]/g,'')==='store.ts');if(r&&r.getAttribute('aria-expanded')!=='true')r.querySelector('[data-item-section=icon]').click()})()";
     await js(expandStore);
-    await wait("window.treeDecoration('added')==='✓'");
+    await diagWait("window.treeDecoration('added')==='✓'");
     // What was viewed is kept by blob SHA in the app's storage (here, the fixture's), never in the worktree.
-    await wait("[...window.fixtureLocalWork.viewed.values()].some(e=>e.path==='src/symbols/store.ts'&&e.sha==='c'.repeat(40)&&e.kept)");
+    await diagWait("[...window.fixtureLocalWork.viewed.values()].some(e=>e.path==='src/symbols/store.ts'&&e.sha==='c'.repeat(40)&&e.kept)");
     // store.ts is edited on disk: only `added` changes.
     await js("window.fixtureLocalWork.state='disk-2';window.dispatchEvent(new Event('focus'))");
-    await wait("!!document.querySelector('.local-on-disk')");
+    await diagWait("!!document.querySelector('.local-on-disk')");
     await js("document.querySelector('.local-on-disk button').click()");
-    await wait(`!document.querySelector('.local-on-disk') && ${localProgress}.includes('changed')`);
+    await diagWait(`!document.querySelector('.local-on-disk') && ${localProgress}.includes('changed')`);
     // The edit opens the file again; its rows show once it is expanded.
     await js(expandStore);
-    await wait("window.treeDecoration('added').includes('Changed')");
+    await diagWait("window.treeDecoration('added').includes('Changed')");
     // An unchanged symbol keeps its tick (carried over); the rows render together, so they read at once.
     assert.equal(await js("window.treeDecoration('flush')"), '✓', 'an unchanged symbol keeps its tick');
     assert.equal(await js("window.treeDecoration('gone')"), '✓');
-    await wait("window.deepAll('[data-since-start]').some(e=>e.dataset.line==='47')");
+    await diagWait("window.deepAll('[data-since-start]').some(e=>e.dataset.line==='47')");
     assert.ok(await js("[...document.querySelectorAll('.local-workspace .diff-gap-since')].some(e=>e.textContent.includes('Changed since you viewed'))"));
     await js("document.querySelector('.local-workspace .commit-diff-stream').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'y',bubbles:true,composed:true}))");
-    await wait("(()=>{const e=window.deepAll('[data-since-start]').find(e=>e.dataset.line==='47');const r=e?.getBoundingClientRect();return !!r&&r.top>=0&&r.bottom<=innerHeight})()");
+    await diagWait("(()=>{const e=window.deepAll('[data-since-start]').find(e=>e.dataset.line==='47');const r=e?.getBoundingClientRect();return !!r&&r.top>=0&&r.bottom<=innerHeight})()");
     await capture('local-since-viewed');
     // Diff parity: a worktree explanation's diff, pinned to the bytes it was written from, marks the same lines. The
     // fixture's explanation covers store.ts after the edit; the reader viewed the version before it.
