@@ -162,7 +162,6 @@ void app.whenReady().then(async () => {
       // On a miss, print the header's markup so the next failure says why.
       const markup = header?.label === label ? '' : await js<string>(`window.stickyRow(${JSON.stringify(path)}).querySelectorAll('.diff-hunk')[${index}].querySelector(':scope > [data-hunk-header]')?.outerHTML.slice(0,1500)??'none'`);
       assert.equal(header?.label, label, `${surface}: hunk ${index + 1} of ${path} keeps its header: ${JSON.stringify(all)}${markup && `\n${markup}`}`);
-      if (!header) return;
       assert.ok(header.stuck, `${surface}: the header is marked pinned: ${JSON.stringify(header)}`);
       assert.ok(Math.abs(header.offset + 1) <= 1, `${surface}: it sits right under the file header: ${JSON.stringify(header)}`);
       assert.ok(Math.abs(header.fileTop) <= 1, `${surface}: the file header is at the top: ${JSON.stringify(header)}`);
