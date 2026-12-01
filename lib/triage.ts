@@ -1,0 +1,338 @@
+/**
+ * Triage: the guided session (#596) as its own page. One list of what needs you now, grouped Next up, Quick wins and
+ * Decide, beside the selected step's card (components/GuidedSession.tsx). Pure: the steps come from
+ * `sessionSteps(page, { caps: false })`, `now` is an argument, and nothing here reads the clock, storage or the network.
+ * lib/triage-store.ts keeps the day on disk and shares it between windows.
+ *
+ * - **The day.** Outcomes and the selection last until the next morning boundary, the hour snooze's "Tomorrow morning"
+ *   uses (`MORNING_HOUR`). Then the day starts empty: skipped steps come back.
+ * - **A live list, outcomes kept.** The list is always the steps that need you now. A step handled today (merged,
+ *   reviewed, skipped, snoozed, muted) keeps its place and its mark until the day ends, and so does one that left the
+ *   list by itself (it moved on elsewhere). Until Triage is first shown in the day the list simply follows the page;
+ *   after that a step that joins goes to the bottom, marked New, so nothing moves above the selection.
+ * - **Snoozed and muted** steps leave the page. One that comes back the same day (its snooze woke) is open again.
+ * - **Open steps** are on the page and not handled: never acted on, or only opened. They are the sidebar's badge.
+ */
+import type { Park, ParkResult, SessionStep, StepKind, StepOutcome } from './guided-session';
+import type { QueueSignals } from './queue-signals';
+import { MORNING_HOUR } from './snooze';
+import type { ReviewMember } from './workbench';
+
+/** What the list keeps of a step, so a step that left the page still has its row. */
+export interface KeptStep {
+  id: string;
+  url: string;
+  repo: string;
+  number: number;
+  title: string;
+  author: string;
+  kind: StepKind;
+  source: SessionStep['source'];
+  why: string;
+}
+/** What a step's outcome came from, for the done summary's tally. */
+export type TriageAct = 'merged' | 'closed' | 'approved' | 'changes' | 'replied' | 'reviewed';
+export type TriageOutcome = Exclude<StepOutcome, 'open'>;
+export interface TriageMark {
+  outcome: TriageOutcome;
+  at: number;
+  act?: TriageAct;
+  /** What the step's own write came to, as its card says it: "Merged #301.", "Closed #305.". */
+  note?: string;
+  /** A parked step's slow action (a rerun, a branch update), until it resolves. */
+  park?: Park;
+  /** A snoozed or muted step left the page: when it is back, its snooze woke and it is open again. */
+  left?: boolean;
+}
+export interface TriageDay {
+  version: 1;
+  /** The day's start (`triageDayStart`). */
+  day: number;
+  /** Triage was shown today: steps that join from now on go to the bottom, marked New. */
+  seen: boolean;
+  /** Every step listed today, in the order they joined. */
+  order: string[];
+  steps: Partial<Record<string, KeptStep>>;
+  marks: Partial<Record<string, TriageMark>>;
+  /** Steps that joined after Triage was first shown. */
+  fresh: string[];
+  selected?: string;
+  /** Steps whose PR was opened from Triage: a deep step's Approve is one press then. */
+  read: string[];
+  /** What a parked step's action came to, once it resolved. */
+  results: Partial<Record<string, ParkResult>>;
+  /** The open steps when the list was last built, for a window that has not built it yet. */
+  open: number;
+}
+
+/** The start of the Triage day `now` is in: the last morning boundary, on the local calendar. */
+export function triageDayStart(now: number): number {
+  const date = new Date(now);
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), MORNING_HOUR);
+  if (start.getTime() > now) return new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1, MORNING_HOUR).getTime();
+  return start.getTime();
+}
+export const newTriageDay = (now: number): TriageDay => ({ version: 1, day: triageDayStart(now), seen: false, order: [], steps: {}, marks: {}, fresh: [], read: [], results: {}, open: 0 });
+/** The day as it stands at `now`: the same one, or a new day once the morning boundary has passed. */
+export const triageDayAt = (day: TriageDay | undefined, now: number): TriageDay => (day && day.day === triageDayStart(now) ? day : newTriageDay(now));
+
+export function keptStep(step: SessionStep): KeptStep {
+  return { id: step.id, url: step.member.url, repo: step.member.repo, number: step.member.number, title: step.title, author: step.member.author, kind: step.kind, source: step.source, why: step.why };
+}
+const sameKept = (a: KeptStep | undefined, b: KeptStep) =>
+  !!a && a.url === b.url && a.repo === b.repo && a.number === b.number && a.title === b.title && a.author === b.author && a.kind === b.kind && a.source === b.source && a.why === b.why;
+const setAside = (outcome: TriageOutcome | undefined) => outcome === 'snoozed' || outcome === 'muted';
+
+/** The outcome a step shows: its mark, or Moved once it left the page by itself. Undefined: open. */
+export function shownOutcome(mark: TriageMark | undefined, live: boolean): StepOutcome | undefined {
+  const outcome = mark?.outcome;
+  if (setAside(outcome)) return outcome;
+  return live ? outcome : 'done';
+}
+const isOpen = (mark: TriageMark | undefined, live: boolean) => {
+  const outcome = shownOutcome(mark, live);
+  return live && (outcome === undefined || outcome === 'opened');
+};
+
+/**
+ * The day with the page's steps merged in: new steps join (at the bottom, marked New, once Triage was shown), kept
+ * rows are refreshed, and a snoozed step that came back is open again. The same object when nothing changed, so a
+ * status tick writes nothing.
+ */
+export function mergeTriage(day: TriageDay, live: readonly SessionStep[]): TriageDay {
+  const ids = live.map((step) => step.id);
+  const here = new Set(ids);
+  let order = day.order;
+  let fresh = day.fresh;
+  if (!day.seen) {
+    // Before Triage is shown the list follows the page: what left it unhandled is gone, and nothing is New.
+    const kept = day.order.filter((id) => !here.has(id) && !!day.marks[id]);
+    const next = [...ids, ...kept];
+    if (next.length !== order.length || next.some((id, i) => id !== order[i])) order = next;
+    if (fresh.length) fresh = [];
+  } else {
+    const known = new Set(day.order);
+    const joined = ids.filter((id) => !known.has(id));
+    if (joined.length) {
+      order = [...day.order, ...joined];
+      fresh = [...day.fresh, ...joined];
+    }
+  }
+  let steps = day.steps;
+  const listed = new Set(order);
+  const stale = Object.keys(steps).filter((id) => !listed.has(id));
+  if (stale.length || live.some((step) => !sameKept(steps[step.id], keptStep(step)))) {
+    steps = Object.fromEntries(Object.entries(steps).filter(([id]) => listed.has(id)));
+    for (const step of live) steps[step.id] = sameKept(steps[step.id], keptStep(step)) ? steps[step.id] : keptStep(step);
+  }
+  let marks = day.marks;
+  for (const [id, mark] of Object.entries(day.marks)) {
+    if (!mark || !setAside(mark.outcome)) continue;
+    if (!here.has(id) && !mark.left) marks = { ...marks, [id]: { ...mark, left: true } };
+    // Its snooze woke, or it was unmuted: it needs you again.
+    else if (here.has(id) && mark.left) marks = without(marks, id);
+  }
+  const open = order.filter((id) => isOpen(marks[id], here.has(id))).length;
+  if (order === day.order && fresh === day.fresh && steps === day.steps && marks === day.marks && open === day.open) return day;
+  return { ...day, order, fresh, steps, marks, open };
+}
+
+export type TriageGroup = SessionStep['source'] | 'new';
+export const TRIAGE_GROUP_LABEL: Readonly<Record<TriageGroup, string>> = { next: 'Next up', more: 'Quick wins', decide: 'Decide', new: 'New' };
+const GROUPS: readonly TriageGroup[] = ['next', 'more', 'decide', 'new'];
+export interface TriageEntry {
+  id: string;
+  kept: KeptStep;
+  /** On the page now. */
+  live: boolean;
+  /** Undefined: open. */
+  outcome?: StepOutcome;
+  open: boolean;
+  /** Joined after Triage was first shown today. */
+  fresh: boolean;
+  group: TriageGroup;
+}
+/** The list as it shows: Next up, Quick wins, Decide, then the steps that joined later, each group in joining order. */
+export function triageEntries(day: TriageDay, live: ReadonlySet<string>): TriageEntry[] {
+  const fresh = new Set(day.fresh);
+  const entries = day.order.flatMap((id): TriageEntry[] => {
+    const kept = day.steps[id];
+    if (!kept) return [];
+    const here = live.has(id);
+    const mark = day.marks[id];
+    const outcome = shownOutcome(mark, here);
+    return [{ id, kept, live: here, ...(outcome ? { outcome } : {}), open: isOpen(mark, here), fresh: fresh.has(id), group: fresh.has(id) ? 'new' : kept.source }];
+  });
+  return GROUPS.flatMap((group) => entries.filter((entry) => entry.group === group));
+}
+export const openCount = (entries: readonly Pick<TriageEntry, 'open'>[]) => entries.filter((entry) => entry.open).length;
+
+/**
+ * The open step after `from`, in list order, else the first open one before it: where the selection goes after an
+ * action. Undefined when nothing is open: Triage is done.
+ */
+export function nextOpen(entries: readonly Pick<TriageEntry, 'id' | 'open'>[], from: string | undefined): string | undefined {
+  const at = entries.findIndex((entry) => entry.id === from);
+  const after = entries.slice(at + 1).find((entry) => entry.open && entry.id !== from);
+  return (after ?? entries.slice(0, Math.max(0, at)).find((entry) => entry.open && entry.id !== from))?.id;
+}
+/** The selected step as the page shows it: the saved selection while it is listed, else the first open step. */
+export function selectedEntry(day: Pick<TriageDay, 'selected'>, entries: readonly TriageEntry[]): TriageEntry | undefined {
+  return entries.find((entry) => entry.id === day.selected) ?? (day.selected === undefined ? entries.find((entry) => entry.open) : undefined);
+}
+
+export const markTriage = (day: TriageDay, id: string, mark: TriageMark): TriageDay => ({ ...day, marks: { ...day.marks, [id]: mark } });
+export const selectTriage = (day: TriageDay, id: string | undefined): TriageDay => {
+  if (day.selected === id) return day;
+  const next: TriageDay = { ...day };
+  if (id === undefined) delete next.selected;
+  else next.selected = id;
+  return next;
+};
+/** The record without `id`. */
+export const without = <T>(record: Partial<Record<string, T>>, id: string): Partial<Record<string, T>> => Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
+/** Triage was shown: the list holds from here, and steps that join are New. */
+export const seeTriage = (day: TriageDay): TriageDay => (day.seen ? day : { ...day, seen: true });
+
+export interface TallyLine {
+  key: TriageAct | 'snoozed' | 'muted' | 'skipped' | 'moved';
+  count: number;
+  text: string;
+}
+/**
+ * Today's tally, for the done summary: what was merged, reviewed, answered and closed from Triage, what was snoozed,
+ * muted or skipped, and what moved on elsewhere (it left the list while still open). Lines with nothing are left out.
+ */
+export function triageTally(day: Pick<TriageDay, 'marks'>, entries: readonly TriageEntry[]): TallyLine[] {
+  const count = { merged: 0, reviewed: 0, replied: 0, closed: 0, snoozed: 0, muted: 0, skipped: 0, moved: 0 };
+  for (const entry of entries) {
+    const mark = day.marks[entry.id];
+    const act = mark?.act;
+    if (act === 'merged' || act === 'closed' || act === 'replied') count[act]++;
+    else if (act === 'approved' || act === 'changes' || act === 'reviewed') count.reviewed++;
+    else if (entry.outcome === 'snoozed' || entry.outcome === 'muted' || entry.outcome === 'skipped') count[entry.outcome]++;
+    else if (entry.outcome === 'done') count.moved++;
+  }
+  const words: [TallyLine['key'], number, string][] = [
+    ['merged', count.merged, 'merged'],
+    ['reviewed', count.reviewed, 'reviewed'],
+    ['replied', count.replied, count.replied === 1 ? 'reply sent' : 'replies sent'],
+    ['closed', count.closed, 'closed'],
+    ['snoozed', count.snoozed, 'snoozed'],
+    ['muted', count.muted, 'muted'],
+    ['skipped', count.skipped, 'skipped'],
+    ['moved', count.moved, 'moved on elsewhere'],
+  ];
+  return words.filter(([, n]) => n > 0).map(([key, n, text]) => ({ key, count: n, text: `${n} ${text}` }));
+}
+
+/**
+ * What is likely to land next, for the done summary: your open PRs that are approved and whose checks are running for
+ * their head, at most `limit`, the nearest to done first. Status read for an older head does not count.
+ */
+export function likelyToLand(
+  members: readonly Pick<ReviewMember, 'url' | 'number' | 'title' | 'author' | 'headSha' | 'state' | 'merged' | 'isDraft'>[],
+  statusOf: (member: { url: string }) => Pick<QueueSignals, 'headSha' | 'checks' | 'readiness'> | undefined,
+  login: string,
+  limit = 3
+): { url: string; number: number; title: string; running: number; total: number }[] {
+  const me = login.toLowerCase();
+  const seen = new Set<string>();
+  const found: { url: string; number: number; title: string; running: number; total: number }[] = [];
+  for (const member of members) {
+    if (seen.has(member.url) || member.author.toLowerCase() !== me || member.state !== 'open' || member.merged || member.isDraft) continue;
+    seen.add(member.url);
+    const signals = statusOf(member);
+    if (!signals || signals.headSha !== member.headSha || signals.checks.state !== 'pending' || signals.readiness?.reviewDecision !== 'APPROVED') continue;
+    found.push({ url: member.url, number: member.number, title: member.title, running: signals.checks.running ?? 0, total: signals.checks.total });
+  }
+  return found.sort((a, b) => a.running / Math.max(1, a.total) - b.running / Math.max(1, b.total)).slice(0, limit);
+}
+
+// ── On disk ──
+
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []);
+const KINDS: readonly StepKind[] = ['reply', 'changes', 'review', 'rereview', 'merge', 'fix', 'decide'];
+const SOURCES: readonly SessionStep['source'][] = ['next', 'more', 'decide'];
+const OUTCOMES: readonly TriageOutcome[] = ['done', 'skipped', 'snoozed', 'muted', 'parked', 'opened'];
+const ACTS: readonly TriageAct[] = ['merged', 'closed', 'approved', 'changes', 'replied', 'reviewed'];
+function readKept(id: string, value: unknown): KeptStep | undefined {
+  if (!isRecord(value)) return;
+  const { url, repo, number, title, author, kind, source, why } = value;
+  if (typeof url !== 'string' || typeof repo !== 'string' || typeof number !== 'number' || typeof title !== 'string') return;
+  if (!KINDS.includes(kind as StepKind) || !SOURCES.includes(source as SessionStep['source'])) return;
+  return { id, url, repo, number, title, author: typeof author === 'string' ? author : '', kind: kind as StepKind, source: source as SessionStep['source'], why: typeof why === 'string' ? why : '' };
+}
+function readPark(value: unknown): Park | undefined {
+  if (!isRecord(value)) return;
+  const { action, headSha, at, running } = value;
+  if ((action !== 'rerun-failed' && action !== 'update-branch') || typeof headSha !== 'string' || typeof at !== 'number') return;
+  return { action, headSha, at, ...(running === true ? { running: true } : {}) };
+}
+function readMark(value: unknown): TriageMark | undefined {
+  if (!isRecord(value) || !OUTCOMES.includes(value.outcome as TriageOutcome) || typeof value.at !== 'number') return;
+  const park = readPark(value.park);
+  return {
+    outcome: value.outcome as TriageOutcome,
+    at: value.at,
+    ...(ACTS.includes(value.act as TriageAct) ? { act: value.act as TriageAct } : {}),
+    ...(typeof value.note === 'string' ? { note: value.note } : {}),
+    ...(park ? { park } : {}),
+    ...(value.left === true ? { left: true } : {}),
+  };
+}
+function readResult(value: unknown): ParkResult | undefined {
+  if (!isRecord(value) || (value.outcome !== 'done' && value.outcome !== 'open') || typeof value.text !== 'string') return;
+  if (!['neutral', 'danger', 'success', 'attention'].includes(value.tone as string)) return;
+  return { outcome: value.outcome, tone: value.tone as ParkResult['tone'], text: value.text };
+}
+
+export const serializeTriage = (day: TriageDay): string => JSON.stringify(day);
+/**
+ * A saved day, read back. Fail closed: anything that is not a day of this version, or a day that has ended, reads
+ * as a new day; a row or mark that does not read is dropped, never guessed.
+ */
+export function parseTriage(text: string | null | undefined, now: number): TriageDay {
+  let value: unknown;
+  try {
+    value = text ? JSON.parse(text) : undefined;
+  } catch {
+    value = undefined;
+  }
+  if (!isRecord(value) || value.version !== 1 || typeof value.day !== 'number' || value.day !== triageDayStart(now)) return newTriageDay(now);
+  const steps: Record<string, KeptStep> = {};
+  if (isRecord(value.steps))
+    for (const [id, kept] of Object.entries(value.steps)) {
+      const read = readKept(id, kept);
+      if (read) steps[id] = read;
+    }
+  const order = [...new Set(strings(value.order))].filter((id) => id in steps);
+  const listed = new Set(order);
+  const marks: Record<string, TriageMark> = {};
+  if (isRecord(value.marks))
+    for (const [id, mark] of Object.entries(value.marks)) {
+      const read = readMark(mark);
+      if (read && listed.has(id)) marks[id] = read;
+    }
+  const results: Record<string, ParkResult> = {};
+  if (isRecord(value.results))
+    for (const [id, result] of Object.entries(value.results)) {
+      const read = readResult(result);
+      if (read && listed.has(id)) results[id] = read;
+    }
+  const selected = typeof value.selected === 'string' && listed.has(value.selected) ? value.selected : undefined;
+  return {
+    version: 1,
+    day: value.day,
+    seen: value.seen === true,
+    order,
+    steps: Object.fromEntries(order.map((id) => [id, steps[id]])),
+    marks,
+    fresh: strings(value.fresh).filter((id) => listed.has(id)),
+    ...(selected ? { selected } : {}),
+    read: strings(value.read).filter((id) => listed.has(id)),
+    results,
+    open: typeof value.open === 'number' && Number.isFinite(value.open) && value.open >= 0 ? Math.floor(value.open) : 0,
+  };
+}

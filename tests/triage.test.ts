@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { SessionStep } from '../lib/guided-session';
+import {
+  likelyToLand,
+  markTriage,
+  mergeTriage,
+  newTriageDay,
+  nextOpen,
+  openCount,
+  parseTriage,
+  seeTriage,
+  selectTriage,
+  selectedEntry,
+  serializeTriage,
+  triageDayAt,
+  triageDayStart,
+  triageEntries,
+  triageTally,
+  type TriageDay,
+} from '../lib/triage';
+import { readTriage, resetTriageStore, triageKey, updateTriage } from '../lib/triage-store';
+import { MORNING_HOUR } from '../lib/snooze';
+
+/** Triage (lib/triage.ts): the live list with kept outcomes, New at the bottom, the day, the badge and the disk. */
+
+// Local time, so the morning boundary is the snooze presets' 9:00 wherever the tests run.
+const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
+const NOW = at(1, 10);
+const step = (n: number, source: SessionStep['source'] = 'next', kind: SessionStep['kind'] = source === 'decide' ? 'decide' : 'review') =>
+  ({
+    id: `${source}|${n}|#${n}`,
+    source,
+    kind,
+    title: `PR ${n}`,
+    why: `why ${n}`,
+    member: { url: `https://github.com/o/r/pull/${n}`, repo: 'o/r', number: n, author: 'sam' },
+  }) as unknown as SessionStep;
+const ids = (day: TriageDay, live: readonly SessionStep[]) => triageEntries(day, new Set(live.map((each) => each.id))).map((entry) => entry.id);
+
+void test('the day starts at the morning boundary, and a new day forgets the old one', () => {
+  assert.equal(MORNING_HOUR, 9);
+  assert.equal(triageDayStart(at(1, 10)), at(1, 9));
+  assert.equal(triageDayStart(at(1, 9)), at(1, 9), 'The boundary itself starts the day');
+  assert.equal(triageDayStart(at(2, 8, 59)), at(1, 9), 'Before 9:00 is still yesterday');
+  const day = markTriage(mergeTriage(newTriageDay(NOW), [step(1)]), step(1).id, { outcome: 'skipped', at: NOW });
+  assert.equal(triageDayAt(day, at(2, 8)), day, 'The same day until the next morning');
+  const tomorrow = triageDayAt(day, at(2, 9));
+  assert.deepEqual([tomorrow.order, tomorrow.marks, tomorrow.day], [[], {}, at(2, 9)], 'Skipped steps come back the next day');
+  assert.equal(parseTriage(serializeTriage(day), at(2, 9, 30)).order.length, 0, 'A saved day that ended reads as a new one');
+});
+
+void test('before Triage is shown the list follows the page; after, new steps join at the bottom, marked New', () => {
+  let day = mergeTriage(newTriageDay(NOW), [step(1), step(2, 'more'), step(3, 'decide')]);
+  // A step that leaves the page before Triage was shown is simply gone; one that comes in takes its place in order.
+  day = mergeTriage(day, [step(4), step(1), step(3, 'decide')]);
+  assert.deepEqual(ids(day, [step(4), step(1), step(3, 'decide')]), [step(4).id, step(1).id, step(3, 'decide').id]);
+  assert.deepEqual(day.fresh, [], 'Nothing is New before Triage was shown');
+  day = seeTriage(day);
+  day = selectTriage(day, step(1).id);
+  // Shown: a new Next up step joins at the bottom, under New, never above the selection.
+  const live = [step(5), step(4), step(1), step(3, 'decide')];
+  day = mergeTriage(day, live);
+  const entries = triageEntries(day, new Set(live.map((each) => each.id)));
+  assert.deepEqual(entries.map((entry) => [entry.id, entry.group]), [[step(4).id, 'next'], [step(1).id, 'next'], [step(3, 'decide').id, 'decide'], [step(5).id, 'new']]);
+  assert.ok(entries.findIndex((entry) => entry.id === step(5).id) > entries.findIndex((entry) => entry.id === day.selected), 'Never above the selection');
+  assert.equal(mergeTriage(day, live), day, 'Nothing changed: the same day, so nothing is written');
+});
+
+void test('handled steps keep their place and mark; one that left by itself moved on; a woken snooze is open again', () => {
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), [step(1), step(2), step(3), step(4)]));
+  day = markTriage(day, step(1).id, { outcome: 'done', at: NOW, act: 'merged', note: 'Merged #1.' });
+  day = markTriage(day, step(2).id, { outcome: 'snoozed', at: NOW });
+  day = markTriage(day, step(4).id, { outcome: 'opened', at: NOW });
+  // #1 merged and #2 snoozed leave the page; #3 leaves by itself; #4 was only opened.
+  const live = [step(4)];
+  day = mergeTriage(day, live);
+  const entries = triageEntries(day, new Set(live.map((each) => each.id)));
+  assert.deepEqual(entries.map((entry) => [entry.kept.number, entry.outcome ?? 'open', entry.open]), [[1, 'done', false], [2, 'snoozed', false], [3, 'done', false], [4, 'opened', true]]);
+  assert.equal(day.open, 1, 'The badge counts open steps: an opened step still needs you');
+  assert.equal(openCount(entries), 1);
+  assert.deepEqual(triageTally(day, entries).map((line) => line.text), ['1 merged', '1 snoozed', '1 moved on elsewhere']);
+  // The snooze woke: #2 is on the page again, and open.
+  const back = [step(2), step(4)];
+  day = mergeTriage(day, back);
+  assert.equal(day.marks[step(2).id], undefined);
+  assert.equal(triageEntries(day, new Set(back.map((each) => each.id))).find((entry) => entry.kept.number === 2)?.open, true);
+  assert.equal(day.open, 2);
+});
+
+void test('the selection moves to the next open step after an action, and is the first open one by default', () => {
+  const live = [step(1), step(2), step(3)];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  const entries = () => triageEntries(day, new Set(live.map((each) => each.id)));
+  assert.equal(selectedEntry(day, entries())?.id, step(1).id, 'No selection yet: the first open step');
+  day = markTriage(day, step(2).id, { outcome: 'skipped', at: NOW });
+  assert.equal(nextOpen(entries(), step(1).id), step(3).id, 'A skipped step is passed over');
+  assert.equal(nextOpen(entries(), step(3).id), step(1).id, 'After the last, the first open one before it');
+  day = markTriage(markTriage(day, step(1).id, { outcome: 'done', at: NOW }), step(3).id, { outcome: 'muted', at: NOW });
+  assert.equal(nextOpen(entries(), step(3).id), undefined, 'Nothing open: done');
+  assert.equal(selectedEntry(day, entries()), undefined, 'The done summary shows');
+  day = selectTriage(day, step(2).id);
+  assert.equal(selectedEntry(day, entries())?.id, step(2).id, 'A handled step can still be selected');
+});
+
+void test('on disk: a saved day reads back as it was; anything else reads as a new day, never a guess', () => {
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), [step(1), step(2, 'decide')]));
+  day = selectTriage(markTriage(day, step(1).id, { outcome: 'parked', at: NOW, park: { action: 'rerun-failed', headSha: 'h', at: NOW } }), step(2, 'decide').id);
+  day = { ...day, read: [step(1).id], results: { [step(2, 'decide').id]: { outcome: 'open', tone: 'danger', text: 'Still failing.' } } };
+  assert.deepEqual(parseTriage(serializeTriage(day), NOW), day);
+  for (const bad of [null, '', 'not json', '[]', '{"version":2}', JSON.stringify({ ...day, day: 'x' })]) assert.deepEqual(parseTriage(bad, NOW), newTriageDay(NOW), String(bad));
+  // A broken row or mark is dropped; the rest stays.
+  const broken = JSON.parse(serializeTriage(day)) as Record<string, Record<string, unknown>>;
+  broken.steps[step(2, 'decide').id] = { title: 3 };
+  broken.marks[step(1).id] = { ...(broken.marks[step(1).id] as Record<string, unknown>), outcome: 'exploded' };
+  const read = parseTriage(JSON.stringify(broken), NOW);
+  assert.deepEqual(read.order, [step(1).id]);
+  assert.deepEqual(read.marks, {});
+  assert.equal(read.selected, undefined, 'A selection of a dropped row is dropped');
+});
+
+void test('the store: per account, a write starts from what is saved, and an unchanged day writes nothing', () => {
+  const saved = new Map<string, string>();
+  let writes = 0;
+  const store = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { writes++; saved.set(key, value); } };
+  resetTriageStore();
+  updateTriage('Sam', (day) => mergeTriage(day, [step(1)]), NOW, store);
+  assert.equal(writes, 1);
+  assert.ok(saved.has(triageKey('sam')), 'Keyed per account, case-insensitively');
+  // Another window wrote a mark: this window's next write keeps it.
+  const other = markTriage(parseTriage(saved.get(triageKey('sam')), NOW), step(1).id, { outcome: 'skipped', at: NOW });
+  saved.set(triageKey('sam'), serializeTriage(other));
+  updateTriage('sam', (day) => selectTriage(day, step(1).id), NOW, store);
+  assert.equal(parseTriage(saved.get(triageKey('sam')), NOW).marks[step(1).id]?.outcome, 'skipped');
+  // The skip made the open count 0: the merge after it writes that, and the next one finds nothing to change.
+  updateTriage('sam', (day) => mergeTriage(day, [step(1)]), NOW, store);
+  assert.equal(parseTriage(saved.get(triageKey('sam')), NOW).open, 0);
+  const before = writes;
+  updateTriage('sam', (day) => mergeTriage(day, [step(1)]), NOW, store);
+  assert.equal(writes, before, 'Nothing changed: nothing written');
+  assert.equal(readTriage('lena', NOW, store).order.length, 0, 'Another account has its own day');
+  resetTriageStore();
+});
+
+void test('likely to land: your approved PRs with checks running for their head', () => {
+  const pr = (n: number, over: Record<string, unknown> = {}) => ({ url: `u${n}`, number: n, title: `PR ${n}`, author: 'me', headSha: 'h', state: 'open' as const, merged: false, isDraft: false, ...over });
+  const signals = (running: number, over: Record<string, unknown> = {}) => ({ headSha: 'h', checks: { state: 'pending' as const, passed: 10 - running, running, total: 10 }, readiness: { reviewDecision: 'APPROVED' }, ...over });
+  const status: Record<string, ReturnType<typeof signals>> = { u1: signals(6), u2: signals(1), u3: signals(2, { headSha: 'old' }), u4: signals(2, { readiness: { reviewDecision: 'REVIEW_REQUIRED' } }), u5: signals(3) };
+  const likely = likelyToLand([pr(1), pr(2), pr(3), pr(4), pr(5, { author: 'lena' })], (member) => status[member.url] as never, 'me');
+  assert.deepEqual(likely.map((each) => [each.number, each.running]), [[2, 1], [1, 6]], 'Nearest to done first; old heads, unapproved and others’ PRs are not');
+});

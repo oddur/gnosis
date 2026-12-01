@@ -186,6 +186,8 @@ void test('steps: Next up, then the quick wins it had no room for, then the deci
   const many = sessionSteps({ next: { items: [item(1, 'review')] }, decide: Array.from({ length: 110 }, (_, n) => decision(100 + n)) });
   assert.equal(many.filter((step) => step.source === 'decide').length, 10);
   assert.equal(runScope(many, 110), '1 + 10 of 110 decisions');
+  // Triage's list has no run caps: every decision is a step.
+  assert.equal(sessionSteps({ next: { items: [item(1, 'review')] }, decide: Array.from({ length: 110 }, (_, n) => decision(100 + n)) }, { caps: false }).filter((step) => step.source === 'decide').length, 110);
 });
 
 void test('facts: checks always, the wait, reviewers, files; what is not read says so', () => {

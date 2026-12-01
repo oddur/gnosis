@@ -63,18 +63,21 @@ export const DECIDE_IN_RUN = 10;
 /**
  * Next up's items, then the quick wins it had no room for, then the decisions, at most `QUICK_IN_RUN` and
  * `DECIDE_IN_RUN` of each, in the Overview's order. Each PR once: a step whose PR an earlier step lists is left out.
+ * Triage's list (lib/triage.ts) is always what needs you now, so it passes `caps: false` and takes them all.
  */
-export function sessionSteps(page: { next: Pick<MorningPage['next'], 'items'> & Partial<Pick<MorningPage['next'], 'overflow'>>; decide: MorningPage['decide'] }): SessionStep[] {
+export function sessionSteps(page: { next: Pick<MorningPage['next'], 'items'> & Partial<Pick<MorningPage['next'], 'overflow'>>; decide: MorningPage['decide'] }, { caps = true }: { caps?: boolean } = {}): SessionStep[] {
+  const quick = caps ? QUICK_IN_RUN : Infinity;
+  const decide = caps ? DECIDE_IN_RUN : Infinity;
   const steps: SessionStep[] = page.next.items.map((item) => nextStep(item, 'next'));
   const listed = new Set(steps.flatMap((step) => step.urls));
   for (const item of page.next.overflow ?? []) {
-    if (steps.filter((step) => step.source === 'more').length >= QUICK_IN_RUN) break;
+    if (steps.filter((step) => step.source === 'more').length >= quick) break;
     if (item.urls.some((url) => listed.has(url))) continue;
     steps.push(nextStep(item, 'more'));
     for (const url of item.urls) listed.add(url);
   }
   for (const item of page.decide) {
-    if (steps.filter((step) => step.source === 'decide').length >= DECIDE_IN_RUN) break;
+    if (steps.filter((step) => step.source === 'decide').length >= decide) break;
     if (listed.has(item.member.url)) continue;
     steps.push({ id: stepId(item.id, item.member), source: 'decide', kind: 'decide', row: item.row, member: item.member, title: item.member.title, why: item.label, urls: [item.member.url], check: item.check, decide: item });
   }
