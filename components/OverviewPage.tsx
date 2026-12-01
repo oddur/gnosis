@@ -38,7 +38,7 @@
  */
 import { LocalPrBadge } from './LocalPrBadge';
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { AlertCircle, ArrowDown, ArrowUp, ChevronRight, ListChecks, MessageSquare, Play, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, ChevronRight, ListChecks, MessageSquare, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
 import { useOverview } from '../lib/use-overview';
@@ -101,13 +101,27 @@ import { RepositoryIcon } from './RepositoryAppearance';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
 import { Button } from './ui/button';
 import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } from './GuidedSession';
+import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
-import { decideEvidence, heldForkRuns, plainText, runScope, sessionSteps, settlePark, type DepthContext, type Park, type ParkAction, type ParkResult, type SessionStep, type StepOutcome } from '../lib/guided-session';
-import { answerSessionRequests, peekSessionState, publishSession, takeSessionRequest, type SessionRequest } from '../lib/session-store';
+import { decideEvidence, heldForkRuns, plainText, sessionSteps, settlePark, type DepthContext, type Park, type ParkAction, type ParkResult, type SessionStep, type StepOutcome } from '../lib/guided-session';
+import { openedFromTriage, publishSession } from '../lib/session-store';
+import { likelyToLand, markTriage, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
+import { updateTriage, useTriageDay } from '../lib/triage-store';
+import { snoozeChoiceLabel } from '../lib/snooze';
+import type { WorkspaceTab } from '../lib/navigation-history';
 import { toast } from './ui/toast';
 
 export interface OverviewPageProps {
-  queue: Pick<WorkbenchQueue, 'items' | 'sync' | 'readStates' | 'starredItems' | 'starredPrs'>;
+  queue: Pick<WorkbenchQueue, 'items' | 'sync' | 'readStates' | 'starredItems' | 'starredPrs' | 'snoozedPrs'>;
+  /**
+   * The page this shows: the Overview, or Triage, the guided session's list and card (lib/triage.ts). One instance
+   * shows either, so both read the same lanes and status.
+   */
+  page?: 'overview' | 'triage';
+  /** Opens Triage: Next up's "Triage · N". */
+  onTriage?: () => void;
+  /** Opens a PR in this tab at its Summary or Changes, the way Triage opens one. False when it is not in the queue. */
+  onOpenHere?: (url: string, tab: Extract<WorkspaceTab, 'summary' | 'changes'>, focus?: 'unviewed-file') => boolean;
   login: string | null;
   /** The status store scope, the signed-in account. */
   scope: string | null;
@@ -211,37 +225,11 @@ interface RowRef {
   also?: boolean;
 }
 
-/** A guided session's run (#596): its steps as they were when it started, where it is, and what happened to each. */
-interface GuidedRun {
-  steps: SessionStep[];
-  index: number;
-  outcomes: Partial<Record<string, StepOutcome>>;
-  /** Steps whose PR was opened from the session (O, D, Summary, Deep review): a deep step's Approve is one press then. */
-  read?: Partial<Record<string, true>>;
-  open: boolean;
-  /** Steps parked while a slow action runs, by id; each leaves once it resolves. */
-  parked?: Partial<Record<string, Park>>;
-  /** What each resolved park came to, by id. */
-  results?: Partial<Record<string, ParkResult>>;
-  /** What a step's own merge or close came to, as its card says it: "Merged #301.", "Closed #305.". */
-  notes?: Partial<Record<string, string>>;
-  /** Stacks whose base merged in this run: their next step joins the run after the merged one (`after`), once it shows. */
-  follow?: { subject: string; after: string; at: number }[];
-}
-/** The run outlives the page: the app keeps one Overview, but bringing its tab back can mount the page anew. */
-let keptSession: GuidedRun | null = null;
 /**
- * Back or Next from a PR's session bar, applied to a run: back to the PR's step, or on to the one after it. A PR
- * finished where it was opened (a review, or every change viewed) moved on in this run.
+ * Triage's steps as this app last saw them on the page, by id: a step that left the page (merged, snoozed) keeps its
+ * full card for the rest of the run. After a restart only its row is kept (lib/triage.ts, `KeptStep`).
  */
-function answerRequest(run: GuidedRun | null, request: SessionRequest, url: string): GuidedRun | null {
-  if (!run) return run;
-  const at = run.steps.findIndex((step) => step.member.url === url);
-  if (at < 0) return run;
-  const finished = peekSessionState()?.finished.has(url);
-  const outcomes = finished ? { ...run.outcomes, [run.steps[at].id]: 'done' as const } : run.outcomes;
-  return { ...run, outcomes, open: true, index: request === 'next' ? at + 1 : at };
-}
+const seenSteps = new Map<string, SessionStep>();
 
 export function OverviewPage(props: OverviewPageProps) {
   const { queue, login, scope, authenticated, hasRepositories, loading, refreshing, visible, live, keyboard, teamRequests, excluded, error, onDismissError, setup, onRepositories, onConnect, onModel } = props;
@@ -285,112 +273,107 @@ export function OverviewPage(props: OverviewPageProps) {
     () => morningPage({ model: view, now, login: account ?? '', signals: view.statusOf, rereviewLines: extras.rereviewLines, replies: extras.replies, hidden: closing, starred }),
     [view, now, account, extras.rereviewLines, extras.replies, closing, starred]
   );
-  // A guided session (#596): one run through Next up, then the decisions. It walks the steps as they were when it
-  // started; the page's live steps say which have moved on (they left the page).
-  const liveSteps = useMemo(() => sessionSteps(morning), [morning]);
-  const liveById = useMemo(() => new Map(liveSteps.map((step) => [step.id, step])), [liveSteps]);
-  // Kept outside the page too (`keptSession`): bringing the Overview tab back can mount the page anew.
-  const [session, setSessionState] = useState<GuidedRun | null>(() => {
-    // A Back or Next that came while the page was not mounted: the bar brought this tab forward to answer it.
-    const waiting = takeSessionRequest();
-    if (waiting) keptSession = answerRequest(keptSession, waiting.request, waiting.url);
-    return keptSession;
-  });
-  const setSession = useCallback((update: GuidedRun | null | ((value: GuidedRun | null) => GuidedRun | null)) => {
-    keptSession = typeof update === 'function' ? update(keptSession) : update;
-    setSessionState(keptSession);
-  }, []);
-  // A PR the session opened shows where it is in the run, and its way back and on (components/SessionBar.tsx).
-  const running = session && session.index < session.steps.length ? session : null;
-  const sessionKey = running ? `${running.index}|${running.steps.map((step) => step.id).join(' ')}` : '';
+  // Triage (lib/triage.ts): the guided session (#596) as its own page. Next up, then the quick wins it had no room
+  // for, then the decisions, without a run's caps. The day's outcomes and selection are on disk, shared per account
+  // by every window (lib/triage-store.ts); the page's steps are merged in as they change.
+  const triage = props.page === 'triage';
+  const liveSteps = useMemo(() => sessionSteps(morning, { caps: false }), [morning]);
+  const liveById = useMemo(() => {
+    for (const step of liveSteps) seenSteps.set(step.id, step);
+    return new Map(liveSteps.map((step) => [step.id, step]));
+  }, [liveSteps]);
+  const savedDay = useTriageDay(account);
+  const dayStart = triageDayStart(now);
+  const day = useMemo<TriageDay | undefined>(() => (account ? triageDayAt(savedDay, dayStart) : undefined), [account, savedDay, dayStart]);
+  // Merge only once the page has its PRs: a list built from a half-read page would mark the rest New.
+  const listReady = authenticated && !loading && queue.items.length > 0;
+  const shown = triage && visible;
   useEffect(() => {
-    if (!running) {
+    if (!account || !listReady) return;
+    // Shown: the list holds from here, and what joins later is New.
+    updateTriage(account, (value) => {
+      const merged = mergeTriage(value, liveSteps);
+      return shown ? seeTriage(merged) : merged;
+    });
+  }, [account, listReady, liveSteps, savedDay, shown]);
+  const entries = useMemo(() => (day ? triageEntries(day, new Set(liveById.keys())) : []), [day, liveById]);
+  const openSteps = openCount(entries);
+  const selected = day ? selectedEntry(day, entries) : undefined;
+  const writeDay = useCallback(
+    (change: (value: TriageDay) => TriageDay) => {
+      if (account) updateTriage(account, change);
+    },
+    [account]
+  );
+  // The selection after an action: the next open step after this one, else the done summary.
+  const latestEntries = useRef(entries);
+  latestEntries.current = entries;
+  const advance = useCallback(
+    (from: string) => writeDay((value) => selectTriage(value, nextOpen(latestEntries.current.map((entry) => (entry.id === from ? { ...entry, open: false } : entry)), from))),
+    [writeDay]
+  );
+  const select = useCallback((id: string | undefined) => writeDay((value) => selectTriage(value, id)), [writeDay]);
+  const moveTriage = (direction: 1 | -1) => {
+    if (!entries.length) return;
+    const at = selected ? entries.findIndex((entry) => entry.id === selected.id) : -1;
+    const to = at < 0 ? (direction > 0 ? 0 : entries.length - 1) : Math.max(0, Math.min(entries.length - 1, at + direction));
+    select(entries[to].id);
+  };
+  const mark = useCallback(
+    (id: string, outcome: StepOutcome, act?: TriageAct, extra: { note?: string; park?: Park } = {}) => {
+      if (outcome === 'open') return;
+      writeDay((value) => markTriage(value, id, { outcome, at: Date.now(), ...(act ? { act } : {}), ...extra }));
+    },
+    [writeDay]
+  );
+  // A PR Triage opened shows the Triage bar: where it is in the list, and the way back and on (components/TriageBar.tsx).
+  const barKey = account ? JSON.stringify(entries.map((entry) => [entry.id, entry.kept.title, entry.open])) : '';
+  useEffect(() => {
+    if (!account) {
       publishSession(null);
       return;
     }
-    publishSession({
-      index: running.index,
-      steps: running.steps.map((step) => ({ id: step.id, url: step.member.url, number: step.member.number, title: step.title, why: step.why })),
-    });
-    // `sessionKey` is what the published steps depend on: a status tick that changes no step publishes nothing.
-  }, [sessionKey]);
-  useEffect(
-    () =>
-      // Back and Next from a PR's session bar while the page is mounted, applied to the kept run at once.
-      answerSessionRequests((request, url) => setSession((value) => answerRequest(value, request, url))),
-    [setSession]
-  );
-  // A slow action started from the session (rerun failed checks, update the branch) parks its step: the session
-  // moves on at once, and the step comes back, with its result, once GitHub shows one (`settlePark`).
+    publishSession({ account, steps: latestEntries.current.map((entry) => ({ id: entry.id, url: entry.kept.url, number: entry.kept.number, title: entry.kept.title, why: entry.kept.why, open: entry.open })) });
+    // `barKey` is what the published steps depend on: a status tick that changes no step publishes nothing.
+  }, [account, barKey]);
+  const latestSelected = useRef(selected?.id);
+  latestSelected.current = selected?.id;
+  // A slow action started from Triage (rerun failed checks, update the branch) parks its step: Triage moves on at once,
+  // and the step is open again, with its result, once GitHub shows one (`settlePark`).
   const parkStep = useCallback(
-    (step: SessionStep, action: ParkAction) =>
-      setSession((value) => {
-        if (!value || !value.steps.some((each) => each.id === step.id)) return value;
-        const head = liveById.get(step.id)?.member.headSha ?? step.member.headSha;
+    (step: SessionStep, action: ParkAction) => {
+      const head = liveById.get(step.id)?.member.headSha ?? step.member.headSha;
+      writeDay((value) => {
         // A park started again drops the result of the last one.
-        const results = Object.fromEntries(Object.entries(value.results ?? {}).filter(([id]) => id !== step.id));
-        const here = value.steps[value.index]?.id === step.id;
-        return {
-          ...value,
-          outcomes: { ...value.outcomes, [step.id]: 'parked' },
-          parked: { ...value.parked, [step.id]: { action, headSha: head, at: Date.now() } },
-          results,
-          index: here ? value.index + 1 : value.index,
-        };
-      }),
-    [setSession, liveById]
-  );
-  // A merge or close confirmed from a step: the step moved, its card says what happened, and the session goes on by
-  // itself, as after an approval or a reply. A stack's merged base brings the stack's next step into the run.
-  const finishStep = useCallback(
-    (step: SessionStep, note: string, stack: boolean) =>
-      setSession((value) => {
-        if (!value) return value;
-        const at = value.steps.findIndex((each) => each.id === step.id);
-        if (at < 0) return value;
-        return {
-          ...value,
-          outcomes: { ...value.outcomes, [step.id]: 'done' },
-          notes: { ...value.notes, [step.id]: note },
-          ...(stack ? { follow: [...(value.follow ?? []), { subject: step.row.item.subject.id, after: step.id, at: Date.now() }] } : {}),
-          index: value.index === at ? at + 1 : value.index,
-        };
-      }),
-    [setSession]
-  );
-  useEffect(() => {
-    if (!session?.follow?.length) return;
-    setSession((value) => {
-      if (!value?.follow?.length) return value;
-      let steps = value.steps;
-      let index = value.index;
-      const follow = value.follow.filter((wait) => {
-        const found = liveSteps.find((step) => step.row.item.subject.id === wait.subject && !steps.some((each) => each.id === step.id));
-        if (!found) return true;
-        const after = steps.findIndex((each) => each.id === wait.after);
-        // Right after the merged step while the session has just moved on from it, so the stack is walked bottom to
-        // top; after the current step once the reader has gone further.
-        const fresh = Date.now() - wait.at < 15_000 && index === after + 1;
-        const at = after >= 0 && (fresh || after >= index) ? after + 1 : index + 1;
-        steps = [...steps.slice(0, at), found, ...steps.slice(at)];
-        if (at <= index && !fresh) index += 1;
-        return false;
+        return markTriage({ ...value, results: without(value.results, step.id) }, step.id, { outcome: 'parked', at: Date.now(), park: { action, headSha: head, at: Date.now() } });
       });
-      return follow.length === value.follow.length ? value : { ...value, steps, index, follow };
-    });
-  }, [liveSteps, session?.follow, setSession]);
+      if (latestSelected.current === step.id) advance(step.id);
+    },
+    [writeDay, liveById, advance]
+  );
+  // A merge or close confirmed from a step: the step moved, its card says what happened, and Triage goes on by itself,
+  // as after an approval or a reply. A stack's next PR joins the list at the bottom, marked New.
+  const finishStep = useCallback(
+    (step: SessionStep, note: string, act: TriageAct) => {
+      mark(step.id, 'done', act, { note });
+      if (latestSelected.current === step.id) advance(step.id);
+    },
+    [mark, advance]
+  );
   const announced = useRef(new Set<string>());
+  const parkKey = day ? JSON.stringify(Object.entries(day.marks).filter(([, value]) => value?.park)) : '';
   useEffect(() => {
-    const parked = session?.parked;
-    if (!parked || !Object.keys(parked).length) return;
+    if (!day || !parkKey) return;
     const settled: Partial<Record<string, ParkResult>> = {};
     const going: Partial<Record<string, Park>> = {};
     let changed = false;
-    for (const [id, park] of Object.entries(parked)) {
-      if (!park) continue;
+    for (const [id, value] of Object.entries(day.marks)) {
+      if (value?.outcome !== 'parked' || !value.park) continue;
+      const park = value.park;
       const step = liveById.get(id);
       // A step that left the page moved on: its park has nothing left to wait for.
       if (!step) {
+        settled[id] = { outcome: 'done', tone: 'success', text: 'It left your list.' };
         changed = true;
         continue;
       }
@@ -398,41 +381,46 @@ export function OverviewPage(props: OverviewPageProps) {
       if ('result' in next) {
         settled[id] = next.result;
         changed = true;
-      } else {
+      } else if (next.park !== park) {
         going[id] = next.park;
-        if (next.park !== park) changed = true;
+        changed = true;
       }
     }
     if (!changed) return;
-    setSession((value) => {
-      if (!value) return value;
-      // A resolved step is back on your list, or moved on when its action came to that.
-      const outcomes = Object.fromEntries(
-        Object.entries(value.outcomes).flatMap(([id, outcome]): [string, StepOutcome][] => {
-          if (!(id in parked) || going[id]) return outcome ? [[id, outcome]] : [];
-          return settled[id]?.outcome === 'done' ? [[id, 'done']] : [];
-        })
-      );
-      return { ...value, outcomes, parked: going, results: { ...value.results, ...settled } };
+    writeDay((value) => {
+      let marks = { ...value.marks };
+      for (const [id, park] of Object.entries(going)) {
+        const kept = marks[id];
+        if (park && kept) marks[id] = { ...kept, park };
+      }
+      // A resolved step is open again, or moved on when its action came to that.
+      for (const [id, result] of Object.entries(settled)) {
+        if (result?.outcome === 'done') marks[id] = { outcome: 'done', at: Date.now() };
+        else if (result) marks = without(marks, id);
+      }
+      const results = { ...value.results };
+      for (const [id, result] of Object.entries(settled)) if (result) results[id] = result;
+      return { ...value, marks, results };
     });
     // The step comes back: a toast says what its action came to, with the way back to it.
     for (const [id, result] of Object.entries(settled)) {
-      const at = session.steps.findIndex((step) => step.id === id);
-      const key = `${id}@${parked[id]?.at}`;
-      if (!result || at < 0 || announced.current.has(key)) continue;
+      const kept = day.steps[id];
+      const key = `${id}@${day.marks[id]?.park?.at}`;
+      if (!result || !kept || announced.current.has(key) || !liveById.has(id)) continue;
       announced.current.add(key);
       const toastId = toast.add({
         type: result.tone === 'success' ? 'success' : result.tone === 'danger' ? 'error' : 'info',
-        title: `#${session.steps[at].member.number}: ${result.text}`,
-        actionProps: { children: 'Show', onClick: () => { toast.close(toastId); setSession((value) => value && { ...value, index: at, open: true }); } },
+        title: `#${kept.number}: ${result.text}`,
+        actionProps: { children: 'Show', onClick: () => { toast.close(toastId); select(id); callbacks.current.onTriage?.(); } },
       });
     }
-  }, [session?.parked, liveById, view, now, setSession]);
+  }, [parkKey, liveById, view, now, writeDay, select]);
+  // The selected step's card: as the page has it now, or as this app last saw it.
+  const currentStep = selected ? (liveById.get(selected.id) ?? seenSteps.get(selected.id)) : undefined;
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
   // association from the status read.
   const [sessionPaths, setSessionPaths] = useState<Partial<Record<string, readonly string[] | null>>>({});
-  const currentStep = session?.open && session.index < session.steps.length ? (liveById.get(session.steps[session.index].id) ?? session.steps[session.index]) : undefined;
-  const pathsKey = currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? `${currentStep.member.url}@${currentStep.member.headSha}` : undefined;
+  const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? `${currentStep.member.url}@${currentStep.member.headSha}` : undefined;
   useEffect(() => {
     if (!pathsKey || !currentStep || sessionPaths[pathsKey] !== undefined) return;
     // Optional in test fixtures that mock no file list: then no path rule fires.
@@ -455,17 +443,6 @@ export function OverviewPage(props: OverviewPageProps) {
     const association = view.statusOf(step.member)?.authorAssociation;
     return { ...(paths ? { paths } : {}), ...(association ? { authorAssociation: association } : {}) };
   };
-  // The end's "Go through the N still on your list": a new run of those steps, as the page has them now.
-  const restartSession = (ids: string[]) =>
-    setSession((value) => {
-      const steps = ids.flatMap((id) => {
-        const step = liveById.get(id) ?? value?.steps.find((each) => each.id === id);
-        return step ? [step] : [];
-      });
-      return steps.length ? { steps, index: 0, outcomes: {}, open: true } : value;
-    });
-  const startSession = () =>
-    setSession((value) => (value && value.index < value.steps.length ? { ...value, open: true } : { steps: liveSteps, index: 0, outcomes: {}, open: true }));
   // Which PRs are starred, for the row menus' Star and Unstar: one string, so a sync tick that changes no star keeps
   // the row actions, and with them every memoized row, as they were.
   const starKey = (queue.starredPrs ?? []).map((entry) => entry.member.url).sort().join(' ');
@@ -701,7 +678,8 @@ export function OverviewPage(props: OverviewPageProps) {
         return snooze(id);
       },
     },
-    { enabled: visible && keyboard }
+    // Triage has its own keys, on its root (components/GuidedSession.tsx).
+    { enabled: visible && keyboard && !triage }
   );
   const onRowKeyDown = useCallback(
     (event: ReactKeyboardEvent) => {
@@ -781,7 +759,7 @@ export function OverviewPage(props: OverviewPageProps) {
     window.electronAPI.performPrAction(request).then(
       (result) => {
         toast.add({ type: 'success', title: result.message });
-        if (step) finishStep(step, `Closed #${member.number}.`, false);
+        if (step) finishStep(step, `Closed #${member.number}.`, 'closed');
         callbacks.current.onRefresh();
       },
       (cause: unknown) => {
@@ -827,7 +805,7 @@ export function OverviewPage(props: OverviewPageProps) {
   // The session's step card draws its primary action as Next up's row does: Merge and Rerun act in place; anything
   // else opens the PR, at the depth the step suggests.
   const sessionAction = (step: SessionStep): ReactNode | undefined => {
-    const merged = (number: number) => finishStep(step, `Merged #${number}.`, step.row.kind === 'stack');
+    const merged = (number: number) => finishStep(step, `Merged #${number}.`, 'merged');
     if (step.kind === 'merge') return <MergeAction row={step.row} actions={actions} session onMerged={merged} />;
     // A decision: merge it when it can merge (the Overview's merge rule, unchanged); closing is the step's other way.
     if (step.kind === 'decide' && step.row.merge) return <MergeAction row={step.row} actions={actions} session onMerged={merged} />;
@@ -925,8 +903,14 @@ export function OverviewPage(props: OverviewPageProps) {
     await window.electronAPI.submitReview({ prUrl: member.url, headSha: member.headSha, baseSha: member.baseSha, baseBranch: member.baseBranch, event, body, comments: [] });
     actions.refresh();
   };
+  // Triage opens a PR in this tab, at Summary or Changes; the PR's Triage bar comes back here.
+  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file') => {
+    openedFromTriage(url);
+    if (callbacks.current.onOpenHere?.(url, tab, focus)) return true;
+    return false;
+  };
   const openFromSession = (step: SessionStep, where: SessionOpen) => {
-    if (where === 'review' || where === 'summary' || where === 'update') setSession((value) => value && { ...value, read: { ...value.read, [step.id]: true } });
+    if (where === 'review' || where === 'summary' || where === 'update') writeDay((value) => (value.read.includes(step.id) ? value : { ...value, read: [...value.read, step.id] }));
     if (where === 'github' || where === 'github-checks') {
       void window.electronAPI.openExternal(where === 'github' ? step.member.url : `${step.member.url}/checks`);
       return;
@@ -934,10 +918,33 @@ export function OverviewPage(props: OverviewPageProps) {
     // A deep review opens Changes; a summary, conflicts and threads open the PR's Summary, where readiness and its
     // actions are.
     // An update opens Changes at the first file not viewed since: Gnosis has no since-your-review diff of its own.
-    const base = prTarget(step.member.url, where === 'review' || where === 'update' ? 'changes' : 'summary');
+    const tab = where === 'review' || where === 'update' ? 'changes' : 'summary';
+    if (openHere(step.member.url, tab, where === 'update' ? 'unviewed-file' : undefined)) return;
+    const base = prTarget(step.member.url, tab);
     const target = (base && where === 'update' ? { ...base, focus: 'unviewed-file' as const } : base) ?? step.row.target;
     actions.open(step.row, target);
   };
+  const openKept = (kept: KeptStep) => {
+    if (openHere(kept.url, 'summary')) return;
+    const target = prTarget(kept.url, 'summary');
+    if (target) void navigation?.openTarget?.(target).catch(() => {});
+  };
+  // Nothing left open: today's tally, what is snoozed until when, and what is likely to land next.
+  const snoozedLines: DoneLine[] = triage
+    ? entries.flatMap((entry) => {
+        if (entry.outcome !== 'snoozed') return [];
+        const saved = queue.snoozedPrs?.find((each) => each.member.url === entry.kept.url);
+        return [{ id: entry.id, number: entry.kept.number, title: entry.kept.title, text: saved ? snoozeChoiceLabel(saved, now) : 'snoozed' }];
+      })
+    : [];
+  const likelyLines: DoneLine[] = triage
+    ? likelyToLand(queue.items.flatMap((item) => item.subject.members), view.statusOf, account ?? '').map((pr) => ({ id: pr.url, number: pr.number, title: pr.title, text: `${pr.running} of ${pr.total} checks running` }))
+    : [];
+  const handled = entries.length - openSteps;
+  const selectedMark = selected ? day?.marks[selected.id] : undefined;
+  const selectedResult = selected ? day?.results[selected.id] : undefined;
+  const triageRoot = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(triageRoot, triage && visible && ready);
   const body = !authenticated ? (
     <div className="overview-state">
       <p>Connect GitHub to see what needs you across your repositories.</p>
@@ -961,38 +968,42 @@ export function OverviewPage(props: OverviewPageProps) {
           <Button size="sm" variant="outline" onClick={setup}>Getting started</Button>
         </div>
       )}
-      {session?.open ? (
-        <GuidedSession
-          steps={session.steps}
-          live={liveById}
-          index={session.index}
-          outcomes={session.outcomes}
-          read={session.read ?? {}}
-          notes={session.notes ?? {}}
-          onRestart={restartSession}
-          parked={session.parked ?? {}}
-          results={session.results ?? {}}
-          depthContext={sessionDepthContext}
-          login={account ?? ''}
-          now={now}
-          statusOf={view.statusOf}
-          since={extras.since.events}
-          rereviewLines={extras.rereviewLines}
-          replies={extras.replies}
-          renderAction={sessionAction}
-          renderSecondary={sessionSecondary}
-          snooze={sessionSnooze}
-          mute={sessionMute}
-          renderPrAction={sessionPrAction}
-          about={sessionAbout}
-          reply={sessionReply}
-          approve={sessionApprove}
-          renderIdentity={sessionIdentity}
-          onOpen={openFromSession}
-          onIndex={(index) => setSession((value) => value && { ...value, index })}
-          onOutcome={(id, outcome) => setSession((value) => value && { ...value, outcomes: { ...value.outcomes, [id]: outcome } })}
-          onExit={() => setSession((value) => value && (value.index >= value.steps.length ? null : { ...value, open: false }))}
-        />
+      {triage ? (
+        <div className="triage" ref={triageRoot} data-triage data-narrow={narrow || undefined}>
+          <GuidedSession
+            step={currentStep}
+            {...(selected && !currentStep ? { kept: selected.kept } : {})}
+            gone={!!selected && !selected.live}
+            outcome={selected?.outcome}
+            {...(selectedMark?.note ? { note: selectedMark.note } : {})}
+            read={!!selected && !!day?.read.includes(selected.id)}
+            {...(selectedMark?.park ? { park: selectedMark.park } : {})}
+            {...(selectedResult ? { result: selectedResult } : {})}
+            list={<TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} />}
+            done={<TriageDone tally={day ? triageTally(day, entries) : []} snoozed={snoozedLines} likely={likelyLines} />}
+            depthContext={sessionDepthContext}
+            login={account ?? ''}
+            now={now}
+            statusOf={view.statusOf}
+            since={extras.since.events}
+            rereviewLines={extras.rereviewLines}
+            replies={extras.replies}
+            renderAction={sessionAction}
+            renderSecondary={sessionSecondary}
+            snooze={sessionSnooze}
+            mute={sessionMute}
+            renderPrAction={sessionPrAction}
+            about={sessionAbout}
+            reply={sessionReply}
+            approve={sessionApprove}
+            renderIdentity={sessionIdentity}
+            onOpen={openFromSession}
+            onOpenKept={openKept}
+            onMove={moveTriage}
+            onAdvance={advance}
+            onOutcome={(id, outcome, act) => mark(id, outcome, act)}
+          />
+        </div>
       ) : (
       <div className="morning">
         {/* Only when something is starred: with no stars, the page starts at Next up. */}
@@ -1009,11 +1020,11 @@ export function OverviewPage(props: OverviewPageProps) {
           </MorningSection>
         )}
         <MorningSection section="next" count={counts.next}
-          action={liveSteps.length > 0 && (
-            <Button size="xs" variant="outline" className="morning-session-start" data-session-start onClick={startSession}
-              title={session && session.index < session.steps.length ? 'Go on with the session where you left it' : 'Go through Next up one at a time, then the quick merges and reruns it had no room for, then the decisions: what changed, what blocks each, and the next step'}>
-              <Play size={12} aria-hidden="true" />
-              {session && session.index < session.steps.length ? `Resume · ${session.index + 1} of ${session.steps.length}` : `Start · ${runScope(liveSteps, morning.decide.length)}`}
+          action={(openSteps > 0 || liveSteps.length > 0) && (
+            <Button size="xs" variant="outline" className="morning-session-start" data-session-start data-triage-start onClick={() => callbacks.current.onTriage?.()}
+              title="Open Triage: Next up one at a time, then the quick merges and reruns it had no room for, then the decisions. What changed, what blocks each, and the next step · g t">
+              Triage · {openSteps}
+              <ArrowRight size={12} aria-hidden="true" />
             </Button>
           )}
           empty={morning.starredHolds.next ? 'Nothing else needs you right now.' : 'Nothing needs you right now.'}
@@ -1073,22 +1084,26 @@ export function OverviewPage(props: OverviewPageProps) {
       <ClosePrDialog member={closingPr} onClose={() => setClosingPr(null)} onConfirm={confirmClose} />
     </>
   );
-  const announcement = useCountAnnouncement(counts, visible && authenticated && !loading);
+  const announcement = useCountAnnouncement(counts, visible && !triage && authenticated && !loading);
   return (
     // The keyboard help is given once, on the region, not on every row.
     <div className="overview" ref={root} aria-labelledby="overview-title" aria-describedby="overview-keyboard-help" role="region">
       <div className="queue-toolbar overview-toolbar">
         <div>
-          <h1 id="overview-title">Overview</h1>
+          <h1 id="overview-title">{triage ? 'Triage' : 'Overview'}</h1>
           {/* Plain text with links: count changes are announced once, by the polite region below. */}
-          <p className="overview-briefing" data-overview-briefing>
+          {triage ? (
+            <p className="overview-since" data-triage-summary>
+              {!ready ? 'What needs you now, one PR at a time.' : openSteps ? `${openSteps} open${handled ? ` · ${handled} handled today` : ''}` : entries.length ? `Nothing open · ${handled} handled today` : 'Nothing needs you right now.'}
+            </p>
+          ) : <p className="overview-briefing" data-overview-briefing>
             {ready ? (
               <Sentence parts={morning.briefing.parts} onCount={(count) => showRows(count.urls, { line: count.line })} />
             ) : (
               'What you can act on now, across your repositories.'
             )}
-          </p>
-          {ready && (since || extras.since.from > 0) && (
+          </p>}
+          {!triage && ready && (since || extras.since.from > 0) && (
             <p className="overview-since" data-overview-since>{since || `Nothing new ${sinceLabel(extras.since.from, now).toLowerCase()}`}</p>
           )}
         </div>

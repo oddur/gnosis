@@ -4,7 +4,7 @@ import {
   History, Inbox, Layers, LayoutList, Lightbulb, ListChecks, MessageSquare,
   MessageSquarePlus, MessagesSquare, Network, NotebookPen, RefreshCw, RotateCcw, Settings, Star, UserRound, VolumeX, AlarmClock,
   CircleX, Eye, GitCompareArrows, GitMerge, GitMergeConflict, LayoutDashboard, MessageSquareWarning, Bot,
-  BellRing, GitPullRequestClosed, Hourglass,
+  BellRing, GitPullRequestClosed, Hourglass, ListTodo,
   type LucideIcon,
 } from 'lucide-react';
 import type { WorkspaceTab } from './navigation-history';
@@ -46,6 +46,8 @@ export const workbenchIcons = {
   snoozed: AlarmClock,
   refresh: RefreshCw,
   overview: LayoutDashboard,
+  // Triage: the guided session's list of what needs you now, one step at a time.
+  triage: ListTodo,
   activity: Activity,
   localChanges: FolderGit2,
   setup: RotateCcw,

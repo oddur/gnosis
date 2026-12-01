@@ -7,14 +7,14 @@ import type { WorkbenchQueue } from './workbench';
 import type { WorkspaceTabEntry } from './workspace-tabs';
 import type { SearchDestination } from './command-search';
 
-type Listing = { kind: 'queue' | 'saved' | 'muted' | 'snoozed' | 'overview'; filters: QueueFilters; query: string };
+type Listing = { kind: 'queue' | 'saved' | 'muted' | 'snoozed' | 'overview' | 'triage'; filters: QueueFilters; query: string };
 export type WorkspaceListingRequest = Listing | { destination: Extract<SearchDestination, { kind: 'home' }> };
 export interface WorkspaceListingCount {
   count: number;
   unread: boolean;
 }
-const fromHome = (home: Pick<HomeLocation, 'savedView' | 'muted' | 'snoozed' | 'overview' | 'filters' | 'savedQuery'>): Listing => ({
-  kind: home.overview ? 'overview' : home.muted ? 'muted' : home.snoozed ? 'snoozed' : home.savedView ? 'saved' : 'queue',
+const fromHome = (home: Pick<HomeLocation, 'savedView' | 'muted' | 'snoozed' | 'overview' | 'triage' | 'filters' | 'savedQuery'>): Listing => ({
+  kind: home.triage ? 'triage' : home.overview ? 'overview' : home.muted ? 'muted' : home.snoozed ? 'snoozed' : home.savedView ? 'saved' : 'queue',
   filters: home.filters,
   query: home.savedQuery,
 });
@@ -61,7 +61,7 @@ function resolveListing(request: WorkspaceListingRequest, queue: WorkbenchQueue)
     return view ? { kind: 'queue', filters: view.draft, query: '' } : undefined;
   }
   if (target.repo) filters = normalizeQueueFilters({ repo: target.repo });
-  else if (target.section && target.section !== 'saved' && target.section !== 'muted' && target.section !== 'snoozed') {
+  else if (target.section && target.section !== 'saved' && target.section !== 'muted' && target.section !== 'snoozed' && target.section !== 'triage') {
     filters = {
       ...filters,
       involvement:
@@ -72,7 +72,7 @@ function resolveListing(request: WorkspaceListingRequest, queue: WorkbenchQueue)
     };
   }
   return {
-    kind: target.section === 'overview' ? 'overview' : target.section === 'saved' ? 'saved' : target.section === 'muted' ? 'muted' : target.section === 'snoozed' ? 'snoozed' : 'queue',
+    kind: target.section === 'overview' ? 'overview' : target.section === 'triage' ? 'triage' : target.section === 'saved' ? 'saved' : target.section === 'muted' ? 'muted' : target.section === 'snoozed' ? 'snoozed' : 'queue',
     filters,
     query: '',
   };
@@ -92,6 +92,8 @@ export function countWorkspaceListing(
   if (!listing) return;
   // The Overview counts work for you. With none, or before its lanes are built, its title has no count.
   if (listing.kind === 'overview') return overviewActions ? { count: overviewActions, unread: false } : undefined;
+  // Triage's count is its sidebar badge, not a tab title's.
+  if (listing.kind === 'triage') return undefined;
   const urls = new Set<string>();
   const unread = new Set<string>();
   const isUnread = (url: string, fallback = false) => {

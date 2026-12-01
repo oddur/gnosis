@@ -325,7 +325,7 @@ export function restoreWorkspaceTabs(value: unknown, account: string): Workspace
         return [];
       if (
         d.section !== undefined &&
-        !['response', 'all', 'requested', 'updated', 'stacks', 'saved', 'starred', 'snoozed', 'muted', 'overview'].includes(d.section)
+        !['response', 'all', 'requested', 'updated', 'stacks', 'saved', 'starred', 'snoozed', 'muted', 'overview', 'triage'].includes(d.section)
       )
         return [];
       if (

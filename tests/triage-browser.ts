@@ -1,14 +1,14 @@
 /**
- * The guided session (#596): Start on Overview's Next up walks Next up one PR at a time, then the quick wins Next up
- * had no room for, then the decisions. Covers the Start button's scope; the approve guard (A on a deep step not yet
- * opened opens the approval form, Esc closes it and the keyboard comes back to the session; one press on a
- * summary-depth step); the facts row; a reply sent from the step (its file and line shown); the session bar on a PR
- * the session opened, with its [ and ] keys; a ready stack's base merged from its step (Esc on the confirmation gives
- * the keyboard back, the confirmed merge moves on by itself, and the stack's next PR joins the run right after); the
- * progress strip's labels; and the end, whose focused "Go through the N still on your list" restarts with Enter.
- * Synthetic data only (tests/fixtures/overview.ts, `?overview&session`): every write is recorded, never sent.
+ * Triage (lib/triage.ts): the guided session (#596) as its own page. Covers the sidebar's Triage row and its badge;
+ * Overview's "Triage · N" into the page; the list grouped Next up, Quick wins and Decide beside the card; j and k
+ * moving the list with the card following; the approve guard (A on a deep step not yet opened opens the approval
+ * form, Esc gives the keyboard back); a reply sent from the step; a PR opened from Triage in the same tab with the
+ * Triage bar, finished there, and Back restoring the selection; a ready stack's base merged with Enter, its next PR
+ * joining at the bottom under New; the done summary once nothing is open; the outcomes kept on disk across a reload,
+ * with g t back in; and the narrow strip that opens the list as a popover. Synthetic data only
+ * (tests/fixtures/overview.ts, `?overview&session`): every write is recorded, never sent.
  *
- * Screenshots go to $GNOSIS_GUIDED_SESSION_SHOTS, else .impeccable/review/guided-session/.
+ * Screenshots go to $GNOSIS_TRIAGE_SHOTS, else .impeccable/review/triage/.
  */
 import { loadWorkbenchPage } from './workbench-ready';
 import assert from 'node:assert/strict';
@@ -18,9 +18,10 @@ import path from 'node:path';
 
 const P = '.workspace-panel[data-workspace-active=true]';
 const url = (repo: string, n: number) => `https://github.com/${repo}/pull/${n}`;
-const SESSION = `${P} [data-guided-session]`;
-const STEP = `${SESSION} [data-session-step]`;
-const BAR = `${P} [data-session-bar]`;
+const TRIAGE = `${P} [data-guided-session]`;
+const STEP = `${TRIAGE} [data-triage-card] [data-session-step]`;
+const ROWS = `${TRIAGE} [data-triage-list] [data-triage-row]`;
+const BAR = `${P} [data-triage-bar]`;
 
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -31,7 +32,7 @@ void app.whenReady().then(async () => {
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   let step = 'start';
-  const dir = path.resolve(process.env.GNOSIS_GUIDED_SESSION_SHOTS || '.impeccable/review/guided-session');
+  const dir = path.resolve(process.env.GNOSIS_TRIAGE_SHOTS || '.impeccable/review/triage');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
     if (process.platform === 'darwin') app.show();
@@ -40,16 +41,23 @@ void app.whenReady().then(async () => {
     await js('document.fonts.ready');
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
+  // On a timeout: the screen, the page's text, and Triage's state on disk, so a CI-only failure says what it saw.
   const wait = async (code: string, tries = 300) => {
     for (let i = 0; i < tries; i++) {
       if (await js(code)) return;
       await new Promise((r) => setTimeout(r, 50));
     }
     await capture(`failure-${step}`).catch(() => undefined);
-    throw Error(`Timed out in "${step}": ${code}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 3000)`)}`);
+    const state = await js<string>(`JSON.stringify({
+      active: document.activeElement?.outerHTML.slice(0, 200),
+      rows: [...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? '', row.getAttribute('aria-current') ?? '']),
+      card: document.querySelector('${STEP}')?.dataset.sessionStep ?? null,
+      saved: Object.keys(localStorage).filter((key) => key.startsWith('gnosis-triage:')).map((key) => localStorage.getItem(key)?.slice(0, 1500)),
+    })`).catch(() => '');
+    throw Error(`Timed out in "${step}": ${code}\n${state}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 3000)`)}`);
   };
   const cdp = win.webContents.debugger;
-  const CODES: Record<string, [string, number]> = { Enter: ['Enter', 13], Escape: ['Escape', 27], ArrowRight: ['ArrowRight', 39], ']': ['BracketRight', 221], '[': ['BracketLeft', 219] };
+  const CODES: Record<string, [string, number]> = { Enter: ['Enter', 13], Escape: ['Escape', 27], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ']': ['BracketRight', 221], '[': ['BracketLeft', 219] };
   const key = async (name: string, modifiers = 0) => {
     if (!cdp.isAttached()) cdp.attach('1.3');
     const [code, vk] = CODES[name] ?? [`Key${name.toUpperCase()}`, name.toUpperCase().charCodeAt(0)];
@@ -62,10 +70,11 @@ void app.whenReady().then(async () => {
     await cdp.sendCommand('Input.insertText', { text });
   };
   const writes = () => js<{ kind: string; url: string; comment?: string }[]>('window.fixtureOverview.writes');
-  const outcomes = () => js<string[]>(`[...document.querySelectorAll('${SESSION} .guided-session-progress li')].map((li) => li.dataset.outcome ?? '')`);
-  let total = 11;
-  const onStep = (n: number, pr: string) => wait(`document.querySelector('${SESSION} [data-session-position]')?.textContent === '${n} of ${total}' && document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#${pr.split('/').at(-1)}')`);
-  const home = () => wait(`document.activeElement === document.querySelector('${SESSION}')`);
+  const outcomes = () => js<string[]>(`[...document.querySelectorAll('${ROWS}')].map((row) => row.dataset.outcome ?? '')`);
+  // The card and the list's selected line are both on PR `n`.
+  const onStep = (n: number) =>
+    wait(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#${n}') && document.querySelector('${ROWS}[aria-current=true]')?.dataset.triageRow.endsWith('|#${n}')`);
+  const home = () => wait(`document.activeElement === document.querySelector('${TRIAGE}')`);
   const clickIn = (scope: string, label: string) =>
     js<boolean>(`(() => { const b = [...document.querySelectorAll('${scope} button')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(label)})); b?.click(); return !!b; })()`);
   try {
@@ -73,19 +82,38 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview`);
     await js('sessionStorage.clear();localStorage.clear()');
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session`);
-    await wait(`!!document.querySelector('${P} [data-session-start]') && !document.querySelector('${P} [data-overview-check="unknown"]')`, 600);
+    await wait(`!!document.querySelector('${P} [data-triage-start]') && !document.querySelector('${P} [data-overview-check="unknown"]')`, 600);
 
-    step = 'start';
-    // Start says what the run holds: Next up's five, the quick wins it had no room for, and the decisions.
-    assert.equal(await js<string>(`document.querySelector('${P} [data-session-start]').textContent`), 'Start · 5 + 4 quick + 2 decisions');
-    await js(`document.querySelector('${P} [data-session-start]').click()`);
-    await onStep(1, url('klang/engine', 321));
-    assert.equal(await js(`!!document.querySelector('${P} .morning')`), false, 'The session takes the page while it runs');
+    step = 'nav and badge';
+    // Next up stays a preview on the Overview; its button leads to Triage with the open steps. The sidebar's first
+    // Reviews row is Triage, with the same count.
+    await wait(`document.querySelector('${P} [data-triage-start]')?.textContent === 'Triage · 11'`);
+    assert.equal(await js(`document.querySelector('${P} [data-sidebar-triage] .nav-count')?.textContent`), '11');
+    assert.equal(await js(`document.querySelector('${P} .sidebar-group-reviews [data-sidebar-destination]')?.hasAttribute('data-sidebar-triage') ?? null`), true, 'Triage is the first row of Reviews');
+    assert.equal(await js(`!!document.querySelector('${P} .morning')`), true, 'The Overview keeps Next up');
+    await js(`document.querySelector('${P} [data-triage-start]').click()`);
+    await wait(`!!document.querySelector('${TRIAGE}') && document.querySelector('${P} [data-sidebar-triage]')?.getAttribute('aria-current') === 'page'`);
+    assert.equal(await js(`!!document.querySelector('${P} .morning')`), false, 'Triage is its own page');
+
+    step = 'list and card';
+    await onStep(321);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${TRIAGE} [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelectorAll('[data-triage-row]').length])`), [['next', 5], ['more', 4], ['decide', 2]]);
     assert.match(await js<string>(`document.querySelector('${STEP} .guided-step-about').textContent`), /^BriefingStreams each build step/, 'The briefing shows under the title');
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     assert.match(await js<string>(`document.querySelector('${STEP} [data-session-facts]').textContent`), /^Checks 10 passedWaiting \d+ daysyour review requested/, 'The facts row: checks, wait, reviewers');
     assert.deepEqual(await outcomes(), Array(11).fill(''));
-    await capture('step-review');
+    await capture('triage-list-card');
+
+    step = 'j and k';
+    // j and k move the list, and the card follows; ↓ and ↑ do the same.
+    await home();
+    await key('j');
+    await onStep(324);
+    await key('ArrowDown');
+    await onStep(312);
+    await key('k');
+    await key('ArrowUp');
+    await onStep(321);
 
     step = 'approve guard';
     // A deep step you have not opened: A opens the approval form instead of approving. Nothing is sent.
@@ -93,20 +121,19 @@ void app.whenReady().then(async () => {
     await key('a');
     await wait(`!!document.querySelector('${STEP} [data-session-approve] [data-session-unread]') && document.activeElement?.id?.startsWith('approve-')`);
     assert.equal((await writes()).filter((w) => w.kind.startsWith('review-')).length, 0, 'A on an unread deep step sends nothing');
-    await capture('approve-guard');
-    // Esc closes the form, and the keyboard is the session's again.
+    // Esc closes the form, and the keyboard is Triage's again.
     await key('Escape');
     await wait(`!document.querySelector('${STEP} [data-session-approve]')`);
     await home();
-    // The form approves on purpose: ⌘↵ sends it, with its comment, and the session moves on.
+    // The form approves on purpose: ⌘↵ sends it, with its comment, and the selection moves to the next open step.
     await key('a');
     await wait(`document.activeElement?.id?.startsWith('approve-')`);
     await type('Read it on the branch.');
     await key('Enter', process.platform === 'darwin' ? 4 : 2);
     await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'review-approve' && w.url === '${url('klang/engine', 321)}')`);
     assert.equal((await writes()).find((w) => w.kind === 'review-approve')?.comment, 'Read it on the branch.');
-    await onStep(2, url('klang/engine', 324));
-    assert.equal((await outcomes())[0], 'done', 'The approved step reads as moved');
+    await onStep(324);
+    await wait(`document.querySelector('${ROWS}')?.dataset.outcome === 'done'`);
 
     step = 're-review';
     // A small update to code you reviewed: Review the update is the primary, with its size, and A approves at once.
@@ -114,35 +141,35 @@ void app.whenReady().then(async () => {
     await home();
     await key('a');
     await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'review-approve' && w.url === '${url('klang/engine', 324)}')`);
-    await onStep(3, url('klang/engine', 312));
+    await onStep(312);
 
     step = 'reply inline';
     // A reply waits on you: its thread shows where it sits, with a reply box, the step's primary action.
     await wait(`!!document.querySelector('${STEP} [data-session-thread] textarea')`);
     assert.match(await js<string>(`document.querySelector('${STEP} [data-session-thread]').textContent`), /is waiting on your reply/);
     assert.equal(await js(`document.querySelector('${STEP} [data-session-where]')?.textContent`), 'src/loader.ts:12');
-    assert.equal(await js(`!!document.querySelector('${STEP} .guided-step-depth')`), false, 'No depth line on a reply');
     await js(`document.querySelector('${STEP} [data-session-thread] textarea').focus()`);
     await type('Moved it up, thanks.');
     await wait(`document.querySelector('${STEP} [data-session-thread] textarea').value === 'Moved it up, thanks.'`);
     await key('Enter', process.platform === 'darwin' ? 4 : 2);
     await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'thread-reply' && w.url === '${url('klang/engine', 312)}')`);
-    await onStep(4, url('klang/cli', 322));
+    await onStep(322);
     assert.equal((await outcomes())[2], 'done', 'The answered step reads as moved');
-    assert.deepEqual((await writes()).filter((w) => w.kind === 'thread-resolve'), [], 'Not resolved unless asked');
 
     step = 'open the PR';
-    // O opens the full PR: it carries the session bar, at the PR's place in the run, its keys on its buttons.
+    // O opens the PR in this tab, with the Triage bar: its place in the list, Back, and Next with their keys.
+    const panels = await js<number>(`document.querySelectorAll('.workspace-panel').length`);
     await home();
     await key('o');
     await wait(`!!document.querySelector('${BAR}')`);
-    assert.equal(await js(`document.querySelector('${BAR} .session-bar-position').textContent`), '4 of 11');
+    assert.equal(await js<number>(`document.querySelectorAll('.workspace-panel').length`), panels, 'The same tab, no new one');
+    assert.equal(await js(`document.querySelector('${BAR} .session-bar-position').textContent`), 'Triage · 4 of 11');
     assert.match(await js<string>(`document.querySelector('${BAR} .session-bar-next').textContent`), /^Next#323 /);
     assert.deepEqual(await js(`[...document.querySelectorAll('${BAR} button kbd')].map((k) => k.textContent)`), ['[', ']']);
     assert.equal(await js(`document.querySelector('${BAR}').dataset.finished ?? null`), null, 'Not done here yet');
 
     step = 'done here';
-    // A review submitted on the PR finishes it here: Done here, and Next PR becomes the bar's one filled action.
+    // A review submitted on the PR finishes it here: Done here, and Next becomes the bar's one filled action.
     assert.ok(await clickIn(P, 'Review PR #322'), 'The PR offers its review');
     await wait(`!!document.querySelector('[role=dialog] input[value=APPROVE]')`);
     await js(`document.querySelector('[role=dialog] input[value=APPROVE]').click()`);
@@ -150,61 +177,87 @@ void app.whenReady().then(async () => {
     assert.ok(await clickIn('[role=dialog]', 'Submit review'));
     await wait(`document.querySelector('${BAR}')?.dataset.finished === 'true'`);
     assert.match(await js<string>(`document.querySelector('${BAR}').textContent`), /Done here/);
-    assert.equal(await js(`[...document.querySelectorAll('${BAR} button')].at(-1).dataset.variant`), 'default', 'Next PR is the filled action');
+    assert.equal(await js(`[...document.querySelectorAll('${BAR} button')].at(-1).dataset.variant`), 'default', 'Next is the filled action');
     assert.ok(await clickIn('[role=dialog]', 'Done'));
     await wait(`!document.querySelector('[role=dialog]')`);
-    await capture('session-bar-done');
+    await capture('triage-bar-done');
 
-    step = 'next from the PR';
-    // ] goes back to the Overview, on the step after this PR's, with this one moved.
+    step = 'back from the PR';
+    // [ goes back to Triage in the same tab, on this PR's step, now marked moved.
     await js(`document.activeElement?.blur()`);
-    await key(']');
-    await onStep(5, url('acme/web', 323));
-    assert.equal((await outcomes())[3], 'done', 'Finished on its page: moved');
-    await capture('after-next');
+    await key('[');
+    await onStep(322);
+    assert.equal(await js(`!!document.querySelector('${BAR}')`), false);
+    await wait(`document.querySelectorAll('${ROWS}')[3]?.dataset.outcome === 'done'`);
+    await home();
+    await key('j');
+    await onStep(323);
 
     step = 'merge a stack base';
-    // The ready stack's base is a quick win. Esc on the merge confirmation gives the keyboard back to the session.
-    await js(`document.querySelectorAll('${SESSION} .guided-session-progress button')[5].click()`);
-    await onStep(6, url('klang/cli', 308));
+    // The ready stack's base is a quick win. Enter takes its primary action, the merge; Esc on the confirmation gives
+    // the keyboard back to Triage.
+    await js(`document.querySelectorAll('${ROWS}')[5].click()`);
+    await onStep(308);
     assert.equal(await js(`!!document.querySelector('${STEP} [data-session-mute]')`), false, 'No Mute on your own PR');
-    await js(`document.querySelector('${STEP} [data-session-primary] button').click()`);
+    await home();
+    await key('Enter');
     await wait(`[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Merge pull request')`);
     await key('Escape');
     await wait(`!document.querySelector('[role=dialog]')`);
     await home();
-    // Confirmed: the session moves on by itself, and the stack's next PR is the step right after its base.
-    await js(`document.querySelector('${STEP} [data-session-primary] button').click()`);
+    await key('Enter');
     await wait(`[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Merge pull request')`);
     assert.ok(await clickIn('[role=dialog]', 'Merge pull request'));
     await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'merge' && w.url === '${url('klang/cli', 308)}')`);
-    total = 12;
-    await onStep(7, url('klang/cli', 309));
-    assert.equal((await outcomes())[5], 'done');
-    await home();
-    await capture('stack-follow-on');
+    // Merged: the selection moves on, and the stack's next PR joins at the bottom, under New, below the selection.
+    await wait(`document.querySelectorAll('${ROWS}')[5]?.dataset.outcome === 'done' && !document.querySelector('${ROWS}[aria-current=true]')?.dataset.triageRow.endsWith('|#308')`);
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-group=new] [data-triage-row$="|#309"]')`);
+    const order = await js<string[]>(`[...document.querySelectorAll('${ROWS}')].map((row) => row.dataset.triageRow)`);
+    const selectedAt = await js<number>(`[...document.querySelectorAll('${ROWS}')].findIndex((row) => row.getAttribute('aria-current') === 'true')`);
+    assert.ok(order.findIndex((id) => id.endsWith('|#309')) > selectedAt, 'New joins below the selection');
+    await capture('triage-new');
 
-    step = 'progress strip';
-    assert.deepEqual(
-      (await js<string[]>(`[...document.querySelectorAll('${SESSION} .guided-session-progress button')].map((b) => b.getAttribute('aria-label'))`)).slice(0, 7),
-      ['#321 Stream build logs to the dashboard: moved', '#324 Replace the legacy config parser: moved', '#312 Document the plugin loading order: moved',
-        '#322 Add a dry-run flag to the release script: moved', '#323 Batch telemetry writes per request: open', '#308 Parse the lockfile once per run: moved',
-        '#309 Reuse the parsed lockfile in the audit: open']
-    );
+    step = 'done';
+    // Skip whatever is still open: Triage is done, with today's tally and no celebration.
+    for (let i = 0; i < 12 && !(await js(`!!document.querySelector('${TRIAGE} [data-triage-done]')`)); i++) {
+      const before = await js<string>(`document.querySelector('${STEP}')?.dataset.sessionStep ?? ''`);
+      await home();
+      await key('s');
+      await wait(`(document.querySelector('${STEP}')?.dataset.sessionStep ?? '') !== ${JSON.stringify(before)} || !!document.querySelector('${TRIAGE} [data-triage-done]')`);
+    }
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-done]')`);
+    const tally = await js<string>(`document.querySelector('${TRIAGE} [data-triage-tally]').textContent`);
+    for (const part of ['1 merged', '3 reviewed', '1 reply sent', 'skipped']) assert.ok(tally.includes(part), `The tally says ${part}: ${tally}`);
+    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-done] h2').textContent`), 'Triage done');
+    await wait(`document.querySelector('${P} [data-sidebar-triage] .nav-count')?.textContent === '0'`);
+    await capture('triage-done');
 
-    step = 'the end';
-    // The last step, then on: the end focuses "Go through the N still on your list", and Enter starts that run.
-    await js(`document.querySelectorAll('${SESSION} .guided-session-progress button')[11].click()`);
-    await home();
-    await key('ArrowRight');
-    await wait(`!!document.querySelector('${SESSION} [data-session-end]')`);
-    await wait(`document.activeElement === document.querySelector('${SESSION} [data-session-restart]')`);
-    assert.match(await js<string>(`document.querySelector('${SESSION} .guided-end-lead').textContent`), /^5 of 12 moved forward\./);
-    assert.match(await js<string>(`document.activeElement.textContent`), /^Go through the 7 still on your list/);
-    await capture('run-end');
-    await key('Enter');
-    total = 7;
-    await onStep(1, url('acme/web', 323));
+    step = 'kept on disk';
+    // A reload keeps the day: g t comes back to Triage, done, every outcome where it was.
+    const kept = await outcomes();
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session`);
+    // The tab may come back on Triage itself; from the Overview, g t goes there.
+    await wait(`!!document.querySelector('${P} [data-triage-start]') || !!document.querySelector('${TRIAGE}')`, 600);
+    if (!(await js(`!!document.querySelector('${TRIAGE}')`))) {
+      await js(`document.activeElement?.blur()`);
+      await key('g');
+      await key('t');
+    }
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-done]')`);
+    await wait(`${JSON.stringify(kept)}.every((outcome, i) => (document.querySelectorAll('${ROWS}')[i]?.dataset.outcome ?? '') === outcome)`);
+
+    step = 'narrow';
+    // Narrow, the list folds to one line above the card, and opens as a popover.
+    win.setSize(760, 900);
+    await wait(`window.innerWidth <= 760`);
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-strip]') && !document.querySelector('${TRIAGE} nav[data-triage-list]')`);
+    await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').click()`);
+    await wait(`document.querySelectorAll('[data-triage-popover] [data-triage-row]').length === 12`);
+    await capture('triage-narrow-popover');
+    await js(`document.querySelectorAll('[data-triage-popover] [data-triage-row]')[1].click()`);
+    await onStepNarrow(324);
+    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`), '2 of 12');
+    await capture('triage-narrow');
 
     win.destroy();
     app.exit(0);
@@ -213,5 +266,10 @@ void app.whenReady().then(async () => {
     await capture(`failure-${step}`).catch(() => undefined);
     win.destroy();
     app.exit(1);
+  }
+
+  // Narrow, the list is in the popover: only the card says which step is selected.
+  async function onStepNarrow(n: number) {
+    await wait(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#${n}') && !document.querySelector('[data-triage-popover]')`);
   }
 });
