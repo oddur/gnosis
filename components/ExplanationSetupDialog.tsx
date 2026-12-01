@@ -391,6 +391,8 @@ export function ExplanationSetupForm({
     if (generating.current || invalid || !setups.length) return;
     generating.current = true;
     setBusy(true);
+    // Reported at once, not after a render, so the dialog blocks Escape in the same frame.
+    onStateChange?.({ busy: true, started: started.current.size > 0 });
     setError('');
     const failures: string[] = [];
     for (const [index, entry] of setups.entries()) {
@@ -413,12 +415,10 @@ export function ExplanationSetupForm({
     }
     generating.current = false;
     setBusy(false);
+    onStateChange?.({ busy: false, started: started.current.size > 0 });
     if (!failures.length) onDone?.();
     else setError(failures.join('\n'));
   }
-  useEffect(() => {
-    onStateChange?.({ busy, started: completed > 0 });
-  }, [busy, completed]);
   return (
     <>
       {heading?.(setup?.title)}
@@ -637,13 +637,14 @@ export function ExplanationSetupDialog({
   onClose: (started: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const busyNow = useRef(false);
   const started = useRef(false);
   const local = requests.length === 1 ? requests[0].localWork : undefined;
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !busy) onClose(started.current);
+        if (!open && !busyNow.current) onClose(started.current);
       }}
     >
       <DialogContent className="explanation-setup-dialog" showCloseButton={!busy}>
@@ -654,6 +655,7 @@ export function ExplanationSetupDialog({
           onCancel={onClose}
           onStateChange={(state) => {
             started.current = state.started;
+            busyNow.current = state.busy;
             setBusy(state.busy);
           }}
           heading={(title) => (

@@ -251,19 +251,37 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${form} input[value=educational]').click()`);
     await js(`[...document.querySelectorAll('${form} .explanation-file-rules label')].find(e=>e.textContent.includes('Test files')).querySelector('input').click()`);
     await wait(`${included}===${before - 1}`);
-    // Enter on a radio or checkbox does not start generation; only Generate explanation does.
+    // Enter on a radio or checkbox does not start generation; only Generate explanation does. A real key press, then
+    // two frames for any start to show: Generate never reads "Starting…" and nothing is generated.
+    const generateButton = `[...document.querySelectorAll('${form} button')].find(b=>['Generate explanation','Starting…'].includes(b.textContent.trim()))`;
+    await js(`window.sawStarting=false;window.startingWatch=new MutationObserver(()=>{if(${generateButton}?.textContent.trim()==='Starting…')window.sawStarting=true});window.startingWatch.observe(document.body,{subtree:true,childList:true,characterData:true});void 0`);
     await js(`document.querySelector('${form} input[value=educational]').focus()`);
-    await js("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))");
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+    window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    assert.equal(await js('window.sawStarting'), false, 'Enter on a radio does not start generation');
     assert.equal(await js('window.generationCalls.length'), 0, 'Enter on a radio does not submit');
+    await js('window.startingWatch.disconnect()');
     await capture('explanation-empty-form');
     await js("document.documentElement.classList.add('dark')");
     await capture('explanation-empty-form-dark');
     await js("document.documentElement.classList.remove('dark')");
     window.setSize(760, 800);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await wait(`document.querySelector('${form}').scrollWidth<=document.querySelector('${form}').clientWidth`);
     await capture('explanation-empty-form-narrow');
     window.setSize(1280, 800);
-    await js("[...document.querySelectorAll('.explanation-setup-inline button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    // A start that fails keeps the form, its choices and the error, as the dialog did.
+    await js(`(()=>{const start=window.electronAPI.startReview;window.electronAPI.startReview=async request=>{window.electronAPI.startReview=start;throw new Error('Synthetic start failure')}})()`);
+    await js(`${generateButton}.click()`);
+    await wait(`document.querySelector('${form} .explanation-setup-error')?.textContent.includes('Synthetic start failure')`);
+    assert.equal(await js(`document.querySelector('${form} input[value=educational]').checked`), true, 'The chosen style stays');
+    assert.equal(await js(included), before - 1, 'The chosen filters stay');
+    assert.equal(await js('window.generationCalls.length'), 0);
+    await wait(`${generateButton}?.textContent.trim()==='Generate explanation'&&!${generateButton}.disabled`);
+    await js(`${generateButton}.click()`);
     await wait("document.querySelector('.explanation-generating .explanation-build')?.textContent.includes('Explaining')");
     assert.equal(await js('window.generationCalls.length'), 1);
     const started = await js<{ explanationOptions: { style: string; excludeTests: boolean } }>('window.generationCalls[0]');

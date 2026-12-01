@@ -356,8 +356,12 @@ export function PrExplanation({
     }
   }
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
+  // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
+  // the error, as the dialog did. A started build replaces it.
+  const [inlineStart, setInlineStart] = useState<'pending' | 'failed'>();
+  const holdForm = !!inlineStart && !shownReview && !wanted && !loadError && item.review?.status !== 'generating';
   // The form in the empty tab, unless the PR is too large to explain: then the disabled button stays.
-  const inlineForm = !!inlineSetup && !local && !limited.length && showEmpty;
+  const inlineForm = !!inlineSetup && !local && !limited.length && (showEmpty || holdForm);
   // Built each render, but kept while it says the same, so the form keeps the reader's choices. It loads the file
   // inventory, so it waits until the tab is opened.
   const setupRequest = inlineForm && visited ? inlineSetup.request(item.review?.id) : undefined;
@@ -499,7 +503,7 @@ export function PrExplanation({
           </ExplanationBuild>
         </div>
       )}
-      {(emptyGeneration || failedBuild) && buildTask ? (
+      {((emptyGeneration && !holdForm) || failedBuild) && buildTask ? (
         <div className="explanation-generating">
           <ExplanationBuild task={buildTask} subject={subject} actions={rowActions} notice={unavailableNotice}>
             {buildControls(buildTask)}
@@ -543,9 +547,7 @@ export function PrExplanation({
                 <p>Retry loading to open the saved explanation.</p>
               </>
             ) : (
-              !running &&
-              !failed &&
-              !error && (
+              ((!running && !failed && !error) || holdForm) && (
                 <>
                   <h2>No explanation yet</h2>
                   <p>
@@ -560,9 +562,22 @@ export function PrExplanation({
             )}
             {inlineForm && setupRequests ? (
               <section className="explanation-setup-inline" aria-label="Generate explanation">
-                <ExplanationSetupForm inline requests={setupRequests} onGenerate={inlineSetup.onGenerate} />
+                <ExplanationSetupForm
+                  inline
+                  requests={setupRequests}
+                  onGenerate={async (request) => {
+                    setInlineStart('pending');
+                    try {
+                      await inlineSetup.onGenerate(request);
+                      setInlineStart(undefined);
+                    } catch (e) {
+                      setInlineStart('failed');
+                      throw e;
+                    }
+                  }}
+                />
               </section>
-            ) : inlineForm ? (
+            ) : inlineForm && preferences ? (
               <div className="explanation-setup-pending" aria-busy="true" />
             ) : (
               !wanted &&
@@ -579,7 +594,7 @@ export function PrExplanation({
                 </div>
               )
             )}
-            {!wanted && !running && onAiSetup && (
+            {!wanted && (!running || holdForm) && onAiSetup && (
               <button className="workbench-help-link" onClick={onAiSetup}>
                 AI setup
               </button>
