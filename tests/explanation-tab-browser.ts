@@ -77,10 +77,19 @@ void app.whenReady().then(async () => {
     await capture('large-pr-limit');
     await js('window.largeExplanationMember.changedFileCount=window.originalFileCount');
     await wait("!document.querySelector('.explanation-status')");
+    // A start from the form that fails: the form keeps it, with one error and no page notice.
+    await wait("!!document.querySelector('.explanation-setup-inline .explanation-setup-footer')");
+    await js(`(()=>{const start=window.electronAPI.startReview;window.electronAPI.startReview=async()=>{window.electronAPI.startReview=start;throw new Error('Synthetic start failure')}})()`);
+    await js("[...document.querySelectorAll('.explanation-setup-inline button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
+    await wait("document.querySelector('.explanation-setup-inline .explanation-setup-error')?.textContent.includes('Synthetic start failure')");
+    assert.equal(await js("!!document.querySelector('.explanation-status')"), false);
+    assert.equal(await js('window.starts'), 0);
     await js(
       `(async()=>{const q=await window.electronAPI.workbenchQueue();q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-first-review',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',savedAt:new Date().toISOString()};})()`
     );
     await wait("document.querySelector('.explanation-status')?.textContent.includes('Try generating it again')");
+    // A failed build (here after the form's failed start) shows the page notice only, not the form beside it.
+    assert.equal(await js("!!document.querySelector('.explanation-setup-inline')"), false);
     assert.equal(
       await js("document.querySelector('.explanation-status').textContent.includes('saved version')"),
       false

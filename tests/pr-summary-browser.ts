@@ -251,15 +251,15 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${form} input[value=educational]').click()`);
     await js(`[...document.querySelectorAll('${form} .explanation-file-rules label')].find(e=>e.textContent.includes('Test files')).querySelector('input').click()`);
     await wait(`${included}===${before - 1}`);
-    // Enter on a radio or checkbox does not start generation; only Generate explanation does. A real key press, then
-    // two frames for any start to show: Generate never reads "Starting…" and nothing is generated.
+    // Enter on a radio or checkbox does not start generation; only Generate explanation does. A real key press, seen by
+    // the radio: Generate never reads "Starting…" and nothing is generated.
     const generateButton = `[...document.querySelectorAll('${form} button')].find(b=>['Generate explanation','Starting…'].includes(b.textContent.trim()))`;
     await js(`window.sawStarting=false;window.startingWatch=new MutationObserver(()=>{if(${generateButton}?.textContent.trim()==='Starting…')window.sawStarting=true});window.startingWatch.observe(document.body,{subtree:true,childList:true,characterData:true});void 0`);
-    await js(`document.querySelector('${form} input[value=educational]').focus()`);
+    await js(`(()=>{const radio=document.querySelector('${form} input[value=educational]');window.radioEnter=false;radio.addEventListener('keyup',e=>{if(e.key==='Enter')window.radioEnter=true});radio.focus()})()`);
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
     window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
     window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
-    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    await wait('window.radioEnter===true');
     assert.equal(await js('window.sawStarting'), false, 'Enter on a radio does not start generation');
     assert.equal(await js('window.generationCalls.length'), 0, 'Enter on a radio does not submit');
     await js('window.startingWatch.disconnect()');
@@ -280,6 +280,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelector('${form} input[value=educational]').checked`), true, 'The chosen style stays');
     assert.equal(await js(included), before - 1, 'The chosen filters stay');
     assert.equal(await js('window.generationCalls.length'), 0);
+    assert.equal(await js("!!document.querySelector('.explanation-status')"), false, 'One error: the form shows it, not the page too');
     await wait(`${generateButton}?.textContent.trim()==='Generate explanation'&&!${generateButton}.disabled`);
     await js(`${generateButton}.click()`);
     await wait("document.querySelector('.explanation-generating .explanation-build')?.textContent.includes('Explaining')");

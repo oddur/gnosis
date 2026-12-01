@@ -1125,7 +1125,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     return request ? configureExplanations([request]) : Promise.resolve(false);
   };
 
-  const runExplanation = async (request: GenerateReviewRequest) => {
+  /** `inline`: the empty tab's form shows a failure itself, so the page keeps no error for it. */
+  const runExplanation = async (request: GenerateReviewRequest, inline = false) => {
     const target = request.prUrl;
     if (!prefs) throw new Error('Settings are still loading. Try again.');
     const requestKey = request.subjectId ?? target;
@@ -1149,6 +1150,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       return true;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
+      if (inline) throw e;
       if (openedItem?.subject.id === requestKey) setSummaryErrors((previous) => ({ ...previous, [requestKey]: message }));
       else setError(message);
       throw e;
@@ -2294,7 +2296,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 summaryItem.subject.scope === 'single',
                 previousReviewId
               ),
-            onGenerate: async request => { await runExplanation(request); },
+            onGenerate: async request => { await runExplanation(request, true); },
           }}
         onRetryStatus={() => { if (!statusRefreshing) setStatusAttempt((n) => n + 1); }}
         onAiSetup={() => openSettings('integrations')}

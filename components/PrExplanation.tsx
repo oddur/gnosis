@@ -359,6 +359,15 @@ export function PrExplanation({
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
   const [inlineStart, setInlineStart] = useState<'pending' | 'failed'>();
+  // A fresh form after each inline start, so a started one never lingers with "Retry remaining".
+  const [formKey, setFormKey] = useState(0);
+  // A start from elsewhere (the dialog, a menu) or a new build ends what the form held.
+  useEffect(() => {
+    if (starting && inlineStart !== 'pending') setInlineStart(undefined);
+  }, [starting]);
+  useEffect(() => {
+    setInlineStart((previous) => (previous === 'pending' ? previous : undefined));
+  }, [item.review?.id, item.review?.status]);
   const holdForm = !!inlineStart && !shownReview && !wanted && !loadError && item.review?.status !== 'generating';
   // The form in the empty tab, unless the PR is too large to explain: then the disabled button stays.
   const inlineForm = !!inlineSetup && !local && !limited.length && (showEmpty || holdForm);
@@ -420,7 +429,8 @@ export function PrExplanation({
           </Button>
         </div>
       )}
-      {!emptyGeneration && !failedBuild && (running || newer || changed || failed || error || loadError) && (
+      {/* While the inline form holds its start, the form shows its progress and error, and is the one way to retry. */}
+      {!emptyGeneration && !failedBuild && !holdForm && (running || newer || changed || failed || error || loadError) && (
         <div className="explanation-status" role={error || loadError ? 'alert' : 'status'}>
           <span>
             {error ||
@@ -563,6 +573,7 @@ export function PrExplanation({
             {inlineForm && setupRequests ? (
               <section className="explanation-setup-inline" aria-label="Generate explanation">
                 <ExplanationSetupForm
+                  key={formKey}
                   inline
                   requests={setupRequests}
                   onGenerate={async (request) => {
@@ -570,6 +581,7 @@ export function PrExplanation({
                     try {
                       await inlineSetup.onGenerate(request);
                       setInlineStart(undefined);
+                      setFormKey((n) => n + 1);
                     } catch (e) {
                       setInlineStart('failed');
                       throw e;
