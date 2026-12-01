@@ -93,7 +93,7 @@ void app.whenReady().then(async () => {
     js(`window.stream=()=>document.querySelector('.commit-diff-stream');
       // Rows of a stack's files carry their PR in the key: the selected row ending in the path.
       window.stickyRow=p=>{const rows=[...document.querySelectorAll('.commit-stream-row')].filter(r=>r.dataset.file===p||r.dataset.file?.endsWith(p));return rows.find(r=>r.dataset.active==='true')??rows[0]};
-      window.headerLabel=h=>h.querySelector('.diff-gap-symbol')?[...h.querySelectorAll('.diff-gap-symbol .diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '):h.querySelector('.diff-gap-range > [aria-hidden]')?.textContent.trim();
+      window.headerLabel=h=>h.querySelector('.diff-gap-symbol')?[...h.querySelectorAll('.diff-gap-scope:not([data-provisional]) .diff-gap-symbol .diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '):h.querySelector('.diff-gap-range > [aria-hidden]')?.textContent.trim();
       window.headers=p=>{const row=window.stickyRow(p);const file=row.querySelector('.changes-file-header').getBoundingClientRect();
         return [...row.querySelectorAll('.diff-hunk')].map(section=>{const h=section.querySelector(':scope > [data-hunk-header]');if(!h)return null;const r=h.getBoundingClientRect();
           // The bar itself, under its air: the top border that slides under the file header when it pins.
@@ -158,8 +158,10 @@ void app.whenReady().then(async () => {
       await js(`window.toMiddle(${JSON.stringify(path)},${index})`);
       await settle();
       const all = await headers(path);
-      const header = all[index]!;
-      assert.equal(header.label, label, `${surface}: hunk ${index + 1} of ${path} keeps its header: ${JSON.stringify(all)}`);
+      const header = all[index];
+      // On a miss, print the header's markup so the next failure says why.
+      const markup = header?.label === label ? '' : await js<string>(`window.stickyRow(${JSON.stringify(path)}).querySelectorAll('.diff-hunk')[${index}].querySelector(':scope > [data-hunk-header]')?.outerHTML.slice(0,1500)??'none'`);
+      assert.equal(header?.label, label, `${surface}: hunk ${index + 1} of ${path} keeps its header: ${JSON.stringify(all)}${markup && `\n${markup}`}`);
       assert.ok(header.stuck, `${surface}: the header is marked pinned: ${JSON.stringify(header)}`);
       assert.ok(Math.abs(header.offset + 1) <= 1, `${surface}: it sits right under the file header: ${JSON.stringify(header)}`);
       assert.ok(Math.abs(header.fileTop) <= 1, `${surface}: the file header is at the top: ${JSON.stringify(header)}`);
@@ -1634,7 +1636,8 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope`);
     await waitForWorkbenchQueue(win.webContents);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
-      window.symbols=p=>[...(window.stickyRow(p)?.querySelectorAll('.diff-gap-symbol')??[])].map(e=>[...e.querySelectorAll('.diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '));
+      // As in Changes: provisional scopes (shown before the parse lands) don't count.
+      window.symbols=p=>[...(window.stickyRow(p)?.querySelectorAll('.diff-gap-scope:not([data-provisional]) .diff-gap-symbol')??[])].map(e=>[...e.querySelectorAll('.diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '));
       void 0;`);
     await installSticky();
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('bounded command queue')).click()");
@@ -1645,6 +1648,7 @@ void app.whenReady().then(async () => {
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='sticky.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='sticky.ts').click()");
     await wait(`window.symbols('src/sticky.ts').length>=2`);
+    assert.deepEqual(await js('window.symbols("src/sticky.ts")'), stickyCrumbs, 'Stack changes: the parsed scopes of sticky.ts');
     await released();
     await checkPinned('Stack changes', 'src/sticky.ts', stickyCrumbs);
     await shot('stack-sticky-mid-hunk', '.commit-diff-stream');
