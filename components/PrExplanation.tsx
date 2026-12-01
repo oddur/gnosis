@@ -534,7 +534,7 @@ export function PrExplanation({
         </ReviewDraftBoundary>
       ) : (
         !shownReview && (
-          <div className="explanation-empty">
+          <div className={`explanation-empty${inlineForm && setupRequests ? ' with-setup' : ''}`}>
             {wanted && !loadError ? (
               <LoadingState title="Opening saved explanation…" />
             ) : loadError ? (

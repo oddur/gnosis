@@ -3170,15 +3170,17 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 /* Content sections start 16px below the tabs, like Summary and Local notes. */
 .explanation-empty { padding:16px var(--pr-frame-inset); max-width:720px; }
 .explanation-empty h2 { font-size:var(--type-title-compact, 18px); font-weight:650; margin-bottom:12px; }
-.explanation-empty p:where(:not(.explanation-setup-inline p)) { font-size:var(--type-body); line-height:1.65; color:var(--muted-foreground); }
+.explanation-empty p { font-size:var(--type-body); line-height:1.65; color:var(--muted-foreground); }
 .explanation-empty-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin:24px 0 12px; }
 .explanation-empty-actions span { font-size:var(--type-caption); color:var(--muted-foreground); }
 /* The setup form in the empty tab: a page section, not a dialog. The tab scrolls; its content keeps the dialog's width. */
-.explanation-empty:has(.explanation-setup-inline) { flex:1; min-height:0; max-width:none; overflow-y:auto; padding-bottom:32px; }
-.explanation-empty:has(.explanation-setup-inline) > * { max-width:712px; }
+.explanation-empty.with-setup { flex:1; min-height:0; max-width:none; overflow-y:auto; padding-bottom:32px; }
+.explanation-empty.with-setup > * { max-width:712px; }
 .explanation-setup-inline { container-type:inline-size; display:grid; gap:20px; margin:24px 0 16px; }
 .explanation-setup-inline .explanation-setup-body { overflow:visible; padding-inline:0; }
-.explanation-setup-inline .explanation-setup-error { margin-top:0; }
+/* Beat .explanation-empty p: the form's notes and errors keep the dialog's type. */
+.explanation-setup-inline .explanation-setup-note { font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); }
+.explanation-setup-inline .explanation-setup-error { margin-top:0; font-size:var(--type-control); line-height:inherit; color:var(--destructive); }
 .explanation-setup-inline .explanation-setup-footer { border-top:0; padding-top:0; }
 @container (max-width:520px) { .explanation-setup-inline .explanation-style-options { grid-template-columns:1fr; gap:4px; } }
 .pr-explanation-workspace .workbench-overview { max-width:none; }
