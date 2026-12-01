@@ -11,6 +11,8 @@ import { isWorktreeUrl, worktreePath, worktreeUrl } from '../lib/local-url';
 import { parseLocalUrl } from '../lib/localGit';
 import { EMPTY_TREE } from '../lib/local-clone';
 import { fileRevisionKey } from '../lib/pr-changes';
+import { LOCAL_COMMIT_LIMIT, isCommitSha, localCommitSelection, rangeSelection, selectedLocalCommits, splitMessage } from '../lib/local-commits';
+import type { CommitSelection } from '../lib/pr-commits';
 
 const env: NodeJS.ProcessEnv = {
   ...process.env,
@@ -403,4 +405,141 @@ void test('viewed-version bytes: exactly the listed bytes, a BOM kept, and a fil
   // Edited since the listing: refused, as Changes refuses it.
   write(feature, 'bom.txt', 'edited\n');
   await assert.rejects(reader.bytes(at('bom.txt')), /changed on disk/);
+});
+
+// The Commits tab (docs/local-work.md, iteration 3).
+void test('commits: the branch since its base, oldest first, with multi-line and unicode messages', async () => {
+  const { feature, base } = setup();
+  write(feature, 'second.txt', 'two\n');
+  git(feature, 'add', 'second.txt');
+  git(feature, 'commit', '-m', 'Grüße: handle naïve café ☕\n\nBody line one.\n\n<b>Not markup</b> & more.');
+  const reader = createLocalWorkChanges();
+  const list = await reader.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  assert.equal(list.url, worktreeUrl(feature));
+  assert.equal(list.branch, 'feature');
+  assert.equal(list.from, base);
+  assert.equal(list.baseLabel, 'origin/main');
+  assert.equal(list.head, git(feature, 'rev-parse', 'HEAD'));
+  assert.equal(list.total, 2);
+  assert.deepEqual(list.commits.map((c) => splitMessage(c.message).title), ['feature work', 'Grüße: handle naïve café ☕']);
+  const newest = list.commits[1];
+  assert.equal(newest.message, 'Grüße: handle naïve café ☕\n\nBody line one.\n\n<b>Not markup</b> & more.');
+  assert.deepEqual(splitMessage(newest.message), { title: 'Grüße: handle naïve café ☕', body: 'Body line one.\n\n<b>Not markup</b> & more.' });
+  assert.equal(newest.author.name, 'Dev');
+  assert.equal(newest.url, '', 'a local commit has no GitHub url');
+  assert.deepEqual(newest.parents, [list.commits[0].sha]);
+  // setup() leaves a.txt edited, gone.txt deleted and notes/new.md untracked (the ignored log does not count).
+  assert.equal(list.uncommitted, 3);
+  assert.equal(list.state, (await reader.fingerprint(feature)).state);
+});
+
+void test('commits: a base override, a branch at its base, a detached HEAD and an unborn branch', async () => {
+  const { clone, feature, base } = setup();
+  const first = git(feature, 'rev-parse', 'HEAD');
+  write(feature, 'later.txt', 'later\n');
+  git(feature, 'add', 'later.txt');
+  git(feature, 'commit', '-m', 'later');
+  const reader = createLocalWorkChanges();
+  // Compare commits…: only the commits after the chosen one.
+  const after = await reader.commits({ repo: 'o/r', path: feature, base: { kind: 'commit', sha: first } });
+  assert.deepEqual(after.commits.map((c) => c.message), ['later']);
+  assert.equal(after.from, first);
+  // The clone's main sits at its base: no commits, a clean tree.
+  const main = await reader.commits({ repo: 'o/r', path: clone, base: { kind: 'default' } });
+  assert.equal(main.from, base);
+  assert.deepEqual([main.commits.length, main.total, main.uncommitted], [0, 0, 0]);
+  // Detached: no branch, the commits since the default branch still list.
+  const detached = path.join(tmp('wt'), 'detached');
+  git(clone, 'worktree', 'add', '--detach', detached, first);
+  const loose = await reader.commits({ repo: 'o/r', path: detached, base: { kind: 'default' } });
+  assert.equal(loose.branch, undefined);
+  assert.equal(loose.head, first);
+  assert.deepEqual(loose.commits.map((c) => c.message), ['feature work']);
+  // Unborn: nothing to list, nothing to compare.
+  const empty = tmp('unborn');
+  git(empty, 'init', '-b', 'main');
+  write(empty, 'draft.txt', 'draft\n');
+  const unborn = await reader.commits({ repo: 'o/r', path: empty, base: { kind: 'default' } });
+  assert.deepEqual([unborn.head, unborn.from, unborn.commits.length, unborn.uncommitted], [undefined, undefined, 0, 1]);
+});
+
+void test('commits: only the newest list (250 in the app), the rest are counted', async () => {
+  assert.equal(LOCAL_COMMIT_LIMIT, 250);
+  const { feature } = setup();
+  // Six more commits, made with plumbing so the test stays fast; a limit of 4 stands in for 250.
+  let parent = git(feature, 'rev-parse', 'HEAD');
+  const tree = git(feature, 'rev-parse', 'HEAD^{tree}');
+  for (let i = 0; i < 6; i++) parent = git(feature, 'commit-tree', tree, '-p', parent, '-m', `step ${i}`);
+  git(feature, 'update-ref', 'refs/heads/feature', parent);
+  const list = await createLocalWorkChanges({ commitLimit: 4 }).commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  assert.equal(list.total, 7);
+  assert.deepEqual(list.commits.map((c) => c.message), ['step 2', 'step 3', 'step 4', 'step 5']);
+});
+
+void test('commit comparisons: one commit or a range, both sides from Git objects, refused when invalid', async () => {
+  const { feature, base } = setup();
+  const first = git(feature, 'rev-parse', 'HEAD');
+  // Leave setup()'s uncommitted edits out of the commit.
+  git(feature, 'checkout', '--', '.');
+  fs.rmSync(path.join(feature, 'notes'), { recursive: true });
+  write(feature, 'committed.txt', 'in a commit\nand more\n');
+  git(feature, 'mv', 'a.txt', 'b.txt');
+  git(feature, 'commit', '-am', 'second');
+  const second = git(feature, 'rev-parse', 'HEAD');
+  const reader = createLocalWorkChanges();
+  const list = await reader.commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  const one = await reader.commit({ repo: 'o/r', path: feature, selection: localCommitSelection(list, second) });
+  assert.equal(one.url, worktreeUrl(feature));
+  assert.equal(one.metadata.baseSha, first);
+  assert.equal(one.metadata.headSha, second);
+  assert.equal(one.comparison?.lastSha, second);
+  const files = new Map(one.files.map((file) => [file.path, file]));
+  assert.deepEqual([...files.keys()], ['b.txt', 'committed.txt']);
+  assert.equal(files.get('b.txt')?.status, 'renamed');
+  assert.equal(files.get('b.txt')?.previousPath, 'a.txt');
+  assert.equal(files.get('committed.txt')?.additions, 1);
+  assert.match(files.get('committed.txt')?.patch ?? '', /\+and more/);
+  // An edit on disk since: the file still reads the committed blobs.
+  write(feature, 'committed.txt', 'edited on disk\n');
+  const request = { url: one.url, baseSha: first, headSha: second, comparison: one.comparison, path: 'committed.txt', expectedBlobSha: files.get('committed.txt')?.blobSha };
+  assert.deepEqual(await reader.file(request), {
+    before: { kind: 'text', content: 'in a commit\n' },
+    after: { kind: 'text', content: 'in a commit\nand more\n' },
+  });
+  await assert.rejects(reader.file({ ...request, expectedBlobSha: 'f'.repeat(40) }), /Refresh/);
+  // Without the comparison, the commit's revision is never read as a working-tree listing.
+  await assert.rejects(reader.file({ ...request, comparison: undefined }), /Refresh/);
+  // A range: the first commit's parent to the last.
+  const range = await reader.commit({ repo: 'o/r', path: feature, selection: localCommitSelection(list, first, second) });
+  assert.equal(range.metadata.baseSha, base);
+  assert.deepEqual(range.files.map((file) => file.path), ['b.txt', 'committed.txt']);
+  assert.equal(range.files.find((file) => file.path === 'committed.txt')?.status, 'added');
+  // Refused: a reversed range, a short SHA, another worktree's url, a parent that is not one, a commit not in the clone.
+  const at = (selection: Partial<CommitSelection>) =>
+    reader.commit({ repo: 'o/r', path: feature, selection: { ...localCommitSelection(list, second), ...selection } });
+  await assert.rejects(at({ firstSha: second, lastSha: first }), /consecutive/);
+  await assert.rejects(at({ lastSha: second.slice(0, 7) }), /Invalid/);
+  await assert.rejects(at({ url: worktreeUrl('/elsewhere') }), /Invalid/);
+  await assert.rejects(at({ parentSha: base }), /parent/);
+  await assert.rejects(at({ firstSha: '0'.repeat(40), lastSha: '0'.repeat(40) }), /not in this clone/);
+});
+
+void test('commit selections: consecutive ranges of the reading they came from', async () => {
+  const { feature } = setup();
+  write(feature, 'two.txt', '2\n');
+  git(feature, 'add', 'two.txt');
+  git(feature, 'commit', '-m', 'two');
+  const list = await createLocalWorkChanges().commits({ repo: 'o/r', path: feature, base: { kind: 'default' } });
+  const [a, b] = list.commits.map((c) => c.sha);
+  assert.deepEqual(rangeSelection(list, a, b), localCommitSelection(list, a, b));
+  assert.deepEqual(rangeSelection(list, b, a), localCommitSelection(list, a, b));
+  assert.deepEqual(rangeSelection(list, b), localCommitSelection(list, b));
+  assert.equal(rangeSelection(list, 'missing'), undefined);
+  assert.deepEqual(selectedLocalCommits(list, localCommitSelection(list, a, b)).map((c) => c.sha), [a, b]);
+  assert.throws(() => selectedLocalCommits(list, { ...localCommitSelection(list, b), prHeadSha: a }), /Refresh/);
+  assert.throws(() => selectedLocalCommits(list, localCommitSelection(list, b, a)), /consecutive/);
+  assert.equal(isCommitSha(a), true);
+  assert.equal(isCommitSha(a.slice(0, 7)), false);
+  assert.equal(isCommitSha(`-${a.slice(1)}`), false);
+  assert.deepEqual(splitMessage(''), { title: '', body: '' });
 });

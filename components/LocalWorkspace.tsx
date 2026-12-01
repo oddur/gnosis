@@ -40,6 +40,7 @@ import { worktreeUrl } from '../lib/local-url';
 import { changedSince, explainedFiles } from '../lib/local-explanation';
 import type { ChangesInitialFile } from './PrChangesView';
 import { PrScopeSwitch } from './PrScopeSwitch';
+import { LocalCommitsView } from './LocalCommitsView';
 import { sharedViewedKeys, type PrScope } from '../lib/local-pr-link';
 import { forgetInspection, inspectionData, inspectionFiles } from '../lib/inspection-cache';
 import { currentChanges } from '../lib/moved-symbols-plan';
@@ -278,8 +279,9 @@ export function LocalWorkspace({
 
   // Explanation (item 6): on demand only, for the Branch scope. The newest explanation's saved worktree state is
   // compared with the worktree's; when it moved, the banner counts the files whose change differs.
-  const [tab, setTab] = useState<'changes' | 'explanation'>('changes');
+  const [tab, setTab] = useState<'changes' | 'commits' | 'explanation'>('changes');
   const [explanationVisited, setExplanationVisited] = useState(false);
+  const [commitsVisited, setCommitsVisited] = useState(false);
   // A file opened from the explanation. It resolves against the first Branch listing for the explanation's base, and is
   // passed to Changes only with that listing, so a later refresh does not jump back to it.
   const [jump, setJump] = useState<{
@@ -381,9 +383,10 @@ export function LocalWorkspace({
     () => (explanationSubject ? { subject: explanationSubject, review: entries.at(0), attention: 'other' } : undefined),
     [explanationSubject, entries]
   );
-  function openTab(next: 'changes' | 'explanation') {
+  function openTab(next: 'changes' | 'commits' | 'explanation') {
     setTab(next);
     if (next === 'explanation') setExplanationVisited(true);
+    if (next === 'commits') setCommitsVisited(true);
   }
   function explain(previousReviewId?: string) {
     const subject = explanationSubject;
@@ -666,6 +669,18 @@ export function LocalWorkspace({
             <WorkspaceIcon tab="changes" />
             <span>Changes</span>
           </button>
+          <button
+            role="tab"
+            id="local-tab-commits"
+            aria-controls="local-panel-commits"
+            aria-selected={tab === 'commits'}
+            data-state={tab === 'commits' ? 'active' : 'inactive'}
+            className="local-workspace-tab"
+            onClick={() => openTab('commits')}
+          >
+            <WorkspaceIcon tab="commits" />
+            <span>Commits</span>
+          </button>
           {onExplain && (
             <button
               role="tab"
@@ -682,7 +697,39 @@ export function LocalWorkspace({
           )}
         </div>
       </div>
-      {notices}
+      {/* Commits shows its own: its list, not Changes', is what a refresh there reads again. */}
+      {tab !== 'commits' && notices}
+      {commitsVisited && (
+        <div
+          className="pr-changes-tab local-workspace-commits"
+          role="tabpanel"
+          id="local-panel-commits"
+          aria-labelledby="local-tab-commits"
+          hidden={tab !== 'commits'}
+        >
+          {explanationSubject && preferences && ready ? (
+            <LocalCommitsView
+              target={target}
+              base={base}
+              subject={explanationSubject}
+              preferences={preferences}
+              onOpenCurrentFile={(fileUrl, path) => {
+                // The file as the branch has it now: Changes, Branch scope, with the same base.
+                setJump({ target: { url: fileUrl, path }, base });
+                if (scope !== 'branch') save({ ...saved, scope: 'branch' });
+                openTab('changes');
+              }}
+            />
+          ) : error ? (
+            <div className="changes-empty" role="alert">
+              <strong>Can’t read this worktree</strong>
+              <p>{error}</p>
+            </div>
+          ) : (
+            <LoadingState title="Reading local changes…" />
+          )}
+        </div>
+      )}
       {explanationVisited && !explanationItem && tab === 'explanation' && (
         <div className="changes-empty" role={error ? 'alert' : 'status'}>
           {error ? (

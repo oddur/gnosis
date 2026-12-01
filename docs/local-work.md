@@ -257,3 +257,36 @@ A clone used by agents can have a hundred worktrees. The list is built for that 
   flagged one is refused. Local chat offers no suggestion blocks.
 - **PR-only parts** say so: "Comments: PRs only" in a worktree's Changes toolbar, "Comments and reviews: PRs only" in its
   Explanation toolbar.
+
+## Iteration 3: the Commits tab
+
+A worktree's commit messages explain its changes, so a standalone worktree has a Commits tab beside Changes and
+Explanation. It is shaped as a PR's Commits tab (`PrCommitsView`), in `components/LocalCommitsView.tsx`.
+
+- **The list.** The branch's commits after the Branch scope's base, the same base the header's base menu chose (the PR
+  base, the default branch, another branch, or Compare commits…). Newest first: title, author, relative time and short
+  SHA. Main reads them with one `git rev-list --count` and one `git log --topo-order --reverse -n 250` (`commits` in
+  `src/local-work-changes.ts`, IPC `getLocalWorkCommits`). At most 250 list; the rest are counted ("N older commits not
+  shown"). The heading says what the list starts from ("Since origin/main"), and a detached HEAD says so.
+- **Uncommitted changes.** When the worktree has uncommitted or untracked files, a row on top shows the Uncommitted
+  scope (HEAD → working tree), the same listing Changes reads, with the same content-keyed Viewed marks.
+- **A commit's diff.** Selecting a commit shows its message (the body as plain text, never markup) and its diff through
+  the same `PrChangesView` commit path a PR's commit uses. Shift-click or "Compare a range" shows a consecutive range,
+  from the first commit's parent to the last. A merge commit can compare with another parent. Main reads the diff from
+  Git objects only (`commit`, IPC `getLocalWorkCommit`): `git diff <parent> <commit>`, and each file's sides with
+  `git cat-file blob`, the after side checked against the listed blob SHA. Edits on disk never change what a commit
+  shows. The SHAs must be full commit SHAs of the clone, a range's last commit must contain its first, and a chosen
+  parent must be a parent of the first commit; anything else is refused.
+- **Viewed.** As for a PR's commits: a commit's files key on the commit and its parent (`commit:` revision keys), and a
+  commit whose files are all viewed gets its `commitViewedKey` mark, which drives the row's unviewed dot. A range never
+  marks its commits. Commit marks do not change the branch's Changes marks.
+- **Reading only.** Nothing writes to the repository. Every command runs through `runLocalGit` (no optional locks, no
+  prompts). File chat, since-viewed lines and the viewed-text store stay off for commit comparisons (fail closed).
+- **Changes on disk.** The list records the worktree's state. The open tab checks it on focus and every 60 s, and
+  offers "Changes on disk · Refresh"; the list never moves under the reader. A failed read keeps the list shown with a
+  quiet notice, or says it can't read the commits.
+- **Empty states.** An unborn branch, a branch at its base with nothing uncommitted, and a detached HEAD with no
+  commits since the base each say so.
+- **Not here.** A worktree shown inside its PR (phase 3's local scopes) uses the PR's own Commits tab. The tab is not
+  in deep links; the choice of commit is kept per worktree in `localStorage` (`gnosis-local-commits:v1:<path>`). The tab
+  label has no count, as a PR's has none. Summary and Checks stay PR-only.

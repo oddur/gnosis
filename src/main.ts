@@ -2577,6 +2577,20 @@ async function worktreeExplanationSource(request: GenerateReviewRequest) {
 }
 ipcMain.handle('local-work-state', async (_event, repo: unknown, folder: unknown) => (await localChanges.fingerprint(knownWorktree(repo, folder))).state);
 ipcMain.handle('local-work-bases', (_event, repo: unknown, folder: unknown) => localChanges.bases(knownWorktree(repo, folder)));
+// The Commits tab (docs/local-work.md, iteration 3): the branch's commits since the Branch scope's base, and one commit's
+// or range's diff, from Git objects in the clone. Only worktrees Local work lists are read; nothing is written.
+ipcMain.handle('local-work-commits', async (_event, request: Partial<import('../lib/local-commits').LocalCommitsRequest> | undefined) => {
+  const base = validBase(request?.base);
+  if (!base) throw new Error('Invalid comparison.');
+  const folder = knownWorktree(request?.repo, request?.path);
+  return localChanges.commits({ repo: String(request?.repo), path: folder, base });
+});
+ipcMain.handle('local-work-commit', async (_event, request: Partial<import('../lib/local-commits').LocalCommitRequest> | undefined) => {
+  const folder = knownWorktree(request?.repo, request?.path);
+  const selection = request?.selection;
+  if (!selection || typeof selection !== 'object') throw new Error('Invalid commit comparison.');
+  return withKinds(await localChanges.commit({ repo: String(request.repo), path: folder, selection }));
+});
 // What the reader viewed of worktree files (lib/local-viewed.ts): the viewed bytes, by blob SHA, in the app's folder.
 const localViewed = createLocalViewedStore({ directory: path.join(app.getPath('userData'), 'local-viewed') });
 ipcMain.handle('local-viewed-history', (_event, url: unknown) => {

@@ -348,6 +348,9 @@ declare global {
       getLocalWorkChanges: (request: import('../lib/local-work-base').LocalChangesRequest) => Promise<import('../lib/local-work-base').LocalChanges>;
       getLocalWorkState: (repo: string, path: string) => Promise<string>;
       getLocalWorkBases: (repo: string, path: string) => Promise<import('../lib/local-work-base').LocalWorkBases>;
+      /** The Commits tab of a worktree (docs/local-work.md, iteration 3). */
+      getLocalWorkCommits: (request: import('../lib/local-commits').LocalCommitsRequest) => Promise<import('../lib/local-commits').LocalCommits>;
+      getLocalWorkCommit: (request: import('../lib/local-commits').LocalCommitRequest) => Promise<import('../lib/pr-changes').PrChanges>;
       /** Local work's viewed versions (lib/local-viewed.ts): kept by blob SHA in the app's storage. */
       getLocalViewedHistory: (url: string) => Promise<import('../lib/local-viewed').LocalViewedListed[]>;
       saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave) => Promise<boolean>;

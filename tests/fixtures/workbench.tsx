@@ -1666,7 +1666,7 @@ if (new URLSearchParams(location.search).has('local-work')) {
   // With ?overview, the Overview's PR #321 has local work too, so its Overview row shows the badge.
   if (new URLSearchParams(location.search).has('overview'))
     localWork.repos[0].worktrees.push({ path: '/Users/dev/src/engine-wt/branch-321', branch: 'branch-321', head: head('3'), main: false, detached: false, status: { ...clean, oid: head('3'), branch: 'branch-321', upstream: 'origin/branch-321', ahead: 0, behind: 0, untracked: 2 }, base: { ref: 'origin/main', ahead: 1, behind: 0 } });
-  const fixtureLocalWork = { refreshes: [] as string[], requests: [] as unknown[], state: 'disk-1' };
+  const fixtureLocalWork = { refreshes: [] as string[], requests: [] as unknown[], commitRequests: [] as unknown[], state: 'disk-1' };
   Object.assign(window, { fixtureLocalWork });
   // A worktree's changes, as main's Local work reader returns them (src/local-work-changes.ts).
   const localChanges = (request: import('../../lib/local-work-base').LocalChangesRequest): import('../../lib/local-work-base').LocalChanges => {
@@ -1700,6 +1700,36 @@ if (new URLSearchParams(location.search).has('local-work')) {
       { sha: head('b'), subject: 'Bound the command queue', date: date },
       { sha: head('8'), subject: 'Measure queue depth', date: date },
     ] }),
+    // The Commits tab (docs/local-work.md, iteration 3): two commits since origin/main, the newest with a body.
+    getLocalWorkCommits: (request: import('../../lib/local-commits').LocalCommitsRequest): Promise<import('../../lib/local-commits').LocalCommits> => {
+      fixtureLocalWork.commitRequests.push(request);
+      const commit = (sha: string, parent: string, message: string, minutes: number) => ({
+        sha, message, parents: [parent], url: '', verified: false, author: { name: 'Dana Dev' }, committer: 'Dana Dev',
+        authoredAt: new Date(Date.now() - minutes * 60_000).toISOString(), committedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+      });
+      const listed = localWork.repos.flatMap((repo) => repo.worktrees).find((worktree) => worktree.path === request.path);
+      return Promise.resolve({
+        url: `local:${request.path}#worktree`, repo: request.repo, path: request.path, base: request.base, baseLabel: 'origin/main',
+        from: head('9'), head: head('b'), ...(listed?.branch ? { branch: listed.branch } : {}),
+        commits: [
+          commit(head('8'), head('9'), 'Measure queue depth', 90),
+          commit(head('b'), head('8'), 'Bound the command queue\n\nDrop new work once 64 commands wait.\n<b>Not markup</b> stays text.', 20),
+        ],
+        total: 2, uncommitted: listed?.status?.changed ?? 0, state: fixtureLocalWork.state, warnings: [],
+      });
+    },
+    getLocalWorkCommit: (request: import('../../lib/local-commits').LocalCommitRequest): Promise<import('../../lib/pr-changes').PrChanges> => {
+      const { selection } = request;
+      const url = `local:${request.path}#worktree`;
+      const parent = selection.firstSha === head('8') ? head('9') : head('8');
+      const queue = { path: 'src/queue.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'commit-queue', blobSha: head('c'), patch: '@@ -1,3 +1,3 @@\n export const queue = [];\n-export const limit = 10;\n+export const limit = 64;\n export function push() {}' };
+      const metrics = { path: 'src/metrics.ts', status: 'added' as const, additions: 2, deletions: 0, changeId: 'commit-metrics', blobSha: head('d'), patch: '@@ -0,0 +1,2 @@\n+export const depth = 0;\n+export const max = 64;' };
+      const files = selection.firstSha === head('8') && selection.lastSha === head('8') ? [metrics] : selection.firstSha === head('8') ? [metrics, queue] : [queue];
+      return Promise.resolve({
+        version: 1, url, comparisonBase: parent, comparison: selection, fetchedAt: Date.now(), files,
+        metadata: { ...members[0], url, title: 'command-queue-backpressure', description: '', baseSha: parent, headSha: selection.lastSha, headRepo: request.repo, baseRepo: request.repo, changedFileCount: files.length, commitCount: 0 },
+      });
+    },
     getLocalWork: () => Promise.resolve(localWork),
     refreshLocalWork: (reason: string) => {
       fixtureLocalWork.refreshes.push(reason);
@@ -1714,6 +1744,11 @@ if (new URLSearchParams(location.search).has('local-work')) {
   Object.assign(fixtureLocalWork, { viewed: viewedEntries });
   Object.assign(mocks, {
     getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
+      // A commit of the Commits tab: both sides from Git objects, never the working tree.
+      if (request.url.startsWith('local:') && request.comparison && request.path === 'src/queue.ts') {
+        const text = (limit: number) => `export const queue = [];\nexport const limit = ${limit};\nexport function push() {}\n`;
+        return Promise.resolve({ before: { kind: 'text' as const, content: text(10) }, after: { kind: 'text' as const, content: text(64) } });
+      }
       if (request.url.startsWith('local:') && request.path === 'src/symbols/store.ts') {
         const edited = request.expectedBlobSha === 'd'.repeat(40) || (!request.expectedBlobSha && fixtureLocalWork.state !== 'disk-1');
         return Promise.resolve(localSymbolsContents(edited));

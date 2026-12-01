@@ -667,6 +667,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getLocalWorkState: (repo: string, path: string): Promise<string> => ipcRenderer.invoke('local-work-state', repo, path),
   getLocalWorkBases: (repo: string, path: string): Promise<import('../lib/local-work-base').LocalWorkBases> =>
     ipcRenderer.invoke('local-work-bases', repo, path),
+  getLocalWorkCommits: (request: import('../lib/local-commits').LocalCommitsRequest): Promise<import('../lib/local-commits').LocalCommits> =>
+    ipcRenderer.invoke('local-work-commits', request),
+  getLocalWorkCommit: (request: import('../lib/local-commits').LocalCommitRequest): Promise<import('../lib/pr-changes').PrChanges> =>
+    ipcRenderer.invoke('local-work-commit', request),
   getLocalViewedHistory: (url: string): Promise<import('../lib/local-viewed').LocalViewedListed[]> =>
     ipcRenderer.invoke('local-viewed-history', url),
   saveLocalViewed: (entry: import('../lib/local-viewed').LocalViewedSave): Promise<boolean> =>

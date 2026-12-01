@@ -212,6 +212,25 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.local-on-disk button').click()");
     await wait("!document.querySelector('.local-on-disk')");
     await wait(`${diffText}.includes('value35 = 37') && !${diffText}.includes('value35 = 36')`);
+    // Iteration 3: Commits lists the branch's commits since the Branch base, newest first, the uncommitted work on top.
+    await js("document.querySelector('#local-tab-commits').click()");
+    const commitTitles = "JSON.stringify(Array.from(document.querySelectorAll('.local-commits .commit-row-title')).map(e=>e.textContent))";
+    await wait(`${commitTitles}===JSON.stringify(['Uncommitted changes','Bound the command queue','Measure queue depth'])`);
+    assert.deepEqual(await js('window.fixtureLocalWork.commitRequests.at(-1).base'), { kind: 'default' });
+    // The newest commit opens with its message, as text, and its files.
+    const commitFiles = "Array.from(document.querySelectorAll('.local-commits .commit-stream-row')).map(e=>e.dataset.file??'')";
+    await wait(`document.querySelector('.local-commits .commit-detail-title h2')?.textContent==='Bound the command queue' && ${commitFiles}.some(f=>f.includes('src/queue.ts'))`);
+    assert.equal(await js("document.querySelector('.local-commits .commit-message-body').textContent"), 'Drop new work once 64 commands wait.\n<b>Not markup</b> stays text.');
+    assert.equal(await js("!!document.querySelector('.local-commits .commit-message-body b')"), false, 'commit messages are never markup');
+    await capture('local-commits');
+    // Another commit shows its own files.
+    await js("Array.from(document.querySelectorAll('.local-commits .commit-row')).find(b=>b.textContent.includes('Measure queue depth')).click()");
+    await wait(`document.querySelector('.local-commits .commit-detail-title h2')?.textContent==='Measure queue depth' && ${commitFiles}.some(f=>f.includes('src/metrics.ts')) && !${commitFiles}.some(f=>f.includes('src/queue.ts'))`);
+    // The uncommitted row shows the Uncommitted scope.
+    await click('.local-commits [data-local-uncommitted]');
+    await wait(`document.querySelector('.local-commits .commit-detail-title h2')?.textContent==='Uncommitted changes' && ${commitFiles}.some(f=>f.includes('src/worker.ts')) && !${commitFiles}.some(f=>f.includes('src/metrics.ts'))`);
+    assert.equal(await js('window.fixtureLocalWork.requests.at(-1).scope'), 'uncommitted');
+    await js("document.querySelector('#local-tab-changes').click()");
     await click('.local-workspace-back');
     await wait("!document.querySelector('[data-local-workspace]') && !!document.querySelector('.queue-toolbar h1')");
     await wait(`document.activeElement === document.querySelector('${queueRow}')`);
