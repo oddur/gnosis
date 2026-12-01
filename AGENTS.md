@@ -30,7 +30,22 @@ npm run test:browser:docker -- --review-evidence        # one workbench check, i
 npm run test:native-local -- --shard 1/4                # the suites of Browser (macos-latest 1/4), natively
 ```
 
-**Browser checks wait for the screen to settle.** After an action, a check waits for a settled signal or for a condition the page reports, then reads layout or the DOM. Never read after a fixed sleep or a number of animation frames: a slow CI runner needs more of both, and the check fails at random. Wait on `waitSettled(contents, key)` from `tests/workbench-ready.ts` for a part that registers with `lib/test-settled.ts` (a virtualized list registers with `useVirtualizerSettled`), and add a key there when a check needs one. After `win.setSize`, wait until `innerWidth` shows the new size. Assert ordering on the order itself, such as the order the worker started its jobs in, never on milliseconds; report the milliseconds with `assertPerf`.
+## Tests wait for a state, never for time
+
+A fixed wait is too short on a slow CI runner, and the check then fails at random. These rules apply to every test: browser suites, unit tests and their helpers.
+
+- **Wait for a state.** After an action, a check waits for a settled signal or for a condition the page reports, then reads layout or the DOM. Never read or assert after a fixed sleep, a `setTimeout` delay or a number of animation frames. Wait on `waitSettled(contents, key)` from `tests/workbench-ready.ts` for a part that registers with `lib/test-settled.ts` (a virtualized list registers with `useVirtualizerSettled`), and add a key there when a check needs one. After `win.setSize`, wait until `innerWidth` shows the new size.
+- **A poll loop is fine.** A loop that re-checks a condition every few milliseconds, with a backstop that fails with a state dump, does not wait on time: the interval is not the assertion. Mark its interval `// timing-ok: poll`.
+- **Prove an absence with a positive signal.** To show that something did not happen, such as Enter not submitting, wait for a signal that the event was handled (a flag a listener sets, a settled key), then assert the absence.
+- **Control the clock.** Unit tests inject `now` or use fake timers (`mock.timers` from `node:test`, or the module's own clock). Advance the clock instead of waiting for an interval, a debounce or a TTL, and never assert on real elapsed milliseconds.
+- **Perf is not pass/fail.** Report durations through `assertPerf` or `withinPerf` (below). Where the property is structural, assert the structure: where the work ran, how many renders, the order the worker started its jobs in.
+- **Control concurrency.** A test never races live background work such as sync, polling or prefetch: pause or step it through a test hook, or assert an invariant that holds whatever the timing.
+- **Timeouts only catch hangs,** and print what was waited on and the relevant DOM or model state, so the CI log alone explains the failure.
+- **Fix the cause.** A flake that shows a race or a layout shift in the product is fixed in the product. For a failure seen only in CI, add the state dump first, read it from CI, then fix it.
+
+`npm run lint` and `npm test` run `scripts/check-test-timing.mjs`, which counts the fixed-time waits in `tests/` (`sleep(…)`, timer promises, frame waits, `waitForTimeout`). Existing waits are being removed, so each file may have at most its count in `scripts/test-timing-baseline.json`, and a new file none. When you remove waits, lower the baseline with `node scripts/check-test-timing.mjs --update`. Never raise it.
+
+In CI, `scripts/run-browser-suites.mjs` stops a browser suite only when it makes no progress for 5 minutes, and prints its last output. A suite that fails or hangs runs once more. If it passes then, the job passes, and the suite is reported as flaky in a warning and in the job summary. Treat a flaky suite as a failure to fix at its cause ([details](docs/continuous-integration.md#hangs-and-flaky-suites)).
 
 ## Performance budgets
 

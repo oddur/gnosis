@@ -113,12 +113,15 @@ try {
     plugins: [electronTestShim],
   });
   if (markdownReview) await build({ entryPoints: ['src/markdown-review-worker.ts'], outfile: path.join(dir, 'markdown-review-worker.cjs'), bundle: true, platform: 'node', format: 'cjs' });
-  // Short suites still leave room for one stalled fixture load and its retry (tests/workbench-ready.ts).
-  // syntax-scope takes 280–300 s on Windows CI when it passes, so it gets the longer limit too.
-  const suiteLimitMs = process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : splitDiff || threads ? 150000 : prSummary ? 180000 : process.argv.includes('--header-stability') || process.argv.includes('--interaction-perf') ? 600000 : process.argv.includes('--instant-views') || process.argv.includes('--syntax-scope') ? 420000 : 300000;
+  // Only a last resort. A hung suite is caught much sooner: each call into a page gives up after 180 s with the page's
+  // state (tests/timed-js.ts), and scripts/run-browser-suites.mjs stops a suite after 300 s without progress. A total
+  // time limit per suite failed suites that were still progressing on a slow runner (syntax-scope ran 281–302 s against
+  // 300 s), so every CI suite gets the same 15 minutes, three times the slowest suite. The local-only gallery and
+  // structure bench run for longer.
+  const suiteLimitMs = process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : 900000;
   const env = {
     ...process.env,
-    // Each call into a page ends before the suite does (tests/timed-js.ts).
+    // Each call into a page ends long before the suite does (tests/timed-js.ts).
     GNOSIS_SUITE_LIMIT_MS: String(suiteLimitMs),
     GNOSIS_BROWSER_TEST_PROFILE: path.join(dir, 'profile'),
     GNOSIS_FIXTURE_CLOCK_OFFSET: fixtureClockOffset,
@@ -152,7 +155,7 @@ try {
     const timer = setTimeout(() => {
       stop();
       killTree();
-      reject(new Error('Workbench browser checks timed out'));
+      reject(new Error(`Workbench browser checks were still running after ${suiteLimitMs / 1000}s, their ceiling`));
     }, suiteLimitMs);
     const stop = () => {
       clearTimeout(timer);

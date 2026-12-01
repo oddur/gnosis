@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  HANG_SECONDS,
+  MAX_RERUNS,
+  SUITE_CEILING_SECONDS,
+  SuiteOutput,
+  flakyAnnotation,
+  flakySummaryMarkdown,
+  isFailureLine,
+  shouldRerun,
+  watchdogVerdict,
+} from '../scripts/run-browser-suites.mjs';
+import { harnessCallLimitMs } from './timed-js';
+
+// scripts/run-browser-suites.mjs stops a suite that makes no progress, not one that is slow (syntax-scope ran 281–302 s
+// against a 300 s total limit and failed while it was still working).
+void test('the watchdog stops a suite after HANG_SECONDS without progress, however long it has run', () => {
+  const startedAt = 1_000_000;
+  const at = (seconds: number) => startedAt + seconds * 1000;
+  assert.equal(watchdogVerdict({ now: at(299), startedAt, lastProgressAt: startedAt }), undefined);
+  assert.equal(watchdogVerdict({ now: at(300), startedAt, lastProgressAt: startedAt }), 'hang');
+  // A suite that keeps making progress runs past any old total limit.
+  assert.equal(watchdogVerdict({ now: at(600), startedAt, lastProgressAt: at(590) }), undefined);
+  assert.equal(watchdogVerdict({ now: at(900), startedAt, lastProgressAt: at(899) }), undefined);
+  assert.equal(
+    watchdogVerdict({ now: at(SUITE_CEILING_SECONDS), startedAt, lastProgressAt: at(SUITE_CEILING_SECONDS) }),
+    'ceiling'
+  );
+  assert.equal(watchdogVerdict({ now: at(10), startedAt, lastProgressAt: startedAt, hangSeconds: 10 }), 'hang');
+});
+
+void test('the watchdog outlasts a page call, so a hung call reports its page first, and the ceiling stays inside the job', () => {
+  // The CI suites' page calls give up after 180 s with the page's state (tests/timed-js.ts).
+  assert.equal(harnessCallLimitMs(900_000), 180_000);
+  assert.equal(harnessCallLimitMs(Number.NaN), 180_000);
+  assert.ok(harnessCallLimitMs(900_000) + 30_000 < HANG_SECONDS * 1000);
+  // Only the hour-long local runs may make longer calls.
+  assert.equal(harnessCallLimitMs(3_600_000), 3_585_000);
+  // scripts/test-workbench.mjs stops at 900 s and says why before the runner's own ceiling; the shortest browser job
+  // timeout is 30 minutes.
+  const ceiling: number = SUITE_CEILING_SECONDS;
+  assert.ok(ceiling > 900 && ceiling < (30 * 60) / 1.5);
+});
+
+void test('a failed or hung suite runs once more; a pass, a suite at the ceiling or a used-up rerun budget does not', () => {
+  assert.equal(shouldRerun({ outcome: 1, seconds: 40, reruns: 0 }), true);
+  assert.equal(shouldRerun({ outcome: 'hang', seconds: 320, reruns: 0 }), true);
+  assert.equal(shouldRerun({ outcome: 0, seconds: 40, reruns: 0 }), false);
+  assert.equal(shouldRerun({ outcome: 'ceiling', seconds: SUITE_CEILING_SECONDS, reruns: 0 }), false);
+  // scripts/test-workbench.mjs stopping at its own ceiling exits 1, after about as long.
+  assert.equal(shouldRerun({ outcome: 1, seconds: 905, reruns: 0 }), false);
+  assert.equal(shouldRerun({ outcome: 1, seconds: 40, reruns: MAX_RERUNS }), false);
+  assert.equal(shouldRerun({ outcome: 1, seconds: 40, reruns: 0, maxReruns: 0 }), false, '--no-rerun');
+});
+
+void test("a suite's output keeps its last lines across chunks and its first error line", () => {
+  const output = new SuiteOutput(3);
+  output.push('one\r\ntw');
+  output.push('o\nrenderer: Uncaught SyntaxError: Invalid left-hand side\n');
+  output.push('Timed out loading http://x after 60s; loading it once more.\n');
+  output.push(
+    'AssertionError [ERR_ASSERTION]: open large file: 17 style recalculations\n    at test.cjs:927:29\nError: later\npart'
+  );
+  assert.deepEqual(output.tail(), ['    at test.cjs:927:29', 'Error: later', 'part']);
+  assert.equal(output.failureSummary(), 'AssertionError [ERR_ASSERTION]: open large file: 17 style recalculations');
+  const quiet = new SuiteOutput();
+  quiet.push('Starting\nStill going\n\n');
+  assert.equal(quiet.failureSummary(), 'Still going', 'without an error line, the last line printed');
+  assert.equal(new SuiteOutput().failureSummary(), '(no output)');
+  assert.ok(isFailureLine("Error: Timeout: !!document.querySelector('[data-request-review]')"));
+  assert.ok(isFailureLine('not ok 3 - merges'));
+  assert.ok(!isFailureLine('renderer: Uncaught TypeError: x is undefined'), 'page console noise is not the failure');
+  assert.ok(!isFailureLine('[perf] diff gaps: 209 ms (budget 400 ms)'));
+});
+
+void test('a flaky suite is reported as a warning annotation and in the job summary', () => {
+  assert.equal(
+    flakyAnnotation('syntax-scope', 'Error: 100% wrong\nsecond line'),
+    '::warning title=Flaky suite::syntax-scope failed then passed: Error: 100%25 wrong%0Asecond line'
+  );
+  assert.equal(flakySummaryMarkdown([], '2/6'), '');
+  const summary = flakySummaryMarkdown([{ key: 'chat', firstFailure: 'Error: a | b `c`' }], '2/6');
+  assert.match(summary, /^### Flaky browser suites in shard 2\/6\n/);
+  assert.match(summary, /\| `chat` \| Error: a \\\| b 'c' \|/);
+});

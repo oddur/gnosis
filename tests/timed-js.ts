@@ -1,4 +1,5 @@
 import type { WebContents, WebFrameMain } from 'electron';
+import fs from 'node:fs';
 
 /**
  * Time limits for the harness's calls into a page (#447).
@@ -12,20 +13,39 @@ import type { WebContents, WebFrameMain } from 'electron';
  * The error names the code, how long it waited, and the page's URL and state. `timedJs` sets a shorter limit for one call.
  */
 
-/** The suite's own time limit, set by scripts/test-workbench.mjs. */
+/** The suite's own time limit, its last-resort ceiling, set by scripts/test-workbench.mjs. */
 export const SUITE_LIMIT_VARIABLE = 'GNOSIS_SUITE_LIMIT_MS';
 
 /**
  * The longest one call may take. Some checks run one long script on purpose: syntax-scope scrolls 200 frames at 1/6 CPU
- * in a single call, which took 75 s on a Windows runner, so the limit is 180 s. It ends 15 s before the suite's own
- * limit, so the error is printed before the suite is killed: split-diff and threads have 150 s, pr-summary 180 s.
- * Suites given more than 300 s (interaction-perf, header-stability, instant-views, conflict-gallery, the structure
- * bench) do long work on purpose, and their calls may run until 15 s before that limit.
+ * in a single call, which took 75–117 s on a Windows runner, so the limit is 180 s. That is shorter than the 300 s
+ * scripts/run-browser-suites.mjs waits for progress before it stops a suite as hung, so a call that never returns fails
+ * with the page's state first. Only the local-only runs with an hour's limit (conflict-gallery, the structure bench) do
+ * longer work in one call, and their calls may run until 15 s before that limit.
  */
 export function harnessCallLimitMs(suiteLimitMs = Number(process.env[SUITE_LIMIT_VARIABLE])): number {
   if (!Number.isFinite(suiteLimitMs) || suiteLimitMs <= 0) return 180_000;
   const beforeKill = Math.max(suiteLimitMs - 15_000, 5_000);
-  return suiteLimitMs > 300_000 ? beforeKill : Math.min(180_000, beforeKill);
+  return suiteLimitMs >= 3_600_000 ? beforeKill : Math.min(180_000, beforeKill);
+}
+
+/**
+ * Set by scripts/run-browser-suites.mjs: a file to touch whenever a call into a page returns. Many suites print nothing
+ * until they pass, so their runner tells a slow suite from a hung one by this, and prints the last call on a hang.
+ */
+const progressFile = process.env.GNOSIS_SUITE_PROGRESS_FILE;
+let progressNoted = 0;
+
+/** Records that a call into the page returned, at most once a second. */
+function noteProgress(code: string) {
+  const now = Date.now();
+  if (!progressFile || now - progressNoted < 1_000) return;
+  progressNoted = now;
+  try {
+    fs.writeFileSync(progressFile, code.slice(0, 300));
+  } catch {
+    // Progress is a hint for the runner's watchdog; the suite goes on without it.
+  }
 }
 export const HARNESS_CALL_LIMIT_MS = harnessCallLimitMs();
 /** Once the page that got the code is gone, how long its answer may still take to arrive. */
@@ -156,7 +176,10 @@ function timed(
   page.listeners.add(check);
   check();
   // The page's own answer or error passes through as it is.
-  return Promise.race([result, failure]).finally(cleanup);
+  return Promise.race([result, failure]).finally(() => {
+    cleanup();
+    noteProgress(code);
+  });
 }
 
 /** The page's URL and load state, and its document's state when the frame still answers within 2 s. */
