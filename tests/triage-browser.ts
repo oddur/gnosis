@@ -52,10 +52,18 @@ void app.whenReady().then(async () => {
       active: document.activeElement?.outerHTML.slice(0, 200),
       rows: [...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? '', row.getAttribute('aria-current') ?? '']),
       card: document.querySelector('${STEP}')?.dataset.sessionStep ?? null,
-      saved: Object.keys(localStorage).filter((key) => key.startsWith('gnosis-triage:')).map((key) => localStorage.getItem(key)?.slice(0, 1500)),
-    })`).catch(() => '');
+      width: [window.innerWidth, Math.round(document.querySelector('${P} [data-triage]')?.getBoundingClientRect().width ?? -1), screen.width],
+      narrow: !!document.querySelector('${P} [data-triage-strip]'),
+      now: new Date().toISOString(),
+      saved: ${SAVED},
+    })`).catch((error: unknown) => `state dump failed: ${String(error)}`);
     throw Error(`Timed out in "${step}": ${code}\n${state}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 3000)`)}`);
   };
+  // The saved days, summarized so a dump shows what matters: per account, the day, marks, New and the selection.
+  const SAVED = `(() => Object.keys(localStorage).filter((key) => key.startsWith('gnosis-triage:')).map((key) => {
+    try { const d = JSON.parse(localStorage.getItem(key)); return { key, day: new Date(d.day).toISOString(), seen: d.seen, order: d.order.length, marks: Object.entries(d.marks).map(([id, m]) => id.split('|').at(-1) + ':' + m.outcome + (m.act ? '/' + m.act : '')), fresh: d.fresh.map((id) => id.split('|').at(-1)), selected: d.selected?.split('|').at(-1) ?? null, open: d.open }; }
+    catch (error) { return { key, error: String(error), raw: localStorage.getItem(key)?.slice(0, 300) }; }
+  }))()`;
   const cdp = win.webContents.debugger;
   const CODES: Record<string, [string, number]> = { Enter: ['Enter', 13], Escape: ['Escape', 27], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ']': ['BracketRight', 221], '[': ['BracketLeft', 219] };
   const key = async (name: string, modifiers = 0) => {
@@ -94,6 +102,15 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${P} [data-triage-start]').click()`);
     await wait(`!!document.querySelector('${TRIAGE}') && document.querySelector('${P} [data-sidebar-triage]')?.getAttribute('aria-current') === 'page'`);
     assert.equal(await js(`!!document.querySelector('${P} .morning')`), false, 'Triage is its own page');
+
+    // A small screen (Windows runners have 1024×768) leaves the page under the strip's width with the sidebar open:
+    // fold it to the rail, so the list shows beside the card.
+    win.setSize(1440, 900);
+    await wait(`window.innerWidth >= 1400 || screen.availWidth < 1460`);
+    if (await js(`!!document.querySelector('${P} [data-triage-strip]')`)) {
+      await js(`document.querySelector('.sidebar-toggle[aria-label="Collapse sidebar"]')?.click()`);
+      await wait(`!document.querySelector('${P} [data-triage-strip]')`);
+    }
 
     step = 'list and card';
     await onStep(321);
@@ -236,6 +253,7 @@ void app.whenReady().then(async () => {
     step = 'kept on disk';
     // A reload keeps the day: g t comes back to Triage, done, every outcome where it was.
     const kept = await outcomes();
+    console.log(`[triage] before reload: ${JSON.stringify(await js(SAVED))}`);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session`);
     // The tab may come back on Triage itself; from the Overview, g t goes there.
     await wait(`!!document.querySelector('${P} [data-triage-start]') || !!document.querySelector('${TRIAGE}')`, 600);
