@@ -114,7 +114,8 @@ try {
   });
   if (markdownReview) await build({ entryPoints: ['src/markdown-review-worker.ts'], outfile: path.join(dir, 'markdown-review-worker.cjs'), bundle: true, platform: 'node', format: 'cjs' });
   // Short suites still leave room for one stalled fixture load and its retry (tests/workbench-ready.ts).
-  const suiteLimitMs = process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : splitDiff || threads ? 150000 : prSummary ? 180000 : process.argv.includes('--header-stability') || process.argv.includes('--interaction-perf') ? 600000 : process.argv.includes('--instant-views') ? 420000 : 300000;
+  // syntax-scope takes 280–300 s on Windows CI when it passes, so it gets the longer limit too.
+  const suiteLimitMs = process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : splitDiff || threads ? 150000 : prSummary ? 180000 : process.argv.includes('--header-stability') || process.argv.includes('--interaction-perf') ? 600000 : process.argv.includes('--instant-views') || process.argv.includes('--syntax-scope') ? 420000 : 300000;
   const env = {
     ...process.env,
     // Each call into a page ends before the suite does (tests/timed-js.ts).
