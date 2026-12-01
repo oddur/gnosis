@@ -204,9 +204,19 @@ export function nextOpen(entries: readonly Pick<TriageEntry, 'id' | 'open'>[], f
   const after = entries.slice(at + 1).find((entry) => entry.open && entry.id !== from);
   return (after ?? entries.slice(0, Math.max(0, at)).find((entry) => entry.open && entry.id !== from))?.id;
 }
-/** The selected step as the page shows it: the saved selection while it is listed, else the first open step. */
+/**
+ * The selected step as the page shows it: the saved selection while it is listed, else the first open step (none, or
+ * a selection no longer listed). Undefined only when nothing is open: Triage is done.
+ */
 export function selectedEntry(day: Pick<TriageDay, 'selected'>, entries: readonly TriageEntry[]): TriageEntry | undefined {
-  return entries.find((entry) => entry.id === day.selected) ?? (day.selected === undefined ? entries.find((entry) => entry.open) : undefined);
+  return entries.find((entry) => entry.id === day.selected) ?? entries.find((entry) => entry.open);
+}
+/**
+ * The open steps the sidebar's badge counts, straight from the page's steps and the day's marks: Next up and Quick
+ * wins not handled. It needs no merged list, so a page that is not on screen can count.
+ */
+export function liveOpenCount(day: Pick<TriageDay, 'marks'>, live: readonly Pick<SessionStep, 'id' | 'source'>[]): number {
+  return live.filter((step) => step.source !== 'decide' && isOpen(day.marks[step.id], true)).length;
 }
 
 export const markTriage = (day: TriageDay, id: string, mark: TriageMark): TriageDay => ({ ...day, marks: { ...day.marks, [id]: mark } });

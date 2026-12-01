@@ -105,8 +105,8 @@ import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
 import { decideEvidence, heldForkRuns, plainText, sessionSteps, settlePark, type DepthContext, type Park, type ParkAction, type ParkResult, type SessionStep, type StepOutcome } from '../lib/guided-session';
 import { openedFromTriage, publishSession } from '../lib/session-store';
-import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, doneCount, likelyToLand, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
-import { updateTriage, useTriageDay } from '../lib/triage-store';
+import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, doneCount, likelyToLand, liveOpenCount, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
+import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
 import { snoozeChoiceLabel } from '../lib/snooze';
 import type { WorkspaceTab } from '../lib/navigation-history';
 import { toast } from './ui/toast';
@@ -305,9 +305,17 @@ export function OverviewPage(props: OverviewPageProps) {
   }, [account, listReady, liveSteps, savedDay, shown, statusSettled]);
   const allEntries = useMemo(() => (day ? triageEntries(day, new Set(liveById.keys())) : []), [day, liveById]);
   const openSteps = openCount(allEntries);
+  // The sidebar's badge, from the page's steps and the day's marks, computed as this renders whether or not the page is
+  // on screen (a hidden page runs no effects, but still renders), and for the day it is now.
+  if (account && listReady && day) publishTriageCount(account, day.day, liveOpenCount(day, liveSteps));
   const doneSteps = doneCount(allEntries);
   const decideTotal = allEntries.filter((entry) => entry.group === 'decide').length;
   const decideOpen = !!day?.decideOpen;
+  const openByGroup = useMemo(() => {
+    const open: Partial<Record<TriageEntry['group'], number>> = {};
+    for (const entry of allEntries) if (entry.open) open[entry.group] = (open[entry.group] ?? 0) + 1;
+    return open;
+  }, [allEntries]);
   const firstSelected = day ? selectedEntry(day, allEntries) : undefined;
   // Decide folds after its first few; the selected step always shows.
   const entries = useMemo(() => shownEntries(allEntries, decideOpen, firstSelected?.id), [allEntries, decideOpen, firstSelected?.id]);
@@ -318,11 +326,14 @@ export function OverviewPage(props: OverviewPageProps) {
     },
     [account]
   );
-  // The selection after an action: the next open step after this one, else the done summary.
+  // The selection after an action: the next open step after this one, else the done summary. It walks the whole list,
+  // folded decisions included: the selected step always shows.
   const latestEntries = useRef(entries);
   latestEntries.current = entries;
+  const latestAll = useRef(allEntries);
+  latestAll.current = allEntries;
   const advance = useCallback(
-    (from: string) => writeDay((value) => selectTriage(value, nextOpen(latestEntries.current.map((entry) => (entry.id === from ? { ...entry, open: false } : entry)), from))),
+    (from: string) => writeDay((value) => selectTriage(value, nextOpen(latestAll.current.map((entry) => (entry.id === from ? { ...entry, open: false } : entry)), from))),
     [writeDay]
   );
   const select = useCallback((id: string | undefined) => writeDay((value) => selectTriage(value, id)), [writeDay]);
@@ -376,7 +387,9 @@ export function OverviewPage(props: OverviewPageProps) {
   const announced = useRef(new Set<string>());
   const parkKey = day ? JSON.stringify(Object.entries(day.marks).filter(([, value]) => value?.park)) : '';
   useEffect(() => {
-    if (!day || !parkKey) return;
+    // Only on a page that has read every status since launch: before that, a step missing from the page has not
+    // necessarily left it, and a park must not settle on that.
+    if (!day || !parkKey || !listReady || !statusSettled) return;
     const settled: Partial<Record<string, ParkResult>> = {};
     const going: Partial<Record<string, Park>> = {};
     let changed = false;
@@ -400,7 +413,10 @@ export function OverviewPage(props: OverviewPageProps) {
       }
     }
     if (!changed) return;
+    // The parks this update resolves: another window may have resolved them already, and then it announces them.
+    const resolvedHere = new Set<string>();
     writeDay((value) => {
+      for (const id of Object.keys(settled)) if (value.marks[id]?.park) resolvedHere.add(id);
       let marks = { ...value.marks };
       for (const [id, park] of Object.entries(going)) {
         const kept = marks[id];
@@ -419,7 +435,7 @@ export function OverviewPage(props: OverviewPageProps) {
     for (const [id, result] of Object.entries(settled)) {
       const kept = day.steps[id];
       const key = `${id}@${day.marks[id]?.park?.at}`;
-      if (!result || !kept || announced.current.has(key) || !liveById.has(id)) continue;
+      if (!result || !kept || !resolvedHere.has(id) || announced.current.has(key) || !liveById.has(id)) continue;
       announced.current.add(key);
       const toastId = toast.add({
         type: result.tone === 'success' ? 'success' : result.tone === 'danger' ? 'error' : 'info',
@@ -427,7 +443,7 @@ export function OverviewPage(props: OverviewPageProps) {
         actionProps: { children: 'Show', onClick: () => { toast.close(toastId); select(id); callbacks.current.onTriage?.(); } },
       });
     }
-  }, [parkKey, liveById, view, now, writeDay, select]);
+  }, [parkKey, liveById, view, now, writeDay, select, listReady, statusSettled]);
   // The selected step's card: as the page has it now, or as this app last saw it.
   const currentStep = selected ? (liveById.get(selected.id) ?? seenSteps.get(selected.id)) : undefined;
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
@@ -993,6 +1009,7 @@ export function OverviewPage(props: OverviewPageProps) {
             {...(selectedResult ? { result: selectedResult } : {})}
             list={
               <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow}
+                openByGroup={openByGroup}
                 decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined} />
             }
             done={<TriageDone tally={day ? triageTally(day, allEntries) : []} snoozed={snoozedLines} likely={likelyLines} />}

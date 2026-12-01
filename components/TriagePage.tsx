@@ -25,11 +25,13 @@ export interface TriageListProps {
   onSelect: (id: string) => void;
   /** The repository as the Overview names it: its short name, or owner/repo where two share one. */
   repoLabel: (repo: string) => string;
+  /** Each group's open steps, folded ones included: the group headings' counts. */
+  openByGroup?: Partial<Record<TriageGroup, number>>;
   /** Decide is long: it folds after its first few until "Show all N", remembered for the day. */
   decide?: { total: number; open: boolean; toggle: () => void };
 }
 
-function TriageRows({ entries, selected, onSelect, repoLabel, decide }: TriageListProps) {
+function TriageRows({ entries, selected, onSelect, repoLabel, decide, openByGroup }: TriageListProps) {
   return (
     <>
       {GROUPS.map((group) => {
@@ -39,7 +41,7 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide }: TriageLi
           <section key={group} className="triage-group" data-triage-group={group} aria-label={TRIAGE_GROUP_LABEL[group]}>
             <h3 className="triage-group-heading">
               {TRIAGE_GROUP_LABEL[group]}
-              <span className="triage-group-count">{(group === 'decide' && decide ? decide.total : rows.filter((entry) => entry.open).length) || ''}</span>
+              <span className="triage-group-count">{(openByGroup?.[group] ?? rows.filter((entry) => entry.open).length) || ''}</span>
             </h3>
             <ul>
               {rows.map((entry) => {

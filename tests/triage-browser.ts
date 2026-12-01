@@ -132,6 +132,16 @@ void app.whenReady().then(async () => {
     await key('ArrowUp');
     await onStep(321);
 
+    step = 'menu keys';
+    // ↓ on a menu trigger in the card opens its menu; it does not move the list.
+    await js(`document.querySelector('${STEP} [aria-label="Snooze until…"]').focus()`);
+    await key('ArrowDown');
+    await wait(`!!document.querySelector('[role=menu]')`);
+    await onStep(321);
+    await key('Escape');
+    await wait(`!document.querySelector('[role=menu]')`);
+    await js(`document.querySelector('${TRIAGE}').focus()`);
+
     step = 'approve guard';
     // A deep step you have not opened: A opens the approval form instead of approving. Nothing is sent.
     await home();
@@ -279,6 +289,15 @@ void app.whenReady().then(async () => {
     await js(`document.querySelectorAll('[data-triage-popover] [data-triage-row]')[1].click()`);
     await onStepNarrow(324);
     assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`), '2 of 12');
+    // Enter on the strip opens the list; it is not the card's primary action.
+    const before = (await writes()).length;
+    await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').focus()`);
+    await key('Enter');
+    await wait(`!!document.querySelector('[data-triage-popover]')`);
+    assert.ok(await js(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#324')`), 'The card stays on its step');
+    assert.equal((await writes()).length, before, 'Nothing was done');
+    await key('Escape');
+    await wait(`!document.querySelector('[data-triage-popover]')`);
     await capture('triage-narrow');
 
     win.destroy();

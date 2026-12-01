@@ -5,6 +5,7 @@ import {
   DECIDE_SHOWN,
   doneCount,
   likelyToLand,
+  liveOpenCount,
   markTriage,
   mergeTriage,
   newTriageDay,
@@ -221,4 +222,41 @@ void test('likely to land: your approved PRs with checks running for their head'
   const status: Record<string, ReturnType<typeof signals>> = { u1: signals(6), u2: signals(1), u3: signals(2, { headSha: 'old' }), u4: signals(2, { readiness: { reviewDecision: 'REVIEW_REQUIRED' } }), u5: signals(3) };
   const likely = likelyToLand([pr(1), pr(2), pr(3), pr(4), pr(5, { author: 'lena' })], (member) => status[member.url] as never, 'me');
   assert.deepEqual(likely.map((each) => [each.number, each.running]), [[2, 1], [1, 6]], 'Nearest to done first; old heads, unapproved and others’ PRs are not');
+});
+
+void test('review fixes: a stale selection falls back, the next open step can be a folded decision, the badge counts live', () => {
+  const live = [step(1), ...Array.from({ length: 8 }, (_, i) => step(10 + i, 'decide'))];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  const entries = () => triageEntries(day, new Set(live.map((each) => each.id)));
+  // A saved selection that is no longer listed: the first open step, not the done summary.
+  day = { ...day, selected: 'gone|#99' };
+  assert.equal(selectedEntry(day, entries())?.id, step(1).id);
+  // Every shown decision handled: the next open step after them is the sixth, folded away, and it shows once selected.
+  for (const n of [10, 11, 12, 13, 14]) day = markTriage(day, step(n, 'decide').id, { outcome: 'skipped', at: NOW });
+  day = markTriage(day, step(1).id, { outcome: 'done', at: NOW });
+  const next = nextOpen(entries(), step(14, 'decide').id);
+  assert.equal(next, step(15, 'decide').id, 'The walk goes through folded decisions');
+  assert.ok(shownEntries(entries(), false, next).some((entry) => entry.id === next));
+  // The badge from the page's steps and the marks, without a merged list: decisions never count.
+  assert.equal(liveOpenCount(day, [...live, step(2), step(3, 'more')]), 2);
+});
+
+void test('the store keeps this window’s changes when storage fails or comes back empty', () => {
+  const saved = new Map<string, string>();
+  let full = false;
+  const store = { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => { if (full) throw new Error('QuotaExceededError'); saved.set(key, value); } };
+  resetTriageStore();
+  updateTriage('sam', (day) => seeTriage(mergeTriage(day, [step(1), step(2)])), NOW, store);
+  full = true;
+  updateTriage('sam', (day) => markTriage(day, step(1).id, { outcome: 'skipped', at: NOW }), NOW, store);
+  updateTriage('sam', (day) => markTriage(day, step(2).id, { outcome: 'skipped', at: NOW }), NOW, store);
+  assert.deepEqual(Object.keys(readTriage('sam', NOW, store).marks).sort(), [step(1).id, step(2).id], 'Both kept though neither was saved');
+  full = false;
+  updateTriage('sam', (day) => selectTriage(day, step(2).id), NOW, store);
+  assert.deepEqual(Object.keys(parseTriage(saved.get(triageKey('sam')), NOW).marks).sort(), [step(1).id, step(2).id], 'Saved once storage works again');
+  // Storage that reads back nothing: the window's day, not a new one.
+  saved.clear();
+  updateTriage('sam', (day) => day, NOW, store);
+  assert.equal(Object.keys(readTriage('sam', NOW, store).marks).length, 2);
+  resetTriageStore();
 });

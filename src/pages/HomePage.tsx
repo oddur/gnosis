@@ -141,7 +141,8 @@ import { timeAgo } from '../../lib/utils';
 import { githubFailureMessage } from '../../lib/github-feedback';
 import { useKeyboardShortcuts } from '../../lib/use-keyboard-shortcuts';
 import { queueItemFor } from '../../lib/deep-link-routing';
-import { useTriageDay } from '../../lib/triage-store';
+import { useTriageCount, useTriageDay } from '../../lib/triage-store';
+import { useStatusNow } from '../../lib/status-clock';
 import { triageDayStart } from '../../lib/triage';
 import {
   briefingModel,
@@ -1726,9 +1727,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setLanding(focus ? { nonce: Date.now(), focus, subjectId: item.subject.id } : undefined);
     return true;
   };
-  // The sidebar's Triage count: the open steps, as the day on disk has them (lib/triage-store.ts).
-  const triageDay = useTriageDay(auth?.authenticated ? auth.login : null);
-  const triageOpenSteps = triageDay && triageDay.day === triageDayStart(Date.now()) ? triageDay.open : 0;
+  // The sidebar's Triage count: the open steps as this window's page counts them (lib/triage-store.ts,
+  // `publishTriageCount`), else as the day on disk has them, for the day it is now. The status clock's tick notices the
+  // morning boundary; before anything has counted the new day, the badge shows no number.
+  const triageAccount = auth?.authenticated ? auth.login : null;
+  const triageDay = useTriageDay(triageAccount);
+  const triageCounted = useTriageCount(triageAccount);
+  const today = triageDayStart(useStatusNow() || Date.now());
+  const triageOpenSteps = triageCounted?.day === today ? triageCounted.open : triageDay?.day === today ? triageDay.open : undefined;
   const snoozeMembers = (members: QueueItem['subject']['members']) => {
     const item = orderedItems.find(entry => entry.subject.members.length === members.length && entry.subject.members.every(member => members.some(m => m.url === member.url)));
     return item ? snoozeEntries([item]) : openSnoozePicker({ groups: [members] });
@@ -2077,7 +2083,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 >
                   <WorkbenchIcon name="triage" size={16} />
                   <span className="sidebar-label">Triage</span>
-                  <NavCount value={triageOpenSteps} />
+                  {triageOpenSteps !== undefined && <NavCount value={triageOpenSteps} />}
                 </button>
               </SidebarDestination>
               <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>
