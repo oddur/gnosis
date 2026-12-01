@@ -254,14 +254,21 @@ void app.whenReady().then(async () => {
     // A reload keeps the day: g t comes back to Triage, done, every outcome where it was.
     const kept = await outcomes();
     console.log(`[triage] before reload: ${JSON.stringify(await js(SAVED))}`);
+    await js(`localStorage.setItem('gnosis-triage-debug', '1')`);
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session`);
-    // The tab may come back on Triage itself; from the Overview, g t goes there.
+    // Diagnostics for a CI-only failure: the day as the new page first sees it, and every later write to it.
+    console.log(`[triage] after reload: ${JSON.stringify(await js(SAVED))}`);
+    await js(`(() => { const set = Storage.prototype.setItem; window.__triageWrites = []; Storage.prototype.setItem = function (key, value) {
+      if (String(key).startsWith('gnosis-triage:')) { try { const d = JSON.parse(value); window.__triageWrites.push({ at: Math.round(performance.now()), day: new Date(d.day).toISOString(), seen: d.seen, order: d.order.length, marks: Object.keys(d.marks).length, stack: new Error().stack.split('\n').slice(2, 7).join(' | ') }); } catch {} }
+      return set.call(this, key, value); }; })()`);
     await wait(`!!document.querySelector('${P} [data-triage-start]') || !!document.querySelector('${TRIAGE}')`, 600);
     if (!(await js(`!!document.querySelector('${TRIAGE}')`))) {
       await js(`document.activeElement?.blur()`);
       await key('g');
       await key('t');
     }
+    await wait(`!!document.querySelector('${TRIAGE}')`);
+    console.log(`[triage] Triage shown after reload: ${JSON.stringify(await js(SAVED))} writes ${JSON.stringify(await js('window.__triageWrites'))} trail ${JSON.stringify(await js('window.__gnosisTriageTrail ?? null'))}`);
     await wait(`!!document.querySelector('${TRIAGE} [data-triage-done]')`);
     await wait(`${JSON.stringify(kept)}.every((outcome, i) => (document.querySelectorAll('${ROWS}')[i]?.dataset.outcome ?? '') === outcome)`);
 

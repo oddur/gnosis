@@ -157,6 +157,39 @@ void test('on disk: a saved day reads back as it was; anything else reads as a n
   assert.equal(read.selected, undefined, 'A selection of a dropped row is dropped');
 });
 
+void test('a restart keeps the day: the browser check’s saved day survives save, load and a page that fills in slowly', () => {
+  // The browser check's day, as it stood before its reload: twelve marks, #309 New, nothing open.
+  const fixture = (n: number, source: SessionStep['source'], kind: SessionStep['kind'], id: string) =>
+    ({ ...step(n, source, kind), id: `${id}|#${n}`, member: { url: `https://github.com/klang/engine/pull/${n}`, repo: 'klang/engine', number: n, author: 'maya' } }) as unknown as SessionStep;
+  const steps = [
+    fixture(321, 'next', 'review', 'next|review|u321'), fixture(324, 'next', 'rereview', 'next|review|u324'), fixture(312, 'next', 'reply', 'next|answer|u312'),
+    fixture(322, 'next', 'review', 'next|review|u322'), fixture(323, 'next', 'review', 'next|review|u323'), fixture(308, 'more', 'merge', 'next|merge|stack:u308'),
+    fixture(301, 'more', 'merge', 'next|merge|u301'), fixture(302, 'more', 'merge', 'next|merge|u302'), fixture(331, 'more', 'fix', 'next|fix|stack:u331'),
+    fixture(305, 'decide', 'decide', 'decide|merge|u305'), fixture(304, 'decide', 'decide', 'decide|merge|u304'),
+  ];
+  const s309 = fixture(309, 'more', 'merge', 'next|merge|stack:u309');
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), steps));
+  const acts: [number, 'approved' | 'replied' | 'reviewed' | 'merged'][] = [[321, 'approved'], [324, 'approved'], [312, 'replied'], [322, 'reviewed'], [308, 'merged']];
+  for (const [n, act] of acts) day = markTriage(day, steps.find((each) => each.member.number === n)?.id ?? '', { outcome: 'done', at: NOW, act, ...(act === 'merged' ? { note: `Merged #${n}.` } : {}) });
+  day = mergeTriage(day, [...steps.filter((each) => each.member.number !== 308), s309]);
+  for (const each of [...steps.filter((one) => ![321, 324, 312, 322, 308].includes(one.member.number)), s309]) day = markTriage(day, each.id, { outcome: 'skipped', at: NOW });
+  day = selectTriage(day, undefined);
+  assert.deepEqual([day.order.length, Object.keys(day.marks).length, day.fresh.length], [12, 12, 1]);
+  // Saved, read back after the restart: every mark is there.
+  const read = parseTriage(serializeTriage(day), NOW + 36_000);
+  assert.deepEqual(read, day, 'The round trip keeps the day as it was');
+  // The new launch: the page fills in as statuses arrive (nothing at first, then part, then all), before its first full
+  // status read has finished. Every mark stays, and so does #309, which is no longer on the page.
+  let after = seeTriage(mergeTriage(read, [], { settled: false }));
+  after = mergeTriage(after, steps.slice(0, 3), { settled: false });
+  after = mergeTriage(after, steps, { settled: false });
+  after = mergeTriage(after, steps, { settled: true });
+  assert.equal(Object.keys(after.marks).length, 12);
+  assert.ok(after.order.includes(s309.id), '#309 keeps its row');
+  const shown = triageEntries(after, new Set(steps.map((each) => each.id)));
+  assert.equal(shown.filter((entry) => entry.outcome).length, 12);
+});
+
 void test('the store: per account, a write starts from what is saved, and an unchanged day writes nothing', () => {
   const saved = new Map<string, string>();
   let writes = 0;
