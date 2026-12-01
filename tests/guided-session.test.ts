@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PARK_LIMIT, ago, decideEvidence, heldForkRuns, mergeBlockers, plainText, primaryAction, riskyPath, runScope, runSummary, sessionSteps, settlePark, showsDepth, span, stepDigest, stepFacts, stepId, suggestDepth, type Park, type SessionStep } from '../lib/guided-session';
+import { PARK_LIMIT, ago, decideEvidence, heldForkRuns, mergeBlockers, plainText, primaryAction, riskyPath, runScope, runSummary, sessionSteps, settlePark, showsDepth, span, stepDigest, stepFacts, stepId, suggestDepth, wholeUpdate, type Park, type SessionStep } from '../lib/guided-session';
 import type { DecisionItem, NextItem } from '../lib/morning';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { ReviewMember } from '../lib/workbench';
@@ -231,4 +231,13 @@ void test('moved means changed on GitHub: an opened PR is counted apart; the dep
   assert.equal(summary.opened, 1);
   assert.deepEqual(summary.groups.map((group) => group.label), ['Moved', 'Opened', 'Still on your list']);
   assert.deepEqual((['review', 'rereview', 'reply', 'merge', 'decide', 'fix', 'changes'] as const).filter(showsDepth), ['review', 'rereview']);
+});
+
+void test('an update bigger than the PR itself reads as a review again, not a small update', () => {
+  const big = member({ additions: 4845, deletions: 1140 });
+  assert.equal(wholeUpdate(big, 14735), true);
+  assert.equal(wholeUpdate(big, 42), false);
+  assert.equal(wholeUpdate(member({ additions: 0, deletions: 0 }), 10), false, 'Size not known: not claimed');
+  assert.match(stepDigest({ step: { kind: 'rereview', member: big }, signals: undefined, login: 'me', now: NOW, since: [], rereviewLines: 14735 }).lines[0].text, /^14735 lines changed since your review, more than the PR's own diff/);
+  assert.match(suggestDepth({ kind: 'rereview', member: big }, 14735).reason, /^More changed since your review than the PR's own diff/);
 });

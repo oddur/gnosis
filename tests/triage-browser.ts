@@ -85,10 +85,10 @@ void app.whenReady().then(async () => {
     await wait(`!!document.querySelector('${P} [data-triage-start]') && !document.querySelector('${P} [data-overview-check="unknown"]')`, 600);
 
     step = 'nav and badge';
-    // Next up stays a preview on the Overview; its button leads to Triage with the open steps. The sidebar's first
-    // Reviews row is Triage, with the same count.
-    await wait(`document.querySelector('${P} [data-triage-start]')?.textContent === 'Triage · 11'`);
-    assert.equal(await js(`document.querySelector('${P} [data-sidebar-triage] .nav-count')?.textContent`), '11');
+    // Next up stays a preview on the Overview; its button leads to Triage with the open steps of Next up and Quick wins
+    // (decisions are counted on their own group only). The sidebar's first Reviews row is Triage, with the same count.
+    await wait(`document.querySelector('${P} [data-triage-start]')?.textContent === 'Triage · 9'`);
+    assert.equal(await js(`document.querySelector('${P} [data-sidebar-triage] .nav-count')?.textContent`), '9');
     assert.equal(await js(`document.querySelector('${P} .sidebar-group-reviews [data-sidebar-destination]')?.hasAttribute('data-sidebar-triage') ?? null`), true, 'Triage is the first row of Reviews');
     assert.equal(await js(`!!document.querySelector('${P} .morning')`), true, 'The Overview keeps Next up');
     await js(`document.querySelector('${P} [data-triage-start]').click()`);
@@ -134,6 +134,7 @@ void app.whenReady().then(async () => {
     assert.equal((await writes()).find((w) => w.kind === 'review-approve')?.comment, 'Read it on the branch.');
     await onStep(324);
     await wait(`document.querySelector('${ROWS}')?.dataset.outcome === 'done'`);
+    await wait(`document.querySelector('${P} [data-triage-summary]')?.textContent === '8 open · 1 done today'`);
 
     step = 're-review';
     // A small update to code you reviewed: Review the update is the primary, with its size, and A approves at once.

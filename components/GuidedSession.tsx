@@ -7,7 +7,7 @@ import { conflictHeaderLine } from '../lib/conflict-header';
 import { presetDetail, snoozePresets, type SnoozeOn } from '../lib/snooze';
 import { openConflictWorkspace } from '../lib/open-conflict-workspace';
 import { useConflictHeader } from '../lib/use-conflict-header';
-import { decideEvidence, mergeBlockers, plainText, showsDepth, stepDigest, stepFacts, suggestDepth, type Blocker, type Depth, type DepthContext, type DigestLine, type Park, type ParkResult, type SessionStep, type StepOutcome } from '../lib/guided-session';
+import { decideEvidence, mergeBlockers, plainText, showsDepth, stepDigest, stepFacts, suggestDepth, wholeUpdate, type Blocker, type Depth, type DepthContext, type DigestLine, type Park, type ParkResult, type SessionStep, type StepOutcome } from '../lib/guided-session';
 import type { KeptStep, TriageAct } from '../lib/triage';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { SinceEvent } from '../lib/since-log';
@@ -381,7 +381,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
     <Button size="sm" data-session-primary data-session-update onClick={() => full('update')}
       title={`Open #${step.member.number} on Changes at the first file not viewed since your review · ↵`}>
       <ScanSearch size={14} aria-hidden="true" />
-      Review the update{lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}
+      {wholeUpdate(step.member, lines) ? 'Review again' : `Review the update${lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}`}
       <kbd>↵</kbd>
     </Button>
   ) : null;

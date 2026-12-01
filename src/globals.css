@@ -6085,27 +6085,33 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
    quiet band, and the primary action first in the action row. Narrow, the list folds to one line above the card. */
 .morning-section-head .morning-session-start { margin-left:auto; align-self:center; }
 .triage { flex:1; min-height:0; max-width:calc(var(--overview-content) + 48px); margin:0 auto 0 max(0px, calc((100cqi - var(--overview-content)) / 2 - 24px)); padding:4px 24px 32px; }
-.triage-body { display:grid; grid-template-columns:minmax(240px, 320px) minmax(0, 1fr); align-items:start; gap:24px; outline:none; }
-.triage[data-narrow] .triage-body { grid-template-columns:minmax(0, 1fr); gap:12px; }
+.triage-body { display:grid; grid-template-columns:minmax(280px, min(440px, 38%)) minmax(0, 760px); align-items:start; gap:24px; outline:none; }
+.triage[data-narrow] .triage-body { grid-template-columns:minmax(0, 760px); gap:12px; }
 .triage-card { min-width:0; display:flex; flex-direction:column; gap:16px; }
 /* The list stays in view beside a long card, and scrolls on its own. */
 .triage-list { position:sticky; top:0; display:flex; flex-direction:column; gap:16px; max-height:calc(100vh - 180px); overflow:auto; overscroll-behavior:contain; padding-right:4px; }
 .triage-group-heading { display:flex; align-items:baseline; gap:6px; padding:0 8px 4px; font-size:var(--type-caption); font-weight:500; line-height:1.45; color:var(--muted-foreground); }
 .triage-group-count { margin-left:auto; font-variant-numeric:tabular-nums; }
 .triage-group ul { display:flex; flex-direction:column; gap:1px; }
-.triage-row { width:100%; display:flex; align-items:center; gap:8px; min-height:30px; padding:4px 8px; border-radius:5px; text-align:left; color:var(--foreground); font-size:var(--type-control); line-height:1.4; }
+.triage-row { width:100%; display:flex; align-items:flex-start; gap:8px; padding:5px 8px; border-radius:5px; text-align:left; color:var(--foreground); font-size:var(--type-control); line-height:1.4; }
 .triage-row:hover { background:var(--secondary); }
 .triage-row[aria-current=true] { background:var(--accent); color:var(--accent-foreground); box-shadow:inset 2px 0 0 var(--primary); }
-.triage-mark { flex:none; width:14px; display:inline-flex; align-items:center; justify-content:center; color:var(--muted-foreground); }
+.triage-mark { flex:none; width:14px; height:1.4em; display:inline-flex; align-items:center; justify-content:center; color:var(--muted-foreground); }
+/* Two lines: the title, then a quiet "repo #number · kind". */
+.triage-row-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }
 .triage-row[data-open] .triage-mark { color:var(--primary); }
 .triage-row[data-outcome=done] .triage-mark { color:var(--color-success); }
 .triage-row[data-outcome=parked] .triage-mark { color:var(--color-warning); }
-.triage-row-title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.triage-row-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* Handled steps step back: their mark says what happened, their title goes quiet. */
 .triage-row:not([data-open]) .triage-row-title { color:var(--muted-foreground); }
 .triage-row[aria-current=true] .triage-row-title { color:inherit; }
-.triage-row-ref { flex:0 1 auto; min-width:0; max-width:40%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--type-caption); color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.triage-kind { flex:none; padding:0 5px; border-radius:3px; border:1px solid var(--border); font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); }
+.triage-row-ref { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--type-caption); line-height:1.45; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+/* The kind is a quiet word, as the queue's tags are, not a control. */
+.triage-kind { color:var(--muted-foreground); }
+.triage-row[aria-current=true] .triage-row-ref { color:inherit; opacity:.8; }
+.triage-more { margin:4px 0 0 30px; padding:2px 0; font-size:var(--type-caption); color:var(--muted-foreground); text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 45%, transparent); text-underline-offset:3px; }
+.triage-more:hover { color:var(--foreground); }
 /* Narrow: one line above the card, "3 of 9 · Next up", that opens the list as a popover. */
 .triage-strip { display:flex; }
 .triage-strip-trigger { display:inline-flex; align-items:center; gap:8px; min-height:30px; padding:4px 10px; border:1px solid var(--border); border-radius:6px; background:var(--card); font-size:var(--type-control); color:var(--foreground); }

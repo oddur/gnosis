@@ -8,10 +8,14 @@
  *   uses (`MORNING_HOUR`). Then the day starts empty: skipped steps come back.
  * - **A live list, outcomes kept.** The list is always the steps that need you now. A step handled today (merged,
  *   reviewed, skipped, snoozed, muted) keeps its place and its mark until the day ends, and so does one that left the
- *   list by itself (it moved on elsewhere). Until Triage is first shown in the day the list simply follows the page;
- *   after that a step that joins goes to the bottom, marked New, so nothing moves above the selection.
+ *   list by itself (it moved on elsewhere). Until the day's baseline is fixed the list simply follows the page, in its
+ *   groups; after that a step that joins goes to the bottom, marked New, so nothing moves above the selection. The
+ *   baseline is fixed once Triage was shown today and the first full status read since launch has finished (`settled`):
+ *   steps that only appear because their status arrived late are not New.
  * - **Snoozed and muted** steps leave the page. One that comes back the same day (its snooze woke) is open again.
- * - **Open steps** are on the page and not handled: never acted on, or only opened. They are the sidebar's badge.
+ * - **Open steps** are on the page and not handled: never acted on, or only opened. Those in Next up and Quick wins are
+ *   the sidebar's badge and the page's "N open"; Decide's count is on its own group heading only, as a long backlog
+ *   of decisions is a list to work through, not a count of what needs you now.
  */
 import type { Park, ParkResult, SessionStep, StepKind, StepOutcome } from './guided-session';
 import type { QueueSignals } from './queue-signals';
@@ -61,8 +65,10 @@ export interface TriageDay {
   read: string[];
   /** What a parked step's action came to, once it resolved. */
   results: Partial<Record<string, ParkResult>>;
-  /** The open steps when the list was last built, for a window that has not built it yet. */
+  /** The open steps outside Decide when the list was last built, for a window that has not built it yet. */
   open: number;
+  /** The reader showed all of Decide today ("Show all N"). */
+  decideOpen?: boolean;
 }
 
 /** The start of the Triage day `now` is in: the last morning boundary, on the local calendar. */
@@ -93,23 +99,28 @@ const isOpen = (mark: TriageMark | undefined, live: boolean) => {
   const outcome = shownOutcome(mark, live);
   return live && (outcome === undefined || outcome === 'opened');
 };
+/** Counted in the badge and "N open": open, and not a decision. */
+const counts = (entry: Pick<TriageEntry, 'open' | 'kept'>) => entry.open && entry.kept.source !== 'decide';
 
 /**
- * The day with the page's steps merged in: new steps join (at the bottom, marked New, once Triage was shown), kept
- * rows are refreshed, and a snoozed step that came back is open again. The same object when nothing changed, so a
- * status tick writes nothing.
+ * The day with the page's steps merged in: new steps join (at the bottom, marked New, once the baseline is fixed),
+ * kept rows are refreshed, and a snoozed step that came back is open again. The same object when nothing changed, so
+ * a status tick writes nothing. `settled`: the first full status read since launch has finished (no PR left
+ * unchecked, the PR list read done). Until then, and until Triage is shown, the list follows the page.
  */
-export function mergeTriage(day: TriageDay, live: readonly SessionStep[]): TriageDay {
+export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { settled = true }: { settled?: boolean } = {}): TriageDay {
   const ids = live.map((step) => step.id);
   const here = new Set(ids);
   let order = day.order;
   let fresh = day.fresh;
-  if (!day.seen) {
-    // Before Triage is shown the list follows the page: what left it unhandled is gone, and nothing is New.
+  if (!day.seen || !settled) {
+    // Before the baseline the list follows the page: what left it unhandled is gone, and nothing new is New. Steps
+    // marked New after an earlier baseline today keep their mark while they are listed.
     const kept = day.order.filter((id) => !here.has(id) && !!day.marks[id]);
     const next = [...ids, ...kept];
     if (next.length !== order.length || next.some((id, i) => id !== order[i])) order = next;
-    if (fresh.length) fresh = [];
+    const listed = new Set(next);
+    if (fresh.some((id) => !listed.has(id))) fresh = fresh.filter((id) => listed.has(id));
   } else {
     const known = new Set(day.order);
     const joined = ids.filter((id) => !known.has(id));
@@ -132,7 +143,7 @@ export function mergeTriage(day: TriageDay, live: readonly SessionStep[]): Triag
     // Its snooze woke, or it was unmuted: it needs you again.
     else if (here.has(id) && mark.left) marks = without(marks, id);
   }
-  const open = order.filter((id) => isOpen(marks[id], here.has(id))).length;
+  const open = order.filter((id) => isOpen(marks[id], here.has(id)) && steps[id]?.source !== 'decide').length;
   if (order === day.order && fresh === day.fresh && steps === day.steps && marks === day.marks && open === day.open) return day;
   return { ...day, order, fresh, steps, marks, open };
 }
@@ -165,7 +176,21 @@ export function triageEntries(day: TriageDay, live: ReadonlySet<string>): Triage
   });
   return GROUPS.flatMap((group) => entries.filter((entry) => entry.group === group));
 }
-export const openCount = (entries: readonly Pick<TriageEntry, 'open'>[]) => entries.filter((entry) => entry.open).length;
+/** The open steps the badge and "N open" count: Next up and Quick wins, New included, never decisions. */
+export const openCount = (entries: readonly Pick<TriageEntry, 'open' | 'kept'>[]) => entries.filter(counts).length;
+/** Steps handled today: they have an outcome other than only opened. */
+export const doneCount = (entries: readonly Pick<TriageEntry, 'outcome'>[]) => entries.filter((entry) => entry.outcome !== undefined && entry.outcome !== 'opened').length;
+/** Decide lists this many until "Show all N". */
+export const DECIDE_SHOWN = 5;
+/**
+ * The list as it shows: Decide past its first `DECIDE_SHOWN` folded until the reader shows all, except the selected
+ * step, which always shows. j, k and the next open step walk these.
+ */
+export function shownEntries(entries: readonly TriageEntry[], decideOpen: boolean, selected: string | undefined): TriageEntry[] {
+  if (decideOpen) return [...entries];
+  let decide = 0;
+  return entries.filter((entry) => entry.group !== 'decide' || decide++ < DECIDE_SHOWN || entry.id === selected);
+}
 
 /**
  * The open step after `from`, in list order, else the first open one before it: where the selection goes after an
@@ -193,6 +218,8 @@ export const selectTriage = (day: TriageDay, id: string | undefined): TriageDay 
 export const without = <T>(record: Partial<Record<string, T>>, id: string): Partial<Record<string, T>> => Object.fromEntries(Object.entries(record).filter(([key]) => key !== id));
 /** Triage was shown: the list holds from here, and steps that join are New. */
 export const seeTriage = (day: TriageDay): TriageDay => (day.seen ? day : { ...day, seen: true });
+/** Show all of Decide, or fold it back, for the rest of the day. */
+export const showDecide = (day: TriageDay, open: boolean): TriageDay => (!!day.decideOpen === open ? day : { ...day, decideOpen: open });
 
 export interface TallyLine {
   key: TriageAct | 'snoozed' | 'muted' | 'skipped' | 'moved';
@@ -334,5 +361,6 @@ export function parseTriage(text: string | null | undefined, now: number): Triag
     read: strings(value.read).filter((id) => listed.has(id)),
     results,
     open: typeof value.open === 'number' && Number.isFinite(value.open) && value.open >= 0 ? Math.floor(value.open) : 0,
+    ...(value.decideOpen === true ? { decideOpen: true } : {}),
   };
 }

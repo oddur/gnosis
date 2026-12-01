@@ -105,7 +105,7 @@ import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
 import { decideEvidence, heldForkRuns, plainText, sessionSteps, settlePark, type DepthContext, type Park, type ParkAction, type ParkResult, type SessionStep, type StepOutcome } from '../lib/guided-session';
 import { openedFromTriage, publishSession } from '../lib/session-store';
-import { likelyToLand, markTriage, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
+import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, doneCount, likelyToLand, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay } from '../lib/triage';
 import { updateTriage, useTriageDay } from '../lib/triage-store';
 import { snoozeChoiceLabel } from '../lib/snooze';
 import type { WorkspaceTab } from '../lib/navigation-history';
@@ -230,6 +230,11 @@ interface RowRef {
  * full card for the rest of the run. After a restart only its row is kept (lib/triage.ts, `KeptStep`).
  */
 const seenSteps = new Map<string, SessionStep>();
+/**
+ * Accounts whose first full status read since launch has finished: no PR left unchecked and the PR list read done.
+ * Until then Triage's list follows the page, so steps whose status arrives late are not New (lib/triage.ts).
+ */
+const settledAccounts = new Set<string>();
 
 export function OverviewPage(props: OverviewPageProps) {
   const { queue, login, scope, authenticated, hasRepositories, loading, refreshing, visible, live, keyboard, teamRequests, excluded, error, onDismissError, setup, onRepositories, onConnect, onModel } = props;
@@ -288,17 +293,25 @@ export function OverviewPage(props: OverviewPageProps) {
   // Merge only once the page has its PRs: a list built from a half-read page would mark the rest New.
   const listReady = authenticated && !loading && queue.items.length > 0;
   const shown = triage && visible;
+  if (account && listReady && !refreshing && queue.sync?.status !== 'checking' && view.status.missing === 0) settledAccounts.add(account);
+  const statusSettled = !!account && settledAccounts.has(account);
   useEffect(() => {
     if (!account || !listReady) return;
-    // Shown: the list holds from here, and what joins later is New.
+    // Shown, with every status read: the list holds from here, and what joins later is New.
     updateTriage(account, (value) => {
-      const merged = mergeTriage(value, liveSteps);
+      const merged = mergeTriage(value, liveSteps, { settled: statusSettled });
       return shown ? seeTriage(merged) : merged;
     });
-  }, [account, listReady, liveSteps, savedDay, shown]);
-  const entries = useMemo(() => (day ? triageEntries(day, new Set(liveById.keys())) : []), [day, liveById]);
-  const openSteps = openCount(entries);
-  const selected = day ? selectedEntry(day, entries) : undefined;
+  }, [account, listReady, liveSteps, savedDay, shown, statusSettled]);
+  const allEntries = useMemo(() => (day ? triageEntries(day, new Set(liveById.keys())) : []), [day, liveById]);
+  const openSteps = openCount(allEntries);
+  const doneSteps = doneCount(allEntries);
+  const decideTotal = allEntries.filter((entry) => entry.group === 'decide').length;
+  const decideOpen = !!day?.decideOpen;
+  const firstSelected = day ? selectedEntry(day, allEntries) : undefined;
+  // Decide folds after its first few; the selected step always shows.
+  const entries = useMemo(() => shownEntries(allEntries, decideOpen, firstSelected?.id), [allEntries, decideOpen, firstSelected?.id]);
+  const selected = firstSelected;
   const writeDay = useCallback(
     (change: (value: TriageDay) => TriageDay) => {
       if (account) updateTriage(account, change);
@@ -931,7 +944,7 @@ export function OverviewPage(props: OverviewPageProps) {
   };
   // Nothing left open: today's tally, what is snoozed until when, and what is likely to land next.
   const snoozedLines: DoneLine[] = triage
-    ? entries.flatMap((entry) => {
+    ? allEntries.flatMap((entry) => {
         if (entry.outcome !== 'snoozed') return [];
         const saved = queue.snoozedPrs?.find((each) => each.member.url === entry.kept.url);
         return [{ id: entry.id, number: entry.kept.number, title: entry.kept.title, text: saved ? snoozeChoiceLabel(saved, now) : 'snoozed' }];
@@ -940,7 +953,6 @@ export function OverviewPage(props: OverviewPageProps) {
   const likelyLines: DoneLine[] = triage
     ? likelyToLand(queue.items.flatMap((item) => item.subject.members), view.statusOf, account ?? '').map((pr) => ({ id: pr.url, number: pr.number, title: pr.title, text: `${pr.running} of ${pr.total} checks running` }))
     : [];
-  const handled = entries.length - openSteps;
   const selectedMark = selected ? day?.marks[selected.id] : undefined;
   const selectedResult = selected ? day?.results[selected.id] : undefined;
   const triageRoot = useRef<HTMLDivElement>(null);
@@ -979,8 +991,11 @@ export function OverviewPage(props: OverviewPageProps) {
             read={!!selected && !!day?.read.includes(selected.id)}
             {...(selectedMark?.park ? { park: selectedMark.park } : {})}
             {...(selectedResult ? { result: selectedResult } : {})}
-            list={<TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} />}
-            done={<TriageDone tally={day ? triageTally(day, entries) : []} snoozed={snoozedLines} likely={likelyLines} />}
+            list={
+              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow}
+                decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined} />
+            }
+            done={<TriageDone tally={day ? triageTally(day, allEntries) : []} snoozed={snoozedLines} likely={likelyLines} />}
             depthContext={sessionDepthContext}
             login={account ?? ''}
             now={now}
@@ -1094,7 +1109,7 @@ export function OverviewPage(props: OverviewPageProps) {
           {/* Plain text with links: count changes are announced once, by the polite region below. */}
           {triage ? (
             <p className="overview-since" data-triage-summary>
-              {!ready ? 'What needs you now, one PR at a time.' : openSteps ? `${openSteps} open${handled ? ` · ${handled} handled today` : ''}` : entries.length ? `Nothing open · ${handled} handled today` : 'Nothing needs you right now.'}
+              {!ready ? 'What needs you now, one PR at a time.' : `${openSteps ? `${openSteps} open` : allEntries.length ? 'Nothing open' : 'Nothing needs you right now'}${doneSteps ? ` · ${doneSteps} done today` : ''}`}
             </p>
           ) : <p className="overview-briefing" data-overview-briefing>
             {ready ? (

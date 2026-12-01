@@ -25,9 +25,11 @@ export interface TriageListProps {
   onSelect: (id: string) => void;
   /** The repository as the Overview names it: its short name, or owner/repo where two share one. */
   repoLabel: (repo: string) => string;
+  /** Decide is long: it folds after its first few until "Show all N", remembered for the day. */
+  decide?: { total: number; open: boolean; toggle: () => void };
 }
 
-function TriageRows({ entries, selected, onSelect, repoLabel }: TriageListProps) {
+function TriageRows({ entries, selected, onSelect, repoLabel, decide }: TriageListProps) {
   return (
     <>
       {GROUPS.map((group) => {
@@ -37,7 +39,7 @@ function TriageRows({ entries, selected, onSelect, repoLabel }: TriageListProps)
           <section key={group} className="triage-group" data-triage-group={group} aria-label={TRIAGE_GROUP_LABEL[group]}>
             <h3 className="triage-group-heading">
               {TRIAGE_GROUP_LABEL[group]}
-              <span className="triage-group-count">{rows.filter((entry) => entry.open).length || ''}</span>
+              <span className="triage-group-count">{(group === 'decide' && decide ? decide.total : rows.filter((entry) => entry.open).length) || ''}</span>
             </h3>
             <ul>
               {rows.map((entry) => {
@@ -61,16 +63,22 @@ function TriageRows({ entries, selected, onSelect, repoLabel }: TriageListProps)
                       <span className="triage-mark" aria-hidden="true">
                         <Mark size={outcome === 'open' ? 8 : 12} strokeWidth={outcome === 'open' ? 3 : 2.25} />
                       </span>
-                      <span className="triage-row-title">{kept.title}</span>
-                      <span className="triage-row-ref">
-                        {repoLabel(kept.repo)}#{kept.number}
+                      <span className="triage-row-text">
+                        <span className="triage-row-title">{kept.title}</span>
+                        <span className="triage-row-ref">
+                          <span className="triage-row-repo">{repoLabel(kept.repo)}</span> #{kept.number} · <span className="triage-kind">{KIND_LABEL[kept.kind]}</span>
+                        </span>
                       </span>
-                      <span className="triage-kind">{KIND_LABEL[kept.kind]}</span>
                     </button>
                   </li>
                 );
               })}
             </ul>
+            {group === 'decide' && decide && (
+              <button type="button" className="triage-more" aria-expanded={decide.open} data-triage-decide-more onClick={decide.toggle}>
+                {decide.open ? 'Show fewer' : `Show all ${decide.total}`}
+              </button>
+            )}
           </section>
         );
       })}

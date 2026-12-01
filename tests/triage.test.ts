@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { SessionStep } from '../lib/guided-session';
 import {
+  DECIDE_SHOWN,
+  doneCount,
   likelyToLand,
   markTriage,
   mergeTriage,
@@ -13,6 +15,8 @@ import {
   selectTriage,
   selectedEntry,
   serializeTriage,
+  showDecide,
+  shownEntries,
   triageDayAt,
   triageDayStart,
   triageEntries,
@@ -65,6 +69,40 @@ void test('before Triage is shown the list follows the page; after, new steps jo
   assert.deepEqual(entries.map((entry) => [entry.id, entry.group]), [[step(4).id, 'next'], [step(1).id, 'next'], [step(3, 'decide').id, 'decide'], [step(5).id, 'new']]);
   assert.ok(entries.findIndex((entry) => entry.id === step(5).id) > entries.findIndex((entry) => entry.id === day.selected), 'Never above the selection');
   assert.equal(mergeTriage(day, live), day, 'Nothing changed: the same day, so nothing is written');
+});
+
+void test('statuses arriving before the baseline is fixed join their own groups, never New', () => {
+  // Shown at once, while the app still reads statuses: two Next up steps, then the rest as their statuses land.
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), [step(1), step(2)], { settled: false }));
+  const later = [step(1), step(2), step(3, 'more'), step(4, 'more'), ...Array.from({ length: 8 }, (_, i) => step(10 + i, 'decide'))];
+  day = mergeTriage(day, later.slice(0, 5), { settled: false });
+  day = mergeTriage(day, later, { settled: false });
+  assert.deepEqual(day.fresh, [], 'Nothing is New before the first full status read');
+  const groups = (live: readonly SessionStep[]) => triageEntries(day, new Set(live.map((each) => each.id))).map((entry) => entry.group);
+  assert.deepEqual([...new Set(groups(later))], ['next', 'more', 'decide'], 'Quick wins and Decide are their own groups');
+  // The statuses are all read: the baseline holds, and only a step that appears after it is New.
+  day = mergeTriage(day, later, { settled: true });
+  assert.deepEqual(day.fresh, []);
+  const after = [...later, step(30)];
+  day = mergeTriage(day, after, { settled: true });
+  assert.deepEqual(day.fresh, [step(30).id]);
+  assert.equal(groups(after).at(-1), 'new');
+});
+
+void test('the badge counts Next up and Quick wins; Decide folds after its first few, for the day', () => {
+  const live = [step(1), step(2, 'more'), ...Array.from({ length: 8 }, (_, i) => step(10 + i, 'decide'))];
+  let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
+  const entries = () => triageEntries(day, new Set(live.map((each) => each.id)));
+  assert.equal(day.open, 2, 'Decisions are not in the badge');
+  assert.equal(openCount(entries()), 2);
+  assert.equal(shownEntries(entries(), !!day.decideOpen, undefined).filter((entry) => entry.group === 'decide').length, DECIDE_SHOWN);
+  const hidden = step(17, 'decide').id;
+  assert.ok(shownEntries(entries(), false, hidden).some((entry) => entry.id === hidden), 'The selected step always shows');
+  day = showDecide(day, true);
+  assert.equal(parseTriage(serializeTriage(day), NOW).decideOpen, true, 'Show all is remembered for the day');
+  assert.equal(shownEntries(entries(), true, undefined).length, 10);
+  day = markTriage(markTriage(day, step(1).id, { outcome: 'skipped', at: NOW }), step(2, 'more').id, { outcome: 'opened', at: NOW });
+  assert.equal(doneCount(entries()), 1, 'Only opened is not done');
 });
 
 void test('handled steps keep their place and mark; one that left by itself moved on; a woken snooze is open again', () => {
