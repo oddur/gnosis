@@ -17,37 +17,45 @@ void app.whenReady().then(async () => {
       if (await js(code)) return;
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw Error('Timed out: ' + code);
+    throw Error(
+      `Timed out: ${code}\nState: ${JSON.stringify(await js("({writes:window.writes?.map(w=>w.kind),dialogs:[...document.querySelectorAll('[role=dialog],.pr-merge-confirm,[role=menu]')].map(d=>d.textContent.slice(0,300)),active:document.activeElement?.outerHTML.slice(0,200)})").catch(String))}\nScreen: ${await js<string>('document.body.innerText.slice(0,3000)').catch(String)}`
+    );
   };
+  const clickable = (label: string) =>
+    `[...document.querySelectorAll('button,[role=menuitem]')].some(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
   const click = async (label: string) => {
+    await wait(clickable(label));
     await js(
       `(()=>{const b=[...document.querySelectorAll('button,[role=menuitem]')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'mouse',button:0}));b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 60));
   };
-  const press = async (keyCode: string) => {
+  /**
+   * Sends a key and waits until the page has handled it: its keyup arrives after its keydown ran, and React applies a
+   * keydown's state at once. Reads after this see what the key did, or that it did nothing.
+   */
+  const sendKey = async (keyCode: string, modifiers: ('meta' | 'shift')[] = []) => {
+    const before = await js<number>(
+      "window.__keyups??=0;window.__keyupCounter??=(addEventListener('keyup',()=>window.__keyups++,true),true);window.__keyups"
+    );
     win.focus();
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
-    if (keyCode === 'Enter') win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
-    await new Promise((r) => setTimeout(r, 120));
-  };
-  /** Cmd+Shift+<key>: the fixture reports macOS (tests/fixtures/workbench.tsx). */
-  const chord = async (keyCode: string) => {
-    win.focus();
-    const modifiers: ('meta' | 'shift')[] = ['meta', 'shift'];
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
+    if (keyCode === 'Enter' && !modifiers.length) win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
-    await new Promise((r) => setTimeout(r, 120));
+    await wait(`window.__keyups>${before}`);
   };
+  const press = (keyCode: string) => sendKey(keyCode);
+  /** Cmd+Shift+<key>: the fixture reports macOS (tests/fixtures/workbench.tsx). */
+  const chord = (keyCode: string) => sendKey(keyCode, ['meta', 'shift']);
   const currentStep = () => js<string>("document.querySelector('.step-list [aria-current=step]')?.dataset.step ?? ''");
   const shots = path.resolve('.impeccable/review/pr-actions');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 700));
+    // Fonts are in and finite animations (a confirmation opening, a toast) have finished; spinners loop forever.
+    await wait(
+      "document.fonts.status==='loaded' && document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
     fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   try {
@@ -485,8 +493,8 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.pr-action-confirm').textContent"), /two GitHub requests/);
     await capture('create-stack-confirm-light-1280');
     // The point of no return needs its own button; Enter on the card does not merge.
+    // press() returns once the page has handled the key.
     await press('Enter');
-    await new Promise((r) => setTimeout(r, 300));
     assert.equal(await js('window.writes.length'), stackWrites, 'Enter alone never merges');
     assert.equal(await currentStep(), 'merge');
     // A failure stays inside its step and is not retried automatically.
@@ -500,7 +508,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.step-list [data-step=review]').dataset.status"), 'done');
     assert.equal(await js("!!document.querySelector('.pr-action-dialog > .pr-action-error')"), false);
     assert.ok(await js("document.activeElement?.closest('.step-list-error')"), 'Focus moves to the failure');
-    await new Promise((r) => setTimeout(r, 400));
+    // Checked again after the confirmation is refreshed below, which is later than any automatic retry would start.
     assert.equal(await js('window.writes.length'), stackWrites + 1, 'A failed merge is never replayed');
     assert.equal(
       await js(

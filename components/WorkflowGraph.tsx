@@ -88,6 +88,7 @@ import { Button } from './ui/button';
 import { timeAgo } from '../lib/utils';
 import { settledObserver } from '../lib/resize-activity';
 import { countRender } from '../lib/render-count';
+import { registerSettled } from '../lib/test-settled';
 import { useElapsedNow } from '../lib/status-clock';
 
 let rememberedGrouping: WorkflowGrouping | undefined;
@@ -985,6 +986,26 @@ export function WorkflowGraphView({
     fittedGraph.current = graphKey;
     void flow.setViewport(restore || readableWorkflowViewport(viewportGraph ?? graph, bounds.width, bounds.height));
   }, [flow, topology, graphKey, canvasSize, anchorId, graph?.focus?.id, active]);
+  // For the browser checks (lib/test-settled.ts): the viewport is placed for this graph at the canvas's current size,
+  // React Flow draws that viewport, and every node is measured.
+  const placed = useRef<() => true | string>(() => true);
+  placed.current = () => {
+    const element = canvas.current;
+    if (!active || !element?.isConnected || !element.checkVisibility()) return true;
+    if (!flow || !graph || !topology) return 'the graph is not laid out yet';
+    const bounds = canvasBounds();
+    if (!bounds?.width || !bounds.height) return 'the canvas has no size yet';
+    const key = `${viewportKey}:${bounds.width}x${bounds.height}:${anchorId ?? ''}`;
+    if (fitted.current !== key) return `the viewport is placed for ${fitted.current || 'nothing'}, not ${key}`;
+    const { x, y, zoom } = flow.getViewport();
+    const shown = element.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
+    const [sx, sy, sz] = (/translate\(([-\d.e]+)px,\s*([-\d.e]+)px\)\s*scale\(([-\d.e]+)\)/.exec(shown) ?? []).slice(1).map(Number);
+    if (!(Math.abs(sx - x) < 0.01 && Math.abs(sy - y) < 0.01 && Math.abs(sz - zoom) < 0.0001))
+      return `the viewport shows '${shown}', not ${x},${y} at ${zoom}`;
+    const unmeasured = [...element.querySelectorAll<HTMLElement>('.react-flow__node')].filter((n) => n.style.visibility === 'hidden').length;
+    return unmeasured ? `${unmeasured} nodes are not measured yet` : true;
+  };
+  useEffect(() => registerSettled('workflow-graph', () => placed.current()), []);
   const displayed = useMemo(
     () =>
       graph?.nodes.map((n) => ({

@@ -139,6 +139,7 @@ export function CommitDiffStream({
   }
   const stopFollowing = useRef<() => void>(undefined);
   useLayoutEffect(() => () => stopFollowing.current?.(), []);
+  const following = useRef<{ resolve: () => number | undefined; until: number }>(undefined);
   function keepAnchor() {
     const el = viewport.current;
     if (!el || !el.clientHeight) return;
@@ -154,11 +155,28 @@ export function CommitDiffStream({
     const anchor = captureDiffLineAnchor(row, top);
     pending.current = undefined;
     stopFollowing.current?.();
-    stopFollowing.current = followScrollAnchor(el, () => {
+    const resolve = () => {
       const current = el.querySelector<HTMLElement>(`.commit-stream-row[data-file="${CSS.escape(key)}"]`);
       return current ? diffLineAnchorTop(el, current, anchor) : undefined;
-    });
+    };
+    // followScrollAnchor's default: it follows the line for a second.
+    following.current = { resolve, until: performance.now() + 1000 };
+    stopFollowing.current = followScrollAnchor(el, resolve);
   }
+  // For the browser checks: while the stream follows a line (a layout switch), the line is back where it was.
+  useLayoutEffect(
+    () =>
+      registerSettled('diff-stream-anchor', () => {
+        const follow = following.current;
+        const el = viewport.current;
+        if (!follow || performance.now() > follow.until || !el?.isConnected || !el.checkVisibility()) return true;
+        const top = follow.resolve();
+        if (top === undefined) return 'the followed line is not rendered yet';
+        const target = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+        return Math.abs(target - el.scrollTop) <= 1 ? true : `the followed line is ${Math.round(target - el.scrollTop)}px from its place`;
+      }),
+    []
+  );
   useImperativeHandle(ref, () => ({ scrollToFile: jump, keepAnchor, releasePosition: () => {
     pending.current = undefined;
   }, preservePosition: () => {

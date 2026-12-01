@@ -1,4 +1,5 @@
 import { FILE_PROGRESS_KEY, isReviewStateKey, type FileProgressPatch } from './review-state';
+import { registerSettled } from './test-settled';
 let saved: Record<string, unknown> | undefined;
 /** Saves sent to the main process and not yet answered. Quit waits for them. */
 const sending = new Set<Promise<unknown>>();
@@ -6,10 +7,21 @@ const sending = new Set<Promise<unknown>>();
 const sendingKeys = new Map<string, number>();
 /** Debounced saves that have not run yet. Quit runs them at once. */
 const deferred = new Set<() => void>();
+// The browser checks restart a window once its state is saved, instead of after each write's delay. Registered on first
+// use: the test fixture installs the registry after this module loads.
+let settledRegistered = false;
+function registerWritesSettled() {
+  if (settledRegistered || typeof window === 'undefined' || !window.__gnosisSettled) return;
+  settledRegistered = true;
+  registerSettled('review-state', () =>
+    deferred.size || sending.size ? `${deferred.size} scheduled and ${sending.size} sent saves are pending` : true
+  );
+}
 let quitting = false;
 /** True once main asked this window to save before quit. Work that pauses on timers should stop pausing. */
 export const reviewStateQuitting = () => quitting;
 function track<T>(promise: Promise<T>, key?: string): Promise<T> {
+  registerWritesSettled();
   sending.add(promise);
   if (key) sendingKeys.set(key, (sendingKeys.get(key) ?? 0) + 1);
   const settle = () => {
@@ -28,6 +40,7 @@ function track<T>(promise: Promise<T>, key?: string): Promise<T> {
  * A save that returns a promise (one that prepares its value before it writes) is waited for at quit.
  */
 export function scheduleReviewStateWrite(save: () => unknown, delayMs: number): () => void {
+  registerWritesSettled();
   const run = () => {
     clearTimeout(timer);
     if (!deferred.delete(run)) return;
@@ -101,6 +114,7 @@ export async function initializeReviewState() {
   }
 }
 export function readReviewState(key: string): unknown {
+  registerWritesSettled();
   if (!isReviewStateKey(key)) throw new Error('Invalid review state key');
   if (native()) {
     if (!saved) throw new Error('Your saved review progress is still loading');

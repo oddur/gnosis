@@ -36,8 +36,17 @@ void app.whenReady().then(async () => {
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
+  /** Resizes the content and waits until the page has the size the window got (a small screen may clamp it). */
+  const resize = async (width: number, height: number) => {
+    win.setContentSize(width, height);
+    const [contentWidth, contentHeight] = win.getContentSize();
+    await wait(`innerWidth===${contentWidth} && innerHeight===${contentHeight}`);
+  };
+  // A shot waits for fonts and for finite animations (a panel opening, a fade) to finish; spinners loop forever.
   const capture = async (name: string) => {
-    await new Promise((r) => setTimeout(r, 180));
+    await wait(
+      "document.fonts.status==='loaded' && document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
     const dir = path.resolve('.impeccable/review/pr-checks');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
@@ -93,8 +102,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.check-row').length===6");
     await js(`window.graphFallbacks=0;window.graphObserver=new MutationObserver(()=>{if(document.body.innerText.includes('Loading graph view'))window.graphFallbacks++});window.graphObserver.observe(document.body,{subtree:true,childList:true,characterData:true})`);
     await click('Graph');
-    await wait("!!document.querySelector('.workflow-host:not([hidden])')");
-    await new Promise((r) => setTimeout(r, 200));
+    // The graph has drawn its jobs; had its code suspended, the fallback would have shown before this.
+    await wait("!!document.querySelector('.workflow-host:not([hidden]) .react-flow__node')");
     assert.equal(await js('window.graphFallbacks'), 0, `The graph view opens without its loading fallback: ${JSON.stringify(await js("({wanted:window.__gnosisPredict.wanted(),summary:window.__gnosisPredict.summary(),visible:document.visibilityState,online:navigator.onLine,focus:document.hasFocus()})"))}`);
     await js('window.graphObserver.disconnect()');
     await click('List');
@@ -200,14 +209,22 @@ void app.whenReady().then(async () => {
     await click('Load log');
     await js("[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes('TypeScript')).click()");
     await wait("document.querySelector('.check-detail-header h2')?.textContent==='TypeScript'");
+    // Record whether the late log ever shows, from now until a later selection has rendered.
+    await js(
+      "window.wrongLogShown=false;window.wrongLogObserver=new MutationObserver(()=>{if(document.querySelector('.check-detail')?.textContent.includes('WRONG JOB LOG'))window.wrongLogShown=true});window.wrongLogObserver.observe(document.body,{subtree:true,childList:true,characterData:true})"
+    );
     await js("window.finishCheckLog({text:'WRONG JOB LOG',truncated:false})");
-    await new Promise((r) => setTimeout(r, 80));
-    assert.ok(!(await js("document.querySelector('.check-detail').textContent.includes('WRONG JOB LOG')")));
     assert.ok(
       await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Re-run failed jobs').disabled")
     );
     await js("[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes('Buildkite')).click()");
     await wait("document.querySelector('.check-detail').textContent.includes('Requirement unknown')");
+    // A later selection has rendered since the late log arrived, so the log had its chance to show.
+    assert.equal(
+      await js('window.wrongLogObserver.disconnect(),window.wrongLogShown'),
+      false,
+      'A late log never shows in another check'
+    );
     assert.ok(!(await js("!!document.querySelector('.check-logs')")));
     // Queue checks shortcut preserves the stack and its source groups.
     await loadWorkbenchPage(win, url + '?checks');
@@ -232,12 +249,10 @@ void app.whenReady().then(async () => {
     await capture('stack-scrolled');
     await js("document.querySelector('.checks-list').scrollTop=0;document.querySelector('.check-detail').scrollTop=0");
     await js("document.documentElement.classList.add('dark')");
-    win.setContentSize(900, 760);
-    await new Promise((r) => setTimeout(r, 150));
+    await resize(900, 760);
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await capture('laptop-dark');
-    win.setContentSize(620, 760);
-    await new Promise((r) => setTimeout(r, 150));
+    await resize(620, 760);
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await capture('narrow-dark');
     // A stale queued list entry must use fresh job state, with a local live clock.
@@ -274,16 +289,16 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.stepDetailCalls'), initialCalls, 'Timer must not request GitHub data');
     // Each tick re-renders only the running step's duration label, not the step list.
     await js('window.__renderCounts={};window.__countRenders=true');
-    await new Promise((resolve) => setTimeout(resolve, 2200));
+    // Two ticks of the step clock (one a second), then read what they rendered.
+    await wait('(window.__renderCounts.CheckStepDuration ?? 0) >= 2');
     const stepRenders = await js<Partial<Record<string, number>>>('window.__countRenders=false;window.__renderCounts');
     assert.ok((stepRenders.CheckStepDuration ?? 0) >= 2, 'The running step duration ticks');
     assert.equal(stepRenders.CheckJobSteps ?? 0, 0, 'Clock ticks do not re-render the step list');
-    win.setContentSize(1280, 800);
+    await resize(1280, 800);
     await capture('running-desktop');
-    win.setContentSize(900, 760);
+    await resize(900, 760);
     await capture('running-laptop');
-    win.setContentSize(620, 1000);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await resize(620, 1000);
     await js("document.querySelector('.check-job-steps').scrollIntoView({block:'end'})");
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await capture('running-narrow');

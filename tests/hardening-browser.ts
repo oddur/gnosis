@@ -11,25 +11,60 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { backgroundThrottling: false },
   });
-  const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
+  // Renderer errors explain a failure that only shows as "Script failed to execute".
+  const rendererErrors: string[] = [];
+  win.webContents.on('console-message', ({ level, message }) => {
+    if (level === 'error') rendererErrors.push(message);
+  });
+  /** What the page shows, for a failure message. */
+  const pageState = () =>
+    win.webContents
+      .executeJavaScript(
+        `JSON.stringify({dialog:document.querySelector('[role=dialog]')?.getAttribute('aria-label')??null,active:document.activeElement?.outerHTML.slice(0,200),buttons:[...document.querySelectorAll('button')].map(b=>b.textContent.trim()||b.getAttribute('aria-label')).filter(Boolean).slice(0,60),text:document.body.innerText.slice(0,2000)})`
+      )
+      .catch((error: unknown) => String(error)) as Promise<string>;
+  // A script that throws in the page only says "Script failed to execute"; name the script and the page's state.
+  const js = async <T = unknown>(code: string): Promise<T> => {
+    try {
+      return (await win.webContents.executeJavaScript(code)) as T;
+    } catch (error) {
+      throw new Error(
+        `${(error as Error).message}\nScript: ${code.slice(0, 400)}\nRenderer errors: ${JSON.stringify(rendererErrors.slice(-5))}\nPage: ${await pageState()}`
+      );
+    }
+  };
   const wait = async (expression: string) => {
     for (let i = 0; i < 120; i++) {
       if (await js(expression)) return;
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw new Error('Timed out: ' + expression);
+    throw new Error(`Timed out: ${expression}\nPage: ${await pageState()}`);
   };
-  const click = (text: string) =>
-    js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.click();})()`
-    );
-  const fill = (selector: string, value: string) =>
-    js(
+  const buttonWithText = (text: string) =>
+    `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})`;
+  const click = async (text: string) => {
+    await wait(`!!${buttonWithText(text)}`);
+    await js(`${buttonWithText(text)}.click()`);
+  };
+  const fill = async (selector: string, value: string) => {
+    await wait(`!!document.querySelector(${JSON.stringify(selector)})`);
+    await js(
       `(()=>{const el=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
+  };
+  /** Counts mouse releases that reached the page; the app's pointerup and click handlers run in the same task. */
+  const releases = () => js<number>('window.mouseReleases');
+  const release = async (handle: { x: number; y: number }) => {
+    const before = await releases();
+    win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...handle });
+    await wait(`window.mouseReleases>${before}`);
+  };
   const capture = async (name: string) => {
     await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    // Nothing mid-transition (looping spinners aside), so the shot shows the state it is named for.
+    await wait(
+      "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
     fs.writeFileSync(
       path.join(os.tmpdir(), `gnosis-hardening-${name}.png`),
       (await win.webContents.capturePage()).toPNG()
@@ -43,17 +78,16 @@ void app.whenReady().then(async () => {
     await wait('innerWidth > 1000');
     await wait("!!document.querySelector('.chat-sheet')");
     await js(`(async()=>{
-      window.savedPrefs=structuredClone(await window.electronAPI.loadPreferences());window.saveCount=0;window.failSave=false;window.failLoad=false;
+      window.savedPrefs=structuredClone(await window.electronAPI.loadPreferences());window.saveCount=0;window.savesPending=0;window.failSave=false;window.failLoad=false;
       window.electronAPI.loadPreferences=async()=>{if(window.failLoad)throw Error('Read failed');return structuredClone(window.savedPrefs)};
-      window.electronAPI.savePreferences=async prefs=>{window.saveCount++;await new Promise(r=>setTimeout(r,60));if(window.failSave)throw Error('Disk full');window.savedPrefs=structuredClone(prefs)};
+      window.electronAPI.savePreferences=async prefs=>{window.saveCount++;window.savesPending++;try{await new Promise(r=>setTimeout(r,60));if(window.failSave)throw Error('Disk full');window.savedPrefs=structuredClone(prefs)}finally{window.savesPending--}};
     })()`);
     await click('Open settings');
     await wait('!!document.querySelector(\'[aria-label="Automatic briefings"]\')');
     await js(
       `(()=>{document.querySelector('[aria-label="Ignore Dependabot PRs"]').click();document.querySelector('[aria-label="Automatic briefings"]').click();})()`
     );
-    await wait('window.saveCount===2');
-    await new Promise((r) => setTimeout(r, 100));
+    await wait('window.saveCount===2 && window.savesPending===0');
     assert.equal(
       await js('window.savedPrefs.ignoreDependabotPrs'),
       false,
@@ -82,9 +116,11 @@ void app.whenReady().then(async () => {
     await js('window.failSave=true');
     await js('document.querySelector(\'[aria-label="Ignore Dependabot PRs"]\').click()');
     await wait('!!document.querySelector(".settings-save-error")');
+    // The keyup arrives after the dialog has handled the keydown: then the dialog must still be open.
+    await js("window.escapeUp=false;window.addEventListener('keyup',e=>{if(e.key==='Escape')window.escapeUp=true},{capture:true,once:true})");
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
-    await new Promise((r) => setTimeout(r, 100));
+    await wait('window.escapeUp');
     assert.equal(await js('!!document.querySelector("[role=dialog]")'), true);
     await click('Discard unsaved changes');
     await wait('!document.querySelector("[role=dialog]")');
@@ -108,7 +144,7 @@ void app.whenReady().then(async () => {
     await wait('!!document.querySelector(".settings-tabs")');
     // Slow autocomplete responses must not replace the latest query's results.
     await js(
-      'void (window.electronAPI.searchRepos=(query)=>new Promise((resolve,reject)=>{(window.searches??={})[query]={resolve,reject}}))'
+      'void (window.electronAPI.searchRepos=(query)=>((window.searchReads??={})[query]=new Promise((resolve,reject)=>{(window.searches??={})[query]={resolve,reject}})))'
     );
     await js("[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(t=>t.textContent==='Repositories').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
     await click('Add repository');
@@ -118,8 +154,15 @@ void app.whenReady().then(async () => {
     await wait('!!window.searches?.new');
     await js("window.searches.new.resolve([{fullName:'team/new',description:'最新のリポジトリ',private:false}])");
     await wait("document.querySelector('.settings-dialog').textContent.includes('team/new')");
-    await js("window.searches.old.resolve([{fullName:'team/old',description:'old',private:false}])");
-    await new Promise((r) => setTimeout(r, 100));
+    // The settings read a response through its filter; a stale one must be dropped unread. This page's own handler
+    // on the same promise runs after the settings' handler, so once it has run the response was handled.
+    assert.equal(
+      await js(`(async()=>{const results=[{fullName:'team/old',description:'old',private:false}];
+        results.filter=(...a)=>{window.staleResultsRead=true;return Array.prototype.filter.apply(results,a)};
+        window.searches.old.resolve(results);await window.searchReads.old;return !!window.staleResultsRead})()`),
+      false,
+      'A stale search response is dropped'
+    );
     assert.equal(await js("document.querySelector('.settings-dialog').textContent.includes('team/old')"), false);
     await fill('#watched-repos', 'offline');
     await wait('!!window.searches?.offline');
@@ -148,7 +191,7 @@ void app.whenReady().then(async () => {
     // Electron's real mouse input exercises pointer capture; synthesized cancellation
     // and window blur verify that the following gesture still works.
     await js(
-      "document.body.style.cursor='crosshair';document.body.style.userSelect='text';document.addEventListener('pointerdown',e=>{if(e.isPrimary)window.lastPointer=e.pointerId})"
+      "document.body.style.cursor='crosshair';document.body.style.userSelect='text';document.addEventListener('pointerdown',e=>{if(e.isPrimary)window.lastPointer=e.pointerId});window.mouseReleases=0;window.addEventListener('mouseup',()=>{window.mouseReleases++},true)"
     );
     const handle = await js<{ x: number; y: number }>(
       `(()=>{const r=document.querySelector('[aria-label="Collapse chat panel"]').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+30)}})()`
@@ -162,8 +205,7 @@ void app.whenReady().then(async () => {
     await js("window.dispatchEvent(new Event('blur'))");
     assert.equal(await js('document.body.style.cursor'), 'crosshair');
     assert.equal(await js('document.body.style.userSelect'), 'text');
-    win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...handle });
-    await new Promise((r) => setTimeout(r, 100));
+    await release(handle);
     assert.equal(
       await js('!!document.querySelector(\'[aria-label="Collapse chat panel"]\')'),
       true,
@@ -172,8 +214,7 @@ void app.whenReady().then(async () => {
     await beginDrag();
     await js("window.dispatchEvent(new PointerEvent('pointercancel',{pointerId:window.lastPointer}))");
     assert.equal(await js('document.body.style.cursor'), 'crosshair');
-    win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...handle });
-    await new Promise((r) => setTimeout(r, 100));
+    await release(handle);
     await beginDrag();
     // A second pointer cannot take over or end the primary drag.
     await js(`(()=>{const h=document.querySelector('[aria-label="Collapse chat panel"]');
@@ -186,8 +227,7 @@ void app.whenReady().then(async () => {
     );
     win.webContents.sendInputEvent({ type: 'mouseMove', ...handle });
     await wait("document.body.style.cursor==='crosshair'");
-    win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...handle });
-    await new Promise((r) => setTimeout(r, 100));
+    await release(handle);
     const previousWidth = await js<number>('document.querySelector(".chat-sheet").getBoundingClientRect().width');
     await js(
       'document.querySelector(\'[aria-label="Collapse chat panel"]\').dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}))'
