@@ -63,9 +63,19 @@ void app.whenReady().then(async () => {
     js(`[...document.querySelectorAll('.feedback-filters button')].find(b=>b.textContent.startsWith(${JSON.stringify(name)})).click()`);
   const type = (selector: string, text: string) =>
     js(`(()=>{const input=${selector};Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${JSON.stringify(text)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+  /**
+   * Resizes the window, or zooms the page, and waits until the page has the size the window got (a small screen may
+   * clamp it) at that zoom, and the timeline has measured its rows.
+   */
+  const resize = async (width: number, height: number, zoom = 1) => {
+    win.setContentSize(width, height);
+    win.webContents.setZoomFactor(zoom);
+    const [w, h] = win.getContentSize();
+    await wait(`Math.abs(innerWidth-${w / zoom})<=1&&Math.abs(innerHeight-${h / zoom})<=1`);
+    if (await js('!!document.querySelector(".feedback-timeline")')) await waitSettled(win.webContents, 'feedback-timeline');
+  };
   const capture = async (name: string) => {
     await js('document.fonts.ready');
-    await sleep(150);
     const dir = path.resolve('.impeccable/review/feedback');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
@@ -169,7 +179,10 @@ void app.whenReady().then(async () => {
     await wait(`!!${entry('t-120')}&&!${entry('t-120')}.querySelector('.pr-unread-dot')&&[...${entry('t-120')}.querySelectorAll('button')].some(b=>b.textContent.trim()==='Mark unread'&&!b.disabled)`);
     await click('Mark unread', entry('t-120'));
     await wait(`!!${entry('t-120')}?.querySelector('.pr-unread-dot')`);
-    await sleep(1600);
+    // Every read dwell running when it was marked has ended, and any read it started is saved: if one were to read it
+    // again, it has by now.
+    await waitSettled(win.webContents, 'feedback-reads');
+    await waitSettled(win.webContents, 'feedback-timeline');
     const unreadLog = await js<string[]>('(clearInterval(window.unreadTimer),window.unreadRestore(),window.unreadLog)');
     assert.ok(await js(`!!${entry('t-120')}?.querySelector('.pr-unread-dot')`), `Marked unread stays unread while on screen\n${unreadLog.join('\n')}`);
 
@@ -216,13 +229,12 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.feedback-notice')?.textContent.includes('Could not refresh')");
     assert.ok(await js(`!!${entry('t-121')}?.querySelector('.changes-diff')`), 'Refresh failure keeps cached conversations');
     await capture('cached-error-dark');
-    win.setContentSize(640, 800);
-    await sleep(250);
+    await resize(640, 800);
     assert.ok(await js("document.querySelector('.feedback-timeline').getBoundingClientRect().height >= 150"), 'Narrow windows retain a usable reading area');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     assert.equal(await js("document.querySelector('.feedback-timeline').scrollWidth<=document.querySelector('.feedback-timeline').clientWidth+1"), true, 'No sideways scroll in a narrow timeline');
     await capture('narrow-conversation-dark');
-    win.setContentSize(1280, 800);
+    await resize(1280, 800);
     await js("document.documentElement.classList.remove('dark');window.failFeedback=false");
     // An item is read after it stays mostly on screen for a moment (READ_DWELL_MS); make sure the review is read before
     // leaving, rather than relying on how long earlier steps kept it on screen (a slow runner scrolls on sooner).
@@ -260,11 +272,10 @@ void app.whenReady().then(async () => {
     await show('r-121');
     await filter('Unresolved');
     await wait("[...document.querySelectorAll('.feedback-entry[data-feedback-id]')].map(e=>e.dataset.feedbackId).sort().join()==='r-121,t-121'");
-    win.setContentSize(900, 600);
-    await sleep(150);
+    await resize(900, 600);
     await capture('short-laptop-light');
     assert.ok(await js("document.querySelector('.feedback-timeline').getBoundingClientRect().height>=150"), 'Short laptop retains readable content');
-    win.setContentSize(1280, 800);
+    await resize(1280, 800);
     await js('document.querySelector(\'[aria-label="Filter by PR"]\').click()');
     await wait("!!document.querySelector('[role=option]')");
     await js("[...document.querySelectorAll('[role=option]')].find(o=>o.textContent==='All PRs').click()");
@@ -347,17 +358,14 @@ void app.whenReady().then(async () => {
       const thread=data.threads[0];thread.path='project/workers/unity-client/Assets/Klang/Seed/Scripts/Client/UI/EvolveUI/ClientLocalizationCompilation.asset';
       const {receiveDiscussion}=await import('/lib/review-discussion-cache.ts');receiveDiscussion(m.url,structuredClone(data));
     })()`);
-    win.setContentSize(1920, 1100);
-    await sleep(200);
+    await resize(1920, 1100);
     await show('t-120');
     assert.ok(await js(`${entry('t-120')}.getBoundingClientRect().width>=1600`), 'Wide windows use the width');
     await capture('refined-long-path-wide-dark');
-    win.setContentSize(1280, 800);
-    win.webContents.setZoomFactor(2);
-    await sleep(200);
+    await resize(1280, 800, 2);
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true, 'Feedback remains contained at 200% zoom');
     await capture('refined-zoom-dark');
-    win.webContents.setZoomFactor(1);
+    await resize(1280, 800);
     assert.equal(errors.filter((e) => !e.includes('favicon')).length, 0, errors.join('\n'));
     console.log(
       'Feedback passed: stack timeline, read/unread, pending and hidden comments, resolve/reopen and failures, review replies, review requests, earlier revisions, cached errors, drafts across tabs, Resolve & next with Undo and completion, keyboard, narrow, wide and zoomed layouts.'

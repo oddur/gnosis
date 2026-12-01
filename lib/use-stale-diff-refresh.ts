@@ -1,7 +1,8 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { addDiagnosticsSource } from './diagnostics-sources';
 import { dropInspectionFile, inspectionData, inspectionFiles } from './inspection-cache';
 import { createStaleDiffRefresh, type StaleAttempt } from './stale-diff-refresh';
+import { registerSettled } from './test-settled';
 
 /**
  * The app's stale-diff recovery (lib/stale-diff-refresh.ts). Without a Changes view of the PR (an Explanation topic),
@@ -29,5 +30,10 @@ addDiagnosticsSource('staleDiffs', () => staleDiffRefresh.stats());
 const subscribe = (listener: () => void) => staleDiffRefresh.subscribe(listener);
 /** The file's automatic attempt, as it changes. */
 export function useStaleAttempt(key: string | undefined): StaleAttempt | undefined {
+  // The browser checks wait for every stale-diff refresh to be done before they count refreshes.
+  useEffect(
+    () => registerSettled('stale-diffs', () => (staleDiffRefresh.idle() ? true : 'a stale-diff refresh is waiting or running')),
+    []
+  );
   return useSyncExternalStore(subscribe, () => (key ? staleDiffRefresh.attempt(key) : undefined));
 }

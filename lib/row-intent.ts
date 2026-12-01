@@ -44,6 +44,8 @@ export function createRowIntent({
       fired = null;
       clear();
     },
+    /** A rest is being timed: the row fires unless the pointer or focus moves on first. */
+    pending: () => timer !== undefined,
   };
 }
 export type RowIntent = ReturnType<typeof createRowIntent>;

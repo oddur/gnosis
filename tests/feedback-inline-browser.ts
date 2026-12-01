@@ -32,11 +32,15 @@ void app.whenReady().then(async () => {
     js(`(()=>{const b=[...document.querySelectorAll('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [role=tab], .pr-overview-tabs [role=tab]')].find(b=>b.getBoundingClientRect().width&&b.querySelector('.pr-tab-label')?.dataset.label===${JSON.stringify(label)});if(!b)throw Error('Missing tab '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
   const click = (label: string, scope = 'document') =>
     js(`(()=>{const b=[...${scope}.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
+  // A key press returns once the page has had its keyup: input and scripts reach the page on separate channels.
   const key = async (k: string) => {
+    const before = await js<number>(
+      `(()=>{if(window.__keyups===undefined){window.__keyups=0;addEventListener('keyup',()=>window.__keyups++,{capture:true})}return window.__keyups})()`
+    );
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: k });
     win.webContents.sendInputEvent({ type: 'char', keyCode: k });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: k });
-    await sleep(120);
+    await wait(`window.__keyups>${before}`);
   };
   const active = () => js<string | null>("document.querySelector('.feedback-entry[aria-current=true]')?.dataset.feedbackId ?? document.querySelector('.feedback-entry[aria-current=true]')?.dataset.entryType ?? null");
   const entry = (id: string) => `document.querySelector('.feedback-entry[data-feedback-id="${id}"]')`;
@@ -58,7 +62,6 @@ void app.whenReady().then(async () => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         await js('document.fonts.ready');
-        await sleep(350);
         console.log(`FISHOT ${name}-${width}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
       }
     }
@@ -220,7 +223,7 @@ void app.whenReady().then(async () => {
         document.body.append(p)})()`);
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await sleep(300);
+        await js('document.fonts.ready');
         const r = await js<{ x: number; y: number; width: number; height: number }>("(()=>{const b=document.getElementById('node-legend').getBoundingClientRect();return {x:Math.floor(b.left)-8,y:Math.floor(b.top)-8,width:Math.ceil(b.width)+16,height:Math.ceil(b.height)+16}})()");
         console.log(`FISHOT nodes-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
       }
@@ -393,7 +396,10 @@ void app.whenReady().then(async () => {
       const start=performance.now();receiveDiscussion(m.url,data);
       await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const render=performance.now()-start;
       const t=document.querySelector('[data-feedback-scroller]');const j0=performance.now();t.scrollTop=t.scrollHeight;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const jump=performance.now()-j0;
-      return {items:data.threads.length+data.feedback.comments.length+data.feedback.events.length,mounted:document.querySelectorAll('.feedback-entry').length,render,jump}})()`);
+      return {items:data.threads.length+data.feedback.comments.length+data.feedback.events.length,render,jump}})()`);
+    // The rows mounted are counted once the timeline has measured the ones at the end; the two frames above only time it.
+    await waitSettled(win.webContents, 'feedback-timeline');
+    large.mounted = await js<number>("document.querySelectorAll('.feedback-entry').length");
     console.log(`Large PR: ${JSON.stringify(large)}`);
     assert.ok(large.items > 500 && large.mounted < 40, `Only rows near the view mount: ${JSON.stringify(large)}`);
     assertPerf('feedback timeline: render 500+ items', large.render, 1500);

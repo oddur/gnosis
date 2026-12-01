@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -40,9 +40,20 @@ void app.whenReady().then(async () => {
     js<string[]>(
       `(async()=>{const q=await window.electronAPI.workbenchQueue();const m=q.items.flatMap(i=>i.subject.members);return ${JSON.stringify(titles)}.map(t=>m.find(x=>x.title===t).url)})()`
     );
-  // The checks after it are that nothing more is asked or read: the switch is debounced and the scheduler ticks every
-  // 100 ms, so this window is the time something extra would have to show up in.
-  const settle = () => sleep(800);
+  // The checks after it are that nothing more is asked or read. That is known, not waited out: no switch or rest is
+  // pending in the page (the 'view-sync' settled key), and the scheduler has finished two ticks since, so any read it
+  // was going to make has been made.
+  const settle = async () => {
+    await waitSettled(win.webContents, 'view-sync');
+    const ticks = await js<number>('window.viewSync.ticks');
+    await wait(`window.viewSync.ticks>=${ticks + 2}`);
+  };
+  /** Moves the pointer onto (x, y) and waits until the page has had the move, so what it starts is pending. */
+  const moveTo = async (x: number, y: number) => {
+    await js(`window.__moved=null;if(!window.__movedListener){window.__movedListener=true;addEventListener('pointermove',e=>{window.__moved=[e.clientX,e.clientY]},{capture:true})}void 0`);
+    move(x, y);
+    await wait(`!!window.__moved&&Math.abs(window.__moved[0]-${x})<1&&Math.abs(window.__moved[1]-${y})<1`);
+  };
   const sorted = (list: string[]) => [...list].sort();
   try {
     if (process.platform === 'darwin') app.show();
@@ -106,8 +117,8 @@ void app.whenReady().then(async () => {
     // Resting: the view prepares its rows once the pointer has stayed on it. A small move on it must not ask again;
     // the pause after it is the time a second request would have to show up in.
     await wait('window.viewSync.hovers.length>=1').catch(() => {});
-    move(x + 1, y);
-    await sleep(200);
+    await moveTo(x + 1, y);
+    await waitSettled(win.webContents, 'view-sync');
     const hovers = await js<string[][]>('window.viewSync.hovers');
     assert.equal(hovers.length, 1, `Resting prepares the top rows once: ${JSON.stringify(hovers)}`);
     assert.deepEqual(sorted(hovers[0]), sorted([reconnect, allocations]));
@@ -120,12 +131,11 @@ void app.whenReady().then(async () => {
     const stops = await js<[number, number][]>(
       `[...document.querySelectorAll('.workbench-sidebar [data-sidebar-destination], .saved-view-link')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]})`
     );
-    for (const [sx, sy] of stops) {
-      move(sx, sy);
-      await sleep(30);
-    }
-    move(qx, qy);
-    await sleep(400);
+    // The moves go back to back: a pause between them would be a rest on a slow runner. Once the page has had the
+    // last one and nothing is pending, nothing was prepared.
+    for (const [sx, sy] of stops) move(sx, sy);
+    await moveTo(qx, qy);
+    await waitSettled(win.webContents, 'view-sync');
     assert.deepEqual(await js('window.viewSync.hovers'), [], 'A fast sweep prepares nothing');
     console.log('[saved-view-sync] passed');
     app.exit(0);

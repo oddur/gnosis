@@ -69,19 +69,17 @@ void app.whenReady().then(async () => {
   // A PR overview tab the reader chose shows.
   const tabShown = (label: string) =>
     wait(`[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()===${JSON.stringify(label)}&&t.getAttribute('aria-selected')==='true')`);
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   // GNOSIS_SYNTAX_SCOPE_SHOT=1 prints PNGs of the scope file as base64 lines, since Docker keeps no files.
   const shot = async (name: string, selector: string) => {
     if (!process.env.GNOSIS_SYNTAX_SCOPE_SHOT) return;
-    await js(frames);
-    await sleep(300);
+    await settle();
+    await js('document.fonts.ready');
     const r = await js<{ x: number; y: number; width: number; height: number }>(
       `(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.max(0,Math.round(b.left)),y:Math.max(0,Math.round(b.top)),width:Math.round(Math.min(b.width,innerWidth-b.left)),height:Math.round(Math.min(b.height,innerHeight-Math.max(0,b.top)))}})()`
     );
     for (const dark of [true, false]) {
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
-      await js(frames);
-      await sleep(200);
+      await settle();
       console.log(
         `SHOT ${name}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`
       );
@@ -179,8 +177,8 @@ void app.whenReady().then(async () => {
     const capture = async (name: string, rect: string) => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await js(frames);
-        await sleep(250);
+        await settle();
+        await js('document.fonts.ready');
         const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
         console.log(`HHSHOT ${name}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
       }
@@ -240,8 +238,8 @@ void app.whenReady().then(async () => {
     const capture = async (name: string, rect: string) => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await js(frames);
-        await sleep(250);
+        await settle();
+        await js('document.fonts.ready');
         const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
         console.log(`FHSHOT ${name}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
       }
@@ -312,9 +310,11 @@ void app.whenReady().then(async () => {
     await select('worker.ts');
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=window.stickyRow('src/worker.ts');s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top})()`);
     await settle();
+    // A key press makes the focus below a keyboard one (:focus-visible); the focus waits until the page has had it.
+    await js(`window.__shiftUp=false;addEventListener('keyup',e=>{if(e.key==='Shift')window.__shiftUp=true},{capture:true,once:true});void 0`);
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Shift' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' });
-    await sleep(50);
+    await wait('window.__shiftUp');
     await js(`window.stickyRow('src/worker.ts').querySelector('.changes-file-actions input[type=checkbox]').focus({preventScroll:true})`);
     await capture('focus-viewed', streamTop(120));
     await metric('worker.ts');
@@ -357,7 +357,7 @@ void app.whenReady().then(async () => {
   /**
    * Structure load on a large PR (`?syntax-large`, tests/fixtures/syntax-large.ts): 168 files in six languages, some
    * 2,400 lines, some deleting lines, none prepared. Reads take `latency` ms (±50%), as GitHub's would. From the click
-   * on Changes, it times the first file's breadcrumbs; 0.4 s after the click, while prefetch still reads and parses,
+   * on Changes, it times the first file's breadcrumbs; once they show, while prefetch still reads and parses,
    * it jumps to a file mid-PR and times its breadcrumbs from the click on it; and it counts the files whose after side
    * is parsed 2, 5 and 10 s after the click. Each file's steps come from lib/structure-trace.ts.
    */
@@ -417,7 +417,7 @@ void app.whenReady().then(async () => {
       await debug(FIRST);
       throw error;
     }
-    await sleep(Math.max(0, 400 - ((await js<number>('performance.now()')) - t0)));
+    // The jump comes as soon as the first file has its breadcrumbs, while prefetch still reads and parses the rest.
     await js(`window.treeClick('f048.cs')`);
     // From the click on the file in the tree; finding it in the virtualized tree takes the test a few frames before.
     const tJump = await js<number>('window.clickAt');
@@ -1505,8 +1505,8 @@ void app.whenReady().then(async () => {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         await settle();
         await press('Enter', '\r');
+        // Captured while the line is marked: the mark lasts HERE_MS (2 s) from the landing.
         await wait(`window.jumped('src/runner.ts').length>0`, 50);
-        await sleep(120);
         const r = await js<{ x: number; y: number; width: number; height: number }>(
           `(()=>{const b=document.querySelector('.commit-diff-stream').getBoundingClientRect();return {x:Math.round(b.left),y:Math.round(b.top),width:Math.round(b.width),height:220}})()`
         );
@@ -1623,7 +1623,7 @@ void app.whenReady().then(async () => {
     // Recording starts, with the place before the jump, and settles a frame before the click: a reduced-motion jump
     // lands within the click itself (as tests/breadcrumb-nav-browser.ts).
     await js('window.sampleScroll()');
-    await js(frames);
+    await wait('window.__samples.length>=2');
     await clickCrumb('src/far.ts', 'Go to class FarRunner');
     await wait('window.__samples.length>=90');
     const instant = await js<number[]>('window.__samples');

@@ -43,10 +43,15 @@ void app.whenReady().then(async () => {
   };
   /** The change shows before GitHub answers. */
   const instantly = (code: string) => wait(code, 1_000);
+  // A key press returns once the page has had its keydown: input and scripts reach the page on separate channels. The
+  // keydown, not the keyup: a key held with Command may send no keyup on a Mac.
   const key = async (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
+    const before = await js<number>(
+      `(()=>{if(window.__keydowns===undefined){window.__keydowns=0;addEventListener('keydown',()=>window.__keydowns++,{capture:true})}return window.__keydowns})()`
+    );
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
-    await sleep(60);
+    await wait(`window.__keydowns>${before}`);
   };
   const press = (selector: string) =>
     js(
@@ -69,19 +74,21 @@ void app.whenReady().then(async () => {
   const highlighted = (value: string) => wait(`document.querySelector('.pr-people-popup [data-slot=combobox-item][data-highlighted]')?.dataset.value===${JSON.stringify(value)}`);
   const closed = () => wait("!document.querySelector('.pr-people-popup')");
   const held = () => js<string[]>('window.prPeopleFixture.held()');
+  /** Answers the oldest held write, and waits until the page has had GitHub's answer. */
   const settle = async (outcome = 'ok') => {
+    const answered = await js<number>('window.prPeopleFixture.record.answered');
     await js(`window.prPeopleFixture.settle(${JSON.stringify(outcome)})`);
-    await sleep(80);
+    await wait(`window.prPeopleFixture.record.answered>${answered}`);
   };
   const refresh = () => js('window.prPeopleFixture.refresh()');
-  /** A commit and its effects are done: two frames on. */
-  const frames = () => js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   const shot = async (name: string) => {
     if (!shots) return;
     await js('document.fonts.ready');
-    await sleep(350);
     console.log(`PPSHOT ${name} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
   };
+  /** The palette's results have a chosen item for Enter to run, or none at all. */
+  const commandChosen = () =>
+    wait("!document.querySelector('.global-command-results [cmdk-item]') || !!document.querySelector('.global-command-results [cmdk-item][aria-selected=true]')");
   /** Opens the command palette with a command query; resolves with the results' text. */
   const palette = async (query: string) => {
     await key('k', ['meta']);
@@ -90,8 +97,14 @@ void app.whenReady().then(async () => {
       `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(query)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
     await wait("document.querySelector('.global-command-results')?.getAttribute('aria-busy')!=='true'");
-    await sleep(250);
+    await commandChosen();
     return js<string>("document.querySelector('.global-command-results')?.textContent ?? ''");
+  };
+  /** Resizes the window and waits until the page has the size the window got (a small screen may clamp it). */
+  const resize = async (width: number, height: number) => {
+    win.setContentSize(width, height);
+    const [w, h] = win.getContentSize();
+    await wait(`innerWidth===${w}&&innerHeight===${h}`);
   };
   const openPr = async (query: string) => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?${query}`);
@@ -143,7 +156,8 @@ void app.whenReady().then(async () => {
       ['user:sam', 'team:platform reviewers']
     );
     await fill('len');
-    await sleep(350);
+    // The list shows what it found for the query, with nothing still loading.
+    await wait("document.querySelector('.pr-people-popup [data-slot=combobox-input]')?.value==='len' && !/Loading/.test(document.querySelector('.pr-people-popup')?.textContent ?? '')");
     assert.ok(!(await items()).includes('user:lena'), 'Searching never brings the author back');
     // Past the first saved page, a typed query asks GitHub once the reader pauses.
     await fill('zel');
@@ -184,7 +198,7 @@ void app.whenReady().then(async () => {
     await instantly(`/zelda-ops/.test(${section('reviewers')}.innerText) && /owen/.test(${section('reviewers')}.innerText) && !/\\bsam\\b/.test(${section('reviewers')}.innerText)`);
     assert.deepEqual(await held(), ['reviewers']);
     // The save disables the editor for a moment; its button keeps keyboard focus, never dropping it to the page.
-    await frames();
+    await wait(`document.querySelector(${JSON.stringify(edit('reviewers'))})?.hasAttribute('aria-busy')`);
     assert.ok(await js<boolean>(`document.activeElement === document.querySelector(${JSON.stringify(edit('reviewers'))})`), 'Focus stays on the edit button while it saves');
     // The disabled reason's tooltip does not pop up by itself while the save runs.
     assert.ok(await js<boolean>("!document.querySelector('[data-slot=tooltip-content]')"), 'No tooltip opens unprompted');
@@ -288,7 +302,7 @@ void app.whenReady().then(async () => {
       `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'> edit labels');e.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
     await wait("/Edit labels/.test(document.querySelector('.global-command-results')?.textContent ?? '')");
-    await sleep(200);
+    await commandChosen();
     await key('Enter');
     await wait("document.querySelector('.pr-people-popup')?.dataset.field==='labels' && document.activeElement?.matches('.pr-people-popup [data-slot=combobox-input]')");
     await key('Escape');
@@ -303,7 +317,8 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await held(), ['labels']);
     assert.match(await palette('> edit labels'), /Edit labels/);
     await key('Enter');
-    await sleep(400);
+    // The palette has run the command (it closes); the picker must still wait for the save.
+    await wait("!document.querySelector('.global-command-dialog')");
     assert.ok(await js<boolean>("!document.querySelector('.pr-people-popup')"), 'The picker waits for the save');
     await settle();
     await wait("document.querySelector('.pr-people-popup')?.dataset.field==='labels'");
@@ -336,15 +351,13 @@ void app.whenReady().then(async () => {
     await toTab('Summary');
     // Coming back reads access again, in the effects that would replay the command: once that read is made, they ran.
     await wait(`window.prPeopleFixture.record.access>${accessReads}`);
-    await frames();
     assert.equal(await opens('labels'), labelsOpened, 'The handled command is not replayed');
     assert.ok(await js<boolean>("!document.querySelector('.pr-people-popup')"), 'No picker opens by itself on return');
     assert.ok(await js<boolean>("![...document.querySelectorAll('[aria-roledescription=notification]')].some(t=>/Edit labels/.test(t.textContent))"), 'No toast on return');
 
-    /** The labels save has finished and the effects that follow it ran. */
+    /** The labels save has finished: the edit button has rendered its end. */
     const saved = async () => {
       await wait(`!document.querySelector(${JSON.stringify(edit('labels'))})?.hasAttribute('aria-busy')`);
-      await frames();
     };
 
     // ── A waiting command is replaced by a newer one for another field ──
@@ -404,8 +417,7 @@ void app.whenReady().then(async () => {
     await key('Escape');
     await closed();
     await js("document.documentElement.classList.remove('dark')");
-    win.setContentSize(760, 800);
-    await sleep(400);
+    await resize(760, 800);
     // The details become a strip above the timeline; the people sections share its rows and nothing overflows.
     const strip = await js<{ overflow: boolean; above: boolean }>(
       "(()=>{const s=document.querySelector('.conversation-side'),m=document.querySelector('.conversation-main');const p=document.querySelector('[data-feedback-scroller]');return {overflow:document.documentElement.scrollWidth>innerWidth||(!!p&&p.scrollWidth>p.clientWidth+1&&getComputedStyle(p).overflowX!=='hidden'),above:s.getBoundingClientRect().bottom<=m.getBoundingClientRect().top+1}})()"
@@ -419,7 +431,7 @@ void app.whenReady().then(async () => {
     await key('Escape');
     await closed();
     await held().then((writes) => assert.deepEqual(writes, []));
-    win.setContentSize(1280, 800);
+    await resize(1280, 800);
 
     // ── Closed on GitHub: access is read again; reviews can't be requested, labels still can ──
     await js('window.prPeopleFixture.close()');
@@ -438,13 +450,14 @@ void app.whenReady().then(async () => {
     assert.ok(await js<boolean>(`!${section('milestone')}`), 'No empty milestone for a read-only account');
     const reason = await js<string>("document.querySelector('.pr-people-edit').getAttribute('aria-description')");
     assert.match(reason, /triage or write access to klang\/engine/);
+    // The press is dispatched and handled within the call: a picker it opened would show now.
     await press(edit('labels'));
-    await sleep(300);
     assert.ok(await js<boolean>("!document.querySelector('.pr-people-popup')"), 'A disabled editor does not open');
     assert.ok(await js<boolean>(`!document.querySelector('[aria-label="Request a review from maya again"]')`), 'No re-request without access');
     await js(`(()=>{const e=document.querySelector('.pr-people-section[data-field=labels] .pr-people-edit-wrap');e.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:5,clientY:5}));e.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerType:'mouse',clientX:7,clientY:6}));e.dispatchEvent(new FocusEvent('focus'))})()`);
     await js("document.querySelector('.pr-people-section[data-field=labels] .pr-people-edit').focus()");
-    await sleep(400);
+    // The shot shows the disabled reason's tooltip, once it has opened.
+    if (shots) await wait("!!document.querySelector('[data-slot=tooltip-content]')");
     await shot('read-only-light');
     assert.equal(await js('window.prPeopleFixture.record.edits.length'), 0, 'A read-only account sends nothing');
     assert.deepEqual(errors, [], errors.join('\n'));

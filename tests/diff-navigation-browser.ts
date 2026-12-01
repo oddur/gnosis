@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 void app.whenReady().then(async () => {
@@ -20,6 +20,14 @@ void app.whenReady().then(async () => {
     js(
       `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing button');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
+  /**
+   * Every slowed read has answered and the diff stream has settled, so a late answer has had its chance to replace
+   * what is shown. The reads stay slow (250 ms) so that later selections overtake them; nothing waits on that time.
+   */
+  const readsAnswered = async () => {
+    await wait('window.readsDone===window.compareReads.length+window.fileReads.length');
+    await waitSettled(window.webContents, 'diff-stream');
+  };
   try {
     if (process.platform === 'darwin') app.show();
     window.show();
@@ -37,7 +45,8 @@ void app.whenReady().then(async () => {
       window.adjacentSelection={url:list.url,prBaseSha:list.metadata.baseSha,prHeadSha:list.metadata.headSha,firstSha:'d'.repeat(40),lastSha:'d'.repeat(40)};
     })()`);
     await js(
-      `window.compareReads=[];window.fileReads=[];const compare=window.electronAPI.getCommitComparison,file=window.electronAPI.getPrChangeFile;window.electronAPI.getCommitComparison=async(...args)=>{window.compareReads.push(args);await new Promise(r=>setTimeout(r,250));return compare(...args)};window.electronAPI.getPrChangeFile=async(...args)=>{window.fileReads.push(args);await new Promise(r=>setTimeout(r,250));return file(...args)};window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0;`
+      `window.compareReads=[];window.fileReads=[];window.readsDone=0;const compare=window.electronAPI.getCommitComparison,file=window.electronAPI.getPrChangeFile;window.electronAPI.getCommitComparison=async(...args)=>{window.compareReads.push(args);try{await new Promise(r=>setTimeout(r,250));return await compare(...args)}finally{window.readsDone++}};window.electronAPI.getPrChangeFile=async(...args)=>{window.fileReads.push(args);try{await new Promise(r=>setTimeout(r,250));return await file(...args)}finally{window.readsDone++}};
+      window.loadingShown=false;new MutationObserver(()=>{if(document.querySelector('.commit-stream-row[data-active=true] .changes-loading'))window.loadingShown=true}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-active']});window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -51,8 +60,16 @@ void app.whenReady().then(async () => {
     await wait(
       "window.inspection.comparisonIsReady(window.adjacentSelection, '')"
     );
+    await js(
+      `(()=>{window.loadingShown=false;window.switchReads=window.compareReads.length;window.switchStart=performance.now();
+        window.emptyLoading=false;window.emptyWatch?.disconnect();window.emptyWatch=new MutationObserver(()=>{if(document.querySelector('.changes-empty')?.textContent.includes('Loading'))window.emptyLoading=true});window.emptyWatch.observe(document.body,{subtree:true,childList:true,characterData:true});
+        document.querySelectorAll('.commit-row')[1].click()})()`
+    );
+    // The prepared commit is shown once its title is; it must not have passed through a loading phase on the way.
+    await wait("/retry boundaries/.test(document.querySelector('.commit-detail-title')?.textContent??'')");
+    await waitSettled(window.webContents, 'diff-stream');
     const switched = await js<{ loading: boolean; title: string; elapsed: number; reads: number }>(
-      `(async()=>{const t=performance.now(),reads=window.compareReads.length;document.querySelectorAll('.commit-row')[1].click();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return {loading:!!document.querySelector('.commit-stream-row[data-active=true] .changes-loading')||document.querySelector('.changes-empty')?.textContent.includes('Loading')||false,title:document.querySelector('.commit-detail-title')?.textContent??'',elapsed:performance.now()-t,reads:window.compareReads.length-reads}})()`
+      `(()=>{window.emptyWatch.disconnect();return {loading:window.loadingShown||window.emptyLoading,title:document.querySelector('.commit-detail-title')?.textContent??'',elapsed:performance.now()-window.switchStart,reads:window.compareReads.length-window.switchReads}})()`
     );
     console.log('Adjacent commit:', JSON.stringify(switched));
     assert.equal(
@@ -69,8 +86,12 @@ void app.whenReady().then(async () => {
       const file = snapshot?.files.find(f => f.path === 'src/new.ts');
       return !!file && window.inspection.fileIsReady(snapshot, file);
     })()`);
+    await js("window.loadingShown=false;window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='new.ts').click()");
+    // The prepared file is shown once its header is; it must not have passed through a loading phase on the way.
+    await wait("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='src/new.ts'");
+    await waitSettled(window.webContents, 'diff-stream');
     const nextFile = await js<{ loading: boolean; path: string }>(
-      `(async()=>{window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='new.ts').click();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return {loading:!!document.querySelector('.commit-stream-row[data-active=true] .changes-loading'),path:document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent??''}})()`
+      `({loading:window.loadingShown||!!document.querySelector('.commit-stream-row[data-active=true] .changes-loading'),path:document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent??''})`
     );
     console.log('Unopened file:', JSON.stringify(nextFile));
     assert.equal(
@@ -87,7 +108,8 @@ void app.whenReady().then(async () => {
     await window.webContents.debugger.sendCommand('Emulation.setCPUThrottlingRate', { rate: 1 });
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='worker.ts').click()");
     await wait("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='src/worker.ts'");
-    await new Promise((r) => setTimeout(r, 600));
+    // The slower answer for old.ts has come back and been handled; worker.ts must still be the file shown.
+    await readsAnswered();
     assert.equal(
       await js("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent"),
       'src/worker.ts',
@@ -97,12 +119,15 @@ void app.whenReady().then(async () => {
     await js("document.querySelectorAll('.commit-row')[0].click()");
     await wait('!!document.querySelector(\'[aria-label="Compare with parent"]\')');
     await js(
-      `(()=>{const select=document.querySelector('[aria-label="Compare with parent"]');select.value='f'.repeat(40);select.dispatchEvent(new Event('change',{bubbles:true}));})()`
+      `(()=>{window.parentReads=window.compareReads.length;const select=document.querySelector('[aria-label="Compare with parent"]');select.value='f'.repeat(40);select.dispatchEvent(new Event('change',{bubbles:true}));})()`
     );
-    await new Promise((r) => setTimeout(r, 30));
+    // The page has acted on the change once it asks for the other parent's comparison; the diff shown stays meanwhile.
+    await wait('window.compareReads.length>window.parentReads');
     assert.equal(await js("!!document.querySelector('.commit-stream-row[data-active=true] .changes-loading')"), false);
     await js("document.querySelectorAll('.commit-row')[2].click()");
-    await new Promise((r) => setTimeout(r, 700));
+    await wait("/Introduce the queue/.test(document.querySelector('.commit-detail-title')?.textContent??'')");
+    // The other parent's slower comparison has come back and been handled; the latest selection must still show.
+    await readsAnswered();
     assert.match(
       await js<string>("document.querySelector('.commit-detail-title').textContent"),
       /Introduce the queue/,

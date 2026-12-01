@@ -105,19 +105,43 @@ void app.whenReady().then(async () => {
     });
   };
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
+  /**
+   * No stale-diff refresh waits for its debounce or runs, and the stream has drawn what the last one read: a refresh
+   * that was coming has started, so the refreshes can be counted. Checked twice, around the stream settling, so a
+   * report made while the result drew counts too.
+   */
+  const staleDone = async () => {
+    await waitSettled(win.webContents, 'stale-diffs');
+    await waitSettled(win.webContents, 'diff-stream');
+    await waitSettled(win.webContents, 'stale-diffs');
+  };
+  /**
+   * The queue has its rows. When it does not, the page's clock and inactivity limit are printed with it: an empty queue
+   * on Windows CI ("No PRs match your filters and repository inactivity settings") came from a page on the real clock,
+   * where every fixture PR was past the limit (scripts/test-workbench.mjs shifts it).
+   */
+  const queueReady = async () => {
+    try {
+      await waitForWorkbenchQueue(win.webContents);
+    } catch (error) {
+      const clock = await js(
+        "(async()=>({now:new Date().toISOString(),shifted:!!Date[Symbol.for('gnosis.fixture-clock.real-date')],inactivityDays:(await window.electronAPI.loadPreferences()).prInactivityDays}))()"
+      ).catch((e: unknown) => String(e));
+      throw new Error(`${(error as Error).message}\nPage clock: ${JSON.stringify(clock)}`);
+    }
+  };
   // GNOSIS_DIFF_GAPS_SHOT=1 prints PNGs of the gap file as base64 lines, since Docker keeps no files.
   const shot = async (name: string, selector: string) => {
     if (!process.env.GNOSIS_DIFF_GAPS_SHOT) return;
-    await js(frames);
-    await sleep(300);
+    await waitSettled(win.webContents, 'diff-stream');
+    await js('document.fonts.ready');
     const r = await js<{ x: number; y: number; width: number; height: number }>(
       `(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.max(0,Math.round(b.left)),y:Math.max(0,Math.round(b.top)),width:Math.round(Math.min(b.width,innerWidth-b.left)),height:Math.round(Math.min(b.height,innerHeight-Math.max(0,b.top)))}})()`
     );
     const dark = await js<boolean>("document.documentElement.classList.contains('dark')");
     for (const theme of [dark, !dark]) {
       await js(`document.documentElement.classList.toggle('dark',${theme})`);
-      await js(frames);
-      await sleep(200);
+      await js('document.fonts.ready');
       console.log(`SHOT ${name}-${theme ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
     }
     await js(`document.documentElement.classList.toggle('dark',${dark})`);
@@ -271,6 +295,7 @@ void app.whenReady().then(async () => {
     await startTrace();
     await act();
     await wait(painted);
+    // Perf only: the time to the frame that shows the first lines. Nothing is read from the screen here.
     await js(frames);
     const firstPaint = await js<number>('performance.now()-window.__t0');
     // A tree click places the file a frame after it paints, and holds it there (#601): the anchor is taken once it is
@@ -283,8 +308,11 @@ void app.whenReady().then(async () => {
       window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent,file:a.getRootNode().host?.closest('[data-file]')?.dataset.file};
       window.__anchorTop=a?.getBoundingClientRect().top})()`);
     await wait(settled, 500);
+    // Perf only: the time to the frame that shows the whole file.
     await js(frames);
     const settledAt = await js<number>('performance.now()-window.__t0');
+    // The shift is read once the stream has measured what it drew, not a number of frames after.
+    await waitSettled(win.webContents, 'diff-stream');
     // The file of the line the shift is read from: the one just opened.
     const anchor = await js<string | null>('window.__anchorKey?.file??null');
     // Null when the line is gone from the DOM. A shift under a pixel is rounding, not a move: Windows lays out lines at
@@ -292,7 +320,8 @@ void app.whenReady().then(async () => {
     const shift = await js<number | null>(`(()=>{const k=window.__anchorKey;if(!k)return null;
       const a=window.__anchor?.isConnected?window.__anchor:window.deepAll('[data-line]').find(e=>e.dataset.line===k.line&&e.dataset.lineType===k.type&&e.textContent===k.text&&e.getRootNode().host?.closest('[data-file]')?.dataset.file===k.file&&e.getBoundingClientRect().height>0);
       if(!a)return null;const d=a.getBoundingClientRect().top-window.__anchorTop;return Math.abs(d)<1?0:Math.round(d)})()`);
-    await sleep(300);
+    // The tasks the input started have ended before they are counted.
+    await quiet();
     await stopTrace(name);
     const cost = traced() && accessibility ? accessibilityCost() : {};
     const tasks = await js<number[]>('window.__longTasks.filter(t=>t.start>=window.__t0-5).map(t=>Math.round(t.duration))');
@@ -323,7 +352,7 @@ void app.whenReady().then(async () => {
     // Windows runner a slice measured 10px over, with a scrollbar, though the lines fit at 1280).
     win.setContentSize(1280, 800);
     await wait('innerWidth===1280 && innerHeight===800');
-    await waitForWorkbenchQueue(win.webContents);
+    await queueReady();
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
       window.__longTasks=[];window.__events=[];
       new PerformanceObserver(l=>{for(const e of l.getEntries())window.__longTasks.push({start:e.startTime,duration:e.duration})}).observe({type:'longtask'});
@@ -426,7 +455,7 @@ void app.whenReady().then(async () => {
         const end=()=>${huge}.getBoundingClientRect().bottom-s.getBoundingClientRect().top+s.scrollTop-s.clientHeight;
         while(s.scrollTop<end()-1){const before=s.scrollTop;s.scrollTop=Math.min(end(),s.scrollTop+600);await ${frames};if(s.scrollTop===before)break}})()`);
       const duration = await js<number>('performance.now()-window.__t0');
-      await sleep(300);
+      await quiet();
       await stopTrace('scroll large file');
       const cost = traced() && accessibility ? accessibilityCost() : {};
       const tasks = await js<number[]>('window.__longTasks.filter(t=>t.start>=window.__t0-5).map(t=>Math.round(t.duration))');
@@ -575,7 +604,7 @@ void app.whenReady().then(async () => {
     // Two files whose after sides disagree with their patch at line 48 (a context line of the first hunk). The first
     // matches once refreshed; the second never does, and must end at the manual message without looping.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&diff-gaps&stale-diff`);
-    await waitForWorkbenchQueue(win.webContents);
+    await queueReady();
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
       window.row=p=>document.querySelector('.commit-stream-row[data-file="'+p+'"]');
       window.staleReads=[];window.changeReads=[];
@@ -614,8 +643,8 @@ void app.whenReady().then(async () => {
     await wait(`${staleA}?.querySelector('.diff-gap[data-gap="1"]')?.getAttribute('aria-label')==='73 lines hidden'`);
     await wait(`${staleB}?.querySelector('.diff-gap[data-gap="1"]')?.textContent.includes('Couldn’t match this file to its diff.')`);
     assert.ok(await js<boolean>(`[...${staleB}.querySelectorAll('.diff-gap[data-gap="1"] button')].some(b=>b.textContent.trim()==='Refresh')`), 'A manual Refresh');
-    // Nothing loops: wait longer than the debounce and the reads, then count.
-    await sleep(2000);
+    // Nothing loops: once no stale-diff refresh waits or runs, and the files have drawn what it read, count.
+    await staleDone();
     const refreshes = await changeReads();
     assert.deepEqual(refreshes, [{ view: true, recheck: ['src/stale-a.ts', 'src/stale-b.ts'] }], `One automatic refresh at the view tier: ${JSON.stringify(refreshes)}`);
     const staleReads = () => js<{ path: string; mode: unknown }[]>('window.staleReads');
@@ -629,7 +658,7 @@ void app.whenReady().then(async () => {
     await js(`[...${staleB}.querySelectorAll('.diff-gap[data-gap="1"] button')].find(b=>b.textContent.trim()==='Refresh').click()`);
     await wait(`window.staleReads.filter(r=>r.path==='src/stale-b.ts').length===3`);
     await wait(`${staleB}?.querySelector('.diff-gap[data-gap="1"]')?.textContent.includes('Couldn’t match this file to its diff.')`);
-    await sleep(1500);
+    await staleDone();
     assert.deepEqual((await changeReads()).slice(1), [{ view: false, recheck: ['src/stale-b.ts'] }], 'One interactive refresh');
     assert.equal((await staleReads()).length, 5);
     const diagnostics = await js<{ refreshes: number; mismatches: { path: string; headSha: string; line?: number; lineEndingsDiffer: boolean }[] }>(

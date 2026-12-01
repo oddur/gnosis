@@ -118,11 +118,10 @@ void app.whenReady().then(async () => {
   // come later on a busy runner, so a check made after input waits until the page has handled it.
   let sent = 0;
   const handled = () => wait(`window.__inputs>=${sent}`);
-  // Screenshots only (GNOSIS_PARITY_SHOTS): a pause for the theme to repaint before capturePage. No check reads after it.
+  // Screenshots only (GNOSIS_PARITY_SHOTS): the theme's fonts are in, and every diff on the page has landed its jumps.
   const settle = async () => {
-    await js(frames);
-    await sleep(200);
-    await js(frames);
+    await js('document.fonts.ready');
+    if (await js('!!document.querySelector("diffs-container")')) await waitSettled(win.webContents, 'changes-jump');
   };
   const shots = !!process.env.GNOSIS_PARITY_SHOTS;
   const images = new Map<string, string>();
