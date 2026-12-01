@@ -386,7 +386,8 @@ void app.whenReady().then(async () => {
       }
     };
     await click('.workbench-sidebar [data-local-worktree$="/command-queue"]');
-    const localProgress = "document.querySelector('.local-workspace .changes-progress')?.textContent ?? ''";
+    // Parenthesized: the checks below call methods on it, which would otherwise bind to the `''` fallback alone.
+    const localProgress = "(document.querySelector('.local-workspace .changes-progress')?.textContent ?? '')";
     await diagWait(`${localProgress}.startsWith('0 / 6 files viewed')`);
     // The worktree's diff has the PR's structure: the outline names removed symbols too, from the old side.
     await diagWait("[...document.querySelectorAll('.local-workspace .diff-outline-summary')].some(e=>e.textContent==='Changes 3 functions')");
