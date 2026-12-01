@@ -1,0 +1,322 @@
+/**
+ * Triage (lib/triage.ts): the guided session (#596) as its own page. Covers the sidebar's Triage row and its badge;
+ * Overview's "Triage · N" into the page; the list grouped Next up, Quick wins and Decide beside the card; j and k
+ * moving the list with the card following; the approve guard (A on a deep step not yet opened opens the approval
+ * form, Esc gives the keyboard back); a reply sent from the step; a PR opened from Triage in the same tab with the
+ * Triage bar, finished there, and Back restoring the selection; a ready stack's base merged with Enter, its next PR
+ * joining at the bottom under New; the done summary once nothing is open; the outcomes kept on disk across a reload,
+ * with g t back in; and the narrow strip that opens the list as a popover. Synthetic data only
+ * (tests/fixtures/overview.ts, `?overview&session`): every write is recorded, never sent.
+ *
+ * Screenshots go to $GNOSIS_TRIAGE_SHOTS, else .impeccable/review/triage/.
+ */
+import { loadWorkbenchPage } from './workbench-ready';
+import assert from 'node:assert/strict';
+import { app, BrowserWindow } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const P = '.workspace-panel[data-workspace-active=true]';
+const url = (repo: string, n: number) => `https://github.com/${repo}/pull/${n}`;
+const TRIAGE = `${P} [data-guided-session]`;
+const STEP = `${TRIAGE} [data-triage-card] [data-session-step]`;
+const ROWS = `${TRIAGE} [data-triage-list] [data-triage-row]`;
+const BAR = `${P} [data-triage-bar]`;
+
+void app.whenReady().then(async () => {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 900,
+    show: true,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
+  let step = 'start';
+  const dir = path.resolve(process.env.GNOSIS_TRIAGE_SHOTS || '.impeccable/review/triage');
+  fs.mkdirSync(dir, { recursive: true });
+  const capture = async (name: string) => {
+    if (process.platform === 'darwin') app.show();
+    win.show();
+    win.focus();
+    await js('document.fonts.ready');
+    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+  };
+  // On a timeout: the screen, the page's text, and Triage's state on disk, so a CI-only failure says what it saw.
+  const wait = async (code: string, tries = 300) => {
+    for (let i = 0; i < tries; i++) {
+      if (await js(code)) return;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await capture(`failure-${step}`).catch(() => undefined);
+    const state = await js<string>(`JSON.stringify({
+      active: document.activeElement?.outerHTML.slice(0, 200),
+      rows: [...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? '', row.getAttribute('aria-current') ?? '']),
+      card: document.querySelector('${STEP}')?.dataset.sessionStep ?? null,
+      width: [window.innerWidth, Math.round(document.querySelector('${P} [data-triage]')?.getBoundingClientRect().width ?? -1), screen.width],
+      narrow: !!document.querySelector('${P} [data-triage-strip]'),
+      now: new Date().toISOString(),
+      saved: ${SAVED},
+    })`).catch((error: unknown) => `state dump failed: ${String(error)}`);
+    throw Error(`Timed out in "${step}": ${code}\n${state}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 3000)`)}`);
+  };
+  // The saved days, summarized so a dump shows what matters: per account, the day, marks, New and the selection.
+  const SAVED = `(() => Object.keys(localStorage).filter((key) => key.startsWith('gnosis-triage:')).map((key) => {
+    try { const d = JSON.parse(localStorage.getItem(key)); return { key, day: new Date(d.day).toISOString(), seen: d.seen, order: d.order.length, marks: Object.entries(d.marks).map(([id, m]) => id.split('|').at(-1) + ':' + m.outcome + (m.act ? '/' + m.act : '')), fresh: d.fresh.map((id) => id.split('|').at(-1)), selected: d.selected?.split('|').at(-1) ?? null, open: d.open }; }
+    catch (error) { return { key, error: String(error), raw: localStorage.getItem(key)?.slice(0, 300) }; }
+  }))()`;
+  const cdp = win.webContents.debugger;
+  const CODES: Record<string, [string, number]> = { Enter: ['Enter', 13], Escape: ['Escape', 27], ArrowDown: ['ArrowDown', 40], ArrowUp: ['ArrowUp', 38], ']': ['BracketRight', 221], '[': ['BracketLeft', 219] };
+  const key = async (name: string, modifiers = 0) => {
+    if (!cdp.isAttached()) cdp.attach('1.3');
+    const [code, vk] = CODES[name] ?? [`Key${name.toUpperCase()}`, name.toUpperCase().charCodeAt(0)];
+    const text = modifiers ? {} : name.length === 1 ? { text: name } : name === 'Enter' ? { text: '\r' } : {};
+    await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code, modifiers, ...text, windowsVirtualKeyCode: vk });
+    await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, modifiers, windowsVirtualKeyCode: vk });
+  };
+  const type = async (text: string) => {
+    if (!cdp.isAttached()) cdp.attach('1.3');
+    await cdp.sendCommand('Input.insertText', { text });
+  };
+  const writes = () => js<{ kind: string; url: string; comment?: string }[]>('window.fixtureOverview.writes');
+  const outcomes = () => js<string[]>(`[...document.querySelectorAll('${ROWS}')].map((row) => row.dataset.outcome ?? '')`);
+  // The card and the list's selected line are both on PR `n`.
+  const onStep = (n: number) =>
+    wait(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#${n}') && document.querySelector('${ROWS}[aria-current=true]')?.dataset.triageRow.endsWith('|#${n}')`);
+  const home = () => wait(`document.activeElement === document.querySelector('${TRIAGE}')`);
+  const clickIn = (scope: string, label: string) =>
+    js<boolean>(`(() => { const b = [...document.querySelectorAll('${scope} button')].find((b) => b.textContent.trim().startsWith(${JSON.stringify(label)})); b?.click(); return !!b; })()`);
+  try {
+    step = 'load';
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview`);
+    await js('sessionStorage.clear();localStorage.clear()');
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session`);
+    await wait(`!!document.querySelector('${P} [data-triage-start]') && !document.querySelector('${P} [data-overview-check="unknown"]')`, 600);
+
+    step = 'nav and badge';
+    // Next up stays a preview on the Overview; its button leads to Triage with the open steps of Next up and Quick wins
+    // (decisions are counted on their own group only). The sidebar's first Reviews row is Triage, with the same count.
+    await wait(`document.querySelector('${P} [data-triage-start]')?.textContent === 'Triage · 9'`);
+    assert.equal(await js(`document.querySelector('${P} [data-sidebar-triage] .nav-count')?.textContent`), '9');
+    assert.equal(await js(`document.querySelector('${P} .sidebar-group-reviews [data-sidebar-destination]')?.hasAttribute('data-sidebar-triage') ?? null`), true, 'Triage is the first row of Reviews');
+    assert.equal(await js(`!!document.querySelector('${P} .morning')`), true, 'The Overview keeps Next up');
+    await js(`document.querySelector('${P} [data-triage-start]').click()`);
+    await wait(`!!document.querySelector('${TRIAGE}') && document.querySelector('${P} [data-sidebar-triage]')?.getAttribute('aria-current') === 'page'`);
+    assert.equal(await js(`!!document.querySelector('${P} .morning')`), false, 'Triage is its own page');
+
+    // A small screen (Windows runners have 1024×768) leaves the page under the strip's width with the sidebar open:
+    // fold it to the rail, so the list shows beside the card.
+    win.setSize(1440, 900);
+    await wait(`window.innerWidth >= 1400 || screen.availWidth < 1460`);
+    if (await js(`!!document.querySelector('${P} [data-triage-strip]')`)) {
+      await js(`document.querySelector('.sidebar-toggle[aria-label="Collapse sidebar"]')?.click()`);
+      await wait(`!document.querySelector('${P} [data-triage-strip]')`);
+    }
+
+    step = 'list and card';
+    await onStep(321);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${TRIAGE} [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelectorAll('[data-triage-row]').length])`), [['next', 5], ['more', 4], ['decide', 2]]);
+    assert.match(await js<string>(`document.querySelector('${STEP} .guided-step-about').textContent`), /^BriefingStreams each build step/, 'The briefing shows under the title');
+    await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
+    assert.match(await js<string>(`document.querySelector('${STEP} [data-session-facts]').textContent`), /^Checks 10 passedWaiting \d+ daysyour review requested/, 'The facts row: checks, wait, reviewers');
+    assert.deepEqual(await outcomes(), Array(11).fill(''));
+    await capture('triage-list-card');
+
+    step = 'j and k';
+    // j and k move the list, and the card follows; ↓ and ↑ do the same.
+    await home();
+    await key('j');
+    await onStep(324);
+    await key('ArrowDown');
+    await onStep(312);
+    await key('k');
+    await key('ArrowUp');
+    await onStep(321);
+
+    step = 'menu keys';
+    // ↓ on a menu trigger in the card opens its menu; it does not move the list.
+    await js(`document.querySelector('${STEP} [aria-label="Snooze until…"]').focus()`);
+    await key('ArrowDown');
+    await wait(`!!document.querySelector('[role=menu]')`);
+    await onStep(321);
+    await key('Escape');
+    await wait(`!document.querySelector('[role=menu]')`);
+    // j and k still move the list from a control in the card.
+    await js(`document.querySelector('${STEP} [aria-label="Snooze until…"]').focus()`);
+    await key('j');
+    await onStep(324);
+    await key('k');
+    await onStep(321);
+    await js(`document.querySelector('${TRIAGE}').focus()`);
+
+    step = 'approve guard';
+    // A deep step you have not opened: A opens the approval form instead of approving. Nothing is sent.
+    await home();
+    await key('a');
+    await wait(`!!document.querySelector('${STEP} [data-session-approve] [data-session-unread]') && document.activeElement?.id?.startsWith('approve-')`);
+    assert.equal((await writes()).filter((w) => w.kind.startsWith('review-')).length, 0, 'A on an unread deep step sends nothing');
+    // Esc closes the form, and the keyboard is Triage's again.
+    await key('Escape');
+    await wait(`!document.querySelector('${STEP} [data-session-approve]')`);
+    await home();
+    // The form approves on purpose: ⌘↵ sends it, with its comment, and the selection moves to the next open step.
+    await key('a');
+    await wait(`document.activeElement?.id?.startsWith('approve-')`);
+    await type('Read it on the branch.');
+    await key('Enter', process.platform === 'darwin' ? 4 : 2);
+    await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'review-approve' && w.url === '${url('klang/engine', 321)}')`);
+    assert.equal((await writes()).find((w) => w.kind === 'review-approve')?.comment, 'Read it on the branch.');
+    await onStep(324);
+    await wait(`document.querySelector('${ROWS}')?.dataset.outcome === 'done'`);
+    await wait(`document.querySelector('${P} [data-triage-summary]')?.textContent === '8 open · 1 done today'`);
+
+    step = 're-review';
+    // A small update to code you reviewed: Review the update is the primary, with its size, and A approves at once.
+    await wait(`document.querySelector('${STEP} [data-session-update]')?.textContent.includes('Review the update · 42 lines')`);
+    await home();
+    await key('a');
+    await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'review-approve' && w.url === '${url('klang/engine', 324)}')`);
+    await onStep(312);
+
+    step = 'reply inline';
+    // A reply waits on you: its thread shows where it sits, with a reply box, the step's primary action.
+    await wait(`!!document.querySelector('${STEP} [data-session-thread] textarea')`);
+    assert.match(await js<string>(`document.querySelector('${STEP} [data-session-thread]').textContent`), /is waiting on your reply/);
+    assert.equal(await js(`document.querySelector('${STEP} [data-session-where]')?.textContent`), 'src/loader.ts:12');
+    await js(`document.querySelector('${STEP} [data-session-thread] textarea').focus()`);
+    await type('Moved it up, thanks.');
+    await wait(`document.querySelector('${STEP} [data-session-thread] textarea').value === 'Moved it up, thanks.'`);
+    await key('Enter', process.platform === 'darwin' ? 4 : 2);
+    await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'thread-reply' && w.url === '${url('klang/engine', 312)}')`);
+    await onStep(322);
+    assert.equal((await outcomes())[2], 'done', 'The answered step reads as moved');
+
+    step = 'open the PR';
+    // O opens the PR in this tab, with the Triage bar: its place in the list, Back, and Next with their keys.
+    const panels = await js<number>(`document.querySelectorAll('.workspace-panel').length`);
+    await home();
+    await key('o');
+    await wait(`!!document.querySelector('${BAR}')`);
+    assert.equal(await js<number>(`document.querySelectorAll('.workspace-panel').length`), panels, 'The same tab, no new one');
+    assert.equal(await js(`document.querySelector('${BAR} .session-bar-position').textContent`), 'Triage · 4 of 11');
+    assert.match(await js<string>(`document.querySelector('${BAR} .session-bar-next').textContent`), /^Next#323 /);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${BAR} button kbd')].map((k) => k.textContent)`), ['[', ']']);
+    assert.equal(await js(`document.querySelector('${BAR}').dataset.finished ?? null`), null, 'Not done here yet');
+
+    step = 'done here';
+    // A review submitted on the PR finishes it here: Done here, and Next becomes the bar's one filled action.
+    assert.ok(await clickIn(P, 'Review PR #322'), 'The PR offers its review');
+    await wait(`!!document.querySelector('[role=dialog] input[value=APPROVE]')`);
+    await js(`document.querySelector('[role=dialog] input[value=APPROVE]').click()`);
+    await wait(`[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Submit review' && !b.disabled)`);
+    assert.ok(await clickIn('[role=dialog]', 'Submit review'));
+    await wait(`document.querySelector('${BAR}')?.dataset.finished === 'true'`);
+    assert.match(await js<string>(`document.querySelector('${BAR}').textContent`), /Done here/);
+    assert.equal(await js(`[...document.querySelectorAll('${BAR} button')].at(-1).dataset.variant`), 'default', 'Next is the filled action');
+    assert.ok(await clickIn('[role=dialog]', 'Done'));
+    await wait(`!document.querySelector('[role=dialog]')`);
+    await capture('triage-bar-done');
+
+    step = 'back from the PR';
+    // [ goes back to Triage in the same tab, on this PR's step, now marked moved.
+    await js(`document.activeElement?.blur()`);
+    await key('[');
+    await onStep(322);
+    assert.equal(await js(`!!document.querySelector('${BAR}')`), false);
+    await wait(`document.querySelectorAll('${ROWS}')[3]?.dataset.outcome === 'done'`);
+    await home();
+    await key('j');
+    await onStep(323);
+
+    step = 'merge a stack base';
+    // The ready stack's base is a quick win. Enter takes its primary action, the merge; Esc on the confirmation gives
+    // the keyboard back to Triage.
+    await js(`document.querySelectorAll('${ROWS}')[5].click()`);
+    await onStep(308);
+    assert.equal(await js(`!!document.querySelector('${STEP} [data-session-mute]')`), false, 'No Mute on your own PR');
+    await home();
+    await key('Enter');
+    await wait(`[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Merge pull request')`);
+    await key('Escape');
+    await wait(`!document.querySelector('[role=dialog]')`);
+    await home();
+    await key('Enter');
+    await wait(`[...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent.trim() === 'Merge pull request')`);
+    assert.ok(await clickIn('[role=dialog]', 'Merge pull request'));
+    await wait(`window.fixtureOverview.writes.some((w) => w.kind === 'merge' && w.url === '${url('klang/cli', 308)}')`);
+    // Merged: the selection moves on, and the stack's next PR joins at the bottom, under New, below the selection.
+    await wait(`document.querySelectorAll('${ROWS}')[5]?.dataset.outcome === 'done' && !document.querySelector('${ROWS}[aria-current=true]')?.dataset.triageRow.endsWith('|#308')`);
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-group=new] [data-triage-row$="|#309"]')`);
+    const order = await js<string[]>(`[...document.querySelectorAll('${ROWS}')].map((row) => row.dataset.triageRow)`);
+    const selectedAt = await js<number>(`[...document.querySelectorAll('${ROWS}')].findIndex((row) => row.getAttribute('aria-current') === 'true')`);
+    assert.ok(order.findIndex((id) => id.endsWith('|#309')) > selectedAt, 'New joins below the selection');
+    await capture('triage-new');
+
+    step = 'done';
+    // Skip whatever is still open: Triage is done, with today's tally and no celebration.
+    for (let i = 0; i < 12 && !(await js(`!!document.querySelector('${TRIAGE} [data-triage-done]')`)); i++) {
+      const before = await js<string>(`document.querySelector('${STEP}')?.dataset.sessionStep ?? ''`);
+      await home();
+      await key('s');
+      await wait(`(document.querySelector('${STEP}')?.dataset.sessionStep ?? '') !== ${JSON.stringify(before)} || !!document.querySelector('${TRIAGE} [data-triage-done]')`);
+    }
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-done]')`);
+    const tally = await js<string>(`document.querySelector('${TRIAGE} [data-triage-tally]').textContent`);
+    for (const part of ['1 merged', '3 reviewed', '1 reply sent', 'skipped']) assert.ok(tally.includes(part), `The tally says ${part}: ${tally}`);
+    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-done] h2').textContent`), 'Triage done');
+    await wait(`document.querySelector('${P} [data-sidebar-triage] .nav-count')?.textContent === '0'`);
+    await capture('triage-done');
+
+    step = 'kept on disk';
+    // A reload keeps the day: g t comes back to Triage, done, every outcome where it was.
+    const kept = await js<[string, string][]>(`[...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? ''])`);
+    // keep-progress: the fixture keeps localStorage across this load, as the app keeps it across a restart. The tab
+    // may come back on Triage itself; from the Overview, g t goes there.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?overview&session&keep-progress`);
+    await wait(`!!document.querySelector('${P} [data-triage-start]') || !!document.querySelector('${TRIAGE}')`, 600);
+    if (!(await js(`!!document.querySelector('${TRIAGE}')`))) {
+      await js(`document.activeElement?.blur()`);
+      await key('g');
+      await key('t');
+    }
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-done]')`);
+    // Every row keeps its place and its mark. The fixture starts over on reload, so #308 is unmerged again and #309,
+    // the stack's next PR, is no longer on the page: its row reads as moved on.
+    const expected = kept.map(([id, outcome]) => [id, id.endsWith('|#309') ? 'done' : outcome]);
+    await wait(`${JSON.stringify(JSON.stringify(expected))} === JSON.stringify([...document.querySelectorAll('${ROWS}')].map((row) => [row.dataset.triageRow, row.dataset.outcome ?? '']))`);
+
+    step = 'narrow';
+    // Narrow, the list folds to one line above the card, and opens as a popover.
+    win.setSize(760, 900);
+    await wait(`window.innerWidth <= 760`);
+    await wait(`!!document.querySelector('${TRIAGE} [data-triage-strip]') && !document.querySelector('${TRIAGE} nav[data-triage-list]')`);
+    await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').click()`);
+    await wait(`document.querySelectorAll('[data-triage-popover] [data-triage-row]').length === 12`);
+    await capture('triage-narrow-popover');
+    await js(`document.querySelectorAll('[data-triage-popover] [data-triage-row]')[1].click()`);
+    await onStepNarrow(324);
+    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`), '2 of 12');
+    // Enter on the strip opens the list; it is not the card's primary action.
+    const before = (await writes()).length;
+    await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').focus()`);
+    await key('Enter');
+    await wait(`!!document.querySelector('[data-triage-popover]')`);
+    assert.ok(await js(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#324')`), 'The card stays on its step');
+    assert.equal((await writes()).length, before, 'Nothing was done');
+    await key('Escape');
+    await wait(`!document.querySelector('[data-triage-popover]')`);
+    await capture('triage-narrow');
+
+    win.destroy();
+    app.exit(0);
+  } catch (error) {
+    console.error(error);
+    await capture(`failure-${step}`).catch(() => undefined);
+    win.destroy();
+    app.exit(1);
+  }
+
+  // Narrow, the list is in the popover: only the card says which step is selected.
+  async function onStepNarrow(n: number) {
+    await wait(`document.querySelector('${STEP}')?.dataset.sessionStep.endsWith('|#${n}') && !document.querySelector('[data-triage-popover]')`);
+  }
+});

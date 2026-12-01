@@ -337,6 +337,22 @@
       }
     },
     {
+      "name": "triage",
+      "link": "gnosis://triage",
+      "target": {
+        "kind": "queue",
+        "section": "triage"
+      }
+    },
+    {
+      "name": "triage as a queue section",
+      "link": "gnosis://queue?section=triage",
+      "target": {
+        "kind": "queue",
+        "section": "triage"
+      }
+    },
+    {
       "name": "queue filters",
       "link": "gnosis://queue?repo=oddur/gnosis&read=unread&status=draft&kind=stack&author=maya&branch=feat/x&q=command+queue",
       "target": {
@@ -407,6 +423,11 @@
     }
   ],
   "rejected": [
+    {
+      "name": "triage takes no path",
+      "link": "gnosis://triage/today",
+      "error": "malformed"
+    },
     {
       "name": "traversal in file",
       "link": "gnosis://pr/o/r/1/changes?file=../../../.ssh/id_rsa",

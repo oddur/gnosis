@@ -240,6 +240,60 @@
       "label": "Diffs: go to the previous line changed since you viewed the file",
       "source": "lib/since-viewed-nav.ts",
       "evidence": "previous: 'Y'"
+    },
+    {
+      "keys": "g t",
+      "label": "Open Triage",
+      "source": "src/pages/HomePage.tsx",
+      "evidence": "'g t': () =>"
+    },
+    {
+      "keys": "o",
+      "label": "Triage: open the PR's Summary",
+      "source": "components/GuidedSession.tsx",
+      "evidence": "else if (key === 'd' || key === 'o') {"
+    },
+    {
+      "keys": "d",
+      "label": "Triage: open the PR's Changes",
+      "source": "components/GuidedSession.tsx",
+      "evidence": "else if (key === 'd' || key === 'o') {"
+    },
+    {
+      "keys": "s",
+      "label": "Triage: skip the step",
+      "source": "components/GuidedSession.tsx",
+      "evidence": "else if (key === 's') skip();"
+    },
+    {
+      "keys": "m",
+      "label": "Triage: mute the PR",
+      "source": "components/GuidedSession.tsx",
+      "evidence": "else if (key === 'm') muteStep();"
+    },
+    {
+      "keys": "x",
+      "label": "Triage: request changes",
+      "source": "components/GuidedSession.tsx",
+      "evidence": "else if (key === 'x')"
+    },
+    {
+      "keys": "c",
+      "label": "Triage: close the PR",
+      "source": "components/GuidedSession.tsx",
+      "evidence": "else if (key === 'c')"
+    },
+    {
+      "keys": "[",
+      "label": "Triage bar: back to Triage",
+      "source": "components/TriageBar.tsx",
+      "evidence": "'[': () => go('back'),"
+    },
+    {
+      "keys": "]",
+      "label": "Triage bar: on to the next open step",
+      "source": "components/TriageBar.tsx",
+      "evidence": "']': () => go('next'),"
     }
   ]
 }

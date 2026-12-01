@@ -140,6 +140,10 @@ import { explanationModel } from '../../lib/explanation-options';
 import { timeAgo } from '../../lib/utils';
 import { githubFailureMessage } from '../../lib/github-feedback';
 import { useKeyboardShortcuts } from '../../lib/use-keyboard-shortcuts';
+import { queueItemFor } from '../../lib/deep-link-routing';
+import { useTriageCount, useTriageDay } from '../../lib/triage-store';
+import { useStatusNow } from '../../lib/status-clock';
+import { triageDayStart } from '../../lib/triage';
 import {
   briefingModel,
   fingerprint,
@@ -207,6 +211,19 @@ function markQueuePainted() {
 /** A sidebar destination's count. The icon rail shows it as a badge, unless it is zero. */
 function NavCount({ value }: { value: number }) {
   return <span className="nav-count" data-zero={value === 0 || undefined}>{value}</span>;
+}
+/**
+ * The sidebar's Triage count: the open steps as this window's page counts them (lib/triage-store.ts,
+ * `publishTriageCount`), else as the day on disk has them, for the day it is now. Its own component, so the status
+ * clock's tick (which notices the morning boundary) re-renders only the count, never the page. Before anything has
+ * counted the new day it shows no number.
+ */
+function TriageNavCount({ account }: { account: string | null }) {
+  const day = useTriageDay(account);
+  const counted = useTriageCount(account);
+  const today = triageDayStart(useStatusNow() || Date.now());
+  const open = counted?.day === today ? counted.open : day?.day === today ? day.open : undefined;
+  return open === undefined ? null : <NavCount value={open} />;
 }
 
 export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavigationChange, onReviewOriginChange, onReviewReady, prefillPrUrl, prefillReviewId, initialSubjectId, deferQueue, hidden, commandDestination, explanationDestination, onShowActivity, onSyncStatus }: Props) {
@@ -309,17 +326,18 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   }, [storeStatus.loaded, storeQueue.filters]);
   // Tools › Snoozed and Tools › Muted PRs replace the list, and so does the Overview (#390), the default home tab.
   // `setMutedOpen(false)` closes any of them. A link, saved view or restored list opens that list instead.
-  const [tool, setTool] = useState<'muted' | 'snoozed' | 'overview' | null>(() => {
+  const [tool, setTool] = useState<'muted' | 'snoozed' | 'overview' | 'triage' | null>(() => {
     if (navigationRestoration) return restoredTool(navigationRestoration.location, homeDefault ?? homeTabPreference());
     const destination = commandDestination?.destination;
-    if (destination?.section === 'overview') return 'overview';
+    if (destination?.section === 'overview' || destination?.section === 'triage') return destination.section;
     if (destination && (destination.section || destination.viewId || destination.repo || destination.filters || destination.settings)) return null;
     return (homeDefault ?? homeTabPreference()) === 'overview' ? 'overview' : null;
   });
-  const mutedOpen = tool === 'muted', snoozedOpen = tool === 'snoozed', overviewOpen = tool === 'overview';
+  const mutedOpen = tool === 'muted', snoozedOpen = tool === 'snoozed', overviewOpen = tool === 'overview', triageOpen = tool === 'triage';
   // Mounted once shown, then kept behind the queue, so switching home tabs is instant. A lane filter needs its lanes.
+  // Triage is the same page in its other form (components/OverviewPage.tsx, `page`), on the same lanes and status.
   const overviewMounted = useRef(false);
-  if (overviewOpen || filters.lane) overviewMounted.current = true;
+  if (overviewOpen || triageOpen || filters.lane) overviewMounted.current = true;
   // The queue stays mounted behind a PR once the reader has had it on screen. A tab opened onto a PR renders it the
   // first time the reader goes back to it (#355).
   const queueMounted = useRef(false);
@@ -344,6 +362,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const openOverview = () => {
     rememberHomeTab('overview');
     setTool('overview');
+    setSelected(null);
+    closeSubject();
+    setError('');
+  };
+  // Triage (lib/triage.ts): the guided session's list and card. Not a home tab choice: the Overview's preview leads to it.
+  const openTriage = () => {
+    setTool('triage');
     setSelected(null);
     closeSubject();
     setError('');
@@ -1350,7 +1375,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     return () => document.removeEventListener('visibilitychange', preload);
   }, [auth?.authenticated, auth?.login, inspectionKey, prepareQueue]);
 
-  const originName = overviewOpen ? 'Overview' : savedView ? 'Saved reviews' : activeQueueView?.name ??
+  const originName = overviewOpen ? 'Overview' : triageOpen ? 'Triage' : savedView ? 'Saved reviews' : activeQueueView?.name ??
     ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'Review requests', updated: 'Updated PRs', stacks: 'Stacks', other: 'Other changes', response: 'Needs my response' }[section]);
   // Every PR the workbench knows, so an open worktree finds its branch's open PR and that PR's base.
   const knownPrs = useMemo(
@@ -1409,7 +1434,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     }
     const location: HomeLocation = {
       account: auth?.login ?? 'local', filters, savedView, savedQuery,
-      viewId: queue.savedViews?.activeId ?? null, viewName: originName, muted: mutedOpen, snoozed: snoozedOpen, overview: overviewOpen, item: openedItem,
+      viewId: queue.savedViews?.activeId ?? null, viewName: originName, muted: mutedOpen, snoozed: snoozedOpen, overview: overviewOpen, ...(triageOpen ? { triage: true } : {}), item: openedItem,
       tab: overviewTab, selected, scroll: queueScrollOffset.current,
       ...(openedItem && prScope?.subjectId === openedItem.subject.id && prScope.scope !== 'pr' ? { localScope: prScope.scope } : {}),
     };
@@ -1542,8 +1567,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const target = commandDestination.destination;
     // A PR opens over the Overview when it is showing; a list, view or tool replaces it.
     const opensPr = !!(target.subject || target.url);
-    setTool(current => opensPr ? (current === 'overview' ? current : null)
-      : target.section === 'muted' || target.section === 'snoozed' || target.section === 'overview' ? target.section : null);
+    setTool(current => opensPr ? (current === 'overview' || current === 'triage' ? current : null)
+      : target.section === 'muted' || target.section === 'snoozed' || target.section === 'overview' || target.section === 'triage' ? target.section : null);
     setError('');
     if (target.subject) {
       setOpenedItem(target.subject);
@@ -1586,9 +1611,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       return;
     }
     if (target.section) {
-      setTool(target.section === 'muted' || target.section === 'snoozed' || target.section === 'overview' ? target.section : null);
+      setTool(target.section === 'muted' || target.section === 'snoozed' || target.section === 'overview' || target.section === 'triage' ? target.section : null);
       setSavedView(target.section === 'saved');
-      if (target.section !== 'saved' && target.section !== 'muted' && target.section !== 'snoozed' && target.section !== 'overview')
+      if (target.section !== 'saved' && target.section !== 'muted' && target.section !== 'snoozed' && target.section !== 'overview' && target.section !== 'triage')
         updateFilters({
           involvement: target.section === 'response' ? 'response' : filters.involvement === 'response' ? 'all' : filters.involvement,
           starredOnly: target.section === 'starred',
@@ -1690,6 +1715,30 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         requestAnimationFrame(() => rowButtons.current.get(next.subject.id)?.focus({ preventScroll: true }));
       },
     });
+  };
+  // g t: Triage, from anywhere on the home page, a PR included.
+  const homeRoot = useRef<HTMLDivElement>(null);
+  useKeyboardShortcuts(
+    {
+      'g t': () => {
+        if (triageOpen && !subjectOpen) return false;
+        keepQueue();
+        openTriage();
+      },
+    },
+    { enabled: !!auth?.authenticated && !onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !authOpen && !connectionRequired, scope: homeRoot }
+  );
+  // Triage opens a PR in this tab, at its Summary or Changes, over Triage: Back on its Triage bar comes back to it.
+  const openHere = (url: string, tab: 'summary' | 'changes', focus?: 'unviewed-file') => {
+    const item = queueItemFor(url, queue);
+    if (!item) return false;
+    setWorktree(null);
+    setOpenedItem(item);
+    setSelected(item.subject.id);
+    setOverviewTab(tab);
+    setPrScope(undefined);
+    setLanding(focus ? { nonce: Date.now(), focus, subjectId: item.subject.id } : undefined);
+    return true;
   };
   const snoozeMembers = (members: QueueItem['subject']['members']) => {
     const item = orderedItems.find(entry => entry.subject.members.length === members.length && entry.subject.members.every(member => members.some(m => m.url === member.url)));
@@ -1977,7 +2026,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   return (
     <PrReadContext.Provider value={readContext}>
     <LocalPrLinksContext.Provider value={localPrLinks}>
-    <div className="workbench-home">
+    <div className="workbench-home" ref={homeRoot}>
       {workspaceMenu}
       <UpdateBanner />
       {/* The sidebar is part of the frame: the queue, a PR, a stack and a worktree all show it (lib/sidebar-layout.ts). */}
@@ -1986,7 +2035,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         <QueueSidebar
           page={subjectOpen ? 'subject' : 'queue'}
           currentReview={
-            worktreeShown ? undefined : overviewOpen ? 'Overview' : !tool && (savedView || !activeQueueView)
+            worktreeShown ? undefined : overviewOpen ? 'Overview' : triageOpen ? 'Triage' : !tool && (savedView || !activeQueueView)
               ? section === 'saved'
                 ? 'Saved reviews'
                 : section === 'all'
@@ -2021,6 +2070,27 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           )}
           reviews={
             <>
+              <SidebarDestination destination={{ kind: 'home', section: 'triage' }}>
+                <button
+                  data-sidebar-destination
+                  data-sidebar-triage
+                  aria-label="Triage"
+                  title="Triage: what needs you now, one PR at a time · g t"
+                  aria-current={triageOpen && !worktreeShown ? 'page' : undefined}
+                  className={triageOpen && !worktreeShown ? 'active' : ''}
+                  disabled={viewBusy}
+                  onClick={() => {
+                    // From a PR Triage opened, Triage comes back as it was, its selection kept.
+                    if (triageOpen && subjectOpen) { leaveSubject(); return; }
+                    keepQueue();
+                    openTriage();
+                  }}
+                >
+                  <WorkbenchIcon name="triage" size={16} />
+                  <span className="sidebar-label">Triage</span>
+                  <TriageNavCount account={auth?.authenticated ? auth.login : null} />
+                </button>
+              </SidebarDestination>
               <SidebarDestination destination={{ kind: 'home', section: 'overview' }}>
                 <button
                   data-sidebar-destination
@@ -2332,8 +2402,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {mutedOpen ? <MutedPrs entries={queue.mutedPrs ?? []} busy={muteBusy} error={muteError} onUnmute={members => void changeMutes({ muted: false, urls: members.map(member => member.url) })} />
             : snoozedOpen ? <SnoozedPrs entries={queue.snoozedPrs ?? []} busy={snoozeBusy} onUnsnooze={urls => void changeSnoozes(urls)} onMute={urls => void changeSnoozes(urls, true)} /> : null}
           {overviewMounted.current && (
-            <Activity mode={overviewOpen ? 'visible' : 'hidden'}>
+            <Activity mode={overviewOpen || triageOpen ? 'visible' : 'hidden'}>
               <OverviewPage
+                page={triageOpen ? 'triage' : 'overview'}
+                onTriage={openTriage}
+                onOpenHere={openHere}
                 queue={queue}
                 login={auth?.login ?? null}
                 scope={statusAccount}
@@ -2341,8 +2414,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 hasRepositories={!!prefs?.watchedRepos.length}
                 loading={loading || initializing}
                 refreshing={!!storeStatus.saved}
-                visible={overviewOpen && !summaryItem}
-                live={!summaryItem && (overviewOpen || !!filters.lane)}
+                visible={(overviewOpen || triageOpen) && !summaryItem}
+                live={!summaryItem && (overviewOpen || triageOpen || !!filters.lane)}
                 keyboard={!onboarding.open && !onboarding.tourOpen && !settings && !localOpen && !openedItem && !worktree && !authOpen && !connectionRequired}
                 teamRequests={!!prefs && notificationSettings(prefs).events['team-review-requested']}
                 excluded={mutedUrls}
@@ -2362,7 +2435,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               />
             </Activity>
           )}
-          {!mutedOpen && !snoozedOpen && <Activity mode={overviewOpen ? 'hidden' : 'visible'}><>
+          {!mutedOpen && !snoozedOpen && <Activity mode={overviewOpen || triageOpen ? 'hidden' : 'visible'}><>
           <div className="queue-toolbar">
             <div>
               <h1>

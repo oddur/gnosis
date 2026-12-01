@@ -7,7 +7,7 @@ import type { GitHubReviewThreads } from './review-threads';
 export type SearchDestination =
   | {
       kind: 'home';
-      section?: 'response' | 'all' | 'requested' | 'updated' | 'stacks' | 'saved' | 'starred' | 'snoozed' | 'muted' | 'overview';
+      section?: 'response' | 'all' | 'requested' | 'updated' | 'stacks' | 'saved' | 'starred' | 'snoozed' | 'muted' | 'overview' | 'triage';
       repo?: string;
       viewId?: string;
       settings?: string;

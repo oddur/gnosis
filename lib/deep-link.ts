@@ -59,9 +59,9 @@ export type PrFocus = 'unviewed-file' | 'merge';
 export const PR_FOCUSES: readonly PrFocus[] = ['unviewed-file', 'merge'];
 /** The tab each focus belongs to. */
 const FOCUS_TAB: Record<PrFocus, PrTab> = { 'unviewed-file': 'changes', merge: 'summary' };
-/** `overview` is the Overview dashboard (#390); the others are queue lists and tools. */
-export type QueueSection = 'all' | 'response' | 'requested' | 'updated' | 'stacks' | 'saved' | 'starred' | 'snoozed' | 'muted' | 'overview';
-export const QUEUE_SECTIONS: readonly QueueSection[] = ['all', 'response', 'requested', 'updated', 'stacks', 'saved', 'starred', 'snoozed', 'muted', 'overview'];
+/** `overview` is the Overview dashboard (#390) and `triage` Triage (lib/triage.ts); the others are queue lists and tools. */
+export type QueueSection = 'all' | 'response' | 'requested' | 'updated' | 'stacks' | 'saved' | 'starred' | 'snoozed' | 'muted' | 'overview' | 'triage';
+export const QUEUE_SECTIONS: readonly QueueSection[] = ['all', 'response', 'requested', 'updated', 'stacks', 'saved', 'starred', 'snoozed', 'muted', 'overview', 'triage'];
 export type LinkSettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations';
 export const SETTINGS_SECTIONS: readonly LinkSettingsSection[] = ['queue', 'repositories', 'review', 'appearance', 'notifications', 'integrations'];
 
@@ -93,7 +93,7 @@ export type DeepLinkSource = 'os' | 'content' | 'notification' | 'menubar' | 'tr
 export const TRUSTED_SOURCES: readonly DeepLinkSource[] = ['notification', 'menubar', 'tray'];
 export const DEEP_LINK_SOURCES: readonly DeepLinkSource[] = ['os', 'content', 'notification', 'menubar', 'tray'];
 
-export const DEEP_LINK_ROUTES = ['open', 'pr', 'stack', 'conflicts', 'queue', 'review', 'settings', 'activity'] as const;
+export const DEEP_LINK_ROUTES = ['open', 'pr', 'stack', 'conflicts', 'queue', 'triage', 'review', 'settings', 'activity'] as const;
 export type DeepLinkRoute = (typeof DEEP_LINK_ROUTES)[number];
 export type DeepLinkErrorCode =
   | 'malformed'
@@ -422,6 +422,8 @@ function parseRoute(route: DeepLinkRoute, segments: string[], parameters: Parame
     }
     return { value: target };
   }
+  // `gnosis://triage`: Triage, the queue section's own short form.
+  if (route === 'triage') return segments.length ? fail('malformed') : { value: { kind: 'queue', section: 'triage' } };
   if (route === 'review') {
     const [reviewId, ...rest] = segments as Maybe[];
     if (reviewId === undefined || rest.length) return fail('malformed');
@@ -661,6 +663,7 @@ export function formatDeepLink(target: DeepLinkTarget, scheme = 'gnosis'): strin
     case 'conflicts':
       return `${base}conflicts/${segment(target.pr.owner)}/${segment(target.pr.repo)}/${target.pr.number}`;
     case 'queue':
+      if (target.section === 'triage' && !target.view && !target.filters) return `${base}triage`;
       return `${base}queue${query([
         ['section', target.section],
         ['view', target.view],
@@ -736,6 +739,7 @@ export function targetFromLocation(location: AppLocation): DeepLinkTarget | unde
     const tab = linkTab(home.tab);
     return { kind: 'pr', pr: ref, ...(item.subject.kind === 'stack' ? { scope: 'stack' as const } : {}), ...(tab !== 'summary' ? { tab } : {}) };
   }
+  if (home.triage) return { kind: 'queue', section: 'triage' };
   if (home.overview) return { kind: 'queue', section: 'overview' };
   if (home.muted) return { kind: 'queue', section: 'muted' };
   if (home.snoozed) return { kind: 'queue', section: 'snoozed' };
