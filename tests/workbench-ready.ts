@@ -1,5 +1,7 @@
 import type { BrowserWindow, WebContents } from 'electron';
-import { timedJs } from './timed-js';
+import { AssertionError } from 'node:assert';
+import { isDeepStrictEqual } from 'node:util';
+import { describePage, timedJs } from './timed-js';
 
 export { describePage, timedJs } from './timed-js';
 
@@ -35,7 +37,7 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
     if (reason === null) throw new Error(`waitSettled('${key}'): the page did not install the settled registry`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error(`'${key}' did not settle within ${timeoutMs / 1000}s: ${String(reason)}`);
+  throw new Error(`'${key}' did not settle within ${timeoutMs / 1000}s: ${String(reason)}\n${await pageDump(contents)}`);
 }
 
 const loadTimeoutMs = 60_000;
@@ -386,5 +388,92 @@ export async function setViewport(window: BrowserWindow, width: number, height: 
     if (await timedJs(contents, `innerWidth===${width} && innerHeight===${height}`, pollLimitMs)) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error(`The page did not lay out at ${width}×${height}`);
+  throw new Error(`The page did not lay out at ${width}×${height}\n${await pageDump(contents, '[innerWidth, innerHeight]')}`);
+}
+
+/** What the page shows when a wait gives up: its URL and load state, focus, open popups, and the start of its text. */
+async function pageDump(contents: WebContents, extra?: string): Promise<string> {
+  const read = extra ? `, extra: (() => { try { return ${extra}; } catch (error) { return String(error); } })()` : '';
+  const state = `JSON.stringify({focus: document.activeElement ? document.activeElement.outerHTML.slice(0, 200) : null, popups: document.querySelectorAll('[role=dialog],[role=menu],[role=listbox],[data-open]').length, text: document.body ? document.body.innerText.slice(0, 1500) : ''${read}})`;
+  const page = await timedJs<string>(contents, state, 5_000).catch((error: unknown) => `state unreadable: ${String(error)}`);
+  return `${await describePage(contents)}\n${page}`;
+}
+
+/**
+ * Polls `expression` in the page until it is truthy. The poll interval is not the check: a slow runner only polls
+ * more times. When it does not become true within `timeoutMs` (a hang backstop), the error says what was waited on,
+ * its last value and what the page showed, plus the page expression `dump` when given.
+ */
+export async function waitFor(
+  contents: WebContents,
+  expression: string,
+  options: { timeoutMs?: number; label?: string; dump?: string } = {}
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    last = await timedJs(contents, expression, pollLimitMs);
+    if (last) return;
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(
+    `Timed out after ${timeoutMs / 1000}s waiting for ${options.label ?? expression} (last value ${JSON.stringify(last)})\n${await pageDump(contents, options.dump)}`
+  );
+}
+
+/**
+ * Polls `expression` until it deep-equals `expected`, for a read after an action whose effect lands a moment later.
+ * On the hang backstop the assertion fails with the last value and a page dump. Only for values the action changes:
+ * proving a value stays put needs a positive signal that the action was handled first.
+ */
+export async function waitForValue(
+  contents: WebContents,
+  expression: string,
+  expected: unknown,
+  message?: string,
+  timeoutMs = 15_000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    last = await timedJs(contents, expression, pollLimitMs);
+    if (isDeepStrictEqual(last, expected)) return;
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new AssertionError({
+    message: `${message ? message + ': ' : ''}${expression} was ${JSON.stringify(last)} after ${timeoutMs / 1000}s, expected ${JSON.stringify(expected)}\n${await pageDump(contents)}`,
+    actual: last,
+    expected,
+    operator: 'deepStrictEqual',
+  });
+}
+
+/**
+ * True once fonts have loaded and no finite CSS animation or transition is running or about to start. Infinite ones
+ * (spinners, pulses) never finish and do not count.
+ */
+export const stillExpression = `document.fonts.status === 'loaded' && document.getAnimations().every(a => !a.pending && (a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity))`;
+
+/** Waits until the page is still (see stillExpression). Read moving layout after this, not after a sleep. */
+export async function waitForStill(contents: WebContents, timeoutMs = 15_000): Promise<void> {
+  await waitFor(contents, stillExpression, {
+    timeoutMs,
+    label: 'fonts to load and animations to finish',
+    dump: `document.getAnimations().filter(a => a.playState === 'running' || a.pending).slice(0, 10).map(a => (a.animationName || a.transitionProperty || a.constructor.name) + ' on ' + String(a.effect?.target?.className || a.effect?.target?.tagName))`,
+  });
+}
+
+/**
+ * Captures the page once it is still. Screenshots are evidence, not assertions: a page that never goes still (an
+ * endless animation stillExpression does not know) is captured anyway, with a warning that names what still ran.
+ */
+export async function captureStill(window: BrowserWindow): Promise<Electron.NativeImage> {
+  const contents = window.webContents;
+  await waitForStill(contents, 10_000).catch((error: unknown) =>
+    console.warn(`Capturing a page that did not go still: ${(error as Error).message.split('\n').slice(0, 3).join(' ')}`)
+  );
+  return contents.capturePage();
 }
