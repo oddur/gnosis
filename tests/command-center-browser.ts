@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,24 +13,28 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', ({ message }) => { if (/error|failed/i.test(message)) console.error('Renderer:', message); });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string, attempts = 200) => {
-    for (let i = 0; i < attempts; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + expression);
-  };
-  const key = async (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
+  const wait = (expression: string, attempts = 200) =>
+    waitFor(win.webContents, expression, { timeoutMs: Math.max(15_000, attempts * 50) });
+  const expectMatch = (expression: string, pattern: RegExp, message?: string) =>
+    wait(`${pattern}.test(String(${expression}))`).catch(async (error: unknown) => {
+      assert.match(await js<string>(`String(${expression})`), pattern, message);
+      throw error;
+    });
+  // Each caller waits for the state the key leads to.
+  const key = (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
-    await new Promise((r) => setTimeout(r, 60));
+    return Promise.resolve();
   };
   const fill = async (value: string) => {
     await js(
       `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
-    await wait("document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'");
-    await new Promise((r) => setTimeout(r, 180));
+    // The search for this query has answered (busy is set in the same commit as the new query), and the palette has
+    // selected the first result, which the preview and Enter act on.
+    await wait(
+      `document.querySelector('.global-command-dialog input[role=combobox]').value===${JSON.stringify(value)}&&document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'&&(!document.querySelector('.global-command-results [cmdk-item]')||!!document.querySelector('.global-command-results [cmdk-item][aria-selected=true]'))`
+    );
   };
   const open = async () => {
     await key('k', ['meta']);
@@ -40,12 +44,7 @@ void app.whenReady().then(async () => {
   const click = (text: string) =>
     js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(
-      path.join(os.tmpdir(), `gnosis-command-${name}.png`),
-      (await win.webContents.capturePage()).toPNG()
-    );
+    fs.writeFileSync(path.join(os.tmpdir(), `gnosis-command-${name}.png`), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -59,9 +58,9 @@ void app.whenReady().then(async () => {
     await js(`(()=>{window.paletteIntents=[];window.electronAPI.prOpenIntent=targets=>{window.paletteIntents.push(targets&&targets.map(t=>t.url))};
       window.reviewLoads=[];const load=window.electronAPI.loadReview;window.electronAPI.loadReview=id=>{window.reviewLoads.push(id);return load(id)};})()`);
     await open();
-    assert.equal(await js('document.activeElement.getAttribute("aria-label")'), 'Search Gnosis');
+    await waitForValue(win.webContents, 'document.activeElement.getAttribute("aria-label")', 'Search Gnosis');
     await fill('#150');
-    assert.match(await js<string>("document.querySelector('.global-command-preview h2').textContent"), /Fix reconnect/);
+    await expectMatch("document.querySelector('.global-command-preview h2')?.textContent", /Fix reconnect/);
     await wait("window.paletteIntents.some(urls=>urls&&urls.some(u=>u.endsWith('/pull/150')))");
     assert.equal(await js('window.remoteSearchCalls'), 0);
     await capture('search-light');
@@ -81,7 +80,7 @@ void app.whenReady().then(async () => {
     // Resting on a saved review's file loads the review's document before Enter.
     await wait('window.reviewLoads.length>0');
     await capture('file-preview');
-    assert.match(await js<string>("document.querySelector('.global-command-preview h2').textContent"), /command-queue/, 'Paths remain searchable');
+    await expectMatch("document.querySelector('.global-command-preview h2')?.textContent", /command-queue/, 'Paths remain searchable');
     assert.equal(await js("!!document.querySelector('.global-command-code')"), false, 'The index stores no diff contents');
     await key('Enter');
     await wait("!!document.querySelector('.workbench-review .search-arrival')");
@@ -96,10 +95,7 @@ void app.whenReady().then(async () => {
     const startLayout = await js<string>(layout);
     await open();
     await fill('> split and unified');
-    assert.match(
-      await js<string>("document.querySelector('.global-command-results').textContent"),
-      /Switch between split and unified diff\s*d/
-    );
+    await expectMatch("document.querySelector('.global-command-results').textContent", /Switch between split and unified diff\s*d/);
     await key('Enter');
     await wait(`${layout}==='${startLayout === 'split' ? 'unified' : 'split'}'`);
     await open();

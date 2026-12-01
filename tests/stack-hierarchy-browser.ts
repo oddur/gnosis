@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -6,10 +6,10 @@ import path from 'node:path';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1280, height: 800, useContentSize: true, show: true, webPreferences: { backgroundThrottling: false } });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => { for (let i = 0; i < 300; i++) { if (await js(code)) return; await new Promise(r => setTimeout(r, 40)); } throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`); };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => { await wait(`[...document.querySelectorAll('button')].some(b=>(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)})&&b.checkVisibility())`); await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)})&&b.checkVisibility());b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));b.click()})()`); };
   const shots = path.resolve('.impeccable/review/stack-hierarchy'); fs.mkdirSync(shots, { recursive: true });
-  const capture = async (name: string) => { win.show(); win.focus(); await js('document.fonts.ready'); await new Promise(r => setTimeout(r, 200)); fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG()); };
+  const capture = async (name: string) => { win.show(); win.focus(); fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG()); };
   const choose = (value: string) => js(`window.selectOption('[aria-label="Review scope"]',${JSON.stringify(value)})`);
   const pr = 'https://github.com/klang/engine/pull/121';
   try {
@@ -31,7 +31,10 @@ void app.whenReady().then(async () => {
     // Resting on a member prepares that PR, like a resting queue row, without marking it read.
     await js(`(async()=>{window.memberIntents=[];window.electronAPI.prOpenIntent=targets=>{window.memberIntents.push(targets&&targets.map(t=>t.url))};
       const button=[...document.querySelectorAll('.stack-member-title button')].find(b=>b.textContent.includes('Route worker commands'));
-      button.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));await new Promise(r=>setTimeout(r,300));
+      button.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
+      // Rest until the member's intent fires, then leave.
+      for(let i=0;i<600&&window.memberIntents.length===0;i++)await new Promise(r=>setTimeout(r,25));
+      if(!window.memberIntents.length)throw Error('Resting on a member sent no intent');
       button.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,relatedTarget:document.body}));})()`);
     await wait("window.memberIntents.length===2");
     assert.deepEqual(await js("window.memberIntents.map(urls=>urls&&urls.map(u=>u.split('/').pop()))"), [['121'], null]);
@@ -89,6 +92,7 @@ void app.whenReady().then(async () => {
     await capture('pr-changes-narrow-dark');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await choose(stack); await click('Summary');
+    await wait("!!document.querySelector('.pr-summary-page.is-stack .stack-overview')");
     await capture('overview-narrow-dark');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     console.log('Stack hierarchy passed: explicit scopes, local rename, unread isolation, generation scope, tabs, parent navigation, laptop and narrow layouts.');

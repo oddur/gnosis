@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,21 +13,13 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 180; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const dir = path.resolve('.impeccable/review/context-menus');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
     win.show();
     win.focus();
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const rightClick = (selector: string) =>
     js(
@@ -110,6 +102,7 @@ void app.whenReady().then(async () => {
     await capture('queue-dark');
     await escape();
     win.setSize(640, 800);
+    await wait('innerWidth <= 640');
     await rightClick('.queue-row:has([aria-label="Actions for PR #152"])');
     await wait("!!document.querySelector('[role=menuitem]')");
     assert.equal(
@@ -126,6 +119,7 @@ void app.whenReady().then(async () => {
     await capture('queue-narrow-light');
     await escape();
     win.setSize(1280, 800);
+    await wait('innerWidth > 640');
     // Failed asynchronous actions are visible and do not remove the target entry.
     await js("window.electronAPI.getPrStatus=async()=>{throw Error('Try again after GitHub backoff')};void 0");
     await menuAction(js, 'Actions for PR #152', 'Refresh GitHub status');

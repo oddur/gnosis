@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,21 +13,11 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let n = 0; n < 160; n++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (label: string) =>
     js(`[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    fs.writeFileSync(
-      path.join(os.tmpdir(), `gnosis-onboarding-${name}.png`),
-      (await win.webContents.capturePage()).toPNG()
-    );
+    fs.writeFileSync(path.join(os.tmpdir(), `gnosis-onboarding-${name}.png`), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -38,7 +28,7 @@ void app.whenReady().then(async () => {
     await click('Finish later');
     await wait("!document.querySelector('.setup-dialog')");
     if (await js("!!document.querySelector('.github-auth-dialog')")) {
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Continue with local reviews')");
       await click('Continue with local reviews');
       await wait("!document.querySelector('.github-auth-dialog')");
     }
@@ -51,7 +41,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
     win.setSize(900, 700);
-    await new Promise((r) => setTimeout(r, 200));
+    await wait('innerWidth<=900 && innerHeight<=700');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
     assert.equal(
       await js("document.querySelector('.getting-started-actions').getBoundingClientRect().bottom < innerHeight-90"),
@@ -117,7 +107,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, url + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
     if (await js("!!document.querySelector('.github-auth-dialog')")) {
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Continue with local reviews')");
       await click('Continue with local reviews');
       await wait("!document.querySelector('.github-auth-dialog')");
     }
@@ -135,12 +125,12 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.workbench-help summary')].find(s=>s.textContent==='Code and explanations').click()"
     );
+    const unzoomed = await js<number>('innerWidth');
     win.webContents.setZoomFactor(2);
-    await new Promise((r) => setTimeout(r, 200));
-    assert.equal(
-      await js(
-        "document.querySelector('.workbench-help').getBoundingClientRect().right<=innerWidth && document.querySelector('.workbench-help').getBoundingClientRect().bottom<=innerHeight"
-      ),
+    await wait(`innerWidth<=${Math.ceil(unzoomed / 2) + 1}`);
+    await waitForValue(
+      win.webContents,
+      "document.querySelector('.workbench-help').getBoundingClientRect().right<=innerWidth && document.querySelector('.workbench-help').getBoundingClientRect().bottom<=innerHeight",
       true
     );
     await capture('help-zoom');

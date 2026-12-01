@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -14,13 +14,7 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 180; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (text: string) => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button,[role=tab]:not(.workspace-tab-select)')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(text)}||b.getAttribute('aria-label')===${JSON.stringify(text)}));if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -50,18 +44,17 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
     if (name === 'tooltip-dark') {
       await js("document.querySelector('.queue-item.is-unread .pr-unread-dot').scrollIntoView({block:'center'})");
-      await new Promise((r) => setTimeout(r, 200));
+      await wait("(r=>r.top>=0&&r.bottom<=innerHeight)(document.querySelector('.queue-item.is-unread .pr-unread-dot').getBoundingClientRect())");
       const point = await js<{ x: number; y: number }>("(()=>{const r=document.querySelector('.queue-item.is-unread .pr-unread-dot').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()");
       win.webContents.sendInputEvent({ type: 'mouseMove', ...point });
       await wait("!!document.querySelector('[role=tooltip]')");
     }
-    await new Promise((r) => setTimeout(r, 650));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/unread-prs');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&unread&labels`);
@@ -104,8 +97,8 @@ void app.whenReady().then(async () => {
     await wait("!window.preloadIntent.unread.includes('https://github.com/klang/engine/pull/152')");
     await js("window.dispatchEvent(new Event('fixture-new-commit'))");
     await wait(`${unread(152)}.then(n=>n===1)`);
+    // The preload intent listing #152 as unread is the sign the open summary has taken in the new head.
     await wait("window.preloadIntent.unread.includes('https://github.com/klang/engine/pull/152')");
-    await new Promise((r) => setTimeout(r, 150));
     assert.equal(await js(unread(152)), 1, 'Refreshing an open summary does not acknowledge new commits');
     await menuAction(js, 'Actions for PR #152', 'Mark as read');
     await menuAction(js, 'Actions for PR #152', 'Mark as unread');
@@ -124,7 +117,7 @@ void app.whenReady().then(async () => {
     await wait(`${unread(121)}.then(n=>n===0)`);
     await wait("!document.querySelector('.app-toast[data-kind=approved]')");
     await menuAction(js, 'Stack actions', 'Mark as unread');
-    assert.equal(await js("document.querySelectorAll('.queue-member.is-unread').length"), 3);
+    await waitForValue(win.webContents, "document.querySelectorAll('.queue-member.is-unread').length", 3);
     await js(
       "document.querySelector('.queue-item .queue-disclosure').closest('.queue-item').querySelector('.queue-row-main').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))"
     );
@@ -172,13 +165,14 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length===1");
     await wait("window.electronAPI.workbenchSnapshot().then(q=>q.filters.readStatus==='unread'&&q.filters.labels.names.includes('critical'))");
     win.setSize(1100, 760);
+    await wait('innerWidth<=1100');
     await js("document.documentElement.classList.add('dark')");
     await capture('read-status-label-filters-dark');
     await js("document.documentElement.classList.remove('dark')");
     await capture('read-status-label-filters-light');
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
-    win.reload();
-    await wait("document.querySelectorAll('.queue-item').length===1");
+    // The old document still answers for a moment after a reload; this waits for the new one.
+    await reloadWorkbenchPage(win, "document.querySelectorAll('.queue-item').length===1");
     assert.ok(await js("document.querySelector('.queue-item').textContent.includes('Add trace context')"));
     assert.ok(await js("[...document.querySelectorAll('.queue-filter-chip')].some(e=>e.textContent.includes('Unread PRs'))"));
     console.log(

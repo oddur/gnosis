@@ -8,7 +8,7 @@
  *
  * Screenshots go to $GNOSIS_OVERVIEW_STARRED_SHOTS, else .impeccable/review/overview-starred/.
  */
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -33,18 +33,18 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };
   const wait = async (code: string, tries = 200) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
+    try {
+      await waitFor(win.webContents, code, { timeoutMs: Math.max(15_000, tries * 50), label: `"${step}": ${code}` });
+    } catch (error) {
+      await capture(`failure-${step}`).catch(() => undefined);
+      throw error;
     }
-    await capture(`failure-${step}`).catch(() => undefined);
-    throw Error(`Timed out in "${step}": ${code}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 3000)`)}`);
   };
+  const expectValue = (code: string, expected: unknown, message?: string) =>
+    waitForValue(win.webContents, code, expected, message);
   const both = async (name: string) => {
     await js("document.documentElement.classList.remove('dark')");
     await capture(`${name}-light`);
@@ -54,7 +54,7 @@ void app.whenReady().then(async () => {
   };
   const resize = async (width: number, height = 900) => {
     win.setContentSize(width, height);
-    await new Promise((r) => setTimeout(r, 400));
+    await wait(`innerWidth === ${width}`);
   };
   const cdp = win.webContents.debugger;
   const key = async (name: string, modifiers = 0) => {
@@ -63,7 +63,6 @@ void app.whenReady().then(async () => {
     const vk = name.length === 1 ? name.toUpperCase().charCodeAt(0) : ({ Enter: 13, Escape: 27, Tab: 9, F10: 121 } as Record<string, number>)[name];
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code, modifiers, ...(name.length === 1 ? { text: name } : name === 'Enter' ? { text: '\r' } : {}), windowsVirtualKeyCode: vk });
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, modifiers, windowsVirtualKeyCode: vk });
-    await new Promise((r) => setTimeout(r, 80));
   };
   /** Shift+F10 on a row opens its menu: the items, in order. */
   const menuItems = async (selector: string) => {
@@ -179,17 +178,15 @@ void app.whenReady().then(async () => {
     const order = await js<string[]>(`[...document.querySelectorAll('${section('starred')} [data-overview-row]')].map(b=>b.dataset.overviewRow)`);
     assert.equal(order[0], `starred|${url('klang/cli', 322)}`);
     assert.deepEqual(order.slice(1, 4), [stackId, `${stackId}|${url('klang/engine', 331)}`, `${stackId}|${url('klang/engine', 332)}`]);
-    const walked: string[] = [];
     for (let i = 0; i < order.length; i++) {
       await key('j');
-      walked.push(await js<string>('document.activeElement?.dataset.overviewRow ?? ""'));
+      await expectValue('document.activeElement?.dataset.overviewRow ?? ""', order[i], `j ${i + 1} moves through the starred rows first, in order`);
     }
-    assert.deepEqual(walked, order, 'j moves through the starred rows first, in order');
     await key('k');
-    assert.equal(await js('document.activeElement?.dataset.overviewRow'), order.at(-2));
+    await expectValue('document.activeElement?.dataset.overviewRow', order.at(-2));
     // Tab leaves Starred for Next up.
     await key('Tab');
-    assert.equal(await js(`document.activeElement?.closest('.morning-section')?.dataset.section`), 'next');
+    await expectValue(`document.activeElement?.closest('.morning-section')?.dataset.section`, 'next');
     // Enter on the stack's header collapses it, and again expands it.
     await js(`document.querySelector('${P} [data-overview-row="${stackId}"]').focus()`);
     await key('Enter');

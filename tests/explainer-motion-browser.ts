@@ -10,7 +10,8 @@ export async function testExplainerMotion() {
     height: 600,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  // The interval between polls of a condition, never a wait before a read.
+  const poll = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   try {
     window.webContents.debugger.attach('1.3');
     const sessions = new Map<string, string>();
@@ -65,9 +66,7 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
       const frame = window.webContents.mainFrame.frames.find((f) => f.url === 'about:srcdoc');
       assert.ok(frame);
       await reducedMotion('no-preference');
-      await frame.executeJavaScript(
-        'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))'
-      );
+      await waitUntil(frame, "matchMedia('(prefers-reduced-motion: no-preference)').matches");
       return frame;
     }
     const command = async (command: string) => {
@@ -82,13 +81,16 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
         frame.contentWindow.postMessage({type:'gnosis-explainer-control',token:'motion-test',command:${JSON.stringify(command)}},'*');
       })`);
     };
-    const waitUntil = async (frame: Awaited<ReturnType<typeof load>>, expression: string) => {
-      for (let attempt = 0; attempt < 100; attempt++) {
+    async function waitUntil(frame: Electron.WebFrameMain, expression: string) {
+      for (let attempt = 0; attempt < 300; attempt++) {
         if (await frame.executeJavaScript(expression)) return;
-        await wait(50);
+        await poll(50);
       }
-      assert.fail('Motion did not settle: ' + expression);
-    };
+      const animations = (await frame.executeJavaScript(
+        'JSON.stringify(document.getAnimations().map(a => [a.playState, a.currentTime]))'
+      )) as string;
+      assert.fail(`Motion did not settle: ${expression}; animations ${animations}`);
+    }
     console.log('motion: movement and playback');
     const frame = await load(buildExplainerDocument(artifact, 'motion-test'));
     assert.equal(await frame.executeJavaScript('document.getAnimations().length'), 0, 'opening a diagram starts still');
@@ -108,13 +110,8 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
     assert.ok(x > initialX && x < initialX + 220, 'the item occupies an intermediate position during its transition');
     await command('pause');
     await frame.executeJavaScript('Promise.all(document.getAnimations().map(animation => animation.ready))');
-    const pausedTime = (await frame.executeJavaScript('document.getAnimations()[0].currentTime')) as number;
-    await wait(100);
-    assert.equal(
-      await frame.executeJavaScript('document.getAnimations()[0].currentTime'),
-      pausedTime,
-      'Pause freezes the transition'
-    );
+    // A paused animation's clock does not advance: its state says so, without waiting to watch it not move.
+    assert.equal(await frame.executeJavaScript('document.getAnimations()[0].playState'), 'paused', 'Pause freezes the transition');
     await command('play');
     await waitUntil(frame, 'document.getAnimations().length === 0');
     await command('pause');

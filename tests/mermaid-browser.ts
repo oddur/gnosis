@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -12,18 +12,15 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   let section = 1;
+  // Mermaid selectors read the current explanation section's diagram.
+  const scoped = (code: string) =>
+    code.replace(/document\.querySelector\('([.]mermaid-(?:diagram|preview|expand)[^']*)'\)/g,
+      (_, selector: string) => `document.querySelector('[data-explanation-section="${section}"] ${selector}')`);
   const js = <T = unknown>(code: string) =>
-    win.webContents.executeJavaScript(code.replace(/document\.querySelector\('([.]mermaid-(?:diagram|preview|expand)[^']*)'\)/g,
-      (_, selector) => `document.querySelector('[data-explanation-section="${section}"] ${selector}')`)).catch((e: unknown) => {
+    win.webContents.executeJavaScript(scoped(code)).catch((e: unknown) => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 240; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, scoped(expression));
   const click = async (name: string) => {
     await js(
       `(()=>{const d=document.querySelector('[role=dialog]');const b=[...(d??document).querySelectorAll('button')].find(b=>b.getBoundingClientRect().width && (!b.closest('[data-explanation-section]') || b.closest('[data-explanation-section]').dataset.explanationSection===${JSON.stringify(String(section))}) && (b.textContent.trim()===${JSON.stringify(name)} || b.getAttribute('aria-label')===${JSON.stringify(name)} || b.title===${JSON.stringify(name)}));if(!b)throw Error('Missing button');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -35,23 +32,21 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 200));
     await js(
       "if (!document.querySelector('[role=dialog]')) document.querySelector('.mermaid-diagram')?.scrollIntoView({block:'center'})"
     );
-    await new Promise((r) => setTimeout(r, 700));
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   // The inline canvas (components/DiagramCanvas.tsx): readable scale, the whole height in the page, and only width
   // may overflow, panned sideways.
-  const previewWhole = () =>
-    js<boolean>(`(()=>{
+  // The canvas lays its view out after the diagram or its width changes, so this waits until it holds.
+  const previewWhole = (message?: string) =>
+    waitForValue(win.webContents, scoped(`(()=>{
     const canvas=document.querySelector('.mermaid-diagram .diagram-canvas'),art=canvas?.querySelector('.diagram-canvas-art');
     if(!canvas||!art||!art.querySelector('svg'))return false;
     const c=canvas.getBoundingClientRect(),a=art.getBoundingClientRect(),inner=canvas.clientHeight;
     return Math.abs(inner-(a.height+32))<=1.5 && a.top>=c.top && a.bottom<=c.bottom+0.5 && Number(canvas.dataset.scale)>=0.85;
-  })()`);
+  })()`), true, message);
   const scale = () => js<number>("Number(document.querySelector('.mermaid-diagram .diagram-canvas').dataset.scale)");
   const expandedScale = () => js<number>("Number(document.querySelector('[role=dialog] .diagram-canvas').dataset.scale)");
   try {
@@ -85,7 +80,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.review-narrative .mermaid-diagram .diagram-canvas-svg > svg')");
     assert.equal(await js("!!document.querySelector('.review-code .mermaid-diagram')"), false);
     assert.equal(await js("!!document.querySelector('.review-code .review-file-group')"), true);
-    assert.equal(await previewWhole(), true, 'A tall graph shows its whole height in the page, at a readable scale');
+    await previewWhole('A tall graph shows its whole height in the page, at a readable scale');
     assert.equal(
       await js("document.querySelector('.mermaid-diagram .diagram-canvas').getBoundingClientRect().height>400"),
       true,
@@ -111,7 +106,7 @@ void app.whenReady().then(async () => {
       );
       await js("document.querySelector('.mermaid-diagram').scrollIntoView({block:'center'})");
       await capture(name);
-      assert.equal(await previewWhole(), true, `${width}px preview shows the whole height at a readable scale`);
+      await previewWhole(`${width}px preview shows the whole height at a readable scale`);
       assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     }
     win.setSize(1280, 800);
@@ -125,7 +120,7 @@ void app.whenReady().then(async () => {
     await wait(`Number(document.querySelector('.mermaid-diagram .diagram-canvas').dataset.scale)>${initial}`);
     await js("document.querySelector('.mermaid-diagram .diagram-canvas-viewport').dispatchEvent(new KeyboardEvent('keydown',{key:'0',bubbles:true}))");
     await wait(`Number(document.querySelector('.mermaid-diagram .diagram-canvas').dataset.scale)===${initial}`);
-    assert.equal(await previewWhole(), true);
+    await previewWhole();
     await click('Expand diagram');
     await wait("!!document.querySelector('[role=dialog] .diagram-canvas-svg > svg')");
     assert.equal(
@@ -179,7 +174,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.mermaid-diagram .diagram-canvas').clientWidth>0");
     // A graph far wider than the column keeps Mermaid's natural scale and pans sideways instead of shrinking its text.
     assert.equal(await scale(), 1, 'A wide graph keeps readable text');
-    assert.equal(await previewWhole(), true, 'A wide graph shows its whole height');
+    await previewWhole('A wide graph shows its whole height');
     assert.equal(
       await js("(()=>{const c=document.querySelector('.mermaid-diagram .diagram-canvas'),a=c.querySelector('.diagram-canvas-art');return a.getBoundingClientRect().width>c.clientWidth})()"),
       true

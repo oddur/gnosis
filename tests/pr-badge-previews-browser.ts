@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,37 +15,22 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((e: unknown) => {
       throw Error(code + ': ' + String(e));
     }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    throw Error(
-      'Timed out: ' +
-        code +
-        '\n' +
-        JSON.stringify(
-          await js(
-            `({focused:document.hasFocus(),active:document.activeElement?.outerHTML,viewport:[innerWidth,innerHeight],tooltip:document.querySelector('.pr-badge-tooltip')?.getBoundingClientRect().toJSON()})`
-          )
-        )
-    );
-  };
+  const wait = (code: string) =>
+    waitFor(win.webContents, code, {
+      dump: `({focused:document.hasFocus(),active:document.activeElement?.outerHTML,viewport:[innerWidth,innerHeight],tooltip:document.querySelector('.pr-badge-tooltip')?.getBoundingClientRect().toJSON()})`,
+    });
   const shots = path.resolve('.impeccable/review/pr-badge-previews');
   fs.mkdirSync(shots, { recursive: true });
   let focusedSelector = '.queue-meta .entity-badge-pr';
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
     if (name !== 'failure') {
       if (!(await js("document.querySelector('.pr-badge-tooltip')?.checkVisibility({visibilityProperty:true})")))
         await focus(focusedSelector);
       await wait("document.querySelector('.pr-badge-tooltip')?.checkVisibility({visibilityProperty:true})");
-      await new Promise((r) => setTimeout(r, 200));
     }
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   const content = "document.querySelector('.pr-badge-tooltip')";
   const focus = async (selector = '.queue-meta .entity-badge-pr') => {
@@ -54,10 +39,12 @@ void app.whenReady().then(async () => {
     win.focus();
     await wait('document.hasFocus()');
     focusedSelector = selector;
-    await js(
-      `document.activeElement.blur();document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',behavior:'instant'})`
+    // An instant scroll moves at once, but its scroll event (which can dismiss a preview) comes with the next frame.
+    // When the scroll moved anything, wait for that event before focusing, rather than for a guessed delay.
+    const moved = await js<boolean>(
+      `(()=>{const e=document.querySelector(${JSON.stringify(selector)});const offsets=()=>{const o=[scrollY];for(let n=e.parentElement;n;n=n.parentElement)o.push(n.scrollTop);return o.join()};const before=offsets();window.__badgeScrolled=false;addEventListener('scroll',()=>{window.__badgeScrolled=true},{capture:true,once:true});document.activeElement.blur();e.scrollIntoView({block:'center',behavior:'instant'});return offsets()!==before})()`
     );
-    await new Promise((r) => setTimeout(r, 150));
+    if (moved) await wait('window.__badgeScrolled');
     // Previews open for keyboard focus, not for focus the app moves.
     await js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));document.querySelector(${JSON.stringify(selector)}).focus()`);
     await wait(`!!${content}`);
@@ -98,7 +85,8 @@ void app.whenReady().then(async () => {
     await js('window.releasePreview()');
     await wait(`!!${content}`);
     const size = await js(`${content}.offsetHeight`);
-    await new Promise((r) => setTimeout(r, 400));
+    // Once the preview has finished opening, it is still the height it first showed at.
+    await waitForStill(win.webContents);
     assert.equal(await js(`${content}.offsetHeight`), size);
     await js("document.querySelector('.queue-meta .entity-badge-pr').click()");
     await wait('window.copies.length===1');
@@ -139,7 +127,8 @@ void app.whenReady().then(async () => {
       "window.electronAPI.getPrBadgePreview=async url=>{const p=await window.basePreview(url);p.member.title='Preserve cancellation and retry boundaries across streaming command processing and connection recovery'.repeat(2);p.briefing.summary='Preserve pending work when transport reconnects. '.repeat(30);p.member.headBranch='feature/'+'long-branch-name-'.repeat(20);return p};void 0"
     );
     win.setContentSize(900, 600);
-    await new Promise((r) => setTimeout(r, 300));
+    await wait('innerWidth === 900 && innerHeight === 600');
+
     await focus();
     assert.match(await js<string>(`${content}.textContent`), /Preserve cancellation/);
     await capture('laptop');

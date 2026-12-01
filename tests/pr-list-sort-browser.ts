@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -11,13 +11,7 @@ void app.whenReady().then(async () => {
     try { return await win.webContents.executeJavaScript(code) as T; }
     catch (error) { throw new Error(`${code}\n${String(error)}`); }
   };
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (text: string) => js(`[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&b.textContent.trim()===${JSON.stringify(text)})?.click()`);
   const sort = async (key: string) => {
     if (!await js("!!document.querySelector('#pr-sort-key')")) await js("document.querySelector('[aria-label^=\"Sort: \"]').click()");
@@ -101,10 +95,11 @@ void app.whenReady().then(async () => {
     await wait("window.electronAPI.loadPreferences().then(p=>p.savedReviewSort?.key==='generated')");
     assert.ok(await js("!!document.querySelector('[aria-label=\"Sort direction: Newest first\"]')"));
     win.setSize(850, 700);
-    await new Promise(resolve => setTimeout(resolve, 150));
-    assert.ok(await js("document.documentElement.scrollWidth<=innerWidth"));
-    assert.ok(await js("(()=>{const r=document.querySelector('[aria-label=\"Sort PRs\"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()"));
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-pr-sorting.png'), (await win.webContents.capturePage()).toPNG());
+    await wait('innerWidth<=850 && innerHeight<=700');
+    await wait("document.documentElement.scrollWidth<=innerWidth");
+    // The sort popover repositions to the new viewport.
+    await wait("(()=>{const r=document.querySelector('[aria-label=\"Sort PRs\"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()");
+    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-pr-sorting.png'), (await captureStill(win)).toPNG());
     await click('Done');
     console.log('PR sorting passed: direction, grouping, persistence, saved views, menu stability, saved reviews, laptop layout.');
     win.destroy(); app.exit(0);

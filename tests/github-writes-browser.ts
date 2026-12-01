@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -18,19 +18,12 @@ void app.whenReady().then(async () => {
     if (level >= 2) console.log(message);
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string, ms = 15_000) => {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string, ms = 15_000) => waitFor(win.webContents, code, { timeoutMs: ms });
+  // The button an earlier click shows may render a moment later: wait for it, then click it.
   const click = async (label: string) => {
-    await js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`
-    );
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    const find = `[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`);
+    await js(`(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`);
   };
   const readiness = () => js<string>("document.querySelector('.pr-readiness')?.textContent ?? ''");
   const state = () => js<string>("document.querySelector('.pr-state')?.textContent ?? ''");

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -46,6 +46,7 @@ void app.whenReady().then(async () => {
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /** A soft wait: polls until true and says whether it became true. */
   const wait = async (expression: string, attempts = 200) => {
     for (let i = 0; i < attempts; i++) {
       if (await js(expression)) return true;
@@ -53,14 +54,16 @@ void app.whenReady().then(async () => {
     }
     return false;
   };
-  const must = async (expression: string) => {
-    if (!(await wait(expression))) throw Error(`Timed out: ${expression}`);
+  const must = (expression: string) => waitFor(win.webContents, expression, { timeoutMs: 10_000 });
+  /** Fonts loaded, no CSS animation or transition running, and no window resize still settling (lib/resize-activity). */
+  const still = async () => {
+    await must("import('/lib/resize-activity.ts').then(m=>!m.isResizing())");
+    await waitForStill(win.webContents);
   };
   const click = async (label: string) => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await pause(60);
   };
   // A real pointer click, so focus-visible follows the same heuristics as in the app.
   const pointerTab = async (label: string) => {
@@ -77,16 +80,13 @@ void app.whenReady().then(async () => {
   const viewport = async (width: number, height: number) => {
     win.setContentSize(width, height);
     await must(`innerWidth===${width} && innerHeight===${height}`);
-    await pause(150);
+    await still();
   };
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.join(os.tmpdir(), 'gnosis-header-stability');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
     win.show();
-    await js('document.fonts.ready');
-    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-    await pause(150);
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   const frame = () =>
     js<Frame>(`(()=>{
@@ -201,7 +201,7 @@ void app.whenReady().then(async () => {
     await js(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);
     await pointerTab('Summary');
     await must(sectionReady.Summary);
-    await pause(400);
+    await still();
     const reference = await frame();
     report[key] = { Summary: reference };
     // Summary content ends where the header does, even with its scrollbar gutter.
@@ -218,7 +218,7 @@ void app.whenReady().then(async () => {
       await pointerTab(section);
       compare(`${key} ${section} (first paint)`, reference, await frame());
       await wait(sectionReady[section], 120);
-      await pause(400);
+      await still();
       const settled = await frame();
       report[key][section] = settled;
       compare(`${key} ${section}`, reference, settled);
@@ -226,7 +226,8 @@ void app.whenReady().then(async () => {
     }
     // Returning to Summary lands on the same frame.
     await pointerTab('Summary');
-    await pause(200);
+    await must(sectionReady.Summary);
+    await still();
     compare(`${key} Summary (return)`, reference, await frame());
   };
 
@@ -258,7 +259,8 @@ void app.whenReady().then(async () => {
     await viewport(1280, 800);
     await js(`document.documentElement.classList.remove('dark')`);
     await pointerTab('Checks');
-    await pause(200);
+    await must(sectionReady.Checks);
+    await still();
     const checksFrame = await frame();
     await js(
       "[...document.querySelectorAll('.pr-header-actions button')].find(b=>b.textContent.startsWith('Drafts')).click()"
@@ -266,6 +268,7 @@ void app.whenReady().then(async () => {
     if (!(await wait("!!document.querySelector('.pr-header-review-panel .changes-drafts')", 60)))
       failures.push('Drafts from the header did not open on Checks');
     else {
+      await still();
       const open = await frame();
       compare('pr-1280x800-light Checks with drafts', { ...checksFrame, contentTop: open.contentTop }, open);
       await capture('pr-1280x800-light-checks-drafts');
@@ -277,7 +280,8 @@ void app.whenReady().then(async () => {
     await viewport(1280, 800);
     await js(`document.documentElement.classList.remove('dark')`);
     await pointerTab('Summary');
-    await pause(300);
+    await must(sectionReady.Summary);
+    await still();
     const reference = await frame();
     await pointerTab('Changes');
     if (
@@ -292,7 +296,7 @@ void app.whenReady().then(async () => {
       await must("!!document.querySelector('.changes-chat')");
       // The composer loads with the chat (components/chat-lazy.tsx).
       await must("!!document.querySelector('.changes-chat textarea')");
-      await pause(300);
+      await still();
       compare('pr-1280x800-light Changes with chat', reference, await frame());
       await capture('pr-1280x800-light-changes-chat');
       await js(

@@ -96,7 +96,15 @@ export function installChangeSignalsFixture(mocks: Record<string, unknown>, item
       return () => headListeners.delete(callback);
     },
   });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  // Every source above answers with a promise that is already settled, so a sweep that tick() starts runs to its end
+  // in microtasks: reading the feed, planning, refreshing and publishing. A task posted after it runs once they are
+  // all done. This is ordering, not time.
+  const afterSweep = () =>
+    new Promise<void>((resolve) => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => resolve();
+      channel.port2.postMessage(0);
+    });
   Object.assign(window, {
     changeFixture: {
       record,
@@ -106,7 +114,7 @@ export function installChangeSignalsFixture(mocks: Record<string, unknown>, item
       async tick(ms = 0) {
         clock.now += ms;
         signals.tick();
-        for (let i = 0; i < 5; i++) await settle();
+        await afterSweep();
       },
       /** Someone changed the PR on GitHub, and GitHub notified the reader. */
       comment(url: string, title: string) {

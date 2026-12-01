@@ -1,11 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, Pause, Play, RotateCcw } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { mechanismFrame, normalizeMechanism, type MechanismEvidence, type MechanismScene } from '../lib/mechanism';
 import { layoutMechanism, NODE_WIDTH, pointOnRoute } from '../lib/mechanism-layout';
 import './mechanism-diagram.css';
-import { settledObserver } from '../lib/resize-activity';
+import { isResizing, settledObserver } from '../lib/resize-activity';
+import { registerSettled } from '../lib/test-settled';
 
 // Measure the actual font; wrapping happens only when content/fonts change, not each animation tick.
 function wrap(text: string, width: number, font: string) {
@@ -176,6 +177,26 @@ function Player({
     const height = Math.max(itemsY + 2 * (itemHeight + 6) + 12, itemsY + previous * 18 + 20);
     return { valueY, itemsY, height, itemHeight };
   }, [scene, fontReady]);
+  // Browser checks read the scene once it is laid out at its width: fonts measured, a window resize settled, and the
+  // compact layout chosen for the width it has now.
+  const drawn = useRef({ compact, fontReady });
+  useLayoutEffect(() => {
+    drawn.current = { compact, fontReady };
+  });
+  useEffect(
+    () =>
+      registerSettled('mechanism-layout', () => {
+        const element = container.current;
+        if (!element?.isConnected || !element.checkVisibility()) return true;
+        if (!drawn.current.fontReady) return 'fonts are not measured yet';
+        if (isResizing()) return 'the window resize has not settled';
+        const style = getComputedStyle(element);
+        const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        if (drawn.current.compact !== width < 700) return `compact is ${drawn.current.compact} at ${width}px`;
+        return true;
+      }),
+    []
+  );
   const layout = useMemo(() => layoutMechanism(scene, metrics.height, compact), [scene, metrics.height, compact]);
   const scenario = scene.scenarios[scenarioIndex];
   const last = scenario.events.length - 1;

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
@@ -54,13 +54,10 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw new Error(code.slice(0, 400) + ': ' + String(error));
     }) as Promise<T>;
-  const wait = async (expression: string, tries = 400) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
-  };
+  const wait = (expression: string, tries = 400) =>
+    waitFor(win.webContents, expression, { timeoutMs: Math.max(15_000, tries * 40) }).catch((error: unknown) => {
+      throw Error(`${(error as Error).message}\n${errors.join('\n')}`);
+    });
   const clickButton = (label: string) =>
     js(
       `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`

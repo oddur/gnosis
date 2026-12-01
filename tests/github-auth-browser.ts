@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -14,13 +14,7 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (label: string) =>
     js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   const fill = (id: string, value: string) =>
@@ -28,12 +22,7 @@ void app.whenReady().then(async () => {
       `(()=>{const i=document.getElementById(${JSON.stringify(id)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 150));
-    fs.writeFileSync(
-      path.join(os.tmpdir(), 'gnosis-auth-' + name + '.png'),
-      (await win.webContents.capturePage()).toPNG()
-    );
+    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-auth-' + name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -110,7 +99,7 @@ void app.whenReady().then(async () => {
       false
     );
     win.setSize(800, 700);
-    await new Promise((r) => setTimeout(r, 200));
+    await wait('innerWidth<=800 && innerHeight<=700');
     assert.equal(
       await js("document.querySelector('.github-auth-dialog').getBoundingClientRect().right<=innerWidth"),
       true
@@ -131,7 +120,8 @@ void app.whenReady().then(async () => {
     await capture('account');
     await click('Sign out of GitHub');
     await wait('window.electronAPI.getAuthState().then(a=>!a.authenticated)');
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The page has heard the sign-out once the title bar no longer names the account; the dialog must still be open.
+    await wait(`!${workspaceMenuTrigger}.getAttribute('aria-label').endsWith('GitHub account: oddur')`);
     assert.equal(
       await js("document.querySelector('.github-auth-dialog')?.textContent.includes('Connect GitHub')"),
       true,

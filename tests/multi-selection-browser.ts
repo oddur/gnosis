@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,19 +15,17 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw Error(`${code}: ${String(error)}`);
     }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button,[role=menuitem]')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    // A menu item can appear a moment after the click that opens its menu.
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('button,[role=menuitem]')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
   };
+  /** After setSize, the page lays out at the window's new content width. */
+  const resized = () => wait(`innerWidth===${win.getContentSize()[0]}`);
   const row = (name: string) =>
     `[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(name)}))`;
   const select = async (name: string, modifiers = {}) => {
@@ -38,8 +36,10 @@ void app.whenReady().then(async () => {
     // The tree closes its menu while it scrolls, and focusing a clipped row scrolls it into view.
     // CI displays can be smaller than the window, so reveal the row and let scrolling settle first.
     await js(`${expression}.scrollIntoView({block:'nearest'})`);
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-    await wait("!window.deepAll?.('[data-is-scrolling]').length");
+    // The row is on screen and nothing is still scrolling, rather than a guess of two frames.
+    await wait(
+      `(()=>{const e=${expression};if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&r.top>=0&&r.bottom<=innerHeight&&!window.deepAll?.('[data-is-scrolling]').length})()`
+    );
     await js(
       `(()=>{const b=${expression};b.focus();const r=b.getBoundingClientRect();b.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,button:2,clientX:r.x+25,clientY:r.y+10}))})()`
     );
@@ -52,11 +52,10 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('[role=menu]')");
   };
   const capture = async (name: string) => {
-    await js('document.fonts.ready.then(() => undefined)');
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/multi-selection');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
   const url = `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&unread&file-filters`;
   try {
@@ -87,7 +86,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.entry-menu-selection-title > span').textContent"), '5 PRs');
     await capture('queue-light');
     await click('Copy PR links');
-    assert.equal(await js("window.copiedSelection.split('\\n').length"), 5);
+    await waitForValue(win.webContents, "window.copiedSelection?.split('\\n').length", 5);
     await click('Selected entry actions');
     await click('Mark 1 PR as read');
     await wait('window.selectionCalls.reads.length===1');
@@ -141,12 +140,16 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[role=menu]')?.textContent.includes('7 entries selected')");
     await js("document.documentElement.classList.add('dark')");
     win.setSize(900, 700);
+    await resized();
     await capture('queue-dark-laptop');
+    const ratio = await js<number>('devicePixelRatio');
     win.webContents.setZoomFactor(1.5);
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-    assert.ok(await js("(()=>{const r=document.querySelector('[role=menu]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()"));
+    await wait(`Math.abs(devicePixelRatio-${ratio}*1.5)<0.01`);
+    // The menu repositions for the zoomed viewport; it must end up inside it.
+    await wait("(()=>{const r=document.querySelector('[role=menu]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()");
     await capture('queue-dark-zoom');
     win.webContents.setZoomFactor(1);
+    await wait(`devicePixelRatio===${ratio}`);
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await closeMenu();
     await click('Clear entry selection');
@@ -175,6 +178,7 @@ void app.whenReady().then(async () => {
     // The tree keeps its native selection, while modifier clicks leave the code's position alone.
     await loadWorkbenchPage(win, url);
     win.setSize(1280, 800);
+    await resized();
     await wait("document.querySelectorAll('.queue-item').length===7");
     await js(
       // Kept PR tabs stay in the document while hidden; only search what is shown.
@@ -219,7 +223,9 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[role=menu]')?.textContent.includes('Mark selected files as unviewed')");
     await js("document.documentElement.classList.add('dark')");
     win.setSize(900, 700);
+    await resized();
     await capture('files-dark-laptop');
+
     await click('Mark selected files as unviewed');
     await wait("document.querySelector('.pr-changes-tab[data-state=active] .changes-progress')?.textContent.includes('2 / 5')");
     await js(

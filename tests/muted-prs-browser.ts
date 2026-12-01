@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -12,13 +12,7 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 180; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => {
     if (/^(Unstar|Star) PR #/.test(label)) {
       return menuAction(js, `Actions for PR #${label.split('#')[1]}`, label);
@@ -26,7 +20,6 @@ void app.whenReady().then(async () => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}||b.getAttribute('title')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 60));
   };
   const dir = path.resolve('.impeccable/review/muted-prs');
   fs.mkdirSync(dir, { recursive: true });
@@ -34,9 +27,7 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };
   const menu = async (label: string, action: string) => {
     await js(
@@ -58,8 +49,7 @@ void app.whenReady().then(async () => {
     await click('Muted PRs');
     await wait("document.querySelectorAll('.muted-pr-list li').length===1");
     await capture('desktop');
-    win.reload();
-    await wait("document.querySelectorAll('.queue-item').length===6");
+    await reloadWorkbenchPage(win, "document.querySelectorAll('.queue-item').length===6");
     await click('Muted PRs');
     await wait("document.querySelectorAll('.muted-pr-list li').length===1");
     await click('Unmute PR #152');
@@ -76,9 +66,13 @@ void app.whenReady().then(async () => {
       "!document.querySelector('.pr-overview-heading') && document.querySelectorAll('.queue-item').length===6"
     );
     await click('Muted PRs');
+    await wait("document.querySelectorAll('.muted-pr-list li').length===1");
     await click('Unmute PR #152');
+    await wait("document.querySelector('.muted-prs h2')?.textContent==='No muted PRs'");
     await click('Review queue');
+    await wait("document.querySelectorAll('.queue-item').length===7 && !!document.querySelector('.queue-disclosure')");
     await js("document.querySelector('.queue-disclosure').click()");
+    await wait("!!document.querySelector('[aria-label=\"Actions for PR #121\"]')");
     await menu('Actions for PR #121', 'Mute PR');
     await wait("document.querySelectorAll('.queue-member').length===2");
     assert.equal(await js('!!document.querySelector(\'[aria-label="Actions for PR #121"]\')'), false);
@@ -95,6 +89,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
     win.setSize(640, 800);
+    await wait('innerWidth<=640');
     await capture('narrow');
     assert.ok(await js('document.documentElement.scrollWidth <= window.innerWidth'));
     console.log('Muted PR browser checks passed');

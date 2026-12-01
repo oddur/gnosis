@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -18,14 +18,7 @@ void app.whenReady().then(async () => {
       throw new Error(`Browser assertion failed: ${code}\n${String(error)}`);
     }
   };
-  const wait = async (expression: string, timeoutMs = 10_000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string, timeoutMs = 15_000) => waitFor(window.webContents, expression, { timeoutMs });
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw new Error('Missing fixture URL');
@@ -115,12 +108,7 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     window.show();
     window.focus();
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    fs.writeFileSync(
-      path.join(os.tmpdir(), 'gnosis-folded-context.png'),
-      (await window.webContents.capturePage()).toPNG()
-    );
+    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-folded-context.png'), (await captureStill(window)).toPNG());
     // Above the first change, the saved lines show from the topic itself: no revision to read here.
     await js(
       `Array.from(document.querySelectorAll('[data-case=context] .diff-gap-gutter button')).find(b=>b.getAttribute('aria-label')?.startsWith('Show 20 lines above')).click()`
@@ -258,14 +246,21 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.review-selection-actions')");
     await js("document.querySelector('.review-selection-actions button:first-child').click()");
     assert.equal(await js("document.querySelector('#selected-code').textContent"), 'por');
-    // Selecting headings or discussion text must not attach it as code.
+    // Selecting headings or discussion text must not attach it as code. A code selection shows the actions first, so
+    // their closing proves the heading selection was read, rather than not handled yet.
+    await wait("!document.querySelector('.review-selection-actions')");
+    await js(`(() => {
+      const range = document.createRange(); range.selectNodeContents(window.diffRoot('metadata-added').querySelector('[data-line-number="1"]'));
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+    })()`);
+    await wait("!!document.querySelector('.review-selection-actions')");
     await js(`(() => {
       const range = document.createRange(); range.selectNodeContents(document.querySelector('[data-case=metadata-added] h2'));
       const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
       document.dispatchEvent(new Event('selectionchange'));
     })()`);
-    await new Promise((r) => setTimeout(r, 80));
-    assert.equal(await js("!!document.querySelector('.review-selection-actions')"), false);
+    await wait("!document.querySelector('.review-selection-actions')");
     // Deleted code uses the same read-only action and disappears when its file collapses.
     await js(`(() => {
       const line = window.diffRoot('metadata-deleted').querySelector('[data-base-line="1"]');

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 void app.whenReady().then(async () => {
@@ -12,39 +12,46 @@ void app.whenReady().then(async () => {
     if (level >= 2) console.log(message);
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||(b.getAttribute('role')==='tab'&&b.textContent.trim().startsWith(${JSON.stringify(label)}))||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const button=[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||(b.getAttribute('role')==='tab'&&b.textContent.trim().startsWith(${JSON.stringify(label)}))||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!button)throw Error('Missing '+${JSON.stringify(label)});button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));button.click()})()`
+      `(()=>{const button=${find};if(!button)throw Error('Missing '+${JSON.stringify(label)});button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));button.click()})()`
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
   };
+  // Records the page's intervals from its first script on, so the check can run each one as if its period had passed,
+  // rather than sleeping through a period and hoping a poll would have fired.
+  // A window that has never loaded a page may not answer the debugger until it navigates.
+  await win.loadURL('about:blank');
+  win.webContents.debugger.attach('1.3');
+  await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(()=>{const intervals=new Map();const set=window.setInterval.bind(window);const clear=window.clearInterval.bind(window);
+window.setInterval=(fn,ms,...args)=>{const id=set(fn,ms,...args);if(typeof fn==='function')intervals.set(id,{fn,ms:Number(ms)||0,args});return id;};
+window.clearInterval=(id)=>{intervals.delete(id);clear(id);};
+window.__intervalProbe={run(maxMs){let ran=0;for(const {fn,ms,args} of [...intervals.values()])if(ms<=maxMs){fn(...args);ran++;}return ran;}};})()`,
+  });
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&file-filters&checks&github-sync`);
     await waitForWorkbenchQueue(win.webContents);
     await wait('window.syncFixture.subscriptions.size>0');
     const before = await js<{ queue: number; activity: number }>('({...window.syncFixture.counts})');
-    await new Promise((resolve) => setTimeout(resolve, 4500));
+    // Every interval that would have fired within the old 4.5 s window fires now. A poll it starts reads the queue
+    // before the push below lands, so once the pushed title shows, any poll would have been counted.
+    assert.equal(await js('typeof window.__intervalProbe'), 'object', 'the interval probe is installed');
+    await js('window.__intervalProbe.run(4500)');
+    await js('window.syncFixture.rename()');
+    await wait("document.body.textContent.includes('Updated through background sync')");
     assert.deepEqual(
       await js('({queue:window.syncFixture.counts.queue,activity:window.syncFixture.counts.activity})'),
       { queue: before.queue, activity: before.activity },
-      'native views do not keep polling queue/activity'
+      'native views do not keep polling queue/activity, and the queue push reads the local snapshot only'
     );
-    await js('window.syncFixture.rename()');
-    await wait("document.body.textContent.includes('Updated through background sync')");
-    assert.equal(await js('window.syncFixture.counts.queue'), before.queue, 'queue push reads local snapshot only');
     await js('window.syncFixture.activity()');
     await wait(`window.syncFixture.counts.activity>${before.activity}`);
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Updated through background sync')).click()"
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
     await click('Open PR overview');
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");

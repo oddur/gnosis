@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,13 +9,7 @@ import { chooseWorkspaceMenuItem } from './workspace-menu';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1100, height: 760, show: true, webPreferences: { backgroundThrottling: false } });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 150; i++) {
-      if (await js(code)) return;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
     if (!url) throw Error('Missing fixture URL');
@@ -54,14 +48,15 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.activity-task').textContent.includes('1 prepared')");
     assert.match(await js<string>("document.querySelector('.activity-task').textContent"), /example\/engine #2.*1 prepared.*1 pending/);
     assert.equal(await js("document.querySelector('.activity-task [role=progressbar]').getAttribute('aria-valuenow')"), '50');
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-preload-activity.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-preload-activity.png'), (await captureStill(win)).toPNG());
     await js('window.pausePreload()');
     await wait("document.querySelector('.activity-task')?.dataset.status==='paused'");
     assert.match(await js<string>("document.querySelector('.activity-task').textContent"), /GitHub’s API allowance.*Retrying automatically.*1 prepared.*1 pending/);
     assert.equal(await js("document.querySelector('.activity-task [role=progressbar]').getAttribute('aria-valuenow')"), '50');
     assert.equal(await js("!!document.querySelector('.activity-task .animate-spin')"), false);
     win.setSize(640, 760);
-    await new Promise(resolve => setTimeout(resolve, 150));
+    await wait('innerWidth<=640');
+    await waitForStill(win.webContents);
     assert.ok(await js("document.querySelector('.activity-drawer').getBoundingClientRect().right<=innerWidth"));
     await js('window.resumePreload()');
     await wait("!document.querySelector('.activity-task')");

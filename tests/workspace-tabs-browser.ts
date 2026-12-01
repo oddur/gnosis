@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -10,13 +10,7 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 400; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + code + '\n' + (await js<string>('document.body.innerText.slice(0,4000)')));
-  };
+  const wait = (code: string) => waitFor(win.webContents, code, { timeoutMs: 20_000 });
   const root = `document.querySelector('[data-workspace-active=true]')`;
   const click = async (label: string) =>
     js(
@@ -25,10 +19,9 @@ void app.whenReady().then(async () => {
   const key = async (key: string, extra = {}) =>
     js(`window.dispatchEvent(new KeyboardEvent('keydown',${JSON.stringify({ key, bubbles: true, ...extra })}))`);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const image = await captureStill(win);
     fs.mkdirSync('/tmp/gnosis-workspace-tabs', { recursive: true });
-    fs.writeFileSync('/tmp/gnosis-workspace-tabs/' + name + '.png', (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync('/tmp/gnosis-workspace-tabs/' + name + '.png', image.toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -119,16 +112,15 @@ void app.whenReady().then(async () => {
       await wait(
         `document.querySelectorAll('.workspace-tab').length===2 && !!${root}.querySelector('.pr-summary-page')`
       );
-      await new Promise((resolve) => setTimeout(resolve, 250));
-      assert.equal(
-        await js(
-          `[...document.querySelectorAll('[role=menu]')].some(menu=>menu.getClientRects().length>0 && getComputedStyle(menu).visibility!=='hidden')`
-        ),
+      await waitForValue(
+        win.webContents,
+        `[...document.querySelectorAll('[role=menu]')].some(menu=>menu.getClientRects().length>0 && getComputedStyle(menu).visibility!=='hidden')`,
         false,
         `${mode} menu is not visible over the new tab`
       );
-      assert.equal(
-        await js(`document.querySelectorAll('[role=menu]').length`),
+      await waitForValue(
+        win.webContents,
+        `document.querySelectorAll('[role=menu]').length`,
         0,
         `${mode} menu closes after opening a foreground tab`
       );
@@ -163,9 +155,15 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${root}.querySelector('.queue-list')!==null`), true, 'modified click leaves queue active');
     assert.equal(await js('window.tabReads'), 0, 'unopened background tab does not mark PR read');
     // Resting on a background tab prepares its PR, as resting on a queue row does; leaving clears it.
+    // The tab's rest fires through the predictor under the tabs' own owner; leave only once it has.
     await js(`(async()=>{window.tabIntents=[];window.electronAPI.prOpenIntent=targets=>{window.tabIntents.push(targets&&targets.map(t=>t.url))};
-      const tab=document.querySelectorAll('.workspace-tab-select')[1];tab.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
-      await new Promise(r=>setTimeout(r,300));tab.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,relatedTarget:document.body}));})()`);
+      const {predictor}=await import('/lib/predictions.ts');const intent=predictor.intent.bind(predictor);window.tabRested=false;
+      predictor.intent=(owner,prediction)=>{if(owner==='workspace-tabs'&&prediction)window.tabRested=true;return intent(owner,prediction)};
+      document.querySelectorAll('.workspace-tab-select')[1].dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));})()`);
+    await wait('window.tabRested');
+    await js(
+      "document.querySelectorAll('.workspace-tab-select')[1].dispatchEvent(new PointerEvent('pointerout',{bubbles:true,relatedTarget:document.body}))"
+    );
     // The queue row that keeps keyboard focus after the click may prepare the same PR too; leaving the tab clears it.
     await wait('window.tabIntents.length>=2&&window.tabIntents.at(-1)===null').catch(async (error: unknown) => {
       throw new Error(`${String(error)} ${JSON.stringify(await js("({intents:window.tabIntents,focus:document.hasFocus()})"))}`);
@@ -246,8 +244,12 @@ void app.whenReady().then(async () => {
     await wait('document.querySelectorAll(".workspace-tab-select")[1].getAttribute("aria-selected")==="true"');
     await capture('desktop');
     win.setSize(1000, 800);
+    await wait('innerWidth<=1000');
     await capture('laptop');
-    await new Promise((r) => setTimeout(r, 700));
+    // Tabs are saved shortly after they change; wait for the save that has all six.
+    await wait(
+      `(()=>{try{const saved=JSON.parse(localStorage.getItem('gnosis-workspace-tabs:v1:oddur'));return saved.version===1&&saved.tabs.length===6}catch{return false}})()`
+    );
     const saved = await js<string | null>(`localStorage.getItem('gnosis-workspace-tabs:v1:oddur')`);
     assert.ok(saved?.includes('"version":1'), 'tabs saved through review-state storage');
     await win.loadURL(url + '?pr-summary&workspace-tabs&keep-progress');
