@@ -1109,7 +1109,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       setExplanationSetup({ requests, resolve });
     });
   };
-  const start = (
+  const startRequest = (
     target: string,
     subject?: ReviewSubject,
     localTools?: boolean,
@@ -1118,6 +1118,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   ) => {
     const request = explanationRequest(target, subject, localTools, standalone);
     if (request && previousReviewId) request.previousReviewId = previousReviewId;
+    return request;
+  };
+  const start = (...args: Parameters<typeof startRequest>) => {
+    const request = startRequest(...args);
     return request ? configureExplanations([request]) : Promise.resolve(false);
   };
 
@@ -2280,6 +2284,18 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               previousReviewId
             )
           }
+          inlineSetup={{
+            // The request Generate explanation would open the dialog with, for the form in the empty tab.
+            request: previousReviewId =>
+              startRequest(
+                summaryItem.subject.members[0].url,
+                summaryItem.subject,
+                undefined,
+                summaryItem.subject.scope === 'single',
+                previousReviewId
+              ),
+            onGenerate: async request => { await runExplanation(request); },
+          }}
         onRetryStatus={() => { if (!statusRefreshing) setStatusAttempt((n) => n + 1); }}
         onAiSetup={() => openSettings('integrations')}
         onGitHubAuth={() => setAuthOpen(true)}

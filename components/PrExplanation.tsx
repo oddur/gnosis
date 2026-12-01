@@ -10,7 +10,8 @@ import { ReviewDraftBoundary, useSessionDraft } from '../lib/session-drafts';
 import { loadExplanation, peekExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
 import { fingerprint, subjectForReview, type QueueItem } from '../lib/workbench';
 import { PROVIDERS } from '../lib/models';
-import type { Preferences, ReviewGuide, ReviewHistoryEntry } from '../lib/types';
+import type { GenerateReviewRequest, Preferences, ReviewGuide, ReviewHistoryEntry } from '../lib/types';
+import { ExplanationSetupForm } from './ExplanationSetupDialog';
 import { Button } from './ui/button';
 import { readReviewState } from '../lib/renderer-review-state';
 import { explanationPositionKey } from '../lib/use-explanation-scroll';
@@ -35,7 +36,16 @@ export function PrExplanation({
   onOpenChanges,
   onOpenChangesFile,
   local,
+  inlineSetup,
 }: {
+  /**
+   * Shows the setup form in the empty tab instead of a button that opens it in a dialog. `request` builds the request
+   * the dialog would open with; `onGenerate` starts it. Local work keeps its Explain dialog.
+   */
+  inlineSetup?: {
+    request: (previousReviewId?: string) => GenerateReviewRequest | undefined;
+    onGenerate: (request: GenerateReviewRequest) => Promise<void>;
+  };
   /**
    * A `local` subject (docs/local-work.md, item 6): the files that changed since the shown explanation, counted from
    * its saved worktree state. It replaces the PR's revision check. Explanations start only on demand.
@@ -345,6 +355,14 @@ export function PrExplanation({
       setLoadError(String(e));
     }
   }
+  const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
+  // The form in the empty tab, unless the PR is too large to explain: then the disabled button stays.
+  const inlineForm = !!inlineSetup && !local && !limited.length && showEmpty;
+  // Built each render, but kept while it says the same, so the form keeps the reader's choices. It loads the file
+  // inventory, so it waits until the tab is opened.
+  const setupRequest = inlineForm && visited ? inlineSetup.request(item.review?.id) : undefined;
+  const setupKey = setupRequest ? JSON.stringify(setupRequest) : '';
+  const setupRequests = useMemo(() => (setupRequest ? [setupRequest] : undefined), [setupKey]);
   const provider = preferences && PROVIDERS[preferences.provider];
   const model = provider?.models.find((m) => m.id === preferences?.model)?.label ?? preferences?.model;
   const unavailableNotice = progressUnavailable && (
@@ -540,15 +558,26 @@ export function PrExplanation({
                 </>
               )
             )}
-            {!wanted && !running && !failed && !error && (
-              <div className="explanation-empty-actions">
-                <Button onClick={generate} disabled={!preferences || limited.length > 0}>
-                  {local ? 'Explain…' : 'Generate explanation'}
-                </Button>
-                <span>
-                  {provider?.label} · {model}
-                </span>
-              </div>
+            {inlineForm && setupRequests ? (
+              <section className="explanation-setup-inline" aria-label="Generate explanation">
+                <ExplanationSetupForm inline requests={setupRequests} onGenerate={inlineSetup.onGenerate} />
+              </section>
+            ) : inlineForm ? (
+              <div className="explanation-setup-pending" aria-busy="true" />
+            ) : (
+              !wanted &&
+              !running &&
+              !failed &&
+              !error && (
+                <div className="explanation-empty-actions">
+                  <Button onClick={generate} disabled={!preferences || limited.length > 0}>
+                    {local ? 'Explain…' : 'Generate explanation'}
+                  </Button>
+                  <span>
+                    {provider?.label} · {model}
+                  </span>
+                </div>
+              )
             )}
             {!wanted && !running && onAiSetup && (
               <button className="workbench-help-link" onClick={onAiSetup}>

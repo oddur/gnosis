@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
@@ -250,14 +250,29 @@ function updatedSetup(entry: SetupEntry, next: ExplanationSetup): SetupEntry {
     updated: true,
   };
 }
-export function ExplanationSetupDialog({
+/**
+ * The explanation setup: style, model, filters, files and Remember, then Generate. The dialog wraps it; the empty
+ * Explanation tab shows it inline (`inline`), with no Cancel and no heading of its own.
+ */
+export function ExplanationSetupForm({
   requests,
   onGenerate,
-  onClose,
+  onDone,
+  onCancel,
+  onStateChange,
+  heading,
+  inline = false,
 }: {
   requests: GenerateReviewRequest[];
   onGenerate: (request: GenerateReviewRequest) => Promise<void>;
-  onClose: (started: boolean) => void;
+  /** Every explanation started. */
+  onDone?: () => void;
+  /** Shows Cancel. `started` is whether any explanation started. */
+  onCancel?: (started: boolean) => void;
+  onStateChange?: (state: { busy: boolean; started: boolean }) => void;
+  /** The dialog's title and description, given the first setup's title once it loads. */
+  heading?: (title: string | undefined) => ReactNode;
+  inline?: boolean;
 }) {
   const [setups, setSetups] = useState<SetupEntry[]>([]);
   const [error, setError] = useState('');
@@ -398,225 +413,264 @@ export function ExplanationSetupDialog({
     }
     generating.current = false;
     setBusy(false);
-    if (!failures.length) onClose(true);
+    if (!failures.length) onDone?.();
     else setError(failures.join('\n'));
   }
+  useEffect(() => {
+    onStateChange?.({ busy, started: completed > 0 });
+  }, [busy, completed]);
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) onClose(started.current.size > 0);
-      }}
-    >
-      <DialogContent className="explanation-setup-dialog" showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>
-            {local
-              ? local.update
-                ? 'Update explanation'
-                : 'Explain local work'
-              : requests.length > 1
-                ? 'Generate explanations'
-                : 'Generate explanation'}
-          </DialogTitle>
-          <DialogDescription>{setup?.title ?? 'Choose the depth and files for this explanation.'}</DialogDescription>
-        </DialogHeader>
-        {!setups.length ? (
-          error ? (
-            <div role="alert">
-              <p>{error}</p>
-              <Button onClick={() => setRetry((n) => n + 1)}>Retry loading files</Button>
-            </div>
-          ) : slow ? (
-            <LoadingState title="Preparing explanation options…" description="Reading the changed-file inventory." />
-          ) : (
-            <div className="explanation-setup-pending" aria-busy="true" />
-          )
+    <>
+      {heading?.(setup?.title)}
+      {!setups.length ? (
+        error ? (
+          <div role="alert">
+            <p>{error}</p>
+            <Button onClick={() => setRetry((n) => n + 1)}>Retry loading files</Button>
+          </div>
+        ) : slow ? (
+          <LoadingState title="Preparing explanation options…" description="Reading the changed-file inventory." />
         ) : (
-          <>
-            <div className="explanation-setup-body">
-              {requests.length > 1 && (
-                <div className="explanation-bulk-options">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={useDefaults}
-                      disabled={busy || completed > 0}
-                      onChange={(event) => setUseDefaults(event.target.checked)}
-                    />
-                    Use each repository’s saved settings
-                  </label>
-                  <SearchableSelect
-                    label="Explanation target"
-                    value={String(selected)}
-                    onValueChange={(value) => {
-                      setSelected(Number(value));
-                      setQuery('');
-                    }}
-                    options={setups.map((entry, index) => ({ value: String(index), label: entry.title }))}
+          <div className="explanation-setup-pending" aria-busy="true" />
+        )
+      ) : (
+        <>
+          <div className="explanation-setup-body">
+            {requests.length > 1 && (
+              <div className="explanation-bulk-options">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={useDefaults}
+                    disabled={busy || completed > 0}
+                    onChange={(event) => setUseDefaults(event.target.checked)}
                   />
-                </div>
-              )}
-              {setup && options && (
-                <fieldset disabled={busy || started.current.has(selected)} className="explanation-setup-fields">
-                  {setup.updated && (
-                    <p className="explanation-setup-note explanation-setup-updated" role="status">
-                      Updated for the latest push.
-                    </p>
-                  )}
-                  {setup.restored && (
-                    <p className="explanation-setup-note">
-                      Using this explanation’s previous choices. New files follow these filters.
-                    </p>
-                  )}
-                  <fieldset disabled={requests.length > 1 && useDefaults}>
-                    <ExplanationPreferencesFields
-                      value={options}
-                      focusedSections
-                      reviewModel={requests[selected] ?? requests[0]}
-                      onChange={(value) => change({ ...value, fileOverrides: options.fileOverrides })}
-                    />
-                  </fieldset>
-                  {requests.length > 1 && !useDefaults && (
-                    <p className="explanation-setup-note">
-                      Style, model and filters apply to all selected explanations. File choices apply to the selected PR or
-                      stack.
-                    </p>
-                  )}
-                  <PrivacyFiles files={setup.files} options={options} onChange={change} />
-                  <button
-                    type="button"
-                    className="explanation-files-disclosure"
-                    aria-expanded={expanded}
-                    onClick={() => setExpanded(!expanded)}
-                  >
-                    {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}Choose files{' '}
-                    <span>
-                      {setup.files.filter((file) => !explanationExclusion(file, options)).length.toLocaleString()} of{' '}
-                      {setup.files.length.toLocaleString()} included
-                    </span>
-                  </button>
-                  {expanded && (
-                    <div className="explanation-file-picker">
-                      <div className="explanation-file-search">
-                        <Search size={15} aria-hidden="true" />
-                        <input
-                          aria-label="Find explanation files"
-                          placeholder="Find a file or folder…"
-                          value={query}
-                          onChange={(event) => setQuery(event.target.value)}
-                        />
-                      </div>
-                      <div className="explanation-extension-tags" role="group" aria-label="Hide file extensions">
-                        <span>Hide extensions</span>
-                        {extensions.map((extension) => (
-                          <button
-                            type="button"
-                            key={extension}
-                            aria-pressed={options.hiddenExtensions.includes(extension)}
-                            onClick={() =>
-                              change({
-                                ...options,
-                                hiddenExtensions: options.hiddenExtensions.includes(extension)
-                                  ? options.hiddenExtensions.filter((e) => e !== extension)
-                                  : [...options.hiddenExtensions, extension],
-                              })
-                            }
-                          >
-                            {extension || 'No extension'}
-                            {options.hiddenExtensions.includes(extension) && <X size={12} aria-hidden="true" />}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="explanation-file-actions">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            change({
-                              ...options,
-                              // Files left out for privacy are included one by one, never in bulk.
-                              fileOverrides: Object.fromEntries(
-                                setup.files.map((file) => [file.path, file.privacy ? options.fileOverrides[file.path] : true])
-                              ),
-                            })
-                          }
-                        >
-                          Include all
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            change({
-                              ...options,
-                              fileOverrides: Object.fromEntries(setup.files.map((file) => [file.path, false])),
-                            })
-                          }
-                        >
-                          Exclude all
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!Object.keys(options.fileOverrides).length}
-                          onClick={() => change({ ...options, fileOverrides: {} })}
-                        >
-                          Reset file choices
-                        </button>
-                      </div>
-                      <FileTree key={selected} files={setup.files} options={options} query={query} onChange={change} />
-                      <p className="explanation-setup-note">
-                        Explicit file choices override filters. Excluded files may still be consulted as supporting
-                        context{setup.files.some((file) => file.privacy) ? ', except files left out for privacy' : ''}.
-                      </p>
-                    </div>
-                  )}
-                  {invalid && (
-                    <p role="status" className="explanation-setup-note">
-                      Include at least one file per explanation and add instructions for Custom style.
-                    </p>
-                  )}
-                  <label className="explanation-remember">
-                    <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-                    Remember for {requests.length > 1 ? 'these repositories' : 'this repository'}
-                  </label>
-                  {remember && (
-                    <p className="explanation-setup-note">
-                      Saves the style, model and filters when generation starts. Individual file choices stay with this
-                      explanation.
-                    </p>
-                  )}
+                  Use each repository’s saved settings
+                </label>
+                <SearchableSelect
+                  label="Explanation target"
+                  value={String(selected)}
+                  onValueChange={(value) => {
+                    setSelected(Number(value));
+                    setQuery('');
+                  }}
+                  options={setups.map((entry, index) => ({ value: String(index), label: entry.title }))}
+                />
+              </div>
+            )}
+            {setup && options && (
+              <fieldset disabled={busy || started.current.has(selected)} className="explanation-setup-fields">
+                {setup.updated && (
+                  <p className="explanation-setup-note explanation-setup-updated" role="status">
+                    Updated for the latest push.
+                  </p>
+                )}
+                {setup.restored && (
+                  <p className="explanation-setup-note">
+                    Using this explanation’s previous choices. New files follow these filters.
+                  </p>
+                )}
+                <fieldset disabled={requests.length > 1 && useDefaults}>
+                  <ExplanationPreferencesFields
+                    value={options}
+                    focusedSections
+                    reviewModel={requests[selected] ?? requests[0]}
+                    onChange={(value) => change({ ...value, fileOverrides: options.fileOverrides })}
+                  />
                 </fieldset>
-              )}
-              {error && (
-                <p className="explanation-setup-error" role="alert">
-                  {error}
-                </p>
-              )}
-            </div>
-            <div className="explanation-setup-footer">
+                {requests.length > 1 && !useDefaults && (
+                  <p className="explanation-setup-note">
+                    Style, model and filters apply to all selected explanations. File choices apply to the selected PR or
+                    stack.
+                  </p>
+                )}
+                <PrivacyFiles files={setup.files} options={options} onChange={change} />
+                <button
+                  type="button"
+                  className="explanation-files-disclosure"
+                  aria-expanded={expanded}
+                  onClick={() => setExpanded(!expanded)}
+                >
+                  {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}Choose files{' '}
+                  <span>
+                    {setup.files.filter((file) => !explanationExclusion(file, options)).length.toLocaleString()} of{' '}
+                    {setup.files.length.toLocaleString()} included
+                  </span>
+                </button>
+                {expanded && (
+                  <div className="explanation-file-picker">
+                    <div className="explanation-file-search">
+                      <Search size={15} aria-hidden="true" />
+                      <input
+                        aria-label="Find explanation files"
+                        placeholder="Find a file or folder…"
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                      />
+                    </div>
+                    <div className="explanation-extension-tags" role="group" aria-label="Hide file extensions">
+                      <span>Hide extensions</span>
+                      {extensions.map((extension) => (
+                        <button
+                          type="button"
+                          key={extension}
+                          aria-pressed={options.hiddenExtensions.includes(extension)}
+                          onClick={() =>
+                            change({
+                              ...options,
+                              hiddenExtensions: options.hiddenExtensions.includes(extension)
+                                ? options.hiddenExtensions.filter((e) => e !== extension)
+                                : [...options.hiddenExtensions, extension],
+                            })
+                          }
+                        >
+                          {extension || 'No extension'}
+                          {options.hiddenExtensions.includes(extension) && <X size={12} aria-hidden="true" />}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="explanation-file-actions">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          change({
+                            ...options,
+                            // Files left out for privacy are included one by one, never in bulk.
+                            fileOverrides: Object.fromEntries(
+                              setup.files.map((file) => [file.path, file.privacy ? options.fileOverrides[file.path] : true])
+                            ),
+                          })
+                        }
+                      >
+                        Include all
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          change({
+                            ...options,
+                            fileOverrides: Object.fromEntries(setup.files.map((file) => [file.path, false])),
+                          })
+                        }
+                      >
+                        Exclude all
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!Object.keys(options.fileOverrides).length}
+                        onClick={() => change({ ...options, fileOverrides: {} })}
+                      >
+                        Reset file choices
+                      </button>
+                    </div>
+                    <FileTree key={selected} files={setup.files} options={options} query={query} onChange={change} />
+                    <p className="explanation-setup-note">
+                      Explicit file choices override filters. Excluded files may still be consulted as supporting
+                      context{setup.files.some((file) => file.privacy) ? ', except files left out for privacy' : ''}.
+                    </p>
+                  </div>
+                )}
+                {invalid && (
+                  <p role="status" className="explanation-setup-note">
+                    Include at least one file per explanation and add instructions for Custom style.
+                  </p>
+                )}
+                <label className="explanation-remember">
+                  <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+                  Remember for {requests.length > 1 ? 'these repositories' : 'this repository'}
+                </label>
+                {remember && (
+                  <p className="explanation-setup-note">
+                    Saves the style, model and filters when generation starts. Individual file choices stay with this
+                    explanation.
+                  </p>
+                )}
+              </fieldset>
+            )}
+            {error && (
+              <p className="explanation-setup-error" role="alert">
+                {error}
+              </p>
+            )}
+          </div>
+          <div className="explanation-setup-footer">
+            {/* Inline, the page already names the repository. */}
+            {(!inline || completed > 0) && (
               <span>
                 {completed > 0
                   ? `${completed} of ${requests.length} started`
                   : setup?.repository.replace(/^local:/, '')}
               </span>
-              <Button variant="outline" disabled={busy} onClick={() => onClose(started.current.size > 0)}>
+            )}
+            {onCancel && (
+              <Button variant="outline" disabled={busy} onClick={() => onCancel(started.current.size > 0)}>
                 Cancel
               </Button>
-              <Button disabled={busy || invalid} onClick={() => void generate()}>
-                {busy
-                  ? 'Starting…'
-                  : completed
-                    ? 'Retry remaining'
-                    : local
-                      ? local.update
-                        ? 'Update explanation'
-                        : 'Explain'
-                      : requests.length > 1
-                        ? `Generate ${requests.length} explanations`
-                        : 'Generate explanation'}
-              </Button>
-            </div>
-          </>
-        )}
+            )}
+            <Button disabled={busy || invalid} onClick={() => void generate()}>
+              {busy
+                ? 'Starting…'
+                : completed
+                  ? 'Retry remaining'
+                  : local
+                    ? local.update
+                      ? 'Update explanation'
+                      : 'Explain'
+                    : requests.length > 1
+                      ? `Generate ${requests.length} explanations`
+                      : 'Generate explanation'}
+            </Button>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+export function ExplanationSetupDialog({
+  requests,
+  onGenerate,
+  onClose,
+}: {
+  requests: GenerateReviewRequest[];
+  onGenerate: (request: GenerateReviewRequest) => Promise<void>;
+  onClose: (started: boolean) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const started = useRef(false);
+  const local = requests.length === 1 ? requests[0].localWork : undefined;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose(started.current);
+      }}
+    >
+      <DialogContent className="explanation-setup-dialog" showCloseButton={!busy}>
+        <ExplanationSetupForm
+          requests={requests}
+          onGenerate={onGenerate}
+          onDone={() => onClose(true)}
+          onCancel={onClose}
+          onStateChange={(state) => {
+            started.current = state.started;
+            setBusy(state.busy);
+          }}
+          heading={(title) => (
+            <DialogHeader>
+              <DialogTitle>
+                {local
+                  ? local.update
+                    ? 'Update explanation'
+                    : 'Explain local work'
+                  : requests.length > 1
+                    ? 'Generate explanations'
+                    : 'Generate explanation'}
+              </DialogTitle>
+              <DialogDescription>{title ?? 'Choose the depth and files for this explanation.'}</DialogDescription>
+            </DialogHeader>
+          )}
+        />
       </DialogContent>
     </Dialog>
   );
