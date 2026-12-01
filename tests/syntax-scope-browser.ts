@@ -157,9 +157,16 @@ void app.whenReady().then(async () => {
     for (const [index, label] of labels.entries()) {
       await js(`window.toMiddle(${JSON.stringify(path)},${index})`);
       await settle();
-      const all = await headers(path);
+      // The pinned header's crumbs can land a frame after the pin settles (CI macOS): give its label a moment, and on a
+      // miss print the header's markup so the next failure says why.
+      let all = await headers(path);
+      for (let i = 0; i < 50 && all[index]?.label !== label; i++) {
+        await sleep(40);
+        all = await headers(path);
+      }
       const header = all[index]!;
-      assert.equal(header.label, label, `${surface}: hunk ${index + 1} of ${path} keeps its header: ${JSON.stringify(all)}`);
+      const markup = header.label === label ? '' : await js<string>(`window.stickyRow(${JSON.stringify(path)}).querySelectorAll('.diff-hunk')[${index}].querySelector(':scope > [data-hunk-header]')?.outerHTML.slice(0,1500)??'none'`);
+      assert.equal(header.label, label, `${surface}: hunk ${index + 1} of ${path} keeps its header: ${JSON.stringify(all)}${markup && `\n${markup}`}`);
       assert.ok(header.stuck, `${surface}: the header is marked pinned: ${JSON.stringify(header)}`);
       assert.ok(Math.abs(header.offset + 1) <= 1, `${surface}: it sits right under the file header: ${JSON.stringify(header)}`);
       assert.ok(Math.abs(header.fileTop) <= 1, `${surface}: the file header is at the top: ${JSON.stringify(header)}`);
@@ -1634,7 +1641,8 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope`);
     await waitForWorkbenchQueue(win.webContents);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
-      window.symbols=p=>[...(window.stickyRow(p)?.querySelectorAll('.diff-gap-symbol')??[])].map(e=>[...e.querySelectorAll('.diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '));
+      // As in Changes: provisional scopes (shown before the parse lands) don't count.
+      window.symbols=p=>[...(window.stickyRow(p)?.querySelectorAll('.diff-gap-scope:not([data-provisional]) .diff-gap-symbol')??[])].map(e=>[...e.querySelectorAll('.diff-gap-crumb')].map(c=>c.textContent.trim()).join(' › '));
       void 0;`);
     await installSticky();
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('bounded command queue')).click()");
@@ -1644,7 +1652,7 @@ void app.whenReady().then(async () => {
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='sticky.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='sticky.ts').click()");
-    await wait(`window.symbols('src/sticky.ts').length>=2`);
+    await wait(`JSON.stringify(window.symbols('src/sticky.ts'))===${JSON.stringify(JSON.stringify(stickyCrumbs))}`);
     await released();
     await checkPinned('Stack changes', 'src/sticky.ts', stickyCrumbs);
     await shot('stack-sticky-mid-hunk', '.commit-diff-stream');
