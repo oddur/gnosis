@@ -1352,6 +1352,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const onQueueIntent = useCallback((id: string | null) => { if (id) openIntent.current?.intent.enter(id); else openIntent.current?.intent.leave(); }, []);
   // The browser checks hover a row once a hover would count: the list has been still long enough after a scroll.
   useEffect(() => registerSettled('queue-row-intent', () => openIntent.current?.intent.settled() ?? 'no row intent yet'), []);
+  // The browser checks wait for a rest on a row to fire or be dropped, rather than sleeping past its 150 ms.
+  useEffect(() => registerSettled('queue-intent', () => (openIntent.current?.intent.pending() ? 'a rest on a queue row is being timed' : true)), []);
   // Settings › Preloading › "Prepare the top of the queue". Off: only the open PR is prepared in the background.
   const prepareQueue = useSyncExternalStore(onPreloadSettings, () => currentPreloadSettings().prepareQueue);
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { LARGE_MOVES, MOVE_FILES } from './fixtures/moved-symbols';
@@ -42,21 +42,28 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 300) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
+  // Clicks the visible button with this text or label, once it shows. What the click opens is read through a wait.
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`).catch(() => {});
     await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
+      `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
-    await sleep(60);
   };
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
+  /**
+   * Every PR the store tracks has matched its moves (or given up on a family), and the stream is still with its rows
+   * drawn at their measured heights: what a file shows now is what it will show (lib/test-settled.ts).
+   */
   const settle = async () => {
-    await js(frames);
-    await sleep(200);
-    await js(frames);
+    await wait(
+      `import('/lib/moved-symbols-store.ts').then(m=>m.movedSymbolsStats().prs.every(p=>p.skipped||p.families.every(f=>f.state==='matched'||f.state==='incomplete')))`
+    );
+    if (await js('!!document.querySelector(".commit-diff-stream")')) await waitSettled(win.webContents, 'diff-stream');
   };
   const shots = !!process.env.GNOSIS_MOVES_SHOTS;
   const capture = async (name: string, selector: string) => {
@@ -226,6 +233,7 @@ void app.whenReady().then(async () => {
         if (now && now === last)
           return JSON.parse(now) as { lines: number; gap: number; bottom: number; left: number; right: number; row: number };
         last = now;
+        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
         await sleep(40);
       }
       throw Error(`${path}: "${note}" never settled above "${line}"`);
@@ -404,7 +412,11 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
     await click('Open PR overview');
-    await sleep(4000);
+    // Summary has shown, and the page's background preparation has started and then finished: a view that tracks moves
+    // would have mounted by now. Nothing waits on time.
+    await wait("!!document.querySelector('.pr-description')");
+    await wait(`import('/lib/inspection-cache.ts').then(m=>{const p=m.inspectionData.preparation();return p.queued+p.completed>0})`, 750);
+    await wait(`import('/lib/inspection-cache.ts').then(m=>{const a=m.inspectionData.activity();return !a||a.status==='paused'})`, 750);
     // `fileReads` counts every file read of the page (queue preparation too); `structureReads` counts the structure
     // queue's reads, which on Summary alone are the moves reads; `fingerprints`, the files fingerprinted.
     const summaryOnly = await js<{ reads: number; tracked: number; structureReads: number; fingerprints: number }>(
@@ -425,6 +437,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < 240; i++) {
       large = (await stats()).prs.find((pr) => pr.families.some((f) => f.files >= 50));
       if (large?.families.every((f) => f.state === 'matched' || f.state === 'incomplete')) break;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(250);
     }
     const matchedAfter = Date.now() - started;

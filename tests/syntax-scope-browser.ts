@@ -56,6 +56,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 250) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
@@ -69,19 +70,17 @@ void app.whenReady().then(async () => {
   // A PR overview tab the reader chose shows.
   const tabShown = (label: string) =>
     wait(`[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()===${JSON.stringify(label)}&&t.getAttribute('aria-selected')==='true')`);
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   // GNOSIS_SYNTAX_SCOPE_SHOT=1 prints PNGs of the scope file as base64 lines, since Docker keeps no files.
   const shot = async (name: string, selector: string) => {
     if (!process.env.GNOSIS_SYNTAX_SCOPE_SHOT) return;
-    await js(frames);
-    await sleep(300);
+    await settle();
+    await js('document.fonts.ready');
     const r = await js<{ x: number; y: number; width: number; height: number }>(
       `(()=>{const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:Math.max(0,Math.round(b.left)),y:Math.max(0,Math.round(b.top)),width:Math.round(Math.min(b.width,innerWidth-b.left)),height:Math.round(Math.min(b.height,innerHeight-Math.max(0,b.top)))}})()`
     );
     for (const dark of [true, false]) {
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
-      await js(frames);
-      await sleep(200);
+      await settle();
       console.log(
         `SHOT ${name}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`
       );
@@ -132,6 +131,7 @@ void app.whenReady().then(async () => {
       const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
       if (done) break;
       if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 40));
     }
     await settle();
@@ -179,8 +179,8 @@ void app.whenReady().then(async () => {
     const capture = async (name: string, rect: string) => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await js(frames);
-        await sleep(250);
+        await settle();
+        await js('document.fonts.ready');
         const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
         console.log(`HHSHOT ${name}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
       }
@@ -240,8 +240,8 @@ void app.whenReady().then(async () => {
     const capture = async (name: string, rect: string) => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await js(frames);
-        await sleep(250);
+        await settle();
+        await js('document.fonts.ready');
         const r = await js<{ x: number; y: number; width: number; height: number }>(rect);
         console.log(`FHSHOT ${name}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
       }
@@ -312,9 +312,11 @@ void app.whenReady().then(async () => {
     await select('worker.ts');
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const r=window.stickyRow('src/worker.ts');s.scrollTop+=r.getBoundingClientRect().top-s.getBoundingClientRect().top})()`);
     await settle();
+    // A key press makes the focus below a keyboard one (:focus-visible); the focus waits until the page has had it.
+    await js(`window.__shiftUp=false;addEventListener('keyup',e=>{if(e.key==='Shift')window.__shiftUp=true},{capture:true,once:true});void 0`);
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Shift' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Shift' });
-    await sleep(50);
+    await wait('window.__shiftUp');
     await js(`window.stickyRow('src/worker.ts').querySelector('.changes-file-actions input[type=checkbox]').focus({preventScroll:true})`);
     await capture('focus-viewed', streamTop(120));
     await metric('worker.ts');
@@ -357,7 +359,7 @@ void app.whenReady().then(async () => {
   /**
    * Structure load on a large PR (`?syntax-large`, tests/fixtures/syntax-large.ts): 168 files in six languages, some
    * 2,400 lines, some deleting lines, none prepared. Reads take `latency` ms (±50%), as GitHub's would. From the click
-   * on Changes, it times the first file's breadcrumbs; 0.4 s after the click, while prefetch still reads and parses,
+   * on Changes, it times the first file's breadcrumbs; once they show, while prefetch still reads and parses,
    * it jumps to a file mid-PR and times its breadcrumbs from the click on it; and it counts the files whose after side
    * is parsed 2, 5 and 10 s after the click. Each file's steps come from lib/structure-trace.ts.
    */
@@ -367,6 +369,7 @@ void app.whenReady().then(async () => {
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
       window.blockPrepare=true;window.latency=${latency};
       const large=p=>p.startsWith('src/large/');
+      // timing-ok: latency (simulated read latency that no check waits on)
       const slow=async read=>{await new Promise(r=>setTimeout(r,window.latency*(0.5+Math.random())));return read()};
       for(const name of ['getPrChangeFile','getPrChangeFileAfter']){const read=window.electronAPI[name];window.electronAPI[name]=async(r,...rest)=>{
         if(!large(r.path))return read(r,...rest);
@@ -374,6 +377,7 @@ void app.whenReady().then(async () => {
         return slow(()=>read(r,...rest))}}
       window.treeClick=async name=>{const item=()=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name);
         const first=window.deepAll('[role=treeitem]')[0];let box=first?.parentElement;while(box&&box.scrollHeight<=box.clientHeight)box=box.parentElement;
+        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
         if(box)box.scrollTop=0;for(let i=0;i<80&&!item()&&box;i++){box.scrollTop+=200;await new Promise(r=>requestAnimationFrame(r))}
         const target=item();if(!target)throw Error('Missing tree item '+name);window.clickAt=performance.now();target.click()};
       // Each large file's first frame with parsed breadcrumbs, and whether it ever showed Loading structure….
@@ -417,7 +421,7 @@ void app.whenReady().then(async () => {
       await debug(FIRST);
       throw error;
     }
-    await sleep(Math.max(0, 400 - ((await js<number>('performance.now()')) - t0)));
+    // The jump comes as soon as the first file has its breadcrumbs, while prefetch still reads and parses the rest.
     await js(`window.treeClick('f048.cs')`);
     // From the click on the file in the tree; finding it in the virtualized tree takes the test a few frames before.
     const tJump = await js<number>('window.clickAt');
@@ -903,6 +907,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{const s=window.stream();const row=window.stickyRow('src/sticky.ts');
       window.__flips=0;window.__flipWatch=new MutationObserver(l=>window.__flips+=l.length);window.__flipWatch.observe(row,{subtree:true,attributeFilter:['data-stuck']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
+      // timing-ok: measure (frames a performance measurement counts)
       for(let i=0;i<150;i++){s.scrollTop+=40;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
       deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
     // The pins and lets-go the scroll's last frames make count too.
@@ -963,6 +968,7 @@ void app.whenReady().then(async () => {
       window.releaseReads=()=>{window.holdReads=false;for(const go of window.heldReads.splice(0))go()};
       const slow=async(read,entry,mode)=>{window.readModes.push({path:entry.path,mode});
         window.inflight++;window.maxInflight=Math.max(window.maxInflight,window.inflight);
+        // timing-ok: latency (simulated read latency that no check waits on)
         try{if(window.holdReads===entry.path)await new Promise(r=>window.heldReads.push(r));await new Promise(r=>setTimeout(r,120));
           if((window.failNext[entry.path]??0)>0){window.failNext[entry.path]--;window.lazyReads.splice(window.lazyReads.indexOf(entry),1);
             window.failedReads.push({...entry,at:performance.now()});throw Error('Request timed out')}
@@ -979,6 +985,7 @@ void app.whenReady().then(async () => {
       // The file tree is virtualized: scroll it until the file shows, then select it.
       window.treeClick=async name=>{const item=()=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name);
         const first=window.deepAll('[role=treeitem]')[0];let box=first?.parentElement;while(box&&box.scrollHeight<=box.clientHeight)box=box.parentElement;
+        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
         if(box)box.scrollTop=0;for(let i=0;i<60&&!item()&&box;i++){box.scrollTop+=200;await new Promise(r=>requestAnimationFrame(r))}
         const target=item();if(!target)throw Error('Missing tree item '+name);target.click()};
       void 0;`);
@@ -1313,6 +1320,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{const s=window.stream();const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
       const h=section.querySelector('[data-hunk-header]');window.__places=0;window.__placeWatch=new MutationObserver(l=>window.__places+=l.length);window.__placeWatch.observe(h,{attributeFilter:['data-live-key']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
+      // timing-ok: measure (frames a performance measurement counts)
       for(let i=0;i<120;i++){s.scrollTop+=20;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
       deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
     // The place the header names after the last frame counts too.
@@ -1505,8 +1513,8 @@ void app.whenReady().then(async () => {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         await settle();
         await press('Enter', '\r');
+        // Captured while the line is marked: the mark lasts HERE_MS (2 s) from the landing.
         await wait(`window.jumped('src/runner.ts').length>0`, 50);
-        await sleep(120);
         const r = await js<{ x: number; y: number; width: number; height: number }>(
           `(()=>{const b=document.querySelector('.commit-diff-stream').getBoundingClientRect();return {x:Math.round(b.left),y:Math.round(b.top),width:Math.round(b.width),height:220}})()`
         );
@@ -1623,7 +1631,7 @@ void app.whenReady().then(async () => {
     // Recording starts, with the place before the jump, and settles a frame before the click: a reduced-motion jump
     // lands within the click itself (as tests/breadcrumb-nav-browser.ts).
     await js('window.sampleScroll()');
-    await js(frames);
+    await wait('window.__samples.length>=2');
     await clickCrumb('src/far.ts', 'Go to class FarRunner');
     await wait('window.__samples.length>=90');
     const instant = await js<number[]>('window.__samples');

@@ -210,6 +210,8 @@ export function createStaleDiffRefresh(deps: StaleRefreshDeps) {
         listeners.delete(listener);
       };
     },
+    /** No report waits for its PR's refresh and no refresh runs. */
+    idle: () => !batches.size && !running.size,
     /** For the diagnostics export: refreshes started, and the files that still did not match. */
     stats: () => ({ refreshes, attempts: attempts.size, mismatches: [...mismatches] }),
   };
