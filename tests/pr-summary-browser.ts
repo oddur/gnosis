@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,13 +13,7 @@ void app.whenReady().then(async () => {
   });
   window.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => window.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 150; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(window.webContents, expression);
   const click = (label: string) =>
     js(`(()=>{
     const button = [...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));
@@ -33,9 +27,7 @@ void app.whenReady().then(async () => {
     window.show();
     window.focus();
     await wait("document.visibilityState === 'visible'");
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await window.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(window)).toPNG());
   };
   try {
     // Exercise the unavailable-image fallback without depending on an external service.
@@ -139,7 +131,13 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.markdown-image-fallback')");
     await js('document.querySelector(\'img[alt="Private attachment"]\')?.scrollIntoView()');
     await wait('document.querySelector(\'img[alt="Private attachment"]\')?.naturalWidth === 600');
-    await new Promise((resolve) => setTimeout(resolve, 4200));
+    // The queue's background poll (every 4 s, src/pages/HomePage.tsx) also runs on visibilitychange. Run it now and wait
+    // until its read has answered and the page has handled it, instead of sleeping through an interval.
+    await js(`(()=>{const api=window.electronAPI,read=api.workbenchQueue;window.queuePolls={started:0,done:0};
+      api.workbenchQueue=(...args)=>{window.queuePolls.started++;return Promise.resolve(read.apply(api,args)).finally(()=>{window.queuePolls.done++})};
+      document.dispatchEvent(new Event('visibilitychange'));})()`);
+    await wait('window.queuePolls.started>0&&window.queuePolls.done===window.queuePolls.started');
+    await js('new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r(true);c.port2.postMessage(0)})');
     assert.equal(await js('window.privateImageReads'), 1, 'Background queue polls preserve authenticated images');
     await js("document.querySelector('.pr-summary-content').scrollTop = 0");
     await wait("!!document.querySelector('.pr-description .mermaid-diagram .diagram-canvas-svg > svg')");
@@ -169,9 +167,11 @@ void app.whenReady().then(async () => {
     if (beside) assert.ok(JSON.parse(descriptionAt).top < 500, `The author description should be in the first laptop viewport: ${descriptionAt}`);
     await capture('pr-summary-dark');
     window.setSize(980, 700);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await capture('pr-summary-laptop');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     window.setSize(540, 760);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await wait("!!document.querySelector('.review-evidence-summary button')");
     assert.equal(
       await js(
@@ -184,6 +184,7 @@ void app.whenReady().then(async () => {
 
     assert.equal(await js("document.querySelector('.pr-summary-page').scrollWidth <= innerWidth"), true);
     window.setSize(1280, 800);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await js(`(async()=>{
       const q=await window.electronAPI.workbenchQueue();
       const member=q.items.find(i=>i.subject.title.includes('Fix reconnect')).subject.members[0];
@@ -219,8 +220,10 @@ void app.whenReady().then(async () => {
     })()`);
     await wait("document.querySelectorAll('.pr-description .mermaid-diagram').length===1");
     await wait("!!document.querySelector('.pr-description .mermaid-diagram .diagram-canvas-svg > svg')");
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    // The summary is tall enough to hold the scroll position, and holds it, before navigating away.
+    await wait("(e=>e.scrollHeight-e.clientHeight>=420)(document.querySelector('.pr-summary-content'))");
     await js("document.querySelector('.pr-summary-content').scrollTop = 420");
+    await wait("document.querySelector('.pr-summary-content').scrollTop===420");
     await js('document.querySelector(\'[aria-label="Next change"]\').click()');
     await wait("document.querySelector('.pr-overview-heading h1')?.textContent.includes('Reduce allocations')");
     assert.match(await js<string>("document.querySelector('.pr-description').textContent"), /No description provided/);
@@ -269,9 +272,11 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     window.setSize(760, 800);
     await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await wait(`document.querySelector('${form}').scrollWidth<=document.querySelector('${form}').clientWidth`);
     await capture('explanation-empty-form-narrow');
     window.setSize(1280, 800);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await wait(`innerWidth===${window.getContentSize()[0]}`);
     // A start that fails keeps the form, its choices and the error, as the dialog did.
     await js(`(()=>{const start=window.electronAPI.startReview;window.electronAPI.startReview=async request=>{window.electronAPI.startReview=start;throw new Error('Synthetic start failure')}})()`);
@@ -316,10 +321,12 @@ void app.whenReady().then(async () => {
     if (besideNow) assert.equal(await js(`document.querySelector('.pr-description').getBoundingClientRect().top`), descriptionTop, 'Expanding stack context must not push down the description');
     await capture('pr-summary-stack-context');
     window.setSize(980, 700);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await js("window.selectOption('[aria-label=\"Review scope\"]', 'https://github.com/klang/engine/pull/121')");
     await wait("document.querySelector('.pr-overview-heading h1')?.textContent.includes('Route worker')");
     await capture('pr-summary-stack-laptop');
     window.setSize(1280, 800);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     assert.equal(await js('window.generationCalls.length'), 1, 'Opening a stack or member does not generate a review');
     await click('Explanation');
     await wait("!!document.querySelector('.explanation-empty')");
@@ -374,10 +381,12 @@ void app.whenReady().then(async () => {
     await js("window.selectOption('[aria-label=\"Review scope\"]', 'https://github.com/klang/engine/pull/128')");
     await wait(`document.querySelector('.pr-summary-content').scrollTop>=${left - 20}`);
     window.setSize(540, 760);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await js("document.querySelector('.pr-summary-content').scrollTop=0");
     await capture('pr-summary-nine-pr-stack-narrow');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     window.setSize(1280, 800);
+    await wait(`innerWidth===${window.getContentSize()[0]}`);
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait("!!document.querySelector('.stack-overview')");
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
