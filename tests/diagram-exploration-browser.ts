@@ -6,6 +6,7 @@ import { EXPLORATION_FIXTURE } from './fixtures/diagram-exploration';
 import generated from './fixtures/architecture-generated.json';
 import { normalizeSvgIllustration } from '../lib/svg-illustration';
 import { validateSvgIllustrationInBrowser } from '../src/explainer-validation';
+import { waitSettled } from './workbench-ready';
 
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -83,6 +84,9 @@ void app.whenReady().then(async () => {
     }
     await click('Explore diagram');
     await wait("document.querySelectorAll('.diagram-entity-target').length===3");
+    // The view fits the canvas in a frame after the canvas is measured (and after a window resize settles); where the
+    // test clicks below is only right once that fit has run.
+    await waitSettled(win.webContents, 'diagram-explorer');
     await capture('fixture-expanded');
     const before = await js(
       "[...document.querySelectorAll('.react-flow__node-entity')].map(n=>[n.style.transform,n.style.width,n.style.height])"
@@ -90,9 +94,20 @@ void app.whenReady().then(async () => {
     const target = await js<{ x: number; y: number }>(
       `(()=>{const r=document.querySelector('[aria-label="Inspect Review"]').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`
     );
+    await js(
+      `window.lastPointerDown=null;addEventListener('pointerdown',e=>{window.lastPointerDown=[e.clientX,e.clientY,e.target.outerHTML.slice(0,200)]},{capture:true,once:true})`
+    );
     win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...target });
     win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...target });
-    await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Review'");
+    await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Review'").catch(
+      async (error: unknown) => {
+        // Where the click went, and where Review is now.
+        const state = await js(
+          `JSON.stringify({clicked:${JSON.stringify(target)},pointerDown:window.lastPointerDown,review:document.querySelector('[aria-label="Inspect Review"]')?.getBoundingClientRect(),at:document.elementFromPoint(${target.x},${target.y})?.outerHTML.slice(0,200),settled:window.__gnosisSettled?.settled('diagram-explorer')})`
+        ).catch(String);
+        throw Error(`${(error as Error).message}\n${String(state)}`);
+      }
+    );
     await wait("[...document.querySelectorAll('.react-flow__node-entity')].every(n=>n.style.visibility==='visible')");
     await click('Inspect connection: Read file');
     await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Read file'");

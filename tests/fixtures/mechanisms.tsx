@@ -15,6 +15,7 @@ import { normalizeSvgIllustration } from '../../lib/svg-illustration';
 import { SvgIllustration } from '../../components/SvgIllustration';
 import '../../src/globals.css';
 import { applyFixtureTheme } from './fixture-theme';
+import { installSettledRegistry } from '../../lib/test-settled';
 import './mechanisms.css';
 type Example = {
   id: string;
@@ -250,4 +251,6 @@ function Gallery() {
 }
 const root = document.getElementById('root');
 applyFixtureTheme();
+// The browser checks wait on settled keys (lib/test-settled.ts).
+installSettledRegistry();
 if (root) createRoot(root).render(<Gallery />);

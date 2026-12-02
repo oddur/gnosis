@@ -947,20 +947,30 @@ export function WorkflowGraphView({
     const element = canvas.current;
     if (!element) return;
     // The graph re-fits to the canvas once a window resize settles, not on every step of the drag.
+    // State changes wait for the next frame, outside the observer's delivery: a render they start can resize an observed
+    // element, and inside the delivery that is a ResizeObserver loop error. Unchanged sizes change nothing.
+    let frame = 0;
     const observer = settledObserver((entries) => {
       const entry = entries.find((item) => item.target === element);
-      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0) {
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0)
         observedSize.current = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
-        setCanvasSize(observedSize.current);
-      }
-      const bounds = canvasBounds();
-      if (bounds) setFitSize(`${bounds.width}x${bounds.height}`);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const size = observedSize.current;
+        if (size) setCanvasSize((previous) => (previous === size ? previous : size));
+        const bounds = canvasBounds();
+        const fit = bounds ? `${bounds.width}x${bounds.height}` : '';
+        if (fit) setFitSize((previous) => (previous === fit ? previous : fit));
+      });
     });
     observer.observe(element);
     // The check detail can overlay the canvas; it opens, closes and resizes without the canvas changing size.
     const detail = element.closest('.checks-panes')?.querySelector('.check-detail');
     if (detail) observer.observe(detail);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, []);
   const [flow, setFlow] = useState<ReactFlowInstance<JobNode>>();
   const selectedNode = graph?.nodes.find((node) => selectedId && node.jobs.some((job) => job.checkId === selectedId));
