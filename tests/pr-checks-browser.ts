@@ -390,6 +390,64 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[role=dialog]').textContent.includes('All reruns requested')");
     assert.deepEqual(await js('window.bulkCalls.map(r=>r.id)'), ['check:21', 'check:22', 'check:22']);
     await click('Done');
+    // Estimates from past runs (lib/check-estimates.ts). Start times are set from the page's clock when the checks
+    // arrive, so no time has to pass: 2 of 8 minutes in reads "~6 min left" for the next minute, 13 minutes in is past
+    // 1.5 × 8, and a queued job only says Queued.
+    await js(`(()=>{
+      const snapshot=[...window.checksFixture.snapshots.values()][0];
+      const repo=new URL(snapshot.url).pathname.split('/').slice(0,3).join('/');
+      const base=snapshot.checks[0];
+      const now=Date.now();
+      const usual=[480000,480000,480000,480000,480000];
+      window.historyReads=[];
+      window.electronAPI.getCheckHistory=async request=>{
+        window.historyReads.push(request);
+        return {77:{checkedAt:now,branch:{'Browser (ubuntu-latest N/5)':usual,'Unit tests':usual,'Package':usual}}};
+      };
+      const actions=(id,name,status,startedAt)=>({...base,id:'check:'+id,databaseId:id,kind:'check',provider:'GitHub Actions',name,status,conclusion:null,
+        startedAt,completedAt:null,url:'https://github.com'+repo+'/actions/runs/500/job/'+id,workflowRun:{id:500,workflowId:77,event:'pull_request'}});
+      window.syncFixture.emit({kind:'checks',url:snapshot.url,value:{...snapshot,checkedAt:Date.now()+10000,checks:[
+        actions(50,'Browser (ubuntu-latest 2/5)','in_progress',new Date(now-120000).toISOString()),
+        actions(51,'Unit tests','in_progress',new Date(now-13*60000).toISOString()),
+        actions(52,'Package','queued',null),
+        {...base,id:'status:53',databaseId:0,kind:'status',provider:'Buildkite',name:'Buildkite / e2e',status:'in_progress',conclusion:null,
+          startedAt:new Date(now-60000).toISOString(),completedAt:null,url:'https://buildkite.com/acme/e2e/builds/1',workflowRun:undefined},
+      ]}});
+    })()`);
+    await wait("document.querySelector('.checks-remaining')?.textContent==='Checks: ~6 min left'");
+    await js(
+      "(()=>{const b=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent.startsWith('Checks'));b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()"
+    );
+    const row = (name: string) =>
+      `[...document.querySelectorAll('.check-row')].find(b=>b.querySelector('strong')?.textContent===${JSON.stringify(name)})`;
+    await wait(`${row('Browser (ubuntu-latest 2/5)')}?.textContent.includes('~6 min left')`);
+    assert.ok(await js(`!!${row('Browser (ubuntu-latest 2/5)')}.querySelector('.check-estimate-bar')`), 'A running job shows its progress bar');
+    assert.ok(
+      await js(`${row('Unit tests')}?.textContent.includes('taking longer than usual (usually 8 min)')`),
+      'A job past 1.5 times its estimate says it is taking longer than usual'
+    );
+    assert.ok(await js(`!${row('Unit tests')}.querySelector('.check-estimate-bar')`));
+    assert.ok(await js(`${row('Package')}?.textContent.includes('Queued') && !${row('Package')}.querySelector('.check-estimate')`), 'A queued job says Queued, with no estimate');
+    assert.ok(!(await js<boolean>(`${row('Package')}.textContent.includes('left')`)), 'A queued job has no countdown');
+    assert.ok(await js(`!${row('Buildkite / e2e')}.querySelector('.check-estimate')`), 'An external status has no estimate');
+    // The detail shows the same estimate.
+    await js(`${row('Browser (ubuntu-latest 2/5)')}.click()`);
+    await wait("document.querySelector('.check-detail-header h2')?.textContent==='Browser (ubuntu-latest 2/5)'");
+    await wait("document.querySelector('.check-detail-header .check-estimate')?.textContent==='~6 min left'");
+    // A status clock tick re-renders the estimate without asking for history again.
+    const reads = await js<number>('window.historyReads.length');
+    assert.ok(reads >= 1);
+    await js("window.__renderCounts={};window.__countRenders=true;window.dispatchEvent(new Event('focus'))");
+    await wait('(window.__renderCounts.CheckEstimate ?? 0) > 0');
+    await js('window.__countRenders=false');
+    assert.equal(await js('window.historyReads.length'), reads, 'Clock ticks never read history');
+    await capture('estimates-light');
+    await js("document.documentElement.classList.add('dark')");
+    await resize(620, 900);
+    assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
+    await capture('estimates-narrow-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    await resize(1280, 800);
     console.log('PR Checks browser checks passed');
     win.destroy();
     app.exit(0);

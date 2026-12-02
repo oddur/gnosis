@@ -158,6 +158,18 @@ Checks shows the CI results for the PR's last commit.
 3. Select a check to see its steps and its annotations. For a GitHub Actions job, select **Load log** to read the log. Gnosis shows the first 2 MB; open GitHub for the complete log.
 4. To run failed jobs again, select **Re-run failed jobs**. You must have write access to the repository.
 
+### How long a running check will take
+
+For a running GitHub Actions job, Gnosis estimates the time that is left, for example "~6 min left", and shows a thin progress bar under it. The PR header shows the longest time left of all running jobs, for example "Checks: ~12 min left". Select it to open Checks.
+
+- Gnosis uses runs on the PR's branch in the PR's own repository. If there are fewer than 3 runs of the job, it uses runs on the repository's default branch. Cancelled runs do not count.
+- Each shard of a matrix job has its own history. For example, "Browser (windows-latest 3/5)" uses its own runs. If a shard has fewer than 3 runs, Gnosis uses the runs of all "Browser (windows-latest N/5)" shards together.
+- The time starts when the job starts, not when it is queued. A queued job shows **Queued** and no estimate: GitHub does not say if it waits for a runner, an approval or another run.
+- When a job runs more than 1.5 times longer than its estimate, it shows "taking longer than usual (usually 8 min)". The job may be stuck.
+- A job with fewer than 3 successful runs, and checks from other services than GitHub Actions, show no estimate.
+
+Gnosis reads the run history of a workflow from GitHub at most once an hour for each branch, and saves it on your computer. While a check runs, the estimate does not make more requests to GitHub.
+
 <DocShot
   name="pr-checks"
   alt="The Checks tab in Graph view. Workflow jobs are boxes, with lines between the jobs that depend on each other. A failed job is marked in red."

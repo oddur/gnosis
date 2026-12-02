@@ -1,4 +1,7 @@
 import { LoadingState, LoadingIndicator } from './LoadingState';
+import { CheckEstimate } from './CheckEstimate';
+import { checkEstimate } from '../lib/check-estimates';
+import { currentCheckValues, useCheckHistory } from '../lib/use-check-history';
 import { SubjectIcon } from './SubjectIcon';
 import { checkGroupIcons } from '../lib/interface-icons';
 import { preferredChecksView, rememberChecksView, type ChecksView } from '../lib/checks-view';
@@ -49,9 +52,12 @@ export function PrChecksView({
   focus,
   onSource,
   stateKey,
+  active = true,
 }: {
   subject: ReviewSubject;
   stateKey?: string;
+  /** Whether Checks is the open tab. Estimates read run history only then. */
+  active?: boolean;
   values: Partial<Record<string, PrChecks>>;
   errors: Partial<Record<string, string>>;
   busy: boolean;
@@ -294,6 +300,9 @@ export function PrChecksView({
     selected.snapshot.headSha === snapshot.headSha &&
     selected.check.id === check.id;
   const counts = checkCounts(subject.members.flatMap((m) => values[m.url]?.checks ?? []));
+  // Estimates show only for an open PR's checks on its current head, as the header's do.
+  const estimated = currentCheckValues(subject, values);
+  const history = useCheckHistory(subject, estimated, active);
   async function loadLog() {
     if (!selected) return;
     const token = operation.current;
@@ -518,6 +527,9 @@ export function PrChecksView({
                           >
                             {snapshot && awaitingCheck(snapshot, check) ? 'Rerun requested' : checkLabel(check)}
                           </span>
+                          {snapshot && estimated[member.url] === snapshot && !awaitingCheck(snapshot, check) && (
+                            <CheckEstimate check={check} estimate={checkEstimate(check, history[member.url])} />
+                          )}
                         </small>
                       </span>
                       <span className="check-duration">
@@ -625,6 +637,14 @@ export function PrChecksView({
                       displayedCheck.status === 'completed' &&
                       checkDuration(displayedCheck) &&
                       ` · ${checkDuration(displayedCheck)}`}
+                    {!requested &&
+                      !stale &&
+                      estimated[selected.snapshot.url]?.headSha === selected.snapshot.headSha && (
+                        <CheckEstimate
+                          check={displayedCheck}
+                          estimate={checkEstimate(displayedCheck, history[selected.snapshot.url])}
+                        />
+                      )}
                   </p>
                 </div>
                 {selected.check.url && (
