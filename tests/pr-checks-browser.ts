@@ -443,13 +443,11 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.historyReads.length'), reads, 'Clock ticks never read history');
     await capture('estimates-light');
     await js("document.documentElement.classList.add('dark')");
-    win.setContentSize(620, 900);
-    await wait('innerWidth===620');
+    await resize(620, 900);
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await capture('estimates-narrow-dark');
     await js("document.documentElement.classList.remove('dark')");
-    win.setContentSize(1280, 800);
-    await wait('innerWidth===1280');
+    await resize(1280, 800);
     console.log('PR Checks browser checks passed');
     win.destroy();
     app.exit(0);
