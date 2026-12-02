@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -23,31 +23,26 @@ void app.whenReady().then(async () => {
   /** The Explanation's scroll position and each topic's place, height and whether it renders. */
   const layout = `JSON.stringify([document.querySelector('.explanation-document')?.scrollTop,innerWidth,...[...document.querySelectorAll('[data-explanation-section]')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.top),Math.round(r.height),e.checkVisibility({contentVisibilityAuto:true})]})])`;
   /**
-   * A probe each steady() call installs afresh, after its action: a ResizeObserver on the document and every topic (it
-   * hears content-visibility and blocks that resize), and the document's scroll events. A new observer always delivers
-   * once, in the first rendering after it is created, so `delivered` proves the page has laid out since the action.
-   * `quiet` is then true once a rendered frame has passed with no resize or scroll after the last one it heard.
+   * A probe each steady() call installs afresh, after its action: a ResizeObserver on the document. A new observer always
+   * delivers once, in the first rendering after it is created, so `delivered` proves the page has laid out since the
+   * action, with its scroll anchoring and content-visibility updates.
    */
   const installProbe = `(()=>{window.layoutProbe?.stop();const d=document.querySelector('.explanation-document');if(!d)return false;
-    let frame=0,id=0;const probe={delivered:false,changed:0};
-    const changed=()=>{probe.changed=frame};
-    const observer=new ResizeObserver(()=>{probe.delivered=true;changed()});observer.observe(d);
-    d.querySelectorAll('[data-explanation-section]').forEach(s=>observer.observe(s));d.addEventListener('scroll',changed,{passive:true});
-    // timing-ok: measure (counts rendered frames since the last change; it waits on nothing by itself)
-    const tick=()=>{frame++;id=requestAnimationFrame(tick)};id=requestAnimationFrame(tick);
-    probe.quiet=()=>probe.delivered&&frame-probe.changed>=1;
-    probe.stop=()=>{observer.disconnect();d.removeEventListener('scroll',changed);cancelAnimationFrame(id)};window.layoutProbe=probe;return true})()`;
+    const probe={delivered:false};const observer=new ResizeObserver(()=>{probe.delivered=true});observer.observe(d);
+    probe.stop=()=>observer.disconnect();window.layoutProbe=probe;return true})()`;
   /**
    * Waits until the Explanation is at rest after an action: no section jump or position restore still moving it
-   * (settled keys from ExplanationReader and useExplanationScroll), the page has laid out since, and nothing has
-   * resized or scrolled in the frame after. Read positions after this, not after a sleep.
+   * (settled keys from ExplanationReader and useExplanationScroll), the page has laid out since, and the sections and
+   * diffs near the view have taken their real heights with every resize delivered (lib/diff-heights.ts). Read positions
+   * after this, not after a sleep.
    */
   const steady = async (label: string) => {
     try {
       await waitSettled(win.webContents, 'explanation-navigation');
       await waitSettled(win.webContents, 'explanation-scroll');
       if (!(await js<boolean>(installProbe))) throw Error('no Explanation document');
-      await wait('window.layoutProbe.quiet()');
+      await wait('window.layoutProbe.delivered');
+      await waitDiffLayout(win.webContents);
     } catch (error) {
       throw Error(`The layout did not come to rest ${label}: ${(error as Error).message}`);
     }

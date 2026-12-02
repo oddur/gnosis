@@ -40,6 +40,19 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
   throw new Error(`'${key}' did not settle within ${timeoutMs / 1000}s: ${String(reason)}\n${await pageDump(contents)}`);
 }
 
+/** The settled keys of what moves a diff's layout: heights near the view, stream rows, pinned headers, jumps, holds. */
+export const DIFF_LAYOUT_KEYS = ['diff-heights', 'diff-stream', 'diff-stream-anchor', 'pinned-headers', 'changes-jump', 'explanation-navigation', 'explanation-scroll'];
+
+/**
+ * Waits until every key in `keys` that the page has registered is settled in the same read, then a read of the layout
+ * holds: the diffs near the view have their real heights (lib/diff-heights.ts) and nothing is moving them. Waiting on
+ * the keys one by one could pass a key that a later one unsettles again. On the hang backstop it prints each key's reason.
+ */
+export async function waitDiffLayout(contents: WebContents, keys: readonly string[] = DIFF_LAYOUT_KEYS, timeoutMs = 15_000): Promise<void> {
+  const reasons = `(()=>{const r=window.__gnosisSettled;if(!r)return 'the page did not install the settled registry';const open=${JSON.stringify(keys)}.filter(k=>r.checks.get(k)?.size).map(k=>[k,r.settled(k)]).filter(([,v])=>v!==true);return open.length?JSON.stringify(open):true})()`;
+  await waitFor(contents, `${reasons}===true`, { timeoutMs, label: `the diff layout to settle (${keys.join(', ')})`, dump: reasons });
+}
+
 const loadTimeoutMs = 60_000;
 
 /** loadURL did not settle or could not connect, or the fixture never rendered after it did. */

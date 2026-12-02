@@ -254,11 +254,39 @@ void test('review submission waits for draft removal and recovers after a failed
     await update(() => { button('Submit review').click(); });
     assert.deepEqual(submitted, [['retained']], 'the removed draft must not be posted');
   } finally {
+    // Radix restores focus in a timer when it unmounts. Keep the DOM globals until the timers the unmount set have run
+    // (or were cleared).
+    const timers = new Map<unknown, () => void>();
+    const settled: Promise<void>[] = [];
+    const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
+    globalThis.setTimeout = ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      let done = () => {};
+      settled.push(new Promise<void>(resolve => (done = resolve)));
+      const id = realSetTimeout(() => {
+        try {
+          callback(...args);
+        } finally {
+          done();
+        }
+      }, ms);
+      timers.set(id, done);
+      return id;
+    }) as typeof setTimeout;
+    globalThis.clearTimeout = ((id?: Parameters<typeof clearTimeout>[0]) => {
+      realClearTimeout(id);
+      timers.get(id)?.();
+    }) as typeof clearTimeout;
+    try {
+      act(() => {
+        root.unmount();
+      });
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
     await act(async () => {
-      root.unmount();
-      // Radix restores focus in a timer; keep the DOM globals until it finishes.
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await Promise.all(settled);
     });
+    globalThis.clearTimeout = realClearTimeout;
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);

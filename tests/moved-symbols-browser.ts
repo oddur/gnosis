@@ -220,23 +220,16 @@ void app.whenReady().then(async () => {
     // ── A note sits right above its symbol: after deleted rows, and on a hunk's first row (#111) ──
     /**
      * A note's box and how far its bottom is above its symbol's first line (0 when right above it, negative when
-     * below), once both are on screen and the layout holds across two reads.
+     * below), once both are on screen and the diffs around them have taken their real heights (lib/diff-heights.ts).
      */
     const placed = async (path: string, note: string, type: string, line: string) => {
-      const read = () =>
-        js<string>(
-          `(()=>{const s=document.querySelector(${JSON.stringify(row(path))});const n=window.deepAll('[data-move-note]',s).find(n=>n.textContent.includes(${JSON.stringify(note)}));const l=window.deepAll('[data-line]',s).find(e=>e.dataset.lineType===${JSON.stringify(type)}&&e.textContent.includes(${JSON.stringify(line)}));if(!n||!l)return '';const b=n.getBoundingClientRect(),r=l.getBoundingClientRect();if(!b.height||!r.height)return '';return JSON.stringify({lines:Math.round(b.height/parseFloat(getComputedStyle(n).minHeight)),gap:Math.round(r.top-b.bottom),bottom:Math.round(b.bottom),left:Math.round(b.left),right:Math.round(b.right),row:Math.round(s.getBoundingClientRect().left+s.getBoundingClientRect().width/2)})})()`
-        );
-      let last = '';
-      for (let i = 0; i < 300; i++) {
-        const now = await read();
-        if (now && now === last)
-          return JSON.parse(now) as { lines: number; gap: number; bottom: number; left: number; right: number; row: number };
-        last = now;
-        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
-        await sleep(40);
-      }
-      throw Error(`${path}: "${note}" never settled above "${line}"`);
+      const read = `(()=>{const s=document.querySelector(${JSON.stringify(row(path))});const n=window.deepAll('[data-move-note]',s).find(n=>n.textContent.includes(${JSON.stringify(note)}));const l=window.deepAll('[data-line]',s).find(e=>e.dataset.lineType===${JSON.stringify(type)}&&e.textContent.includes(${JSON.stringify(line)}));if(!n||!l)return '';const b=n.getBoundingClientRect(),r=l.getBoundingClientRect();if(!b.height||!r.height)return '';return JSON.stringify({lines:Math.round(b.height/parseFloat(getComputedStyle(n).minHeight)),gap:Math.round(r.top-b.bottom),bottom:Math.round(b.bottom),left:Math.round(b.left),right:Math.round(b.right),row:Math.round(s.getBoundingClientRect().left+s.getBoundingClientRect().width/2)})})()`;
+      await wait(`!!${read}`);
+      await settle();
+      await waitSettled(win.webContents, 'diff-heights');
+      const now = await js<string>(read);
+      if (!now) throw Error(`${path}: "${note}" or "${line}" left the screen once the layout settled`);
+      return JSON.parse(now) as { lines: number; gap: number; bottom: number; left: number; right: number; row: number };
     };
     const layout = async (key: 'u' | 's') => {
       await js(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},bubbles:true}))`);

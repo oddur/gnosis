@@ -2,7 +2,7 @@
 // The check walks the queue destinations, a briefing, multi-selection, every PR section, Settings and
 // a delayed load, records getBoundingClientRect for the shared chrome, and compares the positions that
 // must not move. GNOSIS_LAYOUT_AUDIT=1 records every measurement without failing, for audits.
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, waitDiffLayout, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -32,25 +32,19 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}`);
   };
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   /**
-   * Waits until `expression` gives the same value (as JSON) over three frames in a row, and returns it: the layout it
-   * reads has stopped moving. In place of a fixed sleep before measuring, which a slow runner can outlast (#447).
+   * Reads `expression` once the page has come to rest after the last input (#447), instead of reading until the value
+   * holds still over three frames, which guesses how long the layout takes:
+   * - the page has rendered since: a new ResizeObserver delivers once, in the first rendering after it is created, after
+   *   that rendering's frame callbacks. So a focus or layout change the input queued for the next frame has happened;
+   * - fonts are in, and no open or close animation or transition runs (waitForStill);
+   * - every settled key the page registered for its lists and diffs is settled (waitDiffLayout).
    */
-  const steady = async <T = unknown>(expression: string, tries = 250): Promise<T> => {
-    let last: string | undefined;
-    let same = 0;
-    for (let i = 0; i < tries; i++) {
-      const value = await js<T>(`(async()=>{await ${frames};return ${expression}})()`);
-      const now = JSON.stringify(value);
-      if (now === last) {
-        if (++same >= 2) return value;
-      } else {
-        last = now;
-        same = 0;
-      }
-    }
-    throw Error(`Never steady: ${expression}\nlast: ${last}`);
+  const steady = async <T = unknown>(expression: string): Promise<T> => {
+    await js('new Promise(r=>{const o=new ResizeObserver(()=>{o.disconnect();r(true)});o.observe(document.documentElement)})');
+    await waitForStill(win.webContents);
+    await waitDiffLayout(win.webContents, [...DIFF_LAYOUT_KEYS, 'queue-list', 'feedback-timeline', 'crumbs-fit']);
+    return js<T>(expression);
   };
   // Inputs sent, and (window.__inputs: their pointerup or keyup) handled: input and scripts reach the page on separate channels, and input can
   // come later on a busy runner, so a check made after input waits until the page has handled it.

@@ -215,7 +215,8 @@ void app.whenReady().then(async () => {
     app.exit(0);
   } catch (error) {
     console.error(error, errors.join('\n'));
-    await sleep(1500);
+    // Exit once the error has reached the log: a write's callback runs when the stream has flushed it.
+    await new Promise<void>((resolve) => process.stderr.write('', () => resolve()));
     app.exit(1);
   }
 });

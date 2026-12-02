@@ -173,18 +173,27 @@ void test('mapBounded starts nothing after the first failure and waits for what 
   const started: number[] = [];
   let running = 0;
   const done: number[] = [];
-  await assert.rejects(
-    mapBounded([0, 1, 2, 3, 4, 5, 6, 7], 2, async (n) => {
-      started.push(n);
-      running++;
-      await new Promise((resolve) => setTimeout(resolve, n === 0 ? 1 : 10));
-      running--;
-      if (n === 0) throw new Error('first');
-      done.push(n);
-      return n;
-    }),
-    /first/
-  );
+  // Each item runs until the test releases it: item 0 fails while item 1 is still running.
+  const release = new Map<number, () => void>();
+  const call = mapBounded([0, 1, 2, 3, 4, 5, 6, 7], 2, async (n) => {
+    started.push(n);
+    running++;
+    await new Promise<void>((resolve) => release.set(n, resolve));
+    running--;
+    if (n === 0) throw new Error('first');
+    done.push(n);
+    return n;
+  });
+  let rejected = false;
+  const outcome = assert.rejects(call, /first/).then(() => (rejected = true));
+  // Both workers start their first item synchronously.
+  assert.deepEqual(started, [0, 1]);
+  release.get(0)?.();
+  // Every microtask the failure sets off runs before the next turn of the event loop: item 0's worker has seen it.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(rejected, false, 'the call waits for item 1, which is still running');
+  release.get(1)?.();
+  await outcome;
   assert.deepEqual(started, [0, 1], 'no item starts after the failure');
   assert.equal(running, 0, 'the item already running finished before the call rejected');
   assert.deepEqual(done, [1]);

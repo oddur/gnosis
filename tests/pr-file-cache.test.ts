@@ -153,22 +153,26 @@ void test('A read in flight when its PR is forgotten answers its caller and keep
 
 void test('A reveal does not wait behind a background after-side read; a background read joins a reveal', async () => {
   const modes: unknown[] = [];
+  // Each read stays in flight until the test releases it.
+  const releases: (() => void)[] = [];
   const cache = createPrFileCache(
     () => Promise.resolve(value),
     32_000_000,
     async (_request, background) => {
       modes.push(background);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await new Promise<void>((resolve) => releases.push(resolve));
       return value.after;
     }
   );
   const scope = cache.readAfter(request, true);
   const reveal = cache.readAfter(request);
   assert.notEqual(scope, reveal, 'The reveal sends its own read; main joins the two');
+  for (const release of releases.splice(0)) release();
   await Promise.all([scope, reveal]);
   const other = { ...request, path: 'src/other.ts' };
   const first = cache.readAfter(other);
   assert.equal(cache.readAfter(other, true), first, 'A background read joins a pending reveal');
+  for (const release of releases.splice(0)) release();
   await first;
   assert.deepEqual(modes, [true, false, false]);
 });

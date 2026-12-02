@@ -257,3 +257,34 @@ void test('followScrollAnchor without untilSettled follows while its time lasts'
     page.restore();
   }
 });
+
+void test("heightsUnsettled: settled once the parts near the view are drawn, unskipped and delivered at their heights", async () => {
+  const { heightsUnsettled } = await import('../lib/diff-heights');
+  const view = { top: 100, bottom: 700 };
+  const part = (name: string, top: number, height: number, more: Partial<import('../lib/diff-heights').HeightPart> = {}) => ({
+    name,
+    top,
+    bottom: top + height,
+    rendered: true,
+    skipped: false,
+    drawing: false,
+    height,
+    delivered: height,
+    ...more,
+  });
+  assert.equal(heightsUnsettled(view, [part('a', 0, 400), part('b', 400, 400)]), undefined);
+  // A part seen for the first time waits for its first delivery; one whose height changed waits for that delivery.
+  assert.match(heightsUnsettled(view, [part('a', 0, 400, { delivered: undefined })]) ?? '', /a has not had its first resize/);
+  assert.match(heightsUnsettled(view, [part('a', 0, 900, { delivered: 480 })]) ?? '', /a is 900px tall, and the resize from 480px/);
+  // A slice or diff host that has not drawn yet, within a viewport of the view.
+  assert.match(heightsUnsettled(view, [part('slice', 1200, 300, { drawing: true })]) ?? '', /slice has not drawn its diff yet/);
+  // Content-visibility placeholders count on screen only: the browser decides how far beyond it to draw.
+  assert.match(heightsUnsettled(view, [part('group', 650, 480, { skipped: true })]) ?? '', /group is on screen with its contents still skipped/);
+  assert.equal(heightsUnsettled(view, [part('group', 750, 480, { skipped: true })]), undefined);
+  // Far from the view, hidden, or inside skipped content: nothing to wait for.
+  assert.equal(heightsUnsettled(view, [part('far', 1400, 300, { drawing: true, delivered: undefined })]), undefined);
+  assert.equal(heightsUnsettled(view, [part('above', -900, 300, { drawing: true })]), undefined);
+  assert.equal(heightsUnsettled(view, [part('hidden', 200, 300, { rendered: false, delivered: undefined, drawing: true })]), undefined);
+  // A change under half a pixel is rounding, not a resize.
+  assert.equal(heightsUnsettled(view, [part('a', 0, 400.3, { delivered: 400 })]), undefined);
+});

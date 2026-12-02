@@ -14,7 +14,43 @@ import { groupSubjects, type ReviewMember, type WorkbenchQueue } from '../lib/wo
 import { stampQueue } from '../lib/workbench-revision';
 import { queueDelta } from '../lib/workbench-delta';
 import { DEFAULT_CLAUDE_MODEL } from '../lib/models';
-import { mainLoopReport, mainSpan, resetMainLoopReport, startMainLoopMonitor } from '../src/main-blocking';
+import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
+import { mainLoopReport, mainSpan, resetMainLoopReport, startMainLoopMonitor, type MainLoopHost } from '../src/main-blocking';
+
+/**
+ * The monitor on the real clocks, with a detector whose turns the test can wait for. The detector closes a measuring
+ * window on each turn, so waiting for a turn after a piece of work measures that work on its own, however late the
+ * runner fires the detector's timer.
+ */
+function watchedMonitor() {
+  let turns = 0;
+  let waiting: { after: number; resolve: () => void }[] = [];
+  const host: MainLoopHost = {
+    now: () => performance.now(),
+    timeOrigin: performance.timeOrigin,
+    wall: () => Date.now(),
+    every(ms, tick) {
+      // Not unref'd: a test awaits its turns. The monitor's stop clears it.
+      const timer = setInterval(() => {
+        tick();
+        turns++;
+        const ready = waiting.filter((w) => turns > w.after);
+        waiting = waiting.filter((w) => turns <= w.after);
+        for (const w of ready) w.resolve();
+      }, ms);
+      return () => clearInterval(timer);
+    },
+    histogram: () => monitorEventLoopDelay({ resolution: 10 }),
+    profiler: () => {
+      throw new Error('This test runs no sampler.');
+    },
+    gc: true,
+  };
+  const stop = startMainLoopMonitor({ host });
+  /** Resolves after the detector's next turn, which measures everything that ran before it. */
+  const turned = () => new Promise<void>((resolve) => waiting.push({ after: turns, resolve }));
+  return { stop, turned };
+}
 
 /**
  * Main's share of background sync on a large queue (#345): 540 PRs with 4 KB descriptions and 649 muted PRs. For each
@@ -33,7 +69,7 @@ const member = (n: number, description = 4_000): ReviewMember => ({
 
 void test('background changes on a large queue never block the main event loop for 100 ms', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-main-sync-'));
-  const stop = startMainLoopMonitor();
+  const { stop, turned } = watchedMonitor();
   try {
     const subjects = groupSubjects(Array.from({ length: 540 }, (_, i) => member(i + 1)));
     const muted = Array.from({ length: 649 }, (_, i) => ({ seq: i, member: member(10_000 + i), mutedAt: new Date(now).toISOString() }));
@@ -57,7 +93,8 @@ void test('background changes on a large queue never block the main event loop f
     });
     let held: WorkbenchQueue = service.snapshot();
     const sizes: number[] = [];
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The detector has measured the setup; the report starts after it.
+    await turned();
     resetMainLoopReport();
     for (let round = 1; round <= 15; round++) {
       // Six PRs changed on GitHub; main stamps the queue it builds.
@@ -76,7 +113,8 @@ void test('background changes on a large queue never block the main event loop f
         sizes.push(v8.serialize(delta).length);
       });
       held = changed;
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      // Each change is measured on its own: the detector turns between them, as the sync's changes arrive apart.
+      await turned();
     }
     const { longTasks, eventLoopDelay } = mainLoopReport();
     const worst = Math.max(0, ...longTasks.map((t) => t.duration));
@@ -97,7 +135,7 @@ void test('background changes on a large queue never block the main event loop f
  */
 void test('discovery batches on a queue of 3,000 PRs never block the main event loop for 100 ms', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-main-discovery-'));
-  const stop = startMainLoopMonitor();
+  const { stop, turned } = watchedMonitor();
   try {
     // Stacks of up to four PRs across 30 repositories, as a monorepo team's queue has.
     const saved = Array.from({ length: 3000 }, (_, i): ReviewMember => {
@@ -140,7 +178,7 @@ void test('discovery batches on a queue of 3,000 PRs never block the main event 
       client: () => client, history: () => [], preferences: () => ({ ...prefs }),
     });
     service.snapshot();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await turned();
     resetMainLoopReport();
     await service.queue(true);
     const { longTasks } = mainLoopReport();

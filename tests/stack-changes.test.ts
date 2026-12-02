@@ -393,7 +393,7 @@ void test('combined comment counts and discussions share rename mapping and reta
 });
 
 void test('an interactive reader promotes shared stack work without restarting member loads', async () => {
-  const { githubPriority, withGitHubPriority } = await import('../lib/github-scheduler');
+  const { githubPriority, githubPriorityScope, withGitHubPriority } = await import('../lib/github-scheduler');
   const f = fixture();
   let release: () => void = () => {};
   const gate = new Promise<void>((resolve) => {
@@ -401,9 +401,12 @@ void test('an interactive reader promotes shared stack work without restarting m
   });
   let reads = 0;
   const priorities: string[] = [];
+  // Each member read's priority scope, so the test sees when a joining reader promotes it.
+  const scopes: ReturnType<typeof githubPriorityScope>[] = [];
   const service = createStackChangesService({
     manifest: async (_client, url, _refresh, _options, signal) => {
       reads++;
+      scopes.push(githubPriorityScope());
       await gate;
       signal?.throwIfAborted();
       priorities.push(githubPriority());
@@ -411,10 +414,11 @@ void test('an interactive reader promotes shared stack work without restarting m
     },
   });
   const background = withGitHubPriority('background', () => service.read(f.client, subject));
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  const state = () => ({ reads, priorities: scopes.map((scope) => githubPriority(scope)) });
+  await waitUntil(() => reads === 2, 'the background read to start both member reads', state);
   const foreground = withGitHubPriority('interactive', () => service.read(f.client, subject));
-  // read() looks up the persistent cache before joining the pending operation.
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  // read() looks up the persistent cache before joining the pending operation; joining promotes the member reads.
+  await waitUntil(() => scopes.every((scope) => githubPriority(scope) === 'interactive'), 'the interactive reader to join', state);
   release();
   const [first, second] = await Promise.all([background, foreground]);
   assert.equal(first, second);

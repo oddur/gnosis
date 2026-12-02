@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { assertPerf, perfBudget } from './perf-budget';
@@ -221,18 +221,25 @@ void app.whenReady().then(async () => {
     await js(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${JSON.stringify(name)}).click()`);
     await released();
   };
-  /** Aims `step` (a page function returning how far off its target is, after moving there) again, once the view has
-   * settled each time, until it is on target three times running: files above mount and settle their heights as they
-   * come near. */
-  const aim = async (step: string, tries = 80) => {
-    for (let i = 0, still = 0; i < tries && still < 3; i++) {
-      const off = await js<number>(step);
+  /**
+   * Aims `step` (a page function that moves to its target and returns how far off it was) once the diffs around the
+   * view have taken their real heights, then checks that it landed. Files above mount and take their real heights as
+   * they come near (a topic's file groups are content-visibility: auto), so the layout is waited for, not a number of
+   * aims: once it has settled (lib/diff-heights.ts), a target that still moves is a layout shift to fix in the app.
+   */
+  const aim = async (step: string, scroller: string) => {
+    const layout = async () => {
       await settle();
-      // A topic's file groups are content-visibility: auto, and one that comes near takes its real height at the next
-      // rendering update, moving what is below it: a still read comes after one.
-      if (onTopic) await js('new Promise(r=>requestAnimationFrame(()=>r(true)))');
-      still = Math.abs(off) > 1 ? 0 : still + 1;
-    }
+      await waitDiffLayout(win.webContents);
+    };
+    await layout();
+    await js<number>(step);
+    await layout();
+    const off = await js<number>(step);
+    // A target the scroller cannot reach (it is at either end) stays off by what it cannot scroll.
+    const atEnd = await js<boolean>(`(s=>s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1)(window.q(${JSON.stringify(scroller)}))`);
+    assert.ok(Math.abs(off) <= 1 || atEnd, `${step} is ${Math.round(off)}px off its target after the layout settled`);
+    if (Math.abs(off) > 1) await layout();
   };
   /** Scrolls the line with `text` to right under the pinned headers, until it holds still. */
   const pinAt = async (root: string, scroller: string, text: string, deleted = false) => {
@@ -241,7 +248,7 @@ void app.whenReady().then(async () => {
     await wait(`!!window.lineRow(${JSON.stringify(root)},${JSON.stringify(text)},${deleted})`);
     await js(`window.pinNear(${args})`);
     await settle();
-    await aim(`window.pinStep(${args})`);
+    await aim(`window.pinStep(${args})`, scroller);
   };
   /** One scroll from a file's top at the bottom of the view straight to `text` under the pinned headers (arriveStart). */
   const arrive = async (root: string, scroller: string, text: string) => {
@@ -250,15 +257,15 @@ void app.whenReady().then(async () => {
     if (!onTopic) await released();
     await js(`window.arriveStart(${at})`);
     await settle();
-    await aim(`window.arriveEdge(${at})`, 20);
+    await aim(`window.arriveEdge(${at})`, scroller);
     await js(`window.arriveFrom(${JSON.stringify(root)})`);
-    // Files above may change height as they come near: aim again, in single moves, until the line holds still.
-    await aim(`window.arriveStep(${at},${JSON.stringify(text)})`, 20);
+    // Files above may change height as they come near: aim once they have.
+    await aim(`window.arriveStep(${at},${JSON.stringify(text)})`, scroller);
     return js<{ before: number; line: number; under: number }>(`window.arrived(${at},${JSON.stringify(text)})`);
   };
   /** The centre of `selector` in a file's outline, with the file's top at the top of its scroller. */
   const center = async (root: string, selector: string, scroller: string) => {
-    await aim(`window.topStep(${JSON.stringify(root)},${JSON.stringify(scroller)})`, 40);
+    await aim(`window.topStep(${JSON.stringify(root)},${JSON.stringify(scroller)})`, scroller);
     return js<{ x: number; y: number }>(`window.centerOf(${JSON.stringify(root)},${JSON.stringify(selector)})`);
   };
   const STREAM = '.commit-diff-stream';
