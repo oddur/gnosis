@@ -1283,6 +1283,8 @@ export function PrChangesView({
       if (!treeSymbolLanguage(syntaxLanguage(path))) return [];
       const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
       const symbols = treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+      if (e.file.patch === undefined && e.file.symbols)
+        return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, definitions: e.file.symbols, outline: symbols?.state === 'ready' ? symbols.outline : undefined }];
       if (e.file.patch === undefined) {
         // A rename with no changes defines nothing new, and a deleted file nothing the new code could mean.
         if ((!e.file.additions && !e.file.deletions) || e.file.status === 'deleted') return [];

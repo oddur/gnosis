@@ -1,4 +1,5 @@
-import type { PrChanges } from './pr-changes';
+import type { PrChangeFile, PrChanges } from './pr-changes';
+import { patchDefinitions } from './patch-symbols';
 
 export const GITHUB_PR_FILE_LIMIT = 3000;
 export const INVENTORY_MEMORY_BYTES = 32 * 1024 * 1024;
@@ -36,6 +37,17 @@ export const RENDERER_EXPLANATION_ENTRIES = 12;
 /** A PR not read for this long leaves the renderer's caches. */
 export const RENDERER_IDLE_MS = 15 * 60 * 1000;
 
+/**
+ * What symbol links need of a patch that is about to be dropped: its changed definitions (lib/patch-symbols.ts), so the
+ * index reads the same from a large PR as from a small one. It travels with the file entry, so it goes when the patch
+ * would: a new revision or change is a new entry.
+ */
+function symbolsOf(file: PrChangeFile, patch: string): Pick<PrChangeFile, 'symbols'> {
+  const path = file.status === 'deleted' ? (file.previousPath ?? file.path) : file.path;
+  const symbols = patchDefinitions(patch, path, file.hunkHeaders);
+  return symbols.length ? { symbols } : {};
+}
+
 /** Keep paths and revision identities; large patches load as full files on demand. */
 export function compactInventory(snapshot: PrChanges): PrChanges {
   let remaining = INVENTORY_PATCH_BYTES,
@@ -48,7 +60,7 @@ export function compactInventory(snapshot: PrChanges): PrChanges {
       return file;
     }
     deferred = true;
-    return { ...file, patch: undefined };
+    return { ...file, patch: undefined, hunkHeaders: undefined, ...symbolsOf(file, file.patch) };
   });
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- the map callback records omitted patches
   return deferred ? { ...snapshot, files, patchesDeferred: true } : snapshot;

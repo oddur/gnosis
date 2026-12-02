@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { definitionOn, patchDefinitionId, patchDefinitions } from '../lib/patch-symbols';
 import { symbolLinkIndex } from '../lib/symbol-link-index';
+import { compactInventory } from '../lib/inspection-limits';
 import type { PrChanges } from '../lib/pr-changes';
 
 /** The changed definitions a patch shows (lib/patch-symbols.ts): what symbol links resolve against, for every file. */
@@ -238,6 +239,27 @@ void test('a local clone’s language-aware hunk headers name the method a plain
     ),
     ['method:OnCharacterAnimStateComponentUpdate~', 'class:SeedlingVisualizerClientSystem~']
   );
+});
+
+void test('an inventory over its patch budget yields the same index as one under it', () => {
+  const url = 'https://github.com/o/r/pull/1';
+  // One patch past the per-file budget: its patch is dropped, its definitions kept.
+  const padding = Array.from({ length: 4_000 }, (_, i) => `+    total += ${i}; // padding the patch past its budget`);
+  const big = ['@@ -1,2 +1,4005 @@', ' export class Store {', '   flush() {', ...padding, '+  }', '+  drain() {', '-  }'].join('\n');
+  const small = '@@ -1,1 +1,1 @@\n-export function alpha() {}\n+export function alpha(n) {}';
+  const files: PrChanges['files'] = [
+    { path: 'src/store.ts', status: 'modified', additions: 4003, deletions: 1, changeId: 'big', patch: big },
+    { path: 'src/a.ts', status: 'modified', additions: 1, deletions: 1, changeId: 'small', patch: small },
+  ];
+  const snapshot = { version: 1, url, metadata: { headSha: 'h1', baseSha: 'b1' }, comparisonBase: 'b1', fetchedAt: 0, files } as unknown as PrChanges;
+  const compacted = compactInventory(snapshot);
+  assert.equal(compacted.patchesDeferred, true);
+  assert.equal(compacted.files[0].patch, undefined, 'The big patch is dropped');
+  const index = (one: PrChanges) =>
+    symbolLinkIndex({ snapshots: [one], missing: false, stack: false, urls: [url] }, { files: [], complete: false });
+  const strip = (built: ReturnType<typeof index>) => ({ complete: built.complete, files: built.files.map((file) => ({ path: file.path, definitions: file.definitions })) });
+  assert.deepEqual(strip(index(compacted)), strip(index(snapshot)));
+  assert.deepEqual(index(compacted).files[0].definitions?.map((one) => patchDefinitionId(one)), ['class:Store>method:flush', 'class:Store>method:drain']);
 });
 
 void test('the index a PR view builds from its file lists, before Changes ever opens', () => {

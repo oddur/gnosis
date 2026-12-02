@@ -15,6 +15,11 @@ export interface PrChangeFile {
    */
   hunkHeaders?: string[];
   /**
+   * The changed definitions of a patch dropped to bound memory (lib/inspection-limits.ts `compactInventory`), read
+   * before it went: symbol links count them as they would the patch's.
+   */
+  symbols?: readonly import('./patch-symbols').PatchDefinition[];
+  /**
    * The after side's blob SHA, when GitHub gave one. Full from the JSON file lists; abbreviated (7 or more digits) from
    * a whole diff. Absent for deleted files and older snapshots.
    */
