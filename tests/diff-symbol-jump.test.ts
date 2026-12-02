@@ -14,6 +14,7 @@ import {
 } from '../lib/diff-symbol-jump';
 import { createSymbolResolver, type SymbolLinkFile } from '../lib/symbol-links';
 import { patchDefinitions } from '../lib/patch-symbols';
+import { publishDiffOutline } from '../lib/diff-outlines';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { symbolTree } from '../lib/tree-symbols';
@@ -392,4 +393,16 @@ void test('what a name links to does not depend on which other files are open', 
   }, 'No other file open');
   assert.deepEqual(answers[1], answers[0], 'Some files open');
   assert.deepEqual(answers[2], answers[0], 'Every file open');
+  // The row's own file outlined by the diff that shows it (an Explanation section, Changes never opened), not by
+  // Changes: the same answers.
+  const cAlone: SymbolLinkFile = { ...c, outline: undefined };
+  const before = createSymbolResolver([a, b, cAlone], true);
+  assert.deepEqual(resolvableIn(before, row, { path: 'src/c.ts', line: 3, side: 'after', headSha: HEAD }).map((one) => one.target.id), ['class:Box>method:open'], 'Without its outline, only the member call');
+  publishDiffOutline(URL_A, 'src/c.ts', HEAD, { after: c.outline?.after?.definitions, afterText: cText });
+  const fromDiff = createSymbolResolver([a, b, cAlone], true);
+  assert.deepEqual(
+    resolvableIn(fromDiff, row, { path: 'src/c.ts', line: 3, side: 'after', headSha: HEAD }).map((one) => `${row.slice(one.start, one.end)}→${one.target.path}:${one.target.id}:${one.target.start}`),
+    answers[0].diff,
+    'Outlined by its own diff'
+  );
 });

@@ -2,6 +2,7 @@ import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import type { OutlineSide } from './tree-symbol-paths';
 import { OVERLOADS, type SymbolDefinition, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
 import { definitionOn } from './patch-symbols';
+import { diffOutline } from './diff-outlines';
 
 /**
  * ⌘-click a name in a diff to go to it (components/DiffSymbolLinks.tsx): the pure parts. A diff's line is plain text
@@ -385,7 +386,9 @@ function resolveIn(
   const file = resolver.file(place.path, place.url);
   if (!file || file.headSha !== place.headSha) return undefined;
   const language = syntaxLanguage(file.path);
-  const exact = file.outline?.[place.side];
+  // What its own file defines and binds: as a diff of it parsed it (whichever view shows it), else as Changes read it.
+  const outline = diffOutline(file.url, file.path, file.headSha) ?? file.outline;
+  const exact = outline?.[place.side];
   // The name at its own definition is that definition, not a use: the row's own text says so, as the patch index reads
   // definitions (lib/patch-symbols.ts), whether or not the file's outline is known; without the text, its outline.
   if (place.text !== undefined) {
@@ -421,7 +424,7 @@ function resolveIn(
   // A bare name needs what its own file defines and binds: the file is on screen, so its outline comes; until then
   // nothing links, and then always the same target. A removed line in a file read on its new side only: that side's
   // definitions and bindings stand in.
-  const side = exact ?? (place.side === 'before' ? file.outline?.after : undefined);
+  const side = exact ?? (place.side === 'before' ? outline?.after : undefined);
   if (!side) return undefined;
   const own = side.definitions.filter((definition) => definition.name === name);
   const binding = bindingIn(side, name, language);

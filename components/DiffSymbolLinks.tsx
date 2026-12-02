@@ -4,6 +4,7 @@ import { syntaxLanguage } from '../lib/syntax-scope';
 import { codeLine, datasetUp, lineOf, rangeIn, textOffsetIn } from '../lib/diff-code-dom';
 import { identifierAt, resolvableIn, resolveDiffIdentifier, type DiffIdentifier, type DiffPlace } from '../lib/diff-symbol-jump';
 import { revealHeld, subscribeReveal } from '../lib/symbol-reveal';
+import { diffOutlinesVersion, subscribeDiffOutlines } from '../lib/diff-outlines';
 
 /**
  * ⌘-click (Ctrl-click off macOS) a name in a diff to go to the symbol it names, when this PR changes it
@@ -194,7 +195,8 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
             });
             if (!place) continue;
             const text = row.textContent;
-            const key = `${text}\u0000${place.path ?? ''}\u0000${place.url ?? ''}\u0000${place.headSha ?? ''}\u0000${place.side}\u0000${place.line ?? ''}`;
+            // An outline landing (lib/diff-outlines.ts) can let a bare name in the row link.
+            const key = `${diffOutlinesVersion()}\u0000${text}\u0000${place.path ?? ''}\u0000${place.url ?? ''}\u0000${place.headSha ?? ''}\u0000${place.side}\u0000${place.line ?? ''}`;
             let known = cache.get(row);
             if (known?.key !== key) cache.set(row, (known = { key, found: resolvableIn(scope.resolver, text, place) }));
             for (const one of known.found) {
@@ -298,6 +300,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     window.addEventListener('resize', revealSoon);
     window.addEventListener('blur', blur);
     const stopReveal = subscribeReveal(revealChanged);
+    const stopOutlines = subscribeDiffOutlines(revealSoon);
     // A diff that mounts while ⌘ is held (Changes shown again after a jump) reveals at once.
     if (revealHeld()) revealChanged();
     return () => {
@@ -308,6 +311,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       cancelAnimationFrame(revealFrame);
       clear();
       stopReveal();
+      stopOutlines();
       if (revealed.delete(self)) paintRevealed();
       container.removeEventListener('pointermove', move);
       container.removeEventListener('pointerleave', leave);

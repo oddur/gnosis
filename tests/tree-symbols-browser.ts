@@ -806,9 +806,14 @@ void app.whenReady().then(async () => {
     assert.equal(await js('!!document.querySelector(".pr-changes")'), false, 'Changes was never opened');
     await hoverReady(code, call, 'flush');
     await js("window.symbolKey('keydown','Meta')");
-    await waitStep("window.diffNames('gnosis-symbol-link-all').includes('flush')", "window.diffNames('gnosis-symbol-link-all')");
+    // `tall()` is a bare name: what tasks.ts defines and binds comes from the section diff's own parse of it.
+    await waitStep(
+      "window.diffNames('gnosis-symbol-link-all').includes('flush')&&window.diffNames('gnosis-symbol-link-all').includes('tall')",
+      "window.diffNames('gnosis-symbol-link-all')"
+    );
     await js("window.symbolKey('keyup','Meta')");
     await wait("!CSS.highlights.has('gnosis-symbol-link-all')");
+    await waitStep(`window.diffHover(${diffArgs(code, 'flush() + tall()', 'tall')})==='underlined tall tall'`, `window.diffHover(${diffArgs(code, 'flush() + tall()', 'tall')})`);
 
     assert.equal(errors.filter((e) => !/favicon/.test(e)).length, 0, errors.join('\n'));
     console.log('Tree symbols checks passed');
