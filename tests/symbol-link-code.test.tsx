@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { InLinkText, SymbolCode, SymbolLinkContext, type SymbolLinkScope } from '../components/SymbolLink';
 import { InlineCodeExplanation } from '../components/InlineCodeExplanation';
+import { SymbolNoteView } from '../components/SymbolNoteView';
 import type { SymbolLinkTarget } from '../lib/symbol-links';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -49,8 +50,21 @@ void test('every Markdown renderer of review text renders inline code through Sy
   });
   assert.deepEqual(
     renderers.sort(),
-    ['components/ChatMarkdown.tsx', 'components/CommentMarkdown.tsx', 'components/InlineCodeExplanation.tsx', 'components/Markdown.tsx'],
+    [
+      'components/ChatMarkdown.tsx',
+      'components/CommentMarkdown.tsx',
+      'components/InlineCodeExplanation.tsx',
+      'components/Markdown.tsx',
+      'components/SymbolNoteView.tsx',
+    ],
     'A new Markdown renderer: add it here once its inline code goes through SymbolCode'
   );
   for (const file of renderers) assert.match(fs.readFileSync(file, 'utf8'), /<SymbolCode\b/, `${file} renders inline code through SymbolCode`);
+});
+
+void test('a per-symbol note links the names it writes in code', () => {
+  const note = { key: 'k', name: 'Store.load', side: 'after', start: 1, does: 'Calls `flush` first.', changed: 'Now skips `other`.', change: 'modified' };
+  const html = render(<SymbolNoteView note={note as never} />);
+  assert.match(html, /<button type="button" class="symbol-link" aria-label="Go to flush in src\/store.ts"/);
+  assert.match(html, /<code>other<\/code>/);
 });
