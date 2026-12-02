@@ -96,6 +96,12 @@ void test('what binds a name besides its definition', () => {
   assert.deepEqual(nameBinding('let (a, flush) = pair;', 'flush', 'rust'), { kind: 'local' }, 'A tuple pattern');
   assert.deepEqual(nameBinding('match x {\n    Some(flush) => flush(),\n}', 'flush', 'rust'), { kind: 'local' }, 'A match arm');
   assert.equal(nameBinding('if (flush) {\n  flush();\n}\nwhile (ready(flush)) {}', 'flush', 'typescript'), undefined, 'A condition binds nothing');
+  assert.deepEqual(
+    nameBinding("import { type SymbolLinkTarget } from '../lib/symbol-links';\n  open: (target: SymbolLinkTarget) => void;\nfunction go(t: SymbolLinkTarget, n = 1) {}", 'SymbolLinkTarget', 'tsx'),
+    { kind: 'import', source: '../lib/symbol-links' },
+    'A name in a parameter’s type binds nothing'
+  );
+  assert.deepEqual(nameBinding('func run(flush func()) {\n\tflush()\n}', 'flush', 'go'), { kind: 'local' }, 'A Go parameter, its type after it');
   assert.deepEqual(nameBinding('use crate::store::flush;', 'flush', 'rust'), { kind: 'import', source: 'crate::store' }, 'A Rust use');
   assert.deepEqual(
     nameBinding('use super::market_actions::{NO_SHIPPING_TIER, market_society, wallet_of};', 'market_society', 'rust'),
@@ -320,6 +326,42 @@ void test('the names in a row that go somewhere, with where', () => {
   assert.deepEqual(row('export function start() {', 'src/tasks.ts', 1), [], 'Not a name at its own definition');
   assert.deepEqual(row('  return added() + load();', 'src/shadow.ts', 2), [], 'Not a shadowed name, nor an ambiguous one');
   assert.deepEqual(resolvableIn(links, 'flush();', { path: 'src/tasks.ts', line: 2, side: 'after', headSha: 'other' }), [], 'Not at another head');
+});
+
+void test('a member whose name an unnamed changed member could share does not link', () => {
+  const fromPatch = (path: string, rows: string[]): SymbolLinkFile => ({ key: path, url: URL_A, headSha: HEAD, path, definitions: patchDefinitions(rows.join('\n'), path) });
+  const market = fromPatch('src/market.rs', ['@@ -1,4 +1,4 @@', ' impl Market {', '     pub fn send(&self) {', '-        1', '+        2']);
+  // Broker's changed method sits far below its signature: the patch shows only `impl Broker {` in the header.
+  const broker = fromPatch('src/broker.rs', ['@@ -40,3 +40,3 @@ impl Broker {', '         let x = 1;', '-        x', '+        x + 1']);
+  const orders: SymbolLinkFile = {
+    ...fromPatch('src/orders.rs', ['@@ -1,3 +1,3 @@', ' fn run(m: &Market) {', '-    m.send();', '+    m.send(); Market::send(m);', ' }']),
+    outline: { after: { definitions: [definition('function', 'run', 1, 3)], text: 'fn run(m: &Market) {\n    m.send(); Market::send(m);\n}' } },
+  };
+  const at = (resolver: ReturnType<typeof createSymbolResolver>, qualifier: string) =>
+    resolveDiffIdentifier(resolver, { name: 'send', qualified: true, qualifier }, { path: 'src/orders.rs', line: 2, side: 'after', headSha: HEAD, text: '    m.send(); Market::send(m);' })?.id;
+  const known = createSymbolResolver([market, orders], true);
+  assert.equal(at(known, 'm'), 'impl:Market>method:send', 'With every changed member named, the one send');
+  const doubt = createSymbolResolver([market, broker, orders], true);
+  assert.deepEqual(doubt.unknownMembers, [{ owner: 'Broker', path: 'src/broker.rs', url: URL_A }]);
+  assert.equal(at(doubt, 'm'), undefined, 'Broker may have changed a send of its own');
+  assert.equal(at(doubt, 'Market'), 'impl:Market>method:send', 'The owner written decides; Rust has no overloads');
+  assert.equal(doubt.resolve('send'), undefined, 'Text: a bare method name is in doubt too');
+  // `self.send()` inside `impl Market`: the row's own file says whose self it is.
+  const inner: SymbolLinkFile = {
+    ...fromPatch('src/market/more.rs', ['@@ -1,4 +1,4 @@', ' impl Market {', '     fn other(&self) {', '-        1;', '+        self.send();']),
+    outline: { after: { definitions: [definition('impl', 'Market', 1, 6), definition('method', 'other', 2, 5)], text: 'impl Market {\n    fn other(&self) {\n        self.send();\n    }\n}' } },
+  };
+  const selfCall = (resolver: ReturnType<typeof createSymbolResolver>) =>
+    resolveDiffIdentifier(resolver, { name: 'send', qualified: true, qualifier: 'self' }, { path: 'src/market/more.rs', line: 3, side: 'after', headSha: HEAD, text: '        self.send();' })?.id;
+  assert.equal(selfCall(createSymbolResolver([market, broker, inner], true)), 'impl:Market>method:send', 'self is a Market');
+  assert.equal(doubt.resolve('Market.send')?.id, 'impl:Market>method:send');
+  // An unnamed member in another language cannot be called from Rust.
+  const script = fromPatch('src/store.ts', ['@@ -40,3 +40,3 @@ export class Store {', '     const x = 1;', '-    return x;', '+    return x + 1;']);
+  assert.equal(at(createSymbolResolver([market, script, orders], true), 'm'), 'impl:Market>method:send');
+  // Where one type can overload a name, a known member of an owner with an unnamed one is in doubt.
+  const flush = fromPatch('src/flush.ts', ['@@ -1,4 +1,4 @@', ' export class Store {', '   flush() {', '-    return 1;', '+    return 2;']);
+  const overloads = createSymbolResolver([flush, script], true);
+  assert.equal(overloads.resolve('Store.flush'), undefined, 'Store may have changed another flush');
 });
 
 void test('what a name links to does not depend on which other files are open', () => {

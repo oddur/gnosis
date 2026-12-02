@@ -77,7 +77,22 @@ export interface SymbolResolver {
   definitions?(name: string): readonly SymbolDefinition[];
   /** The known file at exactly this path, of this PR when `url` is given. */
   file?(path: string, url?: string): SymbolLinkFile | undefined;
+  /**
+   * Types with a changed member the patches do not name (lib/patch-symbols.ts `unknown`): a method of that name could
+   * be among them, so a member's name is unique only where none of these could hold it. `owner` absent: any type.
+   */
+  readonly unknownMembers?: readonly UnknownMember[];
 }
+
+export interface UnknownMember {
+  owner?: string;
+  path: string;
+  url: string;
+}
+
+/** Languages where one type can define a method name twice (overloads): a known one does not rule out an unknown. */
+export const OVERLOADS = /\.(?:java|cs|ts|tsx|mts|cts)$/;
+const MEMBER_OWNER_KINDS = new Set<DefinitionKind>(['class', 'interface', 'struct', 'enum', 'impl', 'trait', 'type']);
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 /** The longest span read as a name: a sentence in backticks is not one. */
@@ -149,7 +164,7 @@ const CALLABLE_KINDS = new Set<DefinitionKind>(['function', 'method', 'test', 'm
 /** A file's changed definitions: from its patch when given (every file alike), else from its tree rows. */
 function definitionsOf(file: SymbolLinkFile): Definition[] {
   if (file.definitions)
-    return file.definitions.map((definition) => ({
+    return file.definitions.filter((definition) => !definition.unknown).map((definition) => ({
       file,
       name: definition.name,
       kind: definition.kind,
@@ -259,6 +274,11 @@ export function createSymbolResolver(
     .map(([name, list]) => `${name}=${list.map((d) => `${d.file.key}\u0000${d.id}\u0000${d.side}\u0000${d.start}`).join('|')}`)
     .sort()
     // Each file's head and outline: a push or a new parse makes a new resolver, so nothing reads a file's old lines.
+    .concat(
+      files.flatMap((file) =>
+        (file.definitions ?? []).filter((one) => one.unknown).map((one) => `@unknown\u0000${file.key}\u0000${one.owner?.name ?? ''}`)
+      )
+    )
     .concat(files.map((file) => `@file\u0000${file.key}\u0000${file.url}\u0000${file.headSha}\u0000${outlineVersion(file.outline)}`))
     .concat(
       complete
@@ -266,6 +286,28 @@ export function createSymbolResolver(
         : `@partial\u0000${paths?.join('\u0000') ?? ''}\u0000${unreadNames ? textHash([...unreadNames].sort().join(' ')) : '-'}`
     )
     .join('\n');
+  // Diffs ask for a row's file on every name they look at: by path, not a walk of every file.
+  const byPath = new Map<string, SymbolLinkFile[]>();
+  for (const file of files) {
+    const list = byPath.get(file.path);
+    if (list) list.push(file);
+    else byPath.set(file.path, [file]);
+  }
+  const unknownMembers: UnknownMember[] = files.flatMap((file) =>
+    (file.definitions ?? [])
+      .filter((definition) => definition.unknown)
+      .map((definition) => ({ owner: definition.owner?.name, path: file.path, url: file.url }))
+  );
+  // A member found by its name alone, or by an owner or file that has an unknown changed member, might not be the only
+  // one: then it stays text.
+  const doubtful = (definition: Definition, reference: SymbolReference) => {
+    if (definition.kind !== 'method' && !(definition.owner && MEMBER_OWNER_KINDS.has(definition.owner.kind))) return false;
+    const here = unknownMembers.filter((unknown) => unknown.url === definition.file.url);
+    if (reference.file) return here.some((unknown) => unknown.path === definition.file.path);
+    if (reference.owner)
+      return here.some((unknown) => unknown.owner === undefined || (unknown.owner === reference.owner && OVERLOADS.test(unknown.path)));
+    return here.length > 0;
+  };
   const cache = new Map<string, SymbolLinkTarget | undefined>();
   const resolveOne = (reference: SymbolReference): SymbolLinkTarget | undefined | null => {
     let found = byName.get(reference.name) ?? [];
@@ -280,7 +322,7 @@ export function createSymbolResolver(
     } else if (!complete && (!unreadNames || unreadNames.has(reference.name))) return undefined;
     if (reference.owner) found = found.filter((definition) => definition.owner?.name === reference.owner);
     const unique = distinct(found);
-    return unique.length === 1 ? targetOf(unique[0]) : undefined;
+    return unique.length === 1 && !doubtful(unique[0], reference) ? targetOf(unique[0]) : undefined;
   };
   return {
     signature,
@@ -292,7 +334,8 @@ export function createSymbolResolver(
         kind: definition.kind,
         owner: definition.owner,
       })),
-    file: (path, url) => files.find((file) => file.path === path && (!url || file.url === url)),
+    file: (path, url) => byPath.get(path)?.find((file) => !url || file.url === url),
+    unknownMembers,
     resolve(text) {
       if (cache.has(text)) return cache.get(text);
       let result: SymbolLinkTarget | undefined;

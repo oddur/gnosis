@@ -10,8 +10,12 @@ import { syntaxLanguage, type DefinitionKind, type SyntaxLanguage } from './synt
  * - its line shows as context and changed lines follow inside it, by indentation (` fn flush() {` then `-  1`), or
  * - the hunk header names it (git puts the line around the change there) and a changed line in the hunk sits inside it
  *   with no nearer definition shown: then its line is not known, so it is the hunk's first line, flagged approximate.
- *   A header that names a type (`impl Market {`, `class Store {`) while the change is in some member whose line the
- *   patch does not show counts nothing: which member changed is not known.
+ *   A change inside a type that holds methods (`impl Market {`, `class Store {`), in a member whose line the patch does
+ *   not show, names no member: it is recorded as an unknown changed member of that type (`unknown`), so a link never
+ *   picks a same-named method elsewhere as if it were the only one. A change inside a type that holds data (a Rust
+ *   struct, an interface, an enum) is a change of the type.
+ * Constants count too: a top-level `const X =`, a `static readonly` field, Rust `const`/`static`, Go `const`/`var`
+ * (blocks too), a Python module-level `NAME =`.
  * Its owner is the type around it the patch shows (an `impl`, a class, a Go receiver), else none.
  */
 
@@ -24,6 +28,8 @@ export interface PatchDefinition {
   line: number;
   /** Known only from the hunk header: the definition starts somewhere above `line`. */
   approximate?: boolean;
+  /** Not a definition: some member of `owner` (of an unknown type when absent) changed, its name not in the patch. */
+  unknown?: boolean;
 }
 
 /** A definition a single line declares: its name, kind, and for a Go method the receiver's type. */
@@ -49,12 +55,15 @@ const RUST: [RegExp, DefinitionKind][] = [
   [/^\s*(?:pub(?:\([^)]*\))?\s+)?type\s+([A-Za-z_]\w*)/, 'type'],
   [/^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)/, 'module'],
   [/^\s*macro_rules!\s*([A-Za-z_]\w*)/, 'macro'],
+  [/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?([A-Za-z_]\w*)\s*:/, 'property'],
 ];
 /** `impl<T> Trait for Type<T> {` → `Type`; `impl Type {` → `Type`. */
 const RUST_IMPL = /^\s*(?:unsafe\s+)?impl\b(?:\s*<(?:[^<>]|<[^<>]*>)*>)?\s+(?:[\w:]+(?:<(?:[^<>]|<[^<>]*>)*>)?\s+for\s+)?(?:[\w]+::)*([A-Za-z_]\w*)/;
 const PYTHON: [RegExp, DefinitionKind][] = [
   [/^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)/, 'function'],
   [/^\s*class\s+([A-Za-z_]\w*)/, 'class'],
+  // A module-level name: only at the start of the line, so never a local.
+  [/^([A-Za-z_]\w*)\s*(?::[^=]+)?=(?!=)/, 'property'],
 ];
 const GO_METHOD = /^func\s*\(\s*\w*\s*\*?\s*([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*\)\s*([A-Za-z_]\w*)/;
 const GO: [RegExp, DefinitionKind][] = [
@@ -62,7 +71,11 @@ const GO: [RegExp, DefinitionKind][] = [
   [/^\s*type\s+([A-Za-z_]\w*)(?:\[[^\]]*\])?\s+struct\b/, 'struct'],
   [/^\s*type\s+([A-Za-z_]\w*)(?:\[[^\]]*\])?\s+interface\b/, 'interface'],
   [/^\s*type\s+([A-Za-z_]\w*)/, 'type'],
+  [/^(?:const|var)\s+([A-Za-z_]\w*)/, 'property'],
 ];
+/** A name declared inside a Go `const (` or `var (` block. */
+const GO_BLOCK_ENTRY = /^\s+([A-Za-z_]\w*)\b(?!\s*[.(:])/;
+const GO_BLOCK = /^(?:const|var)\s*\(\s*$/;
 const SCRIPT: [RegExp, DefinitionKind][] = [
   [/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/, 'function'],
   [/^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][\w$]*)/, 'class'],
@@ -72,7 +85,13 @@ const SCRIPT: [RegExp, DefinitionKind][] = [
   [/^\s*(?:export\s+)?(?:declare\s+)?namespace\s+([A-Za-z_$][\w$]*)/, 'module'],
   // A variable holding a function, at the top of the file.
   [/^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s+)?(?:function\b|(?:<[^>]*>)?\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)/, 'function'],
+  // Any other variable at the top of the file: `export const X = createContext(…)`.
+  [/^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*[:=]/, 'property'],
 ];
+/** A field with a modifier in a class body: `static readonly LIMIT = 10;`. */
+const SCRIPT_STATIC = /^\s+(?:(?:public|private|protected|static|readonly|declare|override|abstract)\s+)+([A-Za-z_$][\w$]*)\s*[?!]?\s*(?::[^=;(]+)?=/;
+/** A Java or C# constant field: `public static final int LIMIT = 10;`, `const int Limit = 10;`. */
+const TYPED_CONSTANT = /^\s*(?:(?:public|private|protected|internal|volatile|transient|new)\s+)*(?:static|const|final)\s+(?:(?:static|readonly|final)\s+)*[\w<>[\],.?]+\s+([A-Za-z_]\w*)\s*=/;
 /** A method in a class body: `async flush(a: T): R {`, a field holding an arrow: `pump = (x) => {`. */
 const SCRIPT_METHOD = new RegExp(`^\\s+${MODIFIERS}\\*?([A-Za-z_$][\\w$]*)\\s*(?:<[^()]*>)?\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?::\\s*[^{=;]+)?\\{\\s*$`);
 const SCRIPT_FIELD = new RegExp(`^\\s+${MODIFIERS}([A-Za-z_$][\\w$]*)\\s*(?::[^=]+)?=\\s*(?:async\\s+)?\\([^)]*\\)\\s*(?::[^=]+)?=>`);
@@ -116,12 +135,16 @@ export function definitionOn(line: string, language: SyntaxLanguage | undefined)
       const found = first(SCRIPT);
       if (found) return found;
       const name = SCRIPT_METHOD.exec(line)?.[1] ?? SCRIPT_FIELD.exec(line)?.[1];
-      return name && !CONTROL.has(name) ? { name, kind: 'method' } : undefined;
+      if (name && !CONTROL.has(name)) return { name, kind: 'method' };
+      const field = SCRIPT_STATIC.exec(line)?.[1];
+      return field ? { name: field, kind: 'property' } : undefined;
     }
     case 'java':
     case 'csharp': {
       const found = first(CLASS_LIKE);
       if (found) return found;
+      const constant = TYPED_CONSTANT.exec(line)?.[1];
+      if (constant) return { name: constant, kind: 'property' };
       if (/;\s*$/.test(line) || /^\s*[.@)}]/.test(line)) return undefined;
       const typed = TYPED_METHOD.exec(line);
       if (typed && !NOT_TYPES.has(typed[2]) && !CONTROL.has(typed[3]) && !typed[1].split(/\s+/).some((word) => NOT_TYPES.has(word)))
@@ -132,6 +155,13 @@ export function definitionOn(line: string, language: SyntaxLanguage | undefined)
     default:
       return undefined;
   }
+}
+
+const COMMENT = /^\s*(?:\/\/|#|\/\*|\*)/;
+/** A type whose body holds methods, so a change in it may be in a method the patch does not name. */
+function holdsMethods(kind: DefinitionKind, language: SyntaxLanguage | undefined): boolean {
+  if (kind === 'class' || kind === 'impl' || kind === 'trait') return true;
+  return kind === 'struct' && language === 'csharp';
 }
 
 const indentOf = (line: string) => /^\s*/.exec(line)?.[0].replace(/\t/g, '    ').length ?? 0;
@@ -164,13 +194,18 @@ interface Row {
 }
 
 /** One hunk's changed definitions, walking its rows in order with the definitions open around each, by indentation. */
-function hunkDefinitions(rows: readonly Row[], header: LineDefinition | undefined, newStart: number, language: SyntaxLanguage | undefined): PatchDefinition[] {
+function hunkDefinitions(
+  rows: readonly Row[],
+  headerText: string,
+  header: LineDefinition | undefined,
+  newStart: number,
+  language: SyntaxLanguage | undefined
+): PatchDefinition[] {
   const out: PatchDefinition[] = [];
   const stack: Open[] = header ? [{ indent: 0, found: header, side: 'after', header: true, changed: false, own: false }] : [];
+  const unknown = new Map<string, DefinitionKind>();
   const close = (open: Open) => {
     if (!open.own && !open.changed) return;
-    // A type named by the header, around a change in a member the patch does not show: which member is not known.
-    if (open.header && TYPE_KINDS.has(open.found.kind)) return;
     out.push({
       name: open.found.name,
       kind: open.found.kind,
@@ -180,8 +215,20 @@ function hunkDefinitions(rows: readonly Row[], header: LineDefinition | undefine
       ...(open.header ? { approximate: true } : {}),
     });
   };
+  // A hunk inside a Go `const (` block: the header names the block's first line.
+  let goBlock = language === 'go' && GO_BLOCK.test(headerText);
   for (const row of rows) {
     if (!row.text.trim()) continue;
+    if (language === 'go') {
+      if (GO_BLOCK.test(row.text)) {
+        goBlock = true;
+        continue;
+      }
+      if (goBlock && /^\)/.test(row.text)) {
+        goBlock = false;
+        continue;
+      }
+    }
     const indent = indentOf(row.text);
     const closes = /^\s*[}\])]/.test(row.text);
     // A line at or left of a definition's own indentation ends it, unless it only closes it (`}`), which is still its.
@@ -191,7 +238,8 @@ function hunkDefinitions(rows: readonly Row[], header: LineDefinition | undefine
       close(top);
       stack.pop();
     }
-    const found = definitionOn(row.text, language);
+    const entry = goBlock ? GO_BLOCK_ENTRY.exec(row.text)?.[1] : undefined;
+    const found = definitionOn(row.text, language) ?? (entry ? { name: entry, kind: 'property' as DefinitionKind } : undefined);
     if (found) {
       const around = [...stack].reverse().find((open) => TYPE_KINDS.has(open.found.kind) && (open.header || open.indent < indent));
       const owner = found.receiver
@@ -208,12 +256,23 @@ function hunkDefinitions(rows: readonly Row[], header: LineDefinition | undefine
       });
       continue;
     }
-    if (row.type === ' ') continue;
+    if (row.type === ' ' || COMMENT.test(row.text)) continue;
     // The innermost definition this changed line is inside; a header's, only for a line indented into it.
     const inner = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent || (closes && open.indent === indent)));
-    if (inner) inner.changed = true;
+    // Inside a type that holds methods, with no member shown: some member changed, which one is not known.
+    if (inner && holdsMethods(inner.found.kind, language)) unknown.set(inner.found.name, inner.found.kind);
+    else if (inner) inner.changed = true;
   }
   for (const open of [...stack].reverse()) close(open);
+  for (const [owner, kind] of unknown)
+    out.push({
+      name: '',
+      kind: 'method',
+      ...(owner ? { owner: { name: owner, kind } } : {}),
+      side: 'after',
+      line: newStart,
+      unknown: true,
+    });
   return out;
 }
 
@@ -242,13 +301,20 @@ export function patchDefinitions(patch: string, path: string): PatchDefinition[]
       else if (marker === ' ') rows.push({ text: row.slice(1), type: ' ', oldLine: oldLine++, newLine: newLine++ });
     }
     i--;
-    found.push(...hunkDefinitions(rows, header, Number(head[2]), language));
+    found.push(...hunkDefinitions(rows, head[3], header, Number(head[2]), language));
   }
   const key = (definition: PatchDefinition) => `${definition.owner?.name ?? ''}\u0000${definition.name}`;
   const exact = new Set(found.filter((definition) => !definition.approximate).map(key));
   const after = new Set(found.filter((definition) => definition.side === 'after').map(key));
   const seen = new Set<string>();
+  const owners = new Set<string>();
   return found.filter((definition) => {
+    if (definition.unknown) {
+      const owner = definition.owner?.name ?? '';
+      if (owners.has(owner)) return false;
+      owners.add(owner);
+      return true;
+    }
     // Its new copy stands for a definition changed on both sides.
     if (definition.side === 'before' && after.has(key(definition))) return false;
     if (definition.approximate) {

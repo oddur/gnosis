@@ -1,6 +1,6 @@
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import type { OutlineSide } from './tree-symbol-paths';
-import type { SymbolDefinition, SymbolLinkTarget, SymbolResolver } from './symbol-links';
+import { OVERLOADS, type SymbolDefinition, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
 import { definitionOn } from './patch-symbols';
 
 /**
@@ -140,19 +140,19 @@ const AFTER_PARAMETERS = /^\s*(?::[^={;]*?)?\s*(?:->[^{;:]*)?\s*(?:=>|\{|:)/;
 const CONDITION = /\b(?:if|elif|while|for|switch|with|return|await|yield|not|and|or|in)\s*$/;
 
 /**
- * Whether `word` is inside a parenthesised list that reads as parameters: followed by a body or an arrow, and not a
- * condition (`if (x) {`). The list may span lines and destructure (`({ flush }) =>`, `function Panel({ flush }: P)`),
- * and a pattern counts too (Rust's `Some(flush) =>`). A default value naming it counts as well: that only makes it
- * stricter.
+ * Whether `bound` (the name in a binding's place: after `(`, `,`, `{` or `[`, not after a type's `:`) is inside a
+ * parenthesised list that reads as parameters: followed by a body or an arrow, and not a condition (`if (x) {`). The
+ * list may span lines and destructure (`({ flush }) =>`, `function Panel({ flush }: P)`), and a pattern counts too
+ * (Rust's `Some(flush) =>`). A name in a parameter's type (`(target: Target) =>`) binds nothing.
  */
-function parameterOf(text: string, word: RegExp): boolean {
+function parameterOf(text: string, bound: RegExp): boolean {
   const opens: number[] = [];
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (char === '(') opens.push(i);
     else if (char === ')' && opens.length) {
       const open = opens.pop() as number;
-      if (!word.test(text.slice(open + 1, i))) continue;
+      if (!bound.test(text.slice(open + 1, i))) continue;
       if (CONDITION.test(text.slice(Math.max(0, open - 12), open))) continue;
       if (AFTER_PARAMETERS.test(text.slice(i + 1, i + 200))) return true;
     }
@@ -174,7 +174,9 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
     // Any pattern a `let` binds: Rust's `if let Some(x) =`, `while let`, `let (a, x) =`.
     new RegExp(`\\blet\\b[^=;\\n]*(?<![\\w$.])${n}(?![\\w$])`),
     new RegExp(`\\b(?:let|const|var)\\s*[\\[{][^\\]}]*(?<![\\w$])${n}(?![\\w$])`),
-    new RegExp(`(?<![\\w$.])${n}\\s*(?:,\\s*[\\w$]+\\s*)*(?::=|=(?![=>]))`),
+    new RegExp(`(?<![\\w$.])${n}\\s*(?::=|=(?![=>]))`),
+    // A list assigned at once (`flush, err := open()`): only where a statement starts, not in a parameter list.
+    new RegExp(`(?:^|[;{])\\s*${n}\\s*(?:,\\s*[\\w$]+\\s*)+(?::=|=(?![=>]))`),
     new RegExp(`(?<![\\w$.])${n}\\s*=>`),
     new RegExp(`\\bfor\\s*\\(?\\s*(?:(?:let|const|var)\\s+)?(?:[\\w$]+\\s*,\\s*)*${n}(?![\\w$])`),
     new RegExp(`\\bas\\s+${n}(?![\\w$])`),
@@ -190,7 +192,10 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
     if (/^\s*(?:import|using)\b/.test(line) && (language === 'java' || language === 'csharp' || language === 'go')) local = true;
     else if (locals.some((pattern) => pattern.test(line))) local = true;
   }
-  if (!local && parameterOf(text, word)) local = true;
+  // Go writes a parameter's type after its name (`flush func()`).
+  const follows = language === 'go' ? '(?=\\s*(?:[:,)=?}\\]|]|$)|\\s+[\\w*[&])' : '(?=\\s*(?:[:,)=?}\\]|]|$))';
+  const bound = new RegExp(`(?:^|[,({[]|\\.\\.\\.)\\s*(?:&\\s*(?:mut\\s+)?|mut\\s+|\\*{1,2})?${n}${follows}`);
+  if (!local && parameterOf(text, bound)) local = true;
   let imported: NameBinding | undefined;
   const importedAs = (items: string, source: string) => {
     for (const raw of items.replace(/[(){}]/g, '').split(',')) {
@@ -325,6 +330,23 @@ export function importedModules(source: string, fromPath: string, language: Synt
   return path ? { exact: [path, `${path}/index`] } : undefined;
 }
 
+const SELF = new Set(['self', 'this', 'Self']);
+const OWNER_KINDS = new Set(['class', 'impl', 'trait', 'struct', 'interface', 'enum']);
+/** The innermost type whose lines hold `line`, in a file side's outline. */
+function enclosingType(side: OutlineSide | undefined, line: number): string | undefined {
+  let found: { name: string; size: number } | undefined;
+  for (const definition of side?.definitions ?? [])
+    if (OWNER_KINDS.has(definition.kind) && definition.start <= line && definition.end >= line) {
+      const size = definition.end - definition.start;
+      if (!found || size < found.size) found = { name: definition.name, size };
+    }
+  return found?.name;
+}
+
+/** Languages that can call each other's members: TypeScript and JavaScript are one. */
+const languageFamily = (language: SyntaxLanguage | undefined) =>
+  language === 'tsx' || language === 'javascript' ? 'typescript' : language;
+
 const withoutExtension = (path: string) => path.replace(/\.[^./]+$/, '');
 const member = (definition: SymbolDefinition) =>
   definition.kind === 'method' || (!!definition.owner && TYPE_KINDS.has(definition.owner.kind));
@@ -377,13 +399,26 @@ function resolveIn(
   const found = resolver.definitions(name);
   if (qualified) {
     if (resolver.unread?.(name) ?? !resolver.complete) return undefined;
-    const members = found.filter(
-      (definition) => definition.target.url === file.url && (member(definition) || definition.owner?.kind === 'module')
+    const inPr = found.filter((definition) => definition.target.url === file.url);
+    // Types of this file's language with a changed member the patches do not name: any could hold this name.
+    const family = languageFamily(language);
+    const unknown = (resolver.unknownMembers ?? []).filter(
+      (one) => one.url === file.url && languageFamily(syntaxLanguage(one.path)) === family
     );
-    if (qualifier && members.some((definition) => definition.owner?.name === qualifier))
-      return unique(members.filter((definition) => definition.owner?.name === qualifier));
+    // `self.run()`, `this.run()`: the type around the row, as its own file's outline says.
+    const owner = qualifier && SELF.has(qualifier) ? enclosingType(exact, place.line) : qualifier;
+    // An owner written as the qualifier (`Store.load`, `Limits.MAX`), or the row's own: its members, properties too.
+    const owned = inPr.filter((definition) => owner !== undefined && definition.owner?.name === owner);
+    if (owned.length) {
+      if (unknown.some((one) => one.owner === undefined || (one.owner === owner && OVERLOADS.test(one.path)))) return undefined;
+      return unique(owned);
+    }
     if (qualifier && /^[A-Z]/.test(qualifier) && qualifier !== 'Self') return undefined;
-    return unique(members);
+    // A value's member (`obj.flush()`, `self.run()`): the one method of that name, if no unnamed member could be it.
+    if (unknown.length) return undefined;
+    return unique(
+      inPr.filter((definition) => definition.kind !== 'property' && (member(definition) || definition.owner?.kind === 'module'))
+    );
   }
   // A bare name needs what its own file defines and binds: the file is on screen, so its outline comes; until then
   // nothing links, and then always the same target. A removed line in a file read on its new side only: that side's

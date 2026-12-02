@@ -1281,13 +1281,18 @@ export function PrChangesView({
     const files = entries.flatMap((e): SymbolLinkFile[] => {
       const path = e.file.status === 'deleted' ? (e.file.previousPath ?? e.file.path) : e.file.path;
       if (!treeSymbolLanguage(syntaxLanguage(path))) return [];
-      if (e.file.patch === undefined) {
-        opaque = true;
-        blocking.push({ path: e.file.path, reason: 'No patch' });
-        return [];
-      }
       const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
       const symbols = treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+      if (e.file.patch === undefined) {
+        // A rename with no changes defines nothing new, and a deleted file nothing the new code could mean.
+        if ((!e.file.additions && !e.file.deletions) || e.file.status === 'deleted') return [];
+        // No patch to read: its tree rows once the file is read, and until then names cannot be unique PR-wide.
+        if (symbols?.state === 'ready')
+          return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes, outline: symbols.outline }];
+        opaque = true;
+        blocking.push({ path: e.file.path, reason: 'No patch, not read yet' });
+        return [];
+      }
       return [
         {
           key: e.key,
