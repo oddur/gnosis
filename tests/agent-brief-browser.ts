@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled, resizeWindow } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,13 +15,7 @@ void app.whenReady().then(async () => {
     (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => {
       throw new Error(`Failed: ${code.slice(0, 200)}`, { cause: error });
     });
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    throw new Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = (text: string) =>
     js(
       `/* ${text} */(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].filter(b=>b.checkVisibility({visibilityProperty:true})).find(e=>e.textContent.trim()===${JSON.stringify(text)}||e.getAttribute('aria-label')===${JSON.stringify(text)});if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -29,9 +23,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/agent-brief');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 400));
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const hasButton = (text: string) =>
     js<boolean>(`[...document.querySelectorAll('button')].some(b=>b.textContent.trim()===${JSON.stringify(text)})`);
@@ -109,7 +101,11 @@ void app.whenReady().then(async () => {
     const drag = async (start: [number, string], end: [number, string]) => {
       // Measure only after the stream settles; it may adjust its scroll position after a jump.
       await js(`window.lineNumber(...${JSON.stringify(start)}).scrollIntoView({block:'center',behavior:'instant'});null`);
-      await new Promise((r) => setTimeout(r, 500));
+      await waitSettled(win.webContents, 'diff-stream');
+      await waitSettled(win.webContents, 'diff-stream-hold');
+      await wait(
+        `[${JSON.stringify(start)},${JSON.stringify(end)}].every(p=>{const e=window.lineNumber(...p);if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&r.top>=0&&r.bottom<=innerHeight})`
+      );
       const points = await js<{ x: number; y: number }[]>(
         `[${JSON.stringify(start)},${JSON.stringify(end)}].map(p=>{const r=window.lineNumber(...p).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})`
       );
@@ -157,10 +153,10 @@ void app.whenReady().then(async () => {
     assert.match(headings[1], /^By PR · #\d+/);
     assert.match(await js<string>("document.querySelector('.agent-brief-location').textContent"), /src\/worker\.ts new line 36/);
     await capture('brief');
-    win.setSize(640, 800);
+    await resizeWindow(win, { width: 640, height: 800 });
     await capture('brief-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
-    win.setSize(1280, 800);
+    await resizeWindow(win, { width: 1280, height: 800 });
     await click('Preview');
     await click('Copy for agent');
     await wait('window.copied.length===1');
@@ -247,7 +243,7 @@ void app.whenReady().then(async () => {
     assert.equal(await tabCount(), null);
     assert.match(await js<string>("document.querySelector('.agent-brief-scope-link').textContent"), /View 3 notes saved for the stack/);
     for (const width of [1280, 980]) {
-      win.setContentSize(width, 800);
+      await resizeWindow(win, { width: width, height: 800, content: true });
       await click('Explanation');
       await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Explanation'");
       const top = await js<number>("document.querySelector('.pr-workspace-navigation').getBoundingClientRect().top");
@@ -256,7 +252,7 @@ void app.whenReady().then(async () => {
       assert.equal(await js("document.querySelector('.pr-workspace-navigation').getBoundingClientRect().top"), top, 'A PR keeps the same navigation position between Explanation and Local notes');
       await capture(`stable-notes-header-${width}`);
     }
-    win.setContentSize(1280, 800);
+    await resizeWindow(win, { width: 1280, height: 800, content: true });
     await click('Open Changes');
     await wait("!!document.querySelector('.commit-stream-row[data-active=true]')");
     await js('window.openFile("worker.ts")');
@@ -287,7 +283,7 @@ void app.whenReady().then(async () => {
     await click('Copy for agent');
     await wait("document.querySelector('.agent-brief [role=alert]')?.textContent.includes('still saved here')");
     assert.equal(await js("document.querySelectorAll('.agent-brief-comment').length"), 3);
-    await new Promise(r => setTimeout(r, 1700));
+    // The error has no timer that dismisses it (components/AgentBriefView.tsx): only the next copy or delete clears it.
     assert.equal(await js("!!document.querySelector('.agent-brief [role=alert]')"), true);
     await js('window.clipboardFails=false');
     await click('Copy for agent');
@@ -321,14 +317,13 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('brief-dark');
     await js("document.documentElement.classList.remove('dark')");
-    win.setSize(640, 800);
+    await resizeWindow(win, { width: 640, height: 800 });
     await capture('brief-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
-    win.setSize(1280, 800);
-    win.webContents.setZoomFactor(2);
+    await resizeWindow(win, { width: 1280, height: 800, zoom: 2 });
     await capture('brief-zoom');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
-    win.webContents.setZoomFactor(1);
+    await resizeWindow(win, { zoom: 1 });
     // Long paths, multiline code and non-ASCII notes must wrap without expanding the workspace.
     await js(`(async()=>{
       const {readAgentBrief,updateAgentBrief}=await import('/lib/agent-brief.ts');
@@ -340,10 +335,10 @@ void app.whenReady().then(async () => {
         code:Array.from({length:40},(_,i)=>'const value'+i+' = '+i+';').join('\\n')}:note));
     })()`);
     await wait("!!document.querySelector('.agent-brief-code')");
-    win.setSize(920, 800);
+    await resizeWindow(win, { width: 920, height: 800 });
     await js("document.querySelector('.agent-brief').scrollTop=0");
     await capture('brief-long');
-    win.setSize(640, 800);
+    await resizeWindow(win, { width: 640, height: 800 });
     await js("document.querySelector('.agent-brief-code summary').click()");
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     assert.equal(await js("document.querySelector('.agent-brief').scrollWidth<=document.querySelector('.agent-brief').clientWidth"), true);

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -12,36 +12,32 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = async (label: string) => {
+    // The button can appear a moment after the action that shows it.
+    await wait(
+      `[...document.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`
+    );
     await js(
       `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 80));
   };
-  const reveal = async (label: string) => {
-    if (!(await js(`!!document.querySelector('[aria-label=${JSON.stringify(label)}]')`)))
-      await click('Show full review hierarchy');
-  };
+  // The control can render a moment after the previous choice. Opens the hierarchy only while it is closed, so a
+  // control that is still on its way does not make the next poll close it again.
+  const reveal = (label: string) =>
+    wait(
+      `!!document.querySelector('[aria-label=${JSON.stringify(label)}]')||(()=>{const t=document.querySelector('[aria-label="Show full review hierarchy"]');if(t&&t.getAttribute('aria-expanded')!=='true'){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})()`
+    );
   const choose = async (label: string, value: string) => {
     await reveal(label);
     await js(`window.selectOption('[aria-label=${JSON.stringify(label)}]',${JSON.stringify(value)})`);
-    await new Promise((r) => setTimeout(r, 100));
   };
   const shots = path.resolve('.impeccable/review/breadcrumbs');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
@@ -113,7 +109,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[aria-label=\"File in comparison\"]')?.value.includes('#121/')");
     await capture('stack-changes-1280');
     win.setSize(640, 800);
-    await wait('!!document.querySelector(\'[aria-label="Show full review hierarchy"]\')');
+    await wait('innerWidth<=640 && !!document.querySelector(\'[aria-label="Show full review hierarchy"]\')');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     assert.equal(
       await js("document.querySelector('.pr-summary-toolbar-inner').getBoundingClientRect().height"),
@@ -134,6 +130,7 @@ void app.whenReady().then(async () => {
     );
     await wait("!document.querySelector('.breadcrumb-overflow-menu')");
     win.setSize(1280, 800);
+    await wait('innerWidth>640');
     await click('Explanation');
     await wait('!!document.querySelector(\'[aria-label="Explanation section"]\')');
     await choose('Explanation section', '2');
@@ -158,7 +155,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length===1");
     await js("document.querySelector('.queue-row-main').click()");
     await click('Open stack overview');
-    assert.equal(await rootLabel(), 'Stacks');
+    await waitForValue(win.webContents, "document.querySelector('[data-slot=breadcrumb-list] button')?.textContent", 'Stacks');
     await click('Stacks');
     await wait("!!document.querySelector('.queue-row-main')");
     assert.equal(

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -11,14 +11,15 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
-  const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code).catch(error => { throw new Error(`${code}\n${error}`); }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code).catch((error: unknown) => { throw new Error(`${code}\n${String(error)}`); }) as Promise<T>;
+  const wait = (code: string) => waitFor(win.webContents, code);
+  const expectValue = (code: string, expected: unknown, message?: string) =>
+    waitForValue(win.webContents, code, expected, message);
+  // Resolves once the page has handled what the script just dispatched: React runs a discrete event's updates in a
+  // microtask, and schedules any other render as a MessageChannel task during the event, so a message posted after
+  // the event arrives after that render.
+  const handled = (script: string) =>
+    js(`${script};new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r(true);c.port2.postMessage(0)})`);
   const click = async (label: string) => {
     if (label === 'Refresh status') {
       const menu = await js<string>("document.querySelector('.pr-overview-heading .entry-menu-trigger').getAttribute('aria-label')");
@@ -27,7 +28,6 @@ void app.whenReady().then(async () => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)} || b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 50));
   };
   const shots = path.resolve('.impeccable/review/merge-readiness');
   fs.mkdirSync(shots, { recursive: true });
@@ -35,9 +35,7 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&workflow-files`);
@@ -68,16 +66,18 @@ void app.whenReady().then(async () => {
     await capture('desktop-update-required');
     for (const tab of ['Changes', 'Commits', 'Explanation', 'Summary']) {
       await click(tab);
-      assert.equal(await js("document.querySelector('.pr-heading-meta .pr-review-status').textContent"), 'Approved');
-      assert.match(
-        await js<string>("(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta')).textContent"),
-        /Update required to merge/
+      await wait(`document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.includes(${JSON.stringify(tab)})`);
+      await expectValue("document.querySelector('.pr-heading-meta .pr-review-status').textContent", 'Approved');
+      await wait(
+        "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta')).textContent.includes('Update required to merge')"
       );
     }
     win.setSize(640, 800);
+    await wait('innerWidth<=640');
     await capture('narrow-update-required');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setSize(1280, 800);
+    await wait('innerWidth>640');
     await js("document.documentElement.classList.add('dark')");
     await capture('dark-update-required');
     await js("document.documentElement.classList.remove('dark');window.mode='conflicts'");
@@ -134,12 +134,10 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.pr-merge-confirm .pr-action-error')?.textContent.includes('Repository rule violations found')");
     assert.equal(await js('window.mergeWrites.length'), 1);
     // A refusal stays until the reader dismisses it, even when the window loses focus or the workspace is hidden.
-    await js("window.dispatchEvent(new Event('blur'))");
-    await js('new Promise(r=>setTimeout(r,0))');
+    await handled("window.dispatchEvent(new Event('blur'))");
     assert.ok(await js("document.querySelector('.pr-merge-confirm .pr-action-error')?.checkVisibility()"), 'GitHub’s refusal stays after the window loses focus');
     // Focus moving elsewhere, as when the window comes back to the front, keeps it too.
-    await js("document.querySelector('.pr-overview-heading h1').focus()");
-    await js('new Promise(r=>setTimeout(r,0))');
+    await handled("document.querySelector('.pr-overview-heading h1').focus()");
     assert.ok(await js("document.querySelector('.pr-merge-confirm .pr-action-error')?.checkVisibility()"), 'GitHub’s refusal stays when focus moves elsewhere');
     await capture('github-blocked-refused');
     await click('Cancel');
@@ -226,10 +224,7 @@ void app.whenReady().then(async () => {
     await click('Open stack overview');
     await wait("(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Not ready to merge')");
     await js("document.querySelector('.stack-overview-member[data-pr-url$=\"/121\"] .stack-member-title > button:not(.entity-badge)').click()");
-    assert.match(
-      await js<string>("document.querySelector('.pr-merge-detail').textContent"),
-      /Rebase onto queue-0, or merge queue-0/
-    );
+    await wait("!!document.querySelector('.pr-merge-detail')?.textContent.includes('Rebase onto queue-0, or merge queue-0')");
     await capture('stack');
     await click('Back to stack');
     await js("window.mode='clean'");
@@ -248,6 +243,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.stack-overview-member:first-child .merge-readiness-badge')"), null);
     await capture('stack-review-status');
     win.setSize(640, 800);
+    await wait('innerWidth<=640');
     await capture('stack-review-status-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     assert.equal(await js("document.querySelectorAll('.stack-overview-member .pr-review-status')[1].textContent"), 'Awaiting review');

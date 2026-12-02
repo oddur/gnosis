@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,12 +15,12 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw new Error(`${code}: ${String(error)}`);
     }) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
+  const wait = (expression: string) => waitFor(win.webContents, expression);
+  const expectValue = (expression: string, expected: unknown) => waitForValue(win.webContents, expression, expected);
+  /** After setSize, waits until the page lays out at the window's new content width and has stopped moving. */
+  const resized = async () => {
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    await waitForStill(win.webContents);
   };
   const click = (label: string) =>
     js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
@@ -51,7 +51,7 @@ void app.whenReady().then(async () => {
       "document.querySelectorAll('.review-image-stage img').length===8 && !document.querySelector('.review-image-retry')"
     );
     await js("document.querySelector('.review-file-viewed input').click()");
-    assert.equal(await js("document.querySelector('.review-file-content').hidden"), true);
+    await expectValue("document.querySelector('.review-file-content').hidden", true);
     await js("document.querySelector('.review-file-expand').click()");
     await wait("!document.querySelector('.review-file-content').hidden");
     await js(
@@ -59,27 +59,25 @@ void app.whenReady().then(async () => {
     );
     await wait("!!document.querySelector('[role=dialog]')");
     await click('Actual size');
-    assert.equal(await js("document.querySelector('.review-image-full').dataset.actualSize"), 'true');
+    await expectValue("document.querySelector('.review-image-full').dataset.actualSize", 'true');
     await js("document.querySelector('[data-slot=dialog-close]').click()");
     await wait("!document.querySelector('[role=dialog]')");
-    assert.equal(await js("document.activeElement.classList.contains('review-image-stage')"), true);
+    await expectValue("document.activeElement.classList.contains('review-image-stage')", true);
     await js("document.querySelector('.review-file-viewed input').click()");
     const geometry = `(() => {const [a,b]=document.querySelectorAll('.review-image-stage');const x=a.getBoundingClientRect(),y=b.getBoundingClientRect(); return {aligned:Math.abs(x.top-y.top)<1, separated:x.right<y.left, width:x.width, overflow:document.documentElement.scrollWidth>innerWidth};})()`;
     for (const width of [1280, 900]) {
       win.setSize(width, 800);
-      await new Promise((r) => setTimeout(r, 250));
+      await resized();
       const g = await js<{ aligned: boolean; separated: boolean; width: number; overflow: boolean }>(geometry);
       assert.ok(g.aligned && g.separated && g.width > 80 && !g.overflow, JSON.stringify(g));
     }
     win.setSize(1280, 800);
-    await new Promise((r) => setTimeout(r, 300));
+    await resized();
     await wait("document.querySelectorAll('.review-image-stage img').length>=7");
     await js("document.querySelector('.review-image-diff').scrollIntoView({block:'start'})");
-    await js('document.fonts.ready');
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-light.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-light.png'), (await captureStill(win)).toPNG());
     await js("document.documentElement.classList.add('dark')");
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-dark.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-dark.png'), (await captureStill(win)).toPNG());
     console.log(
       'Image comparison browser checks passed: raster/SVG, two columns, added/deleted, source, safe SVG, retry, Viewed, zoom and focus.'
     );

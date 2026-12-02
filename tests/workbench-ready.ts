@@ -1,5 +1,7 @@
 import type { BrowserWindow, WebContents } from 'electron';
-import { timedJs } from './timed-js';
+import { AssertionError } from 'node:assert';
+import { isDeepStrictEqual } from 'node:util';
+import { describePage, timedJs } from './timed-js';
 
 export { describePage, timedJs } from './timed-js';
 
@@ -12,7 +14,7 @@ export async function waitForWorkbenchQueue(contents: WebContents, expectedItems
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     if (await timedJs(contents, ready, pollLimitMs)) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
   }
   const state: unknown = await timedJs(
     contents,
@@ -33,9 +35,9 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
     reason = await timedJs(contents, check, pollLimitMs);
     if (reason === true) return;
     if (reason === null) throw new Error(`waitSettled('${key}'): the page did not install the settled registry`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 20)); // timing-ok: poll
   }
-  throw new Error(`'${key}' did not settle within ${timeoutMs / 1000}s: ${String(reason)}`);
+  throw new Error(`'${key}' did not settle within ${timeoutMs / 1000}s: ${String(reason)}\n${await pageDump(contents)}`);
 }
 
 const loadTimeoutMs = 60_000;
@@ -126,7 +128,7 @@ async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: numb
     ]);
     clearTimeout(timer);
     if (done) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
   }
   throw new LoadStalled(
     `${ready} was not true ${timeoutMs / 1000}s after reloading ${contents.getURL().slice(0, 200)}`
@@ -177,7 +179,7 @@ async function loadAndRender(window: BrowserWindow, url: string, ready: string, 
       );
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
   }
   // The load event can fire while the dev server still holds the fixture's module requests. On Windows CI
   // over a thousand stayed pending for a minute and the page never rendered, so this is retried as a stall.
@@ -207,7 +209,7 @@ async function abandon(contents: WebContents): Promise<void> {
 /** A new loadURL while the stalled one is still loading would see that load's abort as its own failure. */
 async function stopLoading(contents: WebContents): Promise<void> {
   contents.stop();
-  for (let i = 0; i < 50 && contents.isLoading(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let i = 0; i < 50 && contents.isLoading(); i++) await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
 }
 
 type CdpParams = {
@@ -310,7 +312,7 @@ async function watchPage(window: BrowserWindow, options: { shareDebugger?: boole
         contents.debugger.sendCommand('Runtime.enable'),
         contents.debugger.sendCommand('Network.enable'),
       ]).catch((error: unknown) => mark(`CDP diagnostics unavailable: ${String(error)}`));
-      await Promise.race([enabled, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+      await Promise.race([enabled, new Promise((resolve) => setTimeout(resolve, 1_000))]); // timing-ok: backstop
     } catch (error) {
       mark(`CDP diagnostics unavailable: ${(error as Error).message}`);
     }
@@ -384,7 +386,180 @@ export async function setViewport(window: BrowserWindow, width: number, height: 
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     if (await timedJs(contents, `innerWidth===${width} && innerHeight===${height}`, pollLimitMs)) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // timing-ok: poll
   }
-  throw new Error(`The page did not lay out at ${width}×${height}`);
+  throw new Error(`The page did not lay out at ${width}×${height}\n${await pageDump(contents, '[innerWidth, innerHeight]')}`);
+}
+
+/** What the page shows when a wait gives up: its URL and load state, focus, open popups, and the start of its text. */
+async function pageDump(contents: WebContents, extra?: string): Promise<string> {
+  const read = extra ? `, extra: (() => { try { return ${extra}; } catch (error) { return String(error); } })()` : '';
+  const state = `JSON.stringify({focus: document.activeElement ? document.activeElement.outerHTML.slice(0, 200) : null, popups: document.querySelectorAll('[role=dialog],[role=menu],[role=listbox],[data-open]').length, text: document.body ? document.body.innerText.slice(0, 1500) : ''${read}})`;
+  const page = await timedJs<string>(contents, state, 5_000).catch((error: unknown) => `state unreadable: ${String(error)}`);
+  return `${await describePage(contents)}\n${page}`;
+}
+
+/**
+ * Polls `expression` in the page until it is truthy. The poll interval is not the check: a slow runner only polls
+ * more times. When it does not become true within `timeoutMs` (a hang backstop), the error says what was waited on,
+ * its last value and what the page showed, plus the page expression `dump` when given.
+ */
+export async function waitFor(
+  contents: WebContents,
+  expression: string,
+  options: { timeoutMs?: number; label?: string; dump?: string } = {}
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    last = await timedJs(contents, expression, pollLimitMs);
+    if (last) return;
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
+  }
+  throw new Error(
+    `Timed out after ${timeoutMs / 1000}s waiting for ${options.label ?? expression} (last value ${JSON.stringify(last)})\n${await pageDump(contents, options.dump)}`
+  );
+}
+
+/**
+ * Polls `expression` until it deep-equals `expected`, for a read after an action whose effect lands a moment later.
+ * On the hang backstop the assertion fails with the last value and a page dump. Only for values the action changes:
+ * proving a value stays put needs a positive signal that the action was handled first.
+ */
+export async function waitForValue(
+  contents: WebContents,
+  expression: string,
+  expected: unknown,
+  message?: string,
+  timeoutMs = 15_000
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    last = await timedJs(contents, expression, pollLimitMs);
+    if (isDeepStrictEqual(last, expected)) return;
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
+  }
+  throw new AssertionError({
+    message: `${message ? message + ': ' : ''}${expression} was ${JSON.stringify(last)} after ${timeoutMs / 1000}s, expected ${JSON.stringify(expected)}\n${await pageDump(contents)}`,
+    actual: last,
+    expected,
+    operator: 'deepStrictEqual',
+  });
+}
+
+/**
+ * A page script for `Page.addScriptToEvaluateOnNewDocument` (enable the Page domain first), so a check can run a poll
+ * instead of sleeping through its period. It records the page's intervals, and its pending timeouts of a second or
+ * more. `window.__timerProbe.run(maxMs, {timeouts})` runs each interval due within `maxMs` once, as if that time had
+ * passed. Timeouts run only when asked (`timeouts: true`), once each, and are cleared: most are UI timers (a copied
+ * label's reset, a flush) rather than polls, so only a check about a poll built as a timeout chain opts in. It returns
+ * what ran as `{kind, ms}`, so the check can assert that the poll it means ran.
+ */
+export const timerProbeSource = `(()=>{
+  const timers=new Map();
+  const setI=window.setInterval.bind(window),clearI=window.clearInterval.bind(window);
+  const setT=window.setTimeout.bind(window),clearT=window.clearTimeout.bind(window);
+  window.setInterval=(fn,ms,...args)=>{const id=setI(fn,ms,...args);if(typeof fn==='function')timers.set('i'+id,{kind:'interval',fn,ms:Number(ms)||0,args});return id;};
+  window.setTimeout=(fn,ms,...args)=>{const delay=Number(ms)||0;if(typeof fn!=='function'||delay<1000)return setT(fn,ms,...args);
+    const id=setT(()=>{timers.delete('t'+id);fn(...args);},delay);timers.set('t'+id,{kind:'timeout',fn,ms:delay,args,id});return id;};
+  // Either clear function clears either kind of timer in the browser, so both forget both.
+  window.clearInterval=(id)=>{timers.delete('i'+id);timers.delete('t'+id);clearI(id);};
+  window.clearTimeout=(id)=>{timers.delete('i'+id);timers.delete('t'+id);clearT(id);};
+  window.__timerProbe={run(maxMs,options={}){const ran=[];for(const [key,t] of [...timers]){
+    if(t.ms>maxMs||(t.kind==='timeout'&&!options.timeouts))continue;
+    if(t.kind==='timeout'){timers.delete(key);clearT(t.id);}
+    ran.push({kind:t.kind,ms:t.ms});t.fn(...t.args);}return ran;}};
+})()`;
+
+/** How far a window's content may be from the size asked of setSize: the frame (Windows borders, a title bar). */
+const frameSlackPx = 40;
+
+/**
+ * Resizes and zooms the window, then waits until the page lays out at it: first until Electron reports the new
+ * content size (near the one asked for, or, where the screen clamps the window, a size that differs from the old one),
+ * then until `innerWidth` (and `innerHeight` for a content size) is that size over the zoom. Everything is read again
+ * on each poll, because a resize can land after the call returns.
+ */
+export async function resizeWindow(
+  window: BrowserWindow,
+  size: { width?: number; height?: number; content?: boolean; zoom?: number },
+  timeoutMs = 15_000
+): Promise<void> {
+  const before = window.getContentSize();
+  if (size.width !== undefined && size.height !== undefined) {
+    if (size.content) window.setContentSize(size.width, size.height);
+    else window.setSize(size.width, size.height);
+  }
+  if (size.zoom !== undefined) window.webContents.setZoomFactor(size.zoom);
+  await waitForWindowSize(window, { ...size, before }, timeoutMs);
+}
+
+/**
+ * After setSize, setContentSize or setZoomFactor: waits until the page lays out at the window's content size over its
+ * zoom. With `width` (and `before`, the content size before the change), it first waits until Electron reports a
+ * content size near that width, or a clamped one that differs from `before`. Heights are compared for content sizes
+ * only: a window's outer height includes a title bar whose height differs by platform.
+ */
+export async function waitForWindowSize(
+  window: BrowserWindow,
+  options: { width?: number; height?: number; content?: boolean; before?: number[] } = {},
+  timeoutMs = 15_000
+): Promise<void> {
+  const contents = window.webContents;
+  const deadline = Date.now() + timeoutMs;
+  const { screen } = await import('electron');
+  const workAreaWidth = screen.getDisplayMatching(window.getBounds()).workAreaSize.width;
+  let last: unknown;
+  let state = '';
+  for (;;) {
+    const [width, height] = window.getContentSize();
+    const zoom = contents.getZoomFactor();
+    const requested = options.width;
+    // Clamped: smaller than asked, and either changed from before, or already as wide as the screen allows.
+    const clamped =
+      requested !== undefined &&
+      width < requested &&
+      !!options.before &&
+      (width !== options.before[0] || height !== options.before[1] || width >= workAreaWidth - frameSlackPx);
+    const reported = requested === undefined || Math.abs(width - requested) <= frameSlackPx || clamped;
+    const expected = [Math.round(width / zoom), Math.round(height / zoom)];
+    const remaining = Math.max(1_000, deadline - Date.now());
+    last = await timedJs<[number, number]>(contents, '[innerWidth, innerHeight]', Math.min(pollLimitMs, remaining));
+    const [w, h] = last as [number, number];
+    state = `content ${width}×${height} (asked ${requested ?? '-'}, before ${options.before?.join('×') ?? '-'}), zoom ${zoom}, page ${w}×${h}`;
+    if (reported && Math.abs(w - expected[0]) <= 1 && (!options.content || Math.abs(h - expected[1]) <= 1)) return;
+    if (Date.now() >= deadline) throw new Error(`The page did not lay out at the window's new size: ${state}\n${await pageDump(contents)}`);
+    await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
+  }
+}
+
+/**
+ * True once fonts have loaded and no finite CSS animation or transition is running or about to start. Infinite ones
+ * (spinners, pulses) never finish and do not count.
+ */
+export const stillExpression = `document.fonts.status === 'loaded' && document.getAnimations().every(a => !a.pending && (a.playState !== 'running' || a.effect?.getComputedTiming().iterations === Infinity))`;
+
+/** Waits until the page is still (see stillExpression). Read moving layout after this, not after a sleep. */
+export async function waitForStill(contents: WebContents, timeoutMs = 15_000): Promise<void> {
+  await waitFor(contents, stillExpression, {
+    timeoutMs,
+    label: 'fonts to load and animations to finish',
+    dump: `document.getAnimations().filter(a => a.playState === 'running' || a.pending).slice(0, 10).map(a => (a.animationName || a.transitionProperty || a.constructor.name) + ' on ' + String(a.effect?.target?.className || a.effect?.target?.tagName))`,
+  });
+}
+
+/**
+ * Captures the page once it is still. Screenshots are evidence, not assertions: a page that never goes still (an
+ * endless animation stillExpression does not know) is captured anyway, with a warning that names what still ran.
+ */
+export async function captureStill(window: BrowserWindow): Promise<Electron.NativeImage> {
+  const contents = window.webContents;
+  await waitForStill(contents, 10_000).catch((error: unknown) =>
+    console.warn(`Capturing a page that did not go still: ${(error as Error).message.split('\n').slice(0, 3).join(' ')}`)
+  );
+  return contents.capturePage();
 }

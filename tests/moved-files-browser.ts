@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -11,13 +11,7 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => window.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 600; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(window.webContents, expression, { timeoutMs: 30_000 });
   const click = (text: string) =>
     js(
       `[...document.querySelectorAll('main button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`
@@ -25,9 +19,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/moved-files');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await window.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(window)).toPNG());
   };
   try {
     await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);

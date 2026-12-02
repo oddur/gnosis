@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -12,13 +12,7 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const bannerText = () => js<string>("document.querySelector('.updateBanner')?.textContent ?? ''");
   const clickBanner = (label: string) =>
     js(`[...document.querySelectorAll('.updateBanner button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
@@ -26,7 +20,9 @@ void app.whenReady().then(async () => {
     // No update downloaded: no promise.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}`);
     await waitForWorkbenchQueue(win.webContents);
-    await new Promise((r) => setTimeout(r, 300));
+    // The banner asks for the status when it mounts, with the app shell; that read has answered before the queue
+    // renders. It said idle, so there is no banner.
+    assert.deepEqual(await js('window.electronAPI.getUpdateStatus()'), { state: 'idle' });
     assert.equal(await js('document.querySelectorAll(".updateBanner").length'), 0);
 
     // Downloaded: Restart now installs through main.

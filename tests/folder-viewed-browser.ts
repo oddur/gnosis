@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -17,23 +17,23 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw Error(`${code}: ${String(error)}`);
     }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button,[role=menuitem]')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    // A menu item or button can appear a moment after the action that shows it.
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('button,[role=menuitem]')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((resolve) => setTimeout(resolve, 60));
   };
   const context = async (path: string, keyboard = false) => {
-    await js(`window.deepAll('[role=treeitem]').find(e=>e.dataset.itemPath===${JSON.stringify(path)}).scrollIntoView({block:'nearest'})`);
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-    await wait("!window.deepAll('[data-is-scrolling]').length");
+    const row = `window.deepAll('[role=treeitem]').find(e=>e.dataset.itemPath===${JSON.stringify(path)})`;
+    await wait(`!!${row}`);
+    await js(`${row}.scrollIntoView({block:'nearest'})`);
+    // The row is drawn and the tree has stopped scrolling, rather than a guess of two frames.
+    await wait(
+      `(()=>{const e=${row};if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&!window.deepAll('[data-is-scrolling]').length})()`
+    );
     await js(
       `(()=>{const row=window.deepAll('[data-item-path]').find(e=>e.dataset.itemPath===${JSON.stringify(path)}&&e.getAttribute('role')==='treeitem');if(!row)throw Error('Missing row '+${JSON.stringify(path)});row.focus();const r=row.getBoundingClientRect();row.dispatchEvent(${keyboard ? "new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,composed:true})" : "new MouseEvent('contextmenu',{button:2,bubbles:true,composed:true,clientX:r.x+40,clientY:r.y+10})"})})()`
     );
@@ -45,7 +45,8 @@ void app.whenReady().then(async () => {
     await js(
       `(()=>{const e=document.querySelector('input[aria-label="Find changed files"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    // The input event is discrete: React commits the query and runs the tree's search effect before this call returns.
+    await wait(`document.querySelector('input[aria-label="Find changed files"]').value===${JSON.stringify(value)}`);
   };
   const openPr = async () => {
     // A restored PR shows a loading state until its screen has loaded.
@@ -72,8 +73,8 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('[role=menu]').textContent"), /2 files match/);
     const shots = path.resolve('.impeccable/review/folder-viewed');
     fs.mkdirSync(shots, { recursive: true });
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    fs.writeFileSync(path.join(shots, 'menu.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, 'menu.png'), (await captureStill(win)).toPNG());
+
     await click('Mark folder as viewed');
     await progress(2);
     await context('tests/', true);

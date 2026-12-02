@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -8,11 +8,12 @@ void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1280, height: 850, show: true, webPreferences: { backgroundThrottling: false } });
   win.webContents.on('console-message', ({ level, message }) => { if (level === 'error') console.error(message); });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string, attempts = 160) => { for (let i = 0; i < attempts; i++) { if (await js(code)) return; await new Promise(r => setTimeout(r, 30)); } throw Error('Timed out: ' + code); };
-  const click = async (selector: string) => { await js(`(()=>{const b=document.querySelector(${JSON.stringify(selector)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`); await new Promise(r => setTimeout(r, 50)); };
+  const wait = (code: string) => waitFor(win.webContents, code);
+  const expectValue = (code: string, expected: unknown) => waitForValue(win.webContents, code, expected);
+  const click = async (selector: string) => { await js(`(()=>{const b=document.querySelector(${JSON.stringify(selector)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`); };
   const button = (text: string) => js(`[...document.querySelectorAll('.repository-editor button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
   const fill = (selector: string, value: string) => js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  const capture = async (name: string) => { await js('document.fonts.ready'); await new Promise(r => setTimeout(r, 200)); const dir=path.resolve('.impeccable/review/repository-settings');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,name+'.png'),(await win.webContents.capturePage()).toPNG()); };
+  const capture = async (name: string) => { const image = await captureStill(win); const dir=path.resolve('.impeccable/review/repository-settings');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,name+'.png'),image.toPNG()); };
   try {
     const fixtureUrl = process.env.GNOSIS_WORKBENCH_URL;
     assert.ok(fixtureUrl);
@@ -68,7 +69,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js("window.electronAPI.loadPreferences().then(p=>p.repositorySettings['org/new'].explanation)"), {style:'educational',customInstructions:'',excludeGenerated:true,excludeTests:false,hiddenExtensions:['.snap','.lock'],reduceNoise:'conservative',focusedSections:true});
     await click('[aria-label="Configure org/new"]');
     await wait("!!document.querySelector('.repository-editor')");
-    assert.equal(await js("document.querySelector('[aria-label=\"Repository daily automatic briefings\"]').value"), '3');
+    await expectValue("document.querySelector('[aria-label=\"Repository daily automatic briefings\"]').value", '3');
     await button('Cancel');
     await click('[aria-label="Select org/new"]');
     await click('[aria-label="Select klang/engine"]');
@@ -93,13 +94,15 @@ void app.whenReady().then(async () => {
     await fill('[aria-label="Repository emoji"]', '🚀');
     await button('Save settings');
     await wait("!document.querySelector('.repository-settings-dialog')");
-    assert.equal(await js("document.querySelector('[aria-label=\"Copy repository: klang/engine\"]').classList.contains('repository-color-blue')"), true);
+    await expectValue("document.querySelector('[aria-label=\"Copy repository: klang/engine\"]').classList.contains('repository-color-blue')", true);
     await capture('queue-light');
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
     await js("[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(t=>t.textContent==='Repositories').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))");
     await click('[aria-label="Configure klang/engine"]');
+    await wait("!!document.querySelector('.repository-editor')");
     await js("document.documentElement.classList.add('dark')");
     win.setSize(640, 750);
+    await wait('innerWidth<=640 && innerHeight<=750');
     await js("document.querySelector('.repository-editor').scrollIntoView({block:'start'})");
     await capture('narrow-dark');
     assert.equal(await js("document.querySelector('.settings-dialog').scrollWidth<=document.querySelector('.settings-dialog').clientWidth"), true);
@@ -128,11 +131,12 @@ void app.whenReady().then(async () => {
     await click('[aria-label="purple repository color"]');
     await js("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Back to repositories')).click()");
     await wait("document.querySelector('[aria-label=\"Filter watched repositories\"]')?.value==='repository-5'");
-    assert.equal(await js("document.activeElement.getAttribute('aria-label')"), 'Configure team/repository-55');
+    await expectValue("document.activeElement.getAttribute('aria-label')", 'Configure team/repository-55');
     await click('[aria-label="Configure team/repository-55"]');
-    assert.equal(await js("document.querySelector('[aria-label=\"purple repository color\"]').getAttribute('aria-pressed')"), 'true');
+    await expectValue("document.querySelector('[aria-label=\"purple repository color\"]')?.getAttribute('aria-pressed')", 'true');
     for (const width of [1280,640]) {
       win.setSize(width,800);
+      await wait(`innerWidth<=${width} && innerHeight<=800`);
       await capture(`focused-editor-${width}`);
       assert.equal(await js("(()=>{const r=document.querySelector('.repository-editor-actions').getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&r.right<=innerWidth})()"),true);
       assert.equal(await js("document.querySelector('.settings-dialog').scrollWidth<=document.querySelector('.settings-dialog').clientWidth"),true);

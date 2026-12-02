@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -18,28 +18,28 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 60));
   };
+  /**
+   * Resolves once the page has run every task queued before this call: React queues its effects and renders as tasks
+   * (a MessageChannel message, as this is), so a refresh an effect would send has been sent by then. An ordering, not
+   * a delay; refreshes go out from an effect (lib/use-focus-refresh.ts), not from a timer.
+   */
+  const afterQueuedTasks = () =>
+    js('new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r(true);c.port2.postMessage(0)})');
   const dir = path.resolve('.impeccable/review/sync-health');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const rect = (selector: string) =>
     js<number[] | null>(
@@ -83,7 +83,7 @@ void app.whenReady().then(async () => {
     await js(
       "window.dispatchEvent(new Event('focus'));window.dispatchEvent(new Event('focus'));document.dispatchEvent(new Event('visibilitychange'))"
     );
-    await new Promise((r) => setTimeout(r, 200));
+    await afterQueuedTasks();
     assert.equal(await js('window.fixtureFocusRefreshes.length'), 1, 'Window focus does not add a second refresh path');
 
     // ── Switching back to the PR within 30 s does not read again; after 30 s it does. ──
@@ -95,7 +95,8 @@ void app.whenReady().then(async () => {
       await wait("!!document.querySelector('.pr-summary-context')");
     };
     await reopen();
-    await new Promise((r) => setTimeout(r, 200));
+    // The PR view has mounted; its refresh effect has run once the tasks queued by that render have.
+    await afterQueuedTasks();
     assert.equal(await js('window.fixtureFocusRefreshes.length'), 1, 'Throttled within 30 s');
     await advance(31_000);
     await reopen();
@@ -200,7 +201,8 @@ void app.whenReady().then(async () => {
       'The export carries the slow-interaction buffer'
     );
     win.setSize(720, 700);
-    await new Promise((r) => setTimeout(r, 200));
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+
     await capture('diagnostics-narrow');
     assert.equal(
       await js('document.documentElement.scrollWidth<=innerWidth'),

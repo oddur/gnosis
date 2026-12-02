@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, setViewport, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,18 +26,11 @@ void app.whenReady().then(async () => {
     (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => {
       throw new Error(`Failed: ${code.slice(0, 200)}`, { cause: error });
     });
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    throw new Error(`Timed out: ${code}\n${(await js<string>('document.body.innerText')).slice(0, 2000)}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const shots = path.resolve('.impeccable/review/suggestions');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const mouse = (type: string, { x, y }: { x: number; y: number }, extra = {}) =>
     win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
@@ -144,16 +137,9 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>('window.suggestButton().title'), /Select new lines/);
     const select = async (start: [number, string], end: [number, string]) => {
       await js(`window.lineNumber(...${JSON.stringify(start)}).scrollIntoView({block:'center',behavior:'instant'});null`);
-      // The stream may settle its scroll after a jump: measure once both rows stay put.
-      let last = '';
-      for (let i = 0; i < 100; i++) {
-        const now = await js<string>(
-          `JSON.stringify([${JSON.stringify(start)},${JSON.stringify(end)}].map(p=>window.lineNumber(...p).getBoundingClientRect().top))`
-        );
-        if (now === last) break;
-        last = now;
-        await new Promise((r) => setTimeout(r, 50));
-      }
+      // The stream may settle its scroll after a jump: measure once it says it has.
+      await waitSettled(win.webContents, 'diff-stream');
+      await waitSettled(win.webContents, 'diff-stream-hold');
       const points = await js<{ x: number; y: number }[]>(
         `[${JSON.stringify(start)},${JSON.stringify(end)}].map(p=>{const r=window.lineNumber(...p).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})`
       );

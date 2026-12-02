@@ -11,7 +11,7 @@
 //
 // Writes /tmp/conflict-gallery/<case>.png (light), <case>-dark.png for a subset, interactions/<case>-NN-<step>.png,
 // results.json and index.html, the contact sheet. Local only: it takes several minutes (see LOCAL_SCRIPTS).
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { app, BrowserWindow } from 'electron';
 app.disableHardwareAcceleration();
 import { spawn } from 'node:child_process';
@@ -171,30 +171,17 @@ void app.whenReady().then(async () => {
     if (event.level === 'error') console.error(`[page] ${event.message}`);
   });
   const js = <T = unknown>(code: string) => contents.executeJavaScript(code) as Promise<T>;
-  const until = async (code: string, what: string, timeoutMs = 30_000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    throw new Error(`Timed out waiting for ${what}`);
-  };
+  const until = (code: string, what: string, timeoutMs = 30_000) => waitFor(contents, code, { label: what, timeoutMs });
   // Mergiraf's hang case waits for the service's own timeout.
   const settle = () => waitSettled(contents, 'conflict-workspace', 120_000);
   const read = () => js<Screen>(READ);
   const shoot = async (file: string, dark = false) => {
     await js(`document.documentElement.classList.toggle('dark', ${dark})`);
-    // The dialog's open animation and any transition have finished (spinners repeat forever and do not count).
-    await until(
-      "document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)",
-      'animations to finish'
-    );
-    // Pixels only, never an assertion: the fonts are in and the theme change has reached a frame.
-    await js(
-      'document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true)))))'
-    );
+    // Pixels only, never an assertion: the fonts are in, and the dialog's open animation and the theme's transitions
+    // have finished (spinners repeat forever and do not count).
+    const image = await captureStill(win);
     fs.mkdirSync(path.dirname(path.join(OUT, file)), { recursive: true });
-    fs.writeFileSync(path.join(OUT, file), (await contents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(OUT, file), image.toPNG());
     if (dark) await js("document.documentElement.classList.remove('dark')");
     return file;
   };
