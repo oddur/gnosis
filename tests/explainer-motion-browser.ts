@@ -84,7 +84,7 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
     async function waitUntil(frame: Electron.WebFrameMain, expression: string) {
       for (let attempt = 0; attempt < 300; attempt++) {
         if (await frame.executeJavaScript(expression)) return;
-        await poll(50);
+        await poll(50); // timing-ok: poll
       }
       const animations = (await frame.executeJavaScript(
         'JSON.stringify(document.getAnimations().map(a => [a.playState, a.currentTime]))'

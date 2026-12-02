@@ -14,7 +14,7 @@ export async function waitForWorkbenchQueue(contents: WebContents, expectedItems
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     if (await timedJs(contents, ready, pollLimitMs)) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
   }
   const state: unknown = await timedJs(
     contents,
@@ -35,7 +35,7 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
     reason = await timedJs(contents, check, pollLimitMs);
     if (reason === true) return;
     if (reason === null) throw new Error(`waitSettled('${key}'): the page did not install the settled registry`);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 20)); // timing-ok: poll
   }
   throw new Error(`'${key}' did not settle within ${timeoutMs / 1000}s: ${String(reason)}\n${await pageDump(contents)}`);
 }
@@ -128,7 +128,7 @@ async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: numb
     ]);
     clearTimeout(timer);
     if (done) return;
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
   }
   throw new LoadStalled(
     `${ready} was not true ${timeoutMs / 1000}s after reloading ${contents.getURL().slice(0, 200)}`
@@ -179,7 +179,7 @@ async function loadAndRender(window: BrowserWindow, url: string, ready: string, 
       );
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
   }
   // The load event can fire while the dev server still holds the fixture's module requests. On Windows CI
   // over a thousand stayed pending for a minute and the page never rendered, so this is retried as a stall.
@@ -209,7 +209,7 @@ async function abandon(contents: WebContents): Promise<void> {
 /** A new loadURL while the stalled one is still loading would see that load's abort as its own failure. */
 async function stopLoading(contents: WebContents): Promise<void> {
   contents.stop();
-  for (let i = 0; i < 50 && contents.isLoading(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  for (let i = 0; i < 50 && contents.isLoading(); i++) await new Promise((resolve) => setTimeout(resolve, 100)); // timing-ok: poll
 }
 
 type CdpParams = {
@@ -312,7 +312,7 @@ async function watchPage(window: BrowserWindow, options: { shareDebugger?: boole
         contents.debugger.sendCommand('Runtime.enable'),
         contents.debugger.sendCommand('Network.enable'),
       ]).catch((error: unknown) => mark(`CDP diagnostics unavailable: ${String(error)}`));
-      await Promise.race([enabled, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+      await Promise.race([enabled, new Promise((resolve) => setTimeout(resolve, 1_000))]); // timing-ok: backstop
     } catch (error) {
       mark(`CDP diagnostics unavailable: ${(error as Error).message}`);
     }
@@ -386,7 +386,7 @@ export async function setViewport(window: BrowserWindow, width: number, height: 
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     if (await timedJs(contents, `innerWidth===${width} && innerHeight===${height}`, pollLimitMs)) return;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 50)); // timing-ok: poll
   }
   throw new Error(`The page did not lay out at ${width}×${height}\n${await pageDump(contents, '[innerWidth, innerHeight]')}`);
 }
@@ -416,7 +416,7 @@ export async function waitFor(
     last = await timedJs(contents, expression, pollLimitMs);
     if (last) return;
     if (Date.now() >= deadline) break;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
   }
   throw new Error(
     `Timed out after ${timeoutMs / 1000}s waiting for ${options.label ?? expression} (last value ${JSON.stringify(last)})\n${await pageDump(contents, options.dump)}`
@@ -441,7 +441,7 @@ export async function waitForValue(
     last = await timedJs(contents, expression, pollLimitMs);
     if (isDeepStrictEqual(last, expected)) return;
     if (Date.now() >= deadline) break;
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
   }
   throw new AssertionError({
     message: `${message ? message + ': ' : ''}${expression} was ${JSON.stringify(last)} after ${timeoutMs / 1000}s, expected ${JSON.stringify(expected)}\n${await pageDump(contents)}`,

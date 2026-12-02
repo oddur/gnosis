@@ -30,7 +30,7 @@ void app.whenReady().then(async () => {
     // The window's size is read on each try: a resize can land after setSize returns.
     for (let i = 0; (await js<number>('innerWidth')) !== win.getContentSize()[0]; i++) {
       if (i >= 100) throw new Error(`The page never took the window's width ${win.getContentSize()[0]}`);
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 50)); // timing-ok: poll
     }
     await laidOut();
   };
@@ -155,7 +155,7 @@ void app.whenReady().then(async () => {
       for(let i=0;i<3000;i++){
         seen=Math.max(seen,document.querySelectorAll('.mechanism-payload').length);
         if(count()!==start)return seen;
-        await new Promise(r=>requestAnimationFrame(r));
+        await new Promise(r=>requestAnimationFrame(r)); // timing-ok: poll
       }
       throw Error('Playing never reached the next event');
     })()`);

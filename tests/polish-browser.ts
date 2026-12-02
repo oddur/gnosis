@@ -82,7 +82,7 @@ void app.whenReady().then(async () => {
     let restored = false;
     for (let i = 0; i < 150 && !restored; i++) {
       restored = await js<boolean>(opener);
-      if (!restored) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!restored) await new Promise((resolve) => setTimeout(resolve, 50)); // timing-ok: poll
     }
     assert.ok(
       restored,

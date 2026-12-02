@@ -50,7 +50,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, attempts = 200) => {
     for (let i = 0; i < attempts; i++) {
       if (await js(expression)) return true;
-      await pause(50);
+      await pause(50); // timing-ok: poll
     }
     return false;
   };

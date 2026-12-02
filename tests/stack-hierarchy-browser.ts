@@ -33,7 +33,7 @@ void app.whenReady().then(async () => {
       const button=[...document.querySelectorAll('.stack-member-title button')].find(b=>b.textContent.includes('Route worker commands'));
       button.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
       // Rest until the member's intent fires, then leave.
-      for(let i=0;i<600&&window.memberIntents.length===0;i++)await new Promise(r=>setTimeout(r,25));
+      for(let i=0;i<600&&window.memberIntents.length===0;i++)await new Promise(r=>setTimeout(r,25)); // timing-ok: poll
       if(!window.memberIntents.length)throw Error('Resting on a member sent no intent');
       button.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,relatedTarget:document.body}));})()`);
     await wait("window.memberIntents.length===2");
