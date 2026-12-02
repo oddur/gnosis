@@ -51,6 +51,8 @@ export interface SymbolNote {
   side: 'before' | 'after';
   start: number;
   end: number;
+  /** A modified symbol's old lines: its note goes above them where they were replaced (`symbolNoteLines`). */
+  old?: { start: number; end: number };
   /** One short sentence on what the symbol does. */
   does?: string;
   /** One short sentence on what this change did to it; never for an added symbol. */
@@ -75,6 +77,8 @@ export interface SymbolNoteFile {
   after?: { text: string; definitions: readonly SyntaxDefinition[] };
   /** The file's hunks, from which its changed lines are read. */
   hunks: readonly { hunkHeader: string; content: string }[];
+  /** Every hunk of the file, noise included, for placing old lines among new ones; `hunks` when absent. */
+  allHunks?: readonly { hunkHeader: string; content: string }[];
   test?: boolean;
   generated?: boolean;
 }
@@ -91,9 +95,13 @@ export function changedLinesOf(hunks: SymbolNoteFile['hunks']): { added: Set<num
   return { added, removed };
 }
 
-/** The content key of a symbol: the same code at the same path and name gives the same key, wherever it sits. */
+/**
+ * The content key of a symbol: the same code at the same path and name gives the same key, wherever it sits.
+ * `ordinal` tells apart definitions of one name in a file (overloads with the same body), in their order.
+ */
 export function symbolNoteKey(
-  symbol: Pick<SymbolCandidate, 'filePath' | 'kind' | 'name' | 'change' | 'before' | 'after'>
+  symbol: Pick<SymbolCandidate, 'filePath' | 'kind' | 'name' | 'change' | 'before' | 'after'>,
+  ordinal = 0
 ): string {
   const text = JSON.stringify([
     symbol.filePath,
@@ -102,6 +110,7 @@ export function symbolNoteKey(
     symbol.change,
     symbol.before ?? null,
     symbol.after ?? null,
+    ...(ordinal ? [ordinal] : []),
   ]);
   // Two seeds: about 106 bits, so unrelated symbols never share a note.
   return `${contentHash(text)}-${contentHash(text, 0x9e3779b9)}`;
@@ -147,8 +156,9 @@ const count = (lines: ReadonlySet<number>, start: number, end: number) => {
 function oldToNew(hunks: SymbolNoteFile['hunks']): (line: number) => number {
   const anchors: [number, number][] = [];
   for (const hunk of hunks) {
-    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.hunkHeader);
-    if (header) anchors.push([Number(header[1]), Number(header[2])]);
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)/.exec(hunk.hunkHeader);
+    // A pure insertion (`-10,0`) names the old line before it: that line sits right before the new start.
+    if (header) anchors.push([Number(header[1]), Number(header[3]) - (header[2] === '0' ? 1 : 0)]);
     for (const line of parseDiffLines(hunk.hunkHeader, hunk.content))
       if (line.type === 'context' && line.baseLineNumber != null && line.headLineNumber != null)
         anchors.push([line.baseLineNumber, line.headLineNumber]);
@@ -220,7 +230,9 @@ export function fileSymbolCandidates(file: SymbolNoteFile): SymbolCandidate[] {
   const after = file.after ? located(file.after.definitions) : [];
   const before = file.before ? located(file.before.definitions) : [];
   const pairs =
-    file.status === 'added' ? new Map<Located, Located>() : pairDefinitions(before, after, oldToNew(file.hunks));
+    file.status === 'added'
+      ? new Map<Located, Located>()
+      : pairDefinitions(before, after, oldToNew(file.allHunks ?? file.hunks));
   const paired = new Set(pairs.values());
   const raw: (SymbolCandidate & { container: boolean; old?: { start: number; end: number } })[] = [];
   const wanted = (definition: SyntaxDefinition) => {
@@ -293,11 +305,15 @@ export function fileSymbolCandidates(file: SymbolNoteFile): SymbolCandidate[] {
     if (own(item.side === 'after' ? added : removed, item.side, item.start, item.end)) return true;
     return !!item.old && own(removed, 'before', item.old.start, item.old.end);
   });
+  // Same-name definitions are numbered in their order on their side, so identical overloads keep apart.
+  const seen = new Map<string, number>();
   return kept.map((entry) => {
-    const { container, old, ...item } = entry;
+    const { container, ...item } = entry;
     void container;
-    void old;
-    return { ...item, key: symbolNoteKey(item) };
+    const id = `${item.side}:${item.kind}:${item.name}`;
+    const ordinal = seen.get(id) ?? 0;
+    seen.set(id, ordinal + 1);
+    return { ...item, key: symbolNoteKey(item, ordinal) };
   });
 }
 
@@ -338,8 +354,8 @@ export function reuseSymbolNotes(
 }
 
 function toNote(candidate: SymbolCandidate): SymbolNote {
-  const { key, filePath, kind, name, change, side, start, end } = candidate;
-  return { key, filePath, kind, name, change, side, start, end };
+  const { key, filePath, kind, name, change, side, start, end, old } = candidate;
+  return { key, filePath, kind, name, change, side, start, end, ...(old ? { old } : {}) };
 }
 
 function validSavedNote(value: unknown): value is SymbolNote {
@@ -520,7 +536,7 @@ export function symbolNoteBatches(
  * above the symbol's first line when the diff shows it (as a move's note does, lib/moved-symbols-view.ts), else at
  * the top of the first hunk with the symbol's code, right under the header that names it.
  */
-export function symbolNoteLines<N extends Pick<SymbolNote, 'side' | 'start' | 'end'>>(
+export function symbolNoteLines<N extends Pick<SymbolNote, 'side' | 'start' | 'end' | 'old'>>(
   parts: readonly GapPart[],
   notes: readonly N[],
   split = false
@@ -560,13 +576,14 @@ export function symbolNoteLines<N extends Pick<SymbolNote, 'side' | 'start' | 'e
 
 /**
  * Where a note goes in a hunk that shows its symbol's first line: under the row right before it, as a move's note
- * (lib/moved-symbols-view.ts). In a unified diff, a new first line right after a run of removed rows (an edited
- * signature) takes the run with it: the note goes above the old lines it replaced, never between them and the new.
+ * (lib/moved-symbols-view.ts). In a unified diff, a new first line right after removed rows of the symbol's own old
+ * lines (an edited signature) takes them with it: the note goes above the old lines it replaced, never between them
+ * and the new. Removed rows of another symbol (a deleted function right above an added one) stay above the note.
  */
 function noteAt(
   key: string,
   hunk: Extract<GapPart, { kind: 'hunk' }>['hunk'],
-  note: Pick<SymbolNote, 'side' | 'start'>,
+  note: Pick<SymbolNote, 'side' | 'start' | 'old'>,
   split: boolean
 ): MoveNoteAt | undefined {
   const after = note.side === 'after';
@@ -583,7 +600,15 @@ function noteAt(
   if (at < 0) return undefined;
   if (split) return rows.slice(0, at).some(own) ? { side: note.side, line: note.start - 1 } : { hunk: key };
   let first = at;
-  if (after && rows[at].type === '+') while (first > 0 && rows[first - 1].type === '-') first--;
+  const old = note.old;
+  if (after && old && rows[at].type === '+')
+    while (
+      first > 0 &&
+      rows[first - 1].type === '-' &&
+      rows[first - 1].old >= old.start &&
+      rows[first - 1].old <= old.end
+    )
+      first--;
   if (first === 0) return { hunk: key };
   const previous = rows[first - 1];
   if (previous.type === ' ') return { side: note.side, line: after ? previous.new : previous.old };
@@ -594,7 +619,7 @@ function noteAt(
  * The notes a section's saved hunks place (`symbolNoteLines`): those of symbols with a change among them. The
  * section offers the Inline explanations checkbox only when one shows.
  */
-export function placedSymbolNotes<N extends Pick<SymbolNote, 'filePath' | 'side' | 'start' | 'end'>>(
+export function placedSymbolNotes<N extends Pick<SymbolNote, 'filePath' | 'side' | 'start' | 'end' | 'old'>>(
   notes: readonly N[],
   hunks: readonly { filePath: string; hunkHeader: string; content: string }[]
 ): N[] {
@@ -605,10 +630,11 @@ export function placedSymbolNotes<N extends Pick<SymbolNote, 'filePath' | 'side'
       if (hunk.filePath !== filePath) return;
       const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.hunkHeader);
       if (!header) return;
-      const rows = hunk.content
-        .split('\n')
-        .filter((line) => /^[ +-]/.test(line))
-        .map((line) => ({ type: line[0] as ' ' | '+' | '-', text: line.slice(1) }));
+      // Rows as the renderer reads a saved hunk, markers or not.
+      const rows = parseDiffLines(hunk.hunkHeader, hunk.content).map((line) => ({
+        type: line.type === 'add' ? ('+' as const) : line.type === 'remove' ? ('-' as const) : (' ' as const),
+        text: line.text,
+      }));
       parts.push({
         kind: 'hunk',
         key: String(index),

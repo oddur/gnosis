@@ -15,7 +15,7 @@ export function createClaudeEventHandler({
   let fullText = '';
   let streamError = '';
   /**
-   * The answer of a `--json-schema` run, set only by a final result that is not an error: its `structured_output`,
+   * The answer of a `--json-schema` run, set only by a final result that is not an error (and, when it says, of subtype success): its `structured_output`,
    * else the last StructuredOutput call's input. A failed run has none, so callers fall back to plain JSON.
    */
   let structured: unknown;
@@ -34,7 +34,7 @@ export function createClaudeEventHandler({
             fullText = outer.result;
           }
           structured =
-            outer.is_error === true
+            outer.is_error === true || (outer.subtype !== undefined && outer.subtype !== 'success')
               ? undefined
               : outer.structured_output !== undefined && outer.structured_output !== null
                 ? outer.structured_output

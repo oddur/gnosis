@@ -215,6 +215,7 @@ void test('saved notes are reused for unchanged keys and placed where the symbol
     side: 'after',
     start: 7,
     end: 11,
+    old: { start: 6, end: 9 },
     does: 'Adds an item and returns the count.',
     changed: 'Rejects empty items.',
   });
@@ -576,7 +577,7 @@ void test('a class whose only change is a removed field outside its methods is a
 });
 
 void test('when a symbol’s signature changed, its note goes above the old signature, not between old and new', () => {
-  const note = { side: 'after' as const, start: 7, end: 11 };
+  const note = { side: 'after' as const, start: 7, end: 11, old: { start: 7, end: 10 } };
   const signature = hunk('h0', 5, 5, [
     [' ', 'items'],
     [' ', ''],
@@ -594,6 +595,46 @@ void test('when a symbol’s signature changed, its note goes above the old sign
   assert.deepEqual([...symbolNoteLines([top], [note]).values()], [{ hunk: 'h1' }]);
   // Split: the note sits under the new side's row before the symbol.
   assert.deepEqual([...symbolNoteLines([signature], [note], true).values()], [{ side: 'after', line: 6 }]);
+  // A deleted function A right above an added function B: B's note stays right above B, below A's removed lines.
+  const added = { side: 'after' as const, start: 7, end: 9 };
+  const replaced = hunk('h2', 5, 5, [
+    [' ', 'items'],
+    [' ', ''],
+    ['-', 'function a() {'],
+    ['-', '  return 1;'],
+    ['-', '}'],
+    ['+', 'function b() {'],
+    ['+', '  return 2;'],
+    ['+', '}'],
+  ]);
+  assert.deepEqual([...symbolNoteLines([replaced], [added]).values()], [{ side: 'before', line: 9 }]);
+});
+
+void test('identical overloads get keys of their own; a pure insertion places old lines before it', () => {
+  const twins = 'function run(a) {\n  return a;\n}\n\nfunction run(a) {\n  return a;\n}\n';
+  const candidates = fileSymbolCandidates({
+    filePath: 'src/twins.ts',
+    status: 'added',
+    after: { text: twins, definitions: [def('function', 'run', 1, 3), def('function', 'run', 5, 7)] },
+    hunks: hunksOf('', twins),
+  });
+  assert.equal(candidates.length, 2);
+  assert.notEqual(candidates[0].key, candidates[1].key);
+  // Three lines inserted after old line 2: `save` (old 4–6) sits at new 7–9 and pairs, though it moved.
+  const before = 'const a = 1;\nconst b = 2;\n\nfunction save() {\n  return 1;\n}\n';
+  const afterText =
+    'const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\n\nfunction save() {\n  return 2;\n}\n';
+  const [save] = fileSymbolCandidates({
+    filePath: 'src/save.ts',
+    status: 'modified',
+    before: { text: before, definitions: [def('function', 'save', 4, 6)] },
+    after: { text: afterText, definitions: [def('function', 'save', 7, 9)] },
+    hunks: [
+      { hunkHeader: '@@ -2,0 +3,3 @@', content: '+const c = 3;\n+const d = 4;\n+const e = 5;' },
+      { hunkHeader: '@@ -5 +8 @@', content: '-  return 1;\n+  return 2;' },
+    ],
+  });
+  assert.deepEqual({ change: save.change, old: save.old }, { change: 'modified', old: { start: 4, end: 6 } });
 });
 
 void test('the prompt keeps code rows that look like patch headers and escapes what could end a tag', () => {

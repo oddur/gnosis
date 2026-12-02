@@ -200,7 +200,7 @@ import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview 
 import { buildArchive, parseArchive } from '../lib/review-archive';
 import { normalizeFileSummaries } from '../lib/file-summaries';
 import { normalizeInlineExplanations } from '../lib/inline-explanations';
-import { shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
+import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
@@ -2977,6 +2977,8 @@ function previousSymbolNotes(previousReviewId: string | undefined, prUrl: string
  */
 async function writeSymbolNotes(options: {
   hunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
+  /** Every hunk, noise included: old lines are placed among new ones through all of them. */
+  allHunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
   before: Record<string, string>;
   after: Record<string, string>;
   kinds: ReadonlyMap<string, { test: boolean; generated: boolean }>;
@@ -3001,7 +3003,7 @@ async function writeSymbolNotes(options: {
     const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
     for (const [filePath, list] of byFile) {
       signal.throwIfAborted();
-      if (early.aborted) return [];
+      if (early.aborted) break;
       const kinds = options.kinds.get(filePath);
       if (!syntaxLanguage(filePath) || kinds?.generated) continue;
       const status = list[0].fileStatus;
@@ -3018,6 +3020,7 @@ async function writeSymbolNotes(options: {
         ...(beforeText !== undefined && beforeDefinitions ? { before: { text: beforeText, definitions: beforeDefinitions } } : {}),
         ...(afterText !== undefined && afterDefinitions ? { after: { text: afterText, definitions: afterDefinitions } } : {}),
         hunks: list,
+        allHunks: options.allHunks.filter((hunk) => hunk.filePath === filePath),
         test: kinds?.test,
       });
     }
@@ -3027,7 +3030,8 @@ async function writeSymbolNotes(options: {
     worker.dispose();
   }
   signal.throwIfAborted();
-  if (early.aborted) return [];
+  // Stopped while reading: the files read so far keep the notes of their unchanged symbols.
+  if (early.aborted) return reuseSymbolNotes(symbolCandidates(files), options.previous).kept;
   return generateSymbolNotes({
     candidates: symbolCandidates(files),
     previous: options.previous,
@@ -3204,6 +3208,7 @@ async function runBackgroundGeneration(
     // this one replaces keep their notes. Never fails the explanation: a failure saves no notes.
     const symbolNotesWork = writeSymbolNotes({
       hunks: indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id)),
+      allHunks: indexedHunks,
       before: fileContents,
       after: headFileContents,
       kinds: new Map(inventory.map((file) => [file.path, { test: file.kinds.test.value, generated: file.kinds.generated.value }])),
@@ -3215,7 +3220,7 @@ async function runBackgroundGeneration(
       signal,
       stop: symbolNotesStop.signal,
     }).catch((error: unknown) => {
-      if (!signal.aborted) console.warn('[main] Symbol notes failed; the explanation has none:', error);
+      if (!signal.aborted && !symbolNotesStop.signal.aborted) console.warn('[main] Symbol notes failed; the explanation has none:', error);
       return [] as SymbolNote[];
     });
     const hunkIndex = formatHunkIndexForPrompt(planningHunks);
