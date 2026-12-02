@@ -53,6 +53,25 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'diff-stream');
     await waitSettled(win.webContents, 'changes-jump');
   };
+  /**
+   * Waits until `expression` gives the same value (as JSON) over three frames in a row, and returns it: what is read
+   * next has stopped changing. For views with no settled key (an Explanation's source view).
+   */
+  const steady = async <T = unknown>(expression: string, tries = 250): Promise<T> => {
+    let last: string | undefined;
+    let same = 0;
+    for (let i = 0; i < tries; i++) {
+      const value = await js<T>(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return ${expression}})()`);
+      const now = JSON.stringify(value);
+      if (now === last) {
+        if (++same >= 2) return value;
+      } else {
+        last = now;
+        same = 0;
+      }
+    }
+    throw Error(`Never steady: ${expression}\nlast: ${last}`);
+  };
   const within = (expression: string) =>
     js(`(()=>{const root=document.querySelector(${JSON.stringify(target)});${expression}})()`);
   const mode = (name: string) =>
@@ -238,10 +257,13 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.review-file-group .markdown-review ins')");
     await js("document.querySelector('.review-file-group .markdown-review h1').closest('[data-md-block]').querySelector('.markdown-source-link').click()");
     await wait('!!document.querySelector(\'diffs-container[aria-label="Source at new line 10"]\')');
-    // Wait for the jump to land, past the state update after it: the destination must remain expanded.
-    await waitSettled(win.webContents, 'changes-jump');
-    assert.ok(await js("[...document.querySelectorAll('.review-file-group diffs-container')].some(host => host.shadowRoot?.querySelector('[data-line-number=\"10\"]'))"));
-    assert.equal(await js("document.activeElement?.getAttribute('aria-label')"), 'Source at new line 10');
+    // Read once the jump and the state update after it have stopped changing the page (an Explanation source view has no
+    // settled key): the destination must remain expanded.
+    const destination = await steady<{ shown: boolean; focus: string | null }>(
+      "({shown:[...document.querySelectorAll('.review-file-group diffs-container')].some(host => host.shadowRoot?.querySelector('[data-line-number=\"10\"]')),focus:document.activeElement?.getAttribute('aria-label')??null})"
+    );
+    assert.ok(destination.shown);
+    assert.equal(destination.focus, 'Source at new line 10');
     await click('Preview');
     await wait("!!document.querySelector('.review-file-group .markdown-review ins')");
     await js("document.querySelector('.review-file-group .markdown-review-toolbar input').click()");
@@ -251,7 +273,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     // The page has the new width (the window's own, which a small screen may clamp) and its diffs have laid out again.
     await wait(`innerWidth===${win.getContentSize()[0]}`);
-    await waitSettled(win.webContents, 'changes-jump');
+    await steady("[document.documentElement.scrollWidth,innerWidth,!!document.querySelector('.explanation-section-code .markdown-review')]");
     assert.ok(await js("!!document.querySelector('.explanation-section-code .markdown-review')"), 'The preview stays in the reading document at laptop widths');
     assert.equal(await js('document.documentElement.scrollWidth > innerWidth'), false);
     await capture('explanation-laptop');

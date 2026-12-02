@@ -121,7 +121,7 @@ void app.whenReady().then(async () => {
   // Screenshots only (GNOSIS_PARITY_SHOTS): the theme's fonts are in, and every diff on the page has landed its jumps.
   const settle = async () => {
     await js('document.fonts.ready');
-    if (await js('!!document.querySelector("diffs-container")')) await waitSettled(win.webContents, 'changes-jump');
+    if (await js("!!window.__gnosisSettled?.checks.get('changes-jump')?.size")) await waitSettled(win.webContents, 'changes-jump');
   };
   const shots = !!process.env.GNOSIS_PARITY_SHOTS;
   const images = new Map<string, string>();

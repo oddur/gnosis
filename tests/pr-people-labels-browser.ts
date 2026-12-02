@@ -43,15 +43,15 @@ void app.whenReady().then(async () => {
   };
   /** The change shows before GitHub answers. */
   const instantly = (code: string) => wait(code, 1_000);
-  // A key press returns once the page has had its keydown: input and scripts reach the page on separate channels. The
-  // keydown, not the keyup: a key held with Command may send no keyup on a Mac.
+  // A key press returns once the page has had its keydown: input and scripts reach the page on separate channels. A
+  // shortcut with a modifier can be taken by the app menu before the page sees it, so its caller waits for what it opens.
   const key = async (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
     const before = await js<number>(
       `(()=>{if(window.__keydowns===undefined){window.__keydowns=0;addEventListener('keydown',()=>window.__keydowns++,{capture:true})}return window.__keydowns})()`
     );
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
-    await wait(`window.__keydowns>${before}`);
+    if (!modifiers.length) await wait(`window.__keydowns>${before}`);
   };
   const press = (selector: string) =>
     js(
