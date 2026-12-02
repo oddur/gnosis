@@ -247,12 +247,24 @@ void test('concurrent readers share fetches, and a bad SHA only affects its own 
   assert.match(f.clones.status()[0].lastError ?? '', /recently failed/);
 });
 
-void test('an interactive reader stops waiting for a slow fetch; a background reader does not', async () => {
+void test('an interactive reader stops waiting for a slow fetch; a background reader does not', async (t) => {
   const f = fixture();
   // A fetch through a remote helper that waits for the test to open a gate, so the interactive wait always ends first.
+  // The gate opens however the test ends, and the helper gives up after a minute, so a failure never leaves it running.
   const slow = path.join(f.root, 'slow.sh');
   const gate = path.join(f.root, 'fetch-gate');
-  fs.writeFileSync(slow, `#!/bin/sh\nwhile [ ! -f "${gate.replaceAll('\\', '/')}" ]; do sleep 0.05; done\nexec git upload-pack "$@"\n`, { mode: 0o755 });
+  t.after(() => {
+    try {
+      fs.writeFileSync(gate, '');
+    } catch {
+      /* The fixture is already gone: the helper stops at its bound. */
+    }
+  });
+  fs.writeFileSync(
+    slow,
+    `#!/bin/sh\ni=0\nwhile [ ! -f "${gate.replaceAll('\\', '/')}" ]; do i=$((i+1)); [ "$i" -gt 1200 ] && exit 1; sleep 0.05; done\nexec git upload-pack "$@"\n`, // timing-ok: poll
+    { mode: 0o755 }
+  );
   // Git runs this setting through a shell; Windows separators must not become escapes.
   git(f.clone, 'config', 'remote.origin.uploadpack', `sh "${slow.replaceAll('\\', '/')}"`);
   const clones = createLocalClones({ interactiveFetchWaitMs: 50 });

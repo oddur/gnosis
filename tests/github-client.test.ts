@@ -13,6 +13,7 @@ import {
   githubCacheFor,
 } from './cache-test-pool';
 import { withGitHubPriority } from '../lib/github-scheduler';
+import { waitUntil } from './wait-until';
 
 function harness(respond: (url: string, headers: Headers) => Response) {
   let now = 1_000_000;
@@ -920,7 +921,7 @@ void test('a secondary limit is written without waiting for the debounce', async
     const h = harness(() => json({ message: 'secondary rate limit' }, 429, { 'retry-after': '60' }));
     await h.pool.setStorage(file);
     await assert.rejects(h.pool.client('secret').request('GET /limited'), GitHubBackoffError);
-    // The write is real file I/O: turn the loop until it lands. The deadline only catches a hang.
+    // The write is real file I/O: wait until it lands. waitUntil polls on real timers, so the fake ones don't stop it.
     const read = () => {
       try {
         const saved = Object.values(JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, { blockedUntil: number }>);
@@ -929,12 +930,9 @@ void test('a secondary limit is written without waiting for the debounce', async
         return 0; // Not written yet.
       }
     };
-    const deadline = Date.now() + 30_000;
-    let blockedUntil = read();
-    while (!blockedUntil && Date.now() < deadline) {
-      await new Promise((resolve) => setImmediate(resolve));
-      blockedUntil = read();
-    }
+    const blockedUntil = await waitUntil(() => read() || undefined, 'the secondary limit in the budget file', () => ({
+      file: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 'missing',
+    }));
     assert.equal(blockedUntil, 1_061_000);
   } finally {
     await closeCaches();

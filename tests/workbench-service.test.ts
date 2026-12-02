@@ -2386,6 +2386,8 @@ void test('a usage limit pauses automatic briefings with one notice, refunds the
     for (let i = 0; i < 5; i++) await service.queue();
     const restarted = createWorkbenchService({ ...deps, storage: createMemoryStorage(saved) });
     await restarted.queue();
+    // The restarted service discovers in the background, then pumps briefings: wait for both, then count.
+    await waitUntil(() => restarted.snapshot().sync?.status !== 'checking', 'the restarted service’s discovery', () => restarted.snapshot().sync);
     await restarted.whenBriefingsIdle();
     assert.equal(calls, 1);
     // After the reset, automatic briefings run again and the notice goes.

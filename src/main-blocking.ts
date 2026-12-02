@@ -298,19 +298,21 @@ function stopSampler() {
  * sampler; it stays in use until the returned function runs.
  */
 export function startMainLoopMonitor(options: { sampler?: boolean; host?: MainLoopHost } = {}): () => void {
-  host = options.host ?? realHost;
-  histogram = host.histogram();
+  // This monitor's own host: its timer reads these clocks even after a later monitor replaces the module's host.
+  const started = options.host ?? realHost;
+  host = started;
+  histogram = started.histogram();
   histogram.enable();
-  histogramSince = host.wall();
+  histogramSince = started.wall();
   sleeps = 0;
   pausedFor.clear();
-  lastTurn = host.now();
-  lastWall = host.wall();
+  lastTurn = started.now();
+  lastWall = started.wall();
   if (options.sampler) startSampler();
-  const stopRotation = options.sampler ? host.every(PROFILE_WINDOW_MS, rotateSampler) : undefined;
-  const stopTimer = host.every(LAG_INTERVAL_MS, () => {
-    const now = host.now();
-    const wall = host.wall();
+  const stopRotation = options.sampler ? started.every(PROFILE_WINDOW_MS, rotateSampler) : undefined;
+  const stopTimer = started.every(LAG_INTERVAL_MS, () => {
+    const now = started.now();
+    const wall = started.wall();
     const lag = now - lastTurn - LAG_INTERVAL_MS;
     // The wall clock runs on while the machine sleeps; the monotonic clock may not. Either gap is sleep, not work.
     const slept = wall - lastWall - (now - lastTurn) > 5_000 || lag >= SLEEP_GAP_MS;
@@ -319,7 +321,7 @@ export function startMainLoopMonitor(options: { sampler?: boolean; host?: MainLo
     } else if (slept) {
       restartHistogram();
     } else if (lag >= LONG_TASK_MS) {
-      const end = host.timeOrigin + now;
+      const end = started.timeOrigin + now;
       const start = end - lag;
       const work = [...totals]
         .filter(([, t]) => t.ms >= 1)
@@ -342,7 +344,7 @@ export function startMainLoopMonitor(options: { sampler?: boolean; host?: MainLo
   // Garbage-collection pauses, by kind, as named work: a large heap pauses main with no script to blame.
   let gc: PerformanceObserver | undefined;
   try {
-    if (host.gc) gc = new PerformanceObserver((list) => {
+    if (started.gc) gc = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
         const kind = (entry as { detail?: { kind?: number } }).detail?.kind;
         const name = kind === 1 ? 'gc minor' : kind === 2 ? 'gc major' : kind === 4 ? 'gc incremental' : kind === 8 ? 'gc weak' : 'gc';
@@ -353,14 +355,21 @@ export function startMainLoopMonitor(options: { sampler?: boolean; host?: MainLo
   } catch {
     gc = undefined;
   }
-  const started = host;
   return () => {
     stopTimer();
     stopRotation?.();
     stopSampler();
     gc?.disconnect();
     histogram?.disable();
-    if (host === started) host = realHost;
+    // The real monitor's report stays readable after it stops. A test host's doesn't carry over: its clocks and
+    // histogram are not the real ones.
+    if (host !== started || started === realHost) return;
+    host = realHost;
+    histogram = undefined;
+    histogramSince = realHost.wall();
+    longTasks = [];
+    lastTurn = realHost.now();
+    lastWall = realHost.wall();
   };
 }
 
