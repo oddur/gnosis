@@ -143,7 +143,16 @@ async function main() {
   process.exitCode = failed.length ? 1 : 0;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === self) {
+/** Whether node was asked to run this file, also through a symlinked path such as a linked node_modules. */
+function isMain() {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(self);
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
   main().catch((error) => {
     console.error(error);
     process.exitCode = 1;

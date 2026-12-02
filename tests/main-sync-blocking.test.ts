@@ -119,6 +119,7 @@ void test('discovery batches on a queue of 3,000 PRs never block the main event 
       auto_merge: null, milestone: null, comments: 0, review_comments: 0, assignees: [],
     });
     // Each read answers after a network turn, as GitHub does, so batches run in separate tasks.
+    // timing-ok: latency of the fake GitHub; no check waits on it
     const network = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 5));
     const found = (q: string) => (q.includes('review-requested') ? changed : []);
     const client = {
