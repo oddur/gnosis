@@ -181,17 +181,72 @@ const SYMBOL_SPAN = /^[A-Za-z_$./][\w$./#:<>, ]*(?:\([^()`]*\))?$/;
 /**
  * Inline code spans that read as a symbol name, outside fences and indented code, become inline islands with the span's
  * text, `:sym[flush()]{text="flush()"}`, which ChatMarkdown mounts as the code span, a link when the name resolves
- * (lib/symbol-links.ts). Any other span stays code. Run after withChatCitations, which leaves inline code alone.
+ * (lib/symbol-links.ts). Spans are read as Markdown reads them: a run of backticks opens one that the next run of the
+ * same length closes, and an escaped backtick opens none. Only single-backtick spans are rewritten, and none in a link's
+ * text (`[`flush`](url)`), which is the link's to click. Any other span stays code. Run after withChatCitations, which
+ * leaves inline code alone.
  */
 export function withChatSymbols(markdown: string): string {
   if (!markdown.includes('`')) return markdown;
-  return mapProseLines(markdown, '`', (line) =>
-    line.replace(/(?<!`)`([^`\n]{1,200})`(?!`)/g, (whole: string, text: string) =>
-      SYMBOL_SPAN.test(text) && /[A-Za-z_$]/.test(text)
-        ? `:${CHAT_SYMBOL_ISLAND}[${label(text.replace(/[<>]/g, ''))}]{text=${attribute(text)}}`
-        : whole
-    )
-  );
+  return mapProseLines(markdown, '`', symbolLine);
+}
+
+const symbolIsland = (text: string) =>
+  text.length <= 200 && SYMBOL_SPAN.test(text) && /[A-Za-z_$]/.test(text)
+    ? `:${CHAT_SYMBOL_ISLAND}[${label(text.replace(/[<>]/g, ''))}]{text=${attribute(text)}}`
+    : undefined;
+
+/** Where a line's link texts are: `[text](url)` and `[text][ref]`, by index. */
+function linkTexts(line: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const match of line.matchAll(/!?\[(?:[^[\]\\]|\\.)*\](?=[([])/g))
+    out.push([match.index, match.index + match[0].length]);
+  return out;
+}
+
+function symbolLine(line: string): string {
+  const links = linkTexts(line);
+  let out = '';
+  for (let i = 0; i < line.length; ) {
+    const char = line[i];
+    if (char === '\\') {
+      out += line.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (char !== '`') {
+      out += char;
+      i++;
+      continue;
+    }
+    let run = 0;
+    while (line[i + run] === '`') run++;
+    // The closing run: the next run of exactly as many backticks.
+    let close = -1;
+    for (let j = i + run; j < line.length; ) {
+      if (line[j] !== '`') {
+        j++;
+        continue;
+      }
+      let length = 0;
+      while (line[j + length] === '`') length++;
+      if (length === run) {
+        close = j;
+        break;
+      }
+      j += length;
+    }
+    if (close < 0) {
+      out += line.slice(i, i + run);
+      i += run;
+      continue;
+    }
+    const start = i;
+    const inLink = links.some(([from, to]) => start >= from && start < to);
+    out += (run === 1 && !inLink && symbolIsland(line.slice(i + 1, close))) || line.slice(i, close + run);
+    i = close + run;
+  }
+  return out;
 }
 
 /** Applies `rewrite` to each line of prose holding `marker`: lines of fenced and indented code are left as they are. */

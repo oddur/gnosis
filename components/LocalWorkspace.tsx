@@ -331,11 +331,14 @@ export function LocalWorkspace({
     });
   }, [jump, shown, changedFiles]);
   const explanationFile = jump?.snapshot && jump.snapshot === shown ? jump.file : undefined;
-  // A symbol link (components/SymbolLink.tsx) names an item of the listing shown, which published it: opened as is,
-  // until the explanation opens another file.
-  const [symbolJump, setSymbolJump] = useState<ChangesInitialFile>();
-  useEffect(() => setSymbolJump(undefined), [jump]);
-  const initialFile = symbolJump ?? explanationFile;
+  // A symbol link (components/SymbolLink.tsx) names an item of the listing shown, which published it: it applies to that
+  // listing only, and once. Changes takes it in the commit that passes it (a child's effects run first), and it is
+  // cleared right after, so a refresh or another scope does not go there again.
+  const [symbolJump, setSymbolJump] = useState<{ snapshot: typeof shown; file: ChangesInitialFile }>();
+  useEffect(() => {
+    if (symbolJump) setSymbolJump(undefined);
+  }, [symbolJump]);
+  const initialFile = symbolJump && symbolJump.snapshot === shown ? symbolJump.file : explanationFile;
   useEffect(() => {
     if (!explainedLocal) {
       setChangedFiles(0);
@@ -633,7 +636,9 @@ export function LocalWorkspace({
     <SymbolLinkProvider
       scope={subject?.id ?? url}
       open={(link) => {
-        setSymbolJump({ url: link.url, path: link.path, item: link.id });
+        // The explanation's file, if one is waiting, gives way: it would apply again once this is cleared.
+        setJump(undefined);
+        setSymbolJump({ snapshot: shown, file: { url: link.url, path: link.path, item: link.id } });
         openTab('changes');
       }}
     >

@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useSyncExternalStore,
@@ -8,7 +9,12 @@ import {
   type ReactNode,
 } from 'react';
 import { NO_SYMBOLS, createSymbolResolver, type SymbolLinkTarget, type SymbolResolver } from '../lib/symbol-links';
-import { subscribeSymbolLinks, symbolLinkFiles, symbolLinksVersion } from '../lib/symbol-link-store';
+import {
+  subscribeSymbolLinks,
+  symbolLinkFiles,
+  symbolLinksVersion,
+  withdrawSymbolLinks,
+} from '../lib/symbol-link-store';
 
 /**
  * Symbol links in review text (lib/symbol-links.ts): an inline code span that names a symbol this PR changes is a link
@@ -22,8 +28,17 @@ export interface SymbolLinkScope {
 }
 
 export const SymbolLinkContext = createContext<SymbolLinkScope | undefined>(undefined);
+/** Inside a Markdown link: inline code there is part of the link's text, so it never becomes a link of its own. */
+const InLink = createContext(false);
+/** Wraps a Markdown link's text (Markdown.tsx, CommentMarkdown.tsx). */
+export const InLinkText = ({ children }: { children: ReactNode }) => (
+  <InLink.Provider value>{children}</InLink.Provider>
+);
 
-/** The links of one review subject: what Changes published for `scope`, and `open` for a click. */
+/**
+ * The links of one review subject: what Changes published for `scope`, and `open` for a click. The scope owns what was
+ * published: it lasts while the PR view does, whichever tab shows (lib/symbol-link-store.ts).
+ */
 export function SymbolLinkProvider({
   scope,
   open,
@@ -37,10 +52,12 @@ export function SymbolLinkProvider({
     (listener) => subscribeSymbolLinks(scope, listener),
     () => symbolLinksVersion(scope)
   );
+  useEffect(() => () => withdrawSymbolLinks(scope), [scope]);
   // A parse that lands without changing what resolves keeps the resolver, so no span renders again for it.
   const last = useRef<SymbolResolver>(NO_SYMBOLS);
   const resolver = useMemo(() => {
-    const next = createSymbolResolver(symbolLinkFiles(scope));
+    const known = symbolLinkFiles(scope);
+    const next = createSymbolResolver(known.files, known.complete);
     if (next.signature === last.current.signature) return last.current;
     last.current = next;
     return next;
@@ -96,7 +113,8 @@ export function SymbolCode({
   children: ReactNode;
 }) {
   const links = useContext(SymbolLinkContext);
-  const target = text === undefined ? undefined : links?.resolver.resolve(text);
+  const inLink = useContext(InLink);
+  const target = text === undefined || inLink ? undefined : links?.resolver.resolve(text);
   const code = (
     <code {...codeProps} className={className}>
       {children}

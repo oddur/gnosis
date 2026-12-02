@@ -25,6 +25,7 @@ import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
 import { onMoves } from '../lib/moved-symbols-store';
 import { publishSymbolLinks, symbolLinksChanged } from '../lib/symbol-link-store';
 import type { SymbolLinkFile } from '../lib/symbol-links';
+import type { SymbolLinkSnapshot } from '../lib/symbol-link-store';
 import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
 import type { QuietToggles } from '../lib/review-diff';
 import { useNoiseFilter, useQuietSummary } from '../lib/use-semantic-noise';
@@ -1224,37 +1225,51 @@ export function PrChangesView({
     return () => stops.forEach((stop) => stop());
   }, [visibleSignature, revision, treeSymbols]);
   // Symbol links (components/SymbolLink.tsx): the PR's files whose symbols the caches know, for review text to link
-  // names against. Nothing is read for them: the prefetch and the files on screen fill the caches, and links follow as
-  // parses land, once the view is still. A commit or the stack's combined diff is not the PR's own changes.
-  const linkFiles = useRef<() => SymbolLinkFile[]>(() => []);
-  linkFiles.current = () =>
-    entries.flatMap((e) => {
+  // names against, and whether every changed file is known (a file listing no symbols counts). Nothing is read for
+  // them: the prefetch and the files on screen fill the caches, and links follow as parses land, once the view is
+  // still. A commit or the stack's combined diff is not the PR's own changes. What is published stays while this view
+  // hides in another tab (its effects clean up then); the PR view's scope withdraws it (lib/symbol-link-store.ts).
+  const linkFiles = useRef<() => SymbolLinkSnapshot>(() => ({ files: [], complete: false }));
+  linkFiles.current = () => {
+    let complete = !incomplete && entries.length > 0;
+    const files = entries.flatMap((e): SymbolLinkFile[] => {
       const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
       if (!treeSymbolsSupported(source, codeSettings)) return [];
       const symbols = peekTreeSymbols(source, codeSettings, noiseFilter);
-      return symbols.state === 'ready' ? [{ key: e.key, url: e.snapshot.url, path: e.file.path, nodes: symbols.nodes }] : [];
+      if (symbols.state === 'loading') complete = false;
+      return symbols.state === 'ready'
+        ? [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes }]
+        : [];
     });
+    return { files, complete };
+  };
   const linkScope = commit || combined ? undefined : subject.id;
   useEffect(() => {
     if (!linkScope) return;
-    // As the tree's own symbols do (lib/use-tree-symbols.ts): one update once the view is still, however many land.
-    let pending: (() => void) | undefined;
-    const changed = () => {
-      if (pending) return;
-      pending = whenSettled(() => {
-        pending = undefined;
-        symbolLinksChanged(linkScope);
-      });
-    };
-    const stops = [publishSymbolLinks(linkScope, () => linkFiles.current()), onDefinitions(changed), onNoise(changed), onMoves(changed)];
-    return () => {
-      pending?.();
-      stops.forEach((stop) => stop());
-    };
+    publishSymbolLinks(
+      linkScope,
+      () => linkFiles.current(),
+      (notify) => {
+        // As the tree's own symbols do (lib/use-tree-symbols.ts): one update once the view is still, however many land.
+        let pending: (() => void) | undefined;
+        const changed = () => {
+          if (pending) return;
+          pending = whenSettled(() => {
+            pending = undefined;
+            notify();
+          });
+        };
+        const stops = [onDefinitions(changed), onNoise(changed), onMoves(changed)];
+        return () => {
+          pending?.();
+          stops.forEach((stop) => stop());
+        };
+      }
+    );
   }, [linkScope]);
   useEffect(() => {
     if (linkScope) symbolLinksChanged(linkScope);
-  }, [linkScope, entries, codeSettings, noiseFilter]);
+  }, [linkScope, entries, codeSettings, noiseFilter, incomplete]);
   useEffect(() => {
     setBeforeCollapse(() => stream.current?.preservePosition());
     return () => {

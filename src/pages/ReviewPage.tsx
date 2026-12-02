@@ -21,7 +21,8 @@ import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
 import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
-import { coveringSection, type SymbolLinkTarget } from '../../lib/symbol-links';
+import type { SymbolLinkTarget } from '../../lib/symbol-links';
+import { explanationSection } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
 import { ArrowLeft, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -34,7 +35,7 @@ import { StaleBanner } from '../../components/StaleBanner';
 import { ExplanationReader, type ExplanationReaderHandle } from '../../components/ExplanationReader';
 import { readReviewState, writeReviewState } from '../../lib/renderer-review-state';
 import { explanationPositionKey } from '../../lib/use-explanation-scroll';
-import { sourceForPath, subjectForReview } from '../../lib/workbench';
+import { subjectForReview } from '../../lib/workbench';
 import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
@@ -541,19 +542,11 @@ function ReviewPageContent({
   }
   const [codeTarget, setCodeTarget] = useState<{ section: number; filePath: string; line?: number; side?: DiffSide; nonce: number }>();
   // A symbol link in the explanation's text (components/SymbolLink.tsx) goes to the section that shows the symbol, the
-  // one being read when it is one of them; with none, the outer scope opens it in Changes. Its comments and chat keep
-  // the outer scope: they open Changes.
+  // one being read when it is one of them (lib/symbol-link-sections.ts); with none, or for an explanation of another
+  // head, the outer scope opens it in Changes. Its comments and chat keep the outer scope: they open Changes.
   const outerSymbolLinks = useContext(SymbolLinkContext);
   const openSymbolHere = (target: SymbolLinkTarget) => {
-    const found = coveringSection(
-      review.slides.filter((slide) => !slide.draftStatus),
-      target,
-      (filePath) => {
-        const source = sourceForPath(review, filePath);
-        return source.path === target.path && (!source.member || source.member.url === target.url);
-      },
-      readingSection.current || undefined
-    );
+    const found = explanationSection(review, target, readingSection.current || undefined);
     if (!found) return false;
     inspectCode(found.section, found.filePath, found.line, target.side === 'before' ? 'LEFT' : 'RIGHT');
     return true;

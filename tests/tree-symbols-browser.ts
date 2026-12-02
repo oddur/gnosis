@@ -630,8 +630,9 @@ void app.whenReady().then(async () => {
     await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);
     await wait(`window.__review.target()?.id==='function:start'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}`);
 
-    // The explanation's text: the same links. `added` is in its one section, so it goes there; `flush()` is not, so it
-    // opens Changes.
+    // The explanation's text: the same links, with Changes now hidden in its tab (its effects cleaned up): what it
+    // published stays for the PR view. `added` is in the one section, so it goes there; `flush()` is not, so it opens
+    // Changes.
     await clickButton('Explanation');
     const prose = '.slide-prose';
     await waitLinks(prose, 5);

@@ -7,7 +7,8 @@ import type { TreeSymbolNode } from './tree-symbols';
  * what Changes knows.
  *
  * The rule is the peek's callers rule (lib/review-peek.ts `findCallers`), and fails closed: a bare name links only when
- * exactly one changed definition across the PR's files read so far has it, so `get` or `load` with several stays text.
+ * exactly one changed definition across the PR's files has it, so `get` or `load` with several stays text, and only once
+ * every changed file's symbols are known (`complete`): a file not read yet could define it too.
  * A qualified name (`Store.flush`, `Store#flush`, `Store::flush`, `src/store.ts:flush`, `store.ts#flush`) narrows the
  * definitions first, and still needs exactly one. Call parentheses and generics are dropped first (`flush()`,
  * `load<T>(id)`). Only changed definitions count: an unchanged name is plain text.
@@ -21,6 +22,8 @@ export interface SymbolLinkFile {
   /** The PR it belongs to (a stack lists several). */
   url: string;
   path: string;
+  /** The revision its symbols were read from. */
+  headSha: string;
   nodes: readonly TreeSymbolNode[];
 }
 
@@ -29,6 +32,8 @@ export interface SymbolLinkTarget {
   key: string;
   url: string;
   path: string;
+  /** The revision the symbol was read from: an explanation of another head does not show it by these lines. */
+  headSha: string;
   /** The review item's id (`class:Store>method:flush`). */
   id: string;
   name: string;
@@ -127,6 +132,7 @@ const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
   key: file.key,
   url: file.url,
   path: file.path,
+  headSha: file.headSha,
   id: node.id,
   name: node.definition.name,
   side: node.symbol?.side ?? 'after',
@@ -134,8 +140,12 @@ const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
   end: node.definition.end,
 });
 
-/** A resolver over the changed definitions of `files`, by the unique-name rule. */
-export function createSymbolResolver(files: readonly SymbolLinkFile[]): SymbolResolver {
+/**
+ * A resolver over the changed definitions of `files`, by the unique-name rule. `complete`: every changed file of the
+ * PR is among them, or known to list no symbols. Until then a name is unique only within a file a span names
+ * (`store.ts:flush`); a bare or owner-qualified name could be defined again in a file not read yet, so it stays text.
+ */
+export function createSymbolResolver(files: readonly SymbolLinkFile[], complete: boolean): SymbolResolver {
   const byName = new Map<string, Definition[]>();
   for (const file of files)
     for (const node of walk(file.nodes)) {
@@ -153,6 +163,7 @@ export function createSymbolResolver(files: readonly SymbolLinkFile[]): SymbolRe
         `${name}=${list.map((d) => `${d.file.key}\u0000${d.node.id}\u0000${d.node.definition.start}`).join('|')}`
     )
     .sort()
+    .concat(complete ? '@complete' : '@partial')
     .join('\n');
   const cache = new Map<string, SymbolLinkTarget | undefined>();
   const resolveOne = (reference: SymbolReference): SymbolLinkTarget | undefined | null => {
@@ -162,7 +173,7 @@ export function createSymbolResolver(files: readonly SymbolLinkFile[]): SymbolRe
       // A file part no PR file has: this reading does not apply (`Store.flush#x` reads as a name instead).
       if (!files.some((file) => pathMatches(file.path, written))) return null;
       found = found.filter((definition) => pathMatches(definition.file.path, written));
-    }
+    } else if (!complete) return undefined;
     if (reference.owner) found = found.filter((definition) => definition.owner === reference.owner);
     const unique = distinct(found);
     return unique.length === 1 ? targetOf(unique[0]) : undefined;
@@ -194,7 +205,9 @@ function hunkRange(header: string, side: 'after' | 'before'): { start: number; e
   const start = Number(side === 'after' ? match[3] : match[1]);
   const written = (side === 'after' ? match[4] : match[2]) as string | undefined;
   const count = written === undefined ? 1 : Number(written);
-  return { start, end: start + Math.max(count, 1) - 1 };
+  // A side with no lines (`-0,0` for an added file) shows nothing of it.
+  if (count === 0) return undefined;
+  return { start, end: start + count - 1 };
 }
 
 /**

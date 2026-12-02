@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withChatSymbols } from '../lib/chat-citations';
+import { explanationSection } from '../lib/symbol-link-sections';
+import { publishSymbolLinks, symbolLinkFiles, withdrawSymbolLinks } from '../lib/symbol-link-store';
+import type { ReviewGuide } from '../lib/types';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { coveringSection, createSymbolResolver, symbolReference, type SymbolLinkFile } from '../lib/symbol-links';
@@ -37,6 +40,7 @@ const symbol = (
 const file = (path: string, symbols: ChangedSymbol[], url = 'https://github.com/o/r/pull/1'): SymbolLinkFile => ({
   key: path,
   url,
+  headSha: 'head-1',
   path,
   nodes: symbolTree(symbols),
 });
@@ -44,10 +48,10 @@ const file = (path: string, symbols: ChangedSymbol[], url = 'https://github.com/
 const storeClass = definition('class', 'Store', 1, 20);
 const store = file('src/store.ts', [symbol('method', 'flush', 5, 8, [storeClass]), symbol('function', 'load', 22, 25), symbol('function', 'added', 30, 34)]);
 const queue = file('src/queue.ts', [symbol('function', 'load', 1, 4), symbol('method', 'drain', 10, 14, [definition('class', 'Queue', 8, 20)])]);
-const links = createSymbolResolver([store, queue]);
+const links = createSymbolResolver([store, queue], true);
 
 void test('a bare name links when exactly one changed definition has it, a method under its class too', () => {
-  assert.deepEqual(links.resolve('added'), { key: 'src/store.ts', url: 'https://github.com/o/r/pull/1', path: 'src/store.ts', id: 'function:added', name: 'added', side: 'after', start: 30, end: 34 });
+  assert.deepEqual(links.resolve('added'), { key: 'src/store.ts', url: 'https://github.com/o/r/pull/1', path: 'src/store.ts', headSha: 'head-1', id: 'function:added', name: 'added', side: 'after', start: 30, end: 34 });
   assert.equal(links.resolve('flush')?.id, 'class:Store>method:flush');
   assert.equal(links.resolve('drain')?.path, 'src/queue.ts');
 });
@@ -84,21 +88,21 @@ void test('unknown names, unchanged names and text that is no name stay plain', 
   assert.equal(links.resolve('const x = flush()'), undefined);
   assert.equal(links.resolve('flush() + 1'), undefined);
   assert.equal(links.resolve(''), undefined);
-  assert.equal(createSymbolResolver([]).resolve('flush'), undefined, 'No symbols known yet');
+  assert.equal(createSymbolResolver([], true).resolve('flush'), undefined, 'No symbols known yet');
 });
 
 void test('a type and its impl in one file are one definition; moved-away copies are none', () => {
   const rust = file('src/bridge.rs', [symbol('struct' as DefinitionKind, 'Bridge', 1, 3), symbol('impl' as DefinitionKind, 'Bridge', 5, 9)]);
-  assert.equal(createSymbolResolver([rust]).resolve('Bridge')?.start, 1);
+  assert.equal(createSymbolResolver([rust], true).resolve('Bridge')?.start, 1);
   const moved = file('src/old.ts', [symbol('function', 'parse', 1, 3)]);
   (moved.nodes[0] as { moveAway?: unknown }).moveAway = { key: 'src/new.ts', id: 'function:parse' };
   const target = file('src/new.ts', [symbol('function', 'parse', 1, 3)]);
-  assert.equal(createSymbolResolver([moved, target]).resolve('parse')?.path, 'src/new.ts', 'The old copy of a move does not make it ambiguous');
+  assert.equal(createSymbolResolver([moved, target], true).resolve('parse')?.path, 'src/new.ts', 'The old copy of a move does not make it ambiguous');
 });
 
 void test('the signature changes only with what resolves', () => {
-  assert.equal(createSymbolResolver([store, queue]).signature, links.signature);
-  assert.notEqual(createSymbolResolver([store]).signature, links.signature);
+  assert.equal(createSymbolResolver([store, queue], true).signature, links.signature);
+  assert.notEqual(createSymbolResolver([store], true).signature, links.signature);
 });
 
 void test('an explanation section covers a symbol when one of its hunks overlaps it in its file', () => {
@@ -121,4 +125,62 @@ void test('chat answers: inline code that reads as a name becomes a symbol islan
   assert.equal(withChatSymbols('Run `npm test -- --watch`.'), 'Run `npm test -- --watch`.');
   assert.equal(withChatSymbols('```ts\nflush();\n`x`\n```'), '```ts\nflush();\n`x`\n```', 'Fenced code is left alone');
   assert.equal(withChatSymbols('No code here.'), 'No code here.');
+});
+
+void test('fail closed while some changed files are not read: only a name with its file links', () => {
+  const partial = createSymbolResolver([store, queue], false);
+  assert.equal(partial.resolve('added'), undefined, 'A file not read yet could define added too');
+  assert.equal(partial.resolve('Store.flush'), undefined, 'An owner does not say which file');
+  assert.equal(partial.resolve('store.ts:added')?.id, 'function:added', 'A file and name are unique within that file');
+  assert.equal(partial.resolve('store.ts:load')?.path, 'src/store.ts');
+  assert.notEqual(partial.signature, links.signature, 'Becoming complete changes what resolves');
+});
+
+void test('a hunk side with no lines covers nothing on that side', () => {
+  const slides = [{ slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -5,0 +6,2 @@' }] }];
+  const same = (path: string) => path === 'src/store.ts';
+  assert.equal(coveringSection(slides, { side: 'before', start: 5, end: 5 }, same), undefined, 'An insertion shows no old line');
+  assert.deepEqual(coveringSection(slides, { side: 'after', start: 6, end: 9 }, same), { section: 1, filePath: 'src/store.ts', line: 6 });
+  const added = [{ slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -0,0 +1,3 @@' }] }];
+  assert.equal(coveringSection(added, { side: 'before', start: 1, end: 1 }, same), undefined);
+});
+
+void test('an explanation of another head shows no section for a symbol: the link opens Changes', () => {
+  const flush = links.resolve('flush');
+  assert.ok(flush);
+  const target = { ...flush, headSha: 'head-1' };
+  const review = (headSha?: string) =>
+    ({ headSha, slides: [{ id: 's1', slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -4,4 +4,4 @@' }] }] }) as unknown as ReviewGuide;
+  assert.equal(explanationSection(review('head-1'), target)?.section, 1);
+  assert.equal(explanationSection(review('head-0'), target), undefined, 'Written for an older head');
+  assert.equal(explanationSection(review(undefined), target), undefined, 'A head it does not say');
+});
+
+void test("published files outlive the view's own cleanup until the scope withdraws them", () => {
+  let watching = 0;
+  publishSymbolLinks('scope-a', () => ({ files: [store], complete: true }), () => {
+    watching++;
+    return () => watching--;
+  });
+  assert.equal(symbolLinkFiles('scope-a').files.length, 1);
+  assert.equal(watching, 1);
+  // A view shown again publishes anew: the old watch stops.
+  publishSymbolLinks('scope-a', () => ({ files: [store, queue], complete: true }), () => {
+    watching++;
+    return () => watching--;
+  });
+  assert.equal(watching, 1);
+  assert.equal(symbolLinkFiles('scope-a').files.length, 2);
+  withdrawSymbolLinks('scope-a');
+  assert.equal(watching, 0);
+  assert.deepEqual(symbolLinkFiles('scope-a'), { files: [], complete: false });
+});
+
+void test('chat: spans are read by backtick runs; double-backtick, escaped and link-text spans stay code', () => {
+  assert.equal(withChatSymbols('A ``flush`` call.'), 'A ``flush`` call.');
+  assert.equal(withChatSymbols('A ``a `flush` b`` span.'), 'A ``a `flush` b`` span.', 'Backticks inside a longer run are its text');
+  assert.equal(withChatSymbols('Not code: \\`flush\\`.'), 'Not code: \\`flush\\`.');
+  assert.equal(withChatSymbols('See [`flush`](https://example.com).'), 'See [`flush`](https://example.com).');
+  assert.equal(withChatSymbols('`a` and `b`'), ':sym[a]{text="a"} and :sym[b]{text="b"}');
+  assert.equal(withChatSymbols('Open `flush'), 'Open `flush', 'An unclosed span stays as written');
 });

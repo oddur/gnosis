@@ -16,7 +16,7 @@ import { MermaidDiagram } from './MermaidDiagram';
 import { D2Diagram } from './D2Diagram';
 import { countRender } from '../lib/render-count';
 import { ExcerptContext } from './excerpt-context';
-import { SymbolCode, inlineCodeText } from './SymbolLink';
+import { InLinkText, SymbolCode, inlineCodeText } from './SymbolLink';
 
 interface Props {
   children: string;
@@ -118,7 +118,7 @@ const components: Components = {
       rel="noopener noreferrer"
       className="text-foreground underline decoration-dotted decoration-[var(--ring)] underline-offset-[3px] hover:decoration-solid transition-[text-decoration-style]"
     >
-      {children}
+      <InLinkText>{children}</InLinkText>
     </a>
   ),
   // An inline span that names a symbol the PR changes links to it (components/SymbolLink.tsx).
