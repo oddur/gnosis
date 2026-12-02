@@ -23,7 +23,7 @@ import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'r
 import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
 import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/DiffSymbolLinks';
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
-import { explanationSection } from '../../lib/symbol-link-sections';
+import { explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
 import { ArrowLeft, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -553,8 +553,16 @@ function ReviewPageContent({
   // head, the outer scope opens it in Changes. Its comments and chat keep the outer scope: they open Changes.
   const outerSymbolLinks = useContext(SymbolLinkContext);
   const openSymbolHere = (target: SymbolLinkTarget) => {
-    if (isLocal && localCodeChanged !== false) return false;
+    if (isLocal && localCodeChanged !== false) {
+      noteSymbolRoute({ id: target.id, to: 'changes', why: 'local files changed since the explanation' });
+      return false;
+    }
     const found = explanationSection(review, target, readingSection.current || undefined);
+    noteSymbolRoute(
+      found
+        ? { id: target.id, to: 'section', section: found.section, line: found.line }
+        : { id: target.id, to: 'changes', why: `no section shows it at head ${target.headSha} (explanation ${review.headSha ?? 'none'})` }
+    );
     if (!found) return false;
     inspectCode(found.section, found.filePath, found.line, target.side === 'before' ? 'LEFT' : 'RIGHT');
     return true;

@@ -202,6 +202,14 @@ void test('a bare name the file binds otherwise does not jump; an import from a 
   const place = (path: string, line: number): DiffPlace => ({ path, line, side: 'after', headSha: HEAD });
   assert.equal(resolveDiffIdentifier(partial, { name: 'added', qualified: false }, place('src/caller.ts', 2))?.id, 'function:added', 'An import needs only its file read');
   assert.equal(resolveDiffIdentifier(partial, { name: 'added', qualified: false }, place('src/bare.ts', 1)), undefined, 'A free name waits for every file');
+  // Files not read, by the words of their patches: a name none of them holds links; one any of them holds does not.
+  const paths = ['src/util.ts', 'src/bare.ts', 'src/store.ts', 'src/unread.ts'];
+  const words = createSymbolResolver([util, bare, store], false, paths, new Set(['other', 'words']));
+  assert.equal(resolveDiffIdentifier(words, { name: 'added', qualified: false }, place('src/bare.ts', 1))?.id, 'function:added', 'Not in an unread patch');
+  assert.equal(resolveDiffIdentifier(words, { name: 'flush', qualified: true }, place('src/bare.ts', 2))?.id, 'class:Store>method:flush', 'A member too');
+  const named = createSymbolResolver([util, bare, store], false, paths, new Set(['added', 'flush']));
+  assert.equal(resolveDiffIdentifier(named, { name: 'added', qualified: false }, place('src/bare.ts', 1)), undefined, 'In an unread patch');
+  assert.equal(resolveDiffIdentifier(named, { name: 'flush', qualified: true }, place('src/bare.ts', 2)), undefined, 'A member in an unread patch');
 });
 
 void test('a removed line goes to its file’s definition, changed on the new side', () => {

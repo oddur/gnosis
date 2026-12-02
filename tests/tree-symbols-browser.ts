@@ -653,9 +653,13 @@ void app.whenReady().then(async () => {
     await waitLinks(prose, 5);
     await js(`window.clickSymbol(${JSON.stringify(prose)},'added')`);
     await wait("window.deepActiveLine().includes('export function added()')").catch(async (error: unknown) => {
-      throw new Error(`${(error as Error).message}\nActive line: ${JSON.stringify(await js('window.deepActiveLine()').catch(() => 'unreadable'))}`);
+      const state = await js('({line:window.deepActiveLine(),route:window.__review.symbolRoute()})').catch(() => 'unreadable');
+      throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
     });
-    assert.equal((await target())?.id, 'function:start', 'A symbol its section shows stays in the explanation');
+    // The review target is not a signal here: leaving Changes for another tab ends it. The routing decision and the
+    // explanation still showing are.
+    assert.deepEqual(await js('window.__review.symbolRoute()?.to'), 'section', 'A symbol its section shows stays in the explanation');
+    assert.equal(await js("!!document.querySelector('.slide-prose')?.checkVisibility()"), true, 'The explanation still shows');
     await js(`window.clickSymbol(${JSON.stringify(prose)},'flush()')`);
     await wait(`window.__review.target()?.id==='class:Store>method:flush'&&document.querySelector(${JSON.stringify(fileRow)})?.dataset.active==='true'`);
     assert.equal((await target())?.key, TREE_SYMBOLS_FILE, 'flush() opens store.ts in Changes');

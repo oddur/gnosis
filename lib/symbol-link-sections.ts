@@ -25,3 +25,13 @@ export function explanationSection(
     current
   );
 }
+
+/** Where the explanation's last symbol link went, and why: for the browser checks' state dumps. */
+export type SymbolRoute =
+  | { id: string; to: 'section'; section: number; line: number }
+  | { id: string; to: 'changes'; why: string };
+let lastRoute: SymbolRoute | undefined;
+export const noteSymbolRoute = (route: SymbolRoute) => {
+  lastRoute = route;
+};
+export const lastSymbolRoute = () => lastRoute;

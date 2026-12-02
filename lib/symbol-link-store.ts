@@ -10,7 +10,8 @@ import type { SymbolLinkFile } from './symbol-links';
  * cleanups, but its files stay right and the other tabs keep linking. The subject's scope (components/SymbolLink.tsx
  * `SymbolLinkProvider`) withdraws it when the PR view's effects clean up, and revives it when they run again: an outer
  * <Activity> (an app tab) that hides and shows the PR view brings its links back, though Changes, hidden in its own tab,
- * publishes nothing then. A withdrawn source waits, without its watch, among the last few (`DORMANT`).
+ * publishes nothing then. A withdrawn source waits, without its watch and held only weakly through its owner (the view's
+ * ref), among the last few (`DORMANT`).
  */
 export interface SymbolLinkSnapshot {
   files: readonly SymbolLinkFile[];
@@ -21,6 +22,11 @@ export interface SymbolLinkSnapshot {
    * when exactly one of them has that path (lib/symbol-links.ts). Without it, such a name waits for `complete`.
    */
   paths?: readonly string[];
+  /**
+   * While not complete: every word in the patches of the changed files whose symbols are not known. A bare name that is
+   * none of them links (lib/symbol-links.ts). Undefined when some such file has no patch: then none links.
+   */
+  unreadNames?: ReadonlySet<string>;
   /** While not complete: the changed files that keep it so, and why (for state dumps). */
   blocking?: readonly { path: string; reason: string }[];
 }
@@ -28,10 +34,18 @@ interface Source {
   read: () => SymbolLinkSnapshot;
   watch: (changed: () => void) => () => void;
   stopWatch: () => void;
+  owner?: SymbolLinkOwner;
+}
+/** What publishes a source and reads it: a view's ref, held while the view lives, hidden or not. */
+export interface SymbolLinkOwner {
+  current: () => SymbolLinkSnapshot;
 }
 const sources = new Map<string, Source>();
-/** Withdrawn sources a scope can revive, oldest first. */
-const dormant = new Map<string, Source>();
+/**
+ * Withdrawn sources a scope can revive, oldest first. Only weakly: a hidden view still holds its owner, but a view that
+ * is gone must not keep its PR's files alive here.
+ */
+const dormant = new Map<string, { owner: WeakRef<SymbolLinkOwner>; watch: Source['watch'] }>();
 const DORMANT = 16;
 const versions = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
@@ -57,11 +71,13 @@ function start(scope: string, source: Source) {
 export function publishSymbolLinks(
   scope: string,
   read: () => SymbolLinkSnapshot,
-  watch: (changed: () => void) => () => void
+  watch: (changed: () => void) => () => void,
+  /** Given, a withdrawn source can be revived while its owner lives (an outer <Activity> hid the view). */
+  owner?: SymbolLinkOwner
 ) {
   sources.get(scope)?.stopWatch();
   dormant.delete(scope);
-  start(scope, { read, watch, stopWatch: () => {} });
+  start(scope, { read, watch, stopWatch: () => {}, owner });
 }
 
 /** The subject's view is hidden or gone: its links go with it, and its source waits to be revived. */
@@ -71,7 +87,7 @@ export function withdrawSymbolLinks(scope: string) {
   source.stopWatch();
   sources.delete(scope);
   dormant.delete(scope);
-  dormant.set(scope, source);
+  if (source.owner) dormant.set(scope, { owner: new WeakRef(source.owner), watch: source.watch });
   for (const key of dormant.keys()) {
     if (dormant.size <= DORMANT) break;
     dormant.delete(key);
@@ -82,10 +98,11 @@ export function withdrawSymbolLinks(scope: string) {
 
 /** The subject's view shows again: what it last published links again, unless something newer is published. */
 export function reviveSymbolLinks(scope: string) {
-  const source = dormant.get(scope);
-  if (!source || sources.has(scope)) return;
+  const waiting = dormant.get(scope);
+  if (!waiting || sources.has(scope)) return;
   dormant.delete(scope);
-  start(scope, source);
+  const owner = waiting.owner.deref();
+  if (owner) start(scope, { read: () => owner.current(), watch: waiting.watch, stopWatch: () => {}, owner });
 }
 
 /** What a source reads changed (new entries, settings): its links are worked out again. */

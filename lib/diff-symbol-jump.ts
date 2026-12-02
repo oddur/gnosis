@@ -289,7 +289,7 @@ function resolveIn(
     return undefined;
   const found = resolver.definitions(name);
   if (qualified) {
-    if (!resolver.complete) return undefined;
+    if (resolver.unread?.(name) ?? !resolver.complete) return undefined;
     const members = found.filter(
       (definition) => definition.target.url === file.url && (member(definition) || definition.owner?.kind === 'module')
     );
@@ -327,6 +327,6 @@ function resolveIn(
       })
     );
   }
-  if (!resolver.complete) return undefined;
+  if (resolver.unread?.(name) ?? !resolver.complete) return undefined;
   return unique(free);
 }
