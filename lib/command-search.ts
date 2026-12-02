@@ -1,6 +1,7 @@
 import { focusStackPr } from './stack-workspace';
 import type { QueueItem, WorkbenchQueue } from './workbench';
 import { isDependabot, sourceForPath } from './workbench';
+import { placedSymbolNotes, shownSymbolNotes } from './symbol-notes';
 import type { ReviewGuide, ReviewHistoryEntry } from './types';
 import type { GitHubReviewThreads } from './review-threads';
 
@@ -393,6 +394,23 @@ export function reviewDocuments(
         text: slide.explainer.description,
         destination: { ...destination, explore: true },
       });
+  }
+  // Symbol notes (lib/symbol-notes.ts): each written note, opened in the first section that places it.
+  for (const note of shownSymbolNotes(review.symbolNotes)) {
+    const side = note.side === 'after' ? ('RIGHT' as const) : ('LEFT' as const);
+    const slide = review.slides.find((one) => placedSymbolNotes([note], one.diffHunks).length > 0);
+    if (!slide) continue;
+    const { member, path } = sourceForPath(review, note.filePath);
+    docs.push({
+      ...common,
+      source: member ? `${member.repo} #${member.number}` : common.source,
+      sourceUrl: member?.url ?? common.sourceUrl,
+      id: `symbol-note:${entry.id}:${note.key}`,
+      kind: 'insight',
+      title: `${path}:${note.start} · ${note.name}`,
+      text: [note.name, note.does, note.changed].filter(Boolean).join('\n'),
+      destination: { kind: 'review', reviewId: entry.id, slideId: slide.id, filePath: note.filePath, line: note.start, side },
+    });
   }
   return docs.map(boundDocument);
 }

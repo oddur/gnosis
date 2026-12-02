@@ -116,6 +116,7 @@ export interface Slide {
   affectedFiles: string[];
   /** Short file header summaries scoped to the hunks in this topic. */
   fileSummaries?: FileChangeSummary[];
+  /** Selective line notes of explanations written before symbol notes (`ReviewGuide.symbolNotes`): still shown. */
   inlineExplanations?: InlineExplanation[];
   dependsOn: string[];
   mermaidDiagram?: string | null;
@@ -150,7 +151,6 @@ export interface AISlide {
   affectedFiles: string[];
   /** Short file header summaries scoped to the hunks in this topic. */
   fileSummaries?: FileChangeSummary[];
-  inlineExplanations?: InlineExplanation[];
   dependsOn: string[];
   mermaidDiagram?: string | null;
   d2Diagram?: D2DiagramSpec | null;
@@ -230,7 +230,6 @@ export interface PlannerOutput {
 export interface WriterSlideOutput {
   title?: string; // Source-verified title; older writers fall back to the planner title.
   fileSummaries?: FileChangeSummary[];
-  inlineExplanations?: InlineExplanation[];
   narrative: string;
   reviewFocus: string | null;
   contextSnippets: string[];
@@ -290,6 +289,8 @@ export interface ReviewGuide {
    */
   generatedWith?: { provider: Provider; model: ModelId };
   slides: Slide[];
+  /** A short note above each changed symbol, in Explanation diffs and Changes (lib/symbol-notes.ts). */
+  symbolNotes?: import('./symbol-notes').SymbolNote[];
   headSha?: string;
   webSources?: WebSource[];
   projectClaudeContext?: ProjectClaudeContext;
@@ -382,6 +383,8 @@ export interface ReviewHistoryEntry {
   explanationOptions?: import('./explanation-options').ExplanationOptions;
   /** The repository's Reduce noise level when generation started: a later change to it makes this explanation out of date. */
   noiseDefault?: import('./explanation-options').NoiseLevel;
+  /** The explanation has symbol notes to show: Changes reads it for them (lib/symbol-notes.ts). */
+  symbolNotes?: boolean;
   snapshot?: ReviewSnapshot;
   id: string;
   prTitle: string;

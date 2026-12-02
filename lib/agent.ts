@@ -11,7 +11,7 @@ import {
 import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from './review-overview';
 import { normalizeDiagramBrief } from './diagram-spec';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
-import { INLINE_EXPLANATION_DIRECTIVE, numberExplanationDiffs } from './inline-explanations';
+import { numberExplanationDiffs } from './inline-explanations';
 import { EXCERPT_DIRECTIVE } from './explanation-excerpts';
 import { getProvider } from './provider';
 import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
@@ -37,7 +37,7 @@ ${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds. A hunk 
 
 ${CHAPTER_GROUPING_DIRECTIVE}
 
-REVIEW CHECKS: The reviewer has read your narrative. Give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative or inlineExplanations.
+REVIEW CHECKS: The reviewer has read your narrative. Give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative.
 
 What makes a good check:
 - Names a SPECIFIC risk in THIS diff — a possible bug, missed edge case, broken invariant, unsafe assumption, race, boundary condition, stale cache, or contract violation. Not a generic review platitude.
@@ -121,7 +121,6 @@ The JSON must match this schema exactly:
       "contextSnippets": string[],
       "affectedFiles": string[],
       "fileSummaries": [{ "filePath": string, "summary": string }],
-      "inlineExplanations": [{ "filePath": string, "line": number, "side": "LEFT" | "RIGHT", "code": string, "text": string }],
       "dependsOn": string[],
       "svgIllustration": object | null, // See PURPOSE-DESIGNED SVG ILLUSTRATIONS schema above
       "mechanism": null,
@@ -287,7 +286,7 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
 
     // Signal boost is always on — deprioritize formatting and
     // import-only changes, emphasize design decisions.
-    const baseSystem = `${FOCUS_DIRECTIVE}\n${webResearchDirective}${educationDirective}${claudeContextDirective}${SYSTEM_PROMPT}${FILE_SUMMARY_DIRECTIVE}${INLINE_EXPLANATION_DIRECTIVE}${EXPLAINER_IDEA_DIRECTIVE}${reviewSuggestionsDirective}`;
+    const baseSystem = `${FOCUS_DIRECTIVE}\n${webResearchDirective}${educationDirective}${claudeContextDirective}${SYSTEM_PROMPT}${FILE_SUMMARY_DIRECTIVE}${EXPLAINER_IDEA_DIRECTIVE}${reviewSuggestionsDirective}`;
 
     const system = customInstructions
       ? `${baseSystem}\n\nIMPORTANT — CUSTOM REVIEWER INSTRUCTIONS:\nThe reviewer has provided the following instructions. These take precedence over the default writing style and tone guidelines above. Adapt your narrative, reviewFocus, summary, and all prose fields accordingly.\n\n<instructions>\n${customInstructions}\n</instructions>`
@@ -509,7 +508,7 @@ ${REVIEW_PROSE_DIRECTIVE}
 ${SLIDE_NARRATIVE_DIRECTIVE}
 
 ${EXCERPT_DIRECTIVE}
-REVIEW CHECKS: The reviewer has read your narrative — give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative or inlineExplanations.
+REVIEW CHECKS: The reviewer has read your narrative — give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative.
 
 Each check must:
 - Name a SPECIFIC risk in THIS diff (possible bug, missed edge case, broken invariant, unsafe assumption, race, boundary, stale cache, contract violation) — not a generic review platitude.
@@ -540,7 +539,6 @@ Write the slide content for this topic. Respond with JSON matching this schema e
   "reviewFocus": string | null,
   "contextSnippets": string[],
   "fileSummaries": [{ "filePath": string, "summary": string }],
-  "inlineExplanations": [{ "filePath": string, "line": number, "side": "LEFT" | "RIGHT", "code": string, "text": string }],
   "svgIllustration": object | null, // See PURPOSE-DESIGNED SVG ILLUSTRATIONS schema above
   "mechanism": null,
   "d2Diagram": null,
@@ -609,7 +607,6 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
   let system =
     WRITER_SYSTEM +
     FILE_SUMMARY_DIRECTIVE +
-    INLINE_EXPLANATION_DIRECTIVE +
     EXPLAINER_IDEA_DIRECTIVE +
     reviewSuggestionsDirective +
     educationDirective +

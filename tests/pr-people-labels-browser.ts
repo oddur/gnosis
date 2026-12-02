@@ -29,9 +29,17 @@ void app.whenReady().then(async () => {
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Where focus is, for a timeout's dump: the element (tag, id, classes, data-slot), its closest meaningful ancestor,
+  // and whether the window has focus. The history is recorded from page load (trackFocus) and keeps the last moves.
+  const describe = `(e)=>e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(typeof e.className==='string'&&e.className.trim()?'.'+e.className.trim().split(/\\s+/).slice(0,4).join('.'):'')+(e.dataset?.slot?'[slot='+e.dataset.slot+']':''):'none'`;
+  const within = `(e)=>{const a=e?.closest?.('.pr-people-popup,.pr-people-section,.global-command-dialog,[role=dialog],[role=menu],[data-radix-popper-content-wrapper],.conversation-sidebar,.diff-symbol-note,[data-feedback-scroller]');return a?(${describe})(a):'none'}`;
+  const trackFocus = () =>
+    js(
+      `(()=>{if(window.__focusHistory)return;const d=${describe},w=${within};const h=window.__focusHistory=[];const t0=performance.now();const log=(kind,e)=>{h.push(Math.round(performance.now()-t0)+'ms '+kind+' '+d(e)+' in '+w(e));if(h.length>16)h.shift()};addEventListener('focusin',(ev)=>log('in',ev.target),true);addEventListener('focusout',(ev)=>log('out',ev.target),true);addEventListener('blur',(ev)=>{if(ev.target===window)log('window-blur',null)});addEventListener('focus',(ev)=>{if(ev.target===window)log('window-focus',null)})})()`
+    );
   const state = () =>
     js<string>(
-      `JSON.stringify({open:document.querySelector('.pr-people-popup')?.dataset.field,query:document.querySelector('.pr-people-popup [data-slot=combobox-input]')?.value,items:[...document.querySelectorAll('.pr-people-popup [data-slot=combobox-item]')].map(e=>e.dataset.value+(e.hasAttribute('data-selected')?'*':'')+(e.hasAttribute('data-highlighted')?'^':'')).slice(0,12),sidebar:document.querySelector('.conversation-sidebar')?.innerText.slice(0,900),held:window.prPeopleFixture?.held(),errors:${JSON.stringify(errors)}})`
+      `JSON.stringify({focus:{active:(${describe})(document.activeElement),within:(${within})(document.activeElement),hasFocus:document.hasFocus(),history:window.__focusHistory},open:document.querySelector('.pr-people-popup')?.dataset.field,query:document.querySelector('.pr-people-popup [data-slot=combobox-input]')?.value,items:[...document.querySelectorAll('.pr-people-popup [data-slot=combobox-item]')].map(e=>e.dataset.value+(e.hasAttribute('data-selected')?'*':'')+(e.hasAttribute('data-highlighted')?'^':'')).slice(0,12),sidebar:document.querySelector('.conversation-sidebar')?.innerText.slice(0,900),held:window.prPeopleFixture?.held(),errors:${JSON.stringify(errors)}})`
     );
   const wait = async (code: string, ms = 10_000) => {
     const deadline = Date.now() + ms;
@@ -136,6 +144,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?${query}`);
     win.focus();
     await waitForWorkbenchQueue(win.webContents);
+    await trackFocus();
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await wait(`!!${section('reviewers')} && !!${section('labels')}`, 30_000);
   };

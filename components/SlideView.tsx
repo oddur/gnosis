@@ -40,6 +40,7 @@ import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
 import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 import { normalizeInlineExplanations } from '@/lib/inline-explanations';
+import { placedSymbolNotes, shownSymbolNotes, type SymbolNote } from '@/lib/symbol-notes';
 import { FileTypeIcon } from './FileTypeIcon';
 import { OPEN_FILE_LIST_LIMIT, commonDirectory, fileListSummary, pathUnder } from '@/lib/file-list-summary';
 import { FilePathLink } from '@/components/FilePathLink';
@@ -580,6 +581,20 @@ export function SlideView({
       ),
     [slide.inlineExplanations, slide.diffHunks, review?.changedFiles, fileMetadataMap]
   );
+  // The explanation's symbol notes on this section's files; each diff shows those of the symbols it shows changes of.
+  // By file, so each diff keeps the same list from render to render.
+  const symbolNotes = useMemo(() => {
+    const files = new Set(slide.diffHunks.map((hunk) => hunk.filePath));
+    const byFile = new Map<string, SymbolNote[]>();
+    for (const note of shownSymbolNotes(review?.symbolNotes))
+      if (files.has(note.filePath)) byFile.set(note.filePath, [...(byFile.get(note.filePath) ?? []), note]);
+    return byFile;
+  }, [review?.symbolNotes, slide.diffHunks]);
+  // Whether any of them shows in this section's hunks: only then does the section offer the checkbox for them.
+  const placesSymbolNotes = useMemo(
+    () => symbolNotes.size > 0 && placedSymbolNotes([...symbolNotes.values()].flat(), slide.diffHunks).length > 0,
+    [symbolNotes, slide.diffHunks]
+  );
   const [narrow, setNarrow] = useState(() => !presentation && window.matchMedia('(max-width: 1000px)').matches);
   const [narrowPane, setNarrowPane] = useState<'explanation' | 'code'>('explanation');
   useEffect(() => {
@@ -958,7 +973,7 @@ export function SlideView({
       {showDiffControls && (
         <div className="flex items-center justify-end">
           <div className="flex items-center gap-3 flex-wrap">
-            {inlineExplanations.length > 0 && onShowInlineExplanationsChange && (
+            {(inlineExplanations.length > 0 || placesSymbolNotes) && onShowInlineExplanationsChange && (
               <label className="inline-explanations-toggle">
                 <input
                   type="checkbox"
@@ -1100,6 +1115,7 @@ export function SlideView({
             inlineExplanations={
               showInlineExplanations ? inlineExplanations.filter((note) => note.filePath === filePath) : []
             }
+            symbolNotes={showInlineExplanations ? symbolNotes.get(filePath) : undefined}
             review={review}
             enabled={expanded}
             onAsk={onAskAboutSelection}

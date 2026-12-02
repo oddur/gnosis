@@ -827,6 +827,71 @@ void app.whenReady().then(async () => {
       `window.deepAll('[data-line][data-here]',document.querySelector('[data-explanation-section="1"] .review-file-group[data-file-path$="/src/legacy-dispatch.ts"]')??document.createElement('div')).some(e=>e.textContent.includes('export function runDirect'))`,
       500
     );
+    // ── Symbol notes (lib/symbol-notes.ts): a short note right above each changed symbol, alike in both surfaces ──
+    // `?symbol-notes` saves a note on resolvePaths and a skipped flush method. Section 1 shows both functions' changes:
+    // resolvePaths has its note above its code, flush has none. Inline explanations hides and shows them; Changes shows
+    // the same note in the same place.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&symbol-notes`);
+    await waitForWorkbenchQueue(win.webContents);
+    await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
+      // Each symbol note in root: its name, text and where it sits against the lines of resolvePaths.
+      window.symbolNotes=root=>window.deepAll('.diff-symbol-note',root).map(n=>{const r=n.getBoundingClientRect();
+        const line=t=>window.deepAll('[data-line]',root).find(e=>e.textContent.includes(t)&&e.dataset.lineType!=='change-deletion'&&e.getBoundingClientRect().height>0)?.getBoundingClientRect();
+        const changed=line('name.trim()');const signature=line('export function resolvePaths(');
+        return {name:n.getAttribute('aria-label'),text:n.textContent.replace(/\\s+/g,' ').trim(),height:Math.round(r.height),
+          aboveChange:!!changed&&r.bottom<=changed.top+1,aboveSignature:!signature||r.bottom<=signature.top+1}});
+      void 0`);
+    // On a timeout, what the diff holds: CI-only failures need the state, not a guess (#635).
+    const notesDump = (root: string) => async (error: unknown) => {
+      console.log('Symbol notes state:', JSON.stringify(await js(`({notes:window.symbolNotes(document.querySelector(${JSON.stringify(root)})??document.body),rows:window.deepAll('[data-line]',document.querySelector(${JSON.stringify(root)})??document.body).length,toggle:document.querySelector('.inline-explanations-toggle input')?.checked??null})`)));
+      throw error;
+    };
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await wait("!!document.querySelector('.briefing-panel')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    const noteTopic = '[data-explanation-section="1"] .review-file-group';
+    const topicNotes = `window.symbolNotes(document.querySelector(${JSON.stringify(noteTopic)}))`;
+    await wait(`${topicNotes}.some(n=>n.name==='Note on resolvePaths'&&n.height>0)`, 500).catch(notesDump(noteTopic));
+    const explanationNotes = await steady<{ name: string; text: string; aboveChange: boolean; aboveSignature: boolean }[]>(topicNotes);
+    console.log('Explanation symbol notes:', JSON.stringify(explanationNotes));
+    assert.deepEqual(explanationNotes.map((n) => n.name), ['Note on resolvePaths'], 'A skipped symbol has no note');
+    const [explanationNote] = explanationNotes;
+    assert.equal(explanationNote.text, 'resolvePathsJoins each name onto root and returns the paths sorted.Changed: Trims each name before joining it.');
+    assert.ok(explanationNote.aboveChange && explanationNote.aboveSignature, 'The note sits above resolvePaths, before its code');
+    assert.equal(await js(`window.deepAll('.diff-symbol-note [data-line]',document.querySelector(${JSON.stringify(noteTopic)})).length`), 0, 'A note adds no diff lines');
+    // An explanation saved before symbol notes keeps its line notes: this one still shows below its line.
+    await wait(`[...document.querySelectorAll(${JSON.stringify(noteTopic)}+' .inline-code-explanation')].some(e=>e.textContent.includes('Doubling only the 30th step'))`);
+    await js(`(()=>{const s=document.querySelector('.explanation-document');const n=window.deepAll('.diff-symbol-note',document.querySelector(${JSON.stringify(noteTopic)}))[0];s.scrollTop+=n.getBoundingClientRect().top-s.getBoundingClientRect().top-120})()`);
+    await capture('explanation-symbol-note', region('.explanation-document', 0, 360));
+    // A note collapses to its symbol's name, and opens again.
+    await js(`window.deepAll('.diff-symbol-note-toggle',document.querySelector(${JSON.stringify(noteTopic)}))[0].click()`);
+    await wait(`window.deepAll('.diff-symbol-note-toggle[aria-expanded=false]',document.querySelector(${JSON.stringify(noteTopic)})).length===1&&!window.deepAll('.diff-symbol-note-body',document.querySelector(${JSON.stringify(noteTopic)})).length`);
+    await js(`window.deepAll('.diff-symbol-note-toggle',document.querySelector(${JSON.stringify(noteTopic)}))[0].click()`);
+    await wait(`window.deepAll('.diff-symbol-note-body',document.querySelector(${JSON.stringify(noteTopic)})).length===1`);
+    // Inline explanations hides every note, and shows them again.
+    await js("document.querySelector('.inline-explanations-toggle input').click()");
+    await wait(`${topicNotes}.length===0&&!document.querySelector(${JSON.stringify(noteTopic)}+' .inline-code-explanation')`).catch(notesDump(noteTopic));
+    assert.equal(await js('window.electronAPI.loadPreferences().then(p => p.showInlineExplanations)'), false);
+    await js("document.querySelector('.inline-explanations-toggle input').click()");
+    await wait(`${topicNotes}.length===1`).catch(notesDump(noteTopic));
+    // Changes: the stack's scope.ts, opened from section 4's gap over the code outside the explanation.
+    await js(`window.selectOption('[aria-label="Explanation section"]', '4')`);
+    const outsideButton = `document.querySelector('[data-explanation-section="4"] button[data-hidden-target="outside"]')`;
+    await wait(`!!${outsideButton}`, 500);
+    await js(`${outsideButton}.click()`);
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'", 500);
+    const noteRow = '.commit-stream-row:is([data-file="src/scope.ts"],[data-file$="/src/scope.ts"])';
+    const changesNotes = `window.symbolNotes(document.querySelector(${JSON.stringify(noteRow)}))`;
+    await wait(`!!document.querySelector(${JSON.stringify(noteRow)})&&${changesNotes}.some(n=>n.name==='Note on resolvePaths')`, 500).catch(notesDump(noteRow));
+    const changesNoteList = await steady<{ name: string; text: string; aboveChange: boolean; aboveSignature: boolean }[]>(changesNotes);
+    console.log('Changes symbol notes:', JSON.stringify(changesNoteList));
+    assert.deepEqual(changesNoteList.map((n) => n.name), ['Note on resolvePaths'], 'Changes skips the same symbol');
+    assert.equal(changesNoteList[0].text, explanationNote.text, 'Changes shows the same note');
+    assert.ok(changesNoteList[0].aboveChange && changesNoteList[0].aboveSignature, 'Changes places it above resolvePaths too');
+    await js("document.querySelector('.explanation-document')?.scrollTo(0,0)");
+
     // ── Since you viewed (lib/since-viewed.ts), as Changes shows it (tests/pr-changes-browser.ts) ──
     // scope.ts was viewed at an earlier push, registered before the explanation registers the one it shows: its topic
     // marks the line changed since, notes the line removed since, and its header's label goes to the first of them.

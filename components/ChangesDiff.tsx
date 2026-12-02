@@ -50,6 +50,8 @@ import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
 import { registerSinceTarget } from '../lib/since-viewed-nav';
 import type { SinceRemoved, SinceViewedLines } from '../lib/since-viewed';
 import { SinceRemovedNote } from './SinceRemovedNote';
+import { SymbolNoteView } from './SymbolNoteView';
+import { symbolNoteLines, type SymbolNote } from '../lib/symbol-notes';
 
 type GapBarPart = Extract<GapPart, { kind: 'gap' }>;
 export type GapStatus =
@@ -1286,6 +1288,13 @@ interface ExplainedAnnotation {
 const isExplainedAnnotation = (metadata: unknown): metadata is ExplainedAnnotation =>
   !!metadata && typeof metadata === 'object' && 'gnosisExplained' in metadata;
 const NO_MARKERS: readonly ExplainedMarker[] = [];
+/** A symbol's note (lib/symbol-notes.ts): what it does and what changed, right above it. */
+interface SymbolNoteAnnotation {
+  gnosisSymbolNote: SymbolNote;
+}
+const isSymbolNoteAnnotation = (metadata: unknown): metadata is SymbolNoteAnnotation =>
+  !!metadata && typeof metadata === 'object' && 'gnosisSymbolNote' in metadata;
+const NO_SYMBOL_NOTES: readonly SymbolNote[] = [];
 const NO_SINCE: ReadonlySet<number> = new Set();
 
 /** A note on lines removed since the reader viewed the file: the metadata ChangesDiff gives its own rows. */
@@ -1635,6 +1644,7 @@ export function ChangesDiff<A>({
   moves,
   written = NO_WRITTEN,
   explained,
+  symbolNotes = NO_SYMBOL_NOTES,
   symbolKey,
   autoView,
   changedLines,
@@ -1698,6 +1708,11 @@ export function ChangesDiff<A>({
    * the jump to its section. Markers only: the lines shown never change.
    */
   explained?: { markers: readonly ExplainedMarker[]; onOpen?: (marker: ExplainedMarker) => void };
+  /**
+   * The explanation's notes on this file's changed symbols (lib/symbol-notes.ts), each right above its symbol where
+   * the diff shows a change of it. Explanation diffs and Changes pass the same notes, so they read alike.
+   */
+  symbolNotes?: readonly SymbolNote[];
   /**
    * The file's revision key, in Changes: the file tree's symbol rows (lib/tree-symbol-sync.ts) light the symbol the
    * reader is in, as the pinned breadcrumb names it, and jump here as the outline does.
@@ -1784,6 +1799,7 @@ export function ChangesDiff<A>({
   const [stableRender] = useState(() => (annotation: DiffLineAnnotation<A>) => {
     const metadata: unknown = annotation.metadata;
     if (isSinceRemovedAnnotation(metadata)) return <SinceRemovedNote run={metadata.gnosisSinceRemoved} />;
+    if (isSymbolNoteAnnotation(metadata)) return <SymbolNoteView note={metadata.gnosisSymbolNote} />;
     if (isExplainedAnnotation(metadata))
       return <ExplainedNote marker={metadata.gnosisExplained} onOpen={latestExplained.current ? openExplained : undefined} />;
     if (isMoveAnnotation(metadata)) {
@@ -1951,6 +1967,27 @@ export function ChangesDiff<A>({
     }
     return result;
   }, [explainedLines, slices]);
+  // Symbol notes, placed as moves' notes are: under the row right above each symbol, or heading the hunk with its code.
+  const symbolNoteAt = useMemo(() => (symbolNotes.length ? symbolNoteLines(parts, symbolNotes, split) : undefined), [parts, symbolNotes, split]);
+  const symbolNoteLeads = useMemo(() => {
+    const result = new Map<string, SymbolNote[]>();
+    for (const [note, at] of symbolNoteAt ?? []) if ('hunk' in at) result.set(at.hunk, [...(result.get(at.hunk) ?? []), note]);
+    return result;
+  }, [symbolNoteAt]);
+  const symbolNotesBySlice = useMemo(() => {
+    const result = new Map<string, DiffLineAnnotation<A>[]>();
+    for (const [note, at] of symbolNoteAt ?? []) {
+      if ('hunk' in at) continue;
+      const side = at.side === 'after' ? ('additions' as const) : ('deletions' as const);
+      const owner = slices.find((slice) => {
+        const [from, to] = side === 'deletions' ? slice.oldLines : slice.newLines;
+        return at.line >= from && at.line <= to;
+      });
+      const metadata: SymbolNoteAnnotation = { gnosisSymbolNote: note };
+      if (owner) result.set(owner.key, [...(result.get(owner.key) ?? []), { side, lineNumber: at.line, metadata } as unknown as DiffLineAnnotation<A>]);
+    }
+    return result;
+  }, [symbolNoteAt, slices]);
   // Lines removed since the reader viewed the file: a note where they were, placed as moves' notes are, under the row
   // above that place or heading its hunk; lines removed below a hunk's last line, under that line.
   const removedMarks = useMemo(
@@ -1985,13 +2022,15 @@ export function ChangesDiff<A>({
     return result;
   }, [removedLines, slices]);
   const sliceAnnotations = useMemo(() => {
-    if (!moveBySlice.size && !explainedBySlice.size && !removedBySlice.size) return bySlice;
+    if (!moveBySlice.size && !explainedBySlice.size && !removedBySlice.size && !symbolNotesBySlice.size) return bySlice;
     const result = new Map(bySlice);
     for (const [key, list] of moveBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     for (const [key, list] of explainedBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     for (const [key, list] of removedBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
+    // A symbol's note goes last under its row: right above the symbol, below any note on the row itself.
+    for (const [key, list] of symbolNotesBySlice) result.set(key, [...(result.get(key) ?? []), ...list]);
     return result;
-  }, [bySlice, moveBySlice, explainedBySlice, removedBySlice]);
+  }, [bySlice, moveBySlice, explainedBySlice, removedBySlice, symbolNotesBySlice]);
   const targetKey = useMemo(() => {
     if (!target) return undefined;
     return slices.find((slice) => {
@@ -2868,6 +2907,16 @@ export function ChangesDiff<A>({
         </div>
       );
     }
+    // Symbol notes over a hunk's first row head its code, the full width of the diff, last: right above the code.
+    const symbolLead = symbolNoteLeads.get(block.key);
+    if (symbolLead)
+      current.children.push(
+        <div key={`symbol-note-lead-${block.key}`} className="diff-move-lead diff-symbol-note-lead">
+          {symbolLead.map((note) => (
+            <SymbolNoteView key={note.key} note={note} />
+          ))}
+        </div>
+      );
     for (const slice of block.slices) {
       const diff = (
         <SliceDiff
