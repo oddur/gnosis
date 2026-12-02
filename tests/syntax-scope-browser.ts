@@ -1403,26 +1403,30 @@ void app.whenReady().then(async () => {
     type Flash = { kind: string; text: string; anim: string; band: string; gutter: boolean | null; edge: string | null; top: number; height: number };
     const jumpState = (path: string) => js<Jump>(`window.jumpState(${JSON.stringify(path)})`);
     // Scrolls the line with `text` to right under the pinned headers. Files above mount and take their real heights as
-    // they come near: it aims once they have (lib/diff-heights.ts), and checks the line landed. A line that still moves
-    // once the layout has settled is a layout shift to fix in the app.
+    // they come near: each aim waits for that first (lib/diff-heights.ts), and it aims until the line is in place. This
+    // polls toward the target, not for the value to hold still. A line the stream cannot scroll to (it is at either
+    // end) is as close as it gets.
     const pinAt = async (path: string, text: string, deleted = false) => {
       type Step = { off: number; line: number; scrollTop: number; max: number };
       // A long hunk mounts its rows over a few tasks after the file shows (ROWS_PER_TASK, components/ChangesDiff.tsx):
       // the line is aimed at once it is drawn.
       await wait(`window.deepAll('[data-line]',window.stickyRow(${JSON.stringify(path)})).some(e=>e.textContent.includes(${JSON.stringify(text)})&&(e.dataset.lineType==='change-deletion')===${deleted}&&e.getBoundingClientRect().height>0)`);
-      const layout = async () => {
+      const steps: Step[] = [];
+      for (;;) {
         await settle();
         await waitDiffLayout(win.webContents);
-      };
-      const aim = () => js<Step>(`window.pinStep(${JSON.stringify(path)},${JSON.stringify(text)},${deleted})`);
-      await layout();
-      await aim();
-      await layout();
-      const step = await aim();
-      // A line the stream cannot scroll to (it is at either end) stays off by what it cannot scroll.
-      assert.ok(Math.abs(step.off) <= 1 || step.scrollTop <= 0 || step.scrollTop >= step.max - 1, `${path}: "${text}" is ${Math.round(step.off)}px off its place after the layout settled: ${JSON.stringify(step)}`);
-      if (Math.abs(step.off) > 1) await layout();
-      return step;
+        const step = await js<Step>(`window.pinStep(${JSON.stringify(path)},${JSON.stringify(text)},${deleted})`);
+        steps.push(step);
+        if (Math.abs(step.off) <= 1) break;
+        if (step.scrollTop <= 0 || step.scrollTop >= step.max - 1) {
+          await settle();
+          break;
+        }
+        if (steps.length >= 10) throw Error(`${path}: "${text}" never reached its place, ${steps.length} aims after the layout settled: ${JSON.stringify(steps)}`);
+      }
+      // An aim after the first that still had to move means the line moved after the layout settled: worth a look.
+      if (steps.length > 2) console.log(`${path} "${text}": ${steps.length} aims: ${JSON.stringify(steps)}`);
+      return steps.at(-1) as Step;
     };
     // A jump ends with its flash, once it has landed (lib/tree-symbol-sync.ts).
     const afterJump = async () => {

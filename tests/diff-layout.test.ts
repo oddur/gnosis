@@ -265,6 +265,7 @@ void test("heightsUnsettled: settled once the parts near the view are drawn, uns
     name,
     top,
     bottom: top + height,
+    width: 800,
     rendered: true,
     skipped: false,
     drawing: false,
@@ -285,6 +286,8 @@ void test("heightsUnsettled: settled once the parts near the view are drawn, uns
   assert.equal(heightsUnsettled(view, [part('far', 1400, 300, { drawing: true, delivered: undefined })]), undefined);
   assert.equal(heightsUnsettled(view, [part('above', -900, 300, { drawing: true })]), undefined);
   assert.equal(heightsUnsettled(view, [part('hidden', 200, 300, { rendered: false, delivered: undefined, drawing: true })]), undefined);
+  // A part with no box has nothing to lay out, and ResizeObserver says nothing about it.
+  assert.equal(heightsUnsettled(view, [part('empty', 200, 0, { width: 0, delivered: undefined })]), undefined);
   // A change under half a pixel is rounding, not a resize.
   assert.equal(heightsUnsettled(view, [part('a', 0, 400.3, { delivered: 400 })]), undefined);
 });

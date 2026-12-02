@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readReviewDrafts, updateReviewDrafts, type ChangesReviewDraft } from '../lib/changes-review-drafts';
 import {
@@ -254,39 +254,19 @@ void test('review submission waits for draft removal and recovers after a failed
     await update(() => { button('Submit review').click(); });
     assert.deepEqual(submitted, [['retained']], 'the removed draft must not be posted');
   } finally {
-    // Radix restores focus in a timer when it unmounts. Keep the DOM globals until the timers the unmount set have run
-    // (or were cleared).
-    const timers = new Map<unknown, () => void>();
-    const settled: Promise<void>[] = [];
-    const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
-    globalThis.setTimeout = ((callback: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-      let done = () => {};
-      settled.push(new Promise<void>(resolve => (done = resolve)));
-      const id = realSetTimeout(() => {
-        try {
-          callback(...args);
-        } finally {
-          done();
-        }
-      }, ms);
-      timers.set(id, done);
-      return id;
-    }) as typeof setTimeout;
-    globalThis.clearTimeout = ((id?: Parameters<typeof clearTimeout>[0]) => {
-      realClearTimeout(id);
-      timers.get(id)?.();
-    }) as typeof clearTimeout;
+    // Radix restores focus in a timer when it unmounts. The unmount runs on a fake clock, which then runs the timers it
+    // set, so the DOM globals stay until they have run.
+    mock.timers.enable({ apis: ['setTimeout'] });
     try {
       act(() => {
         root.unmount();
       });
+      act(() => {
+        mock.timers.runAll();
+      });
     } finally {
-      globalThis.setTimeout = realSetTimeout;
+      mock.timers.reset();
     }
-    await act(async () => {
-      await Promise.all(settled);
-    });
-    globalThis.clearTimeout = realClearTimeout;
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);

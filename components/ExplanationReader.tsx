@@ -70,10 +70,14 @@ export function ExplanationReader({
   // Ref cleanups unobserve each element, so a hidden or closed tab leaves nothing observed.
   const [columnLayout] = useState(() => createColumnLayout());
   const readingRef = reading.ref;
+  // For the browser checks: the sections and diffs near the view have taken their real heights (lib/diff-heights.ts).
+  const releaseHeights = useRef<() => void>(undefined);
   const documentRef = useCallback(
     (element: HTMLDivElement | null) => {
       readingRef(element);
       columnLayout.viewport(element);
+      releaseHeights.current?.();
+      releaseHeights.current = element ? registerDiffHeights(element) : undefined;
     },
     [readingRef, columnLayout]
   );
@@ -108,8 +112,6 @@ export function ExplanationReader({
     element.addEventListener('scrollend', settled);
     return () => element.removeEventListener('scrollend', settled);
   }, [reading.node]);
-  // For the browser checks: the sections and diffs near the view have taken their real heights (lib/diff-heights.ts).
-  useEffect(() => registerDiffHeights(), []);
   // For the browser checks: a section jump has started, its smooth scroll has ended, and its hold has let go.
   useEffect(
     () =>

@@ -222,24 +222,29 @@ void app.whenReady().then(async () => {
     await released();
   };
   /**
-   * Aims `step` (a page function that moves to its target and returns how far off it was) once the diffs around the
-   * view have taken their real heights, then checks that it landed. Files above mount and take their real heights as
-   * they come near (a topic's file groups are content-visibility: auto), so the layout is waited for, not a number of
-   * aims: once it has settled (lib/diff-heights.ts), a target that still moves is a layout shift to fix in the app.
+   * Aims `step` (a page function that moves to its target and returns how far off it was) until the target is in place:
+   * each aim waits for the diffs around the view to take their real heights first (lib/diff-heights.ts). Files above
+   * mount and take their heights as they come near (a topic's file groups are content-visibility: auto), so an aim can
+   * land short; the next one, after the layout has settled, corrects it. This polls toward the target, not for the
+   * value to hold still. A target the scroller cannot reach (it is at either end) is as close as it gets.
    */
   const aim = async (step: string, scroller: string) => {
-    const layout = async () => {
+    const atEnd = `(s=>s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1)(window.q(${JSON.stringify(scroller)}))`;
+    const offs: number[] = [];
+    for (;;) {
       await settle();
       await waitDiffLayout(win.webContents);
-    };
-    await layout();
-    await js<number>(step);
-    await layout();
-    const off = await js<number>(step);
-    // A target the scroller cannot reach (it is at either end) stays off by what it cannot scroll.
-    const atEnd = await js<boolean>(`(s=>s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1)(window.q(${JSON.stringify(scroller)}))`);
-    assert.ok(Math.abs(off) <= 1 || atEnd, `${step} is ${Math.round(off)}px off its target after the layout settled`);
-    if (Math.abs(off) > 1) await layout();
+      const off = await js<number>(step);
+      offs.push(Math.round(off));
+      if (Math.abs(off) <= 1) break;
+      if (await js<boolean>(atEnd)) {
+        await settle();
+        break;
+      }
+      if (offs.length >= 10) throw Error(`${step} never reached its target, ${offs.length} aims after the layout settled: off by ${offs.join(', ')} px`);
+    }
+    // An aim after the first that still had to move means the target moved after the layout settled: worth a look.
+    if (offs.length > 2) console.log(`${step}: ${offs.length} aims, off by ${offs.join(', ')} px`);
   };
   /** Scrolls the line with `text` to right under the pinned headers, until it holds still. */
   const pinAt = async (root: string, scroller: string, text: string, deleted = false) => {

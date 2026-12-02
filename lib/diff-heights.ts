@@ -6,21 +6,22 @@ import { registerSettled } from './test-settled';
  * Parts of a diff scroller take their height late. content-visibility: auto skips a file group, an Explanation section
  * or a slice of a large diff away from the view, at a placeholder height, and draws it at its real height at the next
  * rendering update once it comes near. A slice of a large diff keeps its estimate until the diff inside has drawn
- * (components/ChangesDiff.tsx), and a diff host is empty until Pierre fills it. Each change moves what is below it, and
- * the app reacts to it in ResizeObserver callbacks (row measurements, pinned headers, held scroll positions).
+ * (components/ChangesDiff.tsx), and a hunk's diff host is empty until Pierre fills it. Each change moves what is below
+ * it, and the app reacts to it in ResizeObserver callbacks (row measurements, pinned headers, held scroll positions).
  *
- * The key is unsettled while, in a visible diff scroller, within a viewport above or below its view:
+ * The Changes stream and the Explanation document register their scrollers. For each one that is visible, the key is
+ * unsettled while, within a viewport above or below its view:
  * - a part has a ResizeObserver delivery still to come: its height now is not the height last delivered for it, or it
- *   was never delivered (the check starts observing a part the first time it sees it);
- * - a slice of a large diff, or a diff host, has not drawn yet;
+ *   was never delivered (the check starts observing a part when it first sees it near the view);
+ * - a slice of a large diff, or a hunk's diff host, has not drawn yet;
  * - a part on screen still has its contents skipped by content-visibility, so it shows its placeholder height.
- * Parts inside skipped or hidden content have no layout to wait for.
+ * Parts inside skipped or hidden content, and parts with no box (0×0), have no layout to wait for.
  */
 export const DIFF_HEIGHTS_KEY = 'diff-heights';
 
-/** The scrollers diffs are read in (DIFF_SCROLLER in components/ChangesDiff.tsx). */
+/** Scrollers nested in a registered one (DIFF_SCROLLER in components/ChangesDiff.tsx) read their parts themselves. */
 const SCROLLERS = '.commit-diff-stream, [data-diff-scroller]';
-/** What takes its height late: content-visibility parts, virtualized stream rows, slices and diff hosts. */
+/** What takes its height late: content-visibility parts, virtualized stream rows, slices and hunks' diff hosts. */
 const PARTS = [
   '.commit-stream-row',
   '.review-file-group',
@@ -28,7 +29,8 @@ const PARTS = [
   '.explanation-section',
   '.explanation-ending',
   '.changes-slice',
-  'diffs-container',
+  '.changes-slice > diffs-container',
+  '.diff-hunk > diffs-container',
 ].join(', ');
 
 /** One part as the check sees it. Coordinates are viewport pixels. */
@@ -37,22 +39,29 @@ export interface HeightPart {
   name: string;
   top: number;
   bottom: number;
+  width: number;
   /** Rendered: not hidden, and not inside content that content-visibility skips. */
   rendered: boolean;
   /** Its own contents are skipped by content-visibility: it shows its placeholder height. */
   skipped: boolean;
-  /** A slice or diff host that has not drawn its diff yet. */
+  /** A slice or hunk host that has not drawn its diff yet. */
   drawing: boolean;
   /** Its height now, and the height a ResizeObserver last delivered for it (undefined: none delivered yet). */
   height: number;
   delivered: number | undefined;
 }
 
+/** Whether `part` is within a viewport above or below `view`: the parts the key waits for. */
+export function nearView(view: { top: number; bottom: number }, part: { top: number; bottom: number }) {
+  const margin = view.bottom - view.top;
+  return part.bottom > view.top - margin && part.top < view.bottom + margin;
+}
+
 /** Why the parts near `view` have not taken their real heights, or undefined when they have. */
 export function heightsUnsettled(view: { top: number; bottom: number }, parts: Iterable<HeightPart>): string | undefined {
-  const margin = view.bottom - view.top;
   for (const part of parts) {
-    if (!part.rendered || part.bottom <= view.top - margin || part.top >= view.bottom + margin) continue;
+    // No box: nothing to lay out, and ResizeObserver says nothing about it.
+    if (!part.rendered || (part.width === 0 && part.height === 0) || !nearView(view, part)) continue;
     if (part.delivered === undefined) return `${part.name} has not had its first resize delivered yet`;
     if (Math.abs(part.height - part.delivered) >= 0.5)
       return `${part.name} is ${Math.round(part.height)}px tall, and the resize from ${Math.round(part.delivered)}px is not delivered yet`;
@@ -76,16 +85,17 @@ function contentsSkipped(element: Element) {
   return false;
 }
 
-function drawing(element: Element) {
+/** A slice not drawn yet, or a hunk's host Pierre has not filled: no lines and no height. Pierre gives every hunk, and
+ * even an empty file, at least one line. */
+function drawing(element: Element, height: number) {
   if (element.matches('.changes-slice')) return !element.hasAttribute('data-drawn') && !contentsSkipped(element);
-  if (element.localName === 'diffs-container') return !element.shadowRoot?.querySelector('[data-line]');
-  return false;
+  return height === 0 && !element.shadowRoot?.querySelector('[data-line]');
 }
 
-// The heights ResizeObserver last delivered, for the parts the check has seen. Only the checks use it.
+// The heights ResizeObserver last delivered, for the parts near a view. Only the checks use it.
 let observer: ResizeObserver | undefined;
 const observed = new Set<Element>();
-const delivered = new WeakMap<Element, number>();
+let delivered = new WeakMap<Element, number>();
 
 function deliveredHeight(element: Element) {
   observer ??= new ResizeObserver((entries) => {
@@ -98,58 +108,76 @@ function deliveredHeight(element: Element) {
   return delivered.get(element);
 }
 
+/** The scrollers registered, with how many registrations each has. */
+const scrollers = new Map<HTMLElement, number>();
+
 /** Why the diffs on screen have not taken their real heights, or true. */
 export function diffHeightsSettled(): true | string {
-  for (const element of observed)
-    if (!element.isConnected) {
-      observer?.unobserve(element);
-      observed.delete(element);
-    }
-  for (const scroller of document.querySelectorAll<HTMLElement>(SCROLLERS)) {
+  const near = new Set<Element>();
+  let reason: string | undefined;
+  for (const scroller of scrollers.keys()) {
     if (!scroller.isConnected || !scroller.clientHeight || !scroller.checkVisibility()) continue;
     // What the reader sees: the scroller's box inside the window.
     const box = scroller.getBoundingClientRect();
     const view = { top: Math.max(box.top, 0), bottom: Math.min(box.bottom, window.innerHeight) };
     if (view.bottom <= view.top) continue;
-    // Every part is read, so the first check observes them all at once.
+    // Every part near the view is read, so the first check observes them all at once.
     const parts: HeightPart[] = [];
     for (const element of scroller.querySelectorAll(PARTS)) {
-      // A nested scroller's parts are read against their own view.
+      // A nested scroller's parts are not this view's.
       if (element.parentElement?.closest(SCROLLERS) !== scroller) continue;
-      const rendered = element.checkVisibility({ contentVisibilityAuto: true });
       const rect = element.getBoundingClientRect();
+      if (!nearView(view, rect) || (rect.width === 0 && rect.height === 0)) continue;
+      const rendered = element.checkVisibility({ contentVisibilityAuto: true });
+      if (!rendered) continue;
+      near.add(element);
       parts.push({
         name: partName(element),
         top: rect.top,
         bottom: rect.bottom,
+        width: rect.width,
         rendered,
-        skipped: rendered && contentsSkipped(element),
-        drawing: rendered && drawing(element),
+        skipped: contentsSkipped(element),
+        drawing: drawing(element, rect.height),
         height: rect.height,
-        delivered: rendered ? deliveredHeight(element) : undefined,
+        delivered: deliveredHeight(element),
       });
     }
-    const reason = heightsUnsettled(view, parts);
-    if (reason) return `${partName(scroller)}: ${reason}`;
+    const unsettled = heightsUnsettled(view, parts);
+    if (unsettled && !reason) reason = `${partName(scroller)}: ${unsettled}`;
   }
-  return true;
+  // Parts that left the views are observed again, from their first delivery, when they come back.
+  for (const element of observed)
+    if (!near.has(element)) {
+      observer?.unobserve(element);
+      observed.delete(element);
+      delivered.delete(element);
+    }
+  return reason ?? true;
 }
 
-let users = 0;
 let unregister: (() => void) | undefined;
-/** Registers 'diff-heights' while any diff is mounted. Returns the function that releases it. */
-export function registerDiffHeights(): () => void {
-  if (typeof window === 'undefined' || !window.__gnosisSettled) return () => {};
-  if (users++ === 0) unregister = registerSettled(DIFF_HEIGHTS_KEY, diffHeightsSettled);
+/**
+ * Registers 'diff-heights' for `scroller` (the Changes stream, the Explanation document) while it is mounted. Returns
+ * the function that releases it.
+ */
+export function registerDiffHeights(scroller: HTMLElement | null | undefined): () => void {
+  if (!scroller || typeof window === 'undefined' || !window.__gnosisSettled) return () => {};
+  scrollers.set(scroller, (scrollers.get(scroller) ?? 0) + 1);
+  unregister ??= registerSettled(DIFF_HEIGHTS_KEY, diffHeightsSettled);
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    if (--users > 0) return;
+    const count = (scrollers.get(scroller) ?? 1) - 1;
+    if (count > 0) scrollers.set(scroller, count);
+    else scrollers.delete(scroller);
+    if (scrollers.size) return;
     unregister?.();
     unregister = undefined;
     observer?.disconnect();
     observer = undefined;
     observed.clear();
+    delivered = new WeakMap();
   };
 }

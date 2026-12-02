@@ -2,6 +2,7 @@ import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
 import type { PrChangeFile } from '../lib/pr-changes';
 import { registerSettled, useVirtualizerSettled } from '../lib/test-settled';
+import { registerDiffHeights } from '../lib/diff-heights';
 import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor } from '../lib/diff-layout';
 import { streamHolds } from '../lib/jump-retry';
 
@@ -251,6 +252,8 @@ export function CommitDiffStream({
   useLayoutEffect(() => {
     remember();
   }, [virtual.scrollOffset, files, headerHeight]);
+  // For the browser checks: the diffs near the view have taken their real heights (lib/diff-heights.ts).
+  useLayoutEffect(() => registerDiffHeights(viewport.current), []);
   return (
     <div
       className="changes-code-scroll commit-diff-stream"

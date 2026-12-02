@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { LARGE_MOVES, MOVE_FILES } from './fixtures/moved-symbols';
@@ -226,7 +226,7 @@ void app.whenReady().then(async () => {
       const read = `(()=>{const s=document.querySelector(${JSON.stringify(row(path))});const n=window.deepAll('[data-move-note]',s).find(n=>n.textContent.includes(${JSON.stringify(note)}));const l=window.deepAll('[data-line]',s).find(e=>e.dataset.lineType===${JSON.stringify(type)}&&e.textContent.includes(${JSON.stringify(line)}));if(!n||!l)return '';const b=n.getBoundingClientRect(),r=l.getBoundingClientRect();if(!b.height||!r.height)return '';return JSON.stringify({lines:Math.round(b.height/parseFloat(getComputedStyle(n).minHeight)),gap:Math.round(r.top-b.bottom),bottom:Math.round(b.bottom),left:Math.round(b.left),right:Math.round(b.right),row:Math.round(s.getBoundingClientRect().left+s.getBoundingClientRect().width/2)})})()`;
       await wait(`!!${read}`);
       await settle();
-      await waitSettled(win.webContents, 'diff-heights');
+      await waitDiffLayout(win.webContents);
       const now = await js<string>(read);
       if (!now) throw Error(`${path}: "${note}" or "${line}" left the screen once the layout settled`);
       return JSON.parse(now) as { lines: number; gap: number; bottom: number; left: number; right: number; row: number };

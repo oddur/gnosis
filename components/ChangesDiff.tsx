@@ -31,7 +31,6 @@ import type { ChangedSymbol } from '../lib/symbol-outline';
 import { DiffOutline, type OutlineProps } from './DiffOutline';
 import { beginJump, isNewestJump, jumpEnds, jumpsSettled, jumpTakesOff, peekReviewTarget, registerSymbolTarget, setReadingPlace } from '../lib/tree-symbol-sync';
 import { registerSettled } from '../lib/test-settled';
-import { registerDiffHeights } from '../lib/diff-heights';
 import { FAST_SCROLL_PX_PER_MS, createAutoViewer, diffRowPositions, type AutoViewSymbol } from '../lib/symbol-auto-view';
 import { PAGE_OVERLAP_LINES, registerPager } from '../lib/review-paging';
 import { isFileViewed, isSymbolViewed, wasSymbolUnticked } from '../lib/file-view-progress';
@@ -1722,8 +1721,6 @@ export function ChangesDiff<A>({
    */
   pager?: { fileKey: string; lines: ReadonlyMap<string, readonly string[]> };
 }) {
-  // For the browser checks: the diffs near the view have taken their real heights (lib/diff-heights.ts).
-  useEffect(() => registerDiffHeights(), []);
   const latestRails = useRef(rails);
   latestRails.current = rails;
   const latestWritten = useRef(written);

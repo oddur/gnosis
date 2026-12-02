@@ -44,12 +44,31 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
 export const DIFF_LAYOUT_KEYS = ['diff-heights', 'diff-stream', 'diff-stream-anchor', 'pinned-headers', 'changes-jump', 'explanation-navigation', 'explanation-scroll'];
 
 /**
- * Waits until every key in `keys` that the page has registered is settled in the same read, then a read of the layout
- * holds: the diffs near the view have their real heights (lib/diff-heights.ts) and nothing is moving them. Waiting on
- * the keys one by one could pass a key that a later one unsettles again. On the hang backstop it prints each key's reason.
+ * A page expression: true when every key in `keys` the page has registered is settled in the same read, else the keys
+ * that are not, with their reasons. A key in `required` must be registered: so must 'diff-heights' and 'diff-stream'
+ * while the Changes stream shows, and 'diff-heights' while the Explanation document shows. A key nothing registered
+ * never passes for one of them.
  */
-export async function waitDiffLayout(contents: WebContents, keys: readonly string[] = DIFF_LAYOUT_KEYS, timeoutMs = 15_000): Promise<void> {
-  const reasons = `(()=>{const r=window.__gnosisSettled;if(!r)return 'the page did not install the settled registry';const open=${JSON.stringify(keys)}.filter(k=>r.checks.get(k)?.size).map(k=>[k,r.settled(k)]).filter(([,v])=>v!==true);return open.length?JSON.stringify(open):true})()`;
+export function diffLayoutExpression(keys: readonly string[] = DIFF_LAYOUT_KEYS, required: readonly string[] = []): string {
+  return `(()=>{const r=window.__gnosisSettled;if(!r)return 'the page did not install the settled registry';
+    const shown=s=>[...document.querySelectorAll(s)].some(e=>e.checkVisibility()&&e.clientHeight>0);
+    const need=new Set(${JSON.stringify(required)});if(shown('.commit-diff-stream')){need.add('diff-heights');need.add('diff-stream')}if(shown('.explanation-document'))need.add('diff-heights');
+    const open=[...new Set([...${JSON.stringify(keys)},...need])].filter(k=>r.checks.get(k)?.size||need.has(k)).map(k=>[k,r.checks.get(k)?.size?r.settled(k):'nothing registered']).filter(([,v])=>v!==true);
+    return open.length?JSON.stringify(open):true})()`;
+}
+
+/**
+ * Waits until the diff layout is settled (diffLayoutExpression): the diffs near the view have their real heights
+ * (lib/diff-heights.ts) and nothing is moving them. Waiting on the keys one by one could pass a key that a later one
+ * unsettles again. On the hang backstop it prints each key's reason.
+ */
+export async function waitDiffLayout(
+  contents: WebContents,
+  keys: readonly string[] = DIFF_LAYOUT_KEYS,
+  timeoutMs = 15_000,
+  required: readonly string[] = []
+): Promise<void> {
+  const reasons = diffLayoutExpression(keys, required);
   await waitFor(contents, `${reasons}===true`, { timeoutMs, label: `the diff layout to settle (${keys.join(', ')})`, dump: reasons });
 }
 
