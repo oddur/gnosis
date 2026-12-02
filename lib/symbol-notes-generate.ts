@@ -22,6 +22,11 @@ export interface SymbolNotesRequest {
   effort?: GenerateOptions['effort'];
   instructions?: string;
   signal?: AbortSignal;
+  /**
+   * Stops early without failing: the batches still running are cancelled and the notes finished so far come back.
+   * The explanation's deadline for its notes (src/main.ts), so they never hold it back for long.
+   */
+  stop?: AbortSignal;
   generate: (options: GenerateOptions) => Promise<string>;
   onProgress?: (done: number, total: number) => void;
 }
@@ -30,7 +35,8 @@ export interface SymbolNotesRequest {
  * The explanation's symbol notes (lib/symbol-notes.ts): saved notes whose symbol did not change, and one model call
  * per batch for the rest, with structured output. A CLI without the structured-output flag, or an answer that does
  * not parse, is asked once more for plain JSON, read with the usual repair. A batch that still fails has no notes
- * (fail closed: the explanation is never held back by its notes); cancellation still cancels.
+ * (fail closed: the explanation is never held back by its notes); `stop` keeps what is finished; cancellation
+ * still cancels.
  */
 export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<SymbolNote[]> {
   const { kept, todo } = reuseSymbolNotes(request.candidates, request.previous);
@@ -47,13 +53,15 @@ export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<
     (request.instructions?.trim()
       ? `\n\nReviewer preferences for wording (never for the format):\n${request.instructions.trim()}`
       : '');
+  const signals = [request.signal, request.stop].filter((one): one is AbortSignal => !!one);
+  const callSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
   const ask = async (batch: readonly SymbolCandidate[], structured: boolean) => {
     const text = await request.generate({
       model: request.model,
       effort: request.effort,
       thinking: false,
       isolated: true,
-      signal: request.signal,
+      signal: callSignal,
       systemPrompt,
       content: symbolNotesPrompt(batch),
       ...(structured ? { jsonSchema: SYMBOL_NOTES_SCHEMA as unknown as Record<string, unknown> } : {}),
@@ -65,6 +73,7 @@ export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<
       return await ask(batch, true);
     } catch (error) {
       request.signal?.throwIfAborted();
+      if (request.stop?.aborted) return [];
       console.warn(
         `[symbol-notes] ${unsupportedSchemaFlag(error) ? 'Structured output unavailable' : 'Structured answer failed'}; asking for plain JSON:`,
         error instanceof Error ? error.message : error
@@ -74,6 +83,7 @@ export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<
       return await ask(batch, false);
     } catch (error) {
       request.signal?.throwIfAborted();
+      if (request.stop?.aborted) return [];
       console.warn(
         '[symbol-notes] A batch failed; its symbols have no notes:',
         error instanceof Error ? error.message : error
@@ -83,7 +93,7 @@ export async function generateSymbolNotes(request: SymbolNotesRequest): Promise<
   };
   await Promise.all(
     Array.from({ length: Math.min(PARALLEL_BATCHES, batches.length) }, async () => {
-      while (next < batches.length) {
+      while (next < batches.length && !request.stop?.aborted) {
         request.signal?.throwIfAborted();
         const index = next++;
         written[index] = await run(batches[index]);

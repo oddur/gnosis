@@ -2955,6 +2955,9 @@ function previousLocalSections(request: GenerateReviewRequest, source: WorktreeD
   return { previous, kept, hunkIds };
 }
 
+/** How long a finished explanation waits for its symbol notes before it saves the ones that are done. */
+const SYMBOL_NOTES_GRACE_MS = 30_000;
+
 /** The symbol notes of the explanation this one replaces, when it explains the same PR or worktree. */
 function previousSymbolNotes(previousReviewId: string | undefined, prUrl: string): SymbolNote[] | undefined {
   if (!previousReviewId) return undefined;
@@ -2983,18 +2986,22 @@ async function writeSymbolNotes(options: {
   effort?: Effort;
   instructions?: string;
   signal: AbortSignal;
+  /** Stops early without failing: the notes finished by then are kept (generateSymbolNotes). */
+  stop: AbortSignal;
 }): Promise<SymbolNote[]> {
-  const { signal } = options;
+  const { signal, stop: early } = options;
   const byFile = new Map<string, (typeof options.hunks)[number][]>();
   for (const hunk of options.hunks) byFile.set(hunk.filePath, [...(byFile.get(hunk.filePath) ?? []), hunk]);
   const files: SymbolNoteFile[] = [];
   const worker = createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000);
   const stop = () => worker.dispose();
   signal.addEventListener('abort', stop, { once: true });
+  early.addEventListener('abort', stop, { once: true });
   try {
     const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
     for (const [filePath, list] of byFile) {
       signal.throwIfAborted();
+      if (early.aborted) return [];
       const kinds = options.kinds.get(filePath);
       if (!syntaxLanguage(filePath) || kinds?.generated) continue;
       const status = list[0].fileStatus;
@@ -3016,9 +3023,11 @@ async function writeSymbolNotes(options: {
     }
   } finally {
     signal.removeEventListener('abort', stop);
+    early.removeEventListener('abort', stop);
     worker.dispose();
   }
   signal.throwIfAborted();
+  if (early.aborted) return [];
   return generateSymbolNotes({
     candidates: symbolCandidates(files),
     previous: options.previous,
@@ -3026,6 +3035,7 @@ async function writeSymbolNotes(options: {
     effort: options.effort,
     instructions: options.instructions,
     signal,
+    stop: early,
     generate: (generateOptions) => getProvider(options.provider).generate(generateOptions),
   });
 }
@@ -3063,7 +3073,8 @@ async function runBackgroundGeneration(
   let optionalMetadata: ReturnType<typeof startReviewFileMetadata> | undefined;
   // One instance of the conflict checks' worker (src/conflict-checks.ts) for noise and, with Focused sections, slices.
   let treeSitterWorker: ReturnType<typeof createConflictCheckWorker> | undefined;
-  // Stops the symbol notes when the explanation fails before it saves them: no model calls for notes nobody keeps.
+  // Stops the symbol notes early: when the explanation fails before it saves them (no model calls for notes nobody
+  // keeps), or when their grace after the text runs out (the finished ones are saved).
   const symbolNotesStop = new AbortController();
   const explanationWorker = () =>
     (treeSitterWorker ??= createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000));
@@ -3201,9 +3212,10 @@ async function runBackgroundGeneration(
       model,
       effort,
       instructions,
-      signal: AbortSignal.any([signal, symbolNotesStop.signal]),
+      signal,
+      stop: symbolNotesStop.signal,
     }).catch((error: unknown) => {
-      if (!signal.aborted && !symbolNotesStop.signal.aborted) console.warn('[main] Symbol notes failed; the explanation has none:', error);
+      if (!signal.aborted) console.warn('[main] Symbol notes failed; the explanation has none:', error);
       return [] as SymbolNote[];
     });
     const hunkIndex = formatHunkIndexForPrompt(planningHunks);
@@ -3649,8 +3661,11 @@ async function runBackgroundGeneration(
       slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
     }
 
+    // The notes run beside the sections. Once the text is done they get a short grace, then what is finished is
+    // saved: notes never hold an explanation back for long.
     reportReviewPhase({ reviewId, phase: 'Writing symbol notes' });
-    const symbolNotes = await symbolNotesWork;
+    const notesDeadline = setTimeout(() => symbolNotesStop.abort(), SYMBOL_NOTES_GRACE_MS);
+    const symbolNotes = await symbolNotesWork.finally(() => clearTimeout(notesDeadline));
     signal.throwIfAborted();
     const local: LocalExplanationInfo | undefined = worktree && {
       ...localExplanationInfo(worktree),
