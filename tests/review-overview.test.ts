@@ -110,7 +110,7 @@ void test('disabled suggestions remove both model output formats without removin
     narrative: 'Only the current owner can finish the job.',
     reviewFocus: '- Check for stale ownership.',
     reviewChecks: [{ text: 'Check for stale ownership.', filePath: null, startLine: null }],
-    inlineExplanations: [{ text: 'The generation check rejects an old owner.' }],
+    fileSummaries: [{ filePath: 'src/job.ts', summary: 'Rejects stale owners.' }],
   };
   const calls: GenerateOptions[] = [];
   t.mock.method(getProvider('codex'), 'generate', (options: GenerateOptions) => {
@@ -137,7 +137,7 @@ void test('disabled suggestions remove both model output formats without removin
       assert.equal(output.reviewFocus, enabled ? result.reviewFocus : null);
       assert.deepEqual(output.reviewChecks, enabled ? result.reviewChecks : []);
       assert.equal(output.narrative, result.narrative);
-      assert.deepEqual(output.inlineExplanations, result.inlineExplanations);
+      assert.deepEqual(output.fileSummaries, result.fileSummaries);
     }
   }
   for (const call of calls.slice(0, 2))

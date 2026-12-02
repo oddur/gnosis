@@ -14,6 +14,12 @@ export function createClaudeEventHandler({
 }: Pick<GenerateOptions, 'onChunk' | 'onToolUse' | 'onToolCall' | 'onToolResult'>) {
   let fullText = '';
   let streamError = '';
+  /**
+   * The answer of a `--json-schema` run, set only by a final result that is not an error (and, when it says, of subtype success): its `structured_output`,
+   * else the last StructuredOutput call's input. A failed run has none, so callers fall back to plain JSON.
+   */
+  let structured: unknown;
+  let lastStructuredCall: unknown;
   const calls = new Set<string>();
   return {
     processLine: (line: string): void => {
@@ -27,6 +33,12 @@ export function createClaudeEventHandler({
           } else if (typeof outer.result === 'string') {
             fullText = outer.result;
           }
+          structured =
+            outer.is_error === true || (outer.subtype !== undefined && outer.subtype !== 'success')
+              ? undefined
+              : outer.structured_output !== undefined && outer.structured_output !== null
+                ? outer.structured_output
+                : lastStructuredCall;
           return;
         }
         // Tool results come back as `user` messages, each block naming the call it answers.
@@ -57,6 +69,11 @@ export function createClaudeEventHandler({
           for (const block of Array.isArray(message?.content) ? message.content : []) {
             const b = block as Record<string, unknown> | null;
             if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
+            // Structured output arrives as a call of this tool; it is the answer, not a tool the trace shows.
+            if (b.name === 'StructuredOutput') {
+              if (b.input && typeof b.input === 'object') lastStructuredCall = b.input;
+              continue;
+            }
             const id = typeof b.id === 'string' ? b.id : undefined;
             if (id && calls.has(id)) continue;
             if (id) calls.add(id);
@@ -89,6 +106,7 @@ export function createClaudeEventHandler({
       }
     },
     getText: () => fullText,
+    getStructured: () => structured,
     getError: () => streamError,
   };
 }

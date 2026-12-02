@@ -1,13 +1,11 @@
 import type { IndexedHunk } from './diff-parse';
 import type { GenerateOptions } from './provider';
-import type { InlineExplanation } from './types';
 import { prioritizeDiff, REVIEW_CONTEXT_BUDGET } from './prompt-budget';
 import { REVIEW_PROSE_DIRECTIVE } from './review-overview';
 
 interface ExplanationText {
   title?: string;
   narrative: string;
-  inlineExplanations?: InlineExplanation[];
 }
 
 const REFINEMENT_DIRECTIVE = `SOURCE-GROUNDED EXPLANATION EDIT
@@ -18,20 +16,17 @@ ${REVIEW_PROSE_DIRECTIVE}
 - Check relationships across chapters. When two components retain state, validate inputs, or enforce different parts of a contract, explain the boundary where a reader could otherwise infer an end-to-end guarantee. Put the qualification with the claim it limits; do not leave it implicit in a different chapter. Remove repeated explanations across chapters while keeping each chapter understandable.
 - Read the opening claim by itself: could the reader infer a stronger guarantee or broader rollout than the source supports? Put a consequential condition in that claim rather than correcting it later. Do not turn every opening into a caveat list; include only what changes its meaning.
 - Keep the essential causal connection: what changes, how it works, and the boundary that matters. These are questions to answer when relevant, not mandatory headings or a template.
-- An inline insight must explain a non-obvious consequence, interaction, invariant, or distinction. Remove a note that merely narrates its anchor or repeats nearby comments. Do not invent a failure or benefit to rescue a weak note. A direct paraphrase of a loop, slice, assignment, or assertion is not an insight.
-- Before returning edits, compare the narrative and inline notes as one explanation. Identify repeated relationships, not merely repeated words or symbol names. For each relationship, keep its complete explanation in the place where it helps most: outcome and scope in the narrative; a non-obvious local mechanism beside its code.
-- Remove an inline note when it only restates the narrative's outcome or narrates the anchor. When a useful inline note explains a mechanism, remove its detailed retelling from the narrative. A short orientation sentence or essential qualification may remain; the chapter must still make sense on its own.
 - Keep one complete, supported explanation of every consequential relationship. When deleting a duplicate elsewhere, preserve the existing occurrence that carries the explanation. Do not rely on another proposed edit to add its replacement. Retain exact bounds, exceptions, and component boundaries that change the reader's interpretation.
 - Cut a sentence only if the reader can still explain the behavior and its limits without it. Tests belong here when their setup or assertion supplies distinct evidence; do not repeat the production rule just to mention its test. Ordinary configuration values and output names need no prose unless they explain a consequence.
-- Keep useful wording unchanged. Make the smallest edits that remove repetition or correct misunderstanding. Do not replace explanations with a field inventory, manufacture new notes, or shorten to a word count. Use short Markdown bullets for distinct points. If necessary detail has no useful inline home, retain it in the narrative.
+- Keep useful wording unchanged. Make the smallest edits that remove repetition or correct misunderstanding. Do not replace explanations with a field inventory or shorten to a word count. Use short Markdown bullets for distinct points.
 - Do not add routine disclaimers about tests not being run, paths not covered, or behavior at other times. State what a test asserts. Mention a limitation only when the reader would otherwise misunderstand the actual change.
 - Keep every \`\`\`excerpt fenced block byte-for-byte, in its place beside the text it illustrates. You may remove one with its paragraph; never add, edit, or move one.
 - Do not add review suggestions, verification checklists, new topics, or a critique report. Do not change the diagram's story or claim that you verified a diagram; this pass edits text only.
 
-Return raw JSON: {"edits":[{"chapter":0,"evidence":[42,43],"narrative":"replacement Markdown","annotations":[{"index":0,"text":"replacement insight"}]}]}.
-Return {"edits":[]} when no correction is needed. Chapter and annotation indices are zero-based, as supplied. Omit narrative or annotations to keep that field unchanged. When annotations is present it replaces that chapter's list: include each retained note once, in source order, with its existing index. An empty list removes all notes. You cannot add notes or change their code anchors.
+Return raw JSON: {"edits":[{"chapter":0,"evidence":[42,43],"narrative":"replacement Markdown"}]}.
+Return {"edits":[]} when no correction is needed. Chapter indices are zero-based, as supplied.
 Return at most one edit per chapter. Each edit must stand on its own: do not rely on another proposed edit being accepted.
-Cite the numbered SOURCE lines that support what the edit changes. Prefer a small set of decisive references; do not cite every unchanged fact or adjacent line in the chapter. SOURCE marks citable lines as [S42], [S43], and so on. Return their integer IDs in evidence; copy the IDs, do not count lines or reconstruct quotations. The source references are checked and stay internal. Cite the code establishing the relationship even when the edit only removes repetition. Never cite draft text as source. Keep annotation text to 1–2 sentences, at most 45 words and 320 characters. Return only necessary edits.`;
+Cite the numbered SOURCE lines that support what the edit changes. Prefer a small set of decisive references; do not cite every unchanged fact or adjacent line in the chapter. SOURCE marks citable lines as [S42], [S43], and so on. Return their integer IDs in evidence; copy the IDs, do not count lines or reconstruct quotations. The source references are checked and stay internal. Cite the code establishing the relationship even when the edit only removes repetition. Never cite draft text as source. Return only necessary edits.`;
 
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -121,24 +116,6 @@ export function applyExplanationEdits<T extends ExplanationText>(
           throw Error('Invalid edited narrative');
         updated.narrative = edit.narrative.trim();
       }
-      if (edit.annotations !== undefined) {
-        if (!Array.isArray(edit.annotations)) throw Error('Invalid edited annotations');
-        const originals = drafts[index].inlineExplanations ?? [];
-        const retained = new Set<number>();
-        const replacements: InlineExplanation[] = [];
-        for (const note of edit.annotations as unknown[]) {
-          if (!object(note) || !Number.isInteger(note.index)) throw Error('Invalid annotation index');
-          const anchor = note.index as number;
-          if (anchor < 0 || anchor >= originals.length || retained.has(anchor))
-            throw Error('Unknown or duplicate anchor');
-          retained.add(anchor);
-          if (typeof note.text !== 'string') throw Error('Invalid insight text');
-          const text = note.text.replace(/\s+/g, ' ').trim();
-          if (!text || text.length > 320 || text.split(/\s+/).length > 45) throw Error('Invalid insight length');
-          replacements.push({ ...originals[anchor], text });
-        }
-        updated.inlineExplanations = replacements;
-      }
       result[index] = updated;
     } catch (error) {
       const chapter = object(edit) && Number.isInteger(edit.chapter) ? (edit.chapter as number) : null;
@@ -178,26 +155,6 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
     console.warn('[explanation-edit] Complete evidence unavailable within budget; retaining finished text.');
     return options.drafts;
   }
-  // Drafts are model output; malformed optional notes must not fail a finished review.
-  if (
-    options.drafts.some(
-      (chapter) =>
-        chapter.inlineExplanations !== undefined &&
-        (!Array.isArray(chapter.inlineExplanations) ||
-          chapter.inlineExplanations.some(
-            (note) =>
-              !object(note) ||
-              typeof note.filePath !== 'string' ||
-              !Number.isSafeInteger(note.line) ||
-              !(['LEFT', 'RIGHT'] as unknown[]).includes(note.side) ||
-              typeof note.code !== 'string' ||
-              typeof note.text !== 'string'
-          ))
-    )
-  ) {
-    console.warn('[explanation-edit] Malformed draft notes; leaving normalization to the review pipeline.');
-    return options.drafts;
-  }
   // The planner's story, PR description and custom instructions are not source evidence.
   const sections = [
     ...options.source.matchAll(
@@ -213,7 +170,6 @@ export async function refineExplanationText<T extends ExplanationText>(options: 
       chapter: index,
       title: chapter.title,
       narrative: chapter.narrative,
-      annotations: (chapter.inlineExplanations ?? []).map((note, index) => ({ index, ...note })),
     }))
   );
   // Do not silently truncate code or add more compaction calls just for this optional pass.

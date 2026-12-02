@@ -35,6 +35,7 @@ import { PrEntryActions, PrStarMarker, type PrGenerationActionsFor } from './PrE
 import { PrExplanation } from './PrExplanation';
 import { loadExplanation, peekExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
 import { ExplainedChangesContext, explainedChanges } from '../lib/explained-changes';
+import { SymbolNotesContext, symbolNotesChanges } from '../lib/symbol-notes-changes';
 import type { ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { Tabs } from 'radix-ui';
 import { PrCommitsView } from './PrCommitsView';
@@ -76,6 +77,7 @@ import { predictableMembers, prOpenPredictions, tabIntent } from '../lib/navigat
 import { needsResponse } from '../lib/response-needed';
 import type { ReviewMember } from '../lib/workbench';
 import { PrFreshness, subjectCheckedAt } from './PrFreshness';
+import { ChecksRemaining } from './CheckEstimate';
 
 /**
  * Restores scroll positions inside a kept tab. Hidden content has no layout, so Chromium can reset
@@ -355,7 +357,12 @@ function PrSummaryContent({
   const currentExplanation =
     explanations.find((e) => !e.status || e.status === 'completed') ?? (item.review?.status === 'completed' ? item.review : undefined);
   const currentExplanationId = currentExplanation?.id;
-  const readExplanation = tab === 'changes' && !!currentExplanationId && !!currentExplanation.explanationOptions?.focusedSections;
+  // Symbol notes (lib/symbol-notes.ts) show above Changes' symbols too, unless Inline explanations is off.
+  const showSymbolNotes = preferences?.showInlineExplanations !== false;
+  const readExplanation =
+    tab === 'changes' &&
+    !!currentExplanationId &&
+    (!!currentExplanation.explanationOptions?.focusedSections || (showSymbolNotes && !!currentExplanation.symbolNotes));
   // The explanation Changes marks from is held here, so the markers stay when the explanation cache drops it.
   const [heldExplanation, setHeldExplanation] = useState<ReviewGuide>();
   const peeked = peekExplanation(currentExplanationId);
@@ -378,6 +385,7 @@ function PrSummaryContent({
     () => explainedChanges(changesExplanation, (destination) => { setExplanationJump(destination); changeTab.current('explanation'); }),
     [changesExplanation]
   );
+  const symbolNotes = useMemo(() => (showSymbolNotes ? symbolNotesChanges(changesExplanation) : undefined), [changesExplanation, showSymbolNotes]);
   // Stable, so the memoized Changes view does not render again while hidden (see KeptChangesView).
   const openFeedback = useCallback((url?: string, threadId?: string) => {
     setFeedbackPr(url);
@@ -782,7 +790,7 @@ function PrSummaryContent({
                 )}
               </span>
               {revalidating && <PrFreshness className="pr-freshness" refreshing />}
-              <PrStatusLine subject={item.subject} signals={signals} statusSignals={statuses[first.url]?.signals} checking={!signalsLoaded && !!account} checks={checks.values} checkErrors={checks.errors}
+              <PrStatusLine subject={item.subject} estimates={tab === 'summary' || tab === 'checks'} signals={signals} statusSignals={statuses[first.url]?.signals} checking={!signalsLoaded && !!account} checks={checks.values} checkErrors={checks.errors}
                 updating={item.subject.members.some(member => statuses[member.url]?.stale && !statusErrors[member.url])}
                 freshness={<PrFreshness className="pr-freshness" checkedAt={checkedAt} />} onChecks={() => onTabChange('checks')} />
             </div>
@@ -831,6 +839,7 @@ function PrSummaryContent({
         )}
         <KeptTab value="changes" tab={tab} visited={visited} arrival={arrival('changes')} className="pr-changes-tab">
           <ExplainedChangesContext.Provider value={explained}>
+          <SymbolNotesContext.Provider value={symbolNotes}>
           <PrHeaderReviewContext.Provider value={stacked ? undefined : setChangesReview}>
           {preferences && (stacked ? <StackChangesView key={`${account}:${item.subject.id}`} subject={item.subject} preferences={preferences} account={account ?? ''} initialFile={initialFile} onOpenFeedback={openFeedback} onOpenPr={changeScope} onOpenBrief={openBrief} /> :
             <>
@@ -862,13 +871,14 @@ function PrSummaryContent({
             </>
           )}
           </PrHeaderReviewContext.Provider>
+          </SymbolNotesContext.Provider>
           </ExplainedChangesContext.Provider>
         </KeptTab>
         <KeptTab value="brief" tab={tab} visited={visited} className="pr-changes-tab">
           <AgentBriefView key={item.subject.id} subject={item.subject} parentStack={parentStack} onOpenScope={onScopeChange ? changeScope : undefined} onOpenComment={openBriefComment} onOpenChanges={() => onTabChange('changes')} />
         </KeptTab>
         <KeptTab value="checks" tab={tab} visited={visited} arrival={arrival('checks')} className="pr-changes-tab">
-          <PrChecksView key={`${account}:${item.subject.id}`} stateKey={`${account}:${item.subject.id}`} subject={item.subject} {...checks} focus={checkFocus}
+          <PrChecksView active={tab === 'checks'} key={`${account}:${item.subject.id}`} stateKey={`${account}:${item.subject.id}`} subject={item.subject} {...checks} focus={checkFocus}
             onSource={(url, path, line, headSha) => {
               setInitialFile({ url, path, line, headSha }); onTabChange('changes');
             }} />
@@ -990,7 +1000,7 @@ function PrTabLabel({ children }: { children: string }) {
 }
 
 /** Review status and merge readiness in the page header, on every tab. It re-renders on each status clock tick. */
-function PrStatusLine({ subject, signals, statusSignals, checking, checks, checkErrors, updating, freshness, onChecks }: {
+function PrStatusLine({ subject, signals, statusSignals, checking, checks, checkErrors, updating, freshness, onChecks, estimates }: {
   subject: ReviewSubject;
   signals: QueueSignals[];
   /** The PR's signals from its status read, which Summary's readiness also reads. */
@@ -1002,6 +1012,8 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
   /** "Checked just now": when Gnosis last read the PR from GitHub. */
   freshness: ReactNode;
   onChecks: () => void;
+  /** Whether Summary or Checks is open, so the header shows check estimates. */
+  estimates: boolean;
 }) {
   countRender('PrStatusLine');
   const now = useStatusNow();
@@ -1057,6 +1069,7 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
       </p>
       {!stacked && <a className="readiness-popover-link" href={member.url} target="_blank" rel="noopener noreferrer">Merge requirements on GitHub</a>}
     </ReadinessChip>}
+    <ChecksRemaining subject={subject} checks={checks} active={estimates} onChecks={onChecks} />
   </>;
 }
 

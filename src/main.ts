@@ -46,12 +46,15 @@ import {
 import { prepareReviewSource } from './review-start-source';
 import { createWorkflowGraphPreloader, warmWorkflowGraph } from './workflow-graph-preloader';
 import { readWorkflowRuns, readWorkflowGraph } from './workflow-graph-service';
+import { readCheckHistory } from './check-history-service';
+import { MAX_HISTORY_JOBS, MAX_HISTORY_WORKFLOWS, type CheckHistoryRequest } from '../lib/check-estimates';
 import { workflowGrouping, type WorkflowGraphInput, type WorkflowRunInfo } from '../lib/workflow-graph';
 import { createCheckDetailsPreloader } from './check-details-preloader';
 import { createPrOpenPreloader, needsRefresh, queuePriority, intentPriority, predictedPriority } from './pr-open-preloader';
 import { parseOpenTargets, type OpenTarget, type OpenTier } from '../lib/pr-open-targets';
 import { normalizeRepositorySettings, normalizeBriefingLimit, rememberExplanationDefault, repositoryKey } from '../lib/repository-settings';
-import { normalizeEffort } from '../lib/effort';
+import { normalizeEffort, type Effort } from '../lib/effort';
+import { syntaxLanguage } from '../lib/syntax-scope';
 import { openReviewCheckpoint, reviewFingerprint, collectReviewTopics } from './review-checkpoint';
 import { createExplanationBuilds } from './explanation-builds';
 import { stackDependencyOrder } from '../lib/stack-overview';
@@ -198,7 +201,9 @@ import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../
 import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview } from '../lib/agent';
 import { buildArchive, parseArchive } from '../lib/review-archive';
 import { normalizeFileSummaries } from '../lib/file-summaries';
-import { normalizeInlineExplanations, resolveGeneratedInlineExplanations } from '../lib/inline-explanations';
+import { normalizeInlineExplanations } from '../lib/inline-explanations';
+import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
+import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
@@ -2952,6 +2957,95 @@ function previousLocalSections(request: GenerateReviewRequest, source: WorktreeD
   return { previous, kept, hunkIds };
 }
 
+/** How long a finished explanation waits for its symbol notes before it saves the ones that are done. */
+const SYMBOL_NOTES_GRACE_MS = 30_000;
+
+/** The symbol notes of the explanation this one replaces, when it explains the same PR or worktree. */
+function previousSymbolNotes(previousReviewId: string | undefined, prUrl: string): SymbolNote[] | undefined {
+  if (!previousReviewId) return undefined;
+  try {
+    assertReviewId(previousReviewId);
+    const previous = JSON.parse(fs.readFileSync(path.join(getReviewsDir(), `${previousReviewId}.json`), 'utf-8')) as ReviewGuide;
+    return previous.prUrl === prUrl && Array.isArray(previous.symbolNotes) ? previous.symbolNotes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * An explanation's symbol notes (lib/symbol-notes.ts): each changed file's definitions on both sides, read in a
+ * tree-sitter worker of its own, then the model's notes for the changed symbols. A file whose sides don't both parse
+ * (one side for an added or deleted file), in a language that is off or without a grammar, gets none.
+ */
+async function writeSymbolNotes(options: {
+  hunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
+  /** Every hunk, noise included: old lines are placed among new ones through all of them. */
+  allHunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
+  before: Record<string, string>;
+  after: Record<string, string>;
+  kinds: ReadonlyMap<string, { test: boolean; generated: boolean }>;
+  previous?: SymbolNote[];
+  provider: Provider;
+  model: ModelId;
+  effort?: Effort;
+  instructions?: string;
+  signal: AbortSignal;
+  /** Stops early without failing: the notes finished by then are kept (generateSymbolNotes). */
+  stop: AbortSignal;
+}): Promise<SymbolNote[]> {
+  const { signal, stop: early } = options;
+  const byFile = new Map<string, (typeof options.hunks)[number][]>();
+  for (const hunk of options.hunks) byFile.set(hunk.filePath, [...(byFile.get(hunk.filePath) ?? []), hunk]);
+  const files: SymbolNoteFile[] = [];
+  const worker = createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000);
+  const stop = () => worker.dispose();
+  signal.addEventListener('abort', stop, { once: true });
+  early.addEventListener('abort', stop, { once: true });
+  try {
+    const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
+    for (const [filePath, list] of byFile) {
+      signal.throwIfAborted();
+      if (early.aborted) break;
+      const kinds = options.kinds.get(filePath);
+      if (!syntaxLanguage(filePath) || kinds?.generated) continue;
+      const status = list[0].fileStatus;
+      const text = (files: Record<string, string>) => (Object.hasOwn(files, filePath) ? files[filePath] : undefined);
+      const beforeText = status === 'added' ? undefined : text(options.before);
+      const afterText = status === 'deleted' ? undefined : text(options.after);
+      const beforeDefinitions = beforeText === undefined ? undefined : await worker.definitions(filePath, beforeText, off);
+      const afterDefinitions = afterText === undefined ? undefined : await worker.definitions(filePath, afterText, off);
+      const complete = status === 'added' ? !!afterDefinitions : status === 'deleted' ? !!beforeDefinitions : !!afterDefinitions && !!beforeDefinitions;
+      if (!complete) continue;
+      files.push({
+        filePath,
+        status,
+        ...(beforeText !== undefined && beforeDefinitions ? { before: { text: beforeText, definitions: beforeDefinitions } } : {}),
+        ...(afterText !== undefined && afterDefinitions ? { after: { text: afterText, definitions: afterDefinitions } } : {}),
+        hunks: list,
+        allHunks: options.allHunks.filter((hunk) => hunk.filePath === filePath),
+        test: kinds?.test,
+      });
+    }
+  } finally {
+    signal.removeEventListener('abort', stop);
+    early.removeEventListener('abort', stop);
+    worker.dispose();
+  }
+  signal.throwIfAborted();
+  // Stopped while reading: the files read so far keep the notes of their unchanged symbols.
+  if (early.aborted) return reuseSymbolNotes(symbolCandidates(files), options.previous).kept;
+  return generateSymbolNotes({
+    candidates: symbolCandidates(files),
+    previous: options.previous,
+    model: options.model,
+    effort: options.effort,
+    instructions: options.instructions,
+    signal,
+    stop: early,
+    generate: (generateOptions) => getProvider(options.provider).generate(generateOptions),
+  });
+}
+
 async function runBackgroundGeneration(
   reviewId: string,
   request: GenerateReviewRequest,
@@ -2985,6 +3079,9 @@ async function runBackgroundGeneration(
   let optionalMetadata: ReturnType<typeof startReviewFileMetadata> | undefined;
   // One instance of the conflict checks' worker (src/conflict-checks.ts) for noise and, with Focused sections, slices.
   let treeSitterWorker: ReturnType<typeof createConflictCheckWorker> | undefined;
+  // Stops the symbol notes early: when the explanation fails before it saves them (no model calls for notes nobody
+  // keeps), or when their grace after the text runs out (the finished ones are saved).
+  const symbolNotesStop = new AbortController();
   const explanationWorker = () =>
     (treeSitterWorker ??= createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000));
   try {
@@ -3108,6 +3205,26 @@ async function runBackgroundGeneration(
     // Kept sections come first, so planned sections are numbered after them (shownIn, writer context, draft ids).
     const keptCount = update?.kept.length ?? 0;
     const planningHunks = indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id) && !update?.hunkIds.has(hunk.id));
+    // Symbol notes (lib/symbol-notes.ts): a short note above each changed symbol, written beside the sections and
+    // awaited before saving. Noise the rules cut gets none. Symbols whose code did not change since the explanation
+    // this one replaces keep their notes. Never fails the explanation: a failure saves no notes.
+    const symbolNotesWork = writeSymbolNotes({
+      hunks: indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id)),
+      allHunks: indexedHunks,
+      before: fileContents,
+      after: headFileContents,
+      kinds: new Map(inventory.map((file) => [file.path, { test: file.kinds.test.value, generated: file.kinds.generated.value }])),
+      previous: previousSymbolNotes(request.previousReviewId, prUrl),
+      provider,
+      model,
+      effort,
+      instructions,
+      signal,
+      stop: symbolNotesStop.signal,
+    }).catch((error: unknown) => {
+      if (!signal.aborted && !symbolNotesStop.signal.aborted) console.warn('[main] Symbol notes failed; the explanation has none:', error);
+      return [] as SymbolNote[];
+    });
     const hunkIndex = formatHunkIndexForPrompt(planningHunks);
     // Focused sections (#562): large planning hunks cut into slices at definition boundaries, in the same worker.
     // Fail closed, as noise: a file the worker doesn't answer for, or a failed run, keeps whole hunks.
@@ -3351,13 +3468,12 @@ async function runBackgroundGeneration(
               svgIllustration: writerOutput.svgIllustration,
               explainerIdea: normalizeExplainerIdea(writerOutput.explainerIdea),
               fileSummaries: normalizeFileSummaries(writerOutput.fileSummaries, diffHunks),
-              inlineExplanations: writerOutput.inlineExplanations,
               reviewChecks: writerOutput.reviewChecks,
               educationNotes: writerOutput.educationNotes,
               importance: topic.importance,
             } satisfies Slide;
-            // A finished topic can be read at once. Its draft shows the inline notes that will display.
-            explanationBuilds.topicWritten(reviewId, { ...slide, narrative: normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks), inlineExplanations: resolveGeneratedInlineExplanations(slide.inlineExplanations, slide.diffHunks, allChangedFiles) });
+            // A finished topic can be read at once.
+            explanationBuilds.topicWritten(reviewId, { ...slide, narrative: normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks) });
             explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'done' });
             reportReviewPhase({reviewId,phase:'Writing topics',completed:completedSections,total:sortedTopics.length});
             return slide;
@@ -3464,7 +3580,6 @@ async function runBackgroundGeneration(
           svgIllustration: aiSlide.svgIllustration,
           explainerIdea: normalizeExplainerIdea(aiSlide.explainerIdea),
           fileSummaries: normalizeFileSummaries(aiSlide.fileSummaries, diffHunks),
-          inlineExplanations: aiSlide.inlineExplanations,
           reviewChecks: aiSlide.reviewChecks,
           educationNotes: aiSlide.educationNotes,
           importance: aiSlide.importance ?? 'important',
@@ -3472,10 +3587,8 @@ async function runBackgroundGeneration(
       });
     }
 
-    // The editor can remove narrative detail only when its inline explanation will actually display.
     // Code excerpts in a narrative show only lines of its own hunks (lib/explanation-excerpts.ts); the rest go.
     for (const slide of resolvedSlides) {
-      slide.inlineExplanations = resolveGeneratedInlineExplanations(slide.inlineExplanations, slide.diffHunks, allChangedFiles);
       slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
@@ -3551,11 +3664,16 @@ async function runBackgroundGeneration(
 
     const fileMetadata = optionalMetadata.finish();
     for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) {
-      slide.inlineExplanations = normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, fileMetadata);
       // Again after the text edit, which may have changed an excerpt.
       slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
     }
 
+    // The notes run beside the sections. Once the text is done they get a short grace, then what is finished is
+    // saved: notes never hold an explanation back for long.
+    reportReviewPhase({ reviewId, phase: 'Writing symbol notes' });
+    const notesDeadline = setTimeout(() => symbolNotesStop.abort(), SYMBOL_NOTES_GRACE_MS);
+    const symbolNotes = await symbolNotesWork.finally(() => clearTimeout(notesDeadline));
+    signal.throwIfAborted();
     const local: LocalExplanationInfo | undefined = worktree && {
       ...localExplanationInfo(worktree),
       leftOut: excluded.map((file) => ({
@@ -3588,6 +3706,7 @@ async function runBackgroundGeneration(
       generationDurationMs,
       generatedWith: { provider, model },
       slides: resolvedSlides,
+      ...(symbolNotes.length ? { symbolNotes } : {}),
       headSha: prData.headSha,
       baseSha: prData.baseSha,
       headRepo: prData.headRepo,
@@ -3624,6 +3743,7 @@ async function runBackgroundGeneration(
     updateHistoryEntry(reviewId, {
       status: 'completed',
       explanationOptions: options,
+      symbolNotes: shownSymbolNotes(reviewGuide.symbolNotes).length > 0,
       riskLevel: reviewGuide.riskLevel,
       generationDurationMs,
       summary: reviewGuide.summary,
@@ -3662,6 +3782,7 @@ async function runBackgroundGeneration(
     broadcastToAllWindows('review-failed', { reviewId, error: errorMessage });
   } finally {
     optionalMetadata?.finish();
+    symbolNotesStop.abort();
     treeSitterWorker?.dispose();
     explanationBuilds.clear(reviewId);
     activeGenerations.delete(reviewId);
@@ -6007,6 +6128,21 @@ ipcMain.handle('prepare-workflow-graph', (_event, target?: CheckTarget) => {
   void workflowGraphPreload.tick();
 });
 ipcMain.handle('workflow-runs', (_event, input: CheckTarget, options?: ChecksOptions) => withGitHubPriority(options?.background ? 'foreground' : 'interactive', () => checkAccount(client => readWorkflowRuns(client, input, options)), { automatic: options?.background }));
+// Check duration estimates read each workflow's past runs at most once an hour per branch, at background priority. A
+// running check reads the saved history and makes no request; a workflow whose history can't be read has no estimate.
+ipcMain.handle('check-history', (_event, input: unknown) => {
+  const value = input && typeof input === 'object' ? input as Partial<CheckHistoryRequest> : {};
+  if (typeof value.url !== 'string' || typeof value.headSha !== 'string' || typeof value.branch !== 'string' || !value.branch ||
+    typeof value.headRepo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(value.headRepo) || !Array.isArray(value.workflows)) return {};
+  const workflows = (value.workflows as unknown[]).flatMap(item => {
+    const workflow = item && typeof item === 'object' ? item as Partial<CheckHistoryRequest['workflows'][number]> : {};
+    if (!Number.isSafeInteger(workflow.id) || (workflow.id ?? 0) < 1 || !Array.isArray(workflow.jobs)) return [];
+    return [{ id: workflow.id as number, jobs: workflow.jobs.filter((name): name is string => typeof name === 'string' && name.length < 500).slice(0, MAX_HISTORY_JOBS) }];
+  }).slice(0, MAX_HISTORY_WORKFLOWS);
+  if (!workflows.length) return {};
+  const request = { url: value.url, headSha: value.headSha, branch: value.branch, headRepo: value.headRepo, workflows };
+  return withGitHubPriority('background', () => checkAccount(client => readCheckHistory(client, request)), { automatic: true });
+});
 ipcMain.handle('workflow-graph', (_event, input: WorkflowGraphInput, options?: ChecksOptions) => withGitHubPriority(options?.background ? 'foreground' : 'interactive', () => checkAccount(client => readWorkflowGraph(client, input, options)), { automatic: options?.background }));
 ipcMain.handle('cached-check-details', (_event, input: CheckSelection) => checkAccount(client => Promise.resolve(cachedCheckDetails(client, input))));
 handleInteractive('check-details', (_event, input: CheckSelection, options?: { force?: boolean }) => checkAccount(client => readCheckDetails(client, input, { force: options?.force === true })));

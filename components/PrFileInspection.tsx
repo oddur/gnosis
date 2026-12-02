@@ -55,6 +55,7 @@ import { briefCode, briefPin, type AgentBriefLocation } from '../lib/agent-brief
 import type { ReviewSubject } from '../lib/workbench';
 import { useChangesComments } from './useChangesComments';
 import { ExplainedChangesContext } from '../lib/explained-changes';
+import { SymbolNotesContext } from '../lib/symbol-notes-changes';
 import { DiffFileHeader } from './DiffFileHeader';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
@@ -683,6 +684,13 @@ export function PrFileInspection({
     () => (explainedMarkers?.length && explainedSource ? { markers: explainedMarkers, onOpen: explainedSource.open } : undefined),
     [explainedMarkers, explainedSource]
   );
+  // The PR's explanation's symbol notes (lib/symbol-notes.ts), as Explanation diffs show them: one PR's own changes at
+  // the explanation's head only.
+  const symbolNotesSource = useContext(SymbolNotesContext);
+  const symbolNotes =
+    commit || combined || entry.snapshot.comparison
+      ? undefined
+      : symbolNotesSource?.notesFor(entry.snapshot.url, entry.file.path, entry.snapshot.metadata.headSha);
   const hasInlineDrafts = annotations.some(
     (a) => a.metadata.drafts.length > 0 || a.metadata.brief.length > 0 || a.metadata.composer
   );
@@ -1227,6 +1235,7 @@ export function PrFileInspection({
                   noise={model.noise}
                   moves={model.moves}
                   explained={explained}
+                  symbolNotes={symbolNotes}
                   outline={{
                     quiet: model.quietSymbols,
                     symbols: model.symbols,
