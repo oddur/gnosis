@@ -88,7 +88,7 @@ export function ExplanationReader({
     trackReading();
   }, [review]);
   const navigating = useRef(false);
-  const stopFollowing = useRef(() => {});
+  const stopFollowing = useRef<(() => void) & { active?: () => boolean }>(() => {});
   useEffect(() => {
     if (!active) {
       navigating.current = false;
@@ -107,7 +107,7 @@ export function ExplanationReader({
     element.addEventListener('scrollend', settled);
     return () => element.removeEventListener('scrollend', settled);
   }, [reading.node]);
-  // For the browser checks: a section jump has started and its smooth scroll has ended.
+  // For the browser checks: a section jump has started, its smooth scroll has ended, and its hold has let go.
   useEffect(
     () =>
       registerSettled('explanation-navigation', () =>
@@ -115,7 +115,9 @@ export function ExplanationReader({
           ? 'a section jump is about to start'
           : navigating.current
             ? 'a section jump is scrolling'
-            : true
+            : stopFollowing.current.active?.()
+              ? 'the jump holds its section in place while it renders'
+              : true
       ),
     []
   );

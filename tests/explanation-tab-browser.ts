@@ -484,8 +484,10 @@ void app.whenReady().then(async () => {
     assert.equal(await pressKey('d'), true);
     await wait(`${reviewLayout}==='split'`);
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffLayout==='split')");
-    // The split diffs render and change height after the switch; the reader follows its section meanwhile.
-    await wait(`${readingSection}===${JSON.stringify(sectionBefore ?? null)}`);
+    // The split diffs render and change height after the switch, and the reader follows its section meanwhile. Once
+    // that follow has let go, the place must be the same.
+    await waitSettled(win.webContents, 'explanation-scroll');
+    assert.equal(await js(readingSection), sectionBefore, 'Switching layout keeps the reading position');
     await pressKey('s');
     assert.equal(await js(reviewLayout), 'split', 's chooses split; it does not toggle');
     // The cheatsheet lists the toggle. Layout keys wait while it, or any other modal, is open.

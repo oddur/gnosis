@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -79,9 +79,10 @@ void app.whenReady().then(async () => {
       'No partial card while loading'
     );
     await moveTo({ x: 5, y: 5 });
-    // The page has handled the leave, which closed the pending tooltip. The profile then arrives: once the loader's
-    // promise has settled, its handler has run, and a late tooltip would have needed it to open one.
+    // The page has handled the leave, which closed the pending tooltip. The profile then arrives; the author reports
+    // when its answer is handled and anything it changed has rendered (components/GitHubAuthor.tsx).
     await js('window.resolveProfile()');
+    await waitSettled(win.webContents, 'github-author');
     assert.equal(
       await js("!!document.querySelector('.github-author-tooltip')"),
       false,
@@ -112,8 +113,9 @@ void app.whenReady().then(async () => {
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));document.querySelector('.queue-meta .github-author').focus()");
     await wait('window.profileCalls === 3');
     await escape();
-    // As above: the page handled Escape, then the profile arrives and its handler runs before the check.
+    // As above: the page handled Escape, then the profile arrives and is handled and rendered before the check.
     await js('window.resolveProfile()');
+    await waitSettled(win.webContents, 'github-author');
     assert.equal(
       await js("!!document.querySelector('.github-author-tooltip')"),
       false,

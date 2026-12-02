@@ -436,10 +436,18 @@ void app
       await capture('routing-fanin-dark');
       await js(`document.querySelector('.workflow-job-open[aria-label="build-macos: Passed"]').focus()`);
       await wait("[...document.querySelectorAll('.react-flow__edge-path')].some(e=>e.style.opacity==='0.18')");
-      await js(
-        `(()=>{const card=document.querySelector('.workflow-job-open[aria-label="build-macos: Passed"]').closest('.workflow-job');card.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,relatedTarget:document.body}));card.dispatchEvent(new MouseEvent('mouseout',{bubbles:true,relatedTarget:document.body}));})()`
-      );
-      // The page handled both events as they were dispatched; the render they caused has committed.
+      // The pointer enters and then leaves the focused card. Each changes the graph's hover state, so each is waited
+      // for as a graph render (lib/render-count.ts) before the next step.
+      const graphRenders = () => js<number>('window.__renderCounts?.WorkflowGraphView ?? 0');
+      await js('window.__renderCounts={};window.__countRenders=true');
+      for (const type of ['mouseover', 'mouseout']) {
+        const before = await graphRenders();
+        await js(
+          `document.querySelector('.workflow-job-open[aria-label="build-macos: Passed"]').closest('.workflow-job').dispatchEvent(new MouseEvent('${type}',{bubbles:true,relatedTarget:document.body}))`
+        );
+        await wait(`(window.__renderCounts?.WorkflowGraphView ?? 0)>${before}`);
+      }
+      await js('window.__countRenders=false');
       assert.ok(
         await js("[...document.querySelectorAll('.react-flow__edge-path')].some(e=>e.style.opacity==='0.18')"),
         'Keyboard focus preserves tracing after the pointer leaves'
@@ -738,7 +746,7 @@ void app
       await js(`(()=>{
         const read=window.electronAPI.getWorkflowGraph;
         window.electronAPI.getWorkflowGraph=async(...args)=>{
-          if(args[0].runId===11){await new Promise(resolve=>{window.releaseWorkflowSwitch=resolve});const graph=await read(...args);setTimeout(()=>{window.releasedWorkflowSwitch=true});return graph;}
+          if(args[0].runId===11&&!window.releaseWorkflowSwitch){await new Promise(resolve=>{window.releaseWorkflowSwitch=resolve});const graph=await read(...args);setTimeout(()=>{window.releasedWorkflowSwitch=true});return graph;}
           return read(...args);
         };
         [...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Check LFS Issues').click();
@@ -758,8 +766,8 @@ void app
       );
       await wait(`document.querySelector('.workflow-active-run').textContent==='Seed Test Pipeline'`);
       await js(`window.releaseWorkflowSwitch()`);
-      // The slow answer has come back; it must not take over. The flag is set in a task after the answer, so the app's
-      // handler for it has run; then the graph comes to rest on whatever it shows.
+      // The slow answer has come back; it must not take over. The graph counts its reads until each is handled and a
+      // live one has rendered (components/WorkflowGraph.tsx), so once it settles the answer has had its effect.
       await wait(`window.releasedWorkflowSwitch===true`);
       await graphSettled();
       assert.equal(await js(`document.querySelector('.workflow-active-run').textContent`), 'Seed Test Pipeline');

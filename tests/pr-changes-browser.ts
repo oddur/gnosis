@@ -506,20 +506,28 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.changes-toolbar button').click()");
     await capture('mobile');
     await viewport(1280, 800);
-    await js("window.electronAPI.checkPrChanges=async()=>({baseSha:'base-0',headSha:'new-head'});void 0");
+    await js(
+      "window.prChangeChecks=0;window.electronAPI.checkPrChanges=async()=>{window.prChangeChecks++;return {baseSha:'base-0',headSha:'new-head'}};void 0"
+    );
     window.show();
     window.focus();
     await wait("document.visibilityState==='visible'");
     await click('Summary');
     await wait("!document.querySelector('.pr-changes')?.checkVisibility()");
     await click('Changes');
-    await wait("document.querySelector('.changes-notice')?.textContent.includes('New commits')");
+    // The check has answered, its answer is shown, and the stream has come to rest on what it shows.
+    await wait("window.prChangeChecks>0 && !!document.querySelector('.changes-notice')?.textContent.includes('New commits')");
+    await waitSettled(window.webContents, 'diff-stream');
     // A single PR's files carry no commit chip any more (only a stack's combined view names PRs and commits): the
-    // revision stays the shown one while the update waits to be asked for. The notice is how the check's answer is
-    // handled (replacing the revision would have taken it away), so it is the signal the answer has arrived.
+    // revision stays the shown one while the update waits to be asked for.
     assert.equal(
       await js("document.querySelector('.changes-notice')?.textContent.includes('New commits') ?? false"),
       true,
+      'The new commits wait to be asked for'
+    );
+    assert.equal(
+      await js("window.manifestReads.some(r=>r[2]?.revision?.headSha==='new-head')"),
+      false,
       'New commits never replace the displayed revision automatically'
     );
     await click('Update changes');

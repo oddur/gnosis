@@ -130,16 +130,22 @@ export function CommitDiffStream({
   function jump(key: string, offset = 0, focus = false) {
     const index = current.current.files.findIndex((f) => f.key === key);
     if (index < 0) return;
-    stopFollowing.current?.();
+    stopFollow();
     pending.current = { key, offset, focus, asked: Date.now() };
     // Publish the target even if scrolling does not move the viewport. A layout
     // effect may have restored the previous position before this deferred jump.
     current.current.onPosition(key, offset);
     virtual.scrollToIndex(index, { align: 'start' });
   }
-  const stopFollowing = useRef<() => void>(undefined);
-  useLayoutEffect(() => () => stopFollowing.current?.(), []);
-  const following = useRef<{ resolve: () => number | undefined; until: number }>(undefined);
+  const stopFollowing = useRef<ReturnType<typeof followScrollAnchor>>(undefined);
+  /** The line the stream follows, for the browser checks; cleared wherever following stops. */
+  const following = useRef<() => number | undefined>(undefined);
+  function stopFollow() {
+    stopFollowing.current?.();
+    stopFollowing.current = undefined;
+    following.current = undefined;
+  }
+  useLayoutEffect(() => () => stopFollow(), []);
   function keepAnchor() {
     const el = viewport.current;
     if (!el || !el.clientHeight) return;
@@ -154,23 +160,22 @@ export function CommitDiffStream({
     const key = row.dataset.file;
     const anchor = captureDiffLineAnchor(row, top);
     pending.current = undefined;
-    stopFollowing.current?.();
+    stopFollow();
     const resolve = () => {
       const current = el.querySelector<HTMLElement>(`.commit-stream-row[data-file="${CSS.escape(key)}"]`);
       return current ? diffLineAnchorTop(el, current, anchor) : undefined;
     };
-    // followScrollAnchor's default: it follows the line for a second.
-    following.current = { resolve, until: performance.now() + 1000 };
+    following.current = resolve;
     stopFollowing.current = followScrollAnchor(el, resolve);
   }
   // For the browser checks: while the stream follows a line (a layout switch), the line is back where it was.
   useLayoutEffect(
     () =>
       registerSettled('diff-stream-anchor', () => {
-        const follow = following.current;
+        const resolve = following.current;
         const el = viewport.current;
-        if (!follow || performance.now() > follow.until || !el?.isConnected || !el.checkVisibility()) return true;
-        const top = follow.resolve();
+        if (!resolve || !stopFollowing.current?.active() || !el?.isConnected || !el.checkVisibility()) return true;
+        const top = resolve();
         if (top === undefined) return 'the followed line is not rendered yet';
         const target = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
         return Math.abs(target - el.scrollTop) <= 1 ? true : `the followed line is ${Math.round(target - el.scrollTop)}px from its place`;

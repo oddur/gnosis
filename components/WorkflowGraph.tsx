@@ -817,6 +817,11 @@ export function WorkflowGraphView({
     },
   };
   const latestView = useRef(requestedView);
+  // For the browser checks: graph reads not answered yet, and a live answer whose render has not committed.
+  const graphAnswers = useRef({ waiting: 0, rendering: false });
+  useLayoutEffect(() => {
+    graphAnswers.current.rendering = false;
+  });
   latestView.current = requestedView;
   const applyGraph = (value: Graph | undefined, request: typeof requestedView) => {
     if (
@@ -868,6 +873,7 @@ export function WorkflowGraphView({
     requests.current.graph = refreshNonce;
     setLoadingGraph(true);
     setGraphError('');
+    graphAnswers.current.waiting++;
     void (async () => {
       const saved = await window.electronAPI.getWorkflowGraph(request.input, { cachedOnly: true });
       if (isLive()) applyGraph(saved, request);
@@ -885,7 +891,12 @@ export function WorkflowGraphView({
         if (isLive()) setGraphError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
-        if (isLive()) setLoadingGraph(false);
+        graphAnswers.current.waiting--;
+        if (isLive()) {
+          // Loading was on, so this always renders; the commit clears the mark.
+          graphAnswers.current.rendering = true;
+          setLoadingGraph(false);
+        }
       });
     return () => {
       lifecycle.abort();
@@ -959,6 +970,8 @@ export function WorkflowGraphView({
     );
   };
   const fitted = useRef('');
+  /** The canvas size the last fit used, as its key spells it. */
+  const fittedBounds = useRef('');
   const fittedGraph = useRef('');
   const canvasBounds = () => {
     const bounds = canvas.current?.getBoundingClientRect();
@@ -983,6 +996,7 @@ export function WorkflowGraphView({
       fittedGraph.current !== graphKey &&
       (session.viewports?.[viewportKey] ?? (session.viewportKey === viewportKey ? session.viewport : undefined));
     fitted.current = key;
+    fittedBounds.current = `${bounds.width}x${bounds.height}`;
     fittedGraph.current = graphKey;
     void flow.setViewport(restore || readableWorkflowViewport(viewportGraph ?? graph, bounds.width, bounds.height));
   }, [flow, topology, graphKey, canvasSize, anchorId, graph?.focus?.id, active]);
@@ -992,10 +1006,17 @@ export function WorkflowGraphView({
   placed.current = () => {
     const element = canvas.current;
     if (!active || !element?.isConnected || !element.checkVisibility()) return true;
+    const answers = graphAnswers.current;
+    if (answers.waiting) return `${answers.waiting} graph answers are on their way`;
+    if (answers.rendering) return 'a graph answer is not rendered yet';
     if (!flow || !graph || !topology) return 'the graph is not laid out yet';
-    const bounds = canvasBounds();
-    if (!bounds?.width || !bounds.height) return 'the canvas has no size yet';
-    const key = `${viewportKey}:${bounds.width}x${bounds.height}:${anchorId ?? ''}`;
+    // A resize the canvas has not applied yet: the fit follows canvasSize, the rounded size settledObserver reports.
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const inset = (a: string, b: string) => parseFloat(style.getPropertyValue(a)) + parseFloat(style.getPropertyValue(b));
+    const size = `${Math.round(rect.width - inset('padding-left', 'padding-right') - inset('border-left-width', 'border-right-width'))}x${Math.round(rect.height - inset('padding-top', 'padding-bottom') - inset('border-top-width', 'border-bottom-width'))}`;
+    if (canvasSize !== size) return `the canvas is ${size}, the graph was laid out for ${canvasSize || 'no size'}`;
+    const key = `${viewportKey}:${fittedBounds.current}:${anchorId ?? ''}`;
     if (fitted.current !== key) return `the viewport is placed for ${fitted.current || 'nothing'}, not ${key}`;
     const { x, y, zoom } = flow.getViewport();
     const shown = element.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';

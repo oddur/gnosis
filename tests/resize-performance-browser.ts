@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -23,19 +23,29 @@ void app.whenReady().then(async () => {
   /** The Explanation's scroll position and each topic's place, height and whether it renders. */
   const layout = `JSON.stringify([document.querySelector('.explanation-document')?.scrollTop,innerWidth,...[...document.querySelectorAll('[data-explanation-section]')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.top),Math.round(r.height),e.checkVisibility({contentVisibilityAuto:true})]})])`;
   /**
-   * Waits until the layout has stopped changing: the same on three reads in a row. A scroll that lands, content-visibility
-   * that updates and observers that resize blocks all show in it. Read positions after this, not after a sleep.
+   * The page says when the Explanation's layout last moved: a ResizeObserver on every topic and on the document (which
+   * hears content-visibility and blocks that resize), and the document's scroll events. `quiet` is true once a whole
+   * rendered frame has passed with none of them since the last change. The first call installs the probe.
+   */
+  const quiet = `(()=>{const d=document.querySelector('.explanation-document');if(!d)return false;
+    const sections=[...d.querySelectorAll('[data-explanation-section]')];let p=window.layoutProbe;
+    if(!p||p.document!==d||p.count!==sections.length){p?.stop();let frame=0,id=0;const probe={document:d,count:sections.length,changed:0,frame:()=>frame};
+      const changed=()=>{probe.changed=frame};const observer=new ResizeObserver(changed);observer.observe(d);sections.forEach(s=>observer.observe(s));
+      d.addEventListener('scroll',changed,{passive:true});const tick=()=>{frame++;id=requestAnimationFrame(tick)};id=requestAnimationFrame(tick);
+      probe.stop=()=>{observer.disconnect();d.removeEventListener('scroll',changed);cancelAnimationFrame(id)};window.layoutProbe=probe;return false}
+    return p.frame()-p.changed>=2})()`;
+  /**
+   * Waits until the Explanation is at rest: no section jump or position restore still moving it (settled keys from
+   * ExplanationReader and useExplanationScroll), and no layout change in the last rendered frame. Read positions
+   * after this, not after a sleep.
    */
   const steady = async (label: string) => {
-    const deadline = Date.now() + 15_000;
-    let last = '';
-    for (let same = 0; same < 3; ) {
-      if (Date.now() > deadline) throw Error(`The layout kept changing ${label}: ${last}`);
-      // timing-ok: poll
-      await new Promise((r) => setTimeout(r, 50));
-      const now = await js<string>(layout);
-      same = now === last ? same + 1 : 0;
-      last = now;
+    try {
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await waitSettled(win.webContents, 'explanation-scroll');
+      await wait(quiet);
+    } catch (error) {
+      throw Error(`The layout did not come to rest ${label}: ${(error as Error).message}`);
     }
   };
   const click = (label: string) =>
