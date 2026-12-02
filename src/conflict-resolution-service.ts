@@ -1444,6 +1444,20 @@ export function createConflictResolutionService(deps: Deps) {
       await fs.rm(temp, { recursive: true, force: true });
     }
   }
+  /** Structural merge's clock (`deps.structuralMerge`). */
+  const structuralNow = () => (deps.structuralMerge?.now ?? Date.now)();
+  /** Structural merge on one file: the Mergiraf binary, or the runner tests pass (`deps.structuralMerge`). */
+  function runStructural(
+    ctx: Context,
+    id: string,
+    branches: { head: string; base: string },
+    file: ConflictFile,
+    signal: AbortSignal,
+    budget: number
+  ) {
+    const runner = deps.structuralMerge?.run;
+    return runner ? runner(file, budget, signal) : mergiraf(ctx, id, branches, file, signal, budget);
+  }
   /**
    * Runs structural merge on every text conflict that your earlier resolutions did not settle, a few files at a time.
    * Each conflict it resolves becomes a proposal. A result that also changes lines outside the conflicts is kept whole,
@@ -1467,10 +1481,9 @@ export function createConflictResolutionService(deps: Deps) {
   ) {
     const queue = files.filter((file) => !file.unsupported && file.source !== 'rerere');
     if (!queue.length) return files;
-    const now = deps.structuralMerge?.now ?? Date.now;
+    const now = structuralNow;
     const runner = deps.structuralMerge?.run;
-    const run = (file: ConflictFile, budget: number) =>
-      runner ? runner(file, budget, signal) : mergiraf(ctx, id, branches, file, signal, budget);
+    const run = (file: ConflictFile, budget: number) => runStructural(ctx, id, branches, file, signal, budget);
     // The move rule runs after structural merge, on what it leaves. A move proposal the file already has is set aside
     // meanwhile, and comes back when structural merge proposes nothing: the file's three versions are the same, so the
     // rule would find the same move again. Kept also when the rule couldn't run this time (a timeout, a crash).
@@ -3188,9 +3201,9 @@ export function createConflictResolutionService(deps: Deps) {
               let output = wholeFileFrom(file, 'mergiraf')?.text;
               if (output === undefined) {
                 const budget = Math.max(...(deps.structuralTimeouts ?? [5000, 10_000, 30_000]).slice(1));
-                const started = Date.now();
+                const started = structuralNow();
                 try {
-                  output = await mergiraf(
+                  output = await runStructural(
                     ctx,
                     id,
                     { head: session.headBranch, base: session.baseBranch },
@@ -3204,7 +3217,7 @@ export function createConflictResolutionService(deps: Deps) {
                 }
                 // Out of time, Mergiraf falls back to Git's line merge and says nothing, as in mergeStructurally: that
                 // output is not its merge. The draft stays as it was, and the note says so.
-                if (output === undefined || Date.now() - started >= budget) {
+                if (output === undefined || structuralNow() - started >= budget) {
                   file.structuralNote = 'Structural merge timed out again.';
                   // An older suggestion's words would read as this run's.
                   file.explanation = undefined;
