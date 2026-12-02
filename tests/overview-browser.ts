@@ -139,13 +139,16 @@ void app.whenReady().then(async () => {
     // The store publishes the read in a transition: the page has committed it (src/pages/HomePage.tsx).
     await waitSettled(win.webContents, 'queue-shown');
   };
-  // Pointer moves, focus changes and key presses, each restarting a quiet window of 400 ms by the page's own timers: longer
-  // than PR_PREVIEW_DELAY (350 ms, components/EntityBadge.tsx), and set before the app's timer for the same event, so a
-  // preview that event would open has opened by the time the page is quiet.
-  const watchQuiet = () =>
-    js(`if(!window.__quiet){let t;window.__quiet={done:false,restart(){window.__quiet.done=false;clearTimeout(t);t=setTimeout(()=>{window.__quiet.done=true},400)}};
-      for(const type of ['pointermove','mousemove','pointerdown','focusin','keydown'])addEventListener(type,()=>window.__quiet.restart(),true)}window.__quiet.restart();void 0`);
-  const quiet = () => wait('window.__quiet.done');
+  /**
+   * A PR preview that the pointer or focus would open has opened, or never will: no preview waits for its delay
+   * (PR_PREVIEW_DELAY, the 'pr-preview' settled key in components/EntityBadge.tsx). Before it, a move with no movement
+   * at (x, y), as Chromium sends under a still pointer, is delivered and handled (CDP input is acknowledged once the
+   * page has handled it), so a preview it would start is counted.
+   */
+  const previewsSettled = async (x: number, y: number) => {
+    await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await waitSettled(win.webContents, 'pr-preview');
+  };
   const sidebar = (label: string) => `${P} [data-sidebar-destination][aria-label="${label}"]`;
   const section = (name: string) => `${P} .morning-section[data-section="${name}"]`;
   const count = (name: string) => js<string>(`document.querySelector('${section(name)} [data-section-count]').textContent`);
@@ -460,22 +463,19 @@ void app.whenReady().then(async () => {
       await hover(`${item} .morning-title-text`);
       await wait(`${tooltip}?.textContent.includes('klang/engine #321')`);
       const box = await js<{ x: number; y: number }>(`(()=>{const it=document.querySelector(${JSON.stringify(item)}).closest('[data-overview-row-item]');const b=it.querySelector('.morning-actions button:not([aria-label^="Actions for"])');const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2}})()`);
-      await watchQuiet();
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1 });
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1 });
-      // The PR has opened in another tab, and a preview that the pointer's last move (Chromium's, with no movement) would
-      // open has had its delay.
+      // The PR has opened in another tab, and a preview that a move with no movement under the still pointer would open
+      // has had its delay.
       await wait(`(()=>{const ov=document.querySelector('${section('next')}');return !ov||!ov.getClientRects().length})()`);
-      await watchQuiet();
-      await quiet();
+      await previewsSettled(box.x, box.y);
       assert.equal(await js(`!!${tooltip}`), false, 'no PR preview opens under the still pointer once the PR opens: ' + (await js<string>(`(()=>{const t=${tooltip};const tabs=[...document.querySelectorAll('.workspace-tab-select')].map(b=>(b.getAttribute('aria-selected')==='true'?'*':'')+b.textContent.trim().slice(0,30));const ov=document.querySelector('${section('next')}');return JSON.stringify({text:t?.textContent.slice(0,60),state:t?.getAttribute('data-state'),rect:t?JSON.stringify(t.getBoundingClientRect()):null,tabs,overviewShown:!!ov&&ov.getClientRects().length>0,trigger:document.querySelector('[data-state=delayed-open],[data-state=instant-open]')?.outerHTML.slice(0,160)})})()`)));
       await unhover();
       await js("document.querySelector('.workspace-tab-select').click()");
       await wait(`!!document.querySelector('${section('next')}')&&document.querySelector('${section('next')}').getClientRects().length>0`);
       // A preview the return's focus or pointer would open has had its delay.
-      await watchQuiet();
-      await quiet();
+      await previewsSettled(box.x, box.y);
       assert.equal(await js(`!!${tooltip}`), false, 'no PR preview left over on returning to the Overview');
     }
 

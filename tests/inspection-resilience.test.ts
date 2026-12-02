@@ -46,6 +46,8 @@ void test('healthy stack members arrive while an earlier PR is stalled; cancella
   const received: number[] = [],
     started: number[] = [];
   const controller = new AbortController();
+  // The healthy members have arrived: the stalled one did not hold them back.
+  const healthy = deferred<void>();
   const running = loadInspectionBatch(
     [1, 2, 3],
     (member) => {
@@ -54,11 +56,12 @@ void test('healthy stack members arrive while an earlier PR is stalled; cancella
     },
     (_member, result) => {
       if ('value' in result) received.push(result.value);
+      if (received.length === 2) healthy.resolve();
     },
     controller.signal,
     2
   );
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await healthy.promise;
   assert.deepEqual(received, [2, 3]);
   assert.deepEqual(started, [1, 2, 3]);
   stalled.resolve(1);

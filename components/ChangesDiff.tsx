@@ -216,6 +216,7 @@ function ProgressiveSlice({ sliceKey, estimate, shown, children }: { sliceKey: s
       className="changes-slice"
       data-slice={sliceKey}
       data-mounted={shown || undefined}
+      data-drawn={(shown && drawn) || undefined}
       style={{ containIntrinsicBlockSize: `auto ${estimate}px`, minHeight: shown && drawn ? undefined : estimate }}
     >
       {shown && children}

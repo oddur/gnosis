@@ -1171,19 +1171,37 @@ void app.whenReady().then(async () => {
     await settle();
     await js(`(async()=>{${contents}.setHidden(false)})()`);
     await wait(`window.lazyReads.length>=${scrolled + 2}`);
-    // Wheel turns every 100 ms for 1.2 s: prefetch starts nothing new until the reader stops. Each wheel pauses it for
-    // 700 ms (INPUT_PAUSE_MS, lib/use-syntax-contents.ts). Starts are counted only between samples that the last wheel's
-    // pause still covers, so a busy runner whose timers run late cannot pass a real pause's end for a start in it.
-    const pause = await js<{ during: number; covered: number; samples: number; longest: number }>(`(async()=>{const c=${contents};
-      const stream=document.querySelector('.commit-diff-stream');const prefetched=()=>c.stats().log.filter(e=>e.tier==='prefetch').length;
-      const turn=()=>{stream.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:1}));return Date.now()};
-      let wheel=turn();await new Promise(r=>setTimeout(r,20));
-      let last=prefetched(),during=0,covered=0,longest=0;
-      for(let i=0;i<12;i++){const from=Date.now();wheel=turn();await new Promise(r=>setTimeout(r,100));const n=prefetched(),at=Date.now();
-        longest=Math.max(longest,at-from);if(at<wheel+650){covered++;during+=Math.max(0,n-last)}last=n}
-      return {during,covered,samples:12,longest}})()`);
+    // Wheel turns every 100 ms for 1.2 s: prefetch starts nothing new until the reader stops, then starts again once the
+    // last wheel's pause (INPUT_PAUSE_MS, lib/use-syntax-contents.ts) has passed. The queue runs on a test clock for
+    // this (syntaxClock): each step moves it on and runs the timers it reaches, so no real time passes between wheels
+    // and a busy runner cannot stretch a pause or cut one short.
+    await js(`(async()=>{const m=await import('/lib/use-syntax-contents.ts');const clock=m.syntaxClock;
+      const timers=[];let t=Date.now();window.syntaxClockReal={now:clock.now,setTimer:clock.setTimer};
+      clock.now=()=>t;clock.setTimer=(run,ms)=>{timers.push({at:t+Math.max(0,ms),run})};
+      window.syntaxClockTest={pauseMs:m.INPUT_PAUSE_MS,
+        advance:ms=>{const to=t+ms;for(;;){timers.sort((a,b)=>a.at-b.at);if(!timers.length||timers[0].at>to)break;const next=timers.shift();t=next.at;next.run()}t=to},
+        restore:()=>{Object.assign(clock,window.syntaxClockReal);for(const timer of timers.splice(0))clock.setTimer(timer.run,timer.at-t)}}})()`);
+    const prefetched = `${contents}.stats().log.filter(e=>e.tier==='prefetch').length`;
+    const wheel = "document.querySelector('.commit-diff-stream').dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:1}))";
+    let pause: { during: number; afterPause: number };
+    try {
+      await js(`(async()=>{${wheel};window.syntaxClockTest.advance(20);window.prefetchedBefore=${prefetched}})()`);
+      for (let i = 0; i < 12; i++) await js(`(async()=>{${wheel};window.syntaxClockTest.advance(100)})()`);
+      // The reads that were running when the wheels began have ended and asked the queue for more: it held them back.
+      await wait(`(async()=>${contents}.stats().running===0)()`, 500);
+      const during = await js<number>(`(async()=>${prefetched}-window.prefetchedBefore)()`);
+      // 1 ms before the last wheel's pause ends nothing has started; at its end the queue starts reading again.
+      await js(`(async()=>{window.syntaxClockTest.advance(window.syntaxClockTest.pauseMs-100-1);window.prefetchedAtEdge=${prefetched}})()`);
+      const edge = await js<number>(`(async()=>${prefetched}-window.prefetchedBefore)()`);
+      await js(`(async()=>{window.syntaxClockTest.advance(1)})()`);
+      await wait(`(async()=>${prefetched}>window.prefetchedAtEdge)()`, 500);
+      pause = { during: during + edge, afterPause: await js<number>(`(async()=>${prefetched}-window.prefetchedAtEdge)()`) };
+    } finally {
+      await js('window.syntaxClockTest?.restore()');
+    }
     console.log('Prefetch while the reader scrolls:', JSON.stringify(pause));
     assert.equal(pause.during, 0, 'Prefetch waits while the reader scrolls');
+    assert.ok(pause.afterPause > 0, 'Prefetch starts again once the last pause has passed');
     const LAZY_FILES = 165;
     await wait(`(async()=>{const s=${contents}.stats();return !s.queued&&!s.running})()`, 500);
     // Still idle once the view and every read it asks for have settled: no batch, such as the next PR's warm-up, starts

@@ -166,6 +166,8 @@ export function useReviewFile(): string | undefined {
 let newestJump = 0;
 export const beginJump = () => ++newestJump;
 export const isNewestJump = (jump: number) => jump === newestJump;
+/** The newest jump's number: the browser checks wait for a key press's jump to begin before they send the next. */
+export const latestJump = () => newestJump;
 
 /**
  * The newest jump while it is still scrolling (ChangesDiff's eased jump), and a V pressed meanwhile. V then waits for

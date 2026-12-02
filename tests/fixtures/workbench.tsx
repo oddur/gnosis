@@ -1,3 +1,5 @@
+// First: `?no-devtools-hook` must remove React's DevTools hook before react-dom loads (./devtools-hook.ts).
+import './devtools-hook';
 import { DEFAULT_EXPLANATION_PREFERENCES, explanationFile, normalizeExplanationOptions } from '../../lib/explanation-options';
 import { changedRange } from '../../lib/explanation-noise';
 import { applyConflictStats, emptyConflictStats, markChoice, validChoice } from '../../lib/conflict-stats';
@@ -1454,16 +1456,27 @@ if (new URLSearchParams(location.search).has('saved-signals')) {
   observer.observe(document.documentElement, { childList: true, subtree: true });
 }
 if (new URLSearchParams(location.search).has('merge-conflicts')) {
-  // Nothing is saved, and GitHub answers slowly: the merge filter shows its loading line while rows wait.
+  // Nothing is saved, and GitHub answers only when the test lets it: the merge filter shows its loading line while rows
+  // wait, until the test calls `window.mergeGate.release()`. After that every read answers at once.
   // #121 (a stack member) conflicts, #151 is DIRTY while mergeable is UNKNOWN, and GitHub never finishes #153.
   const readSignals = mocks.getQueueSignals;
   const calls: { urls: string[]; options?: import('../../lib/queue-signals').QueueSignalOptions }[] = [];
-  Object.assign(window, { mergeCalls: calls });
+  const held: (() => void)[] = [];
+  const gate = {
+    open: false,
+    /** Reads waiting for the release. */
+    held: () => held.length,
+    release() {
+      gate.open = true;
+      for (const answer of held.splice(0)) answer();
+    },
+  };
+  Object.assign(window, { mergeCalls: calls, mergeGate: gate });
   const merge = (url: string) => url.endsWith('/121') ? ['CONFLICTING', 'DIRTY'] : url.endsWith('/151') ? ['UNKNOWN', 'DIRTY'] : url.endsWith('/153') ? ['UNKNOWN', 'UNKNOWN'] : ['MERGEABLE', 'CLEAN'];
   Object.assign(mocks, { getQueueSignals: async (requests: import('../../lib/queue-signals').QueueSignalRequest[], options?: import('../../lib/queue-signals').QueueSignalOptions) => {
     if (options?.cachedOnly) return [];
     calls.push({ urls: requests.map(request => request.url), options });
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    if (!gate.open) await new Promise<void>(resolve => held.push(resolve));
     return (await readSignals(requests)).map(value => value.readiness
       ? { ...value, readiness: { ...value.readiness, mergeable: merge(value.url)[0], mergeState: merge(value.url)[1] } }
       : value);

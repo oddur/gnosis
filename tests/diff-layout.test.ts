@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diffLayoutShortcutMap, nextDiffLayout, unifiedLineIndex, type DiffLayout } from '../lib/diff-layout';
+import {
+  diffLayoutShortcutMap,
+  followScrollAnchor,
+  nextDiffLayout,
+  unifiedLineIndex,
+  type DiffLayout,
+} from '../lib/diff-layout';
 import { createShortcutListener, isShortcutSuppressed } from '../lib/use-keyboard-shortcuts';
 
 interface FakeTarget {
@@ -107,4 +113,133 @@ void test("Pierre's line index identifies the same line in both layouts", () => 
   assert.equal(unifiedLineIndex(''), undefined);
   assert.equal(unifiedLineIndex(null), undefined);
   assert.equal(unifiedLineIndex('x,1'), undefined);
+});
+
+/** A page with stepped frames and a ResizeObserver the test delivers to, around one scroller with two children. */
+function followPage() {
+  const frames = new Map<number, () => void>();
+  let id = 0;
+  const observers: { callback: ResizeObserverCallback; targets: Set<unknown> }[] = [];
+  const saved = {
+    raf: globalThis.requestAnimationFrame,
+    caf: globalThis.cancelAnimationFrame,
+    ro: globalThis.ResizeObserver,
+  };
+  globalThis.requestAnimationFrame = (run: FrameRequestCallback) => {
+    frames.set(++id, () => run(0));
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (frame: number) => void frames.delete(frame);
+  globalThis.ResizeObserver = class {
+    entry: { callback: ResizeObserverCallback; targets: Set<unknown> };
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = { callback, targets: new Set() };
+      observers.push(this.entry);
+    }
+    observe(target: unknown) {
+      this.entry.targets.add(target);
+    }
+    unobserve() {}
+    disconnect() {
+      this.entry.targets.clear();
+    }
+  } as unknown as typeof ResizeObserver;
+  type Child = { height: number; getBoundingClientRect: () => { height: number } };
+  const children: Child[] = [500, 800].map((height) => {
+    const element: Child = { height, getBoundingClientRect: () => ({ height: element.height }) };
+    return element;
+  });
+  const scroller = {
+    children,
+    scrollTop: 100,
+    clientHeight: 400,
+    scrollHeight: 2000,
+    isConnected: true,
+    slicesDrawing: false,
+    getBoundingClientRect: () => ({ top: 0, bottom: 400, height: 400 }),
+    querySelectorAll: () =>
+      scroller.slicesDrawing ? [{ getBoundingClientRect: () => ({ top: 200, bottom: 300 }) }] : [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const deliver = (targets: Child[]) => {
+    for (const observer of observers) {
+      const entries = targets
+        .filter((target) => observer.targets.has(target))
+        .map((target) => ({
+          target,
+          borderBoxSize: [{ blockSize: target.height }],
+          contentRect: { height: target.height },
+        }));
+      if (entries.length)
+        observer.callback(entries as unknown as ResizeObserverEntry[], observer as unknown as ResizeObserver);
+    }
+  };
+  return {
+    scroller,
+    children,
+    /** Runs the frame's callbacks, then, as a rendering does after layout, delivers the size changes. */
+    frame(resized: Child[] = []) {
+      const due = [...frames.values()];
+      frames.clear();
+      for (const run of due) run();
+      deliver(resized);
+    },
+    /** The first rendering after observe() reports every observed element. */
+    initial: () => deliver(children),
+    restore() {
+      globalThis.requestAnimationFrame = saved.raf;
+      globalThis.cancelAnimationFrame = saved.caf;
+      globalThis.ResizeObserver = saved.ro;
+    },
+  };
+}
+
+void test('followScrollAnchor untilSettled ends once the layout has changed and come to rest, not after a time', () => {
+  const page = followPage();
+  try {
+    let target = 100;
+    const follow = followScrollAnchor(page.scroller as unknown as HTMLElement, () => target, 60_000, {
+      untilSettled: true,
+    });
+    page.initial();
+    // Nothing has changed height yet: the switch may not have rendered, so it keeps following.
+    page.frame();
+    page.frame();
+    assert.equal(follow.active(), true, 'no change yet: it keeps following');
+    // The layout switch renders: the first child grows by 300px, and the anchor moves with it. A slice of a large
+    // diff near the view has not drawn yet.
+    page.scroller.slicesDrawing = true;
+    page.children[0].height = 800;
+    target = 400;
+    page.frame([page.children[0]]);
+    assert.equal(page.scroller.scrollTop, 400, 'it puts the reader back');
+    page.frame();
+    page.frame();
+    assert.equal(follow.active(), true, 'a slice near the view is still drawing');
+    // It draws, and a child below grows: a frame reads the change, so it keeps following for one more.
+    page.scroller.slicesDrawing = false;
+    page.children[1].height = 900;
+    page.frame([page.children[1]]);
+    assert.equal(follow.active(), true, 'the last frame saw a change');
+    page.frame();
+    assert.equal(follow.active(), false, 'in place, nothing drawing, and a rendering with no change: it ends');
+  } finally {
+    page.restore();
+  }
+});
+
+void test('followScrollAnchor without untilSettled follows while its time lasts', () => {
+  const page = followPage();
+  try {
+    const follow = followScrollAnchor(page.scroller as unknown as HTMLElement, () => 100, 60_000);
+    page.children[0].height = 900;
+    for (let i = 0; i < 5; i++) page.frame([page.children[0]]);
+    for (let i = 0; i < 5; i++) page.frame();
+    assert.equal(follow.active(), true);
+    follow();
+    assert.equal(follow.active(), false);
+  } finally {
+    page.restore();
+  }
 });

@@ -84,7 +84,8 @@ void app.whenReady().then(async () => {
   };
   try {
     if (process.platform === 'darwin') app.show();
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    // Without React's DevTools hook, which keeps the fibers of closed tabs (tests/fixtures/devtools-hook.ts).
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&no-devtools-hook`);
     const debug = win.webContents.debugger;
     debug.attach('1.3');
     // Predictions wait for a focused window; CI windows may never get focus.
@@ -302,7 +303,7 @@ void app.whenReady().then(async () => {
       await search('Heap PR');
       await wait("document.querySelectorAll('[data-workspace-active=true] .queue-row-main').length>3");
       await js("document.querySelectorAll('[data-workspace-active=true] .queue-row-main')[0].focus()");
-      // Each row is rested on until its prediction fires (the 'queue-intent' settled key), as a reader who reads it.
+      // Each row is rested on until its prediction fires (the 'queue-row-intent' settled key), as a reader who reads it.
       await js(`window.__keys??=0;if(!window.__keyListener){window.__keyListener=true;addEventListener('keyup',()=>window.__keys++,{capture:true})}void 0`);
       for (let k = 0; k < 3; k++) {
         const keys = await js<number>('window.__keys');
@@ -310,7 +311,7 @@ void app.whenReady().then(async () => {
         win.webContents.sendInputEvent({ type: 'char', keyCode: 'j' });
         win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'j' });
         await wait(`window.__keys>${keys}`);
-        await waitSettled(win.webContents, 'queue-intent');
+        await waitSettled(win.webContents, 'queue-row-intent');
       }
       await search('');
       // Keep the most recent tabs, as a reader closes old ones.

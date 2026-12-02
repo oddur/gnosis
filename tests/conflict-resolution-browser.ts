@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForStill, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { perfBudget, withinPerf } from './perf-budget';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { blockFingerprints } from '../lib/conflict-stats';
@@ -182,23 +182,18 @@ void app.whenReady().then(async () => {
     if (printed.some((prefix) => name.startsWith(prefix))) console.log(`CONFLICTSHOT ${name} ${png.toString('base64')}`);
   };
   /**
-   * Resizes the window and waits for the page to take the new size and its layout to come to rest, instead of 300 ms.
-   * A CI display can clamp the size, so a size that moved toward the target counts too.
+   * Resizes the window and waits for the page to take the new size, instead of 300 ms, then for the workspace to have
+   * nothing in flight (its settled key) and for its fonts and transitions to finish. A CI display can clamp the size,
+   * so a size that moved toward the target counts too. Checks that depend on the new size wait on what they read.
    */
   const resize = async (width: number, height: number) => {
     const before = await js<[number, number]>('[innerWidth,innerHeight]');
     win.setContentSize(width, height);
     const target = `((innerWidth===${width}&&innerHeight===${height})||innerWidth!==${before[0]}||innerHeight!==${before[1]})`;
     if (before[0] !== width || before[1] !== height) await wait(target).catch(() => undefined);
-    const layout = `JSON.stringify([innerWidth,innerHeight,...[...document.querySelectorAll('.conflict-workspace,.restack-review,.app-toast')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})])`;
-    let last = await js<string>(layout);
-    for (let same = 0, n = 0; same < 3 && n < 200; n++) {
-      // timing-ok: poll
-      await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
-      const next = await js<string>(layout);
-      same = next === last ? same + 1 : 0;
-      last = next;
-    }
+    if (await js<boolean>("!!window.__gnosisSettled?.checks.get('conflict-workspace')?.size"))
+      await waitSettled(win.webContents, 'conflict-workspace');
+    await waitForStill(win.webContents);
   };
   /** Light, dark and narrow captures of one state. The window returns to its size and theme. */
   const captureAll = async (name: string) => {

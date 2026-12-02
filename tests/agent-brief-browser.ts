@@ -284,7 +284,17 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.agent-brief [role=alert]')?.textContent.includes('still saved here')");
     assert.equal(await js("document.querySelectorAll('.agent-brief-comment').length"), 3);
     // The error has no timer that dismisses it (components/AgentBriefView.tsx): only the next copy or delete clears it.
-    assert.equal(await js("!!document.querySelector('.agent-brief [role=alert]')"), true);
+    // Proved by later renders, not by waiting: the view renders again as the preview opens and closes, and both
+    // renders are committed (aria-expanded) with the error still shown.
+    for (const open of [true, false]) {
+      await click(open ? 'Preview' : 'Hide preview');
+      await wait(`document.querySelector('.agent-brief-actions [aria-controls]')?.getAttribute('aria-expanded')==='${open}'`);
+      assert.equal(
+        await js("document.querySelector('.agent-brief [role=alert]')?.textContent.includes('still saved here')"),
+        true,
+        `The copy error is still shown after the preview ${open ? 'opens' : 'closes'}`
+      );
+    }
     await js('window.clipboardFails=false');
     await click('Copy for agent');
     await wait("!document.querySelector('.agent-brief [role=alert]')");

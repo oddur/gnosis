@@ -124,6 +124,7 @@ export class BrowserWindow extends electron.BrowserWindow {
           const message = error instanceof Error ? error.message : String(error);
           if (attempt >= 3 || contents.isDestroyed() || !transientCapture.test(message)) throw error;
           console.warn(`capturePage failed (${message}); retrying`);
+          // timing-ok: retry (a capture the display refused for a moment is tried again; no check waits on the pause)
           await new Promise((resolve) => setTimeout(resolve, 250));
         }
       }

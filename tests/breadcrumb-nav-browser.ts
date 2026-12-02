@@ -635,17 +635,20 @@ void app.whenReady().then(async () => {
     assert.ok(Math.abs(((await js<number | null>(`window.lineTop(${JSON.stringify(deep)},${JSON.stringify(target)},false)`)) ?? 0) - (keyed.bottom ?? 0)) <= 2, `Space goes to ${previous}`);
     assert.equal(keyed.active, previous, 'Space: focus stays');
     if (keyed.height) heights.add(keyed.height);
-    // Rapid repeated jumps: Enter five times, each as soon as the page has had the last, while its jump still runs. The
-    // last one lands; one place is marked; nothing breaks.
+    // Rapid repeated jumps: Enter five times, each as soon as the page has begun the last one's jump (its number,
+    // lib/tree-symbol-sync.ts), while that jump still runs. The last one lands; one place is marked; nothing breaks.
     await pin(deep, STREAM, 'next += 50 * 2;');
     await js(`[...window.q(${JSON.stringify(deep)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')==='Go to function step').focus()`);
     await js('window.__longTasks=[]');
+    const latestJump = "(async()=>(await import('/lib/tree-symbol-sync.ts')).latestJump())()";
     for (let i = 0; i < 5; i++) {
+      const before = await js<number>(latestJump);
       sent++;
       win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
       win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
       await handled();
+      await wait(`(async()=>(await import('/lib/tree-symbol-sync.ts')).latestJump()>${before})()`);
     }
     await landed(deep);
     const rapid = await here(deep);

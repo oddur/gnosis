@@ -369,7 +369,9 @@ void app.whenReady().then(async () => {
    * Also checks that `github-sync` listeners stay bounded however many views watch GitHub.
    */
   const backgroundSync = async () => {
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&github-sync&change-signals`);
+    // Without React's DevTools hook, so the detached-DOM check below measures what the app keeps, not the fibers the
+    // hook keeps for updates (tests/fixtures/devtools-hook.ts).
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&github-sync&change-signals&no-devtools-hook`);
     if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     if (cpuSlowdown > 1) await win.webContents.debugger.sendCommand('Emulation.setCPUThrottlingRate', { rate: cpuSlowdown });
@@ -426,8 +428,8 @@ void app.whenReady().then(async () => {
     };
     /**
      * React's work for this window, from its root: lanes with updates still to render, and how many fibers its
-     * development build keeps for them (pendingUpdatersLaneMap). A closed tab's fibers stay reachable through that map
-     * until its lane renders, so memory is read only once no lane is pending: the closed tabs have fully unmounted.
+     * development build keeps for them (pendingUpdatersLaneMap, filled only when a DevTools hook is installed). Memory
+     * is read only once no lane is pending: the closed tabs have fully unmounted.
      */
     const reactRoot = `(()=>{const r=document.getElementById('root');const k=Object.keys(r).find(k=>k.startsWith('__reactContainer'));const root=r[k]?.stateNode;
       if(!root)return null;const map=root.pendingUpdatersLaneMap;
@@ -441,13 +443,9 @@ void app.whenReady().then(async () => {
       if (!(await poll(urgent, 30_000)))
         throw new Error(`React kept work pending for 30 s after the tabs closed: ${JSON.stringify(await js(reactRoot))}`);
       const react = await js<{ pending: number; suspended: number; pinged: number; updaters: number | null } | null>(reactRoot);
-      // React's development build, with the DevTools hook that react-refresh installs in the fixture, keeps the fibers
-      // that scheduled each lane's updates in pendingUpdatersLaneMap until that lane renders. A render that suspends
-      // puts them back (restorePendingUpdaters), and when the lane then finishes another way they stay there for good,
-      // holding a closed tab's whole tree (#642: up to 5,700 elements). Production builds keep no such map. Entries for
-      // lanes with no pending work are stale by definition, so they are released before memory is read.
-      await js(`(()=>{const r=document.getElementById('root');const k=Object.keys(r).find(k=>k.startsWith('__reactContainer'));const root=r[k]?.stateNode;
-        root?.pendingUpdatersLaneMap?.forEach((set,i)=>{if(!(root.pendingLanes&(1<<i)))set.clear()})})()`);
+      // The page runs without React's DevTools hook (?no-devtools-hook), so React records no updaters: with the hook,
+      // pendingUpdatersLaneMap kept a closed tab's whole tree when a suspended render put its fibers back (#642).
+      if (react?.updaters) throw new Error(`React tracked updaters, so the DevTools hook is installed: ${JSON.stringify(react)}`);
       // One pass can leave megabytes for the next on a busy runner; collect until a pass frees under 1 MB.
       let heap = { usedSize: Infinity };
       for (let pass = 0; pass < 9; pass++) {
