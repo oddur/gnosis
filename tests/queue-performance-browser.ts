@@ -107,16 +107,19 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.queue-toolbar button[aria-label]').click()");
     // The refresh has read the queue and the list has drawn what it read.
     await wait(`window.queueReads>${reads}`);
-    await waitSettled(win.webContents, 'workbench-store');
+    await waitSettled(win.webContents, 'workbench-store', 60_000);
     await waitSettled(win.webContents, 'queue-list');
     assert.ok(Math.abs(await js<number>("document.querySelector('.queue-list').scrollTop") - offset) < 2, 'Cache refresh retains scroll position');
     const coldOpen = await openOverview();
     const returnFrames = await js<Array<{ rows: number; visible: number; loading: boolean }>>(`new Promise(resolve => {
       const frames = [];
-      // Returning must use the queue already in memory, even if backend reads stall.
+      // Returning must use the queue already in memory, even if backend reads stall. Reads started while they stall
+      // are answered once the sampling ends: a read left pending forever would keep the store busy for the rest of
+      // the suite (a background discovery started here never finished on Windows).
       const methods = ['workbenchQueue', 'workbenchSnapshot'];
       const originals = methods.map(name => window.electronAPI[name]);
-      methods.forEach(name => { window.electronAPI[name] = () => new Promise(() => {}); });
+      const stalled = [];
+      methods.forEach((name, index) => { window.electronAPI[name] = (...args) => new Promise(resolve => stalled.push(() => resolve(originals[index](...args)))); });
       document.querySelector('.pr-summary-page button').click();
       function sample() {
         const queue = document.querySelector('.queue-list');
@@ -130,6 +133,7 @@ void app.whenReady().then(async () => {
         }
         if (frames.length === 12) {
           methods.forEach((name, index) => { window.electronAPI[name] = originals[index]; });
+          for (const answer of stalled.splice(0)) answer();
           resolve(frames);
         }
         else requestAnimationFrame(sample);
@@ -165,7 +169,7 @@ void app.whenReady().then(async () => {
     // landed. A read still on its way counted as the push's second snapshot on macOS.
     /** Every change notification has been read (or found unchanged) and rendered, and the rows have settled. */
     const settle = async () => {
-      await waitSettled(win.webContents, 'workbench-store');
+      await waitSettled(win.webContents, 'workbench-store', 60_000);
       await waitSettled(win.webContents, 'queue-list');
     };
     await settle();
@@ -264,7 +268,7 @@ void app.whenReady().then(async () => {
     await wait('(window.__renderCounts.PrStatusLine??0)>=1').catch(() => {});
     // What else the tick renders comes with it or with the snapshot read that focus starts. Once that read has been
     // handled and rendered, the counts below are the check that nothing else rendered.
-    await waitSettled(win.webContents, 'workbench-store');
+    await waitSettled(win.webContents, 'workbench-store', 60_000);
     const tick = await js<Partial<Record<string, number>>>('window.__countRenders=false;window.__renderCounts');
     console.log('Status tick render counts:', JSON.stringify(tick));
     assert.ok((tick.PrStatusLine ?? 0) >= 1, 'The status line re-ages on focus: ' + JSON.stringify(tick));

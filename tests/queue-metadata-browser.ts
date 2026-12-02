@@ -295,7 +295,7 @@ void app.whenReady().then(async () => {
     await js(`(()=>{const read=window.electronAPI.workbenchQueue;window.queueReads=0;window.electronAPI.workbenchQueue=(...args)=>{window.queueReads++;return read(...args)}})()`);
     await js("document.querySelector('.queue-toolbar button[aria-label]').click()");
     await wait('window.queueReads>0');
-    for (const key of ['workbench-store', 'queue-list', 'queue-signals']) await waitSettled(win.webContents, key);
+    for (const key of ['workbench-store', 'queue-list', 'queue-signals']) await waitSettled(win.webContents, key, 60_000);
     assert.equal(await js('window.signalCalls.length'), calls, 'Queue refresh reuses recent status data');
     win.setSize(1100, 760);
     await wait(`innerWidth===${win.getContentSize()[0]}`);

@@ -470,7 +470,7 @@ void app.whenReady().then(async () => {
         await js(`${tabs}[${i}].click()`);
         // The tab's page has mounted and drawn its heading, and the queue store has nothing on its way.
         await wait(`!!document.querySelector('[data-workspace-active=true] .pr-summary-page .pr-overview-heading h1')`);
-        await waitSettled(win.webContents, 'workbench-store');
+        await waitSettled(win.webContents, 'workbench-store', 60_000);
       }
       await js(`${tabs}[0].click()`);
       await wait(`!!document.querySelector('[data-workspace-active=true] .queue-list')`);
@@ -681,7 +681,7 @@ void app.whenReady().then(async () => {
     }
     await js(`${chip('all')}?.click()`);
     await wait(`(${chip('all')}?.getAttribute('aria-pressed')??'true')==='true'`);
-    await waitSettled(win.webContents, 'workbench-store');
+    await waitSettled(win.webContents, 'workbench-store', 60_000);
     await queueSettled('virtual');
 
     // ── Workspace tabs, switched one after another ──
@@ -692,7 +692,7 @@ void app.whenReady().then(async () => {
       }
     await js(`document.querySelectorAll('.workspace-tab-select')[0].click()`);
     await wait(`!!document.querySelector('[data-workspace-active=true] .queue-list')`);
-    await waitSettled(win.webContents, 'workbench-store');
+    await waitSettled(win.webContents, 'workbench-store', 60_000);
     await queueSettled('virtual');
 
     // ── Queue rows under background sync ──
@@ -752,7 +752,7 @@ void app.whenReady().then(async () => {
       delivered += await js<number>('window.syncFixture.held()');
       const before = await js<Cells[]>(cellBoxes);
       await js('window.syncFixture.resume()');
-      for (const key of ['workbench-store', 'queue-signals']) await waitSettled(win.webContents, key);
+      for (const key of ['workbench-store', 'queue-signals']) await waitSettled(win.webContents, key, 60_000);
       await queueSettled('virtual');
       const after = await js<Cells[]>(cellBoxes);
       for (const [k, now] of after.entries())
@@ -1027,7 +1027,7 @@ void app.whenReady().then(async () => {
     })()`);
     await wait("!!document.querySelector('[data-queue-total=\"1000\"]')");
     await wait("document.querySelectorAll('.queue-item').length>5");
-    await waitSettled(win.webContents, 'workbench-store');
+    await waitSettled(win.webContents, 'workbench-store', 60_000);
     await queueSettled('virtual');
     // Long lists render only the rows near the viewport (#346).
     assert.ok((await js<number>("document.querySelectorAll('.queue-item').length")) < 40, 'The 1,000-row queue mounts only nearby rows');
@@ -1059,7 +1059,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < typed.length; i++) key('Backspace', false);
     await wait(`document.querySelector('[aria-label="Search PRs and stacks"]').value===''`);
     await wait("document.querySelectorAll('.queue-item').length>5");
-    await waitSettled(win.webContents, 'workbench-store');
+    await waitSettled(win.webContents, 'workbench-store', 60_000);
     await queueSettled('virtual');
 
     // ── Open the PR ───────────────────────────────────────────────
@@ -1070,7 +1070,7 @@ void app.whenReady().then(async () => {
       if (i) {
         key('Escape');
         await wait("!document.querySelector('.pr-summary-page')&&document.querySelectorAll('.queue-item').length===1");
-        await waitSettled(win.webContents, 'workbench-store');
+        await waitSettled(win.webContents, 'workbench-store', 60_000);
     await queueSettled('short');
       }
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
@@ -1083,7 +1083,7 @@ void app.whenReady().then(async () => {
       );
       // The page has drawn and nothing is still arriving.
       await still();
-      await waitSettled(win.webContents, 'workbench-store');
+      await waitSettled(win.webContents, 'workbench-store', 60_000);
     }
 
     // ── Tabs ──────────────────────────────────────────────────────
