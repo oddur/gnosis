@@ -191,6 +191,15 @@ interface Deps {
   structuralTimeouts?: [number, number, number];
   /** The reopen pass's total time (#450); REOPEN_STRUCTURAL_BUDGET by default. */
   reopenStructuralBudget?: number;
+  /**
+   * Structural merge's clock and runner: `Date.now` and the Mergiraf binary by default. `run` merges one file within
+   * `budget` milliseconds and returns what Mergiraf printed. Tests pass a fake clock and runner, so budgets and
+   * timeouts never depend on how fast the machine is.
+   */
+  structuralMerge?: {
+    now?: () => number;
+    run?: (file: ConflictFile, budget: number, signal: AbortSignal) => Promise<string>;
+  };
   suggest: (
     context: { session: ConflictSession; file: ConflictFile; instructions: string },
     signal: AbortSignal
@@ -1458,6 +1467,10 @@ export function createConflictResolutionService(deps: Deps) {
   ) {
     const queue = files.filter((file) => !file.unsupported && file.source !== 'rerere');
     if (!queue.length) return files;
+    const now = deps.structuralMerge?.now ?? Date.now;
+    const runner = deps.structuralMerge?.run;
+    const run = (file: ConflictFile, budget: number) =>
+      runner ? runner(file, budget, signal) : mergiraf(ctx, id, branches, file, signal, budget);
     // The move rule runs after structural merge, on what it leaves. A move proposal the file already has is set aside
     // meanwhile, and comes back when structural merge proposes nothing: the file's three versions are the same, so the
     // rule would find the same move again. Kept also when the rule couldn't run this time (a timeout, a crash).
@@ -1480,7 +1493,7 @@ export function createConflictResolutionService(deps: Deps) {
         file.wholeFile = kept;
     }
     // A development build without `npm run prepare:mergiraf` has no binary: the conflicts stay as Git wrote them.
-    if (!(await exists(deps.mergiraf()))) {
+    if (!runner && !(await exists(deps.mergiraf()))) {
       for (const file of queue) {
         file.structuralNote = 'Structural merge isn’t available in this build.';
         await afterStructural(file);
@@ -1493,10 +1506,10 @@ export function createConflictResolutionService(deps: Deps) {
       // A note from an earlier try (no binary, out of time) gives way to this one. A file the pass never reaches keeps
       // its note, and with it "Try structural merge again".
       delete file.structuralNote;
-      const started = Date.now();
+      const started = now();
       let output: string;
       try {
-        output = await mergiraf(ctx, id, branches, file, signal, budget);
+        output = await run(file, budget);
       } catch (error) {
         signal.throwIfAborted();
         console.warn(`[conflicts] Structural merge skipped ${file.path}.`, error);
@@ -1506,7 +1519,7 @@ export function createConflictResolutionService(deps: Deps) {
         return true;
       }
       // Out of time, Mergiraf falls back to Git's line merge and says nothing: whatever it printed is not its merge.
-      if (Date.now() - started >= budget) return false;
+      if (now() - started >= budget) return false;
       const merged = blockProposals(file.original, output, 'mergiraf');
       const whole = !merged && !hasConflictMarkers(output);
       // Where it left a conflict open and both sides only added lines there, both additions (lib/conflict-union.ts).
@@ -1549,10 +1562,10 @@ export function createConflictResolutionService(deps: Deps) {
       };
       await Promise.all([work(), work(), work(), work()]);
     };
-    const end = total === undefined ? Infinity : Date.now() + total;
+    const end = total === undefined ? Infinity : now() + total;
     /** The first try's budget: `first`, or what is left of the reopen pass. Too little left to merge a file is none. */
     const firstBudget = () => {
-      const left = end - Date.now();
+      const left = end - now();
       return left < Math.min(first, REOPEN_MIN_START) ? 0 : Math.min(first, left);
     };
     // A reopen pass's first four files start a moment after it does: they count as having its whole time.
@@ -1567,8 +1580,8 @@ export function createConflictResolutionService(deps: Deps) {
     const failed: ConflictFile[] = [];
     const retried: ConflictFile[] = [];
     if (total === undefined) {
-      const deadline = Date.now() + cap;
-      await pool(late, () => Math.min(retry, deadline - Date.now()), failed, (file) => {
+      const deadline = now() + cap;
+      await pool(late, () => Math.min(retry, deadline - now()), failed, (file) => {
         retried.push(file);
         return Promise.resolve();
       });
