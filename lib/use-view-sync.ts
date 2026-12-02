@@ -6,6 +6,7 @@ import { signalValues } from './queue-signal-store';
 import { workbenchStore } from './workbench-store';
 import { sectionPatch, viewTopMembers, VIEW_TOP_ROWS, type SidebarSection } from './saved-view-sync';
 import { normalizeQueueFilters, type QueueFilters } from './queue-filters';
+import { registerSettled } from './test-settled';
 import type { WorkbenchQueue } from './workbench';
 
 interface Input {
@@ -19,6 +20,31 @@ interface Input {
   shownUrls: readonly string[];
   /** The queue has loaded, and its view and filters are the reader's own. */
   ready: boolean;
+}
+
+/**
+ * A clock the browser checks hold the rest timer with (tests/saved-view-sync-browser.ts): while it is set, a rest on a
+ * view waits in `pending` instead of on a timer, so a sweep over the sidebar is quick however slow the runner is, and
+ * `scheduled` counts the views the sweep entered.
+ */
+interface ViewIntentClock {
+  pending: Set<() => void>;
+  scheduled: number;
+}
+declare global {
+  interface Window {
+    __gnosisViewIntentClock?: ViewIntentClock;
+  }
+}
+function scheduleRest(run: () => void, ms: number): () => void {
+  const clock = typeof window === 'undefined' ? undefined : window.__gnosisViewIntentClock;
+  if (clock) {
+    clock.scheduled++;
+    clock.pending.add(run);
+    return () => clock.pending.delete(run);
+  }
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
 }
 
 /**
@@ -38,24 +64,31 @@ export function useViewSync({ login, queue, filters, shownKey, shownUrls, ready 
 
   // ── Refresh on switch ──
   const baseline = useRef<string | undefined>(undefined);
+  const switching = useRef(false);
   const urls = shownUrls.slice(0, VIEW_TOP_ROWS).join('\n');
   useEffect(() => {
     if (!ready || !login) return;
     if (baseline.current === undefined) { baseline.current = shownKey; return; }
     if (baseline.current === shownKey) return;
     // Rows settle after the filters apply; a quick run of switches asks only for the last view.
+    switching.current = true;
     const timer = setTimeout(() => {
+      switching.current = false;
       if (document.visibilityState === 'hidden' || workbenchStore.getStatus().saved) return;
       baseline.current = shownKey;
       // Saved reviews, muted PRs and empty views have no rows to read.
       if (urls) window.electronAPI.refreshQueueRows?.(urls.split('\n'));
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      switching.current = false;
+      clearTimeout(timer);
+    };
   }, [ready, login, shownKey, urls]);
 
   // ── Prefetch on hover ──
   const intent = useRef<ReturnType<typeof createRowIntent> | null>(null);
   intent.current ??= createRowIntent({
+    schedule: scheduleRest,
     fire: (id) => {
       const { login, queue, filters, shownKey } = latest.current;
       const send = window.electronAPI.prOpenViewHover;
@@ -79,6 +112,14 @@ export function useViewSync({ login, queue, filters, shownKey, shownUrls, ready 
     clear: () => window.electronAPI.prOpenViewHover?.([]),
   });
   useEffect(() => () => intent.current?.leave(), []);
+  // The browser checks wait for a switch or a rest to be sent, or to be dropped, before counting what was sent.
+  useEffect(
+    () =>
+      registerSettled('view-sync', () =>
+        switching.current ? 'a view switch is waiting to ask for its rows' : intent.current?.pending() ? 'a rest on a view is being timed' : true
+      ),
+    []
+  );
   /** `view:<id>` or `section:<id>`; null on leave. */
   const onViewIntent = useCallback((id: string | null) => {
     if (id) intent.current?.enter(id);

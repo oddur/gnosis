@@ -23,6 +23,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string, tries = 300) => {
     for (let n = 0; n < tries; n++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timeout: ${code}\n${errors.join('\n')}\n${await js<string>('document.body.innerText.slice(-3000)')}`);
@@ -32,11 +33,15 @@ void app.whenReady().then(async () => {
     js(`(()=>{const b=[...document.querySelectorAll('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [role=tab], .pr-overview-tabs [role=tab]')].find(b=>b.getBoundingClientRect().width&&b.querySelector('.pr-tab-label')?.dataset.label===${JSON.stringify(label)});if(!b)throw Error('Missing tab '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
   const click = (label: string, scope = 'document') =>
     js(`(()=>{const b=[...${scope}.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
+  // A key press returns once the page has had its keyup: input and scripts reach the page on separate channels.
   const key = async (k: string) => {
+    const before = await js<number>(
+      `(()=>{if(window.__keyups===undefined){window.__keyups=0;addEventListener('keyup',()=>window.__keyups++,{capture:true})}return window.__keyups})()`
+    );
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: k });
     win.webContents.sendInputEvent({ type: 'char', keyCode: k });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: k });
-    await sleep(120);
+    await wait(`window.__keyups>${before}`);
   };
   const active = () => js<string | null>("document.querySelector('.feedback-entry[aria-current=true]')?.dataset.feedbackId ?? document.querySelector('.feedback-entry[aria-current=true]')?.dataset.entryType ?? null");
   const entry = (id: string) => `document.querySelector('.feedback-entry[data-feedback-id="${id}"]')`;
@@ -58,7 +63,6 @@ void app.whenReady().then(async () => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         await js('document.fonts.ready');
-        await sleep(350);
         console.log(`FISHOT ${name}-${width}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
       }
     }
@@ -220,16 +224,19 @@ void app.whenReady().then(async () => {
         document.body.append(p)})()`);
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
-        await sleep(300);
+        await js('document.fonts.ready');
         const r = await js<{ x: number; y: number; width: number; height: number }>("(()=>{const b=document.getElementById('node-legend').getBoundingClientRect();return {x:Math.floor(b.left)-8,y:Math.floor(b.top)-8,width:Math.ceil(b.width)+16,height:Math.ceil(b.height)+16}})()");
         console.log(`FISHOT nodes-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage(r)).toPNG().toString('base64')}`);
       }
       await js("document.documentElement.classList.remove('dark');document.getElementById('node-legend').remove()");
     }
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     await capture('long-gap', () => js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');t.scrollTop=0;for(let i=0;i<80;i++){const d=[...document.querySelectorAll('.feedback-entry[data-entry-type=day]')].find(e=>/days later/.test(e.textContent));if(d){d.scrollIntoView({block:'center'});return}t.scrollTop+=400;await new Promise(r=>requestAnimationFrame(r))}})()`));
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     await capture('pushes', () => js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');t.scrollTop=0;for(let i=0;i<80;i++){const d=document.querySelector('.feedback-entry[data-entry-type=commits]');if(d){d.scrollIntoView({block:'center'});return}t.scrollTop+=400;await new Promise(r=>requestAnimationFrame(r))}})()`));
 
     // A 60-commit push collapses to a summary, a preview and Show all; opened, its merges read as one line.
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     const push = await js<string>(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');t.scrollTop=0;for(let i=0;i<80;i++){const b=[...document.querySelectorAll('.feedback-entry[data-entry-type=commits]')].find(e=>/pushed 60 commits/.test(e.textContent));if(b){t.scrollTop+=b.getBoundingClientRect().top-t.getBoundingClientRect().top-60;return b.dataset.entryKey}t.scrollTop+=400;await new Promise(r=>requestAnimationFrame(r))}})()`);
     const big = `document.querySelector('[data-entry-key="${push}"]')`;
     assert.match(await js<string>(`${big}.querySelector('.feedback-group-summary').textContent`), /^31 refactor · 8 content · 6 fix · 3 docs · 1 test · 11 merges from local\/cv2-scope$/);
@@ -252,6 +259,7 @@ void app.whenReady().then(async () => {
     await wait(`${big}?.querySelector('.feedback-group-toggle')?.textContent==='Show all 60 commits'`);
 
     // A review's code comments: a heading, one row per file by path, a chip per line; six or more files show four.
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     await js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');t.scrollTop=0;for(let i=0;i<120;i++){const e=${entry('r-emmet')};if(e){t.scrollTop+=e.getBoundingClientRect().top-t.getBoundingClientRect().top-60;return}t.scrollTop+=400;await new Promise(r=>requestAnimationFrame(r))}})()`);
     await wait(`!!${entry('r-emmet')}?.querySelector('.feedback-review-index')`);
     const review = entry('r-emmet');
@@ -280,6 +288,7 @@ void app.whenReady().then(async () => {
     await wait(`(()=>{const e=${entry('t-nit-6')};return !!e&&Math.abs(e.getBoundingClientRect().top-document.querySelector('.feedback-toolbar').getBoundingClientRect().bottom)<40})()`);
 
     // Bots: collapsed, then expanded in place.
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     const botsKey = await js<string>(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');t.scrollTop=0;for(let i=0;i<80;i++){const b=document.querySelector('.feedback-entry[data-entry-type=bots]');if(b){b.scrollIntoView({block:'start'});return b.dataset.entryKey}t.scrollTop+=400;await new Promise(r=>requestAnimationFrame(r))}})()`);
     await waitSettled(win.webContents, 'feedback-timeline');
     await capture('bots-collapsed', () => js(`document.querySelector('[data-entry-key="${botsKey}"]')?.scrollIntoView({block:'start'})`));
@@ -288,6 +297,7 @@ void app.whenReady().then(async () => {
     await capture('bots-expanded', () => js(`document.querySelector('[data-entry-key="${botsKey}"]')?.scrollIntoView({block:'start'})`));
 
     // A resolved thread is one line, and opens in place.
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     await js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');t.scrollTop=0;for(let i=0;i<80;i++){const e=${entry('t-resolved')};if(e){e.scrollIntoView({block:'start'});return}t.scrollTop+=400;await new Promise(r=>requestAnimationFrame(r))}})()`);
     await wait(`!!${entry('t-resolved')}?.querySelector('.feedback-resolved-summary')`);
     assert.match(await js<string>(`${entry('t-resolved')}.textContent`), /sam commented on worker\.ts:34.*Resolved.*2 comments/);
@@ -341,6 +351,7 @@ void app.whenReady().then(async () => {
     }
 
     await resize(1280, 800);
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     await js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');for(let i=0;i<80&&!${entry('t-second')};i++){t.scrollTop+=300;await new Promise(r=>requestAnimationFrame(r))}${entry('t-second')}?.scrollIntoView({block:'start'})})()`);
     await wait(`!!${entry('t-second')}?.closest('.feedback-timeline') && !!${entry('t-second')}.querySelector('.changes-diff diffs-container')?.shadowRoot?.querySelector('[data-line]')`);
     const overflow = await js<{ host: number; thread: number; timeline: boolean }>(`(()=>{const e=${entry('t-second')};const h=e.querySelector('.changes-diff diffs-container');const pre=h.shadowRoot.querySelector('pre');const th=e.querySelector('.github-thread');
@@ -375,6 +386,7 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'feedback-timeline');
     assert.ok(await js("document.querySelector('.feedback-toolbar').getBoundingClientRect().top>=0"));
     await capture('sticky-bar', () => js("document.querySelector('[data-feedback-scroller]').scrollTop=600"));
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     await js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');t.scrollTop=0;for(let i=0;i<80;i++){const e=${entry('r-maya')};if(e){e.scrollIntoView({block:'start'});return}t.scrollTop+=400;await new Promise(r=>requestAnimationFrame(r))}})()`);
     await wait(`/Changes requested/.test(${entry('r-maya')}?.textContent ?? '')`);
     await capture('review', () => js(`${entry('r-maya')}?.scrollIntoView({block:'start'})`));
@@ -391,9 +403,14 @@ void app.whenReady().then(async () => {
       for(let i=0;i<150;i++)data.feedback.events.push({kind:'commit',id:'big-k'+i,at:at(101+i*3),sha:'f'.repeat(39)+(i%10),message:'Commit '+i,author:i%2?'oddur':'maya'});
       const {receiveDiscussion}=await import('/lib/review-discussion-cache.ts');
       const start=performance.now();receiveDiscussion(m.url,data);
+      // timing-ok: measure (frames a performance measurement counts)
       await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const render=performance.now()-start;
+      // timing-ok: measure (frames a performance measurement counts)
       const t=document.querySelector('[data-feedback-scroller]');const j0=performance.now();t.scrollTop=t.scrollHeight;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const jump=performance.now()-j0;
-      return {items:data.threads.length+data.feedback.comments.length+data.feedback.events.length,mounted:document.querySelectorAll('.feedback-entry').length,render,jump}})()`);
+      return {items:data.threads.length+data.feedback.comments.length+data.feedback.events.length,render,jump}})()`);
+    // The rows mounted are counted once the timeline has measured the ones at the end; the two frames above only time it.
+    await waitSettled(win.webContents, 'feedback-timeline');
+    large.mounted = await js<number>("document.querySelectorAll('.feedback-entry').length");
     console.log(`Large PR: ${JSON.stringify(large)}`);
     assert.ok(large.items > 500 && large.mounted < 40, `Only rows near the view mount: ${JSON.stringify(large)}`);
     assertPerf('feedback timeline: render 500+ items', large.render, 1500);

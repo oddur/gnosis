@@ -94,7 +94,8 @@ export function installPrPeopleFixture(mocks: Record<string, unknown>, items: Qu
     { number: 4, title: 'v0.43', dueOn: '2026-12-15T08:00:00Z' },
     { number: 5, title: 'Backlog', dueOn: null },
   ];
-  const record = { access: 0, candidates: [] as string[], edits: [] as PrPeopleEdit[], settled: [] as string[], results: [] as PrPeopleEditResult[] };
+  // `answered` counts writes whose answer (done, partial or failed) has gone back to the page.
+  const record = { access: 0, candidates: [] as string[], edits: [] as PrPeopleEdit[], settled: [] as string[], results: [] as PrPeopleEditResult[], answered: 0 };
   const held: { edit: PrPeopleEdit; settle: (outcome: string) => void }[] = [];
   const refreshed = new Set<(event: GitHubWriteEvent) => void>();
 
@@ -233,7 +234,7 @@ export function installPrPeopleFixture(mocks: Record<string, unknown>, items: Qu
       record.edits.push(structuredClone(edit));
       if (readOnly) throw new Error('You need triage or write access to klang/engine.');
       // Like main: a write GitHub takes in part keeps showing that part; the refused part rolls back.
-      const result = await service.run(
+      const answer = service.run(
         url,
         prPeopleChange(edit),
         () =>
@@ -257,6 +258,9 @@ export function installPrPeopleFixture(mocks: Record<string, unknown>, items: Qu
         undefined,
         (value) => (value.status === 'partial' ? prPeopleChange(value.applied) : undefined)
       );
+      const result = await answer.finally(() => {
+        record.answered++;
+      });
       record.results.push(result);
       return result;
     },

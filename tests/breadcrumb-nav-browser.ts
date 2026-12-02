@@ -49,6 +49,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 250) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
@@ -62,7 +63,6 @@ void app.whenReady().then(async () => {
   // A PR overview tab the reader chose shows.
   const tabShown = (label: string) =>
     wait(`[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent.trim()===${JSON.stringify(label)}&&t.getAttribute('aria-selected')==='true')`);
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   // Which surface the checks are on: Changes' stream, or an Explanation topic, which has no stream.
   let onTopic = false;
   // Settled signals (lib/test-settled.ts): Changes' stream is still with its rows drawn at their measured heights, and
@@ -93,6 +93,7 @@ void app.whenReady().then(async () => {
       const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
       if (done) break;
       if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 40));
     }
     await settle();
@@ -405,6 +406,13 @@ void app.whenReady().then(async () => {
       }
       await js(`document.documentElement.classList.toggle('dark',false)`);
     };
+    /**
+     * Holds every jump mark's band at `ms` into its animation (lib/diff-here.ts), so a shot shows that moment of it
+     * however long the capture takes to come, instead of sleeping until about then.
+     */
+    const hereAt = (ms: number) =>
+      js(`(()=>{const all=new Set([...document.getAnimations(),...window.deepAll('*').filter(e=>e.shadowRoot).flatMap(e=>e.shadowRoot.getAnimations())]);
+        for(const a of all)if(String(a.animationName).startsWith('gnosis-here')){a.pause();a.currentTime=${ms}}})()`);
     const area = (scroller: string, top: number, height: number) =>
       `(()=>{const b=window.q(${JSON.stringify(scroller)}).getBoundingClientRect();return {x:Math.round(b.left),y:Math.round(b.top+${top}),width:Math.round(b.width),height:Math.round(Math.min(${height},b.height-${top}))}})()`;
     const toTop = (root: string, selector: string, scroller: string, offset: number) =>
@@ -422,7 +430,7 @@ void app.whenReady().then(async () => {
           await wait(`window.jumpState(${JSON.stringify(deep)}).crumbs.length===4`);
           await clickCrumb(deep, 'Go to class Scheduler');
           await wait(`window.hereMarks(${JSON.stringify(deep)}).length>0`, 80);
-          await sleep(delay);
+          await hereAt(delay);
         });
       // The same in split view: both columns in sync.
       const layoutKey = `window.q('${STREAM}').dispatchEvent(new KeyboardEvent('keydown',{key:'d',bubbles:true,cancelable:true,composed:true}))`;
@@ -435,7 +443,7 @@ void app.whenReady().then(async () => {
           await wait(`window.jumpState(${JSON.stringify(deep)}).crumbs.length===4`);
           await clickCrumb(deep, 'Go to function step');
           await wait(`window.hereMarks(${JSON.stringify(deep)}).length>0`, 80);
-          await sleep(delay);
+          await hereAt(delay);
         });
       await js(layoutKey);
       await wait("document.querySelector('.pr-changes')?.dataset.diffLayout==='unified'");
@@ -463,7 +471,7 @@ void app.whenReady().then(async () => {
         await settle();
         clickPoint(await center(outline, '.diff-outline-row[data-change=removed] .diff-outline-go', STREAM));
         await wait(`window.hereMarks(${JSON.stringify(outline)}).length>0`, 80);
-        await sleep(500);
+        await hereAt(500);
       });
       await js(`window.q(${JSON.stringify(outline)}).querySelector('.diff-outline-toggle').click()`);
       // The same in a slide.
@@ -483,7 +491,7 @@ void app.whenReady().then(async () => {
         await wait(`window.jumpState(${JSON.stringify(slideDeep)}).crumbs.length===4`);
         await clickCrumb(slideDeep, 'Go to class Scheduler');
         await wait(`window.hereMarks(${JSON.stringify(slideDeep)}).length>0`, 80);
-        await sleep(400);
+        await hereAt(400);
       });
     }
   };
@@ -627,7 +635,8 @@ void app.whenReady().then(async () => {
     assert.ok(Math.abs(((await js<number | null>(`window.lineTop(${JSON.stringify(deep)},${JSON.stringify(target)},false)`)) ?? 0) - (keyed.bottom ?? 0)) <= 2, `Space goes to ${previous}`);
     assert.equal(keyed.active, previous, 'Space: focus stays');
     if (keyed.height) heights.add(keyed.height);
-    // Rapid repeated jumps: Enter five times, 40 ms apart. The last one lands; one place is marked; nothing breaks.
+    // Rapid repeated jumps: Enter five times, each as soon as the page has had the last, while its jump still runs. The
+    // last one lands; one place is marked; nothing breaks.
     await pin(deep, STREAM, 'next += 50 * 2;');
     await js(`[...window.q(${JSON.stringify(deep)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')==='Go to function step').focus()`);
     await js('window.__longTasks=[]');
@@ -636,7 +645,7 @@ void app.whenReady().then(async () => {
       win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
       win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
-      await sleep(40);
+      await handled();
     }
     await landed(deep);
     const rapid = await here(deep);
@@ -739,7 +748,7 @@ void app.whenReady().then(async () => {
     // Recording starts, and settles a frame, before the click: a reduced-motion jump lands within the click itself.
     const point = await js<{ x: number; y: number }>(`window.crumbCenter(${JSON.stringify(far)},'Go to impl Client')`);
     await js(`window.sampleScroll('${STREAM}')`);
-    await js(frames);
+    await wait('window.__samples.length>=2');
     clickPoint(point);
     await landed(far);
     // The mark clears after HERE_MS (2 s, lib/diff-here.ts), and 90 frames can take longer than that on a slow runner:
@@ -957,6 +966,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{const s=window.q('${STREAM}');const section=window.q(${JSON.stringify(far)}).querySelector('.diff-hunk');
       const h=section.querySelector('[data-hunk-header]');window.__places=0;window.__placeWatch=new MutationObserver(l=>window.__places+=l.length);window.__placeWatch.observe(h,{attributeFilter:['data-live-key']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
+      // timing-ok: measure (frames a performance measurement counts)
       for(let i=0;i<120;i++){s.scrollTop+=20;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
       deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
     // The place the header names after the last frame counts too.
@@ -1025,7 +1035,7 @@ void app.whenReady().then(async () => {
         )
       );
       await js(`(()=>{const s=window.q('${DOC}');s.scrollTop+=window.q(${JSON.stringify(slideOutline)}).getBoundingClientRect().top-s.getBoundingClientRect().top})()`);
-      await sleep(3000);
+      await settle().catch(() => {});
       console.log('Topic outline, once in view:', JSON.stringify(await js(`window.outline(${JSON.stringify(slideOutline)})`)));
       throw error;
     });

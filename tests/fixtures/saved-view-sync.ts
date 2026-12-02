@@ -3,6 +3,8 @@
  * subscriptions. Its reads are recorded in `window.viewSync.reads`, with `refresh` set for reads a view switch asked
  * for. `window.viewSync.advance(ms)` moves its clock; `fresh(url)` reads one PR now, as opening it would.
  * `refreshQueueRows` and `prOpenViewHover` calls are recorded in `window.viewSync.requests` and `.hovers`.
+ * `window.viewSync.ticks` counts the scheduler's finished ticks: once it has grown by two after a request, the
+ * scheduler has had its chance to read, so a read that has not come is not coming.
  */
 import { createGitHubSyncService } from '../../src/github-sync-service';
 import type { GitHubSyncInterest } from '../../lib/github-sync';
@@ -50,14 +52,12 @@ export function installSavedViewSync(mocks: Record<string, unknown>, items: Queu
       hovers.push(targets.map((target) => target.url));
     },
   });
-  setInterval(() => void sync.tick(), 100);
+  const view = { reads, requests, hovers, ticks: 0 };
+  setInterval(() => void sync.tick().finally(() => { view.ticks++; }), 100);
   Object.assign(window, {
-    viewSync: {
-      reads,
-      requests,
-      hovers,
+    viewSync: Object.assign(view, {
       advance: (ms: number) => { offset += ms; },
       fresh: (url: string) => { if (sync.refresh([url], ['signals']).length) void sync.tick(); },
-    },
+    }),
   });
 }

@@ -36,7 +36,7 @@ import {
 } from 'lucide-react';
 import { Timeline, TimelineContent, TimelineHeader, TimelineIndicator, TimelineItem, TimelineSeparator, TimelineTitle } from './ui/timeline';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useVirtualizerSettled } from '../lib/test-settled';
+import { registerSettled, useVirtualizerSettled } from '../lib/test-settled';
 import { Button } from './ui/button';
 import { FileTypeIcon } from './FileTypeIcon';
 import { GitHubAuthor } from './GitHubAuthor';
@@ -161,6 +161,10 @@ const short = (sha?: string) => sha?.slice(0, 7) ?? '';
 const READ_DWELL_MS = 1200;
 /** Read writes on their way, by read key (PrFeedbackView's markRead). */
 const feedbackReadWrites = new Map<string, Promise<unknown>>();
+/** Rows' read dwells that are timing: each reads its row when it ends. The browser checks wait for them to end. */
+const readDwells = new Set<number>();
+/** Rows observed whose first visibility report has not come yet: a dwell may still start for them. */
+const unreported = new Set<object>();
 
 /** A review's verdict in words and a symbol, never colour alone. */
 function Verdict({ state }: { state?: string }) {
@@ -396,6 +400,20 @@ export function PrFeedbackView({
     paddingEnd: 48,
   });
   useVirtualizerSettled('feedback-timeline', virtual, rowsShown);
+  // Every read dwell has ended and every read it started is saved: what is marked read or unread now stays so.
+  useEffect(
+    () =>
+      registerSettled('feedback-reads', () =>
+        unreported.size
+          ? `${unreported.size} rows have not reported whether they are on screen`
+          : readDwells.size
+            ? `${readDwells.size} read dwells are timing`
+            : feedbackReadWrites.size
+              ? 'a read is being saved'
+              : true
+      ),
+    []
+  );
   /** Scroll an entry to the top of the timeline and move the keyboard cursor to it. */
   function goTo(key: string | undefined, focus = true) {
     if (!key) return;
@@ -1503,13 +1521,22 @@ function TimelineRowShell({
     const node = element.current;
     if (!node || !readable) return;
     let timer = 0;
+    const token = {};
+    unreported.add(token);
     const observer = new IntersectionObserver(
       ([entry]) => {
+        unreported.delete(token);
         const view = entry.rootBounds?.height ?? innerHeight;
         const seen = entry.intersectionRatio >= 0.6 || entry.intersectionRect.height >= view * 0.5;
         window.clearTimeout(timer);
-        if (seen) timer = window.setTimeout(() => latestRead.current(), READ_DWELL_MS);
-        else if (!entry.isIntersecting) latestHidden.current();
+        readDwells.delete(timer);
+        if (seen) {
+          const dwell = (timer = window.setTimeout(() => {
+            readDwells.delete(dwell);
+            latestRead.current();
+          }, READ_DWELL_MS));
+          readDwells.add(dwell);
+        } else if (!entry.isIntersecting) latestHidden.current();
       },
       { root: root.current, threshold: [0, 0.25, 0.5, 0.6, 0.75, 1] }
     );
@@ -1517,7 +1544,9 @@ function TimelineRowShell({
     const workspace = view.current;
     return () => {
       observer.disconnect();
+      unreported.delete(token);
       window.clearTimeout(timer);
+      readDwells.delete(timer);
       // The list scrolled it away while this view stays. A view that unmounts (PrSummary remounts it on a new key,
       // inside a page that stays) is gone from the document first, so its rows keep their marks (#447).
       if (workspace?.isConnected) latestHidden.current();
