@@ -634,7 +634,13 @@ void app.whenReady().then(async () => {
     assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.link, `Go to start in ${TREE_SYMBOLS_NEXT_FILE}`, 'A qualified name links');
     // A comment's link goes to the symbol in Changes, as its tree row does.
     await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);
-    await wait(`window.__review.target()?.id==='function:start'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}`);
+    await wait(`window.__review.target()?.id==='function:start'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}`).catch(async (error: unknown) => {
+      // What the link went to, where Changes is, and whether tasks.ts's rows were known.
+      const state = await js(
+        `({target:window.__review.target(),active:document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file??null,tab:[...document.querySelectorAll('[role=tab][aria-selected=true]')].map(t=>t.textContent.trim()),startRow:!!window.treeRow('start')})`
+      ).catch(() => 'unreadable');
+      throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
+    });
 
     // The explanation's text: the same links, with Changes now hidden in its tab (its effects cleaned up): what it
     // published stays for the PR view. `added` is in the one section, so it goes there; `flush()` is not, so it opens

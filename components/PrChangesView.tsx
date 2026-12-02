@@ -224,6 +224,8 @@ export function PrChangesView({
   // A file chosen in the tree is scrolled to a frame later (select, below), and the stream then holds it in place: the
   // browser checks count that hold from the choice, not from the scroll.
   const fileJumps = useRef(0);
+  // The newest symbol link jump: one still waiting for its file's symbols gives way to a newer one.
+  const linkJumps = useRef(0);
   useLayoutEffect(() => registerSettled('diff-stream-hold', () => (fileJumps.current ? 'a jump to a file is on its way' : true)), []);
   const workspace = useRef<HTMLElement>(null);
   const [chatFocusRequest, setChatFocusRequest] = useState(0);
@@ -798,8 +800,7 @@ export function PrChangesView({
    */
   function goToLinkedItem(target: Entry, id: string, at?: ChangesInitialFile['itemAt']) {
     const source = { fileKey: viewKey(target), snapshot: target.snapshot, file: target.file };
-    const symbols = treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
-    let node: TreeSymbolNode | undefined;
+    const supported = treeSymbolsSupported(source, codeSettings);
     const find = (nodes: readonly TreeSymbolNode[], matches: (one: TreeSymbolNode) => boolean): TreeSymbolNode | undefined => {
       for (const one of nodes) {
         if (matches(one)) return one;
@@ -808,22 +809,42 @@ export function PrChangesView({
       }
       return undefined;
     };
-    if (symbols?.state === 'ready') {
-      node = find(symbols.nodes, (one) => one.id === id);
-      if (!node && at)
-        node = find(
-          symbols.nodes,
-          (one) =>
-            !!one.symbol &&
-            one.definition.name === at.name &&
-            one.symbol.side === at.side &&
-            one.definition.start <= at.line &&
-            one.definition.end >= at.line
-        );
+    const land = (symbols: ReturnType<typeof peekTreeSymbols> | undefined) => {
+      let node: TreeSymbolNode | undefined;
+      if (symbols?.state === 'ready') {
+        node = find(symbols.nodes, (one) => one.id === id);
+        if (!node && at)
+          node = find(
+            symbols.nodes,
+            (one) =>
+              !!one.symbol &&
+              one.definition.name === at.name &&
+              one.symbol.side === at.side &&
+              one.definition.start <= at.line &&
+              one.definition.end >= at.line
+          );
+      }
+      if (node) goToItem(target.key, node.id, node, false);
+      else if (at) jumpToLines(target, { line: at.line, side: at.side });
+      else void select(target.key);
+    };
+    const ticket = ++linkJumps.current;
+    const known = supported ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+    // A link names files not opened yet (every patch says what it changes): the file's symbols are read now, at the top
+    // priority as a file on screen is, and the jump lands on its item once they are; meanwhile the file shows.
+    if (known?.state !== 'loading') {
+      land(known);
+      return;
     }
-    if (node) goToItem(target.key, node.id, node, false);
-    else if (at) jumpToLines(target, { line: at.line, side: at.side });
-    else void select(target.key);
+    void select(target.key);
+    void loadTreeSymbols(source, codeSettings, noiseFilter, NAV_LOAD_MS).then(
+      (symbols) => {
+        if (ticket === linkJumps.current) land(symbols);
+      },
+      () => {
+        if (ticket === linkJumps.current) land(undefined);
+      }
+    );
   }
   /** V's focus goes to the next row (the tree does that); with no tree to take it, it stays in the diff. */
   function keepFocusInWorkspace() {
@@ -1302,7 +1323,7 @@ export function PrChangesView({
           path: e.file.path,
           headSha: e.snapshot.metadata.headSha,
           blobSha: e.file.blobSha,
-          definitions: cachedPatchDefinitions(`${e.key}\u0000${e.snapshot.metadata.headSha}`, e.file.patch, path, e.file.hunkHeaders),
+          definitions: cachedPatchDefinitions(e.snapshot.url, `${e.key}\u0000${e.snapshot.metadata.headSha}`, e.file.patch, path, e.file.hunkHeaders),
           removed: removedLines(e.file.patch),
           outline: symbols?.state === 'ready' ? symbols.outline : undefined,
         },

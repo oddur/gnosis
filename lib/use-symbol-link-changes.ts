@@ -1,8 +1,20 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { inspectionData } from './inspection-cache';
+import { inspectionData, onInspectionForget, onInspectionUses } from './inspection-cache';
+import { diffOutlineUrls, forgetDiffOutlines } from './diff-outlines';
+import { forgetPatchDefinitions, patchDefinitionUrls } from './patch-symbols';
 import { currentChanges, keptRead, memberRevisionKey } from './moved-symbols-plan';
 import type { InspectionRevision, PrChanges } from './pr-changes';
 import type { SymbolLinkChanges } from './symbol-link-index';
+
+// What symbol links keep per PR, whole-file text and patches, leaves with the PR's inspection data (a closed tab, an
+// idle PR, a cache reset), and a PR only these still hold is swept when idle.
+onInspectionForget((urls) => {
+  forgetDiffOutlines(urls);
+  forgetPatchDefinitions(urls);
+});
+onInspectionUses((into) => {
+  for (const url of [...diffOutlineUrls(), ...patchDefinitionUrls()]) if (!into.has(url)) into.set(url, -Infinity);
+});
 
 /**
  * A PR view's members' changed files, for symbol links (lib/symbol-link-index.ts), whichever tab is open: the file list

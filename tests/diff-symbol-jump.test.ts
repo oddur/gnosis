@@ -13,8 +13,8 @@ import {
   type DiffPlace,
 } from '../lib/diff-symbol-jump';
 import { createSymbolResolver, type SymbolLinkFile } from '../lib/symbol-links';
-import { patchDefinitions } from '../lib/patch-symbols';
-import { diffOutline, publishDiffOutline } from '../lib/diff-outlines';
+import { cachedPatchDefinitions, forgetPatchDefinitions, patchDefinitionUrls, patchDefinitions } from '../lib/patch-symbols';
+import { diffOutline, diffOutlineUrls, forgetDiffOutlines, publishDiffOutline } from '../lib/diff-outlines';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { symbolTree } from '../lib/tree-symbols';
@@ -589,4 +589,23 @@ void test('review round 2: self in a type that changed no such member, object ke
   assert.deepEqual(nameBinding('with open(p) as flush:\n    flush.read()', 'flush', 'python'), { kind: 'local' }, 'A with target');
   // A worktree edit that keeps every name and line still makes a new resolver.
   assert.notEqual(createSymbolResolver([{ ...store, blobSha: 'one' }], true).signature, createSymbolResolver([{ ...store, blobSha: 'two' }], true).signature);
+});
+
+void test('outlines and read patches leave with their PR', () => {
+  const one = 'https://github.com/o/r/pull/71',
+    two = 'https://github.com/o/r/pull/72';
+  publishDiffOutline(one, 'a.ts', 'h', { after: [], afterText: 'text one' });
+  publishDiffOutline(two, 'a.ts', 'h', { after: [], afterText: 'text two' });
+  cachedPatchDefinitions(one, 'a.ts', '@@ -1 +1 @@\n-x\n+y', 'a.ts');
+  cachedPatchDefinitions(two, 'a.ts', '@@ -1 +1 @@\n-x\n+z', 'a.ts');
+  forgetDiffOutlines(new Set([one]));
+  forgetPatchDefinitions(new Set([one]));
+  assert.equal(diffOutline(one, 'a.ts', 'h'), undefined, 'The closed PR’s outline is gone');
+  assert.equal(diffOutline(two, 'a.ts', 'h')?.after?.text, 'text two', 'Another PR keeps its own');
+  assert.ok(!diffOutlineUrls().has(one) && diffOutlineUrls().has(two));
+  assert.ok(!patchDefinitionUrls().has(one) && patchDefinitionUrls().has(two));
+  forgetDiffOutlines(undefined);
+  forgetPatchDefinitions(undefined);
+  assert.equal(diffOutlineUrls().size, 0);
+  assert.equal(patchDefinitionUrls().size, 0);
 });

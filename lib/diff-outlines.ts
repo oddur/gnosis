@@ -9,7 +9,7 @@ import type { SyntaxDefinition } from './syntax-scope';
  * stay.
  */
 
-const outlines = new Map<string, FileOutline>();
+const outlines = new Map<string, FileOutline & { url: string }>();
 const listeners = new Set<() => void>();
 const KEPT = 1_000;
 let version = 0;
@@ -42,7 +42,7 @@ export function publishDiffOutline(
   if (!after && !before) return;
   if (previous && previous.after === after && previous.before === before) return;
   outlines.delete(key);
-  outlines.set(key, { after, before });
+  outlines.set(key, { url, after, before });
   for (const old of outlines.keys()) {
     if (outlines.size <= KEPT) break;
     outlines.delete(old);
@@ -54,6 +54,16 @@ export function publishDiffOutline(
 /** The outline a diff published for this file at this head, if one did. */
 export const diffOutline = (url: string, path: string, headSha: string, content?: string): FileOutline | undefined =>
   outlines.get(keyOf(url, path, headSha, content));
+
+/**
+ * These PRs (every PR, when undefined) left the inspection caches: their outlines, which hold whole-file text, go too
+ * (lib/use-symbol-link-changes.ts registers this).
+ */
+export function forgetDiffOutlines(urls: ReadonlySet<string> | undefined) {
+  for (const [key, outline] of outlines) if (!urls || urls.has(outline.url)) outlines.delete(key);
+}
+/** The PRs whose outlines are held here, for the idle sweep. */
+export const diffOutlineUrls = () => new Set([...outlines.values()].map((outline) => outline.url));
 
 /** Bumps whenever an outline lands: a diff's names are looked at again. */
 export const diffOutlinesVersion = () => version;

@@ -416,18 +416,35 @@ export const patchDefinitionId = (definition: Pick<PatchDefinition, 'name' | 'ki
   `${definition.owner ? `${definition.owner.kind}:${definition.owner.name}>` : ''}${definition.kind}:${definition.name}`;
 
 /** Patches read, newest last: each file's definitions are worked out once per revision, however often links ask. */
-const cache = new Map<string, { patch: string; hunkHeaders?: readonly string[]; definitions: PatchDefinition[] }>();
+const cache = new Map<string, { url: string; patch: string; hunkHeaders?: readonly string[]; definitions: PatchDefinition[] }>();
 const CACHED = 4_000;
-/** `patchDefinitions`, kept per `key` (a file at a revision) while its patch is the same. */
-export function cachedPatchDefinitions(key: string, patch: string, path: string, hunkHeaders?: readonly string[]): PatchDefinition[] {
-  const known = cache.get(key);
+/**
+ * `patchDefinitions`, kept per PR and `key` (a file at a revision) while its patch is the same. It holds the patch, so
+ * it leaves with the PR's inspection data (`forgetPatchDefinitions`).
+ */
+export function cachedPatchDefinitions(
+  url: string,
+  key: string,
+  patch: string,
+  path: string,
+  hunkHeaders?: readonly string[]
+): PatchDefinition[] {
+  const id = `${url}\u0000${key}`;
+  const known = cache.get(id);
   if (known?.patch === patch && known.hunkHeaders === hunkHeaders) return known.definitions;
   const definitions = patchDefinitions(patch, path, hunkHeaders);
-  cache.delete(key);
-  cache.set(key, { patch, hunkHeaders, definitions });
+  cache.delete(id);
+  cache.set(id, { url, patch, hunkHeaders, definitions });
   for (const old of cache.keys()) {
     if (cache.size <= CACHED) break;
     cache.delete(old);
   }
   return definitions;
 }
+
+/** These PRs (every PR, when undefined) left the inspection caches: their patches go too. */
+export function forgetPatchDefinitions(urls: ReadonlySet<string> | undefined) {
+  for (const [id, entry] of cache) if (!urls || urls.has(entry.url)) cache.delete(id);
+}
+/** The PRs whose patches are held here, for the idle sweep. */
+export const patchDefinitionUrls = () => new Set([...cache.values()].map((entry) => entry.url));

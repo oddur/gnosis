@@ -42,7 +42,11 @@ void test('every Markdown renderer of review text renders inline code through Sy
   // explanations). Each file that renders Markdown itself must route inline code through SymbolCode.
   const roots = ['components', 'src'];
   const files = roots.flatMap((root) =>
-    fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx$/.test(name)).map((name) => path.join(root, name))
+    fs
+      .readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((name) => /\.tsx$/.test(name))
+      // Windows lists `components\\Markdown.tsx`: compare in one form.
+      .map((name) => path.join(root, name).split(path.sep).join('/'))
   );
   const renderers = files.filter((file) => {
     const text = fs.readFileSync(file, 'utf8');
