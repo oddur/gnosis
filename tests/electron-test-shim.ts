@@ -87,6 +87,22 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
   });
 }
 
+// An uncaught error in a page, including a syntax error in a suite's own injected script, used to show only in suites
+// that forward renderer console messages, and never failed one (#654). Every suite now logs it with a fixed
+// prefix, so CI logs show which suites have one. Log-only for now; failing on them comes once the logs are clean.
+const uncaughtPrefix = 'UNCAUGHT-RENDERER:';
+app.on('web-contents-created', (_event, contents) => {
+  contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
+    if (level === 'error' && message.startsWith('Uncaught'))
+      console.log(`${uncaughtPrefix} ${message} (${sourceId || 'injected script'}:${lineNumber})`);
+  });
+  contents.on('render-process-gone', (_gone, { reason, exitCode }) => {
+    // A window the suite closes ends its renderer cleanly; only a crash or kill is worth reporting.
+    if (reason !== 'clean-exit')
+      console.log(`${uncaughtPrefix} renderer process gone (${reason}, exit code ${exitCode})`);
+  });
+});
+
 // @ts-expect-error -- Electron's typings use `export =`; esbuild re-exports the CommonJS module at bundle time.
 export * from 'electron';
 
