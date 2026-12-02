@@ -1,4 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { useTransitionStore } from './use-transition-store';
+import { registerSettled } from './test-settled';
 import { span } from './perf-spans';
 import { applyQueueDelta, type WorkbenchQueueDelta } from './workbench-delta';
 import type { QueueItem, WorkbenchQueue, WorkbenchQueueParts } from './workbench';
@@ -73,6 +75,8 @@ export function createWorkbenchStore(api: () => WorkbenchStoreApi, options: Opti
   /** A history read joined by an urgent one renders urgently too. */
   let historyUrgent = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Reads put off to the next task because a write started during them. */
+  let deferred = 0;
   let pending: { revisions?: WorkbenchRevisions; read: boolean } | undefined;
   let snapshotMarked = false;
   /** The account a saved copy shown before the first snapshot belongs to. */
@@ -220,7 +224,11 @@ export function createWorkbenchStore(api: () => WorkbenchStoreApi, options: Opti
           return;
         }
         if (started.epoch !== epoch) {
-          setTimeout(() => void load('snapshot').catch(() => {}), 0);
+          deferred++;
+          setTimeout(() => {
+            deferred--;
+            void load('snapshot').catch(() => {});
+          }, 0);
           return;
         }
         // Saved status is not part of the queue: it never reaches its identity or revisions.
@@ -269,7 +277,16 @@ export function createWorkbenchStore(api: () => WorkbenchStoreApi, options: Opti
       options.focus?.(() => schedule()),
     ];
     void load('snapshot').catch(() => {});
+    // Browser checks wait on this instead of a pause: every change notification has been read (or found unchanged).
+    const unsettled = registerSettled('workbench-store', () => {
+      if (timer || pending) return 'a change notification is waiting to be read';
+      if (inFlight.size || deferred) return `reading the queue (${[...inFlight.keys()].join(', ') || 'next task'})`;
+      if (historyLoad) return 'reading saved reviews';
+      if (holds && dropped) return 'a read waits for a write to finish';
+      return true;
+    });
     return () => {
+      unsettled();
       for (const stop of stops) stop?.();
       clearTimeout(timer);
       timer = undefined;
@@ -394,7 +411,17 @@ export const workbenchStore = createWorkbenchStore(() => window.electronAPI, {
 
 // Queue updates re-render hundreds of rows and every open tab's listings, so they render as transitions (#345).
 export function useWorkbenchQueue(enabled = true, store: WorkbenchStore = workbenchStore) {
-  return useTransitionStore(enabled ? store.subscribe : null, store.getQueue, store.isUrgent);
+  const queue = useTransitionStore(enabled ? store.subscribe : null, store.getQueue, store.isUrgent);
+  // 'workbench-store' is settled only once the queue the store holds has rendered here too (a transition can lag).
+  const shown = useRef(queue);
+  useEffect(() => {
+    shown.current = queue;
+  });
+  useEffect(
+    () => (enabled ? registerSettled('workbench-store', () => (store.getQueue() === shown.current ? true : 'a queue update has not rendered yet')) : undefined),
+    [enabled, store]
+  );
+  return queue;
 }
 export function useReviewHistory(enabled = true, store: WorkbenchStore = workbenchStore) {
   return useTransitionStore(enabled ? store.subscribe : null, store.getHistory, store.isUrgent);

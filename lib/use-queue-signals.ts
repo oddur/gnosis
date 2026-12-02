@@ -1,4 +1,5 @@
 import { watchGitHub } from './watch-github';
+import { registerSettled } from './test-settled';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { OVERVIEW_STATUS_SWEEP_MS, QUEUE_SIGNALS_TTL, overviewStatusOptions, overviewStatusPriority, queueSignalKey, type QueueSignalOptions, type QueueSignalRequest, type QueueSignals } from './queue-signals';
 import {
@@ -106,15 +107,30 @@ export function useQueueSignals(scope: string | null, requests: QueueSignalReque
     const members = JSON.parse(key) as QueueSignalRequest[];
     let visible = false,
       cancelled = false;
+    // For browser checks ('queue-signals'): the row has heard from its visibility observer, and no read it started is
+    // still on its way.
+    let observed = false,
+      reading = 0;
+    const track = (work: Promise<unknown>) => {
+      reading++;
+      const done = () => {
+        reading--;
+      };
+      void work.then(done, done);
+    };
+    const unsettled = registerSettled('queue-signals', () =>
+      !observed ? 'a row has not heard from its visibility observer' : reading ? 'a row is reading its status' : true
+    );
     const load = () => {
       if (!visible || document.visibilityState === 'hidden') return;
-      void Promise.all(members.map((request) => read(scope, request))).then(() => {
+      track(Promise.all(members.map((request) => read(scope, request))).then(() => {
         if (cancelled) return;
         setLoaded(true);
-      });
+      }));
     };
     let stop: (() => void) | undefined;
     const observer = new IntersectionObserver((entries) => {
+      observed = true;
       visible = entries[0].isIntersecting;
       if (!visible) { stop?.(); stop = undefined; }
       if (visible) {
@@ -122,9 +138,9 @@ export function useQueueSignals(scope: string | null, requests: QueueSignalReque
           if (update.kind === 'signals') { publishQueueSignals(scope, [update.value]); setLoaded(true); }
         });
         // Restore saved status before waiting on GitHub.
-        void restoreSaved(scope, members, () => cancelled).then((current) => {
+        track(restoreSaved(scope, members, () => cancelled).then((current) => {
           if (current) { if (!stop) load(); else setLoaded(true); }
-        });
+        }));
       }
     });
     observer.observe(element);
@@ -132,6 +148,7 @@ export function useQueueSignals(scope: string | null, requests: QueueSignalReque
     const onVisibility = () => { if (window.electronAPI.githubSyncVersion !== 1) load(); };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      unsettled();
       cancelled = true;
       observer.disconnect();
       stop?.();

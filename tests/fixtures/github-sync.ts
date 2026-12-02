@@ -39,11 +39,25 @@ export function installSyncFixture(mocks: Record<string, unknown>, items: QueueI
       return originalActivity();
     },
   });
-  const emit = (update: GitHubSyncUpdate) => {
-    for (const [id, interest] of subscriptions)
-      if (interest.kind === update.kind && interest.targets.some((target) => target.url === update.url))
-        receivers.forEach((callback) => callback({ account: 'oddur', subscriptionId: id, updates: [update] }));
+  /**
+   * Background sync under the test's control. While paused, every delivery below (`github-sync` events and main's
+   * `workbench-changed` and activity broadcasts) waits here, in order: `step()` delivers the oldest, `resume()` all of
+   * them and stops pausing. A test that aims a click pauses first, so no update lands between aiming and clicking
+   * unless the test delivers it.
+   */
+  const held: (() => void)[] = [];
+  let paused = false;
+  const deliver = (send: () => void) => {
+    if (paused) held.push(send);
+    else send();
   };
+  const emit = (update: GitHubSyncUpdate) =>
+    deliver(() => {
+      for (const [id, interest] of subscriptions)
+        if (interest.kind === update.kind && interest.targets.some((target) => target.url === update.url))
+          receivers.forEach((callback) => callback({ account: 'oddur', subscriptionId: id, updates: [update] }));
+    });
+  const changed = () => deliver(() => queueListeners.forEach((callback) => callback()));
   Object.assign(window, {
     syncFixture: {
       subscriptions,
@@ -51,7 +65,21 @@ export function installSyncFixture(mocks: Record<string, unknown>, items: QueueI
       receivers,
       counts,
       emit,
-      pauseChecks: () => {
+      pause: () => {
+        paused = true;
+      },
+      /** Delivers the oldest held update; returns how many are still held. */
+      step: () => {
+        held.shift()?.();
+        return held.length;
+      },
+      resume: () => {
+        paused = false;
+        while (held.length) held.shift()?.();
+      },
+      /** How many updates are held. */
+      held: () => held.length,
+      pauseChecks: () => deliver(() => {
         for (const [id, interest] of subscriptions)
           if (interest.kind === 'checks')
             receivers.forEach((callback) =>
@@ -67,11 +95,11 @@ export function installSyncFixture(mocks: Record<string, unknown>, items: QueueI
                 })),
               })
             );
-      },
+      }),
       rename: () => {
         items[1].subject.title = 'Updated through background sync';
         items[1].subject.members[0].title = items[1].subject.title;
-        queueListeners.forEach((callback) => callback());
+        changed();
       },
       revision: () => {
         const member = items[1].subject.members[0];
@@ -104,9 +132,9 @@ export function installSyncFixture(mocks: Record<string, unknown>, items: QueueI
           },
         });
       },
-      activity: () => activityListeners.forEach((callback) => callback()),
+      activity: () => deliver(() => activityListeners.forEach((callback) => callback())),
       /** Main's `workbench-changed` broadcast: the queue reads its saved snapshot again. */
-      changed: () => queueListeners.forEach((callback) => callback()),
+      changed,
     },
   });
 }
