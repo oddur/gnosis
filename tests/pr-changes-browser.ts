@@ -18,22 +18,24 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw Error(`Timed out: ${expression}`);
+    const state = await js(
+      "({size:[innerWidth,innerHeight],active:document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file).slice(0,20),notice:document.querySelector('.changes-notice')?.textContent,focus:document.activeElement?.outerHTML.slice(0,200),settled:Object.fromEntries(['diff-stream','diff-stream-hold','diff-stream-anchor','pr-header'].map(k=>[k,window.__gnosisSettled?.settled(k)])),body:document.body.innerText.slice(0,1500)})"
+    ).catch((error: unknown) => String(error));
+    throw Error(`Timed out: ${expression}\n${JSON.stringify(state)}`);
   };
-  /** Waits until `expression` reads the same over several frames in a row: what it reads has come to rest. */
-  const steady = async (expression: string, frames = 4) => {
-    const end = Date.now() + 15_000;
-    let last = JSON.stringify(await js(expression));
-    let same = 0;
-    while (same < frames) {
-      if (Date.now() > end) throw Error(`Never steady: ${expression}: ${last}`);
-      await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
-      const next = JSON.stringify(await js(expression));
-      same = next === last ? same + 1 : 0;
-      last = next;
-    }
+  /** Fonts loaded and no transition still running (an endless spinner does not count). */
+  const painted = () =>
+    wait(
+      "document.fonts.status==='loaded'&&document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
+  /** The diff stream has put its anchored line back in place and drawn its rows at their measured heights. */
+  const streamSettled = async () => {
+    await waitSettled(window.webContents, 'diff-stream-anchor');
+    await waitSettled(window.webContents, 'diff-stream-hold');
+    await waitSettled(window.webContents, 'diff-stream');
   };
   // The stream is virtualized, so each rendered row is checked by its index in the tree's file order.
   const assertStreamFollowsTree = async () => {
@@ -50,11 +52,11 @@ void app.whenReady().then(async () => {
     await window.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await wait(`innerWidth===${width} && innerHeight===${height}`);
   };
+  /** Clicks the button once it shows; what the click caused is waited for by the caller. */
   const click = async (label: string) => {
-    await js(
-      `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.textContent.trim()===${JSON.stringify(label)} || b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
-    );
-    await new Promise((r) => setTimeout(r, 40));
+    const find = `[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.textContent.trim()===${JSON.stringify(label)} || b.getAttribute('aria-label')===${JSON.stringify(label)})`;
+    await wait(`!!${find}`);
+    await js(`(()=>{const b=${find};b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
   };
   const shots = path.resolve('.impeccable/review/changes');
   fs.mkdirSync(shots, { recursive: true });
@@ -63,8 +65,7 @@ void app.whenReady().then(async () => {
     window.show();
     window.focus();
     await wait("document.visibilityState === 'visible'");
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 700));
+    await painted();
     fs.writeFileSync(path.join(shots, `${name}.png`), (await window.webContents.capturePage()).toPNG());
   };
   try {
@@ -95,7 +96,7 @@ void app.whenReady().then(async () => {
       }
     );
     await js(
-      `window.fileReads=[];window.manifestReads=[];window.generationCalls=[];const read=window.electronAPI.getPrChangeFile;window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);await new Promise(resolve=>setTimeout(resolve,200));return read(r)};const manifest=window.electronAPI.getPrChanges;window.electronAPI.getPrChanges=async(...args)=>{window.manifestReads.push(args);return manifest(...args)};window.electronAPI.startReview=async r=>window.generationCalls.push(r);void 0;`
+      `window.fileReads=[];window.manifestReads=[];window.generationCalls=[];const read=window.electronAPI.getPrChangeFile;window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);/* timing-ok: latency */await new Promise(resolve=>setTimeout(resolve,200));return read(r)};const manifest=window.electronAPI.getPrChanges;window.electronAPI.getPrChanges=async(...args)=>{window.manifestReads.push(args);return manifest(...args)};window.electronAPI.startReview=async r=>window.generationCalls.push(r);void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -115,13 +116,16 @@ void app.whenReady().then(async () => {
       await wait(`innerWidth===${width}`);
       await click('Summary');
       await wait("!!document.querySelector('.pr-overview-heading')?.checkVisibility()");
-      await steady(`[...document.querySelectorAll('.pr-summary-toolbar-inner,.pr-overview-heading,.pr-overview-heading h1,.pr-overview-tabs')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})`);
+      // The header shows the collapse its widths call for, and the scrollbar gutter is measured (components/PrSummary.tsx).
+      await waitSettled(window.webContents, 'pr-header');
+      await painted();
       const summaryFrame = await frame();
       await capture(`frame-summary-${width}`);
       await js("document.querySelector('.pr-summary-content').scrollTop=160");
       await click('Changes');
       if (width <= 700) await js("document.querySelector('.changes-toolbar button').click()");
       await wait("!!document.querySelector('.changes-file-tree')");
+      await waitSettled(window.webContents, 'pr-header');
       assert.deepEqual(
         await frame(),
         summaryFrame,
@@ -214,8 +218,7 @@ void app.whenReady().then(async () => {
     await wait("window.streamTop().layout==='split' && window.streamTop().split");
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffLayout==='split')");
     // The stream keeps its line in place across the re-render; read where it came to rest.
-    await waitSettled(window.webContents, 'diff-stream');
-    await steady('window.streamTop()');
+    await streamSettled();
     const afterSwitch = await js<typeof beforeSwitch>('window.streamTop()');
     assert.equal(afterSwitch.file, beforeSwitch.file, 'The same file stays in view');
     assert.equal(afterSwitch.active, beforeSwitch.active);
@@ -239,8 +242,7 @@ void app.whenReady().then(async () => {
     await pressKey('u');
     await wait("window.streamTop().layout==='unified' && !window.streamTop().split");
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffLayout==='unified')");
-    await waitSettled(window.webContents, 'diff-stream');
-    await steady('window.streamTop()');
+    await streamSettled();
     assert.equal(
       (await js<typeof beforeSwitch>('window.streamTop()')).line,
       beforeSwitch.line,
@@ -428,8 +430,8 @@ void app.whenReady().then(async () => {
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Up' });
     window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Up' });
     await wait('window.__upKeys===1');
-    // Read once the active file has held still, not after a fixed number of frames.
-    await steady("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent");
+    // The key was handled; read once the stream has placed the opened file and drawn its rows.
+    await streamSettled();
     assert.equal(
       await js("document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2').textContent"),
       'src/worker.ts',
@@ -504,20 +506,28 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.changes-toolbar button').click()");
     await capture('mobile');
     await viewport(1280, 800);
-    await js("window.electronAPI.checkPrChanges=async()=>({baseSha:'base-0',headSha:'new-head'});void 0");
+    await js(
+      "window.prChangeChecks=0;window.electronAPI.checkPrChanges=async()=>{window.prChangeChecks++;return {baseSha:'base-0',headSha:'new-head'}};void 0"
+    );
     window.show();
     window.focus();
     await wait("document.visibilityState==='visible'");
     await click('Summary');
     await wait("!document.querySelector('.pr-changes')?.checkVisibility()");
     await click('Changes');
-    await wait("document.querySelector('.changes-notice')?.textContent.includes('New commits')");
+    // The check has answered, its answer is shown, and the stream has come to rest on what it shows.
+    await wait("window.prChangeChecks>0 && !!document.querySelector('.changes-notice')?.textContent.includes('New commits')");
+    await waitSettled(window.webContents, 'diff-stream');
     // A single PR's files carry no commit chip any more (only a stack's combined view names PRs and commits): the
     // revision stays the shown one while the update waits to be asked for.
-    await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(
       await js("document.querySelector('.changes-notice')?.textContent.includes('New commits') ?? false"),
       true,
+      'The new commits wait to be asked for'
+    );
+    assert.equal(
+      await js("window.manifestReads.some(r=>r[2]?.revision?.headSha==='new-head')"),
+      false,
       'New commits never replace the displayed revision automatically'
     );
     await click('Update changes');
@@ -622,7 +632,7 @@ void app.whenReady().then(async () => {
       const original=await window.electronAPI.getPrChanges(member.url);
       const snapshot={...original,url:member.url,metadata:{...original.metadata,state:'open',merged:false,headSha:'large-changes-head'},files:Array.from({length:120},(_,i)=>({path:'src/file'+String(i).padStart(3,'0')+'.ts',status:'modified',additions:1,deletions:1,changeId:'large-changes-'+i,patch:'@@ -1 +1 @@\n-old\n+new'}))};
       const read=window.electronAPI.getPrChanges;
-      window.electronAPI.getPrChanges=async(url,...args)=>url===member.url ? (await new Promise(r=>setTimeout(r,100)),snapshot) : read(url,...args);
+      window.electronAPI.getPrChanges=async(url,...args)=>url===member.url ? (/* timing-ok: latency */await new Promise(r=>setTimeout(r,100)),snapshot) : read(url,...args);
       window.electronAPI.checkPrChanges=async()=>snapshot.metadata;
       window.largeReads=[];window.electronAPI.getPrChangeFile=async r=>{window.largeReads.push(r);throw Error('Unexpected full-content read')};
       window.electronAPI.createReviewComment=async r=>{window.pendingComment=r;await new Promise((resolve,reject)=>window.rejectComment=()=>reject(Error('Offline: retry your comment.')))};
@@ -631,10 +641,12 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('#large-stream-test .commit-stream-row[data-active=true]')?.dataset.file==='src/file119.ts'"
     );
-    // Room for an unexpected full-content read to start (a negative check), then the rows are counted once the stream
-    // has settled, not mid-measure.
-    await new Promise((r) => setTimeout(r, 700));
+    // The rows are counted once the stream has settled, not mid-measure. The active file's lines are drawn from its
+    // patch: by then any full-content read it would make has started (a negative check).
     await waitSettled(window.webContents, 'diff-stream');
+    await wait(
+      "window.deepAll('[data-line]',document.querySelector('#large-stream-test .commit-stream-row[data-active=true]')).length>0"
+    );
     assert.ok((await js<number>("document.querySelectorAll('#large-stream-test .commit-stream-row').length")) < 15);
     assert.deepEqual(await js('window.largeReads'), []);
     await js(

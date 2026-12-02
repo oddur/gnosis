@@ -63,7 +63,15 @@ if (accessed) throw new Error('Parent DOM leaked');`,
       webPreferences: { preload, sandbox: true, contextIsolation: true, nodeIntegration: false },
     });
     protectExplainerFrames(window);
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // Each way out the frame tries is seen and refused here, so the check waits for the attempts, not for time.
+    const attempts = { open: 0, navigate: 0 };
+    window.webContents.setWindowOpenHandler(() => {
+      attempts.open++;
+      return { action: 'deny' };
+    });
+    window.webContents.on('will-frame-navigate', (event) => {
+      if (event.url === url) attempts.navigate++;
+    });
     try {
       await window.loadURL('data:text/html,<html><body></body></html>');
       assert.equal(await window.webContents.executeJavaScript('window.electronAPI.hostMarker'), true);
@@ -81,21 +89,40 @@ if (accessed) throw new Error('Parent DOM leaked');`,
             explainer.javascript +
             `
 if (typeof window.electronAPI !== 'undefined') throw new Error('App preload leaked into the generated frame');
-fetch(${JSON.stringify(url)}).catch(() => {});
-const image = new Image(); image.src = ${JSON.stringify(url)};
+const probe = (kind, outcome) => parent.postMessage({ probe: kind, outcome }, '*');
+fetch(${JSON.stringify(url)}).then(() => probe('fetch', 'loaded'), () => probe('fetch', 'blocked'));
+const image = new Image(); image.onload = () => probe('image', 'loaded'); image.onerror = () => probe('image', 'blocked'); image.src = ${JSON.stringify(url)};
 window.open(${JSON.stringify(url)});
 setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
         },
         'sandbox-test'
       );
+      // A hang backstop: the frame says it is ready within a second or two.
       const ready: unknown = await window.webContents.executeJavaScript(`new Promise(resolve => {
         const frame = document.createElement('iframe'); frame.sandbox = 'allow-scripts';
-        addEventListener('message', e => { if (e.source === frame.contentWindow && e.data?.event === 'ready') resolve(true); });
+        window.probes = {};
+        addEventListener('message', e => {
+          if (e.source !== frame.contentWindow) return;
+          if (e.data?.event === 'ready') resolve(true);
+          if (e.data?.probe) window.probes[e.data.probe] = e.data.outcome;
+        });
         frame.srcdoc = ${JSON.stringify(html)}; document.body.append(frame);
-        setTimeout(() => resolve(false), 2000);
+        setTimeout(() => resolve(false), 30000);
       })`);
       assert.equal(ready, true);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Every attempt has an answer: the reads failed and the delayed navigation was seen (and refused). The sandbox
+      // blocks the popup in the renderer, so it may never reach the open handler; it would have been denied there too.
+      const answered = async () => {
+        const probes = (await window.webContents.executeJavaScript('window.probes')) as Record<string, string>;
+        return { probes, ...attempts, done: !!probes.fetch && !!probes.image && attempts.navigate > 0 };
+      };
+      for (let i = 0; !(await answered()).done; i++) {
+        if (i >= 300)
+          throw new Error(`The sandbox's attempts were not all answered: ${JSON.stringify(await answered())}`);
+        // timing-ok: poll
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.deepEqual((await answered()).probes, { fetch: 'blocked', image: 'blocked' });
       assert.equal(requests, 0, 'the sandbox cannot send data or navigate to a network endpoint');
     } finally {
       window.destroy();
@@ -115,21 +142,39 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
       };
       const document = buildExplainerDocument(tall, 'layout-test');
       await layoutWindow.loadURL('data:text/html,<body style="margin:0"></body>');
-      await layoutWindow.webContents.executeJavaScript(`{
+      // A hang backstop: the frame says it is ready within a second or two.
+      const layoutReady: unknown = await layoutWindow.webContents.executeJavaScript(`new Promise(resolve => {
         const frame = document.createElement('iframe');
         frame.sandbox = 'allow-scripts'; frame.style = 'width:100vw;height:100vh;border:0;display:block';
+        addEventListener('message', e => { if (e.source === frame.contentWindow && e.data?.event === 'ready') resolve(true); });
         frame.srcdoc = ${JSON.stringify(document)}; document.body.append(frame);
-      }`);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+        setTimeout(() => resolve(false), 30000);
+      })`);
+      assert.equal(layoutReady, true, 'the layout frame is ready');
       const frame = layoutWindow.webContents.mainFrame.frames.find((f) => f.url === 'about:srcdoc');
       assert.ok(frame);
+      /** Polls the frame until `expression` is true; a timeout says what the frame showed. */
+      const frameWait = async (expression: string) => {
+        for (let i = 0; i < 300; i++) {
+          if (await frame.executeJavaScript(expression)) return;
+          // timing-ok: poll
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        const state: unknown = await frame.executeJavaScript(
+          `({layout: document.documentElement.dataset.explainerLayout, size: [innerWidth, innerHeight], state: document.getElementById('state')?.textContent})`
+        );
+        throw new Error(`Layout frame timed out: ${expression}\n${JSON.stringify(state)}`);
+      };
+      /** The explainer has fitted its drawing for this size and mode (lib/explainer-document.ts). */
+      const fitted = (width: number, height: number, fit: boolean) =>
+        frameWait(`document.documentElement.dataset.explainerLayout === '${width}:${height}:${fit}'`);
       for (const [width, height] of [
         [1600, 700],
         [1050, 550],
         [800, 450],
       ]) {
         layoutWindow.setContentSize(width, height);
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        await fitted(width, height, true);
         const metrics = (await frame.executeJavaScript(`({
           height: innerHeight, scrollHeight: document.documentElement.scrollHeight,
           width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
@@ -155,11 +200,13 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
         await layoutWindow.webContents.executeJavaScript(
           `document.querySelector('iframe').contentWindow.postMessage({type:'gnosis-explainer-control', token:'layout-test', command:${JSON.stringify(command)}}, '*')`
         );
-        await new Promise((resolve) => setTimeout(resolve, 100));
       };
       await command('step');
+      await frameWait(`document.getElementById('state').textContent === '2 items waiting'`);
       await command('actual-size');
+      await fitted(800, 450, false);
       await command('fit');
+      await fitted(800, 450, true);
       assert.equal(
         await frame.executeJavaScript('document.getElementById("state").textContent'),
         '2 items waiting',
@@ -187,9 +234,11 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
     async function waitFor(expression: string) {
       for (let i = 0; i < 50; i++) {
         if (await ui.webContents.executeJavaScript(expression)) return;
+        // timing-ok: poll
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      throw new Error('UI check timed out: ' + expression);
+      const text: unknown = await ui.webContents.executeJavaScript('document.body.innerText.slice(0, 2000)');
+      throw new Error(`UI check timed out: ${expression}\n${String(text)}`);
     }
     const button = (text: string) =>
       `[...document.querySelectorAll('button')].find(b => b.textContent.trim() === ${JSON.stringify(text)})`;
@@ -199,12 +248,19 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
       const frame = ui.webContents.mainFrame.frames.find((f) => f.url === 'about:srcdoc');
       assert.ok(frame);
       assert.equal(await frame.executeJavaScript('document.getElementById("state").textContent'), '3 items waiting');
+      // The buttons reach the frame as messages; each step's text is what the frame shows once it has handled one.
+      const frameState = async (expected: string) => {
+        for (let i = 0; i < 100; i++) {
+          if ((await frame.executeJavaScript('document.getElementById("state").textContent')) === expected) return;
+          // timing-ok: poll
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        assert.equal(await frame.executeJavaScript('document.getElementById("state").textContent'), expected);
+      };
       await ui.webContents.executeJavaScript(`${button('Step')}.click()`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      assert.equal(await frame.executeJavaScript('document.getElementById("state").textContent'), '2 items waiting');
+      await frameState('2 items waiting');
       await ui.webContents.executeJavaScript(`${button('Reset')}.click()`);
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      assert.equal(await frame.executeJavaScript('document.getElementById("state").textContent'), '3 items waiting');
+      await frameState('3 items waiting');
       await ui.webContents.executeJavaScript(`${button('Play')}.click()`);
       await waitFor(`!!${button('Pause')}`);
       await ui.webContents.executeJavaScript(`${button('Pause')}.click()`);
