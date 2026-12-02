@@ -119,6 +119,7 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
       for (let i = 0; !(await answered()).done; i++) {
         if (i >= 300)
           throw new Error(`The sandbox's attempts were not all answered: ${JSON.stringify(await answered())}`);
+        // timing-ok: poll
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.deepEqual((await answered()).probes, { fetch: 'blocked', image: 'blocked' });
@@ -156,6 +157,7 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
       const frameWait = async (expression: string) => {
         for (let i = 0; i < 300; i++) {
           if (await frame.executeJavaScript(expression)) return;
+          // timing-ok: poll
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         const state: unknown = await frame.executeJavaScript(
@@ -232,6 +234,7 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
     async function waitFor(expression: string) {
       for (let i = 0; i < 50; i++) {
         if (await ui.webContents.executeJavaScript(expression)) return;
+        // timing-ok: poll
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
       const text: unknown = await ui.webContents.executeJavaScript('document.body.innerText.slice(0, 2000)');
@@ -249,6 +252,7 @@ setTimeout(() => { location.href = ${JSON.stringify(url)}; }, 20);`,
       const frameState = async (expected: string) => {
         for (let i = 0; i < 100; i++) {
           if ((await frame.executeJavaScript('document.getElementById("state").textContent')) === expected) return;
+          // timing-ok: poll
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
         assert.equal(await frame.executeJavaScript('document.getElementById("state").textContent'), expected);

@@ -22,6 +22,7 @@ void app.whenReady().then(async () => {
   const wait = async (condition: string) => {
     for (let i = 0; i < 180; i++) {
       if (await js(condition)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     const state = await js(
@@ -77,6 +78,7 @@ void app.whenReady().then(async () => {
       if (inner) await inner.executeJavaScript(cache).catch(() => undefined);
       if (await js("document.querySelector('.diagram-inspector h3')?.textContent==='Revision cache'")) break;
       if (i >= 180) await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Revision cache'");
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     await click('Explore diagram');

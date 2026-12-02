@@ -49,6 +49,7 @@ void app.whenReady().then(async () => {
     waitingOn = code.slice(0, 400);
     for (let n = 0; n < 400; n++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 30));
     }
     throw Error(
@@ -84,6 +85,7 @@ void app.whenReady().then(async () => {
   };
   const click = async (label: string) => {
     if (RESET_ITEMS.includes(label) && !(await js<boolean>(`!!(${visibleButton(label)})`))) {
+      // timing-ok: poll
       for (let n = 0; n < 200 && !(await resetItem(label)); n++) await new Promise((r) => setTimeout(r, 30));
       // Found and clicked in one step, reopening the menu if it closed. An item can leave between two steps: an
       // autosave changes the draft, its verdict key with it, and until that check is back the reset point is the
@@ -112,6 +114,7 @@ void app.whenReady().then(async () => {
       expected instanceof RegExp ? expected.test(String(value)) : isDeepStrictEqual(value, expected);
     for (let n = 0; n < 400; n++) {
       if (matches(await read())) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 30));
     }
     if (expected instanceof RegExp) assert.match(String(await read()), expected, message);
@@ -190,6 +193,7 @@ void app.whenReady().then(async () => {
     const layout = `JSON.stringify([innerWidth,innerHeight,...[...document.querySelectorAll('.conflict-workspace,.restack-review,.app-toast')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})])`;
     let last = await js<string>(layout);
     for (let same = 0, n = 0; same < 3 && n < 200; n++) {
+      // timing-ok: poll
       await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
       const next = await js<string>(layout);
       same = next === last ? same + 1 : 0;
@@ -282,7 +286,7 @@ void app.whenReady().then(async () => {
       window.electronAPI.onConflictTypeCheckChanged=cb=>{window.typeCheckListeners.push(cb);return()=>{window.typeCheckListeners=window.typeCheckListeners.filter(x=>x!==cb);};};
       window.electronAPI.conflictResolution=async req=>{
         window.conflictCalls.push(req);const s=window.conflictFixture;
-        if(req.kind==='open'){if(window.failOpen)throw Error(window.failOpen);if(window.slowOpen)await new Promise(r=>setTimeout(r,window.slowOpen));return {session:structuredClone(s)};}
+        if(req.kind==='open'){if(window.failOpen)throw Error(window.failOpen);if(window.slowOpen)/* timing-ok: latency */await new Promise(r=>setTimeout(r,window.slowOpen));return {session:structuredClone(s)};}
         // As the service does: a save from an earlier version lands while its file is the one it started from.
         if(['save','edit-file','undo-edit-file','accept-edit-file'].includes(req.kind)&&req.base!==undefined){if(s.status==='published')throw Error(window.refusals.pushed);if(req.version>s.version)throw Error(window.stale);const f=s.files.find(f=>f.path===req.path);if(!f)throw Error(window.refusals.left);const r=window.rev(f);if(r!==req.base)throw Error(r.split('.')[0]===req.base.split('.')[0]?window.refusals.changed:window.refusals.conflicts);}
         else if(req.version!==s.version)throw Error('The saved resolution changed. Reopen the workspace before continuing.');
@@ -1911,6 +1915,7 @@ void app.whenReady().then(async () => {
       js<string[]>(
         `[...document.querySelectorAll('.conflict-compare-diff[data-compare=${mode}] diffs-container')].flatMap(h=>[...(h.shadowRoot?.querySelectorAll('[data-line][data-conflict-label]')??[])]).map(r=>r.dataset.conflictSide+' '+r.dataset.conflictLabel)`
       );
+    // timing-ok: poll
     for (let n = 0; n < 200 && (await namedSides('pr')).length < 2; n++) await new Promise((r) => setTimeout(r, 30));
     assert.deepEqual((await namedSides('pr')).slice(0, 2), ['pr PR', 'base main']);
     // Lines revealed in PR survive a round trip through main and both (#486): each mode keeps its reveals for the
@@ -1963,6 +1968,7 @@ void app.whenReady().then(async () => {
       'The legend keeps its order and tints in every mode'
     );
     // Against main the diff shows main's lines first; they keep main's tint and name, the PR's keep the PR's.
+    // timing-ok: poll
     for (let n = 0; n < 200 && (await namedSides('main')).length < 2; n++) await new Promise((r) => setTimeout(r, 30));
     assert.deepEqual((await namedSides('main')).slice(0, 2), ['base main', 'pr PR']);
     // Main keeps its own reveals across a round trip too (#486), apart from PR's: they are lines of another version.

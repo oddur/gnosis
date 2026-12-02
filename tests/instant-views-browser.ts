@@ -32,6 +32,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string, tries = 400) => {
     for (let i = 0; i < tries; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     const state = await js(`({reads:window.instantViews?.reads.slice(-25).map(r=>[r.name,r.mode,r.url?.split('/').pop(),Math.round(performance.now()-r.at)]),

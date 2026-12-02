@@ -15,6 +15,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 300) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error(`Timed out: ${expression}\nLayout: ${await js<string>(layout).catch(String)}`);
@@ -30,6 +31,7 @@ void app.whenReady().then(async () => {
     let last = '';
     for (let same = 0; same < 3; ) {
       if (Date.now() > deadline) throw Error(`The layout kept changing ${label}: ${last}`);
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
       const now = await js<string>(layout);
       same = now === last ? same + 1 : 0;
@@ -40,6 +42,7 @@ void app.whenReady().then(async () => {
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`
     );
+  // timing-ok: measure
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   let lastFind: Electron.Result | undefined;
   const find = (text: string) =>
@@ -327,6 +330,7 @@ void app.whenReady().then(async () => {
         const now = await js<string>(`JSON.stringify([...document.querySelectorAll('[data-explanation-section]')].map(e=>Math.round(e.getBoundingClientRect().height)))`);
         still = now === last ? still + 1 : 0;
         last = now;
+        // timing-ok: poll
         await new Promise((r) => setTimeout(r, 100));
       }
       const sizesBefore = await js<string>(sizes);

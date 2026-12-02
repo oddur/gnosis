@@ -18,6 +18,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string, tries = 200) => {
     for (let i = 0; i < tries; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 25));
     }
     throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);

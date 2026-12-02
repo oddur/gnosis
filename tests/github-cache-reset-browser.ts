@@ -15,6 +15,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 150; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 30));
     }
     const state = await js(

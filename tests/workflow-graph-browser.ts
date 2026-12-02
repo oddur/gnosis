@@ -35,6 +35,7 @@ void app
       const end = Date.now() + 60000;
       while (Date.now() < end) {
         if (await js(code)) return;
+        // timing-ok: poll
         await new Promise((r) => setTimeout(r, 80));
       }
       await capture('failure', false).catch(() => {});

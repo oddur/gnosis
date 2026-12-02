@@ -15,6 +15,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 150; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     const state = await js(
@@ -145,6 +146,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; ; i++) {
       if (Math.abs((await js<number>('innerWidth')) * 2 - win.getContentSize()[0]) <= 2) break;
       if (i >= 150) throw Error(`The page never took the window's width at zoom 2: ${await js<number>('innerWidth')} for ${win.getContentSize()[0]}`);
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     // An instant scroll, whatever the list's scroll-behavior: the author is in place when it returns.

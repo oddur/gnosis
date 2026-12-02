@@ -15,6 +15,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     // The state the timeout leaves, so the CI log alone explains it.
@@ -322,7 +323,7 @@ void app.whenReady().then(async () => {
       window.chatRequests=[];window.electronAPI.onChatProgress=callback=>{window.chatProgress=callback};window.electronAPI.offChatProgress=()=>{window.chatProgress=undefined};
       window.electronAPI.sendSlideChat=request=>{window.chatRequests.push(request);return new Promise((resolve,reject)=>{window.chatFinish=resolve;window.chatFail=reject})};
       window.failDiffSave=false;const savePreferences=window.electronAPI.savePreferences;
-      window.electronAPI.savePreferences=async prefs=>{await new Promise(r=>setTimeout(r,30));if(window.failDiffSave)throw Error('Disk full');return savePreferences(prefs)};
+      window.electronAPI.savePreferences=async prefs=>{/* timing-ok: latency */await new Promise(r=>setTimeout(r,30));if(window.failDiffSave)throw Error('Disk full');return savePreferences(prefs)};
 
     })()`);
     await click('Review queue');

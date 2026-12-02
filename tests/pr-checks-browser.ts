@@ -21,6 +21,7 @@ void app.whenReady().then(async () => {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error(

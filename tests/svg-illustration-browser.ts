@@ -35,6 +35,7 @@ void app.whenReady().then(async () => {
   const wait = async (condition: string) => {
     for (let i = 0; i < 160; i++) {
       if (await js(condition)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     const state = await js(
@@ -66,6 +67,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < 160; i++) {
       const frames = win.webContents.mainFrame.frames.filter((f) => !f.detached);
       if (frames.length === 1 && frames[0].url === 'about:srcdoc') return frames[0];
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error('Timed out waiting for a single live illustration frame');
@@ -80,6 +82,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < 160; i++) {
       value = await innerJs(code);
       if (check(value)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error(`Timed out in the illustration frame: ${label}; last ${code} was ${String(value).slice(0, 500)}`);

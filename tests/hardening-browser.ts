@@ -36,6 +36,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string) => {
     for (let i = 0; i < 120; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw new Error(`Timed out: ${expression}\nPage: ${await pageState()}`);
@@ -80,7 +81,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{
       window.savedPrefs=structuredClone(await window.electronAPI.loadPreferences());window.saveCount=0;window.savesPending=0;window.failSave=false;window.failLoad=false;
       window.electronAPI.loadPreferences=async()=>{if(window.failLoad)throw Error('Read failed');return structuredClone(window.savedPrefs)};
-      window.electronAPI.savePreferences=async prefs=>{window.saveCount++;window.savesPending++;try{await new Promise(r=>setTimeout(r,60));if(window.failSave)throw Error('Disk full');window.savedPrefs=structuredClone(prefs)}finally{window.savesPending--}};
+      window.electronAPI.savePreferences=async prefs=>{window.saveCount++;window.savesPending++;try{/* timing-ok: latency */await new Promise(r=>setTimeout(r,60));if(window.failSave)throw Error('Disk full');window.savedPrefs=structuredClone(prefs)}finally{window.savesPending--}};
     })()`);
     await click('Open settings');
     await wait('!!document.querySelector(\'[aria-label="Automatic briefings"]\')');

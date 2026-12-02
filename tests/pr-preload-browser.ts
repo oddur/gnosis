@@ -14,6 +14,7 @@ void app.whenReady().then(async () => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     const state = await js(
@@ -37,7 +38,7 @@ void app.whenReady().then(async () => {
     // Let discovery prepare the queue before opening either inspection tab.
     await js(`(async()=>{window.inspection=(await import('/lib/inspection-cache.ts')).inspectionData;await window.inspection.flush();window.inspectionReads=[];
       for(const name of ['getPrChanges','getPrCommits','getPrChangeFile','getCommitComparison']) {
-        const original=window.electronAPI[name];window.electronAPI[name]=async(...args)=>{window.inspectionReads.push({name,args});await new Promise(r=>setTimeout(r,250));return original(...args)};
+        const original=window.electronAPI[name];window.electronAPI[name]=async(...args)=>{window.inspectionReads.push({name,args});/* timing-ok: latency */await new Promise(r=>setTimeout(r,250));return original(...args)};
       }
       window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];
       window.loadingFlashes=[];new MutationObserver(()=>{if([...document.querySelectorAll('.changes-loading,.commits-loading')].some(e=>{const r=e.getBoundingClientRect(),p=e.closest('.commit-diff-stream')?.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>Math.max(0,p?.top??0)&&r.top<Math.min(innerHeight,p?.bottom??innerHeight)}))window.loadingFlashes.push(document.body.innerText)}).observe(document.body,{subtree:true,childList:true});

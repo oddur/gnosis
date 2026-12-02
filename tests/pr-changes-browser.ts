@@ -18,6 +18,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     const state = await js(
@@ -95,7 +96,7 @@ void app.whenReady().then(async () => {
       }
     );
     await js(
-      `window.fileReads=[];window.manifestReads=[];window.generationCalls=[];const read=window.electronAPI.getPrChangeFile;window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);await new Promise(resolve=>setTimeout(resolve,200));return read(r)};const manifest=window.electronAPI.getPrChanges;window.electronAPI.getPrChanges=async(...args)=>{window.manifestReads.push(args);return manifest(...args)};window.electronAPI.startReview=async r=>window.generationCalls.push(r);void 0;`
+      `window.fileReads=[];window.manifestReads=[];window.generationCalls=[];const read=window.electronAPI.getPrChangeFile;window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);/* timing-ok: latency */await new Promise(resolve=>setTimeout(resolve,200));return read(r)};const manifest=window.electronAPI.getPrChanges;window.electronAPI.getPrChanges=async(...args)=>{window.manifestReads.push(args);return manifest(...args)};window.electronAPI.startReview=async r=>window.generationCalls.push(r);void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -623,7 +624,7 @@ void app.whenReady().then(async () => {
       const original=await window.electronAPI.getPrChanges(member.url);
       const snapshot={...original,url:member.url,metadata:{...original.metadata,state:'open',merged:false,headSha:'large-changes-head'},files:Array.from({length:120},(_,i)=>({path:'src/file'+String(i).padStart(3,'0')+'.ts',status:'modified',additions:1,deletions:1,changeId:'large-changes-'+i,patch:'@@ -1 +1 @@\n-old\n+new'}))};
       const read=window.electronAPI.getPrChanges;
-      window.electronAPI.getPrChanges=async(url,...args)=>url===member.url ? (await new Promise(r=>setTimeout(r,100)),snapshot) : read(url,...args);
+      window.electronAPI.getPrChanges=async(url,...args)=>url===member.url ? (/* timing-ok: latency */await new Promise(r=>setTimeout(r,100)),snapshot) : read(url,...args);
       window.electronAPI.checkPrChanges=async()=>snapshot.metadata;
       window.largeReads=[];window.electronAPI.getPrChangeFile=async r=>{window.largeReads.push(r);throw Error('Unexpected full-content read')};
       window.electronAPI.createReviewComment=async r=>{window.pendingComment=r;await new Promise((resolve,reject)=>window.rejectComment=()=>reject(Error('Offline: retry your comment.')))};
