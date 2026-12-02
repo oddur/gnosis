@@ -96,7 +96,8 @@ void test('Python, Go and Java', () => {
       patch('@@ -1,6 +1,6 @@', ' public class Store {', '     public void reset(int n) {', '-        n = 1;', '+        n = 2;', '     }', ' }'),
       'src/Store.java'
     ),
-    ['class:Store>method:reset@after:2']
+    ['class:Store>method:reset@after:2', 'class:Store@after:1~'],
+    'In Java the type named for the file holds every change'
   );
   assert.equal(definitionOn('        return compute(x);', 'java'), undefined, 'A statement is no method');
 });
@@ -133,7 +134,7 @@ void test('constants in each language, top level only', () => {
     ['property:LIMIT@after:1', 'function:run@after:2'],
     'A Python module-level name, not a local'
   );
-  assert.deepEqual(defs(patch('@@ -1,2 +1,2 @@', ' public class A {', '-    public static final int LIMIT = 1;', '+    public static final int LIMIT = 2;'), 'A.java'), ['class:A>property:LIMIT@after:2']);
+  assert.deepEqual(defs(patch('@@ -1,2 +1,2 @@', ' public class A {', '-    public static final int LIMIT = 1;', '+    public static final int LIMIT = 2;'), 'A.java'), ['class:A>property:LIMIT@after:2', 'class:A@after:1~']);
 });
 
 void test('a change in a method the patch does not name is an unknown member of its type', () => {
@@ -183,18 +184,19 @@ void test('C#: Allman braces, expression-bodied properties, static helpers, doc 
     'class:SeedlingAnimator>method:TaskVariationRange@after:15',
     'class:SeedlingAnimator>property:LoopStateFallback@after:20',
     'class:SeedlingAnimator>method:Find@after:24',
+    'class:SeedlingAnimator@after:10~',
   ]);
   assert.deepEqual(
     defs(
       patch('@@ -1,8 +1,8 @@', ' public static class SeedlingAnimationUtils', ' {', '     public static bool PlaysClipOf(Animator animator, string clip)', '     {', '-        return false;', '+        return animator.HasState(0, clip.GetHashCode());', '     }', ' }'),
       'Assets/Seedling/SeedlingAnimationUtils.cs'
     ),
-    ['class:SeedlingAnimationUtils>method:PlaysClipOf@after:3']
+    ['class:SeedlingAnimationUtils>method:PlaysClipOf@after:3', 'class:SeedlingAnimationUtils@after:1~']
   );
   assert.deepEqual(
     defs(patch('@@ -40,3 +40,3 @@ public class SeedlingVisualizerClientSystem', '         [Inject]', '-        /// <summary>Old.</summary>', '+        /// <summary>New.</summary>'), 'a.cs'),
-    [],
-    'A doc comment or attribute change makes no unknown member'
+    ['class:a@after:40~'],
+    'A doc comment or attribute change makes no unknown member (only the type named for the file holds the change)'
   );
   assert.equal(definitionOn('            return controller.ActionType;', 'csharp'), undefined);
   assert.equal(definitionOn('            var f = () => 1;', 'csharp'), undefined);

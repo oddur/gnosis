@@ -1,6 +1,6 @@
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import type { OutlineSide } from './tree-symbol-paths';
-import { OVERLOADS, type SymbolDefinition, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
+import { OVERLOADS, typeFileMatches, type SymbolDefinition, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
 import { definitionOn } from './patch-symbols';
 import { diffOutline } from './diff-outlines';
 
@@ -344,10 +344,6 @@ function enclosingType(side: OutlineSide | undefined, line: number): string | un
   return found?.name;
 }
 
-/** Languages that can call each other's members: TypeScript and JavaScript are one. */
-const languageFamily = (language: SyntaxLanguage | undefined) =>
-  language === 'tsx' || language === 'javascript' ? 'typescript' : language;
-
 const withoutExtension = (path: string) => path.replace(/\.[^./]+$/, '');
 const member = (definition: SymbolDefinition) =>
   definition.kind === 'method' || (!!definition.owner && TYPE_KINDS.has(definition.owner.kind));
@@ -403,23 +399,30 @@ function resolveIn(
   if (qualified) {
     if (resolver.unread?.(name) ?? !resolver.complete) return undefined;
     const inPr = found.filter((definition) => definition.target.url === file.url);
-    // Types of this file's language with a changed member the patches do not name: any could hold this name.
-    const family = languageFamily(language);
-    const unknown = (resolver.unknownMembers ?? []).filter(
-      (one) => one.url === file.url && languageFamily(syntaxLanguage(one.path)) === family
-    );
+    // Changed members the patches do not name (lib/patch-symbols.ts `unknown`): each could only be a member of its own
+    // type, in its own file.
+    const unknown = (resolver.unknownMembers ?? []).filter((one) => one.url === file.url);
     // `self.run()`, `this.run()`: the type around the row, as its own file's outline says.
     const owner = qualifier && SELF.has(qualifier) ? enclosingType(exact, place.line) : qualifier;
-    // An owner written as the qualifier (`Store.load`, `Limits.MAX`), or the row's own: its members, properties too.
-    const owned = inPr.filter((definition) => owner !== undefined && definition.owner?.name === owner);
+    // An owner written as the qualifier (`Store.load`, `Limits.MAX`), or the row's own: its members, properties too. In
+    // C# and Java, a type is its file: `Utils.PlaysClipOf` finds PlaysClipOf in Utils.cs when the patch showed no class.
+    let owned = inPr.filter((definition) => owner !== undefined && definition.owner?.name === owner);
+    if (!owned.length && owner !== undefined)
+      owned = inPr.filter((definition) => !definition.owner && typeFileMatches(definition.target.path, owner));
     if (owned.length) {
-      if (unknown.some((one) => one.owner === undefined || (one.owner === owner && OVERLOADS.test(one.path)))) return undefined;
+      if (unknown.some((one) => one.owner === owner && OVERLOADS.test(one.path))) return undefined;
       return unique(owned);
     }
     if (qualifier && /^[A-Z]/.test(qualifier) && qualifier !== 'Self') return undefined;
-    // A value's member (`obj.flush()`, `self.run()`): the one method of that name, if no unnamed member could be it.
-    if (unknown.length) return undefined;
-    return unique(inPr.filter((definition) => member(definition) || definition.owner?.kind === 'module'));
+    // A value's member (`obj.flush()`, `self.run()`): the one method of that name, unless its own file has a changed
+    // member the patch does not name, which could be another of that name.
+    // A C# or Java field or property whose class the patch did not show is a member all the same: those languages have
+    // nothing outside a type.
+    const typeMember = (definition: SymbolDefinition) =>
+      definition.kind === 'property' && !definition.owner && /\.(?:cs|java)$/.test(definition.target.path);
+    const target = unique(inPr.filter((definition) => member(definition) || typeMember(definition) || definition.owner?.kind === 'module'));
+    if (target && unknown.some((one) => one.path === target.path)) return undefined;
+    return target;
   }
   // A bare name needs what its own file defines and binds: the file is on screen, so its outline comes; until then
   // nothing links, and then always the same target. A removed line in a file read on its new side only: that side's

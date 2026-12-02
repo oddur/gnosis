@@ -329,7 +329,7 @@ void test('the names in a row that go somewhere, with where', () => {
   assert.deepEqual(resolvableIn(links, 'flush();', { path: 'src/tasks.ts', line: 2, side: 'after', headSha: 'other' }), [], 'Not at another head');
 });
 
-void test('a member whose name an unnamed changed member could share does not link', () => {
+void test('an unnamed changed member blocks only what it could be: its own type, its own file', () => {
   const fromPatch = (path: string, rows: string[]): SymbolLinkFile => ({ key: path, url: URL_A, headSha: HEAD, path, definitions: patchDefinitions(rows.join('\n'), path) });
   const market = fromPatch('src/market.rs', ['@@ -1,4 +1,4 @@', ' impl Market {', '     pub fn send(&self) {', '-        1', '+        2']);
   // Broker's changed method sits far below its signature: the patch shows only `impl Broker {` in the header.
@@ -344,9 +344,19 @@ void test('a member whose name an unnamed changed member could share does not li
   assert.equal(at(known, 'm'), 'impl:Market>method:send', 'With every changed member named, the one send');
   const doubt = createSymbolResolver([market, broker, orders], true);
   assert.deepEqual(doubt.unknownMembers, [{ owner: 'Broker', path: 'src/broker.rs', url: URL_A }]);
-  assert.equal(at(doubt, 'm'), undefined, 'Broker may have changed a send of its own');
+  assert.equal(at(doubt, 'm'), 'impl:Market>method:send', 'Broker’s unnamed change, in another file, blocks nothing here');
   assert.equal(at(doubt, 'Market'), 'impl:Market>method:send', 'The owner written decides; Rust has no overloads');
-  assert.equal(doubt.resolve('send'), undefined, 'Text: a bare method name is in doubt too');
+  assert.equal(doubt.resolve('send')?.id, 'impl:Market>method:send', 'Text alike');
+  // An unnamed change in market.rs itself, beside send: another send there is possible.
+  const sameFile = fromPatch('src/market.rs', [
+    '@@ -1,4 +1,4 @@', ' impl Market {', '     pub fn send(&self) {', '-        1', '+        2',
+    '@@ -80,3 +80,3 @@ impl Market {', '         let y = 1;', '-        y', '+        y + 1',
+  ]);
+  const near = createSymbolResolver([sameFile, orders], true);
+  assert.deepEqual(near.unknownMembers, [{ owner: 'Market', path: 'src/market.rs', url: URL_A }]);
+  assert.equal(at(near, 'm'), undefined, 'A value’s send, with an unnamed change in its own file');
+  assert.equal(near.resolve('send'), undefined, 'Text alike');
+  assert.equal(at(near, 'Market'), 'impl:Market>method:send', 'Named by its owner, in a language without overloads');
   // `self.send()` inside `impl Market`: the row's own file says whose self it is.
   const inner: SymbolLinkFile = {
     ...fromPatch('src/market/more.rs', ['@@ -1,4 +1,4 @@', ' impl Market {', '     fn other(&self) {', '-        1;', '+        self.send();']),
@@ -356,13 +366,123 @@ void test('a member whose name an unnamed changed member could share does not li
     resolveDiffIdentifier(resolver, { name: 'send', qualified: true, qualifier: 'self' }, { path: 'src/market/more.rs', line: 3, side: 'after', headSha: HEAD, text: '        self.send();' })?.id;
   assert.equal(selfCall(createSymbolResolver([market, broker, inner], true)), 'impl:Market>method:send', 'self is a Market');
   assert.equal(doubt.resolve('Market.send')?.id, 'impl:Market>method:send');
-  // An unnamed member in another language cannot be called from Rust.
   const script = fromPatch('src/store.ts', ['@@ -40,3 +40,3 @@ export class Store {', '     const x = 1;', '-    return x;', '+    return x + 1;']);
   assert.equal(at(createSymbolResolver([market, script, orders], true), 'm'), 'impl:Market>method:send');
   // Where one type can overload a name, a known member of an owner with an unnamed one is in doubt.
   const flush = fromPatch('src/flush.ts', ['@@ -1,4 +1,4 @@', ' export class Store {', '   flush() {', '-    return 1;', '+    return 2;']);
   const overloads = createSymbolResolver([flush, script], true);
   assert.equal(overloads.resolve('Store.flush'), undefined, 'Store may have changed another flush');
+});
+
+void test('a C# PR shaped like a Unity animation change: every changed name links, and no unknown member', () => {
+  // Synthetic patches in the shapes of a real five-file C# PR: members whose class line is far above the hunk, a hunk
+  // header naming a nested struct that closed before it, a doc-comment-only change, a field with no value, a static
+  // helper in a class named for its file.
+  const fromPatch = (path: string, rows: string[]): SymbolLinkFile => ({ key: path, url: URL_A, headSha: HEAD, path, definitions: patchDefinitions(rows.join('\n'), path) });
+  const animator = fromPatch('Runtime/SeedlingAnimator.cs', [
+    '@@ -188,6 +188,8 @@ private struct AnimQueue {',
+    ' ',
+    '         public float ActionWeight => controller.ActionWeight;',
+    ' ',
+    '+        internal int ActionType => controller.ActionType;',
+    '+',
+    '         public SeedlingAnimator(Animator animator,',
+    '                 Transform[] joints) {',
+    '@@ -330,9 +332,13 @@ public void LoopState(in AnimatorState value, bool skipPrePhase = false) {',
+    '             this.skipPrePhase = skipPrePhase;',
+    '         }',
+    ' ',
+    '-        /// Sets the loop target.',
+    '+        /// Sets the loop target without a pending single play.',
+    '         public void LoopStateFallback(in AnimatorState value) {',
+    '             targetLoopState = value;',
+    '         }',
+    ' ',
+    '+        internal AnimationRange TaskVariationRange(in AnimatorState state) {',
+    '+            return GetRange(animations, in state);',
+    '+        }',
+    '+',
+    '         public void Refresh(float dT) {',
+  ]);
+  const utils = fromPatch('Runtime/Util/SeedlingAnimationUtils.cs', [
+    '@@ -36,6 +36,13 @@ public static float ActionPhaseWeight(SeedlingAnimator animator) {',
+    '             return Weight(animator);',
+    '         }',
+    ' ',
+    '+        /// Whether the clip that plays now is one of the given state.',
+    '+        public static bool PlaysClipOf(SeedlingAnimator animator, in AnimatorState state) {',
+    '+            int actionType = animator.ActionType;',
+    '+            return animator.TaskVariationRange(in state).Contains(actionType);',
+    '+        }',
+    '+',
+    '         /// 0 to 1 through the pre phase.',
+  ]);
+  const behavior = fromPatch('Client/SeedlingVisualizerClientBehavior.cs', [
+    '@@ -40,6 +40,7 @@ public sealed class SeedlingVisualizerClientBehavior : Behaviour {',
+    '         private SeedlingAnimator animator;',
+    '         private int lastAction;',
+    '+        private bool stopAudioOnNextAction;',
+    ' ',
+    '         public void Init() {',
+    '@@ -196,6 +197,20 @@ public void LoopAnimationState(in AnimatorState state) {',
+    '             animator.LoopState(state);',
+    '         }',
+    ' ',
+    '+        public void RetargetLoopAnimationState(in AnimatorState state) {',
+    '+            if (SeedlingAnimationUtils.PlaysClipOf(animator, in state)) {',
+    '+                animator.LoopStateFallback(state);',
+    '+            }',
+    '+        }',
+    '+',
+    '+        private void OnNewActionStarted() {',
+    '+            stopAudioOnNextAction = false;',
+    '+        }',
+    '+',
+  ]);
+  const system = fromPatch('Client/SeedlingVisualizerClientSystem.cs', [
+    '@@ -584,6 +584,9 @@ public void OnAnimStateUpdate(EntityContext ctx, AnimState state) {',
+    '-                if (!itemOnly) {',
+    '+                if (itemOnly) {',
+    '+                    instance.behavior.RetargetLoopAnimationState(CreateAnimState(instance.animation));',
+    '+                } else {',
+  ]);
+  const tests = fromPatch('Editor/Tests/SeedlingAnimationUtilsTests.cs', [
+    '@@ -85,5 +89,14 @@ public void PhaseWeight_RampsIn() {',
+    '+        private sealed class ChopRig : IDisposable {',
+    '+            private readonly GameObject rig = new("rig");',
+    '+            private readonly AnimationClip clip = new();',
+    '+            public SeedlingAnimator Animator { get; }',
+    '+            public ChopRig() {',
+    '+                clip.SetCurve("", typeof(Transform), "x", null);',
+    '+            }',
+    '+        }',
+  ]);
+  const resolver = createSymbolResolver([animator, utils, behavior, system, tests], true);
+  assert.deepEqual(resolver.unknownMembers, [], 'Nothing the patches show is an unnamed member');
+  const text = Object.fromEntries(
+    ['SeedlingAnimationUtils.PlaysClipOf', 'PlaysClipOf', 'RetargetLoopAnimationState', 'TaskVariationRange', 'LoopStateFallback', 'OnNewActionStarted', 'ActionType'].map(
+      (name) => [name, resolver.resolve(name)?.path ?? null]
+    )
+  );
+  assert.deepEqual(text, {
+    'SeedlingAnimationUtils.PlaysClipOf': 'Runtime/Util/SeedlingAnimationUtils.cs',
+    PlaysClipOf: 'Runtime/Util/SeedlingAnimationUtils.cs',
+    RetargetLoopAnimationState: 'Client/SeedlingVisualizerClientBehavior.cs',
+    TaskVariationRange: 'Runtime/SeedlingAnimator.cs',
+    LoopStateFallback: 'Runtime/SeedlingAnimator.cs',
+    OnNewActionStarted: 'Client/SeedlingVisualizerClientBehavior.cs',
+    ActionType: 'Runtime/SeedlingAnimator.cs',
+  });
+  assert.equal(resolver.resolve('AnimQueue.ActionType'), undefined, 'A header naming a closed struct gives no owner');
+  // In the diffs: member calls by value and by the type's file name.
+  const row = (path: string, line: string) =>
+    resolvableIn(resolver, line, { path, line: 590, side: 'after', headSha: HEAD }).map((one) => `${line.slice(one.start, one.end)}→${one.target.path.split('/').pop()}`);
+  assert.deepEqual(row('Client/SeedlingVisualizerClientSystem.cs', '                    instance.behavior.RetargetLoopAnimationState(CreateAnimState(instance.animation));'), [
+    'RetargetLoopAnimationState→SeedlingVisualizerClientBehavior.cs',
+  ]);
+  assert.deepEqual(row('Client/SeedlingVisualizerClientBehavior.cs', '            if (SeedlingAnimationUtils.PlaysClipOf(animator, in state)) {'), ['PlaysClipOf→SeedlingAnimationUtils.cs']);
+  assert.deepEqual(row('Runtime/Util/SeedlingAnimationUtils.cs', '            return animator.TaskVariationRange(in state).Contains(actionType);'), ['TaskVariationRange→SeedlingAnimator.cs']);
+  assert.deepEqual(row('Runtime/Util/SeedlingAnimationUtils.cs', '            int actionType = animator.ActionType;'), ['ActionType→SeedlingAnimator.cs']);
 });
 
 void test('what a name links to does not depend on which other files are open', () => {

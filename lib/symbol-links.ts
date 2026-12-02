@@ -300,13 +300,13 @@ export function createSymbolResolver(
   );
   // A member found by its name alone, or by an owner or file that has an unknown changed member, might not be the only
   // one: then it stays text.
+  // An unknown member blocks only what it could be: a member of its own type (named, where a type can overload a
+  // name), or one found by name in its own file. One file's unparsed change never blocks the rest of the PR.
   const doubtful = (definition: Definition, reference: SymbolReference) => {
     if (definition.kind !== 'method' && !(definition.owner && MEMBER_OWNER_KINDS.has(definition.owner.kind))) return false;
     const here = unknownMembers.filter((unknown) => unknown.url === definition.file.url);
-    if (reference.file) return here.some((unknown) => unknown.path === definition.file.path);
-    if (reference.owner)
-      return here.some((unknown) => unknown.owner === undefined || (unknown.owner === reference.owner && OVERLOADS.test(unknown.path)));
-    return here.length > 0;
+    if (reference.owner) return here.some((unknown) => unknown.owner === reference.owner && OVERLOADS.test(unknown.path));
+    return here.some((unknown) => unknown.path === definition.file.path);
   };
   const cache = new Map<string, SymbolLinkTarget | undefined>();
   const resolveOne = (reference: SymbolReference): SymbolLinkTarget | undefined | null => {
@@ -320,7 +320,13 @@ export function createSymbolResolver(
       if (!complete && (!paths || matching.length !== 1)) return undefined;
       found = found.filter((definition) => pathMatches(definition.file.path, written));
     } else if (!complete && (!unreadNames || unreadNames.has(reference.name))) return undefined;
-    if (reference.owner) found = found.filter((definition) => definition.owner?.name === reference.owner);
+    if (reference.owner) {
+      const owner = reference.owner;
+      const owned = found.filter((definition) => definition.owner?.name === owner);
+      // In C# and Java one type is one file: `SeedlingAnimationUtils.PlaysClipOf` names PlaysClipOf in
+      // SeedlingAnimationUtils.cs, though the patch did not show the class around it.
+      found = owned.length ? owned : found.filter((definition) => !definition.owner && typeFileMatches(definition.file.path, owner));
+    }
     const unique = distinct(found);
     return unique.length === 1 && !doubtful(unique[0], reference) ? targetOf(unique[0]) : undefined;
   };
@@ -368,6 +374,10 @@ export const symbolLinkFile = (target: SymbolLinkTarget) => ({
   item: target.id,
   itemAt: { name: target.name, side: target.side, line: target.start },
 });
+
+/** A C# or Java file named for a type: `src/SeedlingAnimationUtils.cs` for `SeedlingAnimationUtils`. */
+export const typeFileMatches = (path: string, type: string) =>
+  /\.(?:cs|java)$/.test(path) && path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '') === type;
 
 /** A resolver that knows nothing: every span stays text. */
 export const NO_SYMBOLS: SymbolResolver = { signature: '', resolve: () => undefined };

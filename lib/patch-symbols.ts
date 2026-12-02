@@ -90,6 +90,8 @@ const SCRIPT: [RegExp, DefinitionKind][] = [
 ];
 /** A field with a modifier in a class body: `static readonly LIMIT = 10;`. */
 const SCRIPT_STATIC = /^\s+(?:(?:public|private|protected|static|readonly|declare|override|abstract)\s+)+([A-Za-z_$][\w$]*)\s*[?!]?\s*(?::[^=;(]+)?=/;
+/** A Java or C# field: modifiers, a type and its name, then `;` or its value (`private bool stop;`, `= new();`). */
+const FIELD = /^\s*(?:(?:public|private|protected|internal|static|readonly|volatile|transient|const|final|new|required)\s+)+[\w<>[\],.?]+\s+([A-Za-z_]\w*)\s*(?:;|=(?![=>]))/;
 /** A Java or C# constant field: `public static final int LIMIT = 10;`, `const int Limit = 10;`. */
 const TYPED_CONSTANT = /^\s*(?:(?:public|private|protected|internal|volatile|transient|new)\s+)*(?:static|const|final)\s+(?:(?:static|readonly|final)\s+)*[\w<>[\],.?]+\s+([A-Za-z_]\w*)\s*=/;
 /** A method in a class body: `async flush(a: T): R {`, a field holding an arrow: `pump = (x) => {`. */
@@ -151,8 +153,12 @@ export function definitionOn(line: string, language: SyntaxLanguage | undefined)
       const constant = TYPED_CONSTANT.exec(line)?.[1];
       if (constant) return { name: constant, kind: 'property' };
       if (/^\s*[.@)}[]/.test(line)) return undefined;
+      const declared = FIELD.exec(line)?.[1];
+      if (declared && !CONTROL.has(declared)) return { name: declared, kind: 'property' };
       // A statement ends in `;`; an expression-bodied member (`=> …;`) is a definition all the same.
       if (/;\s*$/.test(line) && !/\)\s*=>|^[^=(]*=>/.test(line)) return undefined;
+      const field = FIELD.exec(line)?.[1];
+      if (field && !CONTROL.has(field)) return { name: field, kind: 'property' };
       const property = language === 'csharp' ? PROPERTY.exec(line)?.[1] : undefined;
       if (property && !CONTROL.has(property)) return { name: property, kind: 'property' };
       const typed = TYPED_METHOD.exec(line);
@@ -189,6 +195,8 @@ interface Open {
   changed: boolean;
   /** Its own line changed. */
   own: boolean;
+  /** For a type: the indentation of its members, from the first line inside it the hunk shows. */
+  memberIndent?: number;
 }
 
 /** A definition's kind with its owner: a function inside a type is a method. */
@@ -208,12 +216,19 @@ interface Row {
 function hunkDefinitions(
   rows: readonly Row[],
   headerText: string,
-  header: LineDefinition | undefined,
+  headerFound: LineDefinition | undefined,
   newStart: number,
   language: SyntaxLanguage | undefined
 ): PatchDefinition[] {
+  // A header is the nearest line before the hunk that looks like a definition, not the one around it: a C# or Java
+  // header names a nested type or member (`private struct AnimQueue {`) that may have closed before the hunk. Only a
+  // top-level header (the languages whose headers are lines at the start of a line) is taken as the type around it.
+  const header = headerFound && TYPE_KINDS.has(headerFound.kind) && (language === 'csharp' || language === 'java') ? undefined : headerFound;
   const out: PatchDefinition[] = [];
-  const stack: Open[] = header ? [{ indent: 0, found: header, side: 'after', header: true, changed: false, own: false }] : [];
+  // A header type's members sit one step in; the hunk may show only statements, deeper, so the step is the language's.
+  const stack: Open[] = header
+    ? [{ indent: 0, found: header, side: 'after', header: true, changed: false, own: false, memberIndent: language === 'typescript' || language === 'tsx' || language === 'javascript' ? 2 : 4 }]
+    : [];
   const unknown = new Map<string, DefinitionKind>();
   const close = (open: Open) => {
     if (!open.own && !open.changed) return;
@@ -228,9 +243,11 @@ function hunkDefinitions(
   };
   // A hunk inside a Go `const (` block: the header names the block's first line.
   let goBlock = language === 'go' && GO_BLOCK.test(headerText);
-  // A changed comment or attribute just above: it belongs to the next definition.
+  // A changed comment or attribute just above a definition: it belongs to that definition.
   let noted = false;
-  for (const row of rows) {
+  const isNote = (text: string) => COMMENT.test(text) || ATTRIBUTE.test(text);
+  for (let at = 0; at < rows.length; at++) {
+    const row = rows[at];
     if (!row.text.trim()) continue;
     if (language === 'go') {
       if (GO_BLOCK.test(row.text)) {
@@ -253,6 +270,10 @@ function hunkDefinitions(
       close(top);
       stack.pop();
     }
+    // A type's members sit at the first indentation inside it the hunk shows.
+    const top = stack.at(-1);
+    if (top && TYPE_KINDS.has(top.found.kind) && top.memberIndent === undefined && (top.header ? indent > 0 : indent > top.indent))
+      top.memberIndent = indent;
     const entry = goBlock ? GO_BLOCK_ENTRY.exec(row.text)?.[1] : undefined;
     const found = definitionOn(row.text, language) ?? (entry ? { name: entry, kind: 'property' as DefinitionKind } : undefined);
     if (found) {
@@ -272,22 +293,41 @@ function hunkDefinitions(
       noted = false;
       continue;
     }
-    // A comment, doc comment or attribute: inside a function, a change of it; above a member, of the member below.
-    // Either way never an unknown member.
-    if (COMMENT.test(row.text) || ATTRIBUTE.test(row.text)) {
+    // A comment, doc comment or attribute: above a definition, a change of that one; else of the function around it.
+    // Never an unknown member.
+    if (isNote(row.text)) {
       if (row.type === ' ') continue;
-      const around = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent));
-      if (around && !TYPE_KINDS.has(around.found.kind)) around.changed = true;
-      else noted = true;
+      let next = at + 1;
+      while (next < rows.length && (!rows[next].text.trim() || isNote(rows[next].text))) next++;
+      if (next < rows.length && definitionOn(rows[next].text, language)) noted = true;
+      else {
+        const around = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent));
+        if (around && !TYPE_KINDS.has(around.found.kind)) around.changed = true;
+      }
       continue;
     }
     noted = false;
-    if (row.type === ' ') continue;
+    if (row.type === ' ' || opens || closes) {
+      // A brace closing or opening a definition's body is its; inside a function, a change of it.
+      if (row.type !== ' ') {
+        const own = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent <= indent));
+        if (own && !TYPE_KINDS.has(own.found.kind)) own.changed = true;
+      }
+      continue;
+    }
     // The innermost definition this changed line is inside; a header's, only for a line indented into it.
-    const inner = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent || ((closes || opens) && open.indent === indent)));
-    // Inside a type that holds methods, with no member shown: some member changed, which one is not known.
-    if (inner && holdsMethods(inner.found.kind, language)) unknown.set(inner.found.name, inner.found.kind);
-    else if (inner) inner.changed = true;
+    const inner = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent));
+    if (!inner) continue;
+    if (!holdsMethods(inner.found.kind, language)) {
+      inner.changed = true;
+      continue;
+    }
+    // In a type that holds methods: a statement deeper than its members is inside a member whose signature the patch
+    // does not show, so some member changed, its name unknown. A line at the members' own indentation that is no
+    // definition shape (a field, say) names nothing and blocks nothing.
+    // A Rust impl or trait holds nothing but definitions, so any other line in it is inside one.
+    const deeper = inner.found.kind === 'impl' || inner.found.kind === 'trait' || (inner.memberIndent !== undefined && indent > inner.memberIndent);
+    if (deeper) unknown.set(inner.found.name, inner.found.kind);
   }
   for (const open of [...stack].reverse()) close(open);
   for (const [owner, kind] of unknown)
@@ -328,6 +368,14 @@ export function patchDefinitions(patch: string, path: string): PatchDefinition[]
     }
     i--;
     found.push(...hunkDefinitions(rows, head[3], header, Number(head[2]), language));
+  }
+  // In C# and Java a file holds the type it is named for: a change anywhere in it is a change in that type, though its
+  // line is far above every hunk. At the first hunk, approximate; a definition of it the patch shows wins.
+  const named = (language === 'csharp' || language === 'java') && /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(patch);
+  const type = path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+  if (named && /^[A-Za-z_]\w*$/.test(type) && !found.some((definition) => !definition.unknown && definition.name === type)) {
+    const removed = Number(named[2]) === 0;
+    found.push({ name: type, kind: 'class', side: removed ? 'before' : 'after', line: Number(removed ? named[1] : named[2]) || 1, approximate: true });
   }
   const key = (definition: PatchDefinition) => `${definition.owner?.name ?? ''}\u0000${definition.name}`;
   const exact = new Set(found.filter((definition) => !definition.approximate).map(key));
