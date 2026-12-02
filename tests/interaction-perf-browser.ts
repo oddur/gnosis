@@ -125,6 +125,20 @@ void app.whenReady().then(async () => {
     for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await js(expression)) return true;
     return false;
   };
+  /**
+   * The active queue list has settled ('queue-list'). A list of 30 rows or fewer is not virtualized and registers
+   * nothing: its rows are all drawn as they render, so a visible list with no virtualized rows counts as settled. On
+   * timeout it prints what the page had registered and what the list showed, so the CI log explains it.
+   */
+  const queueSettled = async () => {
+    const state = `(()=>{const r=window.__gnosisSettled;const list=document.querySelector('[data-workspace-active=true] .queue-list');
+      return {result:r?r.settled('queue-list'):'no settled registry',listVisible:!!list?.checkVisibility(),virtualRows:list?list.querySelectorAll('[data-index]').length:0,
+        rows:list?list.querySelectorAll('[data-queue-id]').length:0,total:document.querySelector('[data-queue-total]')?.getAttribute('data-queue-total')??null,
+        keys:r?Object.fromEntries([...r.checks].map(([k,v])=>[k,v.size])):null,workspaces:document.querySelectorAll('[data-workspace-active]').length}})()`;
+    const done = `(s=>s.result===true||(String(s.result).startsWith('nothing registered')&&s.listVisible&&s.virtualRows===0))(${state})`;
+    if (await poll(done, 15_000)) return;
+    throw new Error(`The queue list did not settle within 15 s: ${JSON.stringify(await js(state))}\n${errors.join('\n')}`);
+  };
   /** No transition or animation is running, except endless ones such as spinners: dialogs and tabs have arrived. */
   const still = async () =>
     wait("document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().iterations===Infinity)");
@@ -649,7 +663,8 @@ void app.whenReady().then(async () => {
     }
     await js(`${chip('all')}?.click()`);
     await wait(`(${chip('all')}?.getAttribute('aria-pressed')??'true')==='true'`);
-    for (const key of ['workbench-store', 'queue-list']) await waitSettled(win.webContents, key);
+    await waitSettled(win.webContents, 'workbench-store');
+    await queueSettled();
 
     // ── Workspace tabs, switched one after another ──
     for (let round = 0; round < 2; round++)
@@ -659,7 +674,8 @@ void app.whenReady().then(async () => {
       }
     await js(`document.querySelectorAll('.workspace-tab-select')[0].click()`);
     await wait(`!!document.querySelector('[data-workspace-active=true] .queue-list')`);
-    for (const key of ['workbench-store', 'queue-list']) await waitSettled(win.webContents, key);
+    await waitSettled(win.webContents, 'workbench-store');
+    await queueSettled();
 
     // ── Queue rows under background sync ──
     const row = (i: number) =>
@@ -718,7 +734,8 @@ void app.whenReady().then(async () => {
       delivered += await js<number>('window.syncFixture.held()');
       const before = await js<Cells[]>(cellBoxes);
       await js('window.syncFixture.resume()');
-      for (const key of ['workbench-store', 'queue-signals', 'queue-list']) await waitSettled(win.webContents, key);
+      for (const key of ['workbench-store', 'queue-signals']) await waitSettled(win.webContents, key);
+      await queueSettled();
       const after = await js<Cells[]>(cellBoxes);
       for (const [k, now] of after.entries())
         for (const part of ['row', 'cell', 'icon', 'checks', 'comments'] as const) {
@@ -751,7 +768,7 @@ void app.whenReady().then(async () => {
     const away = await point(`document.querySelectorAll('.workspace-tab-select')[0]`);
     win.webContents.sendInputEvent({ type: 'mouseMove', ...away });
     await wait("!!document.querySelectorAll('.workspace-tab-select')[0].matches(':hover')");
-    await waitSettled(win.webContents, 'queue-list');
+    await queueSettled();
 
     // Opening and closing tabs again leaves no listeners behind.
     await closeTabs();
@@ -992,14 +1009,15 @@ void app.whenReady().then(async () => {
     })()`);
     await wait("!!document.querySelector('[data-queue-total=\"1000\"]')");
     await wait("document.querySelectorAll('.queue-item').length>5");
-    for (const key of ['workbench-store', 'queue-list']) await waitSettled(win.webContents, key);
+    await waitSettled(win.webContents, 'workbench-store');
+    await queueSettled();
     // Long lists render only the rows near the viewport (#346).
     assert.ok((await js<number>("document.querySelectorAll('.queue-item').length")) < 40, 'The 1,000-row queue mounts only nearby rows');
 
     // ── Queue: j/k ────────────────────────────────────────────────
     await js("document.querySelectorAll('.queue-row-main')[1].click()");
     await wait("document.querySelectorAll('.queue-row-main')[1]?.getAttribute('aria-pressed')==='true'");
-    await waitSettled(win.webContents, 'queue-list');
+    await queueSettled();
     const focused = "document.activeElement?.closest('[data-queue-id]')?.dataset.queueId";
     for (let i = 0; i < 12; i++) {
       const before = await js<string>(focused);
@@ -1023,7 +1041,8 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < typed.length; i++) key('Backspace', false);
     await wait(`document.querySelector('[aria-label="Search PRs and stacks"]').value===''`);
     await wait("document.querySelectorAll('.queue-item').length>5");
-    for (const key of ['workbench-store', 'queue-list']) await waitSettled(win.webContents, key);
+    await waitSettled(win.webContents, 'workbench-store');
+    await queueSettled();
 
     // ── Open the PR ───────────────────────────────────────────────
     // The PR sorts somewhere in the 1,000 rows; find it with the search box, as a reviewer would.
@@ -1033,7 +1052,8 @@ void app.whenReady().then(async () => {
       if (i) {
         key('Escape');
         await wait("!document.querySelector('.pr-summary-page')&&document.querySelectorAll('.queue-item').length===1");
-        for (const key of ['workbench-store', 'queue-list']) await waitSettled(win.webContents, key);
+        await waitSettled(win.webContents, 'workbench-store');
+    await queueSettled();
       }
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
       await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR overview')");
