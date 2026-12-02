@@ -1,3 +1,4 @@
+import './resize-observer-trace';
 import { DEFAULT_EXPLANATION_PREFERENCES, explanationFile, normalizeExplanationOptions } from '../../lib/explanation-options';
 import { changedRange } from '../../lib/explanation-noise';
 import { applyConflictStats, emptyConflictStats, markChoice, validChoice } from '../../lib/conflict-stats';

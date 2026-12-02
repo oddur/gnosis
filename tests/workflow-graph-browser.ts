@@ -99,7 +99,7 @@ void app
       );
     };
     try {
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks&ro-trace');
       // CI desktops can prefer reduced motion; test each preference explicitly.
       win.webContents.debugger.attach('1.3');
       await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
@@ -372,7 +372,7 @@ void app
       await wait("document.querySelectorAll('.check-row').length===6");
       win.setContentSize(1280, 800);
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?checks');
+      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?checks&ro-trace');
       await waitForWorkbenchQueue(win.webContents);
       await js(
         "document.querySelector('.queue-stack-icon').closest('.queue-item').querySelector('.queue-checks').click()"
@@ -647,7 +647,7 @@ void app
       assert.equal(await js('window.graphNetworkCalls'), 0, 'Stage and dependency navigation must stay local');
       // Many workflows: readable full names, status/count evidence, and local search.
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks&ro-trace');
       await waitForWorkbenchQueue(win.webContents);
       await js(
         `[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()`
@@ -792,7 +792,7 @@ void app
       );
       win.setContentSize(1280, 800);
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
-      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+      await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks&ro-trace');
       await waitForWorkbenchQueue(win.webContents);
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -834,7 +834,7 @@ void app
       await capture('failure-annotation-compact-dark');
       await wait(`sessionStorage.getItem('fixture-checks-view')==='graph'`);
       for (const expected of ['graph', 'list']) {
-        await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks');
+        await loadWorkbenchPage(win, process.env.GNOSIS_WORKBENCH_URL + '?pr-summary&checks&ro-trace');
         await waitForWorkbenchQueue(win.webContents);
         await js(
           "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -856,7 +856,7 @@ void app
       // External CI: Actions workflows pass while another app's check runs fail. Graph must not look green.
       win.setContentSize(1280, 800);
       await js(`sessionStorage.removeItem('fixture-checks-view');document.documentElement.classList.remove('dark')`);
-      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks&external-checks`);
+      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks&external-checks&ro-trace`);
       await waitForWorkbenchQueue(win.webContents);
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -947,7 +947,7 @@ void app
       // Superseded runs: concurrency cancelled two earlier rounds of the same workflows on this commit, with
       // failed "Result" gates. GitHub counts only the newest run of each workflow, so the PR is all green here too.
       await js(`sessionStorage.removeItem('fixture-checks-view')`);
-      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks&superseded-runs`);
+      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&checks&superseded-runs&ro-trace`);
       await waitForWorkbenchQueue(win.webContents);
       await js(
         "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
