@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -11,13 +11,9 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false, partition: `comment-editor-${Date.now()}` },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
+  const expectValue = (code: string, expected: unknown, message?: string) =>
+    waitForValue(win.webContents, code, expected, message);
   const field = '.changes-comment-composer textarea';
   const fill = async (text: string) => {
     await js(`(()=>{const el=document.querySelector(${JSON.stringify(field)});el.focus();el.select()})()`);
@@ -30,11 +26,10 @@ void app.whenReady().then(async () => {
       `(()=>{const root=document.querySelector(${JSON.stringify(scope)});const b=[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/comment-editor');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
   try {
     await loadWorkbenchPage(win, new URL('/tests/fixtures/comment-editor.html', process.env.GNOSIS_WORKBENCH_URL).href);
@@ -45,11 +40,7 @@ void app.whenReady().then(async () => {
     await js(
       "document.querySelector('[data-md-button=bold]').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))"
     );
-    assert.equal(
-      await js("document.activeElement.getAttribute('data-md-button')"),
-      'italic',
-      'Toolbar supports arrow navigation'
-    );
+    await expectValue("document.activeElement.getAttribute('data-md-button')", 'italic', 'Toolbar supports arrow navigation');
     await click('Bold');
     await wait("document.querySelector('textarea').value==='**boundary**'");
     assert.equal(
@@ -122,11 +113,9 @@ void app.whenReady().then(async () => {
     await click('Code block');
     await wait(`document.querySelector('textarea').value.startsWith(${JSON.stringify('```\nnext draft')})`);
     await click('Toggle disabled', 'main');
-    assert.equal(await js("document.querySelector('#other-draft').disabled"), true);
-    assert.equal(
-      await js(
-        "[...document.querySelector('#other-draft').closest('.comment-editor').querySelectorAll('[data-md-button]')].every(b=>b.disabled)"
-      ),
+    await expectValue("document.querySelector('#other-draft').disabled", true);
+    await expectValue(
+      "[...document.querySelector('#other-draft').closest('.comment-editor').querySelectorAll('[data-md-button]')].every(b=>b.disabled)",
       true
     );
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
@@ -136,6 +125,7 @@ void app.whenReady().then(async () => {
       mobile: false,
     });
     await js("document.documentElement.classList.add('dark')");
+    await wait('innerWidth===360 && innerHeight===760');
     await capture('write-narrow-dark');
     assert.equal(
       await js('document.documentElement.scrollWidth<=innerWidth'),
@@ -144,6 +134,9 @@ void app.whenReady().then(async () => {
     );
     const narrowHeight = await js<number>("document.querySelector('.comment-editor').getBoundingClientRect().height");
     await click('Preview');
+    await wait(
+      "!document.querySelector('.comment-editor-preview').hidden && !!document.querySelector('.comment-editor-preview .github-comment-body')"
+    );
     await capture('preview-narrow-dark');
     assert.ok(
       Math.abs(

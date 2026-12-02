@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -11,13 +11,7 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false, partition: `environment-${Date.now()}` },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = (label: string, provider?: string) =>
     js(
       `(()=>{const root=${provider ? `document.querySelector('[data-environment-provider="${provider}"]')` : 'document'};const b=[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing button');b.click()})()`
@@ -30,11 +24,10 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('input[aria-label=${JSON.stringify(label)}]').value===${JSON.stringify(value)}`);
   };
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/harness-environment');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
   try {
     await loadWorkbenchPage(win, new URL('/tests/fixtures/harness-environment.html', process.env.GNOSIS_WORKBENCH_URL).href);
@@ -46,7 +39,7 @@ void app.whenReady().then(async () => {
     await fill('Claude variable 1 value', 'https://gateway.example.com');
     assert.equal(await js('document.querySelector(\'input[aria-label="Claude variable 1 value"]\').type'), 'password');
     await click('Show values', 'claude');
-    assert.equal(await js('document.querySelector(\'input[aria-label="Claude variable 1 value"]\').type'), 'text');
+    await waitForValue(win.webContents, 'document.querySelector(\'input[aria-label="Claude variable 1 value"]\').type', 'text');
     await click('Toggle settings');
     await click('Toggle settings');
     await wait('document.querySelector("input")?.value==="ANTHROPIC_BASE_URL"');
@@ -82,6 +75,7 @@ void app.whenReady().then(async () => {
     await wait('!document.querySelector("[role=alert]")');
     await js("document.documentElement.classList.add('dark')");
     win.setSize(460, 950);
+    await wait('innerWidth<=460');
     await capture('narrow-dark');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await click('Remove Claude variable 1', 'claude');

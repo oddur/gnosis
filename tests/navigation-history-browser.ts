@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, reloadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { attachWindowHistoryNavigation } from '../src/window-history-navigation';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,13 +14,8 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', ({ message }) => { if (/error|failed/i.test(message)) console.error('Renderer:', message); });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string, attempts = 200) => {
-    for (let i = 0; i < attempts; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string, attempts = 200) =>
+    waitFor(win.webContents, code, { timeoutMs: Math.max(15_000, attempts * 50) });
   const click = (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -28,10 +23,21 @@ void app.whenReady().then(async () => {
   attachWindowHistoryNavigation(win, (direction) => {
     void js(`window.dispatchEvent(new CustomEvent('fixture-history-navigate',{detail:${direction}}))`);
   });
+  /**
+   * Sends Back (3) or Forward (4) and returns once the page has handled it. The page counts each Back or Forward it
+   * receives in listeners added after the app's own, so a check that nothing moved reads after the app saw the input.
+   * The app takes mouse buttons from the page on macOS, and from main's app commands and swipes elsewhere.
+   */
   const mouse = async (button: number) => {
+    const before = await js<number>(
+      "(()=>{if(window.historyInputs===undefined){window.historyInputs=0;const count=()=>{window.historyInputs++};window.addEventListener('fixture-history-navigate',count);if(window.electronAPI.platform==='darwin')window.addEventListener('mouseup',e=>{if(e.button===3||e.button===4)count()},true);}return window.historyInputs})()"
+    );
+    await sendHistoryInput(button);
+    await wait(`window.historyInputs>${before}`);
+  };
+  const sendHistoryInput = async (button: number) => {
     if (process.env.GNOSIS_NATIVE_SWIPE === '1') {
       win.emit('swipe', { preventDefault() {} }, button === 3 ? 'left' : 'right');
-      await new Promise((resolve) => setTimeout(resolve, 50));
       return;
     }
     for (const type of ['mousePressed', 'mouseReleased']) {
@@ -147,13 +153,12 @@ void app.whenReady().then(async () => {
     const capture = async (name: string) => {
       const directory = path.resolve('.impeccable/review/recently-viewed');
       fs.mkdirSync(directory, { recursive: true });
-      await js('document.fonts.ready');
       win.focus();
-      await new Promise(resolve => setTimeout(resolve, 200));
-      fs.writeFileSync(path.join(directory, name + '.png'), (await win.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(directory, name + '.png'), (await captureStill(win)).toPNG());
     };
     await capture('desktop-light');
     win.setSize(900, 760);
+    await wait('innerWidth<=900');
     await js("document.documentElement.classList.add('dark')");
     await capture('laptop-dark');
     // Keyboard focus stays within the menu; Enter opens the selected destination.

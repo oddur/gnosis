@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, setViewport, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,16 +25,20 @@ void app.whenReady().then(async () => {
     if (level === 'error' && !message.includes('ResizeObserver')) errors.push(message);
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string, ms = 10_000) => {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    throw Error(`Timed out: ${code}`);
+  const wait = (code: string, ms = 15_000) => waitFor(win.webContents, code, { timeoutMs: ms });
+  /**
+   * The change shows before GitHub answers. Each write is held until the test settles it, so a change seen while the
+   * write is still held came from the optimistic layer, however slow the runner; how fast it shows is not checked here.
+   */
+  const instantly = (code: string) => wait(code);
+  /**
+   * GitHub's follow-up read: once it clears every confirmed patch, the page shows GitHub's copy alone, so a count or a
+   * comment cannot be shown twice from the optimistic layer and the read together.
+   */
+  const refreshed = async () => {
+    await js('window.optimisticFixture.refresh()');
+    await waitForValue(win.webContents, 'window.optimisticFixture.patches()', [], 'The read cleared the confirmed patches');
   };
-  /** The change shows before GitHub answers: well within a frame or two of the click, never after the write. */
-  const instantly = (code: string) => wait(code, 1_000);
   const click = (label: string, scope = 'document') =>
     js(
       `(()=>{const b=[...${scope}.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -47,17 +51,15 @@ void app.whenReady().then(async () => {
   const held = () => js<string[]>('window.optimisticFixture.held()');
   const settle = (outcome = 'ok') => js(`window.optimisticFixture.settle(${JSON.stringify(outcome)})`);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/optimistic-actions');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };
   /** Comments in the open thread with this exact text. */
-  const copies = (text: string) =>
-    js<number>(
-      `[...document.querySelectorAll('.feedback-timeline .github-thread-comments article')].filter(a=>a.querySelector('.github-comment-body, .markdown, p')&&a.textContent.includes(${JSON.stringify(text)})).length`
-    );
+  const copiesOf = (text: string) =>
+    `[...document.querySelectorAll('.feedback-timeline .github-thread-comments article')].filter(a=>a.querySelector('.github-comment-body, .markdown, p')&&a.textContent.includes(${JSON.stringify(text)})).length`;
+  const copies = (text: string) => js<number>(copiesOf(text));
   const pendingComments = () =>
     js<number>(
       "document.querySelectorAll('.feedback-timeline .github-thread-comments article[data-sending]').length"
@@ -85,10 +87,11 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await held(), ['feedback-reply'], 'The count moved before GitHub answered');
     await settle('ok');
     await js('window.reply');
-    await js('window.optimisticFixture.refresh()');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.ok(
-      await js(`!!${row}?.querySelector('.queue-comments[aria-label="5 comments, including inline review comments"]')`),
+    await refreshed();
+    await waitForValue(
+      win.webContents,
+      `!!${row}?.querySelector('.queue-comments[aria-label="5 comments, including inline review comments"]')`,
+      true,
       'GitHub’s count replaces the optimistic one without counting twice'
     );
 
@@ -125,9 +128,8 @@ void app.whenReady().then(async () => {
     await settle('ok');
     await wait("!document.querySelector('.feedback-entry[data-feedback-id=\"t1\"] article[data-sending]')");
     assert.equal(await copies('The timer now checks the closed flag.'), 1, 'The real comment replaced the sending one');
-    await js('window.optimisticFixture.refresh()');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.equal(await copies('The timer now checks the closed flag.'), 1, 'GitHub’s read shows it once, not twice');
+    await refreshed();
+    await waitForValue(win.webContents, copiesOf('The timer now checks the closed flag.'), 1, 'GitHub’s read shows it once, not twice');
 
     // ── A reply GitHub refuses: rolled back, the text kept, Retry sends it ──
     await click('Reply', T1);
@@ -159,9 +161,8 @@ void app.whenReady().then(async () => {
       '',
       'The sent text left the composer'
     );
-    await js('window.optimisticFixture.refresh()');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.equal(await copies('Also covered the shutdown test.'), 1);
+    await refreshed();
+    await waitForValue(win.webContents, copiesOf('Also covered the shutdown test.'), 1);
 
     // ── Resolve: at once, rolled back on failure, then resolved ──
     await click('Resolve thread', T1);
@@ -186,12 +187,9 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('.feedback-entry[data-feedback-id=\"t1\"] .github-thread-state')?.textContent.includes('Resolved') && !document.querySelector('.feedback-entry[data-feedback-id=\"t1\"] .github-thread-state')?.textContent.includes('Unresolved')"
     );
-    await js('window.optimisticFixture.refresh()');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.ok(
-      await js(
-        "document.querySelector('.feedback-entry[data-feedback-id=\"t1\"] .github-thread-state')?.textContent.includes('Resolved')"
-      )
+    await refreshed();
+    await wait(
+      "document.querySelector('.feedback-entry[data-feedback-id=\"t1\"] .github-thread-state')?.textContent.includes('Resolved')"
     );
 
     // ── The header's Draft toggle (#542): it shows at once, rolls back on failure, and Undo writes the reverse ──

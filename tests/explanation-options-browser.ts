@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 import fs from 'node:fs';
 import path from 'node:path';
 void app.whenReady().then(async () => {
@@ -11,13 +11,7 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = (text: string) =>
     js(
       `(()=>{const e=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!e)throw Error('Missing '+${JSON.stringify(text)});e.click()})()`
@@ -34,9 +28,8 @@ void app.whenReady().then(async () => {
   const dir = path.resolve('.impeccable/review/explanation-options');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
+
   };
   const workbenchUrl = process.env.GNOSIS_WORKBENCH_URL ?? '';
   const open = async (query = '') => {
@@ -119,12 +112,14 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('custom-dark');
     win.setSize(640, 800);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('narrow');
     assert.equal(
       await js("document.querySelector('.explanation-setup-footer').getBoundingClientRect().bottom < innerHeight"),
       true
     );
     win.setSize(480, 700);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('small');
     assert.equal(
       await js("document.querySelector('.explanation-setup-footer').getBoundingClientRect().bottom < innerHeight"),

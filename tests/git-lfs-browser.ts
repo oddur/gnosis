@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -16,25 +16,19 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw new Error(code + ': ' + String(error));
     }) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = async (text: string) => {
+    const find = `[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width && b.textContent.trim()===${JSON.stringify(text)})`;
+    // The button can appear a moment after the step that shows it; each step after a click waits on its own result.
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width && b.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   };
   const shots = path.resolve('.impeccable/review/git-lfs');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -104,8 +98,14 @@ void app.whenReady().then(async () => {
     assert.ok(await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Comment').disabled"));
     await capture('text-dark');
     await click('Summary');
+    await wait("![...document.querySelectorAll('.changes-code')].some(e=>e.checkVisibility())");
     await click('Changes');
+    // The file shows its downloaded contents again before the count is read: reopening must not download again.
+    await wait(
+      "window.deepAll('[data-line]').some(e=>e.checkVisibility()&&e.textContent.includes('downloaded LFS contents'))"
+    );
     assert.equal(await js('window.lfsCalls.length'), 3);
+
     // Explanation uses the same explicit interaction, preserving errors for retry.
     await loadWorkbenchPage(win, url + '?images');
     await wait("document.querySelectorAll('.queue-item').length===7");

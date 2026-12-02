@@ -1,11 +1,12 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, Pause, Play, RotateCcw } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { mechanismFrame, normalizeMechanism, type MechanismEvidence, type MechanismScene } from '../lib/mechanism';
 import { layoutMechanism, NODE_WIDTH, pointOnRoute } from '../lib/mechanism-layout';
 import './mechanism-diagram.css';
-import { settledObserver } from '../lib/resize-activity';
+import { isResizing, settledObserver } from '../lib/resize-activity';
+import { registerSettled } from '../lib/test-settled';
 
 // Measure the actual font; wrapping happens only when content/fonts change, not each animation tick.
 function wrap(text: string, width: number, font: string) {
@@ -137,8 +138,14 @@ function Player({
   const inline = useRef<HTMLDivElement>(null);
   const inlineHeight = useRef(0);
   const [compact, setCompact] = useState(true);
+  // The content width the observer last reported, for the browser checks' settled signal below.
+  const observedWidth = useRef<number | null>(null);
   useEffect(() => {
-    const observer = settledObserver((entries) => setCompact(entries[entries.length - 1].contentRect.width < 700));
+    const observer = settledObserver((entries) => {
+      const width = entries[entries.length - 1].contentRect.width;
+      observedWidth.current = width;
+      setCompact(width < 700);
+    });
     if (container.current) observer.observe(container.current);
     return () => observer.disconnect();
   }, []);
@@ -176,6 +183,30 @@ function Player({
     const height = Math.max(itemsY + 2 * (itemHeight + 6) + 12, itemsY + previous * 18 + 20);
     return { valueY, itemsY, height, itemHeight };
   }, [scene, fontReady]);
+  // Browser checks read the scene once it is laid out at its width: fonts measured, a window resize settled, and the
+  // compact layout chosen for the width it has now.
+  const drawn = useRef({ compact, fontReady });
+  useLayoutEffect(() => {
+    drawn.current = { compact, fontReady };
+  });
+  useEffect(
+    () =>
+      registerSettled('mechanism-layout', () => {
+        const element = container.current;
+        if (!element?.isConnected || !element.checkVisibility()) return true;
+        if (!drawn.current.fontReady) return 'fonts are not measured yet';
+        if (isResizing()) return 'the window resize has not settled';
+        // The observer has reported the width the element has now, and the layout drawn is the one chosen for that
+        // width. clientWidth is rounded and contentRect is not, so they agree within a pixel.
+        const style = getComputedStyle(element);
+        const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const observed = observedWidth.current;
+        if (observed === null || Math.abs(observed - width) > 1) return `the observer last saw ${observed}px, the content is ${width}px`;
+        if (drawn.current.compact !== observed < 700) return `compact is ${drawn.current.compact} at ${observed}px`;
+        return true;
+      }),
+    []
+  );
   const layout = useMemo(() => layoutMechanism(scene, metrics.height, compact), [scene, metrics.height, compact]);
   const scenario = scene.scenarios[scenarioIndex];
   const last = scenario.events.length - 1;

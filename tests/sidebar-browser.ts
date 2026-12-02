@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -16,13 +16,7 @@ void app.whenReady().then(async () => {
       throw new Error(`Browser assertion failed: ${code}\n${String(error)}`);
     }
   };
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(code);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (selector: string) => {
     const desktopToggle =
       (selector.includes('Collapse sidebar') || selector.includes('Expand sidebar')) &&
@@ -37,10 +31,9 @@ void app.whenReady().then(async () => {
     );
   };
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
+    const image = await captureStill(win);
     fs.mkdirSync('/tmp/gnosis-sidebar', { recursive: true });
-    fs.writeFileSync('/tmp/gnosis-sidebar/' + name + '.png', (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync('/tmp/gnosis-sidebar/' + name + '.png', image.toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -86,9 +79,8 @@ void app.whenReady().then(async () => {
       'false'
     );
     await capture('folded');
-    await js('setTimeout(() => location.reload(), 0)');
-    await new Promise((r) => setTimeout(r, 300));
-    await wait("!!document.querySelector('.sidebar-group-reviews [aria-expanded]')");
+    // The reload helper tells the new document from the old one, so the reads below are of the reloaded page.
+    await reloadWorkbenchPage(win, "document.querySelector('.sidebar-group-reviews [aria-expanded]')");
     assert.equal(
       await js("document.querySelector('.sidebar-group-reviews [aria-expanded]').getAttribute('aria-expanded')"),
       'false'
@@ -139,6 +131,7 @@ void app.whenReady().then(async () => {
     win.setSize(1280, 800);
     await wait("document.querySelector('.workbench-sidebar').dataset.collapsed==='false'");
     win.webContents.setZoomFactor(2);
+    await wait('innerWidth <= 640');
     await capture('zoom');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
     win.webContents.setZoomFactor(1);

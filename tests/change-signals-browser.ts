@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -17,19 +17,14 @@ void app.whenReady().then(async () => {
     if (level >= 2) console.log(message);
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => {
     await js(
       `(()=>{const button=[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||(b.getAttribute('role')==='tab'&&b.textContent.trim().startsWith(${JSON.stringify(label)}))||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!button)throw Error('Missing '+${JSON.stringify(label)});button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));button.click()})()`
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
   };
+  const visibleButton = (label: string) =>
+    `[...document.querySelectorAll('button')].some(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||(b.getAttribute('role')==='tab'&&b.textContent.trim().startsWith(${JSON.stringify(label)}))||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
   type Record = { notifications: number; notModified: number; searches: number; refreshed: string[]; heads: { url: string; to: string; source: string }[] };
   const record = () => js<Record>('JSON.parse(JSON.stringify(window.changeFixture.record))');
   try {
@@ -64,8 +59,9 @@ void app.whenReady().then(async () => {
     await js(
       `[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Renamed on GitHub after review')).click()`
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
+    await wait(visibleButton('Open PR overview'));
     await click('Open PR overview');
+    await wait(visibleButton('Changes'));
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await wait("[...window.syncFixture.subscriptions.values()].some(s=>s.kind==='metadata')");

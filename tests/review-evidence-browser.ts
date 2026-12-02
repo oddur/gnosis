@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,13 +17,10 @@ void app.whenReady().then(async () => {
     if (level === 'error' && !message.includes('ResizeObserver')) errors.push(message);
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    throw Error(`Timeout: ${code}\n${errors.join('\n')}`);
-  };
+  const wait = (code: string) =>
+    waitFor(win.webContents, code).catch((error: unknown) => {
+      throw Error(`${(error as Error).message}\n${errors.join('\n')}`);
+    });
   const click = (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>(b.textContent.trim()===${JSON.stringify(label)} || (${JSON.stringify(label)}==='Refresh' && b.getAttribute('aria-label')==='Refresh GitHub information')));if(!b)throw Error('Missing ${label}');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -31,11 +28,10 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 200));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/review-evidence');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&checks`);
@@ -107,6 +103,7 @@ void app.whenReady().then(async () => {
     await capture('expanded-dark');
     await js("document.documentElement.classList.remove('dark')");
     win.setSize(640, 800);
+    await wait('innerWidth<=640');
     await capture('narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setSize(1280, 800);
@@ -136,14 +133,14 @@ void app.whenReady().then(async () => {
     );
     await click('Refresh');
     await wait('window.refreshReads===1');
-    assert.equal(await js('document.querySelector(\'[aria-label="Refresh GitHub information"]\').disabled'), true);
+    await wait('document.querySelector(\'[aria-label="Refresh GitHub information"]\').disabled');
     assert.equal(await js('window.refreshForce'), true);
     await capture('refreshing');
     await js('window.releaseRefresh();void 0');
     await wait('!document.querySelector(\'[aria-label="Refresh GitHub information"]\').disabled');
     await click('Hide details');
     // Evidence stops reading the discussion; the Conversation timeline keeps its own read of it (#418).
-    await new Promise((r) => setTimeout(r, 300));
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Show details')");
     await click('Show details');
     await wait("[...window.evidenceSubscriptions.values()].some(v=>v.kind==='discussion')");
     await js(
@@ -180,11 +177,8 @@ void app.whenReady().then(async () => {
     })()`);
     await capture('stack-expanded');
     await click('Hide details');
-    assert.match(
-      await js<string>("document.querySelector('.review-evidence-summary').textContent"),
-      /3 with details unavailable/,
-      'Timestamped reviews without commit provenance remain unavailable'
-    );
+    // Timestamped reviews without commit provenance remain unavailable.
+    await wait("/3 with details unavailable/.test(document.querySelector('.review-evidence-summary').textContent)");
     await click('Show details');
     await wait("document.querySelectorAll('.review-evidence-details > section').length===3");
     await js("document.querySelector('.review-evidence-row button').click()");

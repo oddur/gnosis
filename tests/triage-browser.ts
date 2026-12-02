@@ -45,7 +45,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string, tries = 300) => {
     for (let i = 0; i < tries; i++) {
       if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 50)); // timing-ok: poll
     }
     await capture(`failure-${step}`).catch(() => undefined);
     const state = await js<string>(`JSON.stringify({

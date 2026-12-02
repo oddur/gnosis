@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, setViewport, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -14,21 +14,20 @@ void app.whenReady().then(async () => {
     window.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw Error(code + ': ' + String(error));
     }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string) => waitFor(window.webContents, code);
+  const expectValue = (code: string, expected: unknown, message?: string) =>
+    waitForValue(window.webContents, code, expected, message);
+  // The control an earlier click opens may render a moment later: wait for it, then click it.
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button,[role=menuitem]')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)})`;
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('button,[role=menuitem]')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 80));
   };
   const pop = async () => {
     if (!(await js("!!document.querySelector('.raw-file-filter-popover')"))) await click('Filter files');
+    await wait("!!document.querySelector('.raw-file-filter-popover input')");
   };
   const close = async () => {
     // The nested extension picker must finish closing before Escape targets its parent.
@@ -49,9 +48,7 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     window.show();
     window.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 400));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await window.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(window)).toPNG());
   };
   const visibleFiles = () =>
     js<string[]>(
@@ -175,22 +172,24 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&file-filters`);
     await openPr();
     await pop();
-    assert.equal(await js("document.querySelectorAll('.raw-file-filter-popover input')[1].checked"), true);
+    await expectValue("document.querySelectorAll('.raw-file-filter-popover input')[1].checked", true);
     await capture('persisted');
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
-    window.setContentSize(900, 740);
+    // The viewport is emulated since the first layout check (setViewport), so the window's size does not reach the page.
+    await setViewport(window, 900, 740);
     await capture('laptop');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    window.setContentSize(640, 800);
+    await setViewport(window, 640, 800);
     await capture('narrow');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    window.setContentSize(1280, 800);
+    await setViewport(window, 1280, 800);
     await close();
     await js("document.documentElement.classList.remove('dark')");
     // Entirely hidden stack members retain identity and a reveal action.
     await toggle(0);
     await click('Review queue');
+    await wait("[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes('Introduce a bounded'))");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
@@ -218,6 +217,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.changes-progress').textContent"), /0 \/ 7/);
     await pop();
     await click('File extensions');
+    await wait('!!document.querySelector(\'[data-slot=combobox-item][data-value=".snap"]\')');
     await js('document.querySelector(\'[data-slot=combobox-item][data-value=".snap"]\').click()');
     await wait("window.electronAPI.loadFileFilters().then(s=>s.hiddenExtensions.includes('.snap'))");
     if (await js("!!document.querySelector('.file-extension-popup')")) await click('Done');
@@ -227,6 +227,7 @@ void app.whenReady().then(async () => {
     await wait('!window.deepAll(\'[data-item-path="package-lock.json"]\').length');
     await pop();
     await click('File extensions');
+    await wait("!!document.querySelector('[data-slot=combobox-item][data-value=no-extension]')");
     await js("document.querySelector('[data-slot=combobox-item][data-value=no-extension]').click()");
     await wait("window.electronAPI.loadFileFilters().then(s=>s.hiddenExtensions.includes(''))");
     if (await js("!!document.querySelector('.file-extension-popup')")) await click('Done');
@@ -238,7 +239,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[aria-label=\"Filter files\"]')?.textContent.includes('7 hidden')");
     await pop();
     await click('File extensions');
-    assert.equal(await js("document.querySelector('[data-value=\".ts\"]').getAttribute('aria-selected')"), 'true');
+    await expectValue("document.querySelector('[data-value=\".ts\"]')?.getAttribute('aria-selected')", 'true');
     await click('Done');
     await close();
     // Choices persist across a new renderer; search and keyboard selection still work.
@@ -246,15 +247,15 @@ void app.whenReady().then(async () => {
     await openPr();
     await pop();
     await click('File extensions');
-    assert.equal(await js("document.querySelector('[data-value=\".snap\"]').getAttribute('aria-selected')"), 'true');
+    await expectValue("document.querySelector('[data-value=\".snap\"]')?.getAttribute('aria-selected')", 'true');
     await js("document.documentElement.classList.add('dark')");
     await capture('extensions-dark');
-    window.setContentSize(900, 740);
+    await setViewport(window, 900, 740);
     await capture('extensions-laptop');
-    window.setContentSize(640, 800);
+    await setViewport(window, 640, 800);
     await capture('extensions-narrow');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    window.setContentSize(1280, 800);
+    await setViewport(window, 1280, 800);
     await click('Done');
     await click('Clear');
     await wait('window.electronAPI.loadFileFilters().then(s=>!s.hiddenExtensions.length)');
@@ -264,6 +265,7 @@ void app.whenReady().then(async () => {
     await wait("[...document.querySelectorAll('.changes-file-tree')].some(e=>e.getClientRects().length)");
     await pop();
     await click('File extensions');
+    await wait('!!document.querySelector(\'[aria-label="Search file extensions"]\')');
     await js('document.querySelector(\'[aria-label="Search file extensions"]\').focus()');
     await window.webContents.insertText('.ts');
     await wait("document.querySelectorAll('[data-slot=combobox-item]').length===1");
@@ -273,6 +275,7 @@ void app.whenReady().then(async () => {
     if (await js("!!document.querySelector('.file-extension-popup')")) await click('Done');
     await close();
     await click('Review queue');
+    await wait("[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes('Introduce a bounded'))");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, resizeWindow } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,13 +15,7 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw new Error(`${code}\n${String(error)}`);
     }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let n = 0; n < 160; n++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = (
     label: string,
     scope = "(document.querySelector('.github-auth-dialog') ?? document.querySelector('.setup-dialog') ?? document)"
@@ -30,11 +24,10 @@ void app.whenReady().then(async () => {
       `(()=>{const b=[...${scope}.querySelectorAll('button')].find(b=>!b.hidden && b.getClientRects().length && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b) throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/onboarding');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };
   const fill = async (selector: string, value: string) => {
     await js(`(()=>{const f=document.querySelector(${JSON.stringify(selector)});f.focus();f.select()})()`);
@@ -48,6 +41,16 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?ftue&ftue-fail`);
     win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    // From the next document on, `window.onboardingLoads` counts saved-setup reads the app has applied: the count
+    // goes up in a task queued after the app's own handler of the read, so after the render it scheduled.
+    // Scripts for new documents run only while the Page domain is enabled.
+    await win.webContents.debugger.sendCommand('Page.enable');
+    await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(()=>{window.onboardingLoads=0;const define=Object.defineProperty;Object.defineProperty=function(target,key,descriptor){
+if(target===window&&key==='electronAPI'&&descriptor&&descriptor.value){const api=descriptor.value;descriptor={...descriptor,value:new Proxy(api,{get(t,k){const v=Reflect.get(t,k);
+if(k!=='loadOnboarding'||typeof v!=='function')return v;return(...args)=>{const p=v(...args);Promise.resolve(p).then(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{window.onboardingLoads++};c.port2.postMessage(0)},()=>{});return p}}})}}
+return define.call(this,target,key,descriptor)};})()`,
+    });
     await wait("!!document.querySelector('.setup-dialog')");
     await capture('goals-light');
     await js("[...document.querySelectorAll('.setup-choice')].find(e=>e.textContent.includes('Track my own PRs')).querySelector('input').click()");
@@ -61,7 +64,10 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('.setup-connected')?.textContent.includes('oddur') && !document.querySelector('.github-auth-dialog')"
     );
-    await new Promise((r) => setTimeout(r, 250));
+    // Next is enabled once the connection has landed in the step.
+    await wait(
+      "[...(document.querySelector('.setup-dialog')??document).querySelectorAll('button')].some(b=>b.getClientRects().length&&b.textContent.trim()==='Next'&&!b.disabled)"
+    );
     await click('Next');
     await current('Which repositories');
     await click('Next');
@@ -85,8 +91,7 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.setup-dialog')");
     assert.equal(await js("JSON.parse(sessionStorage.getItem('fixture-onboarding')).draft.repositories.length"), 2);
     assert.equal(await js("JSON.parse(sessionStorage.getItem('fixture-onboarding')).draft.repositorySettings['klang/engine'].briefingDailyLimit"), 7);
-    win.reload();
-    await wait("document.body.innerText.includes('Resume setup')");
+    await reloadWorkbenchPage(win, "document.body.innerText.includes('Resume setup')");
     await click('Resume setup');
     await current('Which repositories');
     await click('Next');
@@ -191,8 +196,7 @@ void app.whenReady().then(async () => {
     );
     await click('Finish later');
     await wait("!document.querySelector('.setup-dialog')");
-    win.reload();
-    await wait("document.body.innerText.includes('Resume setup')");
+    await reloadWorkbenchPage(win, "document.body.innerText.includes('Resume setup')");
     await click('Resume setup');
     await current('Explanations and briefings');
     await wait("document.querySelector('.setup-cli')?.textContent.includes('Claude Code and Codex found')");
@@ -201,14 +205,14 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('[aria-label=\"Explanation model\"]').querySelector('.model-picker-effort').textContent"), 'Extra high');
     assert.equal(await js("document.querySelector('[aria-label=\"Briefing model\"]').querySelector('.model-picker-effort').textContent"), 'Medium');
     await js("document.documentElement.classList.add('dark')");
-    win.setSize(640, 700);
+    await resizeWindow(win, { width: 640, height: 700 });
     await capture('ai-narrow-dark');
     assert.equal(await js("document.querySelector('.setup-dialog').scrollWidth<=document.querySelector('.setup-dialog').clientWidth"), true);
-    win.setSize(560, 700);
+    await resizeWindow(win, { width: 560, height: 700 });
     await capture('ai-stacked-dark');
     assert.equal(await js("document.querySelector('.setup-dialog').scrollWidth<=document.querySelector('.setup-dialog').clientWidth"), true);
     await js("document.documentElement.classList.remove('dark')");
-    win.setSize(1280, 850);
+    await resizeWindow(win, { width: 1280, height: 850 });
     await click('Next');
     await current('Review setup');
     assert.equal(await js("document.querySelector('.setup-summary').textContent.includes('Explanations: Claude · Opus 5.5') && document.querySelector('.setup-summary').textContent.includes('Briefings: Codex · GPT-6.1 Terra')"), true);
@@ -282,8 +286,7 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await desktop(), { notifications: 'completed', menubar: 'completed', prompt: 'started' }, 'closing a re-run keeps earlier answers');
     // People who finished setup before these steps existed get one dismissible prompt.
     await js("sessionStorage.setItem('fixture-onboarding', JSON.stringify({...JSON.parse(sessionStorage.getItem('fixture-onboarding')), desktop: undefined}))");
-    win.reload();
-    await wait("!!document.querySelector('[aria-label=\"Notifications setup\"]')");
+    await reloadWorkbenchPage(win, "!!document.querySelector('[aria-label=\"Notifications setup\"]')");
     assert.equal(await js("!!document.querySelector('.setup-dialog')"), false, 'the prompt never opens a dialog by itself');
     await capture('desktop-prompt-light');
     await js("document.documentElement.classList.add('dark')");
@@ -292,9 +295,9 @@ void app.whenReady().then(async () => {
     await click('Not now', 'document.querySelector("[aria-label=\\"Notifications setup\\"]")');
     await wait("!document.querySelector('[aria-label=\"Notifications setup\"]')");
     assert.deepEqual(await desktop(), { prompt: 'dismissed' });
-    win.reload();
-    await wait("!!document.querySelector('.workspace-menu-trigger')");
-    await new Promise((r) => setTimeout(r, 500));
+    await reloadWorkbenchPage(win, "!!document.querySelector('.workspace-menu-trigger')");
+    // The app has read and applied the saved setup, so the prompt would show by now if it were going to.
+    await wait('window.onboardingLoads>0');
     assert.equal(await js("!!document.querySelector('[aria-label=\"Notifications setup\"]')"), false, 'shown once');
     // macOS with the icon on in panel mode, and no menu bar answer from setup: the walkthrough ends in the menu bar.
     const tourTitle = () => js<string | undefined>("document.querySelector('.driver-popover-title')?.textContent");
@@ -346,15 +349,13 @@ void app.whenReady().then(async () => {
     await endTour();
     // Windows has no summary panel, even with the icon on.
     await js("sessionStorage.setItem('fixture-platform', 'win32')");
-    win.reload();
-    await wait("!!document.querySelector('.workspace-menu-trigger')");
+    await reloadWorkbenchPage(win, "!!document.querySelector('.workspace-menu-trigger')");
     await savePrefs('{trayEnabled: true}');
     await walkthrough();
     assert.equal(await tourProgress(), '1 of 4');
     await endTour();
     await js("sessionStorage.removeItem('fixture-platform')");
-    win.reload();
-    await wait("!!document.querySelector('.workspace-menu-trigger')");
+    await reloadWorkbenchPage(win, "!!document.querySelector('.workspace-menu-trigger')");
     // Help still offers the steps after the prompt is dismissed.
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await click('Set up notifications and menu bar…');
@@ -365,8 +366,9 @@ void app.whenReady().then(async () => {
     await click('Run setup again');
     await current('Choose queue views');
     await js("document.documentElement.classList.add('dark')");
-    win.setSize(640, 700);
+    await resizeWindow(win, { width: 640, height: 700 });
     await capture('goals-narrow-dark');
+
     assert.equal(await js("document.querySelector('.setup-dialog').getBoundingClientRect().bottom <= innerHeight && document.querySelector('.setup-dialog').getBoundingClientRect().top >= 0"), true);
     assert.equal(
       await js(
@@ -395,8 +397,7 @@ void app.whenReady().then(async () => {
     await click('Finish later');
     await wait("!document.querySelector('.setup-dialog')");
     await js("sessionStorage.removeItem('ftue-auth')");
-    win.reload();
-    await wait("!!document.querySelector('.workspace-menu-trigger') && !document.querySelector('.setup-dialog')");
+    await reloadWorkbenchPage(win, "!!document.querySelector('.workspace-menu-trigger') && !document.querySelector('.setup-dialog')");
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await click('Show walkthrough');
     await wait("document.querySelector('.driver-popover-title')?.textContent==='Review local changes'");

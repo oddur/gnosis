@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -44,11 +44,11 @@ void app.whenReady().then(async () => {
       throw new Error(code.slice(0, 300) + ': ' + String(error));
     });
   const wait = async (expression: string, tries = 300) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
+    try {
+      await waitFor(win.webContents, expression, { timeoutMs: Math.max(15_000, tries * 50) });
+    } catch (error) {
+      throw Error(`${(error as Error).message}\n${errors.join('\n')}`);
     }
-    throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
   const cdp = win.webContents.debugger;
   const trace = async (categories: string[], run: () => Promise<void>) => {
@@ -73,6 +73,7 @@ void app.whenReady().then(async () => {
     }
     return events;
   };
+  // Typing cadence, not a wait before a read: each key waits for its own frame, as a reader's keys meet the screen.
   const frame = () => js('new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)))');
   const typeKeys = async (text: string) => {
     for (const ch of text) {
@@ -182,8 +183,11 @@ void app.whenReady().then(async () => {
     await typeKeys('K');
     // From here, mounting runs as it would for the reader: it waits for a pause in typing.
     await js('window.releaseIdle()');
-    await new Promise((r) => setTimeout(r, 300));
-    await js(`window.keyEvents=[];new PerformanceObserver(list=>{for(const e of list.getEntries())if(['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration})}).observe({type:'event',durationThreshold:16});void 0`);
+    // The settling key has reached the field before the measured keys start.
+    await wait(`document.querySelector('.changes-comment-composer textarea').value==='K'`);
+    // The settling key's entries arrive after its next paint, possibly after this observer starts: only events that start
+    // after it are the measured keys'.
+    await js(`window.keyEvents=[];window.keyStart=performance.now();window.keyObserver=new PerformanceObserver(list=>{for(const e of list.getEntries())if(e.startTime>=window.keyStart&&['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration})});window.keyObserver.observe({type:'event',durationThreshold:16});void 0`);
     const text = 'eep the retry bounda'.slice(0, KEYS);
     // GNOSIS_TYPING_INVALIDATIONS=1 records invalidations during the measured keys and prints them. With
     // GNOSIS_TYPING_CPU_SLOWDOWN=4 the renderer runs as on a slow CI runner.
@@ -211,9 +215,11 @@ void app.whenReady().then(async () => {
     console.log('Slices still to mount after typing:', await js<number>(pending));
     // Mounting resumes once typing pauses.
     await wait(`${pending}===0`);
-    await new Promise((r) => setTimeout(r, 200));
     const keys = perKey(events);
-    const durations = await js<{ name: string; id: number; duration: number }[]>('window.keyEvents');
+    // Entries the observer has queued but not delivered yet are taken here rather than waited for.
+    const durations = await js<{ name: string; id: number; duration: number }[]>(
+      "(()=>{for(const e of window.keyObserver.takeRecords())if(e.startTime>=window.keyStart&&['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration});return window.keyEvents})()"
+    );
     const byKey = new Map<number, number>();
     for (const e of durations) byKey.set(e.id, Math.max(byKey.get(e.id) ?? 0, e.duration));
     const eventDurations = [...byKey.values()];
