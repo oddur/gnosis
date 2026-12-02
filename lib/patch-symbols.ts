@@ -347,14 +347,18 @@ function hunkDefinitions(
  * on both sides (a signature edited) is its new copy only; one found from a hunk header gives way to the same name
  * found exactly elsewhere in the patch.
  */
-export function patchDefinitions(patch: string, path: string): PatchDefinition[] {
+export function patchDefinitions(patch: string, path: string, hunkHeaders?: readonly string[]): PatchDefinition[] {
   const language = syntaxLanguage(path);
   if (!language) return [];
   const found: PatchDefinition[] = [];
   const lines = patch.split('\n');
+  let hunk = -1;
   for (let i = 0; i < lines.length; i++) {
     const head = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/.exec(lines[i]);
     if (!head) continue;
+    hunk++;
+    // A local clone's language-aware header, where its plain diff named only a line at the start of a line.
+    if (hunkHeaders?.[hunk]) head[3] = hunkHeaders[hunk];
     let oldLine = Number(head[1]),
       newLine = Number(head[2]);
     const header = head[3] ? definitionOn(head[3], language) : undefined;
@@ -404,15 +408,15 @@ export const patchDefinitionId = (definition: Pick<PatchDefinition, 'name' | 'ki
   `${definition.owner ? `${definition.owner.kind}:${definition.owner.name}>` : ''}${definition.kind}:${definition.name}`;
 
 /** Patches read, newest last: each file's definitions are worked out once per revision, however often links ask. */
-const cache = new Map<string, { patch: string; definitions: PatchDefinition[] }>();
+const cache = new Map<string, { patch: string; hunkHeaders?: readonly string[]; definitions: PatchDefinition[] }>();
 const CACHED = 4_000;
 /** `patchDefinitions`, kept per `key` (a file at a revision) while its patch is the same. */
-export function cachedPatchDefinitions(key: string, patch: string, path: string): PatchDefinition[] {
+export function cachedPatchDefinitions(key: string, patch: string, path: string, hunkHeaders?: readonly string[]): PatchDefinition[] {
   const known = cache.get(key);
-  if (known?.patch === patch) return known.definitions;
-  const definitions = patchDefinitions(patch, path);
+  if (known?.patch === patch && known.hunkHeaders === hunkHeaders) return known.definitions;
+  const definitions = patchDefinitions(patch, path, hunkHeaders);
   cache.delete(key);
-  cache.set(key, { patch, definitions });
+  cache.set(key, { patch, hunkHeaders, definitions });
   for (const old of cache.keys()) {
     if (cache.size <= CACHED) break;
     cache.delete(old);

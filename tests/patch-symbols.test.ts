@@ -226,6 +226,20 @@ void test('a header definition gives way to the same one found exactly in anothe
   assert.deepEqual(defs(two, 'a.ts'), ['function:long@after:1']);
 });
 
+void test('a local clone’s language-aware hunk headers name the method a plain diff cannot', () => {
+  // A plain local diff names the last line that starts a line (`namespace …`); GitHub, and the clone's driver diff,
+  // name the method around a body-only change.
+  const plain = patch('@@ -584,3 +584,3 @@ namespace Seed.Client {', '                 var only = flags.Item;', '-                if (!only) {', '+                if (only) {');
+  const path = 'Client/SeedlingVisualizerClientSystem.cs';
+  assert.deepEqual(patchDefinitions(plain, path).map((one) => patchDefinitionId(one)), ['class:SeedlingVisualizerClientSystem']);
+  assert.deepEqual(
+    patchDefinitions(plain, path, ['        public void OnCharacterAnimStateComponentUpdate(EntityContext ctx, AnimState state)']).map(
+      (one) => `${patchDefinitionId(one)}${one.approximate ? '~' : ''}`
+    ),
+    ['method:OnCharacterAnimStateComponentUpdate~', 'class:SeedlingVisualizerClientSystem~']
+  );
+});
+
 void test('the index a PR view builds from its file lists, before Changes ever opens', () => {
   const url = 'https://github.com/o/r/pull/1';
   const snapshot = (files: PrChanges['files']) => ({ url, metadata: { headSha: 'h1', baseSha: 'b1' }, files }) as unknown as PrChanges;

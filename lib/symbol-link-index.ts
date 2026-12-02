@@ -42,7 +42,7 @@ export function symbolLinkIndex(changes: SymbolLinkChanges, published: SymbolLin
       const read = known.get(`${snapshot.url}\u0000${file.path}`);
       const outline = read?.headSha === headSha ? read.outline : undefined;
       if (file.patch !== undefined)
-        return [{ key, url: snapshot.url, path: file.path, headSha, definitions: cachedPatchDefinitions(`${key}\u0000${headSha}`, file.patch, path), outline }];
+        return [{ key, url: snapshot.url, path: file.path, headSha, definitions: cachedPatchDefinitions(`${key}\u0000${headSha}`, file.patch, path, file.hunkHeaders), outline }];
       // A rename with no changes defines nothing new, and a deleted file nothing the new code could mean.
       if ((!file.additions && !file.deletions) || file.status === 'deleted') return [];
       // No patch to read: its tree rows once Changes read the file, and until then names cannot be unique PR-wide.

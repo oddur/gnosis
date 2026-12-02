@@ -1299,7 +1299,7 @@ export function PrChangesView({
           url: e.snapshot.url,
           path: e.file.path,
           headSha: e.snapshot.metadata.headSha,
-          definitions: cachedPatchDefinitions(`${e.key}\u0000${e.snapshot.metadata.headSha}`, e.file.patch, path),
+          definitions: cachedPatchDefinitions(`${e.key}\u0000${e.snapshot.metadata.headSha}`, e.file.patch, path, e.file.hunkHeaders),
           outline: symbols?.state === 'ready' ? symbols.outline : undefined,
         },
       ];

@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { InLinkText, SymbolCode, SymbolLinkContext, type SymbolLinkScope } from '../components/SymbolLink';
 import { InlineCodeExplanation } from '../components/InlineCodeExplanation';
 import type { SymbolLinkTarget } from '../lib/symbol-links';
+import fs from 'node:fs';
+import path from 'node:path';
 
 /** An inline code span as components/SymbolLink.tsx draws it: a link to its symbol, never inside a Markdown link. */
 
@@ -32,4 +34,23 @@ void test('an inline explanation in a diff links the names it writes in code, as
   const html = render(<InlineCodeExplanation explanation={{ side: 'RIGHT', line: 3, text: 'Calls `flush` once, not `other`.' } as never} />);
   assert.match(html, /<button type="button" class="symbol-link" aria-label="Go to flush in src\/store.ts"/);
   assert.match(html, /<code>other<\/code>/);
+});
+
+void test('every Markdown renderer of review text renders inline code through SymbolCode', () => {
+  // A renderer with its own `code` component, or none, would show changed names as plain code (#650: inline
+  // explanations). Each file that renders Markdown itself must route inline code through SymbolCode.
+  const roots = ['components', 'src'];
+  const files = roots.flatMap((root) =>
+    fs.readdirSync(root, { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx$/.test(name)).map((name) => path.join(root, name))
+  );
+  const renderers = files.filter((file) => {
+    const text = fs.readFileSync(file, 'utf8');
+    return /import ReactMarkdown\b|from '@pierre\/words\/react'/.test(text);
+  });
+  assert.deepEqual(
+    renderers.sort(),
+    ['components/ChatMarkdown.tsx', 'components/CommentMarkdown.tsx', 'components/InlineCodeExplanation.tsx', 'components/Markdown.tsx'],
+    'A new Markdown renderer: add it here once its inline code goes through SymbolCode'
+  );
+  for (const file of renderers) assert.match(fs.readFileSync(file, 'utf8'), /<SymbolCode\b/, `${file} renders inline code through SymbolCode`);
 });
