@@ -369,6 +369,31 @@ if (parityScenario) {
     ],
   };
 }
+// Symbol notes (lib/symbol-notes.ts, tests/explanation-parity-browser.ts): with `?symbol-notes`, the explanation has
+// a note on resolvePaths, which its sections and Changes show right above the function, and a skipped flush method,
+// which shows none. As saved: no model call.
+const symbolNotesScenario = parityScenario && new URLSearchParams(location.search).has('symbol-notes');
+if (symbolNotesScenario) {
+  const path = prefix + 'src/scope.ts';
+  const at = (line: string) => scopeAfter.indexOf(line) + 1;
+  const resolveStart = at('export function resolvePaths(root: string, names: string[]): string[] {');
+  const flushStart = at('  flush(): number {');
+  review.symbolNotes = [
+    {
+      key: 'fixture-resolve-paths',
+      filePath: path,
+      kind: 'function',
+      name: 'resolvePaths',
+      change: 'modified',
+      side: 'after',
+      start: resolveStart,
+      end: resolveStart + 8,
+      does: 'Joins each name onto `root` and returns the paths sorted.',
+      changed: 'Trims each name before joining it.',
+    },
+    { key: 'fixture-flush', filePath: path, kind: 'method', name: 'StoreBridge.flush', change: 'modified', side: 'after', start: flushStart, end: flushStart + 63 },
+  ];
+}
 // Section symbols (components/SectionSymbols.tsx): with `?explanation-symbols`, the first parity topic also adds a file
 // of many definitions and deletes a file, so its line under the prose names added, modified and removed symbols, and
 // folds the rest behind "+N more". Both parse from their patches, as an added or deleted file's diff does.
@@ -559,6 +584,8 @@ const history: ReviewHistoryEntry[] = [
     summary: review.summary,
   },
 ];
+// Changes reads the explanation for its symbol notes.
+if (symbolNotesScenario) history[0].symbolNotes = true;
 const otherTitles = [
   'Fix reconnect handling after transport shutdown',
   'Reduce allocations in snapshot serialization',

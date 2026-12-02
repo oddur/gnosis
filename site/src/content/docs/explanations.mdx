@@ -60,7 +60,17 @@ When you change a repository's **Reduce noise** level, the explanations that use
 - Press <Kbd keys="1 – 9" /> to go to a section by its number.
 - Press <Kbd keys="c" /> to ask about the section in chat. See [Chat](/docs/chat/).
 
-Inline explanations show on a blue background below a line of code. They explain behavior that is not obvious, and they are not GitHub comments. The **Inline explanations** checkbox shows or hides them.
+### Inline explanations
+
+An inline explanation is a short note directly above a changed function, method, or class. It shows on a blue background with the Bot icon. It is not a GitHub comment.
+
+- The first sentence tells you what the symbol does.
+- **Changed:** tells you what the pull request changed in the symbol. A new symbol has no **Changed:** line.
+- The model skips symbols that are easy to read, for example imports, small helpers, and renames. Generated files and test cases get no notes.
+
+The notes show in the explanation's diffs and in **Changes**, in the same place. Click the symbol name in a note to collapse it to one line. The **Inline explanations** checkbox shows or hides all notes.
+
+When you update an explanation, a symbol whose code did not change keeps its note. Gnosis writes new notes only for the symbols that changed. Explanations made before this change keep their old notes below a line of code until you update them.
 
 ## Focused sections
 

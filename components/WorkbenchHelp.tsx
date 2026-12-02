@@ -37,7 +37,7 @@ const terms = [
   ],
   [
     'Inline explanation',
-    'AI-generated context on a blue background beside the code. It explains non-obvious behavior; it is not a GitHub comment. Hide or show these with Inline explanations.',
+    'A short AI note on a blue background above a changed function, method or class: what it does and what changed. It is not a GitHub comment. Hide or show these with Inline explanations.',
   ],
   ['Topic reviewed', 'Your reading progress in Gnosis. It does not approve the PR or send feedback to GitHub.'],
   [
@@ -167,7 +167,7 @@ export function WorkbenchHelp({
           <details className="workbench-help-shortcuts">
             <summary>Code and explanations</summary>
             <p>
-              <strong>Inline explanations</strong> add context on a blue background. GitHub comments show their author and replies.
+              <strong>Inline explanations</strong> are short notes on a blue background above changed symbols. GitHub comments show their author and replies.
             </p>
             <p>
               <strong>Diff appearance</strong> controls Unified or Split view and surrounding lines. Expand hidden lines in the diff for more context.

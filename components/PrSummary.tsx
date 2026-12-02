@@ -34,6 +34,7 @@ import { PrEntryActions, PrStarMarker, type PrGenerationActionsFor } from './PrE
 import { PrExplanation } from './PrExplanation';
 import { loadExplanation, peekExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
 import { ExplainedChangesContext, explainedChanges } from '../lib/explained-changes';
+import { SymbolNotesContext, symbolNotesChanges } from '../lib/symbol-notes-changes';
 import type { ReviewGuide, ReviewHistoryEntry } from '../lib/types';
 import { Tabs } from 'radix-ui';
 import { PrCommitsView } from './PrCommitsView';
@@ -354,7 +355,12 @@ function PrSummaryContent({
   const currentExplanation =
     explanations.find((e) => !e.status || e.status === 'completed') ?? (item.review?.status === 'completed' ? item.review : undefined);
   const currentExplanationId = currentExplanation?.id;
-  const readExplanation = tab === 'changes' && !!currentExplanationId && !!currentExplanation.explanationOptions?.focusedSections;
+  // Symbol notes (lib/symbol-notes.ts) show above Changes' symbols too, unless Inline explanations is off.
+  const showSymbolNotes = preferences?.showInlineExplanations !== false;
+  const readExplanation =
+    tab === 'changes' &&
+    !!currentExplanationId &&
+    (!!currentExplanation.explanationOptions?.focusedSections || (showSymbolNotes && !!currentExplanation.symbolNotes));
   // The explanation Changes marks from is held here, so the markers stay when the explanation cache drops it.
   const [heldExplanation, setHeldExplanation] = useState<ReviewGuide>();
   const peeked = peekExplanation(currentExplanationId);
@@ -377,6 +383,7 @@ function PrSummaryContent({
     () => explainedChanges(changesExplanation, (destination) => { setExplanationJump(destination); changeTab.current('explanation'); }),
     [changesExplanation]
   );
+  const symbolNotes = useMemo(() => (showSymbolNotes ? symbolNotesChanges(changesExplanation) : undefined), [changesExplanation, showSymbolNotes]);
   // Stable, so the memoized Changes view does not render again while hidden (see KeptChangesView).
   const openFeedback = useCallback((url?: string, threadId?: string) => {
     setFeedbackPr(url);
@@ -822,6 +829,7 @@ function PrSummaryContent({
         )}
         <KeptTab value="changes" tab={tab} visited={visited} arrival={arrival('changes')} className="pr-changes-tab">
           <ExplainedChangesContext.Provider value={explained}>
+          <SymbolNotesContext.Provider value={symbolNotes}>
           <PrHeaderReviewContext.Provider value={stacked ? undefined : setChangesReview}>
           {preferences && (stacked ? <StackChangesView key={`${account}:${item.subject.id}`} subject={item.subject} preferences={preferences} account={account ?? ''} initialFile={initialFile} onOpenFeedback={openFeedback} onOpenPr={changeScope} onOpenBrief={openBrief} /> :
             <>
@@ -853,6 +861,7 @@ function PrSummaryContent({
             </>
           )}
           </PrHeaderReviewContext.Provider>
+          </SymbolNotesContext.Provider>
           </ExplainedChangesContext.Provider>
         </KeptTab>
         <KeptTab value="brief" tab={tab} visited={visited} className="pr-changes-tab">
