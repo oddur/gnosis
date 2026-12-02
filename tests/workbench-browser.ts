@@ -489,7 +489,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.getting-started')?.textContent.includes('found. Make sure')");
     await js('document.querySelector(\'[aria-label="Dismiss getting started"]\').click()');
     await wait("!document.querySelector('.getting-started')");
-    assert.equal(await js('window.electronAPI.loadPreferences().then(p=>p.firstRunSeen)'), true);
+    // Dismissing saves the preference asynchronously; the reopen below must find it saved.
+    await expectValue('window.electronAPI.loadPreferences().then(p=>p.firstRunSeen)', true, 'Dismissal is saved');
     await loadWorkbenchPage(window, fixtureUrl + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
     if (await js("!!document.querySelector('.github-auth-dialog')")) {
@@ -510,7 +511,10 @@ void app.whenReady().then(async () => {
     );
     await wait("!document.querySelector('.workbench-help')");
     // Help opens from the app menu, so closing it returns focus to that menu's button.
-    assert.equal(await js("document.activeElement?.classList.contains('workspace-menu-trigger')"), true);
+    await wait(
+      "document.activeElement?.classList.contains('workspace-menu-trigger')",
+      "document.activeElement?.outerHTML.slice(0,300)"
+    );
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await click('Run setup again');
     await wait("!!document.querySelector('.setup-dialog') && !document.querySelector('.workbench-help')");
