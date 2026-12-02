@@ -7,7 +7,7 @@ import type { SelectionPlace } from '../lib/selection-suggest';
 import { reviewCodeSelection } from './ReviewDiff';
 import { diffSelectionRange, formatChatSelection, type SelectedDiffLine } from '../lib/chat-selection';
 import { codeLine, datasetUp, lineOf, textOffsetIn } from '../lib/diff-code-dom';
-import { resolveDiffIdentifier, type DiffIdentifier, type DiffPlace } from '../lib/diff-symbol-jump';
+import { resolveDiffIdentifier, selectedName } from '../lib/diff-symbol-jump';
 import { diffNameAt, useDiffSymbolLinks } from './DiffSymbolLinks';
 
 interface CodeSelection {
@@ -20,8 +20,11 @@ interface CodeSelection {
   range: Range;
   backward: boolean;
   root: Node;
-  /** The selection is exactly one name on one row: "Go to <name>" when it resolves (components/DiffSymbolLinks.tsx). */
-  name?: { identifier: DiffIdentifier; place: DiffPlace };
+  /**
+   * The selection is one name on one row, spaces around it aside (a double-click off macOS takes the space after):
+   * the row and the name's columns, for "Go to <name>" when it resolves (components/DiffSymbolLinks.tsx).
+   */
+  name?: { row: HTMLElement; start: number; end: number };
 }
 
 /** The file a diff row belongs to: tagged on the row, or on a group around the diff's shadow host. */
@@ -54,12 +57,8 @@ function selectedCode(container: HTMLElement): CodeSelection | null {
   }
   const text = parts.join('\n');
   if (!text.trim()) return null;
-  let name: CodeSelection['name'];
-  if (start === end && /^[A-Za-z_$][\w$]*$/.test(text)) {
-    const column = textOffsetIn(start, range.startContainer, range.startOffset);
-    const found = diffNameAt(start, column);
-    if (found && found.identifier.start === column && found.identifier.end === column + text.length) name = found;
-  }
+  const columns = start === end ? selectedName(text, textOffsetIn(start, range.startContainer, range.startOffset)) : undefined;
+  const name = columns && { row: start, ...columns };
   return {
     name,
     text,
@@ -89,7 +88,6 @@ export function ReviewSelectionActions({
   onAsk,
   resetKey,
   path,
-  url,
   suggest,
 }: {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -98,8 +96,6 @@ export function ReviewSelectionActions({
   resetKey: string;
   /** The file, when the diff does not tag its rows or groups with one. */
   path?: string;
-  /** The PR the file belongs to, for "Go to <name>" (a stack lists several). */
-  url?: string;
   suggest?: SelectionSuggest;
 }) {
   const symbolLinks = useDiffSymbolLinks();
@@ -291,13 +287,13 @@ export function ReviewSelectionActions({
   if (!selection) return null;
   const place: SelectionPlace = { path: selection.path ?? path, lines: selection.lines, code: selection.text, scope: selection.scope };
   const suggestProblem = suggest?.problem(place);
+  const named = symbolLinks && selection.name && diffNameAt(selection.name.row, selection.name.start, symbolLinks);
   const goTo =
-    symbolLinks && selection.name
-      ? resolveDiffIdentifier(symbolLinks.resolver, selection.name.identifier, {
-          ...selection.name.place,
-          path: selection.name.place.path ?? path,
-          url,
-        })
+    symbolLinks &&
+    named &&
+    named.identifier.start === selection.name?.start &&
+    named.identifier.end === selection.name.end
+      ? resolveDiffIdentifier(symbolLinks.resolver, named.identifier, named.place)
       : undefined;
   const close = () => {
     dismissed.current = true;

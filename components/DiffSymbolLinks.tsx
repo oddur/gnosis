@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, type RefObject } from 'react';
-import { SymbolLinkContext, type SymbolLinkScope } from './SymbolLink';
+import type { SymbolLinkScope } from './SymbolLink';
+import { syntaxLanguage } from '../lib/syntax-scope';
 import { codeLine, datasetUp, lineOf, rangeIn, textOffsetIn } from '../lib/diff-code-dom';
 import { identifierAt, resolveDiffIdentifier, type DiffIdentifier, type DiffPlace } from '../lib/diff-symbol-jump';
 
@@ -13,41 +14,38 @@ import { identifierAt, resolveDiffIdentifier, type DiffIdentifier, type DiffPlac
  * under it is underlined with a CSS highlight (`::highlight(gnosis-symbol-link)`, ChangesDiff's stylesheet).
  * Changes and the Explanation draw their diffs with the same ChangesDiff, and both mount this beside their selection
  * actions, so the two behave alike. A click goes where a symbol link in review text goes (components/SymbolLink.tsx):
- * the Explanation provides `DiffSymbolLinkContext` to go to its own section first.
+ * the Explanation's scope goes to its own section first.
  */
 
 /**
- * A diff's own scope, ahead of the page's: the Explanation's code column, whose comments keep the page's. `null` turns
- * the jump off: a commit, a range or a stack's combined diff is not the PR's own changes the links resolve against.
+ * A diff's scope: what names resolve against and where a click goes (the page's symbol links), and where a row of this
+ * diff sits: its file as the PR names it, the PR (for a stack) and the head the diff shows. Changes and the
+ * Explanation each provide one for their diffs; without one, or when `place` has no answer, nothing links. A commit, a
+ * range or a stack's combined diff provides none: it is not the PR's own changes the links resolve against.
  */
-export const DiffSymbolLinkContext = createContext<SymbolLinkScope | null | undefined>(undefined);
+export interface DiffSymbolScope extends SymbolLinkScope {
+  place: (row: { path?: string; line?: number; side: 'after' | 'before' }) => DiffPlace | undefined;
+}
+export const DiffSymbolLinkContext = createContext<DiffSymbolScope | undefined>(undefined);
 
 /** Where a name in a diff resolves and goes. */
-export function useDiffSymbolLinks(): SymbolLinkScope | undefined {
-  const own = useContext(DiffSymbolLinkContext);
-  const page = useContext(SymbolLinkContext);
-  return own === null ? undefined : (own ?? page);
-}
+export const useDiffSymbolLinks = (): DiffSymbolScope | undefined => useContext(DiffSymbolLinkContext);
 
-/** The name at a column of a diff row, and where it sits: the row's file (else `path`), line and side. */
+/** The name at a column of a diff row, and where it sits, by the diff's scope. */
 export function diffNameAt(
   row: HTMLElement,
   column: number,
-  path?: string,
-  url?: string
+  scope: DiffSymbolScope
 ): { identifier: DiffIdentifier; place: DiffPlace } | undefined {
-  const identifier = identifierAt(row.textContent, column);
-  if (!identifier) return undefined;
   const line = lineOf(row);
-  return {
-    identifier,
-    place: {
-      path: datasetUp(row, 'filePath') ?? path,
-      url,
-      line: line?.line,
-      side: line?.type === 'deletion' ? 'before' : 'after',
-    },
-  };
+  const place = scope.place({
+    path: datasetUp(row, 'filePath'),
+    line: line?.line,
+    side: line?.type === 'deletion' ? 'before' : 'after',
+  });
+  if (!place?.path) return undefined;
+  const identifier = identifierAt(row.textContent, column, syntaxLanguage(place.path));
+  return identifier && { identifier, place };
 }
 
 const HIGHLIGHT = 'gnosis-symbol-link';
@@ -64,31 +62,36 @@ type CaretFromPoint = (
   options?: { shadowRoots?: ShadowRoot[] }
 ) => { offsetNode: Node; offset: number } | null;
 
-export function DiffSymbolLinks({
-  containerRef,
-  path,
-  url,
-}: {
-  containerRef: RefObject<HTMLElement | null>;
-  /** The file, when the diff does not tag its rows with one (Changes shows one file). */
-  path?: string;
-  /** The PR the file belongs to (a stack lists several). */
-  url?: string;
-}) {
+/** The root of the innermost node under a point, through the diffs' shadow roots. */
+function rootAt(x: number, y: number): Document | ShadowRoot {
+  let root: Document | ShadowRoot = document;
+  for (let element = document.elementFromPoint(x, y); element?.shadowRoot; ) {
+    const inner: Element | null = element.shadowRoot.elementFromPoint(x, y);
+    root = element.shadowRoot;
+    if (!inner || inner === element) break;
+    element = inner;
+  }
+  return root;
+}
+
+export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTMLElement | null> }) {
   const scope = useDiffSymbolLinks();
-  const latest = useRef({ scope, path, url });
-  latest.current = { scope, path, url };
+  const latest = useRef(scope);
+  latest.current = scope;
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
     let shown: { host: Element; highlight: Highlight; id: string; range: Range } | undefined;
-    let pointer: { x: number; y: number; root: Node } | undefined;
+    let pointer: { x: number; y: number } | undefined;
+    // The modifier as last seen: a scroll carries no keys.
+    let down = false;
 
     /** The changed symbol the name under a point goes to, with its range and the diff's host. */
-    const hit = (x: number, y: number, root: Node) => {
-      const { scope, path, url } = latest.current;
+    const hit = (x: number, y: number) => {
+      const scope = latest.current;
       if (!scope) return undefined;
+      const root = rootAt(x, y);
       const caretAt = document.caretPositionFromPoint.bind(document) as CaretFromPoint;
       const caret = caretAt(x, y, root instanceof ShadowRoot ? { shadowRoots: [root] } : undefined);
       if (!caret) return undefined;
@@ -97,7 +100,7 @@ export function DiffSymbolLinks({
       const rowRoot = row.getRootNode();
       const host = rowRoot instanceof ShadowRoot ? rowRoot.host : row;
       if (!container.contains(host)) return undefined;
-      const name = diffNameAt(row, textOffsetIn(row, caret.offsetNode, caret.offset), path, url);
+      const name = diffNameAt(row, textOffsetIn(row, caret.offsetNode, caret.offset), scope);
       if (!name) return undefined;
       const range = rangeIn(row, name.identifier.start, name.identifier.end);
       // The caret falls between characters: the point must be on the name itself, not the space beside it.
@@ -112,8 +115,8 @@ export function DiffSymbolLinks({
       if (CSS.highlights.get(HIGHLIGHT) === shown.highlight) CSS.highlights.delete(HIGHLIGHT);
       shown = undefined;
     };
-    const show = (x: number, y: number, root: Node) => {
-      const found = hit(x, y, root);
+    const show = (x: number, y: number) => {
+      const found = hit(x, y);
       if (!found) {
         clear();
         return;
@@ -131,14 +134,10 @@ export function DiffSymbolLinks({
       found.host.setAttribute(HOVER, found.target.name);
       shown = { host: found.host, highlight, id: found.target.id, range: found.range };
     };
-    const rootOf = (event: Event) => {
-      const first = event.composedPath()[0];
-      return first instanceof Node ? first.getRootNode() : document;
-    };
-
     const move = (event: PointerEvent) => {
-      pointer = { x: event.clientX, y: event.clientY, root: rootOf(event) };
-      if (held(event)) show(pointer.x, pointer.y, pointer.root);
+      pointer = { x: event.clientX, y: event.clientY };
+      down = held(event);
+      if (down) show(pointer.x, pointer.y);
       else clear();
     };
     const leave = () => {
@@ -146,25 +145,42 @@ export function DiffSymbolLinks({
       clear();
     };
     const keyDown = (event: KeyboardEvent) => {
-      if (isModifier(event.key) && pointer) show(pointer.x, pointer.y, pointer.root);
+      if (!isModifier(event.key)) return;
+      down = true;
+      if (pointer) show(pointer.x, pointer.y);
     };
     const keyUp = (event: KeyboardEvent) => {
-      if (isModifier(event.key)) clear();
+      if (!isModifier(event.key)) return;
+      down = false;
+      clear();
     };
-    // A press on a name that links is the jump's: no selection starts and the diff does not take it as a line click.
+    const blur = () => {
+      down = false;
+      clear();
+    };
+    // The diff moves under a still pointer: the name under it is another one.
+    const scrolled = () => {
+      if (down && pointer) show(pointer.x, pointer.y);
+    };
+    const wheel = (event: WheelEvent) => {
+      down = held(event);
+      if (!down) clear();
+      // The wheel's scroll lands after this event: look again once it has.
+      else requestAnimationFrame(scrolled);
+    };
+    // A press on a name that links is the jump's: no selection starts. It still reaches the page, so a press outside
+    // a popover closes it.
     const press = (event: MouseEvent) => {
-      if (event.button !== 0 || !held(event) || !hit(event.clientX, event.clientY, rootOf(event))) return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.button === 0 && held(event) && hit(event.clientX, event.clientY)) event.preventDefault();
     };
     const click = (event: MouseEvent) => {
       if (event.button !== 0 || !held(event)) return;
-      const found = hit(event.clientX, event.clientY, rootOf(event));
+      const found = hit(event.clientX, event.clientY);
       if (!found) return;
       event.preventDefault();
       event.stopPropagation();
       clear();
-      latest.current.scope?.open(found.target);
+      latest.current?.open(found.target);
     };
 
     container.addEventListener('pointermove', move, { passive: true });
@@ -172,9 +188,11 @@ export function DiffSymbolLinks({
     container.addEventListener('pointerdown', press, true);
     container.addEventListener('mousedown', press, true);
     container.addEventListener('click', click, true);
+    container.addEventListener('wheel', wheel, { passive: true });
+    document.addEventListener('scroll', scrolled, { capture: true, passive: true });
     window.addEventListener('keydown', keyDown);
     window.addEventListener('keyup', keyUp);
-    window.addEventListener('blur', clear);
+    window.addEventListener('blur', blur);
     return () => {
       clear();
       container.removeEventListener('pointermove', move);
@@ -182,9 +200,11 @@ export function DiffSymbolLinks({
       container.removeEventListener('pointerdown', press, true);
       container.removeEventListener('mousedown', press, true);
       container.removeEventListener('click', click, true);
+      container.removeEventListener('wheel', wheel);
+      document.removeEventListener('scroll', scrolled, { capture: true });
       window.removeEventListener('keydown', keyDown);
       window.removeEventListener('keyup', keyUp);
-      window.removeEventListener('blur', clear);
+      window.removeEventListener('blur', blur);
     };
   }, [containerRef]);
   return null;

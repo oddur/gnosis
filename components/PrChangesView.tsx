@@ -1253,7 +1253,7 @@ export function PrChangesView({
       }
       const symbols = peekTreeSymbols(source, codeSettings, noiseFilter);
       if (symbols.state === 'ready')
-        return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes }];
+        return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes, outline: symbols.outline }];
       if (e.file.status === 'deleted') return [];
       if (symbols.state === 'loading')
         blocking.push({ path: e.file.path, reason: linkFailures.current.get(source.fileKey) ?? 'Not read yet' });

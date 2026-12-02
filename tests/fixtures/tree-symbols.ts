@@ -104,8 +104,9 @@ export const treeSymbolsFiles: PrChangeFile[] = [
  */
 export const SYMBOL_LINKS_DUP_FILE = 'src/zlinks/dup.ts';
 const dupBefore = ['export function start() {', '  return 0;', '}'];
-// Its `runner.start()` is a member call of the ambiguous name: ⌘ over it in the diff underlines nothing.
-const dupAfter = ['export function start() {', '  return runner.start() + 9;', '}'];
+// For ⌘ in its diff, which underlines neither name: `runner.start()` calls a function as a member, and `added`, changed
+// once in store.ts, is a local here that shadows it.
+const dupAfter = ['export function start() {', '  const added = runner.start();', '  return added + 9;', '}'];
 export const symbolLinksFiles: PrChangeFile[] = [changed(SYMBOL_LINKS_DUP_FILE, 'symbol-links-dup-v1', dupBefore, dupAfter)];
 export const symbolLinksContents = (path: string): PrFileContents | undefined =>
   path === SYMBOL_LINKS_DUP_FILE ? { before: { kind: 'text', content: text(dupBefore) }, after: { kind: 'text', content: text(dupAfter) } } : undefined;

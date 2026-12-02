@@ -58,10 +58,12 @@ To go from a call to the function, method or class that it names, press <Kbd key
 
 - Changes goes to the symbol, as when you select its row in the file tree.
 - A name goes to a symbol only if the PR changes that symbol. Other names have no underline.
-- A plain name, such as `flush()`, goes to its definition in the same file if that file has exactly one definition with that name. If not, exactly one changed symbol in the PR must have that name.
-- A member call, such as `store.flush()`, always needs exactly one changed symbol with that name in the PR. Gnosis does not know the type of `store`, so a common name such as `get` or `load` has no target when the PR changes more than one symbol with it.
+- A member call, such as `store.flush()`, goes to a changed method. If the code names the class, such as `Store.load()`, the method must be in that class. Gnosis does not know the type of `store`, so a common name such as `get` or `load` has no target when the PR changes more than one method with it.
+- A plain name, such as `flush()`, goes to its definition in the same file if that file has exactly one definition with that name and the PR changes it. A plain name never goes to a method, except in Java and C#.
+- A plain name that the file imports by name from another changed file, such as `import { flush } from './store'`, goes to the definition in that file. A plain name that the file does not define or import needs exactly one changed function or type with that name in the PR.
+- A parameter, a variable or an alias with the same name can hide the symbol, so a name that the file also uses that way has no target.
 - A name in a string or a comment, and the name of a definition at its own definition, have no target.
-- Names get targets after Changes reads the symbols of the changed files. A name in another file must wait until Changes has read every changed file.
+- Names get targets after Changes reads the symbols of the changed files. A name in another file must wait until Changes has read every changed file. An explanation written for an older version of the PR has no targets in its code.
 
 You can also select exactly one name with the mouse or the keyboard. The selection menu then shows **Go to** and the name.
 

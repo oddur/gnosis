@@ -1,5 +1,7 @@
 import { definesSymbol, isCallable, walk } from './review-peek';
 import type { TreeSymbolNode } from './tree-symbols';
+import type { FileOutline } from './tree-symbol-paths';
+import type { DefinitionKind } from './syntax-scope';
 
 /**
  * Symbol links in review text: an inline code span in an explanation, a comment or a chat answer that names a symbol
@@ -25,6 +27,16 @@ export interface SymbolLinkFile {
   /** The revision its symbols were read from. */
   headSha: string;
   nodes: readonly TreeSymbolNode[];
+  /** Everything the file defines, changed or not, on each side read (⌘-click in a diff, lib/diff-symbol-jump.ts). */
+  outline?: FileOutline;
+}
+
+/** A changed definition as a caller with its own rule sees it (lib/diff-symbol-jump.ts). */
+export interface SymbolDefinition {
+  target: SymbolLinkTarget;
+  kind: DefinitionKind;
+  /** The definition it is inside, if any: `Store` for `Store.flush`. */
+  owner?: { name: string; kind: DefinitionKind };
 }
 
 /** Where a link goes: a review item of Changes, and the lines of its definition for an explanation's section. */
@@ -49,6 +61,12 @@ export interface SymbolResolver {
   resolve(text: string): SymbolLinkTarget | undefined;
   /** What the resolver knows, as text: two resolvers with the same signature resolve every name alike. */
   readonly signature: string;
+  /** Every changed file of the PR is known. */
+  readonly complete?: boolean;
+  /** The changed definitions named `name`, counted as `resolve` counts them (a type once per file). */
+  definitions?(name: string): readonly SymbolDefinition[];
+  /** The known file at exactly this path, of this PR when `url` is given. */
+  file?(path: string, url?: string): SymbolLinkFile | undefined;
 }
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
@@ -191,6 +209,17 @@ export function createSymbolResolver(
   };
   return {
     signature,
+    complete,
+    definitions: (name) =>
+      distinct(byName.get(name) ?? []).map((definition) => {
+        const parent = definition.node.symbol?.parents.at(-1);
+        return {
+          target: targetOf(definition),
+          kind: definition.node.definition.kind,
+          owner: parent && { name: parent.name, kind: parent.kind },
+        };
+      }),
+    file: (path, url) => files.find((file) => file.path === path && (!url || file.url === url)),
     resolve(text) {
       if (cache.has(text)) return cache.get(text);
       let result: SymbolLinkTarget | undefined;

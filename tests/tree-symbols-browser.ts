@@ -39,8 +39,8 @@ import { SYMBOL_LINKS_DUP_FILE, TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_
  *   a link, an ambiguous name is not; a comment's link goes to the symbol in Changes, the explanation's goes to its own
  *   section when one shows the symbol, else to Changes.
  * - ⌘-click in a diff (components/DiffSymbolLinks.tsx): with ⌘ held, a call to a changed method under the pointer is
- *   underlined, and a click goes to it; an unchanged name, an ambiguous member call, a name at its own definition and a
- *   hover without ⌘ underline nothing. A selection of exactly that name offers "Go to flush". The same in the
+ *   underlined, and a click goes to it; an unchanged name, a function called as a member, a local that shadows a
+ *   changed function, a name at its own definition and a hover without ⌘ underline nothing. A selection of exactly that name offers "Go to flush". The same in the
  *   Explanation's diff, where flush, shown by no section, opens Changes.
  *
  * Every step waits for what the page shows; none sleeps for a fixed time.
@@ -712,10 +712,12 @@ void app.whenReady().then(async () => {
     // The selection actions offer the same jump, for the keyboard, when the selection is exactly the name.
     await startInTasks();
     await goToFlush(tasksRow);
-    // dup.ts's `runner.start()` is a member call of `start`, changed in tasks.ts and dup.ts: ambiguous, so not underlined.
+    // dup.ts's `runner.start()` names a function as a member, so it is not underlined; nor is its local `added`, which
+    // would otherwise go to store.ts's `added`, the PR's one function of that name.
     const dupRow = `.commit-stream-row[data-file=${JSON.stringify(SYMBOL_LINKS_DUP_FILE)}]`;
     await js("window.treeRow('dup.ts').querySelector('[data-item-section=content]').click()");
-    assert.equal(await hoverReady(dupRow, 'runner.start()', 'start'), 'none', 'An ambiguous member call is not underlined');
+    assert.equal(await hoverReady(dupRow, 'runner.start()', 'start'), 'none', 'A function called as a member is not underlined');
+    assert.equal(await hoverReady(dupRow, 'return added', 'added'), 'none', 'A local that shadows a changed function is not underlined');
 
     // The Explanation's diff: its section shows tasks.ts's `start` too. The same underline, and flush, which no section
     // shows, opens Changes.

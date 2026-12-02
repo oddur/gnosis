@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { identifierAt, isCodeAt, resolveDiffIdentifier } from '../lib/diff-symbol-jump';
+import {
+  identifierAt,
+  importedModules,
+  isCodeAt,
+  nameBinding,
+  resolveDiffIdentifier,
+  selectedName,
+  type DiffPlace,
+} from '../lib/diff-symbol-jump';
 import { createSymbolResolver, type SymbolLinkFile } from '../lib/symbol-links';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
@@ -12,37 +20,81 @@ const at = (line: string, marker: string, shift = 0) => identifierAt(line, line.
 
 void test('the identifier at a caret: the character after it, else the one before', () => {
   const line = '  return new Store().flush() + 1;';
-  assert.deepEqual(at(line, 'flush'), { name: 'flush', start: 21, end: 26, qualified: true });
-  assert.deepEqual(at(line, 'flush', 5), { name: 'flush', start: 21, end: 26, qualified: true }, 'At its end');
+  assert.deepEqual(at(line, 'flush'), { name: 'flush', start: 21, end: 26, qualified: true, qualifier: undefined });
+  assert.equal(at(line, 'flush', 5)?.name, 'flush', 'At its end');
   assert.deepEqual(at(line, 'Store', 2), { name: 'Store', start: 13, end: 18, qualified: false });
   assert.equal(at(line, ' + 1', 1), undefined, 'An operator between spaces is no name');
   assert.equal(at(line, '1;'), undefined, 'A number is no name');
   assert.equal(identifierAt('x = 0x1f;', 6), undefined, 'Nor a hex literal');
 });
 
-void test('members are qualified; generics and calls end a name; a spread is not a member', () => {
-  assert.equal(at('obj?.flush();', 'flush')?.qualified, true);
-  assert.equal(at('Store::load(id)', 'load')?.qualified, true);
-  assert.equal(at('self->flush()', 'flush')?.qualified, true);
-  assert.deepEqual(at('const s = load<Store>(id);', 'load'), { name: 'load', start: 10, end: 14, qualified: false });
+void test('members are qualified, with the name written before them; generics and calls end a name', () => {
+  assert.equal(at('obj?.flush();', 'flush')?.qualifier, 'obj');
+  assert.equal(at('Store::load(id)', 'load')?.qualifier, 'Store');
+  assert.equal(at('self->flush()', 'flush')?.qualifier, 'self');
+  assert.equal(at('a.b().flush()', 'flush')?.qualifier, undefined, 'A call is no plain name');
+  assert.equal(at('const s = load<Store>(id);', 'load')?.qualified, false);
   assert.equal(at('const s = load<Store>(id);', 'Store')?.name, 'Store');
-  assert.equal(at('f(...rest)', 'rest')?.qualified, false);
-  assert.equal(at('const $el = _private;', '$el')?.name, '$el');
+  assert.equal(at('f(...rest)', 'rest')?.qualified, false, 'A spread is no member');
 });
 
 void test('names in strings and comments are not code', () => {
-  assert.equal(at("log('flush failed', flush);", "flush f"), undefined, 'In a string');
+  assert.equal(at("log('flush failed', flush);", 'flush f'), undefined, 'In a string');
   assert.equal(at("log('flush failed', flush);", 'flush)')?.name, 'flush', 'After the string closes');
   assert.equal(at('const s = `call ${flush}`;', 'flush'), undefined, 'A template literal is a string, its holes too');
   assert.equal(at('flush(); // then flush again', 'flush again'), undefined, 'In a line comment');
   assert.equal(at('a(/* flush */ flush)', 'flush */'), undefined, 'In a block comment');
   assert.equal(at('a(/* flush */ flush)', 'flush)')?.name, 'flush', 'After the block comment');
+  assert.equal(at('/* note */ flush();', 'flush(')?.name, 'flush', 'A line that opens with a closed block comment');
   assert.equal(at(' * Calls flush() first.', 'flush'), undefined, 'In a block comment carried over lines');
-  assert.equal(at('# flush the queue', 'flush'), undefined, 'In a # comment');
+  assert.equal(at('*ptr = flush();', 'flush')?.name, 'flush', 'A dereference is not a comment');
+  assert.equal(identifierAt('x = flush()  # flush it', 15, 'python'), undefined, 'A trailing # comment in Python');
+  assert.equal(identifierAt('x = flush()  # flush it', 4, 'python')?.name, 'flush');
+  assert.equal(identifierAt('let x = a.#flush;', 11)?.name, 'flush', 'A private field in TypeScript is code');
+  const rust = "fn read<'a>(s: &'a str) -> Store { flush(s) }";
+  assert.equal(identifierAt(rust, rust.indexOf('flush'), 'rust')?.name, 'flush', 'A Rust lifetime opens no string');
+  assert.equal(identifierAt("let c = 'a'; flush()", 13, 'rust')?.name, 'flush', 'A Rust char literal closes');
   assert.equal(at("say(\"it's\", flush)", 'flush')?.name, 'flush', 'A quote inside another string does not open one');
   assert.equal(isCodeAt('a = "x\\"y" + flush', 14), true, 'An escaped quote does not close a string');
 });
 
+void test('a selection of one name, the space a double-click takes aside', () => {
+  assert.deepEqual(selectedName('flush', 10), { start: 10, end: 15 });
+  assert.deepEqual(selectedName('flush ', 10), { start: 10, end: 15 }, 'A trailing space');
+  assert.deepEqual(selectedName(' flush', 9), { start: 10, end: 15 }, 'A leading space');
+  assert.equal(selectedName('flush()', 10), undefined);
+  assert.equal(selectedName('a b', 10), undefined);
+});
+
+void test('what binds a name besides its definition', () => {
+  assert.deepEqual(nameBinding('function a(flush) {\n  flush();\n}', 'flush', 'typescript'), { kind: 'local' }, 'A parameter');
+  assert.deepEqual(nameBinding('const flush = make();\nflush();', 'flush', 'typescript'), { kind: 'local' }, 'A local');
+  assert.deepEqual(nameBinding('const { flush } = store;', 'flush', 'typescript'), { kind: 'local' }, 'Destructured');
+  assert.deepEqual(nameBinding('items.map(flush => flush());', 'flush', 'typescript'), { kind: 'local' }, 'An arrow parameter');
+  assert.deepEqual(nameBinding("import { a, flush } from './store';\nflush();", 'flush', 'typescript'), { kind: 'import', source: './store' });
+  assert.deepEqual(nameBinding("import {\n  a,\n  flush,\n} from '../store.js';", 'flush', 'typescript'), { kind: 'import', source: '../store.js' }, 'Over lines');
+  assert.deepEqual(nameBinding("import { drain as flush } from './store';", 'flush', 'typescript'), { kind: 'local' }, 'An alias is another name');
+  assert.deepEqual(nameBinding("import flush from './store';", 'flush', 'typescript'), { kind: 'local' }, 'A default import');
+  assert.deepEqual(nameBinding('def run(flush):\n    flush()', 'flush', 'python'), { kind: 'local' });
+  assert.deepEqual(nameBinding('for flush in items:\n    flush()', 'flush', 'python'), { kind: 'local' });
+  assert.deepEqual(nameBinding('from .store import (a, flush)\nflush()', 'flush', 'python'), { kind: 'import', source: '.store' });
+  assert.deepEqual(nameBinding('flush, err := open()', 'flush', 'go'), { kind: 'local' });
+  assert.deepEqual(nameBinding('use crate::store::flush;', 'flush', 'rust'), { kind: 'local' }, 'Rust imports are not followed');
+  assert.equal(nameBinding('store.flush();\nflush();\nrun(x, flush)', 'flush', 'typescript'), undefined, 'Calls and arguments bind nothing');
+  assert.equal(nameBinding('const flush = () => 1;', 'flush', 'typescript', (line) => line === 1), undefined, 'Its own definition line does not count');
+});
+
+void test('an import source names files of the PR', () => {
+  assert.deepEqual(importedModules('./store', 'src/a/b.ts', 'typescript'), { exact: ['src/a/store', 'src/a/store/index'] });
+  assert.deepEqual(importedModules('../store.js', 'src/a/b.ts', 'typescript'), { exact: ['src/store', 'src/store/index'] });
+  assert.equal(importedModules('lodash', 'src/a/b.ts', 'typescript'), undefined, 'A package is not followed');
+  assert.equal(importedModules('../../../x', 'src/b.ts', 'typescript'), undefined, 'Out of the repository');
+  assert.deepEqual(importedModules('.store', 'pkg/a.py', 'python'), { exact: ['pkg/store', 'pkg/store/__init__'] });
+  assert.deepEqual(importedModules('..store', 'pkg/sub/a.py', 'python'), { exact: ['pkg/store', 'pkg/store/__init__'] });
+  assert.deepEqual(importedModules('pkg.store', 'x/a.py', 'python'), { suffix: 'pkg/store' });
+});
+
+// ── Resolving ──
 const definition = (kind: DefinitionKind, name: string, start: number, end: number, signatureEnd = start): SyntaxDefinition => ({
   kind,
   name,
@@ -52,61 +104,105 @@ const definition = (kind: DefinitionKind, name: string, start: number, end: numb
   end,
   signatureEnd,
 });
-const symbol = (kind: DefinitionKind, name: string, start: number, end: number, parents: SyntaxDefinition[] = [], signatureEnd = start): ChangedSymbol => ({
-  id: [...parents.map((p) => `${p.kind}:${p.name}`), `${kind}:${name}`].join('>'),
+const symbol = (def: SyntaxDefinition, parents: SyntaxDefinition[] = [], side: ChangedSymbol['side'] = 'after'): ChangedSymbol => ({
+  id: [...parents.map((p) => `${p.kind}:${p.name}`), `${def.kind}:${def.name}`].join('>'),
   change: 'modified',
-  definition: definition(kind, name, start, end, signatureEnd),
-  side: 'after',
+  definition: def,
+  side,
   parents,
-  first: { side: 'after', line: start },
+  first: { side, line: def.start },
   added: 1,
   deleted: 0,
 });
-const file = (path: string, symbols: ChangedSymbol[]): SymbolLinkFile => ({
+const HEAD = 'head-1';
+const URL_A = 'https://github.com/o/r/pull/1';
+/** A file whose changed symbols are `changed`, defining `all` in `text` on its new side (and its old, if given). */
+const file = (
+  path: string,
+  changed: ChangedSymbol[],
+  all: SyntaxDefinition[],
+  text: string,
+  before?: { definitions: SyntaxDefinition[]; text: string }
+): SymbolLinkFile => ({
   key: path,
-  url: 'https://github.com/o/r/pull/1',
-  headSha: 'head-1',
+  url: URL_A,
+  headSha: HEAD,
   path,
-  nodes: symbolTree(symbols),
-});
-// `start` is changed in tasks.ts and dup.ts; `flush` only in store.ts, inside an unchanged class; `load` in two classes of queue.ts.
-const store = file('src/store.ts', [symbol('method', 'flush', 5, 8, [definition('class', 'Store', 1, 20)])]);
-const tasks = file('src/tasks.ts', [symbol('function', 'start', 1, 3), symbol('function', 'stop', 10, 16, [], 12)]);
-const dup = file('src/dup.ts', [symbol('function', 'start', 1, 3)]);
-const queue = file('src/queue.ts', [
-  symbol('method', 'load', 2, 4, [definition('class', 'Disk', 1, 5)]),
-  symbol('method', 'load', 7, 9, [definition('class', 'Net', 6, 10)]),
-]);
-const links = createSymbolResolver([store, tasks, dup, queue], true);
-const name = (text: string, qualified = false) => ({ name: text, qualified });
-
-void test('an unqualified name goes to its own file’s one definition; otherwise it needs one across the PR', () => {
-  assert.equal(resolveDiffIdentifier(links, name('start'), { path: 'src/tasks.ts', line: 20, side: 'after' })?.path, 'src/tasks.ts');
-  assert.equal(resolveDiffIdentifier(links, name('start'), { path: 'src/dup.ts', line: 20, side: 'after' })?.path, 'src/dup.ts');
-  assert.equal(resolveDiffIdentifier(links, name('start'), { path: 'src/other.ts', line: 2, side: 'after' }), undefined, 'Two across the PR: ambiguous');
-  assert.equal(resolveDiffIdentifier(links, name('start', true), { path: 'src/tasks.ts', line: 20, side: 'after' }), undefined, 'A member call never takes the file’s own');
-  assert.equal(resolveDiffIdentifier(links, name('flush', true), { path: 'src/tasks.ts', line: 2, side: 'after' })?.id, 'class:Store>method:flush', 'A member call with one definition');
-  assert.equal(resolveDiffIdentifier(links, name('load'), { path: 'src/queue.ts', line: 20, side: 'after' }), undefined, 'Twice in its own file: ambiguous');
-  assert.equal(resolveDiffIdentifier(links, name('Store'), { path: 'src/tasks.ts', line: 2, side: 'after' }), undefined, 'An unchanged class is no target');
-  assert.equal(resolveDiffIdentifier(links, name('missing'), { path: 'src/tasks.ts', line: 2, side: 'after' }), undefined);
+  nodes: symbolTree(changed),
+  outline: { after: { definitions: all, text }, before },
 });
 
-void test('the same-file reading needs the file itself, not one whose path ends like it', () => {
-  const nested = file('lib/src/tasks.ts', [symbol('function', 'only', 1, 3)]);
-  const resolver = createSymbolResolver([tasks, nested], true);
-  const target = resolveDiffIdentifier(resolver, name('only'), { path: 'src/tasks.ts', line: 20, side: 'after' });
-  assert.equal(target?.path, 'lib/src/tasks.ts', 'Found by the global rule, as the one definition in the PR');
-  const partial = createSymbolResolver([tasks, nested], false, ['src/tasks.ts', 'lib/src/tasks.ts']);
-  assert.equal(resolveDiffIdentifier(partial, name('only'), { path: 'src/tasks.ts', line: 20, side: 'after' }), undefined, 'Never as tasks.ts’s own');
-  const unread = createSymbolResolver([tasks], false, ['src/tasks.ts', 'src/unread.ts']);
-  assert.equal(resolveDiffIdentifier(unread, name('start'), { path: 'src/tasks.ts', line: 20, side: 'after' })?.path, 'src/tasks.ts', 'Its own file’s works before every file is read');
-  assert.equal(resolveDiffIdentifier(unread, name('start'), { path: 'src/unread.ts', line: 2, side: 'after' }), undefined, 'Elsewhere it waits for every file');
+const storeClass = definition('class', 'Store', 1, 20);
+const flushDef = definition('method', 'flush', 5, 8);
+const store = file('src/store.ts', [symbol(flushDef, [storeClass])], [storeClass, flushDef, definition('function', 'helper', 22, 24)], 'export class Store {\n  flush() {}\n}');
+const startDef = definition('function', 'start', 1, 3);
+const stopDef = definition('function', 'stop', 10, 16, 12);
+const tasks = file(
+  'src/tasks.ts',
+  [symbol(startDef), symbol(stopDef)],
+  [startDef, stopDef],
+  'export function start() {\n  return new Store().flush() + start();\n}\nstop();',
+  { definitions: [definition('function', 'start', 1, 3), definition('function', 'stop', 10, 14, 11)], text: 'export function start() {}\nstop();' }
+);
+const dupStart = definition('function', 'start', 1, 3);
+const dup = file('src/dup.ts', [symbol(dupStart)], [dupStart], 'export function start() {\n  return runner.start();\n}');
+const loadA = definition('method', 'load', 2, 4);
+const loadB = definition('method', 'load', 7, 9);
+const queue = file(
+  'src/queue.ts',
+  [symbol(loadA, [definition('class', 'Disk', 1, 5)]), symbol(loadB, [definition('class', 'Net', 6, 10)])],
+  [loadA, loadB],
+  ''
+);
+const addedDef = definition('function', 'added', 30, 34);
+const util = file('src/util.ts', [symbol(addedDef)], [addedDef], 'export function added() {}');
+const caller = file('src/caller.ts', [], [], "import { added } from './util';\nadded();\nstart();");
+const shadow = file('src/shadow.ts', [], [], 'function run(added) {\n  return added();\n}');
+const bare = file('src/bare.ts', [], [], 'added();\nflush();');
+const links = createSymbolResolver([store, tasks, dup, queue, util, caller, shadow, bare], true);
+const go = (name: string, place: Partial<DiffPlace> & { path: string; line: number }, qualifier?: string, qualified = qualifier !== undefined) =>
+  resolveDiffIdentifier(links, { name, qualified, qualifier }, { side: 'after', headSha: HEAD, ...place })?.id;
+
+void test('a member goes to the one changed method of that name, its written owner first', () => {
+  assert.equal(go('flush', { path: 'src/tasks.ts', line: 2 }, undefined, true), 'class:Store>method:flush', 'new Store().flush()');
+  assert.equal(go('flush', { path: 'src/tasks.ts', line: 2 }, 'store'), 'class:Store>method:flush', 'A variable');
+  assert.equal(go('load', { path: 'src/tasks.ts', line: 2 }, 'q'), undefined, 'Two methods: ambiguous');
+  assert.equal(go('load', { path: 'src/tasks.ts', line: 2 }, 'Net'), 'class:Net>method:load', 'The written owner decides');
+  assert.equal(go('flush', { path: 'src/tasks.ts', line: 2 }, 'Other'), undefined, 'An owner the PR does not change');
+  assert.equal(go('added', { path: 'src/tasks.ts', line: 2 }, 'util'), undefined, 'A function is no member');
+  assert.equal(go('start', { path: 'src/dup.ts', line: 2 }, 'runner'), undefined, 'A function is no member, even when unique by name');
 });
 
-void test('a name at its own definition does not link to itself', () => {
-  assert.equal(resolveDiffIdentifier(links, name('start'), { path: 'src/tasks.ts', line: 1, side: 'after' }), undefined, 'Its signature line');
-  assert.equal(resolveDiffIdentifier(links, name('stop'), { path: 'src/tasks.ts', line: 12, side: 'after' }), undefined, 'A signature over several lines');
-  assert.equal(resolveDiffIdentifier(links, name('stop'), { path: 'src/tasks.ts', line: 14, side: 'after' })?.id, 'function:stop', 'A recursive call in its body links');
-  assert.equal(resolveDiffIdentifier(links, name('start'), { path: 'src/tasks.ts', line: 1, side: 'before' })?.id, 'function:start', 'The other side’s line 1 is another line');
-  assert.equal(resolveDiffIdentifier(links, name('flush', true), { path: 'src/store.ts', line: 5, side: 'after' }), undefined);
+void test('a bare name goes to its file’s own definition, never to a method in TypeScript', () => {
+  assert.equal(go('start', { path: 'src/tasks.ts', line: 2 }), 'function:start', 'tasks.ts defines start once');
+  assert.equal(go('start', { path: 'src/dup.ts', line: 2 }), 'function:start');
+  assert.equal(go('flush', { path: 'src/bare.ts', line: 2 }), undefined, 'A bare name never names a method elsewhere');
+  assert.equal(go('helper', { path: 'src/store.ts', line: 23 }), undefined, 'The file’s own unchanged definition');
+});
+
+void test('a bare name the file binds otherwise does not jump; an import from a PR file does', () => {
+  assert.equal(go('added', { path: 'src/caller.ts', line: 2 }), 'function:added', 'Imported from ./util');
+  assert.equal(go('added', { path: 'src/shadow.ts', line: 2 }), undefined, 'A parameter shadows it');
+  assert.equal(go('added', { path: 'src/bare.ts', line: 1 }), 'function:added', 'Neither defined nor bound: the one in the PR');
+  assert.equal(go('start', { path: 'src/caller.ts', line: 3 }), undefined, 'Two in the PR: ambiguous');
+  const partial = createSymbolResolver([util, caller, bare], false, ['src/util.ts', 'src/caller.ts', 'src/bare.ts', 'src/unread.ts']);
+  const place = (path: string, line: number): DiffPlace => ({ path, line, side: 'after', headSha: HEAD });
+  assert.equal(resolveDiffIdentifier(partial, { name: 'added', qualified: false }, place('src/caller.ts', 2))?.id, 'function:added', 'An import needs only its file read');
+  assert.equal(resolveDiffIdentifier(partial, { name: 'added', qualified: false }, place('src/bare.ts', 1)), undefined, 'A free name waits for every file');
+});
+
+void test('the line’s file must be known at the diff’s head, on the line’s side', () => {
+  assert.equal(go('start', { path: 'src/tasks.ts', line: 2, headSha: 'other' }), undefined, 'Another head');
+  assert.equal(go('start', { path: 'src/tasks.ts', line: 2, headSha: undefined }), undefined, 'No head');
+  assert.equal(go('start', { path: 'src/missing.ts', line: 2 }), undefined, 'A file not read');
+  assert.equal(go('start', { path: 'tasks.ts', line: 2 }), undefined, 'The exact path, not one it ends with');
+  assert.equal(go('start', { path: 'src/dup.ts', line: 2, side: 'before' }), undefined, 'A side not read');
+  assert.equal(go('start', { path: 'src/tasks.ts', line: 2, url: 'https://github.com/o/r/pull/2' }), undefined, 'Another PR of a stack');
+});
+
+void test('a name at its own definition does not link to itself, on either side', () => {
+  assert.equal(go('start', { path: 'src/tasks.ts', line: 1 }), undefined, 'Its signature line');
+  assert.equal(go('stop', { path: 'src/tasks.ts', line: 12 }), undefined, 'A signature over several lines');
+  assert.equal(go('stop', { path: 'src/tasks.ts', line: 11, side: 'before' }), undefined, 'The old side’s signature');
+  assert.equal(go('flush', { path: 'src/store.ts', line: 5 }, 'this'), undefined, 'A member at its own definition');
 });
