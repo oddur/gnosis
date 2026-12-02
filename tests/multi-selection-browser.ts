@@ -29,7 +29,7 @@ void app.whenReady().then(async () => {
    * showing it, is waited out instead of toggled: the trigger is pressed only while no menu is open, until the item shows.
    */
   const chooseAction = async (label: string) => {
-    const item = `[...document.querySelectorAll('[role=menuitem]')].some(b=>b.checkVisibility()&&b.textContent.trim()===${JSON.stringify(label)})`;
+    const item = `[...document.querySelectorAll('[role=menuitem]')].some(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
     await wait(
       `${item}||(()=>{const t=[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&b.getAttribute('aria-label')==='Selected entry actions');if(t&&t.getAttribute('aria-expanded')!=='true'&&!document.querySelector('[role=menu]')){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})()`
     );
