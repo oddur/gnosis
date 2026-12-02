@@ -1,6 +1,6 @@
 import { loadWorkbenchPage } from './workbench-ready';
 import assert from 'node:assert/strict';
-import { app, BrowserWindow, clipboard } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 void app.whenReady().then(async () => {
@@ -10,7 +10,6 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { backgroundThrottling: false, partition: `chat-fixture-${Date.now()}` },
   });
-  const previousClipboard = clipboard.readText();
   // Renderer errors explain a failure that only shows as a timeout.
   win.webContents.on('console-message', ({ level, message }) => {
     if (level === 'error') console.error('[renderer]', message);
@@ -366,13 +365,13 @@ void app.whenReady().then(async () => {
       "document.querySelector('.chat-selection-chip [data-slot=attachment-title]')?.textContent==='queue.ts · L41'"
     );
     assert.equal(await js("document.querySelector('textarea').value"), 'What happens if a worker stops?');
+    // The page's clipboard write is recorded, not sent to the system clipboard: its write resolves before the
+    // browser process has updated the system pasteboard (macOS CI read '' there), and the suite must not depend on
+    // the machine's clipboard. "Answer copied" shows once the app's write has resolved.
+    await js('window.copiedTexts=[];navigator.clipboard.writeText=async text=>{window.copiedTexts.push(text)};void 0');
     await click('Copy answer');
     await wait('!!document.querySelector(\'[aria-label="Answer copied"]\')');
-    // writeText resolves in the page before the browser process has written the system clipboard (on macOS CI the
-    // main process once read '' here), so read until the answer arrives. Windows reports CRLF line endings.
-    const copied = () => clipboard.readText().replace(/\r\n/g, '\n');
-    for (let n = 0; n < 200 && copied() !== answer; n++) await new Promise((r) => setTimeout(r, 25));
-    assert.equal(copied(), answer);
+    assert.deepEqual(await js('window.copiedTexts'), [answer]);
     await click('Send question');
     assert.match(
       await js<string>('window.chatFixture.requests[1].question'),
@@ -992,12 +991,10 @@ void app.whenReady().then(async () => {
     console.log(
       'Chat passed: anchored turns, manual reading during streaming, jump to latest, copy, Stop/retry, quoted code, draft isolation, narrow dark layout.'
     );
-    clipboard.writeText(previousClipboard);
     app.exit(0);
   } catch (error) {
     console.error(error);
     await capture('failure');
-    clipboard.writeText(previousClipboard);
     app.exit(1);
   }
 });
