@@ -2,7 +2,7 @@ import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -13,20 +13,13 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false },
   });
   const js = <T = unknown>(source: string) => win.webContents.executeJavaScript(source) as Promise<T>;
-  const wait = async (source: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(source)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error(`Timed out: ${source}`);
-  };
+  const wait = (source: string) => waitFor(win.webContents, source);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    // Let theme, zoom, and finite dialog transitions reach their rendered frame.
-    await new Promise((resolve) => setTimeout(resolve, 350));
+    // Theme, zoom, and finite dialog transitions finish first; the loading spinners loop forever and do not count.
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/loading-states');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };
   try {
     const base = process.env.GNOSIS_WORKBENCH_URL ?? '';
@@ -66,6 +59,7 @@ void app.whenReady().then(async () => {
     await js(`document.documentElement.classList.add('dark')`);
     await capture('laptop-dark');
     win.setContentSize(760, 640);
+    await wait('innerWidth === 760');
     await capture('compact-dark');
     win.webContents.setZoomFactor(2);
     await wait(`innerWidth <= 380 && document.documentElement.scrollWidth <= innerWidth`);

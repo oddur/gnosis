@@ -13,10 +13,13 @@ import previousGenerated from './mechanism-generated.json';
 import generated from './illustration-generated.json';
 import { normalizeSvgIllustration } from '../../lib/svg-illustration';
 import { SvgIllustration } from '../../components/SvgIllustration';
+import { installSettledRegistry } from '../../lib/test-settled';
 import '../../src/globals.css';
 import { applyFixtureTheme } from './fixture-theme';
-import { installSettledRegistry } from '../../lib/test-settled';
 import './mechanisms.css';
+
+// Browser checks wait on the scene's settled signal (mechanism-layout) rather than on frames.
+installSettledRegistry();
 type Example = {
   id: string;
   title: string;
@@ -251,6 +254,4 @@ function Gallery() {
 }
 const root = document.getElementById('root');
 applyFixtureTheme();
-// The browser checks wait on settled keys (lib/test-settled.ts).
-installSettledRegistry();
 if (root) createRoot(root).render(<Gallery />);

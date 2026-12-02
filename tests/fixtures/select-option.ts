@@ -1,4 +1,13 @@
+/** The poll interval of the loops below; each loop re-checks a state until it holds. */
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Polls `done` until it holds; after the backstop, fails with `message`. */
+async function until(done: () => boolean, message: () => string) {
+  for (let i = 0; i < 400; i++) {
+    if (done()) return;
+    await pause(25);
+  }
+  throw Error(message());
+}
 /** The review model lives in the title bar's account menu, under Model. Opens that submenu. */
 async function openModelMenu() {
   const trigger = [...document.querySelectorAll<HTMLButtonElement>('.workspace-menu-trigger')].find((b) => b.checkVisibility());
@@ -17,7 +26,9 @@ async function openModelMenu() {
   throw Error('Model menu did not open');
 }
 async function closeModelMenu(trigger: HTMLElement) {
-  trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
+  // A choice can close the menu itself; pressing the trigger then would open it again.
+  if (trigger.getAttribute('data-state') === 'open')
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
   for (let i = 0; i < 160 && document.querySelector('.workspace-menu-popup'); i++) await pause(25);
 }
 async function chooseInModelMenu(selector: string) {
@@ -25,7 +36,11 @@ async function chooseInModelMenu(selector: string) {
   const item = document.querySelector<HTMLElement>(`.workspace-menu-popup ${selector}`);
   if (!item) throw Error(`Missing model menu item ${selector}`);
   item.click();
-  await pause(50);
+  // The choice has landed once the item shows it is checked, or the menu has closed by itself.
+  await until(
+    () => !item.isConnected || item.getAttribute('aria-checked') === 'true' || item.hasAttribute('data-checked') || trigger.getAttribute('data-state') !== 'open',
+    () => `Model menu choice did not land: ${selector}; ${item.outerHTML.slice(0, 200)}`
+  );
   await closeModelMenu(trigger);
 }
 
@@ -47,7 +62,15 @@ Object.assign(window, {
     for (const name of names) {
       for (let i = 0; i < 160; i++) {
         const option = [...document.querySelectorAll<HTMLElement>('[data-slot="combobox-item"]')].find(item => item.dataset.value === `label:${name.toLowerCase()}`);
-        if (option) { option.click(); await new Promise(resolve => setTimeout(resolve, 25)); break; }
+        if (option) {
+          option.click();
+          // The label is chosen once its item says so; the next one is clicked only then.
+          await until(
+            () => !option.isConnected || option.getAttribute('aria-selected') === 'true' || option.hasAttribute('data-selected'),
+            () => `Label did not select: ${name}; ${option.outerHTML.slice(0, 200)}`
+          );
+          break;
+        }
         if (i === 159) throw Error(`Missing label ${name}`);
         await new Promise(resolve => setTimeout(resolve, 25));
       }
@@ -70,10 +93,9 @@ Object.assign(window, {
       const input = root?.querySelector<HTMLInputElement>(`.model-picker-reasoning input[value="${value}"]`);
       if (input) {
         input.click();
-        await new Promise(resolve => setTimeout(resolve, 50));
-        if (!input.checked) throw Error(`Effort did not commit: ${value}`);
+        await until(() => input.checked, () => `Effort did not commit: ${value}`);
         root?.querySelector<HTMLButtonElement>('.model-picker-footer button')?.click();
-        await new Promise(resolve => setTimeout(resolve, 50));
+        await until(() => trigger.getAttribute('aria-expanded') !== 'true', () => `Model picker did not close: ${label}`);
         return;
       }
       await new Promise(resolve => setTimeout(resolve, 25));
@@ -98,7 +120,7 @@ Object.assign(window, {
         if (inner) {
           await (window as unknown as {selectOption: (s: string, v: string) => Promise<void>}).selectOption(`#${CSS.escape(inner.id)}`, value);
           root?.querySelector<HTMLButtonElement>('.model-picker-footer button')?.click();
-          await new Promise(resolve => setTimeout(resolve, 50));
+          await until(() => control.getAttribute('aria-expanded') !== 'true', () => `Model picker did not close: ${selector}`);
           return;
         }
         await new Promise(resolve => setTimeout(resolve, 25));

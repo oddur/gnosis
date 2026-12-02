@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -16,13 +16,7 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string, tries = 300) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const shots = path.resolve('.impeccable/review/deep-links');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());

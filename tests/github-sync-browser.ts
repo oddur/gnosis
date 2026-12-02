@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -12,27 +12,17 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    console.log(
-      await js(
-        `(async()=>({calls:window.syncCalls,heading:document.querySelector('h1')?.textContent,header:document.querySelector('header')?.outerHTML?.slice(-2200),visible:document.visibilityState,sync:(await window.electronAPI.workbenchQueue()).sync,label:document.querySelector('.github-sync-status')?.textContent,error:document.querySelector('[role=alert]')?.textContent}))()`
-      )
-    );
-    throw new Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) =>
+    waitFor(win.webContents, code, {
+      dump: `{calls:window.syncCalls,heading:document.querySelector('h1')?.textContent,header:document.querySelector('header')?.outerHTML?.slice(-2200),visible:document.visibilityState,sync:window.syncState,label:document.querySelector('.github-sync-status')?.textContent,error:document.querySelector('[role=alert]')?.textContent}`,
+    });
   const dir = path.resolve('.impeccable/review/github-sync');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const state = async (status: string) => {
     await js(
@@ -48,10 +38,13 @@ void app.whenReady().then(async () => {
       void 0;
     }`);
     await state('idle');
-    assert.equal(await js("!!document.querySelector('.app-titlebar .github-sync-status')"), false);
     await js("(document.querySelector('.activity-trigger')?.click() ?? window.dispatchEvent(new KeyboardEvent('keydown',{key:'a',shiftKey:true,metaKey:window.electronAPI.platform==='darwin',ctrlKey:window.electronAPI.platform!=='darwin'})))");
     await wait("!!document.querySelector('.activity-drawer .github-sync-status')");
     await wait("document.querySelector('.github-sync-status')?.textContent.includes('Checked 1m ago')");
+    // The idle state has rendered (above), and it is not in the title bar.
+    assert.equal(await js("!!document.querySelector('.app-titlebar .github-sync-status')"), false);
+    // The drawer may still be sliding in; measure where it comes to rest.
+    await waitForStill(win.webContents);
     const position = await js<{ x: number; width: number }>(
       '(()=>{const b=document.querySelector(\'[aria-label="Refresh queue"]\').getBoundingClientRect();return{x:b.x,width:b.width}})()'
     );
@@ -71,6 +64,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('[role=tooltip]').textContent"), /Updates resume after/);
     await capture('paused-dark');
     win.setSize(800, 650);
+    await wait('innerWidth<=800');
     await js("document.querySelector('.github-sync-status').blur()");
     await capture('compact');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);

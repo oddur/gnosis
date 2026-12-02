@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -12,10 +12,7 @@ app.disableHardwareAcceleration();
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1280, height: 800, useContentSize: true, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) { if (await js(code)) return; await new Promise(r => setTimeout(r, 40)); }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const shots = async (name: string) => {
     if (!process.env.GNOSIS_STACK_PLAN_SHOTS) return;
     for (const dark of [false, true]) {

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,13 +14,7 @@ void app.whenReady().then(async () => {
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   // Assigning a mock evaluates to a function, which cannot cross the IPC boundary.
   const mock = (code: string) => js(`${code};null`);
-  const wait = async (code: string) => {
-    for (let i = 0; i < 500; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 30));
-    }
-    throw new Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = (text: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(text)}||e.getAttribute('aria-label')===${JSON.stringify(text)});if(!b)throw Error('Missing '+${JSON.stringify(text)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -74,16 +68,17 @@ void app.whenReady().then(async () => {
       [640, 'dark'],
     ] as const) {
       win.setSize(width, 800);
+      await wait(`innerWidth<=${width}`);
       await js(`document.documentElement.classList.toggle('dark',${theme === 'dark'})`);
-      await js('document.fonts.ready');
       await js(`${section}.scrollIntoView({block:'center'})`);
-      await new Promise((r) => setTimeout(r, 200));
+      // The dialog animates its size after a resize; read its layout once it is still.
+      await waitForStill(win.webContents);
       assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
       assert.equal(
         await js(`(()=>{const r=${section}.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})()`),
         true
       );
-      fs.writeFileSync(path.join(dir, `${theme}-${width}.png`), (await win.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(dir, `${theme}-${width}.png`), (await captureStill(win)).toPNG());
     }
 
     await mock(`window.removed=[];window.electronAPI.disconnectLocalClone=async d=>{window.removed.push(d);return []}`);

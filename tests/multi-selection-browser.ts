@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,19 +15,28 @@ void app.whenReady().then(async () => {
     win.webContents.executeJavaScript(code).catch((error: unknown) => {
       throw Error(`${code}: ${String(error)}`);
     }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button,[role=menuitem]')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    // A menu item can appear a moment after the click that opens its menu.
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const b=[...document.querySelectorAll('button,[role=menuitem]')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
+      `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((resolve) => setTimeout(resolve, 80));
   };
+  /**
+   * Opens the selection's actions menu and chooses `label`. A menu still closing from the previous action, or still
+   * showing it, is waited out instead of toggled: the trigger is pressed only while no menu is open, until the item shows.
+   */
+  const chooseAction = async (label: string) => {
+    const item = `[...document.querySelectorAll('[role=menuitem]')].some(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    await wait(
+      `${item}||(()=>{const t=[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&b.getAttribute('aria-label')==='Selected entry actions');if(t&&t.getAttribute('aria-expanded')!=='true'&&!document.querySelector('[role=menu]')){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})()`
+    );
+    await click(label);
+  };
+  /** After setSize, the page lays out at the window's new content width. */
+  const resized = () => wait(`innerWidth===${win.getContentSize()[0]}`);
   const row = (name: string) =>
     `[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(name)}))`;
   const select = async (name: string, modifiers = {}) => {
@@ -38,8 +47,10 @@ void app.whenReady().then(async () => {
     // The tree closes its menu while it scrolls, and focusing a clipped row scrolls it into view.
     // CI displays can be smaller than the window, so reveal the row and let scrolling settle first.
     await js(`${expression}.scrollIntoView({block:'nearest'})`);
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-    await wait("!window.deepAll?.('[data-is-scrolling]').length");
+    // The row is drawn and nothing is still scrolling, rather than a guess of two frames.
+    await wait(
+      `(()=>{const e=${expression};if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&!window.deepAll?.('[data-is-scrolling]').length})()`
+    );
     await js(
       `(()=>{const b=${expression};b.focus();const r=b.getBoundingClientRect();b.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,button:2,clientX:r.x+25,clientY:r.y+10}))})()`
     );
@@ -52,11 +63,10 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('[role=menu]')");
   };
   const capture = async (name: string) => {
-    await js('document.fonts.ready.then(() => undefined)');
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/multi-selection');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
   const url = `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&unread&file-filters`;
   try {
@@ -87,36 +97,30 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.entry-menu-selection-title > span').textContent"), '5 PRs');
     await capture('queue-light');
     await click('Copy PR links');
-    assert.equal(await js("window.copiedSelection.split('\\n').length"), 5);
-    await click('Selected entry actions');
-    await click('Mark 1 PR as read');
+    await waitForValue(win.webContents, "window.copiedSelection?.split('\\n').length", 5);
+    await chooseAction('Mark 1 PR as read');
     await wait('window.selectionCalls.reads.length===1');
     assert.equal(await js('window.selectionCalls.reads[0].receipts.length'), 1);
-    await click('Selected entry actions');
-    await click('Star 5 PRs');
+    await chooseAction('Star 5 PRs');
     await wait('window.selectionCalls.stars.length===1');
     assert.equal(await js('window.selectionCalls.stars[0].members.length'), 5);
     await wait("document.querySelectorAll('.queue-item.is-selected .entry-star-marker').length===3");
     await js('window.failStar=true');
-    await click('Selected entry actions');
-    await click('Unstar 5 PRs');
+    await chooseAction('Unstar 5 PRs');
     await wait("document.body.textContent.includes('Saved stars unavailable')");
     assert.equal(await js("document.querySelectorAll('.queue-row-main[aria-pressed=true]').length"), 3);
     await js('window.failStar=false');
-    await click('Selected entry actions');
-    await click('Generate 3 explanations');
+    await chooseAction('Generate 3 explanations');
     await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
     assert.equal(await js('window.selectionCalls.explanations.length'), 0, 'Bulk generation waits for the file and style choices');
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate 3 explanations').click()");
     await wait('window.selectionCalls.explanations.length===3');
     assert.equal(await js('new Set(window.selectionCalls.explanations.map(r=>r.subjectId)).size'), 3);
     await wait("!document.querySelector('.explanation-setup-dialog')");
-    await click('Selected entry actions');
-    await click('Generate 3 briefings');
+    await chooseAction('Generate 3 briefings');
     await wait('window.selectionCalls.briefings.length===3');
     await wait("![...document.querySelectorAll('.entry-menu-item')].some(e=>e.textContent==='Generate 3 briefings')");
-    await click('Selected entry actions');
-    await click('Refresh GitHub status');
+    await chooseAction('Refresh GitHub status');
     await wait('window.selectionCalls.refresh.length===5');
     // A different row gets its own menu, never the previous group's actions.
     await context(row('Add trace'));
@@ -141,12 +145,16 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[role=menu]')?.textContent.includes('7 entries selected')");
     await js("document.documentElement.classList.add('dark')");
     win.setSize(900, 700);
+    await resized();
     await capture('queue-dark-laptop');
+    const ratio = await js<number>('devicePixelRatio');
     win.webContents.setZoomFactor(1.5);
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-    assert.ok(await js("(()=>{const r=document.querySelector('[role=menu]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()"));
+    await wait(`Math.abs(devicePixelRatio-${ratio}*1.5)<0.01`);
+    // The menu repositions for the zoomed viewport; it must end up inside it.
+    await wait("(()=>{const r=document.querySelector('[role=menu]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()");
     await capture('queue-dark-zoom');
     win.webContents.setZoomFactor(1);
+    await wait(`devicePixelRatio===${ratio}`);
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await closeMenu();
     await click('Clear entry selection');
@@ -164,8 +172,7 @@ void app.whenReady().then(async () => {
     assert.ok(await js("!document.querySelector('.queue-selection-summary')"));
     await select('Fix reconnect');
     await select('Reduce allocations', { metaKey: true });
-    await click('Selected entry actions');
-    await click('Mute 2 PRs');
+    await chooseAction('Mute 2 PRs');
     await wait('window.selectionCalls.mutes.length===1');
     assert.equal(await js('window.selectionCalls.mutes[0].members.length'), 2);
 
@@ -175,6 +182,7 @@ void app.whenReady().then(async () => {
     // The tree keeps its native selection, while modifier clicks leave the code's position alone.
     await loadWorkbenchPage(win, url);
     win.setSize(1280, 800);
+    await resized();
     await wait("document.querySelectorAll('.queue-item').length===7");
     await js(
       // Kept PR tabs stay in the document while hidden; only search what is shown.
@@ -219,7 +227,9 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[role=menu]')?.textContent.includes('Mark selected files as unviewed')");
     await js("document.documentElement.classList.add('dark')");
     win.setSize(900, 700);
+    await resized();
     await capture('files-dark-laptop');
+
     await click('Mark selected files as unviewed');
     await wait("document.querySelector('.pr-changes-tab[data-state=active] .changes-progress')?.textContent.includes('2 / 5')");
     await js(

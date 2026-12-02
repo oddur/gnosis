@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, waitFor } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 void app.whenReady().then(async () => {
@@ -9,13 +9,7 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true },
   });
   const js = <T = unknown>(code: string) => window.webContents.executeJavaScript(code).catch((error: unknown) => { throw Error(`${code}: ${String(error)}`); }) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 100; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 30));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(window.webContents, expression);
   try {
     await loadWorkbenchPage(window, (process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'inspection-scroll.html'));
     await wait("!!document.querySelector('.changes-file-tree')?.shadowRoot");
@@ -27,9 +21,11 @@ void app.whenReady().then(async () => {
       `window.treeScroll=window.deepAll('*').find(e=>e.scrollHeight>e.clientHeight+100 && e.clientHeight>100 && getComputedStyle(e).overflowY.match(/auto|scroll/) && !e.classList.contains('commit-diff-stream'));if(!window.treeScroll)throw Error('Missing tree scroller');`
     );
     // Browse away from the active file, then let asynchronous comment metadata arrive.
-    await js('window.treeScroll.scrollTop=1800');
-    await wait('window.treeScroll.scrollTop>=1700');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The tree has heard the scroll and drawn the rows it scrolled to before the position is read.
+    await js("window.treeScrolled=false;window.treeScroll.addEventListener('scroll',()=>{window.treeScrolled=true},{once:true});window.treeScroll.scrollTop=1800");
+    await wait(
+      "window.treeScrolled && window.treeScroll.scrollTop>=1700 && (()=>{const r=window.treeScroll.getBoundingClientRect();return window.deepAll('[role=treeitem]').some(e=>{const b=e.getBoundingClientRect();return b.height>0&&b.top>=r.top&&b.bottom<=r.bottom})})()"
+    );
     const before = await js<number>('window.treeScroll.scrollTop');
     await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Update comments').click()");
     await wait("window.deepAll('[title]').some(e=>e.title.includes('1 GitHub comment,'))");
@@ -38,8 +34,10 @@ void app.whenReady().then(async () => {
       before,
       'Comment updates must not pull the file tree back to the active diff'
     );
+    // The added file makes the tree one row taller: once it has, the addition was rendered.
+    const height = await js<number>('window.treeScroll.scrollHeight');
     await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Add file').click()");
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await wait(`window.treeScroll.scrollHeight>${height}`);
     assert.equal(
       await js('window.treeScroll.scrollTop'),
       before,

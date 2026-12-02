@@ -95,6 +95,8 @@ export function prEntryActionGroups({
     onReview ? members.filter(member => !isLocalUrl(member.url)).map(member => ({
       label: `Review PR #${member.number}…`,
       icon: <WorkbenchIcon name="review" />,
+      // Reviewing opens the PR, which hides this workspace: close the menu first, or it stays on screen over the review.
+      dismissBeforeRun: true,
       disabled: reviewDisabled || member.merged || member.state !== 'open',
       run: () => onReview(member),
     })) : [],

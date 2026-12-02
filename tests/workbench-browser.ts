@@ -1,5 +1,5 @@
 import { normalizeSetup } from '../lib/onboarding';
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource } from './workbench-ready';
 import { contrastRatio } from '../lib/code-contrast';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -26,13 +26,22 @@ void app.whenReady().then(async () => {
   const match = (actual: unknown, pattern: RegExp) => assert.match(String(actual), pattern);
   const fixtureUrl = process.env.GNOSIS_WORKBENCH_URL;
   if (!fixtureUrl) throw new Error('Missing workbench fixture URL');
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
+  const wait = (expression: string, dump?: string) => waitFor(window.webContents, expression, { dump });
+  const expectValue = (expression: string, expected: unknown, message?: string) =>
+    waitForValue(window.webContents, expression, expected, message);
+  /** After setSize or setZoomFactor, the page lays out at the window's content size and zoom. */
+  const laidOut = () => {
+    const [width, height] = window.getContentSize();
+    const zoom = window.webContents.getZoomFactor();
+    return wait(`Math.abs(innerWidth-${width / zoom})<=1 && Math.abs(innerHeight-${height / zoom})<=1`);
   };
+  /**
+   * Resolves once the page has run every task queued before this call. React queues its renders as tasks (a
+   * MessageChannel message, as this is), so a state change made before the call is on screen after it. An ordering,
+   * not a delay.
+   */
+  const afterQueuedTasks = () =>
+    js('new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>r(true);c.port2.postMessage(0)})');
   const click = async (text: string) => {
     await wait(`[...document.querySelectorAll('button')].some(b=>b.checkVisibility({visibilityProperty:true})&&(b.textContent.trim()===${JSON.stringify(text)}||b.getAttribute('aria-label')===${JSON.stringify(text)}))`);
     await js(
@@ -42,10 +51,7 @@ void app.whenReady().then(async () => {
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.join(os.tmpdir(), 'gnosis-workbench-screenshots');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await window.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(window)).toPNG());
   };
   try {
     await loadWorkbenchPage(window, fixtureUrl);
@@ -237,6 +243,7 @@ void app.whenReady().then(async () => {
     await capture('submission-target-light');
     await js("document.documentElement.classList.add('dark')");
     window.setSize(800, 700);
+    await laidOut();
     await capture('submission-target-dark-narrow');
     assert.ok(
       await js(
@@ -245,6 +252,7 @@ void app.whenReady().then(async () => {
     );
     await js("document.querySelector('[data-slot=dialog-close]').click()");
     window.setSize(1280, 800);
+    await laidOut();
     await js("document.documentElement.classList.remove('dark')");
     // Unsaved topics offer generation; saved topics offer reopening.
     await js(`window.selectOption('[aria-label="Explanation section"]', '2')`);
@@ -264,8 +272,11 @@ void app.whenReady().then(async () => {
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
 
     window.setSize(1440, 900);
+
+    await laidOut();
     await capture('review-large');
     window.setSize(800, 700);
+    await laidOut();
     await wait('innerWidth <= 800');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     await wait("document.querySelector('.review-code').getBoundingClientRect().width > 600");
@@ -299,6 +310,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.review-tool-slot iframe') && !document.querySelector('.activity-drawer')");
     // Critique regressions: use realistic unavailable states and long cross-PR code.
     window.setSize(1280, 800);
+    await laidOut();
     await loadWorkbenchPage(window, fixtureUrl + '?polish');
     await wait("document.querySelectorAll('.queue-item').length === 7");
     await js(
@@ -322,7 +334,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.briefing-status')?.textContent.includes('Automatic briefings are off')");
     await click('Manage briefings');
     await wait("!!document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')");
-    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await wait("[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].some(b=>b.textContent==='Appearance')");
     await js(
       "[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent==='Appearance').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))"
     );
@@ -333,6 +345,7 @@ void app.whenReady().then(async () => {
     );
     match(await js("document.querySelector('[role=tabpanel][data-state=active]').textContent"), /Light/);
     window.setSize(800, 700);
+    await laidOut();
     await capture('settings-appearance-narrow');
     await js(
       "[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent.includes('Queue')).dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))"
@@ -343,26 +356,27 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[data-slot=dialog-close]').click()");
     await wait("!document.querySelector('[role=dialog]')");
     window.setSize(1280, 800);
+    await laidOut();
 
     // Native keyboard events verify focus, selection, typing, and activation together.
-    const press = async (keyCode: string) => {
+    // Each key is followed by a wait on its result.
+    const press = (keyCode: string) => {
       window.webContents.sendInputEvent({ type: 'keyDown', keyCode });
       window.webContents.sendInputEvent({ type: 'keyUp', keyCode });
-      await new Promise((r) => setTimeout(r, 80));
     };
     await js("document.querySelector('.queue-row-main[aria-pressed=true]').focus()");
-    await press('Down');
+    press('Down');
+    await wait("/Add trace context/.test(document.querySelector('.briefing-panel h2')?.textContent ?? '')");
     assert.equal(await js("document.activeElement?.getAttribute('aria-pressed')"), 'true');
-    match(await js("document.querySelector('.briefing-panel h2').textContent"), /Add trace context/);
-    await press('Up');
-    match(await js("document.querySelector('.briefing-panel h2').textContent"), /Introduce a bounded/);
-    await press('/');
-    assert.equal(await js("document.activeElement?.getAttribute('aria-label')"), 'Search PRs and stacks');
+    press('Up');
+    await wait("/Introduce a bounded/.test(document.querySelector('.briefing-panel h2')?.textContent ?? '')");
+    press('/');
+    await expectValue("document.activeElement?.getAttribute('aria-label')", 'Search PRs and stacks');
     await window.webContents.insertText('queue');
     assert.equal(await js('document.querySelector(\'[aria-label="Search PRs and stacks"]\').value'), 'queue');
-    await press('Down');
-    assert.equal(await js("document.activeElement?.getAttribute('aria-pressed')"), 'true');
-    await press('Enter');
+    press('Down');
+    await expectValue("document.activeElement?.getAttribute('aria-pressed')", 'true');
+    press('Enter');
     await wait("!!document.querySelector('.stack-overview')");
     // The topics' files read as their saved hunks say, with 80 unchanged lines below, so Show all reveals the file
     // itself. The fixture's generic contents do not match these hunks: the file would be refreshed as stale, and what
@@ -398,7 +412,11 @@ void app.whenReady().then(async () => {
       throw error;
     });
     await js("(()=>{const pane=document.querySelector('.explanation-document');const header=document.querySelector('.review-file-group > .changes-file-header');pane.scrollTop+=header.getBoundingClientRect().top-pane.getBoundingClientRect().top+100})()");
-    await new Promise(r=>setTimeout(r,100));
+    // The header pins once the scroll has been laid out; wait for that, not for a guessed delay.
+    await wait(
+      "(()=>{const pane=document.querySelector('.explanation-document');const header=document.querySelector('.review-file-group > .changes-file-header');return Math.abs(header.getBoundingClientRect().top-pane.getBoundingClientRect().top)<2})()",
+      "(()=>{const pane=document.querySelector('.explanation-document');const header=document.querySelector('.review-file-group > .changes-file-header');return {offset:header.getBoundingClientRect().top-pane.getBoundingClientRect().top,top:pane.scrollTop,max:pane.scrollHeight-pane.clientHeight}})()"
+    );
     const sticky = await js<{ offset: number; text: string }>(`(() => {
       const pane = document.querySelector('.explanation-document');
       const header = document.querySelector('.review-file-group > .changes-file-header');
@@ -427,28 +445,28 @@ void app.whenReady().then(async () => {
     await capture('sticky-source-dark');
     await js(`(() => {
       const pane = document.querySelector('.explanation-document');
-      const next = document.querySelectorAll('[data-explanation-section=\"1\"] .review-file-group > .changes-file-header')[1];
+      const next = document.querySelectorAll('[data-explanation-section="1"] .review-file-group > .changes-file-header')[1];
       pane.scrollTop += next.getBoundingClientRect().top - pane.getBoundingClientRect().top + 100;
     })()`);
-    assert.ok(
-      await js(`(() => {
+    // Pinned source must follow the next stack member, once the scroll has been laid out.
+    await wait(`(() => {
       const pane = document.querySelector('.explanation-document');
-      const header = document.querySelectorAll('[data-explanation-section=\"1\"] .review-file-group > .changes-file-header')[1];
+      const header = document.querySelectorAll('[data-explanation-section="1"] .review-file-group > .changes-file-header')[1];
       return Math.abs(header.getBoundingClientRect().top - pane.getBoundingClientRect().top) < 2 && header.parentElement.querySelector('.source-attribution .entity-badge')?.textContent === '#122';
-    })()`),
-      'Pinned source must follow the next stack member'
-    );
+    })()`);
+
     await capture('sticky-next-source-dark');
     window.setSize(800, 700);
+    await laidOut();
     await capture('review-polished-narrow');
     assert.equal(await js("!!document.querySelector('.review-bottom-nav')"), false);
     assert.equal(await js("document.querySelector('.explanation-reading-toolbar').getBoundingClientRect().right<=innerWidth"), true);
     // First use: optional setup, terminology, recovery, and a real review entry point.
     window.setSize(1280, 800);
+    await laidOut();
     await loadWorkbenchPage(window, fixtureUrl + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
     if (await js("!!document.querySelector('.github-auth-dialog')")) {
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await click('Continue with local reviews');
       await wait("!document.querySelector('.github-auth-dialog')");
     }
@@ -475,7 +493,6 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(window, fixtureUrl + '?onboarding');
     await wait("!!document.querySelector('.workbench-connect')");
     if (await js("!!document.querySelector('.github-auth-dialog')")) {
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       await click('Continue with local reviews');
       await wait("!document.querySelector('.github-auth-dialog')");
     }
@@ -535,6 +552,7 @@ void app.whenReady().then(async () => {
     await wait("!document.body.textContent.includes('Queue could not be loaded')");
     await js('document.querySelector(\'[aria-label="Dismiss error"]\').click()');
     window.setSize(800, 700);
+    await laidOut();
     await js("document.documentElement.classList.add('dark')");
     await capture('onboarding-narrow-dark');
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
@@ -544,11 +562,13 @@ void app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().bottom <= innerHeight"));
     // At 200% zoom, help remains bounded and internally scrollable.
     window.webContents.setZoomFactor(2);
+    await laidOut();
     await capture('help-zoom');
     assert.ok(await js("[...document.querySelectorAll('.app-titlebar button')].filter(b=>b.checkVisibility()).every(b=>b.getBoundingClientRect().right<=innerWidth)"), 'Header controls remain reachable at 200% zoom');
     assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().right <= innerWidth"));
     assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().bottom <= innerHeight"));
     window.webContents.setZoomFactor(1);
+    await laidOut();
     await js('document.querySelector(\'[aria-label="Close help"]\').click()');
     await js(
       "void (window.electronAPI.checkCliInstalled = () => Promise.resolve({installed:true,resolvedPath:'/fixture/claude'}))"
@@ -601,6 +621,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     await capture('github-activity-light');
     window.setSize(1024, 700);
+    await laidOut();
     await js("document.documentElement.classList.add('dark')");
     await capture('github-activity-dark-narrow');
     await js(
@@ -632,6 +653,7 @@ void app.whenReady().then(async () => {
     await capture('github-backoff-light');
     await loadWorkbenchPage(window, fixtureUrl + '?filters');
     window.setSize(1280, 800);
+    await laidOut();
     await wait("document.querySelectorAll('.queue-item').length === 7");
     await js("document.querySelector('.queue-filter-toggle').click()");
     const selectFilter = async (label: string, value: string) => {
@@ -664,13 +686,12 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.queue-filter-help summary').click()");
 
     window.setSize(1024, 700);
+
+    await laidOut();
     await js("document.documentElement.classList.add('dark')");
     await capture('queue-filters-dark-laptop');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
-    window.reload();
-    await wait(
-      "document.querySelectorAll('.queue-item').length === 1 && document.querySelector('.queue-filter-toggle').textContent.includes('(4)')"
-    );
+    await reloadWorkbenchPage(window, "document.querySelectorAll('.queue-item').length === 1 && document.querySelector('.queue-filter-toggle').textContent.includes('(4)')");
     await js("document.querySelector('.queue-filter-toggle').click()");
     await selectFilter('Automatically brief', 'all');
     await wait("window.electronAPI.workbenchQueue().then(q=>q.filters.briefingScope==='all')");
@@ -691,6 +712,7 @@ void app.whenReady().then(async () => {
     await capture('queue-filters-stack');
     await loadWorkbenchPage(window, fixtureUrl + '?mine');
     window.setSize(1280, 800);
+    await laidOut();
     await wait("document.querySelectorAll('.queue-item').length === 7");
     await js("document.querySelector('.queue-filter-toggle').click()");
     await selectFilter('Show', 'mine');
@@ -699,12 +721,15 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.queue-filter-chip').textContent.includes('Involving me')"), true);
     await capture('queue-mine-light');
     window.setSize(1024, 700);
+    await laidOut();
     await js("document.documentElement.classList.add('dark')");
     await capture('queue-mine-dark-laptop');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     window.setSize(800, 700);
+    await laidOut();
     await capture('queue-mine-dark-narrow');
     window.webContents.setZoomFactor(2);
+    await laidOut();
     await capture('queue-filters-zoom');
     assert.equal(
       await js(
@@ -713,19 +738,20 @@ void app.whenReady().then(async () => {
       true
     );
     window.webContents.setZoomFactor(1);
+    await laidOut();
     assert.equal(
       await js(
         "document.querySelector('.queue-filter-popover').scrollWidth <= document.querySelector('.queue-filter-popover').clientWidth"
       ),
       true
     );
-    window.reload();
-    await wait("document.querySelectorAll('.queue-item').length === 3");
+    await reloadWorkbenchPage(window, "document.querySelectorAll('.queue-item').length === 3");
     await js("document.querySelector('.queue-filter-toggle').click()");
     await selectFilter('Show', 'all');
     await wait("document.querySelectorAll('.queue-item').length === 7");
     await loadWorkbenchPage(window, fixtureUrl + '?labels');
     window.setSize(1280, 800);
+    await laidOut();
     await wait("document.querySelectorAll('.queue-item').length === 7");
     await js("document.querySelector('.queue-disclosure:not(:disabled)').click()");
     await wait("document.querySelectorAll('.queue-member').length === 3");
@@ -734,8 +760,7 @@ void app.whenReady().then(async () => {
       await js(
         "Array.from(document.querySelectorAll('.queue-member')[0].querySelectorAll('.pr-label')).map(l=>l.textContent).join(',')"
       ),
-      'bug,needs-review'
-    );
+      'bug,needs-review');
     assert.equal(
       await js(
         "Array.from(document.querySelectorAll('.queue-member')[2].querySelectorAll('.pr-label')).map(l=>l.textContent).join(',')"
@@ -765,14 +790,17 @@ void app.whenReady().then(async () => {
     await badgeContrast();
     await capture('pr-labels-light');
     window.setSize(1024, 700);
+    await laidOut();
     await js("document.documentElement.classList.add('dark')");
     await badgeContrast();
     await capture('pr-labels-dark-laptop');
     window.setSize(800, 700);
+    await laidOut();
     await capture('pr-labels-dark-narrow');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     await loadWorkbenchPage(window, fixtureUrl + '?views');
     window.setSize(1280, 800);
+    await laidOut();
     await wait("document.querySelectorAll('.queue-item').length === 7");
     const enterViewName = async (name: string) => {
       await js(`(() => { const input = document.querySelector('.view-name-form input');
@@ -841,16 +869,15 @@ void app.whenReady().then(async () => {
     await pickView('All work copy');
     await wait("!!document.querySelector('.view-modified')");
     await wait("window.electronAPI.workbenchQueue().then(q=>q.filters.author==='owen')");
-    window.reload();
-    await wait(
-      "document.querySelector('.queue-toolbar h1')?.textContent === 'All work copy' && !!document.querySelector('.view-modified')"
-    );
+    await reloadWorkbenchPage(window, "document.querySelector('.queue-toolbar h1')?.textContent === 'All work copy' && !!document.querySelector('.view-modified')");
     await capture('saved-views-light');
     window.setSize(1024, 700);
+    await laidOut();
     await js("document.documentElement.classList.add('dark')");
     await capture('saved-views-dark-laptop');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     window.setSize(800, 700);
+    await laidOut();
     await capture('saved-views-dark-narrow');
     assert.ok(await js("document.querySelector('.queue-search').getBoundingClientRect().width >= 160"));
     await manageView('Lena PRs', 'Rename');
@@ -887,19 +914,34 @@ void app.whenReady().then(async () => {
     await capture('stacks-light');
     await js("document.documentElement.classList.add('dark')");
     await capture('stacks-dark');
-    window.reload();
-    await wait(
-      "document.querySelector('.queue-toolbar h1')?.textContent === 'Stacks' && document.querySelectorAll('.queue-item').length === 3"
-    );
+    await reloadWorkbenchPage(window, "document.querySelector('.queue-toolbar h1')?.textContent === 'Stacks' && document.querySelectorAll('.queue-item').length === 3");
     await navigate('Review queue');
     await wait("document.querySelectorAll('.queue-item').length === 7");
     window.webContents.setZoomFactor(1.25);
+    await laidOut();
     await capture('typeset-zoom-light');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     window.webContents.setZoomFactor(1);
+    await laidOut();
     // Background generation never replaces the current review. Completion toasts
     // remain actionable after navigation and open the exact saved topic.
     window.setSize(1280, 800);
+    await laidOut();
+    // From the next document on, the page's intervals are recorded, so the checks below run the Activity drawer's
+    // 2 s poll themselves instead of sleeping through it.
+    // Scripts for new documents run only while the Page domain is enabled.
+    await window.webContents.debugger.sendCommand('Page.enable');
+    await window.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
+      source: timerProbeSource,
+    });
+    /** Runs every interval due within 2.2 s (the drawer's poll among them), and waits until its read was applied. */
+    const pollActivity = async () => {
+      const before = await js<number>('window.activityReads');
+      const ran = await js<{ kind: string; ms: number }[]>('window.__timerProbe.run(2200)');
+      assert.ok(ran.some((r) => r.kind === 'interval' && r.ms === 2000), `The activity poll (ActivityDrawer's 2 s interval) ran: ${JSON.stringify(ran)}`);
+      await wait(`window.activityReads>${before}`);
+      await afterQueuedTasks();
+    };
     await loadWorkbenchPage(window, fixtureUrl + '?notifications');
     await wait("document.querySelectorAll('.queue-item').length === 7");
     await wait("document.querySelector('.activity-capsule')?.getAttribute('aria-label')?.includes('2 running')");
@@ -909,7 +951,8 @@ void app.whenReady().then(async () => {
       const artifact = review.slides[0].explainer;
       delete review.slides[0].explainer;
       const tasks = [];
-      window.electronAPI.listActivity = async () => structuredClone(tasks);
+      window.activityReads = 0;
+      window.electronAPI.listActivity = async () => { window.activityReads++; return structuredClone(tasks); };
       window.electronAPI.generateExplainer = (req) => {
         document.body.dataset.explainerCalls = String(Number(document.body.dataset.explainerCalls ?? 0) + 1);
         const task = {id:'exploration:notification',kind:'exploration',title:review.prTitle,detail:'Generating the example',reviewId:req.reviewId,slideId:req.slideId,status:'running',updatedAt:new Date().toISOString(),canCancel:true,canRetry:false};
@@ -958,6 +1001,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('ready-notification-dark');
     window.setSize(800, 700);
+    await laidOut();
     await capture('ready-notification-narrow');
     await js("document.documentElement.classList.remove('dark')");
     await capture('ready-notification-narrow-light');
@@ -980,13 +1024,14 @@ void app.whenReady().then(async () => {
     await js('window.finishReview()');
     await wait("document.querySelector('[data-slot=toast]')?.textContent.includes('Explanation ready')");
     // The Activity drawer no longer raises its own toast for the same completion.
-    await new Promise((resolve) => setTimeout(resolve, 2200));
+    await pollActivity();
     assert.equal(await js("document.querySelectorAll('[data-slot=toast]').length"), 1, 'One surface per event');
     await js("document.querySelector('[data-slot=toast] .app-toast-action').click()");
     await wait("!document.querySelector('.review-tool-slot iframe') && !!document.querySelector('.review-toolbar')");
     await wait("!document.querySelector('[data-slot=toast]')");
-    await new Promise((resolve) => setTimeout(resolve, 2200));
+    await pollActivity();
     assert.equal(
+
       await js("document.querySelectorAll('[data-slot=toast]').length"),
       0,
       'Repeated polling must not duplicate ready notifications'

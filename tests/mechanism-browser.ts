@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { QUEUE_SCENE } from './fixtures/mechanism-examples';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -20,27 +20,19 @@ void app.whenReady().then(async () => {
       throw error;
     }
   };
-  const wait = async (condition: string, tries = 100) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(condition)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+  const wait = (condition: string, tries = 100) =>
+    waitFor(win.webContents, condition, { timeoutMs: Math.max(15_000, tries * 50) });
+  /** The scenes have laid out at their width (MechanismDiagram registers 'mechanism-layout'). */
+  const laidOut = () => waitSettled(win.webContents, 'mechanism-layout');
+  /** Resizes the window and waits until the page has the new width and the scenes have laid out at it. */
+  const resize = async (width: number) => {
+    win.setSize(width, 900);
+    // The window's size is read on each try: a resize can land after setSize returns.
+    for (let i = 0; (await js<number>('innerWidth')) !== win.getContentSize()[0]; i++) {
+      if (i >= 100) throw new Error(`The page never took the window's width ${win.getContentSize()[0]}`);
+      await new Promise((r) => setTimeout(r, 50)); // timing-ok: poll
     }
-    throw new Error(`Timeout: ${condition}`);
-  };
-  /** Waits until `code` reads the same (as JSON) over three frame pairs in a row, and returns it. */
-  const steady = async <T = unknown>(code: string): Promise<T> => {
-    let last: string | undefined;
-    let same = 0;
-    for (let i = 0; i < 250; i++) {
-      const value = await js<T>(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return ${code}})()`);
-      const now = JSON.stringify(value);
-      if (now === last && ++same >= 2) return value;
-      if (now !== last) {
-        last = now;
-        same = 0;
-      }
-    }
-    throw new Error(`Never steady: ${code}\nlast: ${last}`);
+    await laidOut();
   };
   const click = async (label: string) =>
     js(
@@ -51,9 +43,7 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const geometry = () =>
     js<string[]>(`(()=>{
@@ -78,7 +68,7 @@ void app.whenReady().then(async () => {
     });
     // The scene has heard the change once it no longer marks itself reduced; read it once its nodes hold still.
     await wait("(d=>d.length>0&&d.every(e=>!e.dataset.reducedMotion))([...document.querySelectorAll('.mechanism-diagram')])");
-    await steady("[...document.querySelectorAll('[data-node]')].map(n=>[n.getAttribute('transform'),n.textContent])");
+    await laidOut();
     const initial = await js('document.querySelector(\'[data-node="pending"]\').textContent');
     const initialGeometry = await js(
       "[...document.querySelectorAll('[data-node]')].map(n=>n.getAttribute('transform'))"
@@ -90,7 +80,7 @@ void app.whenReady().then(async () => {
       initialGeometry
     );
     await click('Previous event');
-    assert.equal(await js('document.querySelector(\'[data-node="pending"]\').textContent'), initial);
+    await waitForValue(win.webContents, 'document.querySelector(\'[data-node="pending"]\').textContent', initial);
     await js(
       `(()=>{const slider=document.querySelector('[aria-label="Diagram timeline"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,'0.8');slider.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
@@ -119,21 +109,14 @@ void app.whenReady().then(async () => {
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         for (const width of [1280, 1000, 760]) {
-          win.setSize(width, 900);
           // Read once the page has the new width and has laid out at it.
-          // The window's size is read on each try: a resize can land after setSize returns.
-          for (let i = 0; (await js<number>('innerWidth')) !== win.getContentSize()[0]; i++) {
-            if (i >= 100) throw new Error(`The page never took the window's width ${win.getContentSize()[0]}`);
-            await new Promise((r) => setTimeout(r, 50));
-          }
-          // The scene has laid out at the new width once its nodes hold still.
-          await steady("[...document.querySelectorAll('.mechanism-node rect, .mechanism-scene')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})");
+          await resize(width);
           await capture(`${example === 'Ordered batching' ? 'queue' : 'version'}-${dark ? 'dark' : 'light'}-${width}`);
           assert.deepEqual(await geometry(), []);
         }
       }
       if (example === 'Rejecting a stale write') {
-        win.setSize(1000, 900);
+        await resize(1000);
         await js(
           `(()=>{const slider=document.querySelector('[aria-label="Diagram timeline"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,'0.33');slider.dispatchEvent(new Event('input',{bubbles:true}));})()`
         );
@@ -143,7 +126,7 @@ void app.whenReady().then(async () => {
         await capture('version-moving-1000');
         await click('Restart animation');
       }
-      win.setSize(1280, 900);
+      await resize(1280);
       const count = await js<number>('document.querySelector(\'[aria-label="Diagram scenario"]\').options.length');
       for (let scenario = 0; scenario < count; scenario++) {
         await js(
@@ -165,8 +148,18 @@ void app.whenReady().then(async () => {
     await wait("(d=>d.length>0&&d.every(e=>e.dataset.reducedMotion==='true'))([...document.querySelectorAll('.mechanism-diagram')])");
     await click('Restart animation');
     await click('Play animation');
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(await js("document.querySelectorAll('.mechanism-payload').length"), 0);
+    // Watch every frame of the first transit, until the next event's state shows: no payload ever moves.
+    const payloads = await js<number>(`(async()=>{
+      const count=()=>document.querySelector('.mechanism-event-count').textContent;
+      const start=count();let seen=0;
+      for(let i=0;i<3000;i++){
+        seen=Math.max(seen,document.querySelectorAll('.mechanism-payload').length);
+        if(count()!==start)return seen;
+        await new Promise(r=>requestAnimationFrame(r)); // timing-ok: poll
+      }
+      throw Error('Playing never reached the next event');
+    })()`);
+    assert.equal(payloads, 0);
     await click('Pause animation');
     await click('Next event');
     assert.deepEqual(await geometry(), []);

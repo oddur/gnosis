@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -6,7 +6,7 @@ import path from 'node:path';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({width:1024,height:700,useContentSize:true,show:true,webPreferences:{backgroundThrottling:false}});
   const js = <T=unknown>(code:string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code:string, attempts=200) => { for(let i=0;i<attempts;i++){if(await js(code))return;await new Promise(r=>setTimeout(r,30));}throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`); };
+  const wait = (code:string, attempts=200) => waitFor(win.webContents, code, { timeoutMs: Math.max(15_000, attempts*30) });
   // CI desktops can clamp native windows below the requested dimensions.
   // Set Chromium's viewport explicitly so density assertions measure their named size.
   const viewport=async(width:number,height:number)=>{
@@ -14,7 +14,7 @@ void app.whenReady().then(async () => {
     await wait(`innerWidth===${width} && innerHeight===${height}`);
   };
   const shots=path.resolve('.impeccable/review/stack-layout');fs.mkdirSync(shots,{recursive:true});
-  const capture=async(name:string)=>{await js('document.fonts.ready');await new Promise(r=>setTimeout(r,300));fs.writeFileSync(path.join(shots,name+'.png'),(await win.webContents.capturePage()).toPNG());};
+  const capture=async(name:string)=>{fs.writeFileSync(path.join(shots,name+'.png'),(await captureStill(win)).toPNG());};
   const click = async (label:string) => { await wait(`[...document.querySelectorAll('button')].some(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`); await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`); };
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   win.webContents.on('render-process-gone', (_event, details) => console.error('Renderer exited:', details.reason));
@@ -26,9 +26,10 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length===7", 1000);
     await js("document.querySelector('.queue-item .queue-disclosure').closest('.queue-item').querySelector('.queue-row-main').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await wait("document.querySelectorAll('.stack-overview-member').length===3 && !!document.querySelector('.pr-heading-meta .merge-readiness-chip')");
-    await new Promise(r=>setTimeout(r,2000));
     await js(`(async()=>{window.realNow=Date.now;Date.now=()=>window.realNow()+6*60*1000;const {markFileViewed}=await import('/lib/file-view-progress.ts');await markFileViewed('fixture-status-clock',true);window.dispatchEvent(new Event('focus'));})()`);
-    await new Promise(r=>setTimeout(r,100));
+    // Focus ticks the shared status clock six minutes on, and its readers render the tick as a transition: wait until
+    // it shows somewhere, then check that the header and the members read the same time.
+    await wait("document.querySelector('.pr-heading-meta').textContent.includes('Status needs refresh') || [...document.querySelectorAll('.stack-member-status')].some(e=>e.textContent.includes('Status needs refresh'))");
     const status=await js<{header:boolean;members:boolean}>("({header:document.querySelector('.pr-heading-meta').textContent.includes('Status needs refresh'),members:[...document.querySelectorAll('.stack-member-status')].some(e=>e.textContent.includes('Status needs refresh'))})");
     console.log('Freshness:',status);
     assert.equal(status.header,status.members,'Header and member freshness must use the same clock between polling updates');
