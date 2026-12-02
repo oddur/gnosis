@@ -1,4 +1,7 @@
 import { LoadingState, LoadingIndicator } from './LoadingState';
+import { CheckEstimate } from './CheckEstimate';
+import { checkEstimate } from '../lib/check-estimates';
+import { useCheckHistory } from '../lib/use-check-history';
 import { SubjectIcon } from './SubjectIcon';
 import { checkGroupIcons } from '../lib/interface-icons';
 import { preferredChecksView, rememberChecksView, type ChecksView } from '../lib/checks-view';
@@ -294,6 +297,7 @@ export function PrChecksView({
     selected.snapshot.headSha === snapshot.headSha &&
     selected.check.id === check.id;
   const counts = checkCounts(subject.members.flatMap((m) => values[m.url]?.checks ?? []));
+  const history = useCheckHistory(subject, values);
   async function loadLog() {
     if (!selected) return;
     const token = operation.current;
@@ -518,6 +522,9 @@ export function PrChecksView({
                           >
                             {snapshot && awaitingCheck(snapshot, check) ? 'Rerun requested' : checkLabel(check)}
                           </span>
+                          {snapshot && !awaitingCheck(snapshot, check) && (
+                            <CheckEstimate check={check} estimate={checkEstimate(check, history[member.url])} />
+                          )}
                         </small>
                       </span>
                       <span className="check-duration">
@@ -625,6 +632,12 @@ export function PrChecksView({
                       displayedCheck.status === 'completed' &&
                       checkDuration(displayedCheck) &&
                       ` · ${checkDuration(displayedCheck)}`}
+                    {!requested && !stale && (
+                      <CheckEstimate
+                        check={displayedCheck}
+                        estimate={checkEstimate(displayedCheck, history[selected.snapshot.url])}
+                      />
+                    )}
                   </p>
                 </div>
                 {selected.check.url && (

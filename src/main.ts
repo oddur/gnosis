@@ -46,6 +46,8 @@ import {
 import { prepareReviewSource } from './review-start-source';
 import { createWorkflowGraphPreloader, warmWorkflowGraph } from './workflow-graph-preloader';
 import { readWorkflowRuns, readWorkflowGraph } from './workflow-graph-service';
+import { readCheckHistory } from './check-history-service';
+import { MAX_HISTORY_WORKFLOWS, type CheckHistoryRequest } from '../lib/check-estimates';
 import { workflowGrouping, type WorkflowGraphInput, type WorkflowRunInfo } from '../lib/workflow-graph';
 import { createCheckDetailsPreloader } from './check-details-preloader';
 import { createPrOpenPreloader, needsRefresh, queuePriority, intentPriority, predictedPriority } from './pr-open-preloader';
@@ -6007,6 +6009,16 @@ ipcMain.handle('prepare-workflow-graph', (_event, target?: CheckTarget) => {
   void workflowGraphPreload.tick();
 });
 ipcMain.handle('workflow-runs', (_event, input: CheckTarget, options?: ChecksOptions) => withGitHubPriority(options?.background ? 'foreground' : 'interactive', () => checkAccount(client => readWorkflowRuns(client, input, options)), { automatic: options?.background }));
+// Check duration estimates read each workflow's past runs at most once an hour per branch, at background priority. A
+// running check reads the saved history and makes no request; a workflow whose history can't be read has no estimate.
+ipcMain.handle('check-history', (_event, input: unknown) => {
+  const value = input && typeof input === 'object' ? input as Partial<CheckHistoryRequest> : {};
+  if (typeof value.url !== 'string' || typeof value.headSha !== 'string' || typeof value.branch !== 'string' || !value.branch || !Array.isArray(value.workflowIds)) return {};
+  const workflowIds = value.workflowIds.filter((id): id is number => Number.isSafeInteger(id) && id > 0).slice(0, MAX_HISTORY_WORKFLOWS);
+  if (!workflowIds.length) return {};
+  const request = { url: value.url, headSha: value.headSha, branch: value.branch, workflowIds };
+  return withGitHubPriority('background', () => checkAccount(client => readCheckHistory(client, request)), { automatic: true });
+});
 ipcMain.handle('workflow-graph', (_event, input: WorkflowGraphInput, options?: ChecksOptions) => withGitHubPriority(options?.background ? 'foreground' : 'interactive', () => checkAccount(client => readWorkflowGraph(client, input, options)), { automatic: options?.background }));
 ipcMain.handle('cached-check-details', (_event, input: CheckSelection) => checkAccount(client => Promise.resolve(cachedCheckDetails(client, input))));
 handleInteractive('check-details', (_event, input: CheckSelection, options?: { force?: boolean }) => checkAccount(client => readCheckDetails(client, input, { force: options?.force === true })));

@@ -75,6 +75,7 @@ import { predictableMembers, prOpenPredictions, tabIntent } from '../lib/navigat
 import { needsResponse } from '../lib/response-needed';
 import type { ReviewMember } from '../lib/workbench';
 import { PrFreshness, subjectCheckedAt } from './PrFreshness';
+import { ChecksRemaining } from './CheckEstimate';
 
 /**
  * Restores scroll positions inside a kept tab. Hidden content has no layout, so Chromium can reset
@@ -1048,6 +1049,7 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
       </p>
       {!stacked && <a className="readiness-popover-link" href={member.url} target="_blank" rel="noopener noreferrer">Merge requirements on GitHub</a>}
     </ReadinessChip>}
+    <ChecksRemaining subject={subject} checks={checks} onChecks={onChecks} />
   </>;
 }
 
