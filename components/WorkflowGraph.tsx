@@ -950,10 +950,7 @@ export function WorkflowGraphView({
     // State changes wait for the next frame, outside the observer's delivery: a render they start can resize an observed
     // element, and inside the delivery that is a ResizeObserver loop error. Unchanged sizes change nothing.
     let frame = 0;
-    const observer = settledObserver((entries) => {
-      const entry = entries.find((item) => item.target === element);
-      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0)
-        observedSize.current = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
+    const update = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const size = observedSize.current;
@@ -962,14 +959,27 @@ export function WorkflowGraphView({
         const fit = bounds ? `${bounds.width}x${bounds.height}` : '';
         if (fit) setFitSize((previous) => (previous === fit ? previous : fit));
       });
+    };
+    const observer = settledObserver((entries) => {
+      const entry = entries.find((item) => item.target === element);
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0)
+        observedSize.current = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
+      update();
     });
     observer.observe(element);
-    // The check detail can overlay the canvas; it opens, closes and resizes without the canvas changing size.
-    const detail = element.closest('.checks-panes')?.querySelector('.check-detail');
-    if (detail) observer.observe(detail);
+    // The check detail can overlay the canvas. Its width follows the panes (min(460px, 100%)), not its content, so the
+    // panes are observed rather than the detail: the detail's box changes with React Flow's own render in the same frame,
+    // and observing it was a ResizeObserver loop error. It opens and closes by a class on the panes and its `hidden`.
+    const panes = element.closest('.checks-panes');
+    if (panes) observer.observe(panes);
+    const toggles = new MutationObserver(update);
+    if (panes) toggles.observe(panes, { attributes: true, attributeFilter: ['class'] });
+    const detail = panes?.querySelector('.check-detail');
+    if (detail) toggles.observe(detail, { attributes: true, attributeFilter: ['hidden'] });
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
+      toggles.disconnect();
     };
   }, []);
   const [flow, setFlow] = useState<ReactFlowInstance<JobNode>>();
