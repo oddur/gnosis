@@ -7,27 +7,33 @@ export function createRowIntent({
   delayMs = 150,
   settleMs = 250,
   now = () => performance.now(),
+  schedule = (run, ms) => {
+    const timer = setTimeout(run, ms);
+    return () => clearTimeout(timer);
+  },
   fire,
   clear,
 }: {
   delayMs?: number;
   settleMs?: number;
   now?: () => number;
+  /** Runs `run` after `ms`; returns what cancels it. Tests pass their own clock. */
+  schedule?: (run: () => void, ms: number) => () => void;
   fire: (id: string) => void;
   clear: () => void;
 }) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: (() => void) | undefined;
   let fired: string | null = null;
   let scrolledAt = -Infinity;
   const cancel = () => {
-    if (timer) clearTimeout(timer);
+    timer?.();
     timer = undefined;
   };
   return {
     enter(id: string) {
       cancel();
       if (id === fired || now() - scrolledAt < settleMs) return;
-      timer = setTimeout(() => {
+      timer = schedule(() => {
         timer = undefined;
         fired = id;
         fire(id);

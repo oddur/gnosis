@@ -163,6 +163,8 @@ const READ_DWELL_MS = 1200;
 const feedbackReadWrites = new Map<string, Promise<unknown>>();
 /** Rows' read dwells that are timing: each reads its row when it ends. The browser checks wait for them to end. */
 const readDwells = new Set<number>();
+/** Rows observed whose first visibility report has not come yet: a dwell may still start for them. */
+const unreported = new Set<object>();
 
 /** A review's verdict in words and a symbol, never colour alone. */
 function Verdict({ state }: { state?: string }) {
@@ -402,7 +404,13 @@ export function PrFeedbackView({
   useEffect(
     () =>
       registerSettled('feedback-reads', () =>
-        readDwells.size ? `${readDwells.size} read dwells are timing` : feedbackReadWrites.size ? 'a read is being saved' : true
+        unreported.size
+          ? `${unreported.size} rows have not reported whether they are on screen`
+          : readDwells.size
+            ? `${readDwells.size} read dwells are timing`
+            : feedbackReadWrites.size
+              ? 'a read is being saved'
+              : true
       ),
     []
   );
@@ -1513,8 +1521,11 @@ function TimelineRowShell({
     const node = element.current;
     if (!node || !readable) return;
     let timer = 0;
+    const token = {};
+    unreported.add(token);
     const observer = new IntersectionObserver(
       ([entry]) => {
+        unreported.delete(token);
         const view = entry.rootBounds?.height ?? innerHeight;
         const seen = entry.intersectionRatio >= 0.6 || entry.intersectionRect.height >= view * 0.5;
         window.clearTimeout(timer);
@@ -1533,6 +1544,7 @@ function TimelineRowShell({
     const workspace = view.current;
     return () => {
       observer.disconnect();
+      unreported.delete(token);
       window.clearTimeout(timer);
       readDwells.delete(timer);
       // The list scrolled it away while this view stays. A view that unmounts (PrSummary remounts it on a new key,

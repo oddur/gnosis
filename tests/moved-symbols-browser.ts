@@ -412,9 +412,10 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
     await click('Open PR overview');
-    // Summary has shown and the page's background preparation has finished: a view that tracks moves would have
-    // mounted by now. Nothing waits on time.
+    // Summary has shown, and the page's background preparation has started and then finished: a view that tracks moves
+    // would have mounted by now. Nothing waits on time.
     await wait("!!document.querySelector('.pr-description')");
+    await wait(`import('/lib/inspection-cache.ts').then(m=>{const p=m.inspectionData.preparation();return p.queued+p.completed>0})`, 750);
     await wait(`import('/lib/inspection-cache.ts').then(m=>{const a=m.inspectionData.activity();return !a||a.status==='paused'})`, 750);
     // `fileReads` counts every file read of the page (queue preparation too); `structureReads` counts the structure
     // queue's reads, which on Summary alone are the moves reads; `fingerprints`, the files fingerprinted.

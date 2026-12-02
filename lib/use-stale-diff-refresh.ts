@@ -27,13 +27,21 @@ export const staleDiffRefresh = createStaleDiffRefresh({
 // the two end their lines.
 addDiagnosticsSource('staleDiffs', () => staleDiffRefresh.stats());
 
+/**
+ * The browser checks wait for every stale-diff refresh to be done before they count refreshes: one check for the app,
+ * registered when this module loads, or by the first diff file if the test registry was installed after that.
+ */
+let staleDiffsRegistered = false;
+function registerStaleDiffs() {
+  if (staleDiffsRegistered || typeof window === 'undefined' || !window.__gnosisSettled) return;
+  staleDiffsRegistered = true;
+  registerSettled('stale-diffs', () => (staleDiffRefresh.idle() ? true : 'a stale-diff refresh is waiting or running'));
+}
+registerStaleDiffs();
+
 const subscribe = (listener: () => void) => staleDiffRefresh.subscribe(listener);
 /** The file's automatic attempt, as it changes. */
 export function useStaleAttempt(key: string | undefined): StaleAttempt | undefined {
-  // The browser checks wait for every stale-diff refresh to be done before they count refreshes.
-  useEffect(
-    () => registerSettled('stale-diffs', () => (staleDiffRefresh.idle() ? true : 'a stale-diff refresh is waiting or running')),
-    []
-  );
+  useEffect(registerStaleDiffs, []);
   return useSyncExternalStore(subscribe, () => (key ? staleDiffRefresh.attempt(key) : undefined));
 }

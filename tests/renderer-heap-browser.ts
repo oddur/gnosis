@@ -39,6 +39,11 @@ const FILES_PER_PR = 300;
 // PR tab also kept a hidden copy of the queue behind its PR until #355: locally 170-180 MB over the baseline with it,
 // about 104 MB without it (CI measured 140-162 MB with it).
 const PEAK_OVER_BASELINE_MB = 140;
+/**
+ * The hard bound on the same peak, in CI too. Runs measured 95-142 MB over the baseline with six large PRs open; a tab
+ * that kept what closed tabs held (24 PRs opened in turn) would be far over this, whatever the runner's load.
+ */
+const PEAK_LEAK_MB = 250;
 const CLOSED_OVER_BASELINE_MB = 30;
 // Measurements of the heap after the tabs close, 3 s apart, while it stays over the budget.
 const CLOSED_TRIES = 5;
@@ -117,12 +122,13 @@ void app.whenReady().then(async () => {
     };
     /**
      * The page's background work has stopped for now: predictions sent, no structure read queued or running, and the
-     * queue's preparation done or paused. Read before a measurement, so it counts what the work kept, not what it holds
+     * queue's preparation started (so an empty activity means done, not not yet scheduled) and done or paused. Read before a measurement, so it counts what the work kept, not what it holds
      * while it runs.
      */
     const workDone = `(async()=>{const [{predictor},{syntaxContents},{inspectionData}]=await Promise.all([import('/lib/predictions.ts'),
         import('/lib/use-syntax-contents.ts'),import('/lib/inspection-cache.ts')]);
-      const s=syntaxContents.stats();const a=inspectionData.activity();return predictor.idle()&&s.running===0&&s.queued===0&&(!a||a.status==='paused')})()`;
+      const s=syntaxContents.stats();const a=inspectionData.activity();const p=inspectionData.preparation();
+      return p.queued+p.completed>0&&predictor.idle()&&s.running===0&&s.queued===0&&(!a||a.status==='paused')})()`;
     /** The JS heap after a full garbage collection, in MB, live fibers, and what the renderer's caches report. */
     const measure = async () => {
       // Collect until the heap settles: just after tabs close, React's passive cleanup and weak callbacks free more on
@@ -376,6 +382,10 @@ void app.whenReady().then(async () => {
       unit: 'MB',
       detail: JSON.stringify(samples),
     });
+    assert.ok(
+      peak.heapMB - baseline.heapMB < PEAK_LEAK_MB,
+      `The heap with ${KEEP_TABS} large PRs open holds no more than open tabs need (${PEAK_LEAK_MB} MB over the baseline): ${JSON.stringify(samples)}`
+    );
     assert.ok(
       closed.heapMB - baseline.heapMB < CLOSED_OVER_BASELINE_MB,
       `After the tabs close the heap returns within ${CLOSED_OVER_BASELINE_MB} MB of the baseline: ${JSON.stringify(samples)}`

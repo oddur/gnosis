@@ -35,9 +35,26 @@ void app.whenReady().then(async () => {
    * Resizes the window and waits until the page has the new size and the timeline has measured its rows. The size is
    * the one the window got: a small screen (the 1024px Windows runner) clamps it.
    */
-  const resize = async (width: number, height: number) => {
+  /**
+   * Resizes the window (and zooms the page) and waits until the page has the size the window got. The size is read
+   * again on every poll: on X11 the window takes it later, and Electron first reports the old one, so a size read once
+   * could be the old size and pass at once. There (Linux CI, no window manager) the window gets the size asked for; a
+   * Windows or macOS screen may clamp it, and Electron reports the clamped size at once.
+   */
+  const sized = async (width: number, height: number, zoom = 1) => {
     win.setContentSize(width, height);
-    await wait(`innerWidth===${win.getContentSize()[0]}&&innerHeight===${win.getContentSize()[1]}`);
+    if (win.webContents.getZoomFactor() !== zoom) win.webContents.setZoomFactor(zoom);
+    for (let i = 0; ; i++) {
+      const [w, h] = win.getContentSize();
+      const taken = process.platform !== 'linux' || (w === width && h === height);
+      if (taken && (await js<boolean>(`Math.abs(innerWidth-${w / zoom})<=1&&Math.abs(innerHeight-${h / zoom})<=1`))) return;
+      if (i >= 400) throw Error(`The page did not take ${width}×${height} at ${zoom}x: window ${w}×${h}, page ${await js<string>('innerWidth+"×"+innerHeight')}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  };
+  const resize = async (width: number, height: number) => {
+    await sized(width, height);
     await timeline();
   };
   /** The timeline has measured the rows on screen; a page without one has nothing to wait for. */

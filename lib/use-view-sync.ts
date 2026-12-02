@@ -33,6 +33,31 @@ interface Input {
  * main's queue preparation (`prOpenViewHover`): paced, automatic, and only for saved copies that are missing or old.
  * Leaving cancels what has not started; a quick pass sends nothing. Nothing is sent while the saved queue copy is shown.
  */
+/**
+ * A clock the browser checks hold the rest timer with (tests/saved-view-sync-browser.ts): while it is set, a rest on a
+ * view waits in `pending` instead of on a timer, so a sweep over the sidebar is quick however slow the runner is, and
+ * `scheduled` counts the views the sweep entered.
+ */
+interface ViewIntentClock {
+  pending: Set<() => void>;
+  scheduled: number;
+}
+declare global {
+  interface Window {
+    __gnosisViewIntentClock?: ViewIntentClock;
+  }
+}
+function scheduleRest(run: () => void, ms: number): () => void {
+  const clock = typeof window === 'undefined' ? undefined : window.__gnosisViewIntentClock;
+  if (clock) {
+    clock.scheduled++;
+    clock.pending.add(run);
+    return () => clock.pending.delete(run);
+  }
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+}
+
 export function useViewSync({ login, queue, filters, shownKey, shownUrls, ready }: Input) {
   const latest = useRef({ login, queue, filters, shownKey });
   latest.current = { login, queue, filters, shownKey };
@@ -63,6 +88,7 @@ export function useViewSync({ login, queue, filters, shownKey, shownUrls, ready 
   // ── Prefetch on hover ──
   const intent = useRef<ReturnType<typeof createRowIntent> | null>(null);
   intent.current ??= createRowIntent({
+    schedule: scheduleRest,
     fire: (id) => {
       const { login, queue, filters, shownKey } = latest.current;
       const send = window.electronAPI.prOpenViewHover;

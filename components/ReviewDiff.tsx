@@ -156,12 +156,16 @@ export function ReviewDiff({
   const root = useRef<HTMLDivElement>(null);
   // A jump to a source line is on its way until the view that asked for it has heard it landed and cleared it
   // (onSourceLocationShown). The browser checks wait for that before they read the destination.
+  // A drawn diff without the line ends the jump: it has nowhere to go, and says so.
   const pendingSource = useRef(sourceLocation);
   pendingSource.current = sourceLocation;
+  const missedSource = useRef<MarkdownLocation | undefined>(undefined);
   useEffect(
     () =>
       registerSettled('review-source', () =>
-        pendingSource.current && root.current?.isConnected ? `a jump to source line ${pendingSource.current.start} is on its way` : true
+        pendingSource.current && root.current?.isConnected && missedSource.current !== pendingSource.current
+          ? `a jump to source line ${pendingSource.current.start} is on its way`
+          : true
       ),
     []
   );
@@ -373,7 +377,13 @@ export function ReviewDiff({
           const target = node.shadowRoot?.querySelector<HTMLElement>(
             `[${sourceLocation.side === 'before' ? 'data-base-line' : 'data-line-number'}="${sourceLocation.start}"]`
           );
-          if (!target) return;
+          if (!target) {
+            if (missedSource.current !== sourceLocation)
+              console.warn(`${filePath}: source line ${sourceLocation.start} (${sourceLocation.side}) is not in the diff shown`);
+            missedSource.current = sourceLocation;
+            return;
+          }
+          missedSource.current = undefined;
           target.scrollIntoView({ block: 'center', behavior: 'instant' });
           node.tabIndex = -1;
           node.setAttribute(

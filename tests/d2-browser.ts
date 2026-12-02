@@ -335,13 +335,10 @@ void app.whenReady().then(async () => {
     for (const dark of [false, true]) {
       await js("document.querySelector('.d2-view-nav button').click()");
       await wait("document.querySelector('.d2-step-count')?.textContent.includes('1 of 3')");
-      // A theme change recompiles and returns to the first step: the diagram shown is a new one, not the last theme's.
-      const switching = await js<boolean>(
-        `(()=>{const svg=document.querySelector('.d2-preview svg');window.__themeSvg=svg;window.__themeSvgHtml=svg?.outerHTML;return document.documentElement.classList.contains('dark')!==${dark}})()`
-      );
+      // A theme change recompiles and returns to the first step: the diagram shown is the one compiled for this theme.
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
       await wait(
-        `(()=>{const svg=document.querySelector('.d2-preview svg');return !!svg&&(${!switching}||svg!==window.__themeSvg||svg.outerHTML!==window.__themeSvgHtml)})() && document.querySelector('.d2-step-count')?.textContent.includes('1 of 3')`
+        `!!document.querySelector('.d2-preview .d2-frame[data-d2-theme=${dark ? 'dark' : 'light'}] svg') && document.querySelector('.d2-step-count')?.textContent.includes('1 of 3')`
       );
       await click('Next diagram step');
       await wait("document.querySelector('.d2-step-count')?.textContent.includes('2 of 3')");
