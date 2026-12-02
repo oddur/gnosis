@@ -50,7 +50,10 @@ void test('names in strings and comments are not code', () => {
   assert.equal(at('*ptr = flush();', 'flush')?.name, 'flush', 'A dereference is not a comment');
   assert.equal(identifierAt('x = flush()  # flush it', 15, 'python'), undefined, 'A trailing # comment in Python');
   assert.equal(identifierAt('x = flush()  # flush it', 4, 'python')?.name, 'flush');
-  assert.equal(identifierAt('let x = a.#flush;', 11)?.name, 'flush', 'A private field in TypeScript is code');
+  assert.equal(identifierAt('let x = a.#flush;', 11), undefined, 'A private name is its class’s own');
+  assert.equal(identifierAt('let x = a?.#flush();', 12), undefined);
+  assert.equal(identifierAt('x = a // b  # flush', 18, 'python')?.name, undefined, 'Python has no // comments, but # is one');
+  assert.equal(identifierAt('x = a // flush', 9, 'python')?.name, 'flush', 'Floor division in Python');
   const rust = "fn read<'a>(s: &'a str) -> Store { flush(s) }";
   assert.equal(identifierAt(rust, rust.indexOf('flush'), 'rust')?.name, 'flush', 'A Rust lifetime opens no string');
   assert.equal(identifierAt("let c = 'a'; flush()", 13, 'rust')?.name, 'flush', 'A Rust char literal closes');
@@ -79,6 +82,16 @@ void test('what binds a name besides its definition', () => {
   assert.deepEqual(nameBinding('for flush in items:\n    flush()', 'flush', 'python'), { kind: 'local' });
   assert.deepEqual(nameBinding('from .store import (a, flush)\nflush()', 'flush', 'python'), { kind: 'import', source: '.store' });
   assert.deepEqual(nameBinding('flush, err := open()', 'flush', 'go'), { kind: 'local' });
+  assert.deepEqual(nameBinding('const run = ({ flush }) => flush();', 'flush', 'typescript'), { kind: 'local' }, 'A destructured arrow parameter');
+  assert.deepEqual(nameBinding('function Panel({ flush }: Props) {\n  flush();\n}', 'flush', 'tsx'), { kind: 'local' }, 'A destructured parameter');
+  assert.deepEqual(nameBinding('function run(\n  a: number,\n  flush: () => void,\n): void {\n  flush();\n}', 'flush', 'typescript'), { kind: 'local' }, 'Parameters over lines');
+  assert.deepEqual(nameBinding('def run(\n    a,\n    flush,\n):\n    flush()', 'flush', 'python'), { kind: 'local' }, 'Python parameters over lines');
+  assert.deepEqual(nameBinding('fn run(\n    flush: F,\n) -> u8 {\n    flush()\n}', 'flush', 'rust'), { kind: 'local' }, 'Rust parameters over lines');
+  assert.deepEqual(nameBinding('if let Some(flush) = handler {\n    flush();\n}', 'flush', 'rust'), { kind: 'local' }, 'if let');
+  assert.deepEqual(nameBinding('while let Some((a, flush)) = it.next() {}', 'flush', 'rust'), { kind: 'local' }, 'while let with a tuple');
+  assert.deepEqual(nameBinding('let (a, flush) = pair;', 'flush', 'rust'), { kind: 'local' }, 'A tuple pattern');
+  assert.deepEqual(nameBinding('match x {\n    Some(flush) => flush(),\n}', 'flush', 'rust'), { kind: 'local' }, 'A match arm');
+  assert.equal(nameBinding('if (flush) {\n  flush();\n}\nwhile (ready(flush)) {}', 'flush', 'typescript'), undefined, 'A condition binds nothing');
   assert.deepEqual(nameBinding('use crate::store::flush;', 'flush', 'rust'), { kind: 'local' }, 'Rust imports are not followed');
   assert.equal(nameBinding('store.flush();\nflush();\nrun(x, flush)', 'flush', 'typescript'), undefined, 'Calls and arguments bind nothing');
   assert.equal(nameBinding('const flush = () => 1;', 'flush', 'typescript', (line) => line === 1), undefined, 'Its own definition line does not count');
@@ -91,7 +104,7 @@ void test('an import source names files of the PR', () => {
   assert.equal(importedModules('../../../x', 'src/b.ts', 'typescript'), undefined, 'Out of the repository');
   assert.deepEqual(importedModules('.store', 'pkg/a.py', 'python'), { exact: ['pkg/store', 'pkg/store/__init__'] });
   assert.deepEqual(importedModules('..store', 'pkg/sub/a.py', 'python'), { exact: ['pkg/store', 'pkg/store/__init__'] });
-  assert.deepEqual(importedModules('pkg.store', 'x/a.py', 'python'), { suffix: 'pkg/store' });
+  assert.equal(importedModules('pkg.store', 'x/a.py', 'python'), undefined, 'An absolute module could be any package');
 });
 
 // ── Resolving ──
@@ -189,6 +202,24 @@ void test('a bare name the file binds otherwise does not jump; an import from a 
   const place = (path: string, line: number): DiffPlace => ({ path, line, side: 'after', headSha: HEAD });
   assert.equal(resolveDiffIdentifier(partial, { name: 'added', qualified: false }, place('src/caller.ts', 2))?.id, 'function:added', 'An import needs only its file read');
   assert.equal(resolveDiffIdentifier(partial, { name: 'added', qualified: false }, place('src/bare.ts', 1)), undefined, 'A free name waits for every file');
+});
+
+void test('a removed line goes to its file’s definition, changed on the new side', () => {
+  assert.equal(go('stop', { path: 'src/tasks.ts', line: 2, side: 'before' }), 'function:stop', 'stop is defined once on both sides');
+});
+
+void test('a stack’s member call stays in its PR', () => {
+  const other = { ...util, key: 'b:src/m.ts', path: 'src/m.ts', url: 'https://github.com/o/r/pull/2', nodes: symbolTree([symbol(definition('method', 'drain', 2, 4), [definition('class', 'Pump', 1, 5)])]) };
+  const stack = createSymbolResolver([tasks, other], true);
+  const place: DiffPlace = { path: 'src/tasks.ts', url: URL_A, line: 2, side: 'after', headSha: HEAD };
+  assert.equal(resolveDiffIdentifier(stack, { name: 'drain', qualified: true }, place), undefined, 'Another PR’s method');
+});
+
+void test('a push or a new outline makes another resolver', () => {
+  const before = createSymbolResolver([tasks], true).signature;
+  assert.notEqual(createSymbolResolver([{ ...tasks, headSha: 'head-2' }], true).signature, before, 'Another head');
+  assert.notEqual(createSymbolResolver([{ ...tasks, outline: { ...tasks.outline } }], true).signature, before, 'Another outline');
+  assert.equal(createSymbolResolver([tasks], true).signature, before, 'The same files');
 });
 
 void test('the line’s file must be known at the diff’s head, on the line’s side', () => {

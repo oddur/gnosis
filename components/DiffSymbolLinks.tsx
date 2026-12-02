@@ -86,6 +86,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     let pointer: { x: number; y: number } | undefined;
     // The modifier as last seen: a scroll carries no keys.
     let down = false;
+    let frame = 0;
 
     /** The changed symbol the name under a point goes to, with its range and the diff's host. */
     const hit = (x: number, y: number) => {
@@ -166,7 +167,10 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       down = held(event);
       if (!down) clear();
       // The wheel's scroll lands after this event: look again once it has.
-      else requestAnimationFrame(scrolled);
+      else {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(scrolled);
+      }
     };
     // A press on a name that links is the jump's: no selection starts. It still reaches the page, so a press outside
     // a popover closes it.
@@ -194,6 +198,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     window.addEventListener('keyup', keyUp);
     window.addEventListener('blur', blur);
     return () => {
+      cancelAnimationFrame(frame);
       clear();
       container.removeEventListener('pointermove', move);
       container.removeEventListener('pointerleave', leave);

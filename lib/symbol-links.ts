@@ -189,6 +189,8 @@ export function createSymbolResolver(
         `${name}=${list.map((d) => `${d.file.key}\u0000${d.node.id}\u0000${d.node.definition.start}`).join('|')}`
     )
     .sort()
+    // Each file's head and outline: a push or a new parse makes a new resolver, so nothing reads a file's old lines.
+    .concat(files.map((file) => `@file\u0000${file.key}\u0000${file.url}\u0000${file.headSha}\u0000${outlineVersion(file.outline)}`))
     .concat(complete ? '@complete' : `@partial\u0000${paths?.join('\u0000') ?? ''}`)
     .join('\n');
   const cache = new Map<string, SymbolLinkTarget | undefined>();
@@ -233,6 +235,16 @@ export function createSymbolResolver(
       return result;
     },
   };
+}
+
+/** A number per outline object: the tree's symbols make a new one when a file's text or definitions change. */
+const outlineVersions = new WeakMap<object, number>();
+let outlines = 0;
+function outlineVersion(outline: FileOutline | undefined): number {
+  if (!outline) return 0;
+  let version = outlineVersions.get(outline);
+  if (version === undefined) outlineVersions.set(outline, (version = ++outlines));
+  return version;
 }
 
 /** A resolver that knows nothing: every span stays text. */

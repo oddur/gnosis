@@ -17,7 +17,7 @@ import type { SymbolDefinition, SymbolLinkTarget, SymbolResolver } from './symbo
  *   and is not a method (only Java and C# call a method by its bare name). A file that also binds the name otherwise
  *   (a parameter, a local, an import) may shadow it: nothing.
  * - A bare name the file imports by name goes to the changed function of that name in the imported file, when the
- *   import's source is a relative path (or a Python module) that names one of the PR's files.
+ *   import's source is a relative path that names one of the PR's files.
  * - A bare name the file neither defines nor binds needs exactly one changed function or type of that name in the PR.
  */
 
@@ -43,7 +43,7 @@ const TYPE_KINDS = new Set(['class', 'interface', 'struct', 'enum', 'impl', 'tra
 
 /**
  * Whether column `index` of `line` is code: not in a string or a comment (`//`, `/* … *\/`, a line that continues a
- * block comment with `* `, and `#` in Python and YAML). In Rust, `'a` is a lifetime, not a string. One line is all it
+ * block comment with `* `; in Python and YAML `#` instead of the slashes). In Rust, `'a` is a lifetime, not a string. One line is all it
  * sees, so a string or comment opened on an earlier line reads as code; the resolver then has the last word.
  */
 export function isCodeAt(line: string, index: number, language?: SyntaxLanguage): boolean {
@@ -62,8 +62,9 @@ export function isCodeAt(line: string, index: number, language?: SyntaxLanguage)
       continue;
     }
     if (char === '"' || char === "'" || char === '`') quote = char;
-    else if (hash && char === '#') return false;
-    else if (char === '/' && line[i + 1] === '/') return false;
+    else if (hash) {
+      if (char === '#') return false;
+    } else if (char === '/' && line[i + 1] === '/') return false;
     else if (char === '/' && line[i + 1] === '*') {
       const close = line.indexOf('*/', i + 2);
       if (close < 0 || close + 2 > index) return false;
@@ -89,6 +90,8 @@ export function identifierAt(line: string, offset: number, language?: SyntaxLang
   while (end < line.length && WORD.test(line[end])) end++;
   const name = line.slice(start, end);
   if (!IDENTIFIER.test(name) || !isCodeAt(line, start, language)) return undefined;
+  // A private name (`this.#flush`) is its class's own: never a changed symbol of that name elsewhere.
+  if (line[start - 1] === '#') return undefined;
   const before = line.slice(Math.max(0, start - 3), start);
   const separator =
     before.endsWith('::') || before.endsWith('->') || before.endsWith('?.')
@@ -128,7 +131,31 @@ export interface DiffPlace {
 export type NameBinding = { kind: 'local' } | { kind: 'import'; source: string };
 
 const escape = (text: string) => text.replace(/[$]/g, '\\$');
-const SIGNATURE_LINE = /\b(?:function|def|fn|func|lambda)\b|=>|\)\s*(?::[^=;{]*)?\{\s*$|\)\s*(?:->\s*[^:]+)?:\s*$/;
+/** What follows a parameter list's `)`: a return type, then the body or the arrow (`{`, `=>`, Python's `:`). */
+const AFTER_PARAMETERS = /^\s*(?::[^={;]*?)?\s*(?:->[^{;:]*)?\s*(?:=>|\{|:)/;
+/** Words whose parentheses hold a condition, not parameters. */
+const CONDITION = /\b(?:if|elif|while|for|switch|with|return|await|yield|not|and|or|in)\s*$/;
+
+/**
+ * Whether `word` is inside a parenthesised list that reads as parameters: followed by a body or an arrow, and not a
+ * condition (`if (x) {`). The list may span lines and destructure (`({ flush }) =>`, `function Panel({ flush }: P)`),
+ * and a pattern counts too (Rust's `Some(flush) =>`). A default value naming it counts as well: that only makes it
+ * stricter.
+ */
+function parameterOf(text: string, word: RegExp): boolean {
+  const opens: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (char === '(') opens.push(i);
+    else if (char === ')' && opens.length) {
+      const open = opens.pop() as number;
+      if (!word.test(text.slice(open + 1, i))) continue;
+      if (CONDITION.test(text.slice(Math.max(0, open - 12), open))) continue;
+      if (AFTER_PARAMETERS.test(text.slice(i + 1, i + 200))) return true;
+    }
+  }
+  return false;
+}
 
 /**
  * How a file's text binds `name` other than by a definition: a parameter, a local, an assignment or a loop variable
@@ -141,6 +168,8 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
   const word = new RegExp(`(?<![\\w$])${n}(?![\\w$])`);
   const locals = [
     new RegExp(`\\b(?:let|const|var|val|mut|auto|global|nonlocal)\\s+${n}(?![\\w$])`),
+    // Any pattern a `let` binds: Rust's `if let Some(x) =`, `while let`, `let (a, x) =`.
+    new RegExp(`\\blet\\b[^=;\\n]*(?<![\\w$.])${n}(?![\\w$])`),
     new RegExp(`\\b(?:let|const|var)\\s*[\\[{][^\\]}]*(?<![\\w$])${n}(?![\\w$])`),
     new RegExp(`(?<![\\w$.])${n}\\s*(?:,\\s*[\\w$]+\\s*)*(?::=|=(?![=>]))`),
     new RegExp(`(?<![\\w$.])${n}\\s*=>`),
@@ -150,7 +179,6 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
     new RegExp(`\\|\\s*(?:mut\\s+)?${n}\\s*[|,:]`),
     new RegExp(`\\blambda\\b[^:]*(?<![\\w$])${n}(?![\\w$])`),
   ];
-  const param = new RegExp(`[(,]\\s*(?:\\.\\.\\.|\\*{1,2}|&\\s*(?:mut\\s+)?|mut\\s+)?${n}\\s*(?:[:,)=?|\\s]|$)`);
   const lines = text.split('\n');
   let local = false;
   for (let index = 0; index < lines.length && !local; index++) {
@@ -158,8 +186,9 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
     if (!line.includes(name) || !word.test(line) || skip(index + 1)) continue;
     if (/^\s*(?:use|import|using)\b/.test(line) && language !== 'typescript' && language !== 'tsx' && language !== 'javascript' && language !== 'python')
       local = true;
-    else if (locals.some((pattern) => pattern.test(line)) || (SIGNATURE_LINE.test(line) && param.test(line))) local = true;
+    else if (locals.some((pattern) => pattern.test(line))) local = true;
   }
+  if (!local && parameterOf(text, word)) local = true;
   let imported: NameBinding | undefined;
   const importedAs = (items: string, source: string) => {
     for (const raw of items.replace(/[(){}]/g, '').split(',')) {
@@ -186,7 +215,7 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
 }
 
 /** The files an import's source can name, without their extension: `./store` from `src/a.ts` → `src/store`. */
-export function importedModules(source: string, fromPath: string, language: SyntaxLanguage | undefined): { exact: string[] } | { suffix: string } | undefined {
+export function importedModules(source: string, fromPath: string, language: SyntaxLanguage | undefined): { exact: string[] } | undefined {
   const folder = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/')) : '';
   const join = (parts: string[]) => {
     const out: string[] = [];
@@ -202,7 +231,8 @@ export function importedModules(source: string, fromPath: string, language: Synt
   if (language === 'python') {
     const dots = /^\.*/.exec(source)?.[0].length ?? 0;
     const module = source.slice(dots).split('.').filter(Boolean);
-    if (!dots) return module.length ? { suffix: module.join('/') } : undefined;
+    // An absolute module could be any package on the path: only relative imports are followed.
+    if (!dots) return undefined;
     const base = folder.split('/').filter(Boolean);
     for (let up = 1; up < dots; up++) if (!base.pop()) return undefined;
     const path = join([...base, ...module]);
@@ -260,7 +290,9 @@ function resolveIn(
   const found = resolver.definitions(name);
   if (qualified) {
     if (!resolver.complete) return undefined;
-    const members = found.filter((definition) => member(definition) || definition.owner?.kind === 'module');
+    const members = found.filter(
+      (definition) => definition.target.url === file.url && (member(definition) || definition.owner?.kind === 'module')
+    );
     if (qualifier && members.some((definition) => definition.owner?.name === qualifier))
       return unique(members.filter((definition) => definition.owner?.name === qualifier));
     if (qualifier && /^[A-Z]/.test(qualifier) && qualifier !== 'Self') return undefined;
@@ -270,12 +302,15 @@ function resolveIn(
   const binding = bindingIn(side, name, language);
   if (own.length) {
     if (own.length !== 1 || binding) return undefined;
+    // The changed definition is on its own side: this one when the row is, else the file's one definition of the name
+    // on the other side (a removed line calling a function the PR changed).
+    const at = (target: SymbolLinkTarget) => {
+      if (target.side === place.side) return target.start === own[0].start;
+      const there = file.outline?.[target.side]?.definitions.filter((definition) => definition.name === name);
+      return there?.length === 1 && there[0].start === target.start;
+    };
     const mine = found.filter(
-      (definition) =>
-        definition.target.path === file.path &&
-        definition.target.url === file.url &&
-        definition.target.side === place.side &&
-        definition.target.start === own[0].start
+      (definition) => definition.target.path === file.path && definition.target.url === file.url && at(definition.target)
     );
     if (mine.length !== 1 || (member(mine[0]) && !(language && IMPLICIT_THIS.has(language)))) return undefined;
     return mine[0].target;
@@ -288,7 +323,7 @@ function resolveIn(
     return unique(
       free.filter((definition) => {
         const path = withoutExtension(definition.target.path);
-        return 'exact' in modules ? modules.exact.includes(path) : path === modules.suffix || path.endsWith(`/${modules.suffix}`);
+        return modules.exact.includes(path);
       })
     );
   }
