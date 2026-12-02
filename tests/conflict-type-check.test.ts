@@ -2,6 +2,7 @@ import { test, type TestContext } from 'node:test';
 import { assertSavedState } from '../src/app-data-store';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -40,6 +41,7 @@ import type { PrActionState } from '../lib/pr-actions';
 import { preparedBuckets } from '../lib/conflict-stats';
 import { applyChoices, parseConflicts } from '../lib/conflict-blocks';
 import { assertPerf } from './perf-budget';
+import { waitUntil } from './wait-until';
 
 const exec = promisify(execFile);
 const TSCONFIG = JSON.stringify({
@@ -93,8 +95,11 @@ async function fixture(
     run?: RunScript;
     /** Milliseconds before a changed draft is checked again. */
     delay?: number;
+    /** The wait before a changed draft is checked again ends only when the test calls `endDelay`. */
+    heldDelay?: boolean;
   } = {}
 ) {
+  const delayed = new Set<() => void>();
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gnosis-type-check-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const remote = path.join(dir, 'remote');
@@ -169,6 +174,14 @@ async function fixture(
     typeCheckClone: (repo: string) => (repo === 'test/repo' ? live.clone : undefined),
     typeCheckTimeout: options.timeout,
     typeCheckDelay: options.delay ?? 20,
+    ...(options.heldDelay
+      ? {
+          typeCheckTimer: (callback: () => void) => {
+            delayed.add(callback);
+            return () => delayed.delete(callback);
+          },
+        }
+      : {}),
     runScript: ((script, args, o) => {
       runs.push(script);
       return (options.run ?? realRun)(script, args, o);
@@ -192,11 +205,18 @@ async function fixture(
   const saved = () => data.get(`conflict-draft:tester:${session.id}`) as ConflictSession;
   /** Waits until the compiler has started `count` times. */
   const started = async (count = 1) => {
-    for (let i = 0; i < 400 && runs.length < count; i++) await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => runs.length >= count, `the compiler to start ${count} time(s)`, () => ({ runs, status: service.typeCheck(session.id) }));
     assert.equal(runs.length, count, 'The compiler started');
   };
   const open = (restart = false) => service.run({ kind: 'open', url: state.url, restart }, new AbortController().signal);
-  return { service, session, settled, started, open, runs, changed, sessionDir, saved, state, deps, live };
+  /** Ends the held waits: the checks that waited for the changes to stop start now. Returns how many there were. */
+  const endDelay = () => {
+    const callbacks = [...delayed];
+    delayed.clear();
+    for (const callback of callbacks) callback();
+    return callbacks.length;
+  };
+  return { service, session, settled, started, open, runs, changed, sessionDir, saved, state, deps, live, endDelay };
 }
 
 /** No worktree is left behind: Git lists only the session repository, and the private folder is gone. */
@@ -207,14 +227,20 @@ async function cleanedUp(sessionDir: string) {
   await assert.rejects(fs.stat(path.join(sessionDir, 'worktrees')), 'No worktree entry is left');
 }
 /** Waits for a check that was stopped to let go of its worktree. */
-async function eventuallyCleanedUp(sessionDir: string) {
-  // Up to 30 s: on Windows, ending a hung compiler's process tree and removing its worktree can take well over 5 s on a
-  // busy runner. The wait ends as soon as the folder is gone.
-  for (const end = Date.now() + 30_000; Date.now() < end; ) {
-    if (!(await fs.stat(path.join(sessionDir, 'type-check')).catch(() => undefined))) break;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  await cleanedUp(sessionDir);
+async function eventuallyCleanedUp(f: {
+  sessionDir: string;
+  session: { id: string };
+  service: { typeCheck: (id: string) => unknown };
+}) {
+  // On Windows, ending a hung compiler's process tree and removing its worktree can take well over 5 s on a busy
+  // runner. The wait ends as soon as the folder is gone; the backstop only catches a hang, with the folder and the check.
+  const folder = path.join(f.sessionDir, 'type-check');
+  await waitUntil(
+    async () => !(await fs.stat(folder).catch(() => undefined)),
+    'the stopped check to remove its worktree',
+    () => ({ folder: fsSync.existsSync(folder) ? fsSync.readdirSync(folder) : 'gone', check: f.service.typeCheck(f.session.id) })
+  );
+  await cleanedUp(f.sessionDir);
 }
 const HANG = 'setInterval(() => {}, 1000);\n';
 /**
@@ -340,7 +366,7 @@ void test('type check: a compiler that hangs times out, and Stop cancels it; the
   assert.deepEqual(await slow.settled(), { state: 'skipped', reason: TIMED_OUT } satisfies ConflictTypeCheck);
   await cleanedUp(slow.sessionDir);
   const stopped = await fixture(t, { clone: await clone(t, { tsc: hang }) });
-  for (let i = 0; i < 200 && !stopped.runs.length; i++) await new Promise((r) => setTimeout(r, 25));
+  await waitUntil(() => stopped.runs.length > 0, 'the compiler to start', () => stopped.service.typeCheck(stopped.session.id));
   assert.equal(stopped.runs.length, 1, 'The compiler started');
   stopped.service.cancelTypeCheck(stopped.session.id);
   assert.deepEqual(await stopped.settled(), { state: 'cancelled' });
@@ -402,7 +428,7 @@ void test('type check: a new preparation stops the running check before its fold
   assert.equal(f.service.typeCheck(session.id)?.state, 'running');
   f.service.cancelTypeCheck(session.id);
   assert.deepEqual(await f.settled(), { state: 'cancelled' });
-  await eventuallyCleanedUp(f.sessionDir);
+  await eventuallyCleanedUp(f);
 });
 
 void test('type check: a skipped check runs again on the next open (item 6)', async (t) => {
@@ -422,7 +448,7 @@ void test('type check: turning the setting off, or another clone, stops the chec
     f.live.clone = next;
     f.service.typeCheckSettingsChanged();
     assert.equal(f.service.typeCheck(f.session.id), undefined, 'Gone at once');
-    await eventuallyCleanedUp(f.sessionDir);
+    await eventuallyCleanedUp(f);
     assert.equal(f.service.typeCheck(f.session.id), undefined, 'No late result');
   }
 });
@@ -454,7 +480,7 @@ void test('type check: cleanup survives an account change, and startup removes l
   await f.started();
   // The account changes while the compiler runs; the run times out and still removes its worktree.
   f.live.account = 'someone-else';
-  await eventuallyCleanedUp(f.sessionDir);
+  await eventuallyCleanedUp(f);
   f.live.account = 'tester';
   assert.deepEqual(await f.settled(), { state: 'skipped', reason: TIMED_OUT });
   // What a crash leaves: a worktree with its link to the clone, and a folder of the first layout with one.
@@ -861,7 +887,7 @@ void test('type check: the dialog and the header read the same status (#505 revi
 });
 
 void test('type check: saves in a row start one run, after the changes stop (#505 review, 6)', async (t) => {
-  const f = await fixture(t, { clone: await clone(t), delay: 300 });
+  const f = await fixture(t, { clone: await clone(t), heldDelay: true });
   assert.equal((await f.settled())?.state, 'errors');
   const first = f.runs.length;
   const file = f.saved().files[0];
@@ -880,6 +906,8 @@ void test('type check: saves in a row start one run, after the changes stop (#50
     );
     assert.notEqual(f.service.typeCheck(f.session.id)?.state, 'running', 'Not on every save');
   }
+  // The changes stop: one wait is left, for the last draft.
+  assert.equal(f.endDelay(), 1);
   await f.started(first + 1);
   const status = await f.settled();
   assert.equal(status?.state, 'passed', JSON.stringify(status));
@@ -888,8 +916,16 @@ void test('type check: saves in a row start one run, after the changes stop (#50
 
 void test('type check: a demotion that lands after Mark reviewed reopens the file, and the push re-checks (#507)', async (t) => {
   const linked = await clone(t);
-  // The run starts a little later, so the file is marked reviewed before its result lands.
-  const f = await fixture(t, { clone: linked, delay: 300 });
+  // The compiler waits until the file is marked reviewed, so its result always lands after.
+  let marked!: () => void;
+  const reviewed = new Promise<void>((resolve) => (marked = resolve));
+  const f = await fixture(t, {
+    clone: linked,
+    run: async (script, args, o) => {
+      await reviewed;
+      return realRun(script, args, o);
+    },
+  });
   const file = f.session.files.find((x) => x.path === 'sample.ts');
   assert.ok(file?.proposals?.[0]);
   assert.deepEqual(blockBuckets(file, file.result, file.verdict?.verdict), ['merged']);
@@ -899,6 +935,7 @@ void test('type check: a demotion that lands after Mark reviewed reopens the fil
     new AbortController().signal
   );
   assert.equal(session.files.find((x) => x.path === 'sample.ts')?.resolved, true);
+  marked();
   const status = await f.settled();
   assert.ok(status?.state === 'errors', JSON.stringify(status));
   // The demotion reopens the file: its conflict waits for a choice again, and nothing can be pushed.

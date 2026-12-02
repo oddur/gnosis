@@ -13,6 +13,7 @@ import { preparedFileKey } from '../lib/prepared-pr';
 import type { ReviewSubject, ReviewMember } from '../lib/workbench';
 import type { PrChanges } from '../lib/pr-changes';
 import type { GitHubReviewThread } from '../lib/review-threads';
+import { waitUntil } from './wait-until';
 const members = [1, 2].map(
   (n) =>
     ({
@@ -262,9 +263,11 @@ void test('combined threads map only exact sides and keep outdated or unrelated 
 void test('cancelled combined reads release their member requests and permit a fresh retry', async () => {
   const f = fixture();
   let cancelled = 0;
+  let listening = 0;
   const service = createStackChangesService({
     manifest: (_client, _url, _refresh, _options, signal) =>
       new Promise((_, reject) => {
+        listening++;
         signal?.addEventListener(
           'abort',
           () => {
@@ -277,7 +280,7 @@ void test('cancelled combined reads release their member requests and permit a f
   });
   const controller = new AbortController();
   const first = service.read(f.client, subject, false, controller.signal);
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitUntil(() => listening === 2, 'both member reads to start', () => ({ listening }));
   controller.abort();
   await assert.rejects(first);
   assert.equal(cancelled, 2);

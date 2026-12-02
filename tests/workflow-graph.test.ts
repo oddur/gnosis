@@ -1478,10 +1478,18 @@ void test('job pages after the first are all requested together', async () => {
   const { readJobPages } = await import('../src/workflow-graph-service');
   let open = 0,
     most = 0;
+  // Later pages are held until four are open at once; pages read one after another never get there, and the backstop
+  // lets them go so the assertion reports it instead of a hang.
+  let allOpen!: () => void;
+  const together = new Promise<void>((resolve) => {
+    allOpen = resolve;
+    setTimeout(resolve, 10_000).unref();
+  });
   await readJobPages(async (page) => {
     open++;
     most = Math.max(most, open);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (open >= 4) allOpen();
+    if (page > 1) await together;
     open--;
     return { total_count: page ? 450 : 0 };
   });
@@ -1499,9 +1507,10 @@ void test('the graph uses the run its list read returned, and reads it again onl
   const realNow = Date.now;
   try {
     // The listing is still cached, but its copy of the run is too old to stand in for a fresh read.
-    Date.now = () => realNow() + 26_000;
+    const at = realNow();
+    Date.now = () => at + 26_000;
     await readWorkflowRuns(h.client, target);
-    Date.now = () => realNow() + 32_000;
+    Date.now = () => at + 32_000;
     h.run.status = 'completed';
     assert.equal((await readWorkflowGraph(h.client, input))?.run.status, 'completed');
     assert.equal(runReads(h), 1);

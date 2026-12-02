@@ -514,7 +514,8 @@ test('the service runs at most `concurrency` model requests across conflicts', a
     async () => {
       running++;
       most = Math.max(most, running);
-      await new Promise((r) => setTimeout(r, 5));
+      // A turn of the loop: every request the limit allows has started before any finishes.
+      await new Promise((r) => setImmediate(r));
       running--;
       return JSON.stringify({ status: 'question', question: 'Which value?' });
     },

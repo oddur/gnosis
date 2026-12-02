@@ -34,10 +34,10 @@ import * as TreeSitter from 'web-tree-sitter';
 import { createSyntaxEngine, type SyntaxLanguage } from '../lib/syntax-scope';
 import { conflictChecker, createConflictCheckWorker, moveProposer } from '../src/conflict-checks';
 import { canRetryStructural } from '../lib/conflict-flow';
+import { CONFLICT_PROCESS_TIMEOUT, isConflictProcessTimeout, runConflictProcess } from '../src/conflict-process';
 import { cascadeSentence } from '../lib/conflict-cascade';
 import * as undoCopy from '../lib/conflict-undo';
 import { normalizeRepositorySettings } from '../lib/repository-settings';
-import { assertPerf, perfBudget } from './perf-budget';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 const exec = promisify(execFile);
@@ -2144,8 +2144,9 @@ void test('a restack check that fails early waits for every read it started', as
     headBranch: 'feature',
   } as Parameters<typeof prepareRestack>[0];
   const read = async (url: string) => {
-    // The dependents answer late; the root answers at once from another account, so its check fails first.
-    if (url !== session.url) await new Promise((resolve) => setTimeout(resolve, 20));
+    // The dependents answer a turn of the loop later; the root answers at once from another account, so its check
+    // fails while they are still open.
+    if (url !== session.url) await new Promise((resolve) => setImmediate(resolve));
     finished.push(url);
     return { url, account: url === session.url ? 'someone-else' : 'tester' } as Awaited<
       ReturnType<Parameters<typeof prepareRestack>[2]['read']>
@@ -2378,22 +2379,6 @@ void test('a file reset to Git’s conflict after a suggestion stays as you left
   assert.deepEqual(reopened.proposals?.map((p) => p?.source), ['mergiraf']);
 });
 
-/** A stand-in Mergiraf that answers by the budget it gets, and logs each budget. */
-async function stubMergiraf(t: TestContext, script: string) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gnosis-stub-mergiraf-'));
-  t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  const log = path.join(dir, 'log');
-  const binary = path.join(dir, 'mergiraf');
-  await fs.writeFile(
-    binary,
-    `#!/bin/sh\nfor a in "$@"; do [ "$prev" = "--timeout" ] && budget="$a"; prev="$a"; done\necho "$budget" >> '${log}'\n${script}`,
-    { mode: 0o755 }
-  );
-  return {
-    binary,
-    budgets: async () => (await fs.readFile(log, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean),
-  };
-}
 const jsonSample = {
   name: 'settings.json',
   base: '{"left":0,"right":0}\n',
@@ -2402,20 +2387,12 @@ const jsonSample = {
 };
 
 void test('a structural merge that runs out of time is retried with the Suggest budget, then noted on the file', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('Needs a POSIX shell for the stand-in Mergiraf.');
-    return;
-  }
   const f = await fixture(t, false, jsonSample, [{ ...jsonSample, name: 'other.json' }]);
   // Hangs on the first budget; answers at once on the retry budget.
-  const stub = await stubMergiraf(
-    t,
-    `[ "$budget" = 10000 ] && { printf '{"left":1,"right":2}\\n'; exit 0; }\nexec sleep 30\n`
-  );
-  f.deps.mergiraf = () => stub.binary;
-  Object.assign(f.deps, { structuralTimeouts: [100, 10_000, 60_000] });
+  const fake = fakeStructuralMerge((budget) => (budget === 10_000 ? { takes: 0, prints: merged } : { takes: budget * 2 }));
+  Object.assign(f.deps, { structuralMerge: fake.structuralMerge, structuralTimeouts: [100, 10_000, 60_000] });
   let files = (await f.run({ kind: 'open', url: f.state.url, restart: true })).session.files;
-  assert.deepEqual(await stub.budgets(), ['100', '100', '10000', '10000'], 'Every first try runs before any retry');
+  assert.deepEqual(fake.budgets, [100, 100, 10_000, 10_000], 'Every first try runs before any retry');
   for (const file of files) {
     assert.deepEqual(JSON.parse(file.proposals?.[0]?.text ?? ''), { left: 1, right: 2 }, 'The retry’s proposal is kept');
     assert.equal(file.structuralNote, undefined);
@@ -2442,30 +2419,69 @@ void test('a structural merge that runs out of time is retried with the Suggest 
 });
 
 void test('a result that arrives after the budget is Mergiraf’s fallback, not its merge', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('Needs a POSIX shell for the stand-in Mergiraf.');
-    return;
-  }
   const f = await fixture(t, false, jsonSample);
-  // Past the first budget it prints a file with no markers, as a line merge may; the retry answers properly.
-  const stub = await stubMergiraf(
-    t,
-    `[ "$budget" = 10000 ] && { printf '{"left":1,"right":2}\\n'; exit 0; }\nsleep 1\nprintf 'not the merge\\n'\n`
+  // Past the first budget but before its process is stopped (twice the budget), it prints a file with no markers, as a
+  // line merge may; the retry answers properly.
+  const fake = fakeStructuralMerge((budget) =>
+    budget === 10_000 ? { takes: 0, prints: merged } : { takes: 150, prints: 'not the merge\n' }
   );
-  f.deps.mergiraf = () => stub.binary;
-  Object.assign(f.deps, { structuralTimeouts: [100, 10_000, 60_000] });
+  Object.assign(f.deps, { structuralMerge: fake.structuralMerge, structuralTimeouts: [100, 10_000, 60_000] });
   const file = (await f.run({ kind: 'open', url: f.state.url, restart: true })).session.files[0];
-  assert.deepEqual(await stub.budgets(), ['100', '10000']);
+  assert.deepEqual(fake.budgets, [100, 10_000]);
   assert.equal(file.wholeFile, undefined);
   assert.deepEqual(JSON.parse(file.proposals?.[0]?.text ?? ''), { left: 1, right: 2 });
 });
 
+void test('a process stopped at its time limit is a timeout, not a failure', async () => {
+  // A child that never exits: the wrapper stops it at the limit, and the rejection is what callers read as a timeout.
+  const error: unknown = await runConflictProcess(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    timeout: 50,
+  }).then(
+    () => undefined,
+    (reason: unknown) => reason
+  );
+  assert.ok(isConflictProcessTimeout(error), String(error));
+  // A process that fails on its own is not a timeout.
+  const failed = await runConflictProcess(process.execPath, ['-e', 'process.exit(3)'], { timeout: 60_000 });
+  assert.equal(failed.code, 3);
+  assert.equal(isConflictProcessTimeout(new Error('Structural merge couldn’t combine this file.')), false);
+});
+
+/**
+ * Structural merge on a fake clock. `behave` says, for each run's budget, how long the run takes and what it prints; a
+ * run that prints nothing hangs until its process is stopped, as a stuck Mergiraf is at twice its budget. Files run side
+ * by side, so the clock moves to the time each one ends. Nothing sleeps, and no budget depends on how fast the machine
+ * is.
+ */
+function fakeStructuralMerge(behave: (budget: number) => { takes: number; prints?: string }) {
+  let clock = 1_000_000;
+  const budgets: number[] = [];
+  return {
+    budgets,
+    structuralMerge: {
+      now: () => clock,
+      run: (_file: unknown, budget: number) => {
+        budgets.push(budget);
+        const { takes, prints } = behave(budget);
+        const ends = clock + takes;
+        // Every file a pass starts together is running before the first one ends.
+        return new Promise<string>((resolve, reject) =>
+          setImmediate(() => {
+            clock = Math.max(clock, ends);
+            if (prints === undefined) reject(new Error(CONFLICT_PROCESS_TIMEOUT));
+            else resolve(prints);
+          })
+        );
+      },
+    },
+  };
+}
+/** Each file takes its whole budget, as a slow structural merge does, then prints Git's line merge. */
+const slowStructuralMerge = () => fakeStructuralMerge((budget) => ({ takes: budget, prints: 'not the merge\n' }));
+const merged = '{"left":1,"right":2}\n';
+
 // #450: reopening an old draft never waits long for structural merge, and never waits twice for the same file.
 void test('the reopen pass has a short time budget, and a file that timed out is left for Suggest', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('Needs a POSIX shell for the stand-in Mergiraf.');
-    return;
-  }
   const names = Array.from({ length: 8 }, (_, i) => `slow-${i}.json`);
   const f = await fixture(
     t,
@@ -2487,16 +2503,11 @@ void test('the reopen pass has a short time budget, and a file that timed out is
   }
   f.deps.storage.write(key, old);
   // Every file takes its whole budget, as a slow structural merge does, then prints Git's line merge.
-  const stub = await stubMergiraf(t, `sleep "$(awk "BEGIN { print $budget / 1000 }")"\nprintf 'not the merge\\n'\n`);
-  f.deps.mergiraf = () => stub.binary;
-  const reopen = async () => {
-    const started = performance.now();
-    const { session } = await f.run({ kind: 'open', url: f.state.url });
-    return { session, ms: performance.now() - started };
-  };
-  const first = await reopen();
-  assertPerf('conflict reopen: 8 slow files never given structural merge', first.ms, perfBudget(3000));
-  // Four files at a time within the budget: those four time out and are noted, the others wait untouched.
+  const slow = slowStructuralMerge();
+  Object.assign(f.deps, { structuralMerge: slow.structuralMerge });
+  const reopen = async () => (await f.run({ kind: 'open', url: f.state.url })).session;
+  const first = { session: await reopen() };
+  // Four files at a time within the 2-second pass: those four time out and are noted, the others wait untouched.
   const timedOut = first.session.files.filter((file) => file.structuralNote === 'Structural merge timed out.');
   assert.equal(timedOut.length, 4);
   for (const file of timedOut) assert.equal(file.structuralRan, true);
@@ -2505,26 +2516,20 @@ void test('the reopen pass has a short time budget, and a file that timed out is
     assert.equal(file.structuralRan, undefined);
   }
   for (const file of first.session.files) assert.equal(file.result, file.original, 'The pass never writes a draft');
-  // Each within what is left of the pass, and none with the Suggest budget: no retry.
-  assert.ok((await stub.budgets()).every((budget) => Number(budget) >= 250 && Number(budget) <= 2000));
+  // Each with the pass's whole time, and none with the Suggest budget: no retry.
+  assert.deepEqual(slow.budgets, [2000, 2000, 2000, 2000]);
   // The next reopen takes the other four; then nothing is left to wait for.
   const second = await reopen();
-  assertPerf('conflict reopen: the 4 slow files left', second.ms, perfBudget(3000));
-  assert.ok(second.session.files.every((file) => file.structuralRan));
-  const runs = (await stub.budgets()).length;
+  assert.ok(second.files.every((file) => file.structuralRan));
+  assert.equal(slow.budgets.length, 8);
   const third = await reopen();
-  assert.equal((await stub.budgets()).length, runs, 'A file that timed out is not tried on reopen again');
-  assertPerf('conflict reopen: every file tried', third.ms, perfBudget(500));
+  assert.equal(slow.budgets.length, 8, 'A file that timed out is not tried on reopen again');
   // "Try structural merge again" is still offered for it.
-  assert.ok(third.session.files.every((file) => canRetryStructural(file, file.result === file.original)));
+  assert.ok(third.files.every((file) => canRetryStructural(file, file.result === file.original)));
 });
 
 // #530 review: only a file that had the pass's whole time counts as run, and one the pass never reaches keeps its note.
 void test('the reopen pass marks only files it gave its whole time; one it never reaches keeps its note', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('Needs a POSIX shell for the stand-in Mergiraf.');
-    return;
-  }
   const names = Array.from({ length: 12 }, (_, i) => `slow-${String(i).padStart(2, '0')}.json`);
   const f = await fixture(
     t,
@@ -2545,15 +2550,13 @@ void test('the reopen pass marks only files it gave its whole time; one it never
     file.source = 'manual';
   }
   f.deps.storage.write(key, old);
-  const stub = await stubMergiraf(t, `sleep "$(awk "BEGIN { print $budget / 1000 }")"\nprintf 'not the merge\\n'\n`);
-  f.deps.mergiraf = () => stub.binary;
-  // 500 ms a file, 800 ms for the pass: four files get 500 ms, the next four what is left, about 300 ms.
-  Object.assign(f.deps, { structuralTimeouts: [500, 10_000, 30_000], reopenStructuralBudget: 800 });
+  const slow = slowStructuralMerge();
+  // 500 ms a file, 800 ms for the pass: four files get 500 ms, the next four the 300 ms left, the last four none.
+  Object.assign(f.deps, { structuralMerge: slow.structuralMerge, structuralTimeouts: [500, 10_000, 30_000], reopenStructuralBudget: 800 });
   const { session } = await f.run({ kind: 'open', url: f.state.url });
-  const budgets = (await stub.budgets()).map(Number);
-  const whole = budgets.filter((budget) => budget === 500).length;
-  const short = budgets.filter((budget) => budget < 500).length;
-  assert.equal(whole, 4);
+  assert.deepEqual(slow.budgets, [500, 500, 500, 500, 300, 300, 300, 300]);
+  const whole = 4;
+  const short = 4;
   const timedOut = session.files.filter((file) => file.structuralRan);
   assert.equal(timedOut.length, whole, 'Only the files with the whole time count as run');
   for (const file of timedOut) assert.equal(file.structuralNote, 'Structural merge timed out.');
@@ -2568,15 +2571,10 @@ void test('the reopen pass marks only files it gave its whole time; one it never
 });
 
 void test('trying structural merge again keeps the draft when it runs out of time again', async (t) => {
-  if (process.platform === 'win32') {
-    t.skip('Needs a POSIX shell for the stand-in Mergiraf.');
-    return;
-  }
   const f = await fixture(t, false, jsonSample);
   // Always past the budget, then Git's line-merge fallback: no markers, and not Mergiraf's merge.
-  const stub = await stubMergiraf(t, `sleep 0.4\nprintf 'not the merge\\n'\n`);
-  f.deps.mergiraf = () => stub.binary;
-  Object.assign(f.deps, { structuralTimeouts: [100, 300, 300] });
+  const fake = fakeStructuralMerge(() => ({ takes: 400, prints: 'not the merge\n' }));
+  Object.assign(f.deps, { structuralMerge: fake.structuralMerge, structuralTimeouts: [100, 300, 300] });
   const session = (await f.run({ kind: 'open', url: f.state.url, restart: true })).session;
   assert.equal(session.files[0].structuralNote, 'Structural merge timed out.');
   const before = session.files[0];
@@ -2592,7 +2590,7 @@ void test('trying structural merge again keeps the draft when it runs out of tim
   assert.equal(file.result, before.result, 'The draft stays as it was');
   assert.equal(file.source, before.source);
   assert.equal(file.structuralNote, 'Structural merge timed out again.');
-  assert.ok((await stub.budgets()).includes('300'), 'The full budget');
+  assert.equal(fake.budgets.at(-1), 300, 'The full budget');
 });
 
 void test('a file structural merge proposed nothing for says why, and a base move that changes it runs it again', async (t) => {
@@ -2642,10 +2640,6 @@ void test('a file structural merge proposed nothing for says why, and a base mov
 });
 
 void test('a build without Mergiraf leaves a file eligible; one that timed out is left for Try structural merge again', async (t) => {
-  if (process.platform === 'win32' || !(await fs.stat(nativeMergiraf).catch(() => undefined))) {
-    t.skip('Needs a POSIX shell and npm run prepare:mergiraf.');
-    return;
-  }
   const f = await fixture(t, false, jsonSample);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gnosis-no-mergiraf-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -2654,20 +2648,15 @@ void test('a build without Mergiraf leaves a file eligible; one that timed out i
   assert.equal(file.structuralNote, 'Structural merge isn’t available in this build.');
   assert.equal(file.structuralRan, undefined);
   // Out of time with no retry budget left: no result, but it ran, so a reopen doesn't wait for it again (#450).
-  const stub = await stubMergiraf(t, 'exec sleep 30\n');
-  f.deps.mergiraf = () => stub.binary;
-  Object.assign(f.deps, { structuralTimeouts: [100, 10_000, 0] });
+  // Mergiraf hangs on the first try's budget and answers with the Suggest budget.
+  const fake = fakeStructuralMerge((budget) => (budget === 10_000 ? { takes: 0, prints: merged } : { takes: budget * 2 }));
+  Object.assign(f.deps, { structuralMerge: fake.structuralMerge, structuralTimeouts: [100, 10_000, 0] });
   file = (await f.run({ kind: 'open', url: f.state.url })).session.files[0];
-  assert.deepEqual(await stub.budgets(), ['100']);
+  assert.deepEqual(fake.budgets, [100]);
   assert.equal(file.structuralNote, 'Structural merge timed out.');
   assert.equal(file.structuralRan, true);
-  let structural = 0;
-  f.deps.mergiraf = () => {
-    structural++;
-    return nativeMergiraf;
-  };
   const session = (await f.run({ kind: 'open', url: f.state.url })).session;
-  assert.equal(structural, 0, 'The reopen pass leaves it alone');
+  assert.deepEqual(fake.budgets, [100], 'The reopen pass leaves it alone');
   file = session.files[0];
   assert.equal(file.structuralNote, 'Structural merge timed out.');
   assert.ok(canRetryStructural(file, true), 'Try structural merge again is offered');
@@ -2675,7 +2664,7 @@ void test('a build without Mergiraf leaves a file eligible; one that timed out i
   file = (
     await f.run({ kind: 'resolve', id: session.id, version: session.version, engine: 'mergiraf', path: file.path })
   ).session.files[0];
-  assert.ok(structural > 0);
+  assert.deepEqual(fake.budgets, [100, 10_000]);
   assert.equal(file.structuralNote, undefined);
   assert.ok(file.proposals?.[0]);
 });

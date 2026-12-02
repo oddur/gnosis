@@ -14,6 +14,7 @@ import { fileRevisionKey } from '../lib/pr-changes';
 import { commitViewedKey } from '../lib/pr-commits';
 import { LOCAL_COMMIT_LIMIT, commitSummaryKey, isCommitSha, localCommitSelection, rangeSelection, selectedLocalCommits, splitMessage } from '../lib/local-commits';
 import type { CommitSelection } from '../lib/pr-commits';
+import { waitUntil } from './wait-until';
 
 const env: NodeJS.ProcessEnv = {
   ...process.env,
@@ -282,7 +283,7 @@ void test('the fingerprint moves when an already-modified file is edited again, 
   const reader = createLocalWorkChanges();
   const one = await reader.fingerprint(feature);
   assert.equal((await reader.fingerprint(feature)).state, one.state);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  // The edit changes the file's size, so the fingerprint moves however coarse the file system's modification times are.
   write(feature, 'a.txt', 'one\nTWO\nthree\nfour\n');
   assert.notEqual((await reader.fingerprint(feature)).state, one.state);
 });
@@ -360,7 +361,7 @@ void test('a slower read that started first never replaces the newer list', asyn
   const request = { repo: 'o/r', path: feature, scope: 'branch' as const, base: { kind: 'default' as const } };
   const first = reader.read(request);
   // Wait until the first read is parked at its count.
-  while (!state.parked) await new Promise((resolve) => setTimeout(resolve, 10));
+  await waitUntil(() => state.parked, 'the first read to park at its count');
   write(feature, 'a.txt', 'newer\n');
   const second = await reader.read(request);
   release();

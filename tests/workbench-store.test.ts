@@ -5,6 +5,7 @@ import { historyRevision, stampQueue, type WorkbenchRevisions } from '../lib/wor
 import { createWorkbenchStore } from '../lib/workbench-store';
 import type { ReviewHistoryEntry } from '../lib/types';
 import type { QueueSignals } from '../lib/queue-signals';
+import { useFakeTimers } from './fake-timers';
 
 const member = (n: number): ReviewMember => ({
   number: n,
@@ -38,7 +39,8 @@ const item = (n: number): QueueItem => ({ subject: groupSubjects([member(n)])[0]
 const entry = (id: string): ReviewHistoryEntry => ({
   id, prUrl: member(1).url, prTitle: 'PR 1', author: 'alice', savedAt: '2026-11-01T00:00:00Z', status: 'completed', riskLevel: 'low',
 });
-const sleep = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+// The store coalesces pushes on a timer; `settle` runs it, and the reads it starts, without waiting on real time.
+const { settle } = useFakeTimers();
 
 /** A main process stand-in: every read is a fresh, stamped copy, as IPC delivers it. */
 function backend() {
@@ -65,7 +67,7 @@ async function loaded() {
   const store = createWorkbenchStore(() => server.api, { delay: 5 });
   let renders = 0;
   const stop = store.subscribe(() => { renders++; });
-  await sleep();
+  await settle();
   return { server, store, stop, renders: () => renders, reset: () => { renders = 0; } };
 }
 
@@ -77,10 +79,10 @@ void test('unchanged pushes read nothing and notify nobody', async () => {
   reset();
   const queue = store.getQueue();
   for (let i = 0; i < 5; i++) server.push(server.revisions());
-  await sleep();
+  await settle();
   assert.deepEqual(server.calls, { snapshot: 1, discover: 0, reviews: 1 }, 'Matching revisions need no read');
   server.push();
-  await sleep();
+  await settle();
   assert.equal(server.calls.snapshot, 2, 'A push without revisions reads once');
   assert.equal(server.calls.reviews, 1);
   assert.equal(renders(), 0);
@@ -96,7 +98,7 @@ void test('a changed entry gets a new identity and its neighbours keep theirs', 
   server.state.queue.items[1].subject.title = 'Renamed';
   server.push(server.revisions());
   server.push(server.revisions());
-  await sleep();
+  await settle();
   const after = store.getQueue();
   assert.equal(server.calls.snapshot, 2);
   assert.equal(server.calls.reviews, 1, 'Saved reviews are unchanged');
@@ -115,13 +117,12 @@ void test('saved reviews load once per revision and keep unchanged entries', asy
   server.state.history = [entry('b'), entry('a')];
   const revisions = server.revisions();
   assert.equal(revisions.historyRevision, historyRevision(server.state.history));
-  for (let i = 0; i < 3; i++) { server.push(revisions); await sleep(8); }
-  await sleep();
+  for (let i = 0; i < 3; i++) { server.push(revisions); await settle(); }
   assert.equal(server.calls.snapshot, 1, 'Only saved reviews changed');
   assert.equal(server.calls.reviews, 2);
   assert.equal(store.getHistory()[1], first);
   await Promise.all([store.refresh({ history: true }), store.refresh({ history: true })]);
-  await sleep();
+  await settle();
   const reviews = () => server.calls.reviews;
   assert.equal(reviews(), 4, 'Concurrent forced reads share one request and one follow-up');
   stop();
@@ -132,7 +133,7 @@ void test('a hold discards reads that started before its release, then reads onc
   const release = server.pause();
   server.state.queue.items[0].subject.title = 'Changed elsewhere';
   server.push(server.revisions());
-  await sleep();
+  await settle();
   const unhold = store.hold();
   // A write result applies at once, even while held.
   const written = structuredClone(server.state.queue);
@@ -140,12 +141,12 @@ void test('a hold discards reads that started before its release, then reads onc
   store.apply(stampQueue(written));
   assert.equal(store.getQueue().items[0].subject.title, 'Written');
   release();
-  await sleep();
+  await settle();
   assert.equal(store.getQueue().items[0].subject.title, 'Written', 'A read that started before the write is discarded');
   server.state.queue.items[0].subject.title = 'Written';
   const reads = server.calls.snapshot;
   unhold();
-  await sleep();
+  await settle();
   assert.equal(server.calls.snapshot, reads + 1, 'Release reads once');
   assert.equal(store.getQueue().items[0].subject.title, 'Written');
   stop();
@@ -158,7 +159,7 @@ void test('an optimistic patch is replaced by the next push', async () => {
   assert.deepEqual(store.getQueue().items[0].unreadUrls, ['x']);
   assert.equal(store.getQueue().revision, undefined);
   server.push(revisions);
-  await sleep();
+  await settle();
   assert.equal(server.calls.snapshot, 2, 'A patched queue has no revision, so any push reads');
   assert.equal(store.getQueue().items[0].unreadUrls, undefined);
   assert.equal(store.getQueue().revision, revisions.revision);
@@ -174,11 +175,11 @@ void test('discovery shares one request per kind, and an account change forgets 
   store.reset('second');
   assert.equal(store.getQueue().items.length, 0);
   assert.equal(store.getStatus().loaded, false);
-  await sleep();
+  await settle();
   assert.equal(store.getQueue().items.length, 2);
   stop();
   server.push();
-  await sleep();
+  await settle();
   assert.equal(server.calls.snapshot, 2, 'Without subscribers the store stops listening');
 });
 
@@ -187,14 +188,14 @@ void test('early subscriber primes the queue for a later one', async () => {
   const store = createWorkbenchStore(() => server.api, { delay: 5 });
   // The renderer subscribes before review state loads, so the saved queue is read alongside it.
   const early = store.subscribe(() => {});
-  await sleep();
+  await settle();
   // The first account is the one the snapshot belongs to, so scoping to it keeps the rows.
   store.reset('reviewer');
   let renders = 0;
   const later = store.subscribe(() => { renders++; });
   assert.equal(store.getStatus().loaded, true);
   assert.equal(store.getQueue().items.length, 2, 'The first queue render has its rows');
-  await sleep();
+  await settle();
   assert.equal(server.calls.snapshot, 1, 'The later subscriber reads nothing');
   assert.equal(renders, 0);
   later();
@@ -226,7 +227,7 @@ void test('first snapshot requests saved signals and publishes them before the f
   const store = createWorkbenchStore(() => api, { delay: 5, onSavedSignals: (account, values) => published.push({ account, values }) });
   const seen: number[] = [];
   const stop = store.subscribe(() => seen.push(published.length));
-  await sleep();
+  await settle();
   assert.deepEqual(requests, [true]);
   assert.deepEqual(published, [{ account: 'reviewer', values: [signal(1), signal(2)] }]);
   assert.equal(seen[0], 1, 'Rows read saved status in the same commit as the queue');
@@ -237,7 +238,7 @@ void test('savedSignals never enters the queue or changes identity', async () =>
   const { server, api } = savedSignalsBackend();
   const store = createWorkbenchStore(() => api, { delay: 5, onSavedSignals: () => {} });
   const stop = store.subscribe(() => {});
-  await sleep();
+  await settle();
   const queue = store.getQueue();
   assert.equal('savedSignals' in queue, false);
   assert.equal(queue.revision, stampQueue(structuredClone(server.state.queue), server.state.history).revision);
@@ -245,7 +246,7 @@ void test('savedSignals never enters the queue or changes identity', async () =>
   const counted = store.subscribe(() => { renders++; });
   // The same content read again without saved status keeps every identity.
   server.push();
-  await sleep();
+  await settle();
   assert.equal(store.getQueue(), queue);
   assert.equal(renders, 0);
   counted();
@@ -256,9 +257,9 @@ void test('later snapshots do not request signals', async () => {
   const { server, api, requests } = savedSignalsBackend();
   const store = createWorkbenchStore(() => api, { delay: 5, onSavedSignals: () => {} });
   const stop = store.subscribe(() => {});
-  await sleep();
+  await settle();
   server.push();
-  await sleep();
+  await settle();
   await store.refresh();
   assert.deepEqual(requests, [true, false, false]);
   stop();
@@ -269,10 +270,10 @@ void test('reset requests them again', async () => {
   const accounts: string[] = [];
   const store = createWorkbenchStore(() => api, { delay: 5, onSavedSignals: (account) => accounts.push(account) });
   const stop = store.subscribe(() => {});
-  await sleep();
+  await settle();
   store.reset('first');
   store.reset('second');
-  await sleep();
+  await settle();
   assert.deepEqual(requests, [true, true], 'A new account has no queue shown yet');
   assert.equal(accounts.length, 2);
   stop();
@@ -283,12 +284,12 @@ void test('the user’s own changes notify urgently; changes pushed from main do
   const store = createWorkbenchStore(() => server.api, { delay: 5 });
   const heard: boolean[] = [];
   const stop = store.subscribe(() => heard.push(store.isUrgent()));
-  await sleep();
+  await settle();
   heard.length = 0;
   // Pushed from main: a background change renders as a transition.
   server.state.queue = { ...server.state.queue, items: [item(1), item(2), item(3)] };
   server.push();
-  await sleep();
+  await settle();
   assert.deepEqual(heard, [false]);
   assert.equal(store.isUrgent(), false, 'urgency lasts only while listeners run');
   heard.length = 0;
@@ -300,7 +301,7 @@ void test('the user’s own changes notify urgently; changes pushed from main do
   // A refresh the user asked for, and the saved reviews it reads, render urgently too.
   server.state.history = [entry('a'), entry('b')];
   await store.refresh({ history: true });
-  await sleep();
+  await settle();
   assert.ok(heard.length > 0 && heard.every(Boolean), JSON.stringify(heard));
   stop();
 });

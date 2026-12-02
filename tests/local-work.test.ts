@@ -305,9 +305,12 @@ void test('the limiter never runs more than its count, even when callers arrive 
     // A new caller right after a task settles races the waiter for the freed slot.
     void burst[i].then(() => burst.push(task(1)));
   }
-  await Promise.all(burst);
-  await new Promise((resolve) => setTimeout(resolve, 10));
-  await Promise.all(burst);
+  // Settled tasks push late callers onto the list; wait until it stops growing.
+  for (let awaited = -1; awaited !== burst.length; ) {
+    awaited = burst.length;
+    await Promise.all(burst);
+  }
+  assert.equal(burst.length, 24, 'Every late caller ran');
   assert.equal(peak, 2);
 });
 

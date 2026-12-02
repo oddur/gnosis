@@ -1501,7 +1501,16 @@ export function createWorkbenchService(deps: Deps) {
     }
     return refresh.promise;
   }
-  async function pump(queue?: WorkbenchQueue) {
+  /** Briefing pumps started and not yet finished: `whenBriefingsIdle` waits on them. */
+  const pumps = new Set<Promise<void>>();
+  function pump(queue?: WorkbenchQueue) {
+    const run = pumpOnce(queue);
+    pumps.add(run);
+    // A rejection still reaches the process as unhandled, as it did before the pump was tracked.
+    void run.finally(() => pumps.delete(run));
+    return run;
+  }
+  async function pumpOnce(queue?: WorkbenchQueue) {
     const preferences = deps.preferences();
     if (
       pumping ||
@@ -2214,6 +2223,13 @@ export function createWorkbenchService(deps: Deps) {
       return view();
     },
     isGenerating: () => !!running,
+    /**
+     * Resolves once every briefing pump started so far has finished: it chose nothing, or its briefing ended. Tests
+     * wait on it to show that a change started no briefing, instead of waiting for time to pass.
+     */
+    async whenBriefingsIdle() {
+      while (pumps.size) await Promise.allSettled([...pumps]);
+    },
     interrupt() {
       running?.abort(new BriefingPaused());
     },

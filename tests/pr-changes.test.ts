@@ -10,6 +10,7 @@ import { GitHubDiffSource, getPrDiff } from '../lib/github';
 import { preparedDiff } from '../lib/prepared-pr';
 import { fileRevisionKey } from '../lib/pr-changes';
 import { registerChangeProgress, markFileViewed, isFileViewed, revisionFileUses, forgetRevisionFiles } from '../lib/file-view-progress';
+import { waitUntil } from './wait-until';
 const url = 'https://github.com/o/r/pull/1';
 function fixture() {
   const reads: URL[] = [];
@@ -484,7 +485,7 @@ void test('lists files and compares in parallel, then confirms once', async () =
   const read = createPrChangesService().manifest(f.client, url, false, {
     revision: { baseSha: f.base, headSha: f.head() },
   });
-  for (let i = 0; i < 20 && f.started.length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  await waitUntil(() => f.started.length >= 2, 'files and compare to start', () => f.started);
   assert.deepEqual(f.started.sort(), [`compare:${f.base}...${f.head()}`, 'files'], 'Files and compare start together');
   f.release();
   const value = await read;
@@ -561,7 +562,7 @@ function pagedFixture(total: number, changedFiles = total) {
         peak = Math.max(peak, ++flying);
         // Later pages answer first, so the order of arrival never decides the order of files.
         if (!open) await new Promise<void>((resolve) => waiting.push(resolve));
-        await new Promise((resolve) => setTimeout(resolve, (40 - page) % 7));
+        await new Promise((resolve) => setTimeout(resolve, (40 - page) % 7)); // timing-ok: latency
         flying--;
         return json(
           Array.from({ length: Math.max(0, Math.min(100, total - (page - 1) * 100)) }, (_, i) => ({
@@ -594,9 +595,8 @@ function pagedFixture(total: number, changedFiles = total) {
       open = true;
       for (const resolve of waiting.splice(0)) resolve();
     },
-    settle: async (count: number) => {
-      for (let i = 0; i < 50 && started.length < count; i++) await new Promise((resolve) => setTimeout(resolve, 5));
-    },
+    /** Waits until `count` pages have started; they are held until `release`. */
+    settle: (count: number) => waitUntil(() => started.length >= count, `${count} pages to start`, () => started),
   };
 }
 void test('a known file count requests every page together and assembles them in order', async () => {
@@ -617,7 +617,9 @@ void test('without a file count, pages load one at a time', async () => {
   const { getChangedFiles } = await import('../lib/github');
   const f = pagedFixture(250);
   const read = getChangedFiles(f.client, 'o', 'r', 1, true);
-  await f.settle(2);
+  // Page 1 is held, so page 2 can only start once it answers. A turn of the loop lets a page started with it show.
+  await f.settle(1);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(f.started, [1], 'Page 2 waits for page 1');
   f.release();
   assert.equal((await read).length, 250);
@@ -635,7 +637,13 @@ void test('a stale low count continues page by page; the scheduler bounds the bu
   assert.equal((await getChangedFiles(high.client, 'o', 'r', 1, true, 400)).length, 150, 'Empty pages past the end add nothing');
   const large = pagedFixture(950);
   const read = getChangedFiles(large.client, 'o', 'r', 1, true, 950);
-  await large.settle(6);
+  // Every page waits until release: let the scheduler start all it will, until a turn of the loop starts no more.
+  await large.settle(1);
+  for (let seen = -1; seen !== large.started.length; ) {
+    seen = large.started.length;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.ok(large.started.length > 1, `Pages start together (saw ${large.started.length})`);
   large.release();
   assert.equal((await read).length, 950);
   assert.equal(large.started.length, 10, 'One request per page, no more');

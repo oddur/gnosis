@@ -11,6 +11,7 @@ import { createWorkbenchStore } from '../lib/workbench-store';
 import { groupSubjects, type QueueItem, type ReviewMember, type WorkbenchQueue } from '../lib/workbench';
 import { stampQueue } from '../lib/workbench-revision';
 import type { ReviewStateWrite, FileProgressPatch } from '../lib/review-state';
+import { waitUntil } from './wait-until';
 
 const member = (n: number): ReviewMember => ({
   number: n, repo: 'owner/repo', baseRepo: 'owner/repo', headRepo: 'owner/repo', url: `https://github.com/owner/repo/pull/${n}`,
@@ -194,6 +195,8 @@ void test('a saved queue that changed just before quit reaches disk, and a write
   let store = createAppDataStore();
   let flushRenderer: (() => Promise<void>) | undefined;
   const pagehide: (() => void)[] = [];
+  /** Every review state write the window sent, so the test can wait for them to finish. */
+  const sent: Promise<unknown>[] = [];
   const oldWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const oldStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   // Migration is done, so review state never reads browser storage.
@@ -211,7 +214,11 @@ void test('a saved queue that changed just before quit reaches disk, and a write
       electronAPI: {
         reviewStateStorageVersion: 1,
         loadReviewState: (legacy: Record<string, string>) => store.loadReviewState(legacy),
-        saveReviewState: (value: ReviewStateWrite) => store.saveReviewState(value),
+        saveReviewState: (value: ReviewStateWrite) => {
+          const write = store.saveReviewState(value);
+          sent.push(write);
+          return write;
+        },
         saveFileProgress: (value: FileProgressPatch) => store.saveFileProgress(value),
         onFlushReviewState: (callback: () => Promise<void>) => {
           flushRenderer = callback;
@@ -235,7 +242,7 @@ void test('a saved queue that changed just before quit reaches disk, and a write
     // The app's wiring: the queue saves through review state, a minute after it changes here, so only quit can run it.
     kept = keepSavedQueue(workbench, { read: readReviewState, write: writeReviewState, schedule: scheduleReviewStateWrite }, { delay: 60_000 });
     workbench.reset('alice');
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitUntil(() => workbench.getStatus().loaded && !workbench.getStatus().saved, 'main’s queue', () => workbench.getStatus());
     assert.equal(workbench.getQueue().items.length, 3, 'main answered, so the queue is due to be saved');
     const window: FlushTarget = {
       isDestroyed: () => false,
@@ -244,8 +251,10 @@ void test('a saved queue that changed just before quit reaches disk, and a write
     };
     await saveWorkBeforeQuit({ targets: [window], flush: (targets) => rendererFlush.flush(targets), close: () => store.close() });
     // The window closes after the store: what it saves on the way out is already on disk, so nothing is lost.
+    const before = sent.length;
     for (const listener of pagehide) listener();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // A write on the way out is sent at once; wait for any that were, then check none was lost.
+    await Promise.allSettled(sent.slice(before));
     assert.equal(store.lostWrites(), 0);
     // A write that still arrives after close is refused and counted, never reported as saved.
     await store.saveReviewState({ key: 'gnosis-workspace-tabs:v1:alice', value: { active: 'late' } });

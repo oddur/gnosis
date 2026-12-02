@@ -10,6 +10,7 @@ import { createPrMergeMonitor } from '../src/pr-merge-monitor';
 import { createActivityService } from '../src/activity-service';
 import { GitHubBackoffError } from '../lib/github-client';
 import { singleMergePlan, workflowPermissionReason, type PrActionRequest } from '../lib/pr-actions';
+import { waitUntil } from './wait-until';
 const url = (n: number) => `https://github.com/o/r/pull/${n}`;
 function fixture(native = false) {
   let nativeStack = native,
@@ -523,22 +524,21 @@ void test('accepted stack polling persists across restart, isolates accounts and
     const resumed = createPrMergeMonitor(deps);
     login = 'someone-else';
     resumed.tick();
-    await new Promise((r) => setTimeout(r, 5));
+    // A check is promises only: one turn of the loop would run it to the end.
+    await new Promise((r) => setImmediate(r));
     assert.equal(polls, 0);
     login = 'reviewer';
     resumed.tick();
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => activities.list()[0].status === 'paused', 'the limited check to pause', () => ({ polls, activity: activities.list() }));
     assert.equal(polls, 1);
-    assert.equal(activities.list()[0].status, 'paused');
     clock = 60_000;
     resumed.tick();
     assert.equal(polls, 1);
     clock = 61_001;
     mode = 'merged';
     resumed.tick();
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => activities.list()[0].status === 'completed', 'the merged check to complete', () => ({ polls, activity: activities.list() }));
     assert.equal(polls, 2);
-    assert.equal(activities.list()[0].status, 'completed');
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'pending-pr-merges.json'), 'utf8')), []);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
@@ -561,8 +561,9 @@ void test('terminal atomic merge rejection ends monitoring without resubmitting'
     });
     monitor.track('reviewer', 'Merge stack', { url: url(3), uuid: 'op-1', members: [url(3)] });
     monitor.tick();
-    await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => activities.list()[0].status === 'failed', 'the rejected merge to fail', () => ({ polls, activity: activities.list() }));
     monitor.tick();
+    await new Promise((r) => setImmediate(r));
     assert.equal(polls, 1);
     assert.equal(activities.list()[0].status, 'failed');
   } finally {

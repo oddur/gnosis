@@ -9,6 +9,7 @@ import { createSearchIndexer, httpDocuments } from '../src/command-search-servic
 import type { QueueItem, ReviewMember, WorkbenchQueue } from '../lib/workbench';
 import { localSearchBackend } from './fixtures/search-backend';
 import type { ReviewGuide, ReviewHistoryEntry } from '../lib/types';
+import { waitUntil } from './wait-until';
 
 const entry: ReviewHistoryEntry = {
   id: 'saved',
@@ -193,7 +194,6 @@ const harness = (state: { queue: WorkbenchQueue; history?: ReviewHistoryEntry[];
   });
   return { db, backend, indexer };
 };
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 void test('applies only changed feeds and removes dropped feeds', async () => {
   const state = { queue: { items: [item('one', [member(1)]), item('two', [member(2)])], warnings: [], remaining: 0 } as WorkbenchQueue };
@@ -205,7 +205,8 @@ void test('applies only changed feeds and removes dropped feeds', async () => {
     backend.applied.length = 0;
     state.queue = { ...state.queue, items: [{ ...state.queue.items[0] }, item('three', [member(3, { title: 'A new title' })])] };
     indexer.queueChanged();
-    await settle();
+    // The change's queue pass runs on its timer and sends what changed; wait for that send, not for time.
+    await waitUntil(() => feeds().length >= 2, 'the queue change to reach the index', feeds);
     await indexer.flush();
     assert.deepEqual(feeds(), ['-queue:two', 'queue:three'], 'an unchanged entry is not sent again');
     assert.equal((await indexer.search('A new title')).hits[0].document.id, 'subject:three');
@@ -215,7 +216,7 @@ void test('applies only changed feeds and removes dropped feeds', async () => {
   }
 });
 
-void test('a stream of queue changes builds the queue once per interval, and a search indexes a pending change first', async () => {
+void test('a stream of queue changes builds the queue once per interval, and a search indexes a pending change first', async (t) => {
   // Each pass builds the whole queue with hidden PRs. Main changes the queue every few seconds while sync runs (#345).
   const state = { queue: { items: [item('one', [member(1)])], warnings: [], remaining: 0 } as WorkbenchQueue };
   const db = new DatabaseSync(':memory:');
@@ -229,9 +230,11 @@ void test('a stream of queue changes builds the queue once per interval, and a s
   try {
     await indexer.start();
     reads = 0;
+    // Fake timers: the changes arrive 5 ms apart, well inside the interval, without waiting on real time.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     for (let i = 0; i < 5; i++) {
       indexer.queueChanged();
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      t.mock.timers.tick(5);
     }
     assert.equal(reads, 0, 'Changes wait for the interval instead of building the queue each time');
     state.queue = { ...state.queue, items: [...state.queue.items, item('two', [member(2, { title: 'Arrived meanwhile' })])] };
@@ -361,15 +364,16 @@ void test('first search waits for the first build and posts no cached responses'
     let release!: () => void;
     const ready = new Promise<void>((resolve) => (release = resolve));
     let cachedReads = 0;
+    let waiting = false;
     const indexer = createSearchIndexer({
-      backend, ready: () => ready, account: () => 'maya', directory: () => dir,
+      backend, ready: () => { waiting = true; return ready; }, account: () => 'maya', directory: () => dir,
       queue: () => ({ items: [item('one', [member(1)])], warnings: [], remaining: 0 }),
       history: () => [entry, { ...entry, id: 'missing' }],
       threads: () => { cachedReads++; return undefined; },
       mutedUrls: () => new Set(), ignoreBots: () => true,
     });
     const pending = indexer.search('cancellation');
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await waitUntil(() => waiting, 'the search to wait for the first build');
     assert.equal(backend.searches, 0, 'waits for the build');
     release();
     const result = await pending;
