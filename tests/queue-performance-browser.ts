@@ -8,6 +8,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string) => {
     for (let i = 0; i < 150; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw Error(`Timed out: ${expression}`);
@@ -21,6 +22,7 @@ void app.whenReady().then(async () => {
     return root?{pending:root.pendingLanes,suspended:root.suspendedLanes,pinged:root.pingedLanes}:null})()`;
   const reactIdle = async (keys: string[] = [], timeoutMs = 60_000) => {
     const idle = `(s=>!!s&&s.pending===0&&s.suspended===0&&s.pinged===0)(${reactRoot})`;
+    // timing-ok: poll
     for (const end = Date.now() + timeoutMs; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20)))
       if (await js(idle)) {
         for (const key of keys) await waitSettled(win.webContents, key, timeoutMs);
@@ -73,6 +75,7 @@ void app.whenReady().then(async () => {
       const queue=document.querySelector('.queue-list');
       queue.scrollTop=500*104;
       for(let attempt=0;attempt<30;attempt++){
+        // timing-ok: poll (the seek loop re-checks for the target row)
         await new Promise(resolve=>setTimeout(resolve,50));
         if(document.querySelector('[data-queue-id="synthetic-500"]'))return;
         const candidates=[...document.querySelectorAll('[data-index]')].filter(el=>Number(el.dataset.index)>0);

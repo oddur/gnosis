@@ -15,6 +15,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 150; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error('Timed out: ' + code);
@@ -344,6 +345,7 @@ void app.whenReady().then(async () => {
     win.focus();
     await wait("document.querySelectorAll('.queue-item').length === 7");
     const slowWait = async (code: string, ms = 20_000) => {
+      // timing-ok: poll
       for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await js(code)) return;
       throw Error('Timed out: ' + code + '\n' + (await js<string>("document.querySelector('.queue-header')?.parentElement?.innerText.slice(0, 800) ?? document.body.innerText.slice(0, 800)")));
     };

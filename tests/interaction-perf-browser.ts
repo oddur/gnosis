@@ -116,12 +116,13 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 300) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
-      await sleep(40);
+      await sleep(40); // timing-ok: poll
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
   };
   /** Polls `expression` for up to `ms`; true once it holds. For outcomes the caller can do without. */
   const poll = async (expression: string, ms: number) => {
+    // timing-ok: poll
     for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await js(expression)) return true;
     return false;
   };
@@ -439,6 +440,7 @@ void app.whenReady().then(async () => {
         heap = next;
         if (freed < 1e6) break;
         // Let the page run a task (finalizers, cleanups) before the next pass.
+        // timing-ok: poll (one task between garbage-collection passes, in a loop that ends when a pass frees under 1 MB)
         await js('new Promise(r=>setTimeout(r,0))');
       }
       const fiber = "(()=>{const r=document.getElementById('root');const k=Object.keys(r).find(k=>k.startsWith('__reactContainer'));return Object.getPrototypeOf(r[k])})()";
