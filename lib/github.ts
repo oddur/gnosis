@@ -168,6 +168,7 @@ export const changedFileFromClone = (file: LocalCloneFile): ChangedFile => ({
   deletions: file.deletions,
   previous_filename: file.previous_filename,
   patch: file.patch,
+  ...(file.hunkHeaders ? { hunkHeaders: file.hunkHeaders } : {}),
 });
 
 export async function getPrDiff(

@@ -52,7 +52,8 @@ import { GitHubAuthor } from './GitHubAuthor';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
 import { SymbolLinkProvider } from './SymbolLink';
-import type { SymbolLinkTarget } from '../lib/symbol-links';
+import { symbolLinkFile, type SymbolLinkTarget } from '../lib/symbol-links';
+import { useSymbolLinkChanges } from '../lib/use-symbol-link-changes';
 import { usePrMoves } from '../lib/use-pr-moves';
 import type { PrFocus } from '../lib/deep-link';
 import { AlarmClock, ChevronLeft, ChevronRight, Layers, MessageSquareReply, Pencil, UserPlus } from 'lucide-react';
@@ -714,12 +715,14 @@ function PrSummaryContent({
   }, [onTabChange]);
   // Symbol links in review text (components/SymbolLink.tsx) go to the symbol's item in Changes. The Explanation tries
   // its own sections first (src/pages/ReviewPage.tsx).
+  // Every tab links names against the PR's patches, not only once Changes was opened (lib/symbol-link-index.ts).
+  const symbolChanges = useSymbolLinkChanges(item.subject.members, item.subject.kind === 'stack', true);
   const openSymbol = useCallback((target: SymbolLinkTarget) => {
-    setInitialFile({ url: target.url, path: target.path, item: target.id });
+    setInitialFile(symbolLinkFile(target));
     onTabChange('changes');
   }, [onTabChange]);
   return (
-    <SymbolLinkProvider scope={item.subject.id} open={openSymbol}>
+    <SymbolLinkProvider scope={item.subject.id} open={openSymbol} changes={symbolChanges}>
     <MoveNavigation.Provider value={openMove}>
     <Tabs.Root
       value={tab}

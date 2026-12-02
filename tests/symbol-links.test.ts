@@ -51,7 +51,7 @@ const queue = file('src/queue.ts', [symbol('function', 'load', 1, 4), symbol('me
 const links = createSymbolResolver([store, queue], true);
 
 void test('a bare name links when exactly one changed definition has it, a method under its class too', () => {
-  assert.deepEqual(links.resolve('added'), { key: 'src/store.ts', url: 'https://github.com/o/r/pull/1', path: 'src/store.ts', headSha: 'head-1', id: 'function:added', name: 'added', side: 'after', start: 30, end: 34 });
+  assert.deepEqual(links.resolve('added'), { key: 'src/store.ts', url: 'https://github.com/o/r/pull/1', path: 'src/store.ts', headSha: 'head-1', id: 'function:added', name: 'added', side: 'after', start: 30, end: 34, signatureEnd: 30 });
   assert.equal(links.resolve('flush')?.id, 'class:Store>method:flush');
   assert.equal(links.resolve('drain')?.path, 'src/queue.ts');
 });
@@ -95,7 +95,7 @@ void test('a type and its impl in one file are one definition; moved-away copies
   const rust = file('src/bridge.rs', [symbol('struct' as DefinitionKind, 'Bridge', 1, 3), symbol('impl' as DefinitionKind, 'Bridge', 5, 9)]);
   assert.equal(createSymbolResolver([rust], true).resolve('Bridge')?.start, 1);
   const moved = file('src/old.ts', [symbol('function', 'parse', 1, 3)]);
-  (moved.nodes[0] as { moveAway?: unknown }).moveAway = { key: 'src/new.ts', id: 'function:parse' };
+  ((moved.nodes ?? [])[0] as { moveAway?: unknown }).moveAway = { key: 'src/new.ts', id: 'function:parse' };
   const target = file('src/new.ts', [symbol('function', 'parse', 1, 3)]);
   assert.equal(createSymbolResolver([moved, target], true).resolve('parse')?.path, 'src/new.ts', 'The old copy of a move does not make it ambiguous');
 });
@@ -224,16 +224,45 @@ void test('a withdrawn scope with no listeners keeps no version', () => {
   assert.equal(symbolLinksVersion('scope-b'), 0);
 });
 
-void test('files not read yet: a bare name links when none of their patch words is it', () => {
+void test('files not read yet: a bare name links when none of their patches could define it', () => {
   const unreadPatch = ['@@ -1,3 +1,3 @@ export function load() {', ' const rows = read();', '-return rows;', '+return rows.slice();'].join('\n');
   const words = patchWords([unreadPatch]);
-  assert.ok(words.has('load') && words.has('rows') && words.has('slice'));
+  assert.ok(words.has('load') && words.has('export'), 'Every word of a hunk header');
+  assert.ok(words.has('rows'), 'A local defined on a line');
+  assert.ok(!words.has('slice') && !words.has('read'), 'Names only used do not count');
   const partial = createSymbolResolver([store, queue], false, ['src/store.ts', 'src/queue.ts', 'src/unread.ts'], words);
   assert.equal(partial.resolve('added')?.id, 'function:added', 'added appears nowhere in the unread patch');
   assert.equal(partial.resolve('Store.flush')?.id, 'class:Store>method:flush');
-  const named = createSymbolResolver([store, queue], false, undefined, patchWords(['@@ -1 +1 @@\n-added();\n+added(1);']));
-  assert.equal(named.resolve('added'), undefined, 'The unread file mentions added: it could define it');
+  const used = createSymbolResolver([store, queue], false, undefined, patchWords(['@@ -1 +1 @@\n-added();\n+added(1);']));
+  assert.equal(used.resolve('added')?.id, 'function:added', 'The unread file only calls added');
+  const defined = createSymbolResolver([store, queue], false, undefined, patchWords(['@@ -1 +1 @@\n-export function added() {\n+export function added(n) {']));
+  assert.equal(defined.resolve('added'), undefined, 'The unread file defines added: it could be the one');
+  const header = createSymbolResolver([store, queue], false, undefined, patchWords(['@@ -10,2 +10,2 @@ fn added() -> u8 {\n-    1\n+    2']));
+  assert.equal(header.resolve('added'), undefined, 'A hunk header names the definition around the change');
   assert.equal(createSymbolResolver([store, queue], false, undefined, undefined).resolve('added'), undefined, 'A file with no patch: no bare name');
+});
+
+void test('the names a patch could define, in each language’s definition places', () => {
+  const words = patchWords([
+    [
+      '@@ -1,9 +1,9 @@',
+      '+pub async fn flush_all(&self) -> u8 {',
+      '+impl<T> Store<T> for Queue {',
+      '+  async drain(): Promise<void> {',
+      '+  public override void Reset(int n) {',
+      '+  pump = () => {',
+      '+  limit: number;',
+      '+const { left, right } = pair;',
+      '+def settle(self,',
+      '+func (r *Router) Route(w http.ResponseWriter) {',
+      '+  if (ready(x)) {',
+      '+  return compute(x);',
+      '+  log.info(fmt(x));',
+    ].join('\n'),
+  ]);
+  for (const name of ['flush_all', 'Store', 'Queue', 'drain', 'Reset', 'pump', 'limit', 'left', 'right', 'settle', 'Route'])
+    assert.ok(words.has(name), `${name} is defined`);
+  for (const name of ['ready', 'compute', 'info', 'fmt', 'if', 'x']) assert.ok(!words.has(name), `${name} is only used`);
 });
 
 void test('a source published without an owner is not kept once withdrawn', () => {

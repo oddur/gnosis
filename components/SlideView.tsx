@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import { findReviewLine, openReviewLine, reviewDiffTheme, reviewLinesPending } from './ReviewDiff';
 import { markHere } from '@/lib/diff-here';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
+import { DiffSymbolLinks } from './DiffSymbolLinks';
 import { ReviewFileDiscussion } from './ReviewFileDiscussion';
 import { DiffAppearanceMenu } from './DiffAppearanceMenu';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, type DiffAppearance } from '@/lib/review-diff';
@@ -968,6 +969,7 @@ export function SlideView({
           resetKey={JSON.stringify([slideNumber, diffLayout, fileExpansion, narrowPane, hasRightSlot])}
         />
       )}
+      <DiffSymbolLinks containerRef={rightPanelRef} />
       {showDiffControls && (
         <div className="flex items-center justify-end">
           <div className="flex items-center gap-3 flex-wrap">

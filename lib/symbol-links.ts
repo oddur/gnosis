@@ -1,5 +1,8 @@
-import { definesSymbol, isCallable, walk } from './review-peek';
+import { definesSymbol, walk } from './review-peek';
 import type { TreeSymbolNode } from './tree-symbols';
+import type { FileOutline } from './tree-symbol-paths';
+import { patchDefinitionId, type PatchDefinition } from './patch-symbols';
+import type { DefinitionKind } from './syntax-scope';
 import { textHash } from './text-hash';
 
 /**
@@ -25,7 +28,27 @@ export interface SymbolLinkFile {
   path: string;
   /** The revision its symbols were read from. */
   headSha: string;
-  nodes: readonly TreeSymbolNode[];
+  /** The listing's content identity of its new side: a worktree's file is these bytes (lib/diff-outlines.ts). */
+  blobSha?: string;
+  /** The lines its patch removes, for a removed row whose old side was not read (lib/diff-symbol-jump.ts). */
+  removed?: string;
+  /** Its tree rows, when known; ignored when `definitions` is given. */
+  nodes?: readonly TreeSymbolNode[];
+  /**
+   * Its changed definitions read from its patch (lib/patch-symbols.ts): the same whether or not the file was opened,
+   * so what a name links to does not depend on which files the reader opened.
+   */
+  definitions?: readonly PatchDefinition[];
+  /** Everything the file defines, changed or not, on each side read (⌘-click in a diff, lib/diff-symbol-jump.ts). */
+  outline?: FileOutline;
+}
+
+/** A changed definition as a caller with its own rule sees it (lib/diff-symbol-jump.ts). */
+export interface SymbolDefinition {
+  target: SymbolLinkTarget;
+  kind: DefinitionKind;
+  /** The definition it is inside, if any: `Store` for `Store.flush`. */
+  owner?: { name: string; kind: DefinitionKind };
 }
 
 /** Where a link goes: a review item of Changes, and the lines of its definition for an explanation's section. */
@@ -41,6 +64,8 @@ export interface SymbolLinkTarget {
   side: 'after' | 'before';
   start: number;
   end: number;
+  /** The last line of its signature: a name on its lines up to here is the definition itself, not a use of it. */
+  signatureEnd?: number;
 }
 
 export interface SymbolResolver {
@@ -48,7 +73,30 @@ export interface SymbolResolver {
   resolve(text: string): SymbolLinkTarget | undefined;
   /** What the resolver knows, as text: two resolvers with the same signature resolve every name alike. */
   readonly signature: string;
+  /** Every changed file of the PR is known. */
+  readonly complete?: boolean;
+  /** A changed file not read yet may define `name`: every file is not known, and its patch may hold the name. */
+  unread?(name: string): boolean;
+  /** The changed definitions named `name`, counted as `resolve` counts them (a type once per file). */
+  definitions?(name: string): readonly SymbolDefinition[];
+  /** The known file at exactly this path, of this PR when `url` is given. */
+  file?(path: string, url?: string): SymbolLinkFile | undefined;
+  /**
+   * Types with a changed member the patches do not name (lib/patch-symbols.ts `unknown`): a method of that name could
+   * be among them, so a member's name is unique only where none of these could hold it. `owner` absent: any type.
+   */
+  readonly unknownMembers?: readonly UnknownMember[];
 }
+
+export interface UnknownMember {
+  owner?: string;
+  path: string;
+  url: string;
+}
+
+/** Languages where one type can define a method name twice (overloads): a known one does not rule out an unknown. */
+export const OVERLOADS = /\.(?:java|cs|ts|tsx|mts|cts)$/;
+const MEMBER_OWNER_KINDS = new Set<DefinitionKind>(['class', 'interface', 'struct', 'enum', 'impl', 'trait', 'type']);
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 /** The longest span read as a name: a sentence in backticks is not one. */
@@ -102,10 +150,51 @@ export function symbolReferences(text: string): SymbolReference[] {
 /** The first parsed reading of a span, for display and tests. */
 export const symbolReference = (text: string): SymbolReference | undefined => symbolReferences(text)[0];
 
+/** A changed definition, from a file's patch or its tree rows, as the rule counts it. */
 interface Definition {
   file: SymbolLinkFile;
-  node: TreeSymbolNode;
-  owner?: string;
+  name: string;
+  kind: DefinitionKind;
+  owner?: { name: string; kind: DefinitionKind };
+  id: string;
+  side: 'after' | 'before';
+  start: number;
+  end: number;
+  signatureEnd?: number;
+}
+
+const CALLABLE_KINDS = new Set<DefinitionKind>(['function', 'method', 'test', 'macro']);
+
+/** A file's changed definitions: from its patch when given (every file alike), else from its tree rows. */
+function definitionsOf(file: SymbolLinkFile): Definition[] {
+  if (file.definitions)
+    return file.definitions.filter((definition) => !definition.unknown).map((definition) => ({
+      file,
+      name: definition.name,
+      kind: definition.kind,
+      owner: definition.owner,
+      id: patchDefinitionId(definition),
+      side: definition.side,
+      start: definition.line,
+      end: definition.line,
+    }));
+  const out: Definition[] = [];
+  for (const node of walk(file.nodes ?? [])) {
+    if (!definesSymbol(node)) continue;
+    const parent = node.symbol?.parents.at(-1);
+    out.push({
+      file,
+      name: node.definition.name,
+      kind: node.definition.kind,
+      owner: parent && { name: parent.name, kind: parent.kind },
+      id: node.id,
+      side: node.symbol?.side ?? 'after',
+      start: node.definition.start,
+      end: node.definition.end,
+      signatureEnd: node.definition.signatureEnd,
+    });
+  }
+  return out;
 }
 
 /** A file path matches what a span wrote when it is the same, or ends with it after a `/`. */
@@ -121,36 +210,39 @@ const pathMatches = (path: string, written: string) => {
 function distinct(found: readonly Definition[]): Definition[] {
   const seenTypes = new Set<string>();
   return found.filter((definition) => {
-    if (isCallable(definition.node)) return true;
-    const key = `${definition.file.url}\u0000${definition.file.path}\u0000${definition.owner ?? ''}\u0000${definition.node.definition.name}`;
+    if (CALLABLE_KINDS.has(definition.kind)) return true;
+    const key = `${definition.file.url}\u0000${definition.file.path}\u0000${definition.owner?.name ?? ''}\u0000${definition.name}`;
     if (seenTypes.has(key)) return false;
     seenTypes.add(key);
     return true;
   });
 }
 
-const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
+const targetOf = ({ file, id, name, side, start, end, signatureEnd }: Definition): SymbolLinkTarget => ({
   key: file.key,
   url: file.url,
   path: file.path,
   headSha: file.headSha,
-  id: node.id,
-  name: node.definition.name,
-  side: node.symbol?.side ?? 'after',
-  start: node.definition.start,
-  end: node.definition.end,
+  id,
+  name,
+  side,
+  start,
+  end,
+  ...(signatureEnd === undefined ? {} : { signatureEnd }),
 });
 
 /**
- * A resolver over the changed definitions of `files`, by the unique-name rule. `complete`: every changed file of the
+ * A resolver over the changed definitions of `files`, by the unique-name rule. Changes gives every changed file with
+ * its patch's definitions (lib/patch-symbols.ts), so what links never depends on which files the reader opened, and
+ * `complete` unless a file has no patch; the tree rows and `unreadNames` below are for callers without patches. `complete`: every changed file of the
  * PR is among them, or known to list no symbols. Until then a bare or owner-qualified name could be defined again in a
  * file not read yet, so it stays text; a name with its file (`store.ts:flush`) links only when that path matches
  * exactly one of the PR's changed files, read or not (`paths`, every changed file's path), and that one is read.
  *
- * `unreadNames`, when given, relaxes that without reading anything: every word in the patches of the changed files whose
- * symbols are not known. A bare or owner-qualified name links when it is unique among the files read and none of those
- * words is it, since a changed definition almost always shows its name in its own hunk (a changed line, or the context
- * around it). The case left: a definition whose change shows nowhere near its name (a long body edited deep inside, its
+ * `unreadNames`, when given, relaxes that without reading anything: the names the patches of the changed files whose
+ * symbols are not known could define (`patchWords`). A bare or owner-qualified name links when it is unique among the
+ * files read and none of those is it, since a changed definition almost always shows its name in its own hunk (a
+ * changed line, the context around it, or the hunk header). The case left: a definition whose change shows nowhere near its name (a long body edited deep inside, its
  * signature outside every hunk) in a file not read yet; a link then could name the wrong one of two. Links never read.
  */
 export function createSymbolResolver(
@@ -161,27 +253,67 @@ export function createSymbolResolver(
 ): SymbolResolver {
   const byName = new Map<string, Definition[]>();
   for (const file of files)
-    for (const node of walk(file.nodes)) {
-      if (!definesSymbol(node)) continue;
-      const name = node.definition.name;
-      if (!IDENTIFIER.test(name)) continue;
-      const owner = node.symbol?.parents.at(-1)?.name;
-      let list = byName.get(name);
-      if (!list) byName.set(name, (list = []));
-      list.push({ file, node, owner });
+    for (const definition of definitionsOf(file)) {
+      if (!IDENTIFIER.test(definition.name)) continue;
+      let list = byName.get(definition.name);
+      if (!list) byName.set(definition.name, (list = []));
+      list.push(definition);
     }
+  // A definition removed from one file and added to another under its name is a move: its new copy is the one. (The
+  // tree's rows already say so; a patch only shows the two halves.)
+  for (const [name, list] of byName) {
+    const added = list.filter((definition) => definition.file.definitions && definition.side === 'after');
+    if (!added.length) continue;
+    byName.set(
+      name,
+      list.filter(
+        (definition) =>
+          !definition.file.definitions ||
+          definition.side === 'after' ||
+          !added.some((one) => one.file !== definition.file && one.kind === definition.kind && one.owner?.name === definition.owner?.name)
+      )
+    );
+  }
   const signature = [...byName]
-    .map(
-      ([name, list]) =>
-        `${name}=${list.map((d) => `${d.file.key}\u0000${d.node.id}\u0000${d.node.definition.start}`).join('|')}`
-    )
+    .map(([name, list]) => `${name}=${list.map((d) => `${d.file.key}\u0000${d.id}\u0000${d.side}\u0000${d.start}`).join('|')}`)
     .sort()
+    // Each file's head and outline: a push or a new parse makes a new resolver, so nothing reads a file's old lines.
+    .concat(
+      files.flatMap((file) =>
+        (file.definitions ?? []).filter((one) => one.unknown).map((one) => `@unknown\u0000${file.key}\u0000${one.owner?.name ?? ''}`)
+      )
+    )
+    .concat(
+      files.map((file) => `@file\u0000${file.key}\u0000${file.url}\u0000${file.headSha}\u0000${file.blobSha ?? ''}\u0000${outlineVersion(file.outline)}`)
+    )
     .concat(
       complete
         ? '@complete'
         : `@partial\u0000${paths?.join('\u0000') ?? ''}\u0000${unreadNames ? textHash([...unreadNames].sort().join(' ')) : '-'}`
     )
     .join('\n');
+  // Diffs ask for a row's file on every name they look at: by path, not a walk of every file.
+  const byPath = new Map<string, SymbolLinkFile[]>();
+  for (const file of files) {
+    const list = byPath.get(file.path);
+    if (list) list.push(file);
+    else byPath.set(file.path, [file]);
+  }
+  const unknownMembers: UnknownMember[] = files.flatMap((file) =>
+    (file.definitions ?? [])
+      .filter((definition) => definition.unknown)
+      .map((definition) => ({ owner: definition.owner?.name, path: file.path, url: file.url }))
+  );
+  // A member found by its name alone, or by an owner or file that has an unknown changed member, might not be the only
+  // one: then it stays text.
+  // An unknown member blocks only what it could be: a member of its own type (named, where a type can overload a
+  // name), or one found by name in its own file. One file's unparsed change never blocks the rest of the PR.
+  const doubtful = (definition: Definition, reference: SymbolReference) => {
+    if (definition.kind !== 'method' && !(definition.owner && MEMBER_OWNER_KINDS.has(definition.owner.kind))) return false;
+    const here = unknownMembers.filter((unknown) => unknown.url === definition.file.url);
+    if (reference.owner) return here.some((unknown) => unknown.owner === reference.owner && OVERLOADS.test(unknown.path));
+    return here.some((unknown) => unknown.path === definition.file.path);
+  };
   const cache = new Map<string, SymbolLinkTarget | undefined>();
   const resolveOne = (reference: SymbolReference): SymbolLinkTarget | undefined | null => {
     let found = byName.get(reference.name) ?? [];
@@ -194,12 +326,28 @@ export function createSymbolResolver(
       if (!complete && (!paths || matching.length !== 1)) return undefined;
       found = found.filter((definition) => pathMatches(definition.file.path, written));
     } else if (!complete && (!unreadNames || unreadNames.has(reference.name))) return undefined;
-    if (reference.owner) found = found.filter((definition) => definition.owner === reference.owner);
+    if (reference.owner) {
+      const owner = reference.owner;
+      const owned = found.filter((definition) => definition.owner?.name === owner);
+      // In C# and Java one type is one file: `SeedlingAnimationUtils.PlaysClipOf` names PlaysClipOf in
+      // SeedlingAnimationUtils.cs, though the patch did not show the class around it.
+      found = owned.length ? owned : found.filter((definition) => !definition.owner && typeFileMatches(definition.file.path, owner));
+    }
     const unique = distinct(found);
-    return unique.length === 1 ? targetOf(unique[0]) : undefined;
+    return unique.length === 1 && !doubtful(unique[0], reference) ? targetOf(unique[0]) : undefined;
   };
   return {
     signature,
+    complete,
+    unread: (name) => !complete && (!unreadNames || unreadNames.has(name)),
+    definitions: (name) =>
+      distinct(byName.get(name) ?? []).map((definition) => ({
+        target: targetOf(definition),
+        kind: definition.kind,
+        owner: definition.owner,
+      })),
+    file: (path, url) => byPath.get(path)?.find((file) => !url || file.url === url),
+    unknownMembers,
     resolve(text) {
       if (cache.has(text)) return cache.get(text);
       let result: SymbolLinkTarget | undefined;
@@ -214,6 +362,28 @@ export function createSymbolResolver(
     },
   };
 }
+
+/** A number per outline object: the tree's symbols make a new one when a file's text or definitions change. */
+const outlineVersions = new WeakMap<object, number>();
+let outlines = 0;
+function outlineVersion(outline: FileOutline | undefined): number {
+  if (!outline) return 0;
+  let version = outlineVersions.get(outline);
+  if (version === undefined) outlineVersions.set(outline, (version = ++outlines));
+  return version;
+}
+
+/** What Changes is asked to open for a link: its file, its item, and where the patch put its definition. */
+export const symbolLinkFile = (target: SymbolLinkTarget) => ({
+  url: target.url,
+  path: target.path,
+  item: target.id,
+  itemAt: { name: target.name, side: target.side, line: target.start },
+});
+
+/** A C# or Java file named for a type: `src/SeedlingAnimationUtils.cs` for `SeedlingAnimationUtils`. */
+export const typeFileMatches = (path: string, type: string) =>
+  /\.(?:cs|java)$/.test(path) && path.slice(path.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '') === type;
 
 /** A resolver that knows nothing: every span stays text. */
 export const NO_SYMBOLS: SymbolResolver = { signature: '', resolve: () => undefined };
@@ -255,9 +425,49 @@ export function coveringSection(
   return covering.find((one) => one.section === current) ?? covering[0];
 }
 
-/** The words of some patches, for `unreadNames`: identifiers on any of their lines, hunk headers included. */
+const WORDS = /[A-Za-z_$][\w$]*/g;
+/** A name after a defining keyword: `fn x`, `class X`, `const x`, `impl<T> X for Y`, Go's `func (r *T) x`. */
+const DEFINING =
+  /\b(?:fn|def|function\*?|class|struct|enum|trait|type|interface|impl|const|func|var|let|val|mod|module|namespace|record|union|object|macro_rules!)\s*(?:<[^>]*>\s*|\([^)]*\)\s*)?([A-Za-z_$][\w$]*)(?:\s*<[^>]*>)?(?:\s+for\s+([A-Za-z_$][\w$]*))?/g;
+/** A destructuring binding's names: `const { a, b } =`. */
+const DESTRUCTURING = /\b(?:const|let|var|val)\s*[{[]([^}\]]*)[}\]]/g;
+/** A member or variable defined at the start of a line: `flush = () =>`, `flush: () => void`, Python's `x = 1`. */
+const ASSIGNED = /^\s*(?:(?:export|static|readonly|public|private|protected|pub)\s+)*([A-Za-z_$][\w$]*)\s*[?!]?\s*(?::(?!:)|=(?![=>]))/;
+/** A method or function shape at the start of a line, modifiers and a return type first: `async flush(): T {`. */
+const METHOD =
+  /^\s*(?:(?:pub(?:\([^)]*\))?|async|export|default|static|public|private|protected|internal|override|virtual|abstract|readonly|unsafe|extern|final|sealed|synchronized|get|set|new|const)\s+)*(?:[\w$<>[\],.?]+\s+)?([A-Za-z_$][\w$]*)\s*(?:<[^()]*>)?\s*\(/;
+/** How a signature's line ends: its body, an arrow, or a parameter list that goes on. */
+const SIGNATURE_END = /(?:\{|=>|\(|,|:|\))\s*$/;
+const CONTROL = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'await', 'yield', 'new', 'typeof', 'match', 'with', 'elif']);
+
+/**
+ * The names some patches could define, for `unreadNames`: every word of a hunk header (which names the definition
+ * around the change), and on any line, the names in a definition's place (after `fn`, `class`, `const` and the like,
+ * an assignment or member at the start of a line, a method's shape). A name only used there does not count: a changed
+ * definition shows its own name in its patch or its hunk header, so this still fails closed for a file not read yet.
+ */
 export function patchWords(patches: readonly string[]): Set<string> {
   const words = new Set<string>();
-  for (const patch of patches) for (const match of patch.matchAll(/[A-Za-z_$][\w$]*/g)) words.add(match[0]);
+  const add = (word: string | undefined) => {
+    if (word) words.add(word);
+  };
+  for (const patch of patches)
+    for (const raw of patch.split('\n')) {
+      if (raw.startsWith('@@')) {
+        for (const match of raw.matchAll(WORDS)) add(match[0]);
+        continue;
+      }
+      const line = raw.replace(/^[-+ ]/, '');
+      for (const match of line.matchAll(DEFINING)) {
+        add(match[1]);
+        add(match[2]);
+      }
+      for (const match of line.matchAll(DESTRUCTURING)) for (const word of match[1].matchAll(WORDS)) add(word[0]);
+      add(ASSIGNED.exec(line)?.[1]);
+      if (SIGNATURE_END.test(line)) {
+        const name = METHOD.exec(line)?.[1];
+        if (name && !CONTROL.has(name)) add(name);
+      }
+    }
   return words;
 }

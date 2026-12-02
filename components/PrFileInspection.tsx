@@ -60,6 +60,8 @@ import { DiffFileHeader } from './DiffFileHeader';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
+import { DiffSymbolLinkContext, DiffSymbolLinks, type DiffSymbolScope } from './DiffSymbolLinks';
+import { SymbolLinkContext } from './SymbolLink';
 import { useQuickEdit } from './QuickEdit';
 import { isWorktreeUrl } from '../lib/local-url';
 import { Button } from './ui/button';
@@ -676,6 +678,24 @@ export function PrFileInspection({
   // Focused sections (#564): which section of the PR's explanation shows each part of this file. One PR's own changes
   // only, at the explanation's head; markers never change the lines shown.
   const explainedSource = useContext(ExplainedChangesContext);
+  // ⌘-click a name in this diff (components/DiffSymbolLinks.tsx): this file of the PR, at the head Changes shows. A
+  // commit, a range or a stack's combined diff is not the PR's own changes, so names there never link.
+  const pageSymbolLinks = useContext(SymbolLinkContext);
+  const ownChanges = !commit && !combined && !entry.snapshot.comparison;
+  const linkPath = entry.file.path,
+    linkUrl = entry.snapshot.url,
+    linkHead = entry.snapshot.metadata.headSha;
+  const diffSymbolLinks = useMemo<DiffSymbolScope | undefined>(
+    () =>
+      pageSymbolLinks && ownChanges
+        ? {
+            resolver: pageSymbolLinks.resolver,
+            open: pageSymbolLinks.open,
+            place: (row) => ({ ...row, path: linkPath, url: linkUrl, headSha: linkHead }),
+          }
+        : undefined,
+    [pageSymbolLinks, ownChanges, linkPath, linkUrl, linkHead]
+  );
   const explainedMarkers =
     commit || combined || entry.snapshot.comparison
       ? undefined
@@ -1206,6 +1226,7 @@ export function PrFileInspection({
           )}
           {!showingPreview && (
             <EditorLineMenu target={editorTarget}>
+            <DiffSymbolLinkContext.Provider value={diffSymbolLinks}>
             <div ref={code} className="changes-code">
               <ReviewSelectionActions
                 containerRef={code}
@@ -1214,6 +1235,7 @@ export function PrFileInspection({
                 path={entry.file.path}
                 suggest={selectionSuggest}
               />
+              <DiffSymbolLinks containerRef={code} />
               {parts && !unchangedMove && (
                 <ChangesDiff
                   key={contentKey}
@@ -1299,6 +1321,7 @@ export function PrFileInspection({
                   />
                 )}
             </div>
+            </DiffSymbolLinkContext.Provider>
             </EditorLineMenu>
           )}
         </>

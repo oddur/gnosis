@@ -62,8 +62,9 @@ const after = [
 ];
 
 const tasksBefore = ['export function start() {', '  return 1;', '}', '', ...filler.map((line) => line.replace('pad', 'wait')), '', 'export function stop() {', '  return 1;', '}'];
-// start's change calls store.ts's flush, its one definition among the changed symbols: a peek at flush lists start.
-const tasksAfter = tasksBefore.map((line, index) => (line === '  return 1;' ? (index === 1 ? '  return new Store().flush() + 1;' : '  return 2;') : line));
+// start's change calls store.ts's flush, its one definition among the changed symbols: a peek at flush lists start. It
+// calls `tall` too, which only `?symbol-links`'s src/zlinks/tall.ts defines: a link to a file not opened yet.
+const tasksAfter = tasksBefore.map((line, index) => (line === '  return 1;' ? (index === 1 ? '  return new Store().flush() + tall();' : '  return 2;') : line));
 
 const text = (lines: string[]) => `${lines.join('\n')}\n`;
 const longAfter = ['export function report(rows: number[]): number {', '  let total = 0;', ...Array.from({ length: 80 }, (_, i) => `  total += rows[${i}] ?? ${i};`), '  return total;', '}'];
@@ -104,14 +105,33 @@ export const treeSymbolsFiles: PrChangeFile[] = [
  */
 export const SYMBOL_LINKS_DUP_FILE = 'src/zlinks/dup.ts';
 const dupBefore = ['export function start() {', '  return 0;', '}'];
-const dupAfter = ['export function start() {', '  return 9;', '}'];
-export const symbolLinksFiles: PrChangeFile[] = [changed(SYMBOL_LINKS_DUP_FILE, 'symbol-links-dup-v1', dupBefore, dupAfter)];
+// For ⌘ in its diff, which underlines neither name: `runner.start()` calls a function as a member, and `added`, changed
+// once in store.ts, is a local here that shadows it.
+const dupAfter = ['export function start() {', '  const added = runner.start();', '  return added + 9;', '}'];
+/**
+ * A hunk taller than the screen whose every line changes, for ⌘ held in a split diff: `flush` near the top of its new
+ * column must underline though its old column runs past the bottom.
+ */
+export const SYMBOL_LINKS_TALL_FILE = 'src/zlinks/tall.ts';
+const tallBefore = ['export function tall() {', '  let total = 0;', ...Array.from({ length: 60 }, (_, i) => `  total += ${i};`), '  return total;', '}'];
+const tallAfter = tallBefore.map((line, index) => (index === 2 ? '  total += new Store().flush();' : index > 2 && index < 62 ? `  total += ${index + 100};` : line));
+export const symbolLinksFiles: PrChangeFile[] = [
+  changed(SYMBOL_LINKS_DUP_FILE, 'symbol-links-dup-v1', dupBefore, dupAfter),
+  changed(SYMBOL_LINKS_TALL_FILE, 'symbol-links-tall-v1', tallBefore, tallAfter),
+];
+const sides = (before: string[], after: string[]): PrFileContents => ({ before: { kind: 'text', content: text(before) }, after: { kind: 'text', content: text(after) } });
 export const symbolLinksContents = (path: string): PrFileContents | undefined =>
-  path === SYMBOL_LINKS_DUP_FILE ? { before: { kind: 'text', content: text(dupBefore) }, after: { kind: 'text', content: text(dupAfter) } } : undefined;
+  path === SYMBOL_LINKS_DUP_FILE ? sides(dupBefore, dupAfter) : path === SYMBOL_LINKS_TALL_FILE ? sides(tallBefore, tallAfter) : undefined;
 /** The last hunk of store.ts, which holds `added`: the symbol-links explanation's one section shows it. */
 export const treeSymbolsAddedHunk = () => {
   const patch = treeSymbolsFiles[0].patch ?? '';
   const [hunkHeader, ...lines] = patch.slice(patch.lastIndexOf('\n@@') + 1).split('\n');
+  return { hunkHeader, content: lines.join('\n') };
+};
+/** The first hunk of tasks.ts, where `start` calls `flush`: the symbol-links section shows it too, for ⌘-click. */
+export const treeSymbolsStartHunk = () => {
+  const patch = treeSymbolsFiles[1].patch ?? '';
+  const [hunkHeader, ...lines] = patch.slice(0, patch.indexOf('\n@@')).split('\n');
   return { hunkHeader, content: lines.join('\n') };
 };
 export function treeSymbolsContents(path: string): PrFileContents | undefined {

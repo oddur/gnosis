@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 import { githubPriority, githubReadSignal } from './github-scheduler';
 import type { PrCommit } from './pr-commits';
 
@@ -28,6 +30,12 @@ export interface LocalCloneFile {
   deletions: number;
   sha: string | null;
   patch?: string;
+  /**
+   * Each hunk's header context as a language-aware diff writes it (`public void Flush() {` for an indented C# method),
+   * one per hunk of `patch`: GitHub writes its headers that way, while a plain local diff names only lines at the start
+   * of a line. Symbol links read it (lib/patch-symbols.ts). The patch itself stays as Git wrote it.
+   */
+  hunkHeaders?: string[];
 }
 export interface LocalCloneChanges {
   mergeBase: string;
@@ -152,6 +160,39 @@ export function parseNumstat(output: string) {
   }
   return stats;
 }
+/** Languages whose diff drivers name an indented definition in a hunk header, as GitHub's headers do. */
+const HEADER_DRIVERS: Record<string, string> = { cs: 'csharp', java: 'java', rs: 'rust', go: 'golang', py: 'python', kt: 'kotlin' };
+let headerAttributes: string | undefined;
+const HEADER_ATTRIBUTES = Object.entries(HEADER_DRIVERS)
+  .map(([extension, driver]) => `*.${extension} diff=${driver}\n`)
+  .join('');
+/**
+ * A Git attributes file mapping those extensions to their drivers, in a folder of its own made for it (never a path
+ * someone else could have placed), made again if it went.
+ */
+function headerAttributesFile(): string {
+  if (headerAttributes && fs.existsSync(headerAttributes)) return headerAttributes;
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-hunk-headers-'));
+  const file = path.join(folder, 'drivers.gitattributes');
+  fs.writeFileSync(file, HEADER_ATTRIBUTES, { flag: 'wx' });
+  return (headerAttributes = file);
+}
+export const wantsHunkHeaders = (filename: string) => !!HEADER_DRIVERS[filename.slice(filename.lastIndexOf('.') + 1).toLowerCase()];
+
+/**
+ * The header context of each hunk of `patch`, from the same diff written with language drivers (`withDrivers`): only
+ * when its hunks are the same hunks, at the same lines. Undefined otherwise.
+ */
+export function alignedHunkHeaders(patch: string | undefined, withDrivers: string | undefined): string[] | undefined {
+  if (!patch || !withDrivers) return undefined;
+  const ranges = (text: string) => [...text.matchAll(/^@@ (-\d+(?:,\d+)? \+\d+(?:,\d+)?) @@ ?(.*)$/gm)].map((match) => ({ range: match[1], header: match[2] }));
+  const plain = ranges(patch);
+  const driven = ranges(withDrivers);
+  if (!plain.length || plain.length !== driven.length || plain.some((hunk, i) => hunk.range !== driven[i].range)) return undefined;
+  const headers = driven.map((hunk) => hunk.header);
+  return headers.some((header, i) => header !== plain[i].header) ? headers : undefined;
+}
+
 /** One section per `diff --git` header. Content lines always carry a prefix, so they cannot match. */
 export function splitPatches(diff: string) {
   const starts = [...diff.matchAll(/^diff --git /gm)].map((match) => match.index);
@@ -367,6 +408,13 @@ export class LocalClone {
     const entries = parseRawDiff(raw);
     const stats = parseNumstat(numstat);
     const patches = splitPatches(diff);
+    // The same diff with language drivers, for hunk headers that name indented definitions (`hunkHeaders`), when any
+    // file has such a language.
+    const driven = entries.some((entry) => wantsHunkHeaders(entry.path))
+      ? await this.text(['-c', `core.attributesFile=${headerAttributesFile()}`, ...shared, ...PATCH_ARGS, from, to], true)
+          .then(splitPatches)
+          .catch(() => undefined)
+      : undefined;
     // Git writes a type change as a deletion and an addition: two sections for one raw entry.
     const sections = entries.reduce((total, entry) => total + (entry.status === 'T' ? 2 : 1), 0);
     const aligned = patches.length === sections;
@@ -375,6 +423,7 @@ export class LocalClone {
     entries.forEach((entry) => {
       const letter = entry.status[0];
       const patch = letter === 'T' ? undefined : patches[section];
+      const hunkHeaders = aligned && driven?.length === patches.length && wantsHunkHeaders(entry.path) ? alignedHunkHeaders(patch, driven[section]) : undefined;
       section += letter === 'T' ? 2 : 1;
       const status =
         letter === 'A'
@@ -396,6 +445,7 @@ export class LocalClone {
         deletions: stats.get(entry.path)?.deletions ?? 0,
         sha: blob === NULL_BLOB ? null : blob,
         patch: aligned ? patch : undefined,
+        ...(hunkHeaders ? { hunkHeaders } : {}),
       });
     });
     return files;

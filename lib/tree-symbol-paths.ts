@@ -69,7 +69,23 @@ export type FileSymbols =
       prints?: Readonly<Record<string, string>>;
       /** What each item's changed lines call, by id, for a peek's callers (lib/review-peek.ts). */
       calls?: Readonly<Record<string, readonly import('./review-peek').ItemCall[]>>;
+      /** Each side's whole-file definitions and text, as parsed for these symbols (lib/diff-symbol-jump.ts). */
+      outline?: FileOutline;
     };
+
+/**
+ * What a file defines, on each side it was read: every definition, changed or not, and the text they came from. ⌘-click
+ * in a diff reads it to see whether a name is defined or bound in the file (lib/diff-symbol-jump.ts). A side that was
+ * not read is absent.
+ */
+export interface FileOutline {
+  after?: OutlineSide;
+  before?: OutlineSide;
+}
+export interface OutlineSide {
+  definitions: readonly import('./syntax-scope').SyntaxDefinition[];
+  text: string;
+}
 
 /** What one of the tree's rows is. */
 export type TreeRow =

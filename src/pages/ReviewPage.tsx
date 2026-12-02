@@ -21,6 +21,7 @@ import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
 import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
 import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
+import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/DiffSymbolLinks';
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
@@ -35,7 +36,7 @@ import { StaleBanner } from '../../components/StaleBanner';
 import { ExplanationReader, type ExplanationReaderHandle } from '../../components/ExplanationReader';
 import { readReviewState, writeReviewState } from '../../lib/renderer-review-state';
 import { explanationPositionKey } from '../../lib/use-explanation-scroll';
-import { subjectForReview } from '../../lib/workbench';
+import { sourceForPath, subjectForReview } from '../../lib/workbench';
 import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
@@ -566,6 +567,35 @@ function ReviewPageContent({
     inspectCode(found.section, found.filePath, found.line, target.side === 'before' ? 'LEFT' : 'RIGHT');
     return true;
   };
+  // ⌘-click on a name in a section's diff (components/DiffSymbolLinks.tsx) goes as the explanation's text does: to the
+  // section that shows the symbol, else to Changes. The code column's comments and chat keep the outer scope.
+  const openSymbolHereRef = useRef(openSymbolHere);
+  openSymbolHereRef.current = openSymbolHere;
+  // A row's file is the topic's path: a stack's names its member first (sourceForPath). The diff shows the member's
+  // head, or the explanation's; a local explanation's lines are only the worktree's when no file changed since.
+  const stackMembers = review.snapshot?.subject.members.length ?? 0;
+  const reviewHead = review.headSha;
+  const codeMoved = isLocal && localCodeChanged !== false;
+  const diffSymbolLinks = useMemo<DiffSymbolScope | undefined>(
+    () =>
+      outerSymbolLinks && !codeMoved
+        ? {
+            resolver: outerSymbolLinks.resolver,
+            open: (target) => {
+              if (!openSymbolHereRef.current(target)) outerSymbolLinks.open(target);
+            },
+            place: (row) => {
+              if (!row.path) return undefined;
+              const source = sourceForPath(review, row.path);
+              if (stackMembers >= 2 && !source.member) return undefined;
+              const headSha = (stackMembers >= 2 ? source.member?.headSha : undefined) || reviewHead;
+              if (!headSha) return undefined;
+              return { ...row, path: source.path, url: stackMembers >= 2 ? source.member?.url : undefined, headSha };
+            },
+          }
+        : undefined,
+    [outerSymbolLinks, codeMoved, review, stackMembers, reviewHead]
+  );
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
@@ -1157,6 +1187,7 @@ function ReviewPageContent({
             renderCode={(slide, index) =>
               slide.draftStatus ? null : (
               <SymbolLinkContext.Provider value={outerSymbolLinks}>
+              <DiffSymbolLinkContext.Provider value={diffSymbolLinks}>
               <SlideView
                 {...sharedSlideProps}
                 presentation="code"
@@ -1175,6 +1206,7 @@ function ReviewPageContent({
                     : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens }
                 }
               />
+              </DiffSymbolLinkContext.Provider>
               </SymbolLinkContext.Provider>
               )
             }

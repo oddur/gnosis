@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -16,6 +17,8 @@ import {
   symbolLinksVersion,
   withdrawSymbolLinks,
 } from '../lib/symbol-link-store';
+import { symbolLinkIndex, type SymbolLinkChanges } from '../lib/symbol-link-index';
+import { subscribeReveal } from '../lib/symbol-reveal';
 
 /**
  * Symbol links in review text (lib/symbol-links.ts): an inline code span that names a symbol this PR changes is a link
@@ -43,31 +46,38 @@ export const InLinkText = ({ children }: { children: ReactNode }) => (
 export function SymbolLinkProvider({
   scope,
   open,
+  changes,
   children,
 }: {
   scope: string;
   open: (target: SymbolLinkTarget) => void;
+  /**
+   * The PR's changed files, read from its patches wherever links show (lib/symbol-link-index.ts): with them, links do
+   * not wait for the Changes tab, which then only adds outlines. Without them, what Changes published.
+   */
+  changes?: SymbolLinkChanges;
   children: ReactNode;
 }) {
-  const version = useSyncExternalStore(
-    (listener) => subscribeSymbolLinks(scope, listener),
-    () => symbolLinksVersion(scope)
-  );
+  const subscribe = useCallback((listener: () => void) => subscribeSymbolLinks(scope, listener), [scope]);
+  const version = useSyncExternalStore(subscribe, () => symbolLinksVersion(scope));
   // Hidden (an app tab's <Activity>) or gone, the PR view's links go; shown again, they come back, though Changes may
   // still be hidden in its own tab and publish nothing (lib/symbol-link-store.ts).
   useEffect(() => {
     reviveSymbolLinks(scope);
     return () => withdrawSymbolLinks(scope);
   }, [scope]);
+  // ⌘ held on its own underlines every link on screen (lib/symbol-reveal.ts): the page listens while a PR view does.
+  useEffect(() => subscribeReveal(() => {}), []);
   // A parse that lands without changing what resolves keeps the resolver, so no span renders again for it.
   const last = useRef<SymbolResolver>(NO_SYMBOLS);
   const resolver = useMemo(() => {
-    const known = symbolLinkFiles(scope);
+    const published = symbolLinkFiles(scope);
+    const known = changes ? symbolLinkIndex(changes, published) : published;
     const next = createSymbolResolver(known.files, known.complete, known.paths, known.unreadNames);
     if (next.signature === last.current.signature) return last.current;
     last.current = next;
     return next;
-  }, [scope, version]);
+  }, [scope, version, changes]);
   const latest = useRef(open);
   latest.current = open;
   const value = useMemo<SymbolLinkScope>(() => ({ resolver, open: (target) => latest.current(target) }), [resolver]);
