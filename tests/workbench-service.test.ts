@@ -15,6 +15,7 @@ import { createActivityService } from '../src/activity-service';
 import { DEFAULT_CLAUDE_MODEL } from '../lib/models';
 import type { getProvider } from '../lib/provider';
 import { useFixtureClock } from './fixture-clock';
+import { waitUntil } from './wait-until';
 
 // The fixtures use fixed dates; see tests/fixture-clock.ts.
 useFixtureClock('2026-10-27T00:00:00Z');
@@ -111,12 +112,12 @@ function setup(generate: () => Promise<string>, auto = true, saved?: Map<string,
   };
 }
 async function settle(service: ReturnType<typeof createWorkbenchService>, status: string) {
-  for (let i = 0; i < 100; i++) {
+  let last: unknown;
+  return waitUntil(async () => {
     const q = await service.queue();
-    if (q.items[0]?.briefing?.status === status) return q;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('Briefing did not reach ' + status);
+    last = q.items[0]?.briefing;
+    return q.items[0]?.briefing?.status === status && q;
+  }, `the briefing to reach ${status}`, () => last);
 }
 test('briefings are cached, bounded, and survive a restart', async () => {
   let calls = 0;
@@ -678,12 +679,12 @@ void test('briefings use persisted filters without fetching GitHub again, with a
   })) as unknown as typeof getProvider;
   const service = createWorkbenchService(s.deps);
   const waitFor = async (count: number) => {
-    for (let i = 0; i < 100; i++) {
+    let last: unknown;
+    return waitUntil(async () => {
       const q = await service.queue();
-      if (q.items.filter((item) => item.briefing?.status === 'ready').length === count) return q;
-      await new Promise((r) => setTimeout(r, 10));
-    }
-    throw new Error('Briefings did not finish');
+      last = q.items.map((item) => item.briefing);
+      return q.items.filter((item) => item.briefing?.status === 'ready').length === count && q;
+    }, `${count} ready briefings`, () => last);
   };
   try {
     await service.queue();
@@ -736,10 +737,7 @@ void test('automatic briefings follow the saved sort without another discovery r
     service.setFilters({ sort: { key: 'title', direction: 'desc', starredFirst: false } });
     assert.equal(reads, before, 'Sorting must not rediscover GitHub PRs');
     s.prefs.autoBriefings = true;
-    for (let i = 0; i < 100 && generated.length < 2; i++) {
-      await service.queue();
-      await new Promise(resolve => setTimeout(resolve, 10));
-    }
+    await waitUntil(async () => (await service.queue(), generated.length >= 2), 'two briefings', () => generated);
     assert.deepEqual(generated, [child.html_url, s.pr.html_url]);
   } finally { s.cleanup(); }
 });
@@ -949,15 +947,27 @@ void test('a failed batch drains its successful reads before checkpointing and c
     base: { ...s.pr.base, repo: { ...s.pr.base.repo, default_branch: 'main' } },
   }));
   s.prefs.watchedRepos = ['owner/repo'];
+  let firstAnswered = Promise.resolve();
   Object.assign(s.deps.client().pulls, {
     get: async ({ pull_number }: { pull_number: number }) => {
       reads.push(pull_number);
-      if (limited && pull_number === 1)
-        throw Object.assign(new Error('Secondary rate limit'), {
-          status: 429,
-          response: { headers: { 'retry-after': '120' } },
-        });
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (pull_number === 1) {
+        let answered!: () => void;
+        firstAnswered = new Promise((resolve) => { answered = resolve; });
+        try {
+          if (limited)
+            throw Object.assign(new Error('Secondary rate limit'), {
+              status: 429,
+              response: { headers: { 'retry-after': '120' } },
+            });
+          return { data: prs[0] };
+        } finally {
+          answered();
+        }
+      }
+      // PR 2 answers after PR 1, and after a turn of the loop, so discovery has seen PR 1 fail while this read is open.
+      await firstAnswered;
+      await new Promise((resolve) => setImmediate(resolve));
       return { data: prs[pull_number - 1] };
     },
     list: () => Promise.resolve({ data: prs }),
@@ -1712,7 +1722,7 @@ test('normal discovery detects new reviews on read PRs hidden by the unread filt
     now += 6 * 60_000;
     await service.queue(false);
     // Discovery runs in the background when cached data exists.
-    for (let i = 0; i < 30 && service.snapshot().sync?.status === 'checking'; i++) await new Promise(r => setTimeout(r, 5));
+    await waitUntil(() => service.snapshot().sync?.status !== 'checking', 'background discovery to finish', () => service.snapshot().sync);
     assert.equal(calls, 1, 'unchanged PRs do not cause more activity queries');
     review = { id: 'new-review', at: '2026-10-26T12:07:00Z', author: 'author' };
     s.pr.updated_at = review.at;
@@ -1922,18 +1932,23 @@ test('repository inactivity and bot overrides apply to personally discovered PRs
   } finally { s.cleanup(); }
 });
 
-test('changing repository settings lets an in-flight briefing finish without spending another attempt', async () => {
-  let finish: (value: string) => void = () => {};
+test('changing repository settings lets an in-flight briefing finish without spending another attempt', async (t) => {
+  // The running briefing checks every 500 ms whether it should stop. Its interval is fake, so the test runs that check.
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let finish: ((value: string) => void) | undefined;
   const s = setup(() => new Promise(resolve => { finish = resolve; }));
   try {
     await s.service.queue();
-    for (let i = 0; i < 100 && !s.service.isGenerating(); i++) await new Promise(r => setTimeout(r, 10));
-    await new Promise(r => setTimeout(r, 20));
+    const answer = await waitUntil(() => finish, 'the model to be asked for the briefing', () => s.service.isGenerating());
     s.prefs.autoBriefings = false;
     s.prefs.repositorySettings = { 'owner/repo': { autoBriefings: false, briefingDailyLimit: 0 } };
-    await new Promise(r => setTimeout(r, 600));
-    finish('{"summary":"Finished existing work"}');
-    const result = await settle(s.service, 'ready');
+    // The check runs twice with the new settings; a stop there would mark the briefing paused when the model answers.
+    t.mock.timers.tick(500);
+    t.mock.timers.tick(500);
+    answer('{"summary":"Finished existing work"}');
+    await s.service.whenBriefingsIdle();
+    const result = await s.service.queue();
+    assert.equal(result.items[0].briefing?.status, 'ready', JSON.stringify(result.items[0].briefing));
     assert.equal(result.items[0].briefing?.summary, 'Finished existing work');
     assert.equal(result.briefingBudget?.used, 1);
   } finally { s.cleanup(); }
@@ -2347,13 +2362,7 @@ void test('a discovery that read a PR before it merged does not publish it as op
 });
 
 const codexStyleLimit = 'You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again in 2 hours.';
-async function waitFor(check: () => boolean | Promise<boolean>, label: string) {
-  for (let i = 0; i < 200; i++) {
-    if (await check()) return;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error('Timed out waiting for ' + label);
-}
+const waitFor = (check: () => boolean | Promise<boolean>, label: string) => waitUntil(check, label);
 
 void test('a usage limit pauses automatic briefings with one notice, refunds the attempt, and resumes after the reset', async () => {
   let calls = 0, limited = true;
@@ -2375,9 +2384,13 @@ void test('a usage limit pauses automatic briefings with one notice, refunds the
     assert.deepEqual(tasks.map((t) => [t.id, t.status]), [['briefing-pause:claude', 'paused']], 'one notice, no failed row per PR');
     // Further pumps do not fire into the limit, including after a restart.
     for (let i = 0; i < 5; i++) await service.queue();
+    await service.whenBriefingsIdle();
+    assert.equal(calls, 1);
     const restarted = createWorkbenchService({ ...deps, storage: createMemoryStorage(saved) });
     await restarted.queue();
-    await new Promise((r) => setTimeout(r, 50));
+    // The restarted service discovers in the background, then pumps briefings: wait for both, then count.
+    await waitUntil(() => restarted.snapshot().sync?.status !== 'checking', 'the restarted service’s discovery', () => restarted.snapshot().sync);
+    await restarted.whenBriefingsIdle();
     assert.equal(calls, 1);
     // After the reset, automatic briefings run again and the notice goes.
     limited = false;
@@ -2672,13 +2685,13 @@ void test('switching saved views re-prioritises automatic briefings for the new 
     service.setFilters({ author: 'nobody' });
     s.prefs.autoBriefings = true;
     // Nothing else asks for a briefing here: no queue read, activity poll or filter edit.
-    await new Promise((r) => setTimeout(r, 30));
+    await service.whenBriefingsIdle();
     assert.deepEqual(generated, [], 'No PR matches the queue filters');
     service.viewAction({ type: 'rename', id: bob, name: 'Bob only' });
-    await new Promise((r) => setTimeout(r, 30));
+    await service.whenBriefingsIdle();
     assert.deepEqual(generated, [], 'A view change that keeps the filters starts nothing');
     service.viewAction({ type: 'activate', id: bob });
-    for (let i = 0; i < 100 && !generated.length; i++) await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => generated.length > 0, 'a briefing for the activated view');
     assert.deepEqual(generated, [child.html_url], 'Activating the view briefs its first PR');
   } finally {
     s.cleanup();

@@ -30,6 +30,19 @@ function github() {
   let offset = 0,
     active = 0,
     concurrentPrs = 0;
+  /**
+   * With `pairPrReads`, every PR read after the first in a measurement is held until two are open at once. Reads made
+   * one after another never get there; a backstop lets them go, so the overlap assertion reports it instead of a hang.
+   */
+  let pairing = false,
+    prsDone = 0;
+  let pair: Promise<void> | undefined;
+  let openPair = () => {};
+  const paired = () =>
+    (pair ??= new Promise<void>((resolve) => {
+      openPair = resolve;
+      setTimeout(resolve, 10_000).unref();
+    }));
   const head = (n: number) => heads.get(n) ?? `${'a'.repeat(39)}${n}`;
   const files = (n: number) => [
     ...Array.from({ length: FILE_COUNT }, (_, i) => ({
@@ -83,9 +96,19 @@ function github() {
         wait = latency.compare;
         reads.push(`compare:${n}`);
       } else throw new Error('Unexpected request ' + u.pathname);
-      if (isPr) concurrentPrs = Math.max(concurrentPrs, ++active);
-      await new Promise((r) => setTimeout(r, wait * scale));
-      if (isPr) active--;
+      if (isPr) {
+        concurrentPrs = Math.max(concurrentPrs, ++active);
+        if (pairing && prsDone >= 1) {
+          const held = paired();
+          if (active >= 2) openPair();
+          await held;
+        }
+      }
+      await new Promise((r) => setTimeout(r, wait * scale)); // timing-ok: latency
+      if (isPr) {
+        active--;
+        prsDone++;
+      }
       if (denied.has(n))
         return new Response(JSON.stringify({ message: 'Not Found' }), {
           status: 404,
@@ -111,6 +134,12 @@ function github() {
     reset: () => {
       reads.length = 0;
       concurrentPrs = 0;
+      prsDone = 0;
+      pair = undefined;
+    },
+    /** Hold PR reads after the first of each measurement until two overlap (see `pairing`). */
+    pairPrReads: () => {
+      pairing = true;
     },
   };
 }
@@ -285,6 +314,8 @@ void test('an open stack returns its setup without a GitHub request, and checks 
   assert.equal(saved.value.setup.files.length, FILE_COUNT * 3);
   assert.equal(saved.value.setup.files[0].path, 'PR-o~r-1/src/file-1-0.test.ts');
   assert.equal(saved.value.setup.files[FILE_COUNT].group, '#2 Change 2');
+  // Whether member reads overlap must not depend on the simulated latency: hold them until two are open.
+  gh.pairPrReads();
   const unchanged = await measure(gh, 'stack revalidation, no push', () => saved.value.revalidate?.() ?? Promise.resolve(null));
   assert.equal(unchanged.value, undefined);
   assert.equal(unchanged.counts.pr, 3, 'one read per member');

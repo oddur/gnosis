@@ -44,7 +44,8 @@ void test('batch requests are bounded and a failure does not discard or repeat s
   const result = await runSelectionTasks([1, 2, 3, 4, 5], async (target) => {
     calls.push(target);
     peak = Math.max(peak, ++active);
-    await new Promise((resolve) => setTimeout(resolve, 2));
+    // A turn of the loop: every task the bound allows has started before any finishes.
+    await new Promise((resolve) => setImmediate(resolve));
     active--;
     if (target === 2 || target === 4) throw new Error('GitHub unavailable');
   });

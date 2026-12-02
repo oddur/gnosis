@@ -104,7 +104,7 @@ import type { SyntaxDefinition, SyntaxLanguage } from '../lib/syntax-scope';
 import type { StateStorage } from './app-data-store';
 import type { PrActionState } from '../lib/pr-actions';
 import { hasMergeConflicts } from '../lib/merge-conflicts';
-import { runConflictProcess } from './conflict-process';
+import { isConflictProcessTimeout, runConflictProcess } from './conflict-process';
 import { createConflictMemory } from './conflict-rerere';
 import {
   cascadeOutcomes,
@@ -191,6 +191,15 @@ interface Deps {
   structuralTimeouts?: [number, number, number];
   /** The reopen pass's total time (#450); REOPEN_STRUCTURAL_BUDGET by default. */
   reopenStructuralBudget?: number;
+  /**
+   * Structural merge's clock and runner: `Date.now` and the Mergiraf binary by default. `run` merges one file within
+   * `budget` milliseconds and returns what Mergiraf printed. Tests pass a fake clock and runner, so budgets and
+   * timeouts never depend on how fast the machine is.
+   */
+  structuralMerge?: {
+    now?: () => number;
+    run?: (file: ConflictFile, budget: number, signal: AbortSignal) => Promise<string>;
+  };
   suggest: (
     context: { session: ConflictSession; file: ConflictFile; instructions: string },
     signal: AbortSignal
@@ -262,6 +271,8 @@ interface Deps {
   typeCheckTimeout?: number;
   /** Milliseconds after the last change to a draft before it is type checked again. Tests change it. */
   typeCheckDelay?: number;
+  /** Runs `callback` after `ms` and returns a function that cancels it. Tests pass one they step by hand. */
+  typeCheckTimer?: (callback: () => void, ms: number) => () => void;
   /** Milliseconds a save waits for another request on the PR before it fails as busy (SAVE_WAIT). Tests change it. */
   saveWait?: number;
   /** A PR's type check status changed (`typeCheck`). */
@@ -637,7 +648,14 @@ export function createConflictResolutionService(deps: Deps) {
   }
   const typeChecks = new Map<string, TypeCheckRun>();
   /** A changed draft's type check, waiting for the changes to stop (`typeCheckDelay`), by draft key. */
-  const typeCheckLater = new Map<string, NodeJS.Timeout>();
+  const typeCheckLater = new Map<string, () => void>();
+  const typeCheckTimer =
+    deps.typeCheckTimer ??
+    ((callback: () => void, ms: number) => {
+      const timer = setTimeout(callback, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    });
   /**
    * The draft changed (#445 item 24): a run in flight for an earlier draft stops at once, and the status reads waiting.
    * The draft is checked again once the changes stop (`typeCheckDelay`), so autosave doesn't start a run each time.
@@ -661,16 +679,15 @@ export function createConflictResolutionService(deps: Deps) {
       });
     else typeChecks.delete(key);
     if (run || clone) deps.typeCheckChanged?.(session.id);
-    clearTimeout(typeCheckLater.get(key));
-    const timer = setTimeout(() => {
+    typeCheckLater.get(key)?.();
+    const cancel = typeCheckTimer(() => {
       typeCheckLater.delete(key);
       if (deps.context().account !== ctx.account) return;
       const saved = deps.storage.read(key) as ConflictSession | undefined;
       if (saved?.id !== session.id || typeChecks.get(key)?.status.state === 'cancelled') return;
       startTypeCheck(ctx, saved);
     }, deps.typeCheckDelay ?? TYPE_CHECK_DELAY);
-    timer.unref();
-    typeCheckLater.set(key, timer);
+    typeCheckLater.set(key, cancel);
   }
   const typeCheckFingerprint = (session: ConflictSession) =>
     hash(JSON.stringify([session.headSha, session.baseSha, session.tree, session.files.map((f) => [f.path, typeCheckKey(f)])]));
@@ -679,7 +696,7 @@ export function createConflictResolutionService(deps: Deps) {
    * to let go of its worktree; a result that comes later is dropped.
    */
   async function stopTypeCheck(key: string, id: string) {
-    clearTimeout(typeCheckLater.get(key));
+    typeCheckLater.get(key)?.();
     typeCheckLater.delete(key);
     const run = typeChecks.get(key);
     if (!run) return;
@@ -695,7 +712,7 @@ export function createConflictResolutionService(deps: Deps) {
    */
   function startTypeCheck(ctx: Context, session: ConflictSession) {
     const key = storageKey(ctx.account, session.id);
-    clearTimeout(typeCheckLater.get(key));
+    typeCheckLater.get(key)?.();
     typeCheckLater.delete(key);
     const clone =
       session.status === 'editing' && session.preparation === 'conflicts' && !session.stale
@@ -1427,6 +1444,20 @@ export function createConflictResolutionService(deps: Deps) {
       await fs.rm(temp, { recursive: true, force: true });
     }
   }
+  /** Structural merge's clock (`deps.structuralMerge`). */
+  const structuralNow = () => (deps.structuralMerge?.now ?? Date.now)();
+  /** Structural merge on one file: the Mergiraf binary, or the runner tests pass (`deps.structuralMerge`). */
+  function runStructural(
+    ctx: Context,
+    id: string,
+    branches: { head: string; base: string },
+    file: ConflictFile,
+    signal: AbortSignal,
+    budget: number
+  ) {
+    const runner = deps.structuralMerge?.run;
+    return runner ? runner(file, budget, signal) : mergiraf(ctx, id, branches, file, signal, budget);
+  }
   /**
    * Runs structural merge on every text conflict that your earlier resolutions did not settle, a few files at a time.
    * Each conflict it resolves becomes a proposal. A result that also changes lines outside the conflicts is kept whole,
@@ -1450,6 +1481,9 @@ export function createConflictResolutionService(deps: Deps) {
   ) {
     const queue = files.filter((file) => !file.unsupported && file.source !== 'rerere');
     if (!queue.length) return files;
+    const now = structuralNow;
+    const runner = deps.structuralMerge?.run;
+    const run = (file: ConflictFile, budget: number) => runStructural(ctx, id, branches, file, signal, budget);
     // The move rule runs after structural merge, on what it leaves. A move proposal the file already has is set aside
     // meanwhile, and comes back when structural merge proposes nothing: the file's three versions are the same, so the
     // rule would find the same move again. Kept also when the rule couldn't run this time (a timeout, a crash).
@@ -1472,7 +1506,7 @@ export function createConflictResolutionService(deps: Deps) {
         file.wholeFile = kept;
     }
     // A development build without `npm run prepare:mergiraf` has no binary: the conflicts stay as Git wrote them.
-    if (!(await exists(deps.mergiraf()))) {
+    if (!runner && !(await exists(deps.mergiraf()))) {
       for (const file of queue) {
         file.structuralNote = 'Structural merge isn’t available in this build.';
         await afterStructural(file);
@@ -1485,20 +1519,20 @@ export function createConflictResolutionService(deps: Deps) {
       // A note from an earlier try (no binary, out of time) gives way to this one. A file the pass never reaches keeps
       // its note, and with it "Try structural merge again".
       delete file.structuralNote;
-      const started = Date.now();
+      const started = now();
       let output: string;
       try {
-        output = await mergiraf(ctx, id, branches, file, signal, budget);
+        output = await run(file, budget);
       } catch (error) {
         signal.throwIfAborted();
         console.warn(`[conflicts] Structural merge skipped ${file.path}.`, error);
-        if (error instanceof Error && error.message.startsWith('The operation timed out')) return false;
+        if (isConflictProcessTimeout(error)) return false;
         file.structuralNote = 'Structural merge couldn’t combine this file.';
         file.structuralRan = true;
         return true;
       }
       // Out of time, Mergiraf falls back to Git's line merge and says nothing: whatever it printed is not its merge.
-      if (Date.now() - started >= budget) return false;
+      if (now() - started >= budget) return false;
       const merged = blockProposals(file.original, output, 'mergiraf');
       const whole = !merged && !hasConflictMarkers(output);
       // Where it left a conflict open and both sides only added lines there, both additions (lib/conflict-union.ts).
@@ -1541,10 +1575,10 @@ export function createConflictResolutionService(deps: Deps) {
       };
       await Promise.all([work(), work(), work(), work()]);
     };
-    const end = total === undefined ? Infinity : Date.now() + total;
+    const end = total === undefined ? Infinity : now() + total;
     /** The first try's budget: `first`, or what is left of the reopen pass. Too little left to merge a file is none. */
     const firstBudget = () => {
-      const left = end - Date.now();
+      const left = end - now();
       return left < Math.min(first, REOPEN_MIN_START) ? 0 : Math.min(first, left);
     };
     // A reopen pass's first four files start a moment after it does: they count as having its whole time.
@@ -1559,8 +1593,8 @@ export function createConflictResolutionService(deps: Deps) {
     const failed: ConflictFile[] = [];
     const retried: ConflictFile[] = [];
     if (total === undefined) {
-      const deadline = Date.now() + cap;
-      await pool(late, () => Math.min(retry, deadline - Date.now()), failed, (file) => {
+      const deadline = now() + cap;
+      await pool(late, () => Math.min(retry, deadline - now()), failed, (file) => {
         retried.push(file);
         return Promise.resolve();
       });
@@ -2638,7 +2672,7 @@ export function createConflictResolutionService(deps: Deps) {
       run?.controller.abort();
       // Waiting for your changes: nothing runs yet, so it is stopped here.
       if (run?.status.state === 'waiting') {
-        clearTimeout(typeCheckLater.get(key));
+        typeCheckLater.get(key)?.();
         typeCheckLater.delete(key);
         run.status = { state: 'cancelled' };
         deps.typeCheckChanged?.(id);
@@ -3167,9 +3201,9 @@ export function createConflictResolutionService(deps: Deps) {
               let output = wholeFileFrom(file, 'mergiraf')?.text;
               if (output === undefined) {
                 const budget = Math.max(...(deps.structuralTimeouts ?? [5000, 10_000, 30_000]).slice(1));
-                const started = Date.now();
+                const started = structuralNow();
                 try {
-                  output = await mergiraf(
+                  output = await runStructural(
                     ctx,
                     id,
                     { head: session.headBranch, base: session.baseBranch },
@@ -3179,11 +3213,11 @@ export function createConflictResolutionService(deps: Deps) {
                   );
                 } catch (error) {
                   signal.throwIfAborted();
-                  if (!(error instanceof Error && error.message.startsWith('The operation timed out'))) throw error;
+                  if (!isConflictProcessTimeout(error)) throw error;
                 }
                 // Out of time, Mergiraf falls back to Git's line merge and says nothing, as in mergeStructurally: that
                 // output is not its merge. The draft stays as it was, and the note says so.
-                if (output === undefined || Date.now() - started >= budget) {
+                if (output === undefined || structuralNow() - started >= budget) {
                   file.structuralNote = 'Structural merge timed out again.';
                   // An older suggestion's words would read as this run's.
                   file.explanation = undefined;

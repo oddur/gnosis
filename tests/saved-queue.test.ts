@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { groupSubjects, type QueueItem, type ReviewMember, type WorkbenchQueue } from '../lib/workbench';
 import { stampQueue } from '../lib/workbench-revision';
 import { createWorkbenchStore } from '../lib/workbench-store';
+import { useFakeTimers } from './fake-timers';
 import { keepSavedQueue, parseSavedQueue, savedQueueFor, serializeSavedQueue, serializeSavedQueueInSlices, SAVED_QUEUE_KEY, SAVED_QUEUE_MAX_AGE_MS } from '../lib/saved-queue';
 
 const member = (n: number, headSha = `head-${n}`, description = ''): ReviewMember => ({
@@ -14,7 +15,8 @@ const member = (n: number, headSha = `head-${n}`, description = ''): ReviewMembe
 const item = (n: number, headSha?: string, description?: string): QueueItem =>
   ({ subject: groupSubjects([member(n, headSha, description)])[0], attention: 'other' });
 const queueOf = (...items: QueueItem[]): WorkbenchQueue => stampQueue({ items, warnings: [], remaining: 0 }, []);
-const sleep = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+// Saves wait on a debounce and yield between slices; `settle` runs both without waiting on real time.
+const { settle } = useFakeTimers();
 
 /** Main answers when released, with the current head of PR 1. */
 function backend(current: WorkbenchQueue) {
@@ -48,15 +50,15 @@ void test('the saved queue shows before main answers, marked saved until the fir
   assert.deepEqual(store.getStatus(), { loaded: true, saved: true });
   assert.equal(store.getQueue().items[0].subject.members[0].headSha, 'old-head', 'The saved revision is shown as saved');
   store.reset('alice');
-  await sleep();
+  await settle();
   assert.deepEqual(main.calls.snapshot, [true], 'The first snapshot still brings saved status for the rows');
   assert.deepEqual(disk.writes, [], 'The saved copy is never saved again as if main had answered');
   main.release();
-  await sleep();
+  await settle();
   assert.deepEqual(store.getStatus(), { loaded: true });
   assert.equal(store.getQueue().items[0].subject.members[0].headSha, 'new-head');
   assert.equal(store.getQueue().items.length, 3);
-  await sleep(30);
+  await settle();
   assert.equal(disk.writes.length, 1, 'Main’s queue is saved for the next launch');
   assert.equal(parseSavedQueue(disk.values.get(SAVED_QUEUE_KEY))?.queue.items.length, 3);
   kept.stop();
@@ -77,7 +79,7 @@ void test('a saved queue never replaces one main already sent', async () => {
   main.release();
   const store = createWorkbenchStore(() => main.api, { delay: 5 });
   const stop = store.subscribe(() => {});
-  await sleep();
+  await settle();
   assert.equal(store.seed(queueOf(item(9)), 'alice'), false);
   assert.equal(store.getQueue().items[0].subject.members[0].number, 1);
   stop();
@@ -113,11 +115,11 @@ void test('the copy is serialized in slices, as one JSON string, and not saved a
   const kept = keepSavedQueue(store, disk, { delay: 5 });
   store.reset('alice');
   const stop = store.subscribe(() => {});
-  await sleep(80);
+  await settle();
   assert.equal(disk.writes.length, 1);
   assert.equal(typeof disk.writes[0], 'string', 'The copy crosses IPC as one string');
   await store.refresh();
-  await sleep(80);
+  await settle();
   assert.equal(disk.writes.length, 1, 'A queue with the same content revision is not saved again');
   stop();
   kept.stop();
@@ -139,11 +141,11 @@ void test('status that arrives after the queue is saved with it', async () => {
   const disk = storage();
   const kept = keepSavedQueue(store, disk, { delay: 5, signals });
   store.reset('alice');
-  await sleep(60);
+  await settle();
   assert.equal(disk.writes.length, 1);
   checkedAt = 2;
   listener?.();
-  await sleep(60);
+  await settle();
   assert.equal(disk.writes.length, 2, 'New status for a saved row saves the copy again');
   assert.equal(parseSavedQueue(disk.values.get(SAVED_QUEUE_KEY))?.signals?.[0].checkedAt, 2);
   kept.stop();
@@ -170,7 +172,7 @@ void test('saved rows keep their saved status, and the store names their account
   fresh.api.workbenchSnapshot = () => Promise.resolve({ ...queueOf(item(1)), savedSignals: { account: 'carol', values: [] } });
   const other = createWorkbenchStore(() => fresh.api, { delay: 5 });
   const stop = other.subscribe(() => {});
-  await sleep();
+  await settle();
   assert.equal(other.getShownAccount(), 'carol');
   stop();
 });

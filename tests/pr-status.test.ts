@@ -373,7 +373,10 @@ void test('preload never overwrites a newer copy or saves after a write', async 
   assert.equal(status.saved(gated.client, pullUrl(1)), undefined);
 });
 
-void test('cached waits briefly for an in-flight preload', async () => {
+void test('cached waits briefly for an in-flight preload', async (t) => {
+  // The wait is capped by a timer; it is fake, so the test moves it instead of waiting.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
   let release!: () => void;
   const h = preloadHarness(
     () => pull(),
@@ -382,16 +385,21 @@ void test('cached waits briefly for an in-flight preload', async () => {
   const status = service(() => savedAt);
   const loading = status.preload(h.client, [{ url: pullUrl(1), headSha: head }]);
   const opened = status.cached(h.client, pullUrl(1), head);
-  setTimeout(release, 20);
+  await turn();
+  release();
   assert.ok(await opened, 'A click during a hover prefetch opens from the new saved copy');
   await loading;
 
   const stuck = preloadHarness(() => pull(), new Promise<void>(() => {}));
   void status.preload(stuck.client, [{ url: pullUrl(1), headSha: head }]);
-  const started = Date.now();
-  assert.equal(await status.cached(stuck.client, pullUrl(1), head), undefined);
-  const waited = Date.now() - started;
-  assert.ok(waited >= 240 && waited < 1000, `Waited ${waited} ms`);
+  let answered = false;
+  const waiting = status.cached(stuck.client, pullUrl(1), head).finally(() => { answered = true; });
+  await turn();
+  t.mock.timers.tick(249);
+  await turn();
+  assert.equal(answered, false, 'It waits for the preload');
+  t.mock.timers.tick(1);
+  assert.equal(await waiting, undefined, 'After 250 ms it answers without the stuck preload');
 });
 
 void test('a later comment never replaces an approval or a request for changes; a dismissal clears it', () => {

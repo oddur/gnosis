@@ -511,10 +511,9 @@ void test('written lines: a diff that timed out on its own is cached; only a spe
   const { writtenFileLines } = await import('../lib/conflict-diff');
   const lines = (seed: number) => Array.from({ length: 6000 }, (_, i) => `let w${(i * seed) % 6007} = ${i};\n`).join('');
   const [ours, theirs, result] = [lines(5), lines(13), lines(29)];
-  writtenFileLines(result, ours, theirs);
-  const again = performance.now();
+  const first = writtenFileLines(result, ours, theirs);
   const cached = writtenFileLines(result, ours, theirs);
-  assert.ok(performance.now() - again < 50, 'the second call reads the cache, timed out or not');
+  assert.equal(cached, first, 'the second call reads the cache, timed out or not');
   assert.ok(cached.size > 0);
 });
 
