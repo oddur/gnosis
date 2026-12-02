@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -20,6 +20,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(50);
     }
     throw Error('Timed out: ' + code);
@@ -40,9 +41,25 @@ void app.whenReady().then(async () => {
     js<string[]>(
       `(async()=>{const q=await window.electronAPI.workbenchQueue();const m=q.items.flatMap(i=>i.subject.members);return ${JSON.stringify(titles)}.map(t=>m.find(x=>x.title===t).url)})()`
     );
-  // The checks after it are that nothing more is asked or read: the switch is debounced and the scheduler ticks every
-  // 100 ms, so this window is the time something extra would have to show up in.
-  const settle = () => sleep(800);
+  // The checks after it are that nothing more is asked or read. That is known, not waited out: no switch or rest is
+  // pending in the page (the 'view-sync' settled key), and the scheduler has finished two ticks since, so any read it
+  // was going to make has been made.
+  const settle = async () => {
+    await waitSettled(win.webContents, 'view-sync');
+    const ticks = await js<number>('window.viewSync.ticks');
+    await wait(`window.viewSync.ticks>=${ticks + 2}`);
+  };
+  /** Moves the pointer onto (x, y) and waits until the page has had the move, so what it starts is pending. */
+  const moveTo = async (x: number, y: number) => {
+    await js(`window.__moved=null;if(!window.__movedListener){window.__movedListener=true;addEventListener('pointermove',e=>{window.__moved=[e.clientX,e.clientY]},{capture:true})}void 0`);
+    move(x, y);
+    await wait(`!!window.__moved&&Math.abs(window.__moved[0]-${x})<1&&Math.abs(window.__moved[1]-${y})<1`).catch(async (error: unknown) => {
+      const page = await js<string>(
+        `JSON.stringify({viewport:[innerWidth,innerHeight],zoom:devicePixelRatio,lastMove:window.__moved,at:document.elementFromPoint(${x},${y})?.outerHTML.slice(0,160)??null})`
+      );
+      throw new Error(`${(error as Error).message}\nMoving to ${x},${y}; window content ${JSON.stringify(win.getContentSize())}; page ${page}`);
+    });
+  };
   const sorted = (list: string[]) => [...list].sort();
   try {
     if (process.platform === 'darwin') app.show();
@@ -106,8 +123,8 @@ void app.whenReady().then(async () => {
     // Resting: the view prepares its rows once the pointer has stayed on it. A small move on it must not ask again;
     // the pause after it is the time a second request would have to show up in.
     await wait('window.viewSync.hovers.length>=1').catch(() => {});
-    move(x + 1, y);
-    await sleep(200);
+    await moveTo(x + 1, y);
+    await waitSettled(win.webContents, 'view-sync');
     const hovers = await js<string[][]>('window.viewSync.hovers');
     assert.equal(hovers.length, 1, `Resting prepares the top rows once: ${JSON.stringify(hovers)}`);
     assert.deepEqual(sorted(hovers[0]), sorted([reconnect, allocations]));
@@ -117,15 +134,30 @@ void app.whenReady().then(async () => {
 
     // ── A quick sweep over the sidebar prepares nothing. ──
     await js('window.viewSync.hovers.length=0');
-    const stops = await js<[number, number][]>(
-      `[...document.querySelectorAll('.workbench-sidebar [data-sidebar-destination], .saved-view-link')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.x+r.width/2),Math.round(r.y+r.height/2)]})`
-    );
-    for (const [sx, sy] of stops) {
-      move(sx, sy);
-      await sleep(30);
+    // Each stop is scrolled into view and read where it is then: a window a small screen clamps (the Windows runner)
+    // does not show the whole sidebar at once.
+    const stopSelector = `[...document.querySelectorAll('.workbench-sidebar [data-sidebar-destination], .saved-view-link')]`;
+    const stopCount = await js<number>(`${stopSelector}.length`);
+    const stopAt = (i: number) =>
+      js<[number, number] | null>(
+        `(()=>{const e=${stopSelector}[${i}];if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();const x=Math.round(r.x+r.width/2),y=Math.round(r.y+r.height/2);return x>=0&&y>=0&&x<innerWidth&&y<innerHeight?[x,y]:null})()`
+      );
+    // The rest timer is held (lib/use-view-sync.ts, __gnosisViewIntentClock), so each stop is entered, and waited for,
+    // without the time a slow runner takes counting as a rest. Moving on drops the stop's rest; leaving drops the last.
+    // Any rest still held is then run, so one that was not dropped shows in `hovers`.
+    await js('window.__gnosisViewIntentClock={pending:new Set(),scheduled:0};void 0');
+    for (let i = 0; i < stopCount; i++) {
+      const stop = await stopAt(i);
+      if (stop) await moveTo(stop[0], stop[1]);
     }
-    move(qx, qy);
-    await sleep(400);
+    const [lx, ly] = await center('.queue-toolbar h1');
+    await moveTo(lx, ly);
+    const sweep = await js<{ scheduled: number; pending: number }>(
+      '(()=>{const c=window.__gnosisViewIntentClock;delete window.__gnosisViewIntentClock;const pending=c.pending.size;for(const run of [...c.pending])run();return {scheduled:c.scheduled,pending}})()'
+    );
+    assert.ok(sweep.scheduled >= 2, `The sweep entered the views it passed: ${JSON.stringify(sweep)}`);
+    assert.equal(sweep.pending, 0, 'Moving on and leaving dropped every rest');
+    await waitSettled(win.webContents, 'view-sync');
     assert.deepEqual(await js('window.viewSync.hovers'), [], 'A fast sweep prepares nothing');
     console.log('[saved-view-sync] passed');
     app.exit(0);

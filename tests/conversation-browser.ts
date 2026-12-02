@@ -24,28 +24,54 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let n = 0; n < 300; n++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timeout: ${code}\n${errors.join('\n')}\n${await js<string>('document.body.innerText.slice(-3000)')}`);
   };
   const click = (label: string) =>
     js(`(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
+  /**
+   * Resizes the window (and zooms the page) and waits until the page has the size the window got. The size is read
+   * again on every poll: on X11 the window takes it later, and Electron first reports the old one, so a size read once
+   * could be the old size and pass at once. There (Linux CI, no window manager) the window gets the size asked for; a
+   * Windows or macOS screen may clamp it, and Electron reports the clamped size at once.
+   */
+  const sized = async (width: number, height: number, zoom = 1) => {
+    win.setContentSize(width, height);
+    if (win.webContents.getZoomFactor() !== zoom) win.webContents.setZoomFactor(zoom);
+    for (let i = 0; ; i++) {
+      const [w, h] = win.getContentSize();
+      const taken = process.platform !== 'linux' || (w === width && h === height);
+      if (taken && (await js<boolean>(`Math.abs(innerWidth-${w / zoom})<=1&&Math.abs(innerHeight-${h / zoom})<=1`))) return;
+      if (i >= 400) throw Error(`The page did not take ${width}×${height} at ${zoom}x: window ${w}×${h}, page ${await js<string>('innerWidth+"×"+innerHeight')}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  };
+  /** `sized`, then the timeline has measured its rows. */
+  const resize = async (width: number, height: number) => {
+    await sized(width, height);
+    await timeline();
+  };
+  /** The timeline has measured the rows on screen; a page without one has nothing to wait for. */
+  const timeline = async () => {
+    if (await js('!!document.querySelector(".feedback-timeline")')) await waitSettled(win.webContents, 'feedback-timeline');
+  };
   const capture = async (name: string, sizes: [number, number][], prepare?: () => Promise<unknown>) => {
     if (!shots) return;
     for (const [width, height] of sizes) {
-      win.setContentSize(width, height);
-      await sleep(300);
+      await resize(width, height);
       await prepare?.();
+      await timeline();
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         await js('document.fonts.ready');
-        await sleep(350);
         console.log(`FISHOT ${name}-${width}x${height}-${dark ? 'dark' : 'light'} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
       }
     }
     await js("document.documentElement.classList.remove('dark')");
-    win.setContentSize(1280, 800);
-    await sleep(250);
+    await resize(1280, 800);
   };
   const all: [number, number][] = [[1280, 800], [1600, 900], [760, 800]];
   try {
@@ -127,7 +153,6 @@ void app.whenReady().then(async () => {
       return {type:rows[0].dataset.entryType,feedbackTop:f.getBoundingClientRect().top,height:innerHeight,parts:{content:r('.pr-summary-content'),band:r('.conversation-band'),bar:r('.feedback-toolbar'),rows:rows.slice(0,4).map(e=>[e.dataset.entryType,Math.round(e.getBoundingClientRect().top),Math.round(e.getBoundingClientRect().height)])}}})()`);
     if (shots) {
       console.log(`FISHOT fold-check ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
-      await sleep(1000);
     }
     assert.equal(first.type, 'description', 'The timeline opens with the PR-opened event');
     // The description is its own section above the timeline's bar; the opened event is one line with no body (#418).
@@ -162,7 +187,7 @@ void app.whenReady().then(async () => {
     // Scrolled mid-timeline: the bar and the details column stay pinned.
     // Into the timeline, past the whole description, so the bar is pinned.
     await js("(()=>{const p=document.querySelector('[data-feedback-scroller]');p.scrollTop=0;p.scrollTop=document.querySelector('.feedback-timeline').getBoundingClientRect().top-p.getBoundingClientRect().top+300})()");
-    await sleep(200);
+    await timeline();
     const pinned = await js<{ page: number; bar: number; side: number }>("(()=>{const p=document.querySelector('[data-feedback-scroller]').getBoundingClientRect().top;return {page:p,bar:document.querySelector('.feedback-toolbar').getBoundingClientRect().top,side:document.querySelector('.conversation-side').getBoundingClientRect().top}})()");
     // The details column pins only beside the timeline. A window the screen clamps below 1100px (the 1024px Windows
     // runner) shows the details as a strip above it instead, which scrolls with the page (checked at 760px below).
@@ -170,13 +195,12 @@ void app.whenReady().then(async () => {
     assert.ok(Math.abs(pinned.bar - pinned.page) <= 12 && (!beside || Math.abs(pinned.side - pinned.page) <= 20), `Pinned while scrolling: ${JSON.stringify({ ...pinned, beside })}`);
     await capture('scrolled-pinned', [[1280, 800], [1600, 900]], () => js("(()=>{const p=document.querySelector('[data-feedback-scroller]');p.scrollTop=0;p.scrollTop=document.querySelector('.feedback-timeline').getBoundingClientRect().top-p.getBoundingClientRect().top+300})()"));
     // Narrow: the details become a strip above the timeline.
-    win.setContentSize(760, 800);
-    await sleep(300);
+    await resize(760, 800);
     const strip = await js<{ position: string; above: boolean; overflow: boolean }>("(()=>{const s=document.querySelector('.conversation-side'),m=document.querySelector('.conversation-main');return {position:getComputedStyle(s).position,above:s.getBoundingClientRect().bottom<=m.getBoundingClientRect().top+1,overflow:document.documentElement.scrollWidth>innerWidth||(()=>{const p=document.querySelector('[data-feedback-scroller]');return getComputedStyle(p).overflowX!=='hidden'&&p.scrollWidth>p.clientWidth+1})()}})()");
     const wide = await js<string>("(()=>{const p=document.querySelector('[data-feedback-scroller]');const r=p.getBoundingClientRect().right;return JSON.stringify([...p.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>r+1&&e.checkVisibility()).slice(0,6).map(e=>e.tagName+'.'+String(e.className).slice(0,50)+':'+Math.round(e.getBoundingClientRect().right)))})()");
     assert.ok(strip.position === 'static' && strip.above && !strip.overflow, `The details collapse to a strip at 760px: ${JSON.stringify(strip)} ${wide}`);
     await capture('narrow', [[760, 800]], () => js("document.querySelector('[data-feedback-scroller]').scrollTop=0"));
-    win.setContentSize(1280, 800);
+    await resize(1280, 800);
     // An old Feedback link opens Conversation at its thread.
     await js(`window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:{kind:'pr',pr:{host:'github.com',owner:'klang',repo:'engine',number:Number(window.singleUrl.split('/').pop())},tab:'feedback',threadId:'t-1'}}))`);
     await wait("document.querySelector('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [aria-selected=true]')?.textContent==='Summary' && document.querySelector('.workspace-panel[data-workspace-active=true] .feedback-entry[aria-current=true]')?.dataset.feedbackId==='t-1'");

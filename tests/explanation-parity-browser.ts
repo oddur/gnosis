@@ -82,6 +82,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 250) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
@@ -118,11 +119,10 @@ void app.whenReady().then(async () => {
   // come later on a busy runner, so a check made after input waits until the page has handled it.
   let sent = 0;
   const handled = () => wait(`window.__inputs>=${sent}`);
-  // Screenshots only (GNOSIS_PARITY_SHOTS): a pause for the theme to repaint before capturePage. No check reads after it.
+  // Screenshots only (GNOSIS_PARITY_SHOTS): the theme's fonts are in, and every diff on the page has landed its jumps.
   const settle = async () => {
-    await js(frames);
-    await sleep(200);
-    await js(frames);
+    await js('document.fonts.ready');
+    if (await js("!!window.__gnosisSettled?.checks.get('changes-jump')?.size")) await waitSettled(win.webContents, 'changes-jump');
   };
   const shots = !!process.env.GNOSIS_PARITY_SHOTS;
   const images = new Map<string, string>();

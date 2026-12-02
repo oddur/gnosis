@@ -27,6 +27,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 200) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(50);
     }
     throw Error(`Timed out: ${expression}`);
@@ -66,10 +67,9 @@ void app.whenReady().then(async () => {
   let width = 1280;
   let theme = 'light';
   const view = (name: string) => `${width}-${theme}-${name}`;
-  // Screenshots for review only: a short pause for the paint, with no check reading after it.
+  // Screenshots for review only, once the fonts are in; no check reads after them.
   const capture = async (name: string) => {
     await js('document.fonts.ready');
-    await sleep(200);
     fs.writeFileSync(path.join(shots, `${view(name)}.png`), (await win.webContents.capturePage()).toPNG());
   };
   // Real pointer input, so focus behaves as it does for a mouse user.
