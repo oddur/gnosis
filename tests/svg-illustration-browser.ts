@@ -35,10 +35,17 @@ void app.whenReady().then(async () => {
   const wait = async (condition: string) => {
     for (let i = 0; i < 160; i++) {
       if (await js(condition)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw Error('Timed out: ' + condition);
+    const state = await js(
+      "({count:document.querySelector('.mechanism-event-count')?.textContent,iframes:document.querySelectorAll('iframe').length,next:document.querySelector('[aria-label=\"Next illustration step\"]')?.disabled,screen:document.body.innerText.slice(0,1500)})"
+    ).catch(String);
+    throw Error(`Timed out: ${condition}\nState: ${JSON.stringify(state)}`);
   };
+  // No finite animation is still running; looping ones (spinners) never finish.
+  const still =
+    "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)";
   const click = async (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click();})()`
@@ -48,8 +55,9 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
+    // The page has its size, fonts and no transition in flight.
+    const [contentWidth, contentHeight] = win.getContentSize();
+    await wait(`innerWidth===${contentWidth} && innerHeight===${contentHeight} && document.fonts.status==='loaded' && ${still}`);
     const image = await within(`capturePage ${name}`, win.webContents.capturePage());
     fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };
@@ -59,6 +67,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < 160; i++) {
       const frames = win.webContents.mainFrame.frames.filter((f) => !f.detached);
       if (frames.length === 1 && frames[0].url === 'about:srcdoc') return frames[0];
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error('Timed out waiting for a single live illustration frame');
@@ -67,6 +76,22 @@ void app.whenReady().then(async () => {
     const frame = await inner();
     return within(`frame executeJavaScript ${code.slice(0, 120)}`, frame.executeJavaScript(code));
   };
+  /** Polls the illustration frame until `check` passes on what `code` returns. */
+  const waitInner = async (code: string, check: (value: unknown) => boolean, label: string) => {
+    let value: unknown;
+    for (let i = 0; i < 160; i++) {
+      value = await innerJs(code);
+      if (check(value)) return;
+      // timing-ok: poll
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw Error(`Timed out in the illustration frame: ${label}; last ${code} was ${String(value).slice(0, 500)}`);
+  };
+  /** The frame shows `svg` and has finished animating to it. */
+  const innerShows = (svg: unknown, label: string) =>
+    waitInner(`[document.querySelector('svg').outerHTML, ${still}]`, (v) => (v as [unknown, boolean])[0] === svg && (v as [unknown, boolean])[1], label);
+  const innerLeaves = (svg: unknown, label: string) =>
+    waitInner(`[document.querySelector('svg').outerHTML, ${still}]`, (v) => (v as [unknown, boolean])[0] !== svg && (v as [unknown, boolean])[1], label);
   try {
     await loadWorkbenchPage(win,
       'data:text/html,' + encodeURIComponent(buildSvgIllustrationDocument(SVG_MOTION_FIXTURE, 'capture-test'))
@@ -80,8 +105,7 @@ void app.whenReady().then(async () => {
         features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
       })
     );
-    await js('document.fonts.ready');
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    // The document listens for commands from the moment it draws, and a capture waits for fonts itself.
     const sample = async (transition: boolean) =>
       js<number>(`new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{removeEventListener('message',receive);reject(Error('Illustration capture timed out'));},10000);
@@ -119,7 +143,6 @@ void app.whenReady().then(async () => {
     for (const result of generated) {
       await click(result.title);
       await wait("!!document.querySelector('.svg-illustration iframe')");
-      await new Promise((r) => setTimeout(r, 200));
       assert.equal(await js("document.querySelector('iframe').getAttribute('sandbox')"), 'allow-scripts');
       assert.equal(await js("document.querySelector('iframe').contentDocument"), null, 'opaque origin');
       for (const dark of [false, true]) {
@@ -145,12 +168,10 @@ void app.whenReady().then(async () => {
         await wait('!document.querySelector(\'[aria-label="Next illustration step"]\').disabled');
         const initial = await innerJs("document.querySelector('svg').outerHTML");
         await click('Next illustration step');
-        await new Promise((r) => setTimeout(r, 550));
+        await innerLeaves(initial, 'the next step replaces the first frame');
         await capture(`${result.id}-next`);
-        assert.notEqual(await innerJs("document.querySelector('svg').outerHTML"), initial);
         await click('Previous illustration step');
-        await new Promise((r) => setTimeout(r, 550));
-        assert.equal(await innerJs("document.querySelector('svg').outerHTML"), initial);
+        await innerShows(initial, 'the previous step shows the first frame again');
         await click('Play illustration');
         await wait("document.querySelector('.svg-illustration .mechanism-event-count').textContent.startsWith('2 /')");
         await click('Pause illustration');
@@ -185,11 +206,11 @@ void app.whenReady().then(async () => {
     await wait('!!document.querySelector(\'[aria-label="Next illustration step"]:not(:disabled)\')');
     const original = await innerJs("document.querySelector('svg').outerHTML");
     await click('Next illustration step');
-    await new Promise((r) => setTimeout(r, 600));
-    assert.equal(await js("document.querySelector('.mechanism-event-count').textContent"), '2 / 3');
-    assert.match(
-      String(await innerJs("document.querySelector('[data-motion-id]').getAttribute('transform')")),
-      /260/
+    await wait("document.querySelector('.mechanism-event-count').textContent==='2 / 3'");
+    await waitInner(
+      `[document.querySelector('[data-motion-id]').getAttribute('transform'), ${still}]`,
+      (v) => /260/.test(String((v as [unknown, boolean])[0])) && (v as [unknown, boolean])[1],
+      'the second step moves the shape to 260'
     );
     await capture('motion-next');
     // Lose the expanded frame's first 'ready' announcement, as when it arrives before the player
@@ -203,8 +224,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.__droppedReady'), 1, 'a ready announcement was dropped');
     assert.equal(await js("document.querySelector('.mechanism-event-count').textContent"), '2 / 3');
     await click('Previous illustration step');
-    await new Promise((r) => setTimeout(r, 600));
-    assert.equal(await innerJs("document.querySelector('svg').outerHTML"), original);
+    await innerShows(original, 'the previous step shows the first frame again');
     await click('Play illustration');
     await wait("document.querySelector('.mechanism-event-count').textContent==='2 / 3'");
     await click('Pause illustration');
@@ -212,19 +232,41 @@ void app.whenReady().then(async () => {
       `(()=>{const select=document.querySelector('[aria-label="Illustration scenario"]');select.value='1';select.dispatchEvent(new Event('change',{bubbles:true}));})()`
     );
     assert.equal(await js("document.querySelector('.mechanism-event-count').textContent"), '1 / 3');
-    assert.match(
-      String(await innerJs("document.querySelector('[data-motion-id]').getAttribute('transform')")),
-      /460/
+    // The frame hears of the new scenario by message.
+    await waitInner(
+      "document.querySelector('[data-motion-id]').getAttribute('transform')",
+      (v) => /460/.test(String(v)),
+      'the second scenario starts at 460'
     );
 
+    // The illustration frame runs in its own process, which the page's emulation does not reach (CI showed its
+    // matchMedia still false). Attach to the frame's target and emulate there too.
+    const frameSessions: string[] = [];
+    win.webContents.debugger.on('message', (_event, method: string, params: { sessionId?: string; targetInfo?: { type?: string } }) => {
+      if (method === 'Target.attachedToTarget' && params.targetInfo?.type === 'iframe' && params.sessionId)
+        frameSessions.push(params.sessionId);
+    });
     await within(
-      'Emulation.setEmulatedMedia reduce',
-      win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+      'Target.setAutoAttach',
+      win.webContents.debugger.sendCommand('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
       })
     );
-    await new Promise((r) => setTimeout(r, 200));
+    const reduce = { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] };
+    await within('Emulation.setEmulatedMedia reduce', win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', reduce));
+    for (const session of frameSessions)
+      await within(
+        'Emulation.setEmulatedMedia reduce in the frame',
+        win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', reduce, session)
+      );
+    // The frame reads the preference when it draws the next step.
+    await waitInner("matchMedia('(prefers-reduced-motion: reduce)').matches", (v) => v === true, `the frame prefers reduced motion (frame sessions: ${frameSessions.length})`);
+    const beforeReduced = await innerJs("document.querySelector('svg').outerHTML");
     await click('Next illustration step');
+    // The step has drawn (it arrives by message), and drew without animating.
+    await waitInner("document.querySelector('svg').outerHTML", (v) => v !== beforeReduced, 'the next step draws');
     assert.equal(await innerJs('document.getAnimations().length'), 0);
     win.webContents.debugger.detach();
     console.log('SVG illustration browser checks passed. Captures: ' + dir);

@@ -5,7 +5,8 @@ import { Button } from './ui/button';
 import type { DiagramEntityBounds, DiagramExploration } from '../lib/diagram-exploration';
 import '@xyflow/react/dist/style.css';
 import './diagram-explorer.css';
-import { settledObserver } from '../lib/resize-activity';
+import { isResizing, settledObserver } from '../lib/resize-activity';
+import { registerSettled } from '../lib/test-settled';
 
 type DrawingNode = Node<{ drawing: ReactNode }, 'drawing'>;
 type EntityNode = Node<{ label: string; active: boolean; select: () => void }, 'entity'>;
@@ -52,15 +53,34 @@ export function DiagramExplorer({
   const [flow, setFlow] = useState<ReactFlowInstance<DiagramNode>>();
   const canvas = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!flow || !canvas.current) return;
+    const element = canvas.current;
+    if (!flow || !element) return;
     let frame = 0;
+    /** The canvas size the last fit was made for. */
+    let fitted = '';
+    const size = () => `${element.clientWidth}x${element.clientHeight}`;
     // Fit once the window resize settles, instead of animating the view on every step of a drag.
     const observer = settledObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => void flow.fitView({ padding: 0.12, maxZoom: 1.5 }));
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        fitted = size();
+        void flow.fitView({ padding: 0.12, maxZoom: 1.5 });
+      });
     });
-    observer.observe(canvas.current);
+    observer.observe(element);
+    // For the browser checks: the view has been fitted to the canvas as it is now.
+    const unregister = registerSettled('diagram-explorer', () =>
+      isResizing()
+        ? 'the window is still resizing'
+        : frame
+          ? 'a fit is about to run'
+          : fitted !== size()
+            ? `fitted for ${fitted || 'nothing yet'}, the canvas is ${size()}`
+            : true
+    );
     return () => {
+      unregister();
       observer.disconnect();
       cancelAnimationFrame(frame);
     };

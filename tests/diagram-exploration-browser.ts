@@ -6,6 +6,7 @@ import { EXPLORATION_FIXTURE } from './fixtures/diagram-exploration';
 import generated from './fixtures/architecture-generated.json';
 import { normalizeSvgIllustration } from '../lib/svg-illustration';
 import { validateSvgIllustrationInBrowser } from '../src/explainer-validation';
+import { waitSettled } from './workbench-ready';
 
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -14,14 +15,29 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
-  const js = <T = unknown>(code: string): Promise<T> => win.webContents.executeJavaScript(code) as Promise<T>;
+  // A script that throws only says "Script failed to execute"; name it.
+  const js = <T = unknown>(code: string): Promise<T> =>
+    (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => {
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nScript: ${code.slice(0, 400)}`);
+    });
   const wait = async (condition: string) => {
     for (let i = 0; i < 180; i++) {
       if (await js(condition)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw Error('Timed out: ' + condition);
+    const state = await js(
+      "({inspector:document.querySelector('.diagram-inspector h3')?.textContent,targets:document.querySelectorAll('.diagram-entity-target').length,dialog:!!document.querySelector('[role=dialog]'),focus:document.activeElement?.outerHTML.slice(0,200),hasFocus:document.hasFocus(),size:[innerWidth,innerHeight],running:document.getAnimations().filter(a=>a.playState==='running').length,body:document.body.innerText.slice(0,1500)})"
+    ).catch((error: unknown) => String(error));
+    throw Error(`Timed out: ${condition}\n${JSON.stringify(state)}`);
   };
+  /** Fonts loaded and no transition still running (an endless spinner does not count). */
+  const painted = () =>
+    wait(
+      "document.fonts.status==='loaded'&&document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
+  /** Sent keys count as handled once the page has seen their keyup. */
+  const keyups = () => js<number>('window.__keyups??0');
   const click = (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click();})()`
@@ -29,8 +45,7 @@ void app.whenReady().then(async () => {
   const dir = path.resolve('.impeccable/review/diagram-exploration');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 350));
+    await painted();
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   const base = (process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'mechanisms.html');
@@ -54,15 +69,24 @@ void app.whenReady().then(async () => {
     await assert.rejects(() => validateSvgIllustrationInBrowser(missing), /exactly one/);
     await win.loadURL(base + '?exploration-fixture');
     await wait("!!document.querySelector('.svg-illustration iframe')");
-    await new Promise((r) => setTimeout(r, 600));
-    const inner = win.webContents.mainFrame.frames.find((f) => f.url === 'about:srcdoc');
-    assert.ok(inner);
-    await inner.executeJavaScript(
-      `document.querySelector('[data-entity-id="cache"]').dispatchEvent(new MouseEvent('click',{bubbles:true}))`
-    );
-    await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Revision cache'");
+    await js("addEventListener('keyup',()=>{window.__keyups=(window.__keyups??0)+1},true)");
+    // The drawing listens for clicks once its script has run. Clicking again selects the same entity, so click until
+    // the selection shows.
+    const cache = `document.querySelector('[data-entity-id="cache"]')?.dispatchEvent(new MouseEvent('click',{bubbles:true}))`;
+    for (let i = 0; ; i++) {
+      const inner = win.webContents.mainFrame.frames.find((f) => f.url === 'about:srcdoc');
+      // A frame that is still loading may refuse the script; the loop tries again.
+      if (inner) await inner.executeJavaScript(cache).catch(() => undefined);
+      if (await js("document.querySelector('.diagram-inspector h3')?.textContent==='Revision cache'")) break;
+      if (i >= 180) await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Revision cache'");
+      // timing-ok: poll
+      await new Promise((r) => setTimeout(r, 50));
+    }
     await click('Explore diagram');
     await wait("document.querySelectorAll('.diagram-entity-target').length===3");
+    // The view fits the canvas in a frame after the canvas is measured (and after a window resize settles); where the
+    // test clicks below is only right once that fit has run.
+    await waitSettled(win.webContents, 'diagram-explorer');
     await capture('fixture-expanded');
     const before = await js(
       "[...document.querySelectorAll('.react-flow__node-entity')].map(n=>[n.style.transform,n.style.width,n.style.height])"
@@ -70,9 +94,20 @@ void app.whenReady().then(async () => {
     const target = await js<{ x: number; y: number }>(
       `(()=>{const r=document.querySelector('[aria-label="Inspect Review"]').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`
     );
+    await js(
+      `window.lastPointerDown=null;addEventListener('pointerdown',e=>{window.lastPointerDown=[e.clientX,e.clientY,e.target.outerHTML.slice(0,200)]},{capture:true,once:true})`
+    );
     win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...target });
     win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...target });
-    await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Review'");
+    await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Review'").catch(
+      async (error: unknown) => {
+        // Where the click went, and where Review is now.
+        const state = await js(
+          `JSON.stringify({clicked:${JSON.stringify(target)},pointerDown:window.lastPointerDown,review:document.querySelector('[aria-label="Inspect Review"]')?.getBoundingClientRect(),at:document.elementFromPoint(${target.x},${target.y})?.outerHTML.slice(0,200),settled:window.__gnosisSettled?.settled('diagram-explorer')})`
+        ).catch(String);
+        throw Error(`${(error as Error).message}\n${String(state)}`);
+      }
+    );
     await wait("[...document.querySelectorAll('.react-flow__node-entity')].every(n=>n.style.visibility==='visible')");
     await click('Inspect connection: Read file');
     await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Read file'");
@@ -88,14 +123,17 @@ void app.whenReady().then(async () => {
     await click('Explore diagram');
     await wait("document.querySelectorAll('.diagram-entity-target').length===3");
     win.focus();
-    await new Promise((r) => setTimeout(r, 300));
+    await wait('document.hasFocus()');
     await js(`document.querySelector('[aria-label="Inspect Preloader"]').focus()`);
     assert.equal(await js("document.activeElement?.getAttribute('aria-label')"), 'Inspect Preloader');
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
     await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Preloader'");
+    const beforeBackspace = await keyups();
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Backspace' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' });
+    // Backspace has been handled (its keydown ran first) and left the diagram as it was.
+    await wait(`(window.__keyups??0)>${beforeBackspace}`);
     assert.equal(await js("document.querySelectorAll('.diagram-entity-target').length"), 3);
     await click('Zoom in');
     await click('Fit diagram');
@@ -104,7 +142,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('fixture-overview-dark');
     win.setSize(620, 850);
-    await new Promise((r) => setTimeout(r, 500));
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('fixture-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setSize(1280, 900);
@@ -122,11 +160,15 @@ void app.whenReady().then(async () => {
         )) >= 3,
         'Source uses syntax colors'
       );
-      await new Promise((r) => setTimeout(r, 800));
       await capture(result.id + '-inline-light');
       await click(scene.exploration ? 'Explore diagram' : 'Expand illustration');
       await wait("!!document.querySelector('[role=dialog] iframe')");
-      await new Promise((r) => setTimeout(r, 800));
+      // The explorer shows its entities once the drawing reported where they are; then the dialog stops moving.
+      if (scene.exploration)
+        await wait(
+          "(n=>n.length>0&&n.every(e=>e.style.visibility==='visible'))([...document.querySelectorAll('.react-flow__node-entity')])"
+        );
+      await painted();
       const drawingSize = await js<{ drawing: number; frame: number }>(
         `(()=>{const drawing=document.querySelector('.react-flow__node-drawing'),frame=document.querySelector('[role=dialog] iframe');return {drawing:drawing?.getBoundingClientRect().height??0,frame:frame.getBoundingClientRect().height};})()`
       );

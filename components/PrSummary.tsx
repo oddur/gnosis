@@ -1,4 +1,5 @@
 import { hasVisibleNavigationOverlay } from '../lib/workspace-navigation';
+import { registerSettled } from '../lib/test-settled';
 import { TriageBar } from './TriageBar';
 import { feedbackCodeContext, type FeedbackRequest, type ResponseIntent } from '../lib/feedback';
 import { PrFeedbackView } from './PrFeedbackView';
@@ -521,11 +522,19 @@ function PrSummaryContent({
   useLayoutEffect(() => {
     const element = page.current;
     if (!element || tab !== 'summary') return;
-    const measure = () => element.style.setProperty('--scrollbar-gutter', `${element.offsetWidth - element.clientWidth}px`);
+    const gutter = () => `${element.offsetWidth - element.clientWidth}px`;
+    const measure = () => element.style.setProperty('--scrollbar-gutter', gutter());
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    const unsettled = registerSettled('pr-header', () => {
+      const shown = element.style.getPropertyValue('--scrollbar-gutter');
+      return !element.isConnected || shown === gutter() ? true : `the scrollbar gutter is ${shown}, not ${gutter()}`;
+    });
+    return () => {
+      observer.disconnect();
+      unsettled();
+    };
   }, [tab]);
   useLayoutEffect(() => {
     const element = page.current;
@@ -1066,33 +1075,51 @@ function useCollapsedActions(row: RefObject<HTMLDivElement | null>, key: string)
   useLayoutEffect(() => {
     const element = row.current;
     if (!element) return;
-    const measure = () => {
+    /** The collapse the header's widths call for, and the widths to remember. Reads only. */
+    const wanted = (): { level: 0 | 1 | 2; widths: typeof widths.current } => {
       const actions = element.querySelector<HTMLElement>('.pr-header-actions');
       const tabs = element.querySelector<HTMLElement>('.pr-overview-tabs');
-      if (!actions || !tabs) {
-        setCollapse(0);
-        return;
-      }
+      if (!actions || !tabs) return { level: 0, widths: widths.current };
       const actionGap = parseFloat(getComputedStyle(actions).columnGap) || 0;
       const room = (level: '1' | '2') =>
         [...actions.querySelectorAll<HTMLElement>(`[data-collapse-at="${level}"]`)].reduce((total, part) => total + part.offsetWidth + actionGap, 0);
       // With every action showing, read each group's width. Collapsed, the visible part is measured again and the
       // groups in ⋯ keep their last width, so a label that changes while collapsed still counts.
       const level = Number(actions.dataset.collapse ?? 0);
-      if (level === 0) widths.current = { full: actions.scrollWidth, 1: room('1'), 2: room('2') };
-      else widths.current.full = actions.scrollWidth + widths.current[1] + (level > 1 ? widths.current[2] : 0);
-      const { full, 1: first } = widths.current;
+      const known = widths.current;
+      const next =
+        level === 0
+          ? { full: actions.scrollWidth, 1: room('1'), 2: room('2') }
+          : { ...known, full: actions.scrollWidth + known[1] + (level > 1 ? known[2] : 0) };
+      const { full, 1: first } = next;
       const gap = parseFloat(getComputedStyle(tabs).columnGap) || 0;
       const tabsWidth = [...tabs.children].reduce((total, tab) => total + (tab as HTMLElement).offsetWidth + gap, 0);
       const available = element.clientWidth - (element.querySelector<HTMLElement>('.stack-scope-bar')?.offsetWidth ?? 0) - tabsWidth - 32;
-      setCollapse(full <= available ? 0 : full - first <= available ? 1 : 2);
+      return { level: full <= available ? 0 : full - first <= available ? 1 : 2, widths: next };
+    };
+    const measure = () => {
+      const { level, widths: next } = wanted();
+      widths.current = next;
+      setCollapse(level);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     const actions = element.querySelector('.pr-header-actions');
     if (actions) observer.observe(actions);
-    return () => observer.disconnect();
+    // Browser checks read the header once it shows the collapse its widths call for (lib/test-settled.ts).
+    const unsettled = registerSettled('pr-header', () => {
+      const shown = element.querySelector<HTMLElement>('.pr-header-actions');
+      if (!element.isConnected || !element.checkVisibility() || !shown) return true;
+      if (document.fonts.status !== 'loaded') return 'fonts are still loading';
+      const level = Number(shown.dataset.collapse ?? 0);
+      const want = wanted().level;
+      return level === want ? true : `the header shows collapse ${level}; its widths call for ${want}`;
+    });
+    return () => {
+      observer.disconnect();
+      unsettled();
+    };
   }, [key]);
   // The groups in ⋯ keep the width they had when they last showed. Measured before the interface font had loaded, in
   // a wider fallback, they read too wide, and the header could stay collapsed in a window wide enough for every

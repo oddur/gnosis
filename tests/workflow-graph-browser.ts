@@ -7,7 +7,7 @@ import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { expectedCurrent, supersededWorkflows } from './fixtures/superseded-runs';
 app.disableHardwareAcceleration();
 void app
@@ -35,15 +35,19 @@ void app
       const end = Date.now() + 60000;
       while (Date.now() < end) {
         if (await js(code)) return;
+        // timing-ok: poll
         await new Promise((r) => setTimeout(r, 80));
       }
-      await capture('failure').catch(() => {});
+      await capture('failure', false).catch(() => {});
       console.log(
         await js(
           "[...document.querySelectorAll('.workflow-canvas,.react-flow,.react-flow__viewport,.react-flow__node')].map(n=>({class:n.className,bounds:n.getBoundingClientRect().toJSON(),style:n.getAttribute('style')}))"
         )
       );
-      throw Error('Timed out: ' + code + '\n' + (await js('document.body.innerText')) + '\n' + errors.join('\n'));
+      const counts = await js<string>(
+        "JSON.stringify({renders:window.__renderCounts,counting:window.__countRenders,durations:[...document.querySelectorAll('[data-id] .workflow-job-duration')].map(e=>e.closest('[data-id]').dataset.id+'='+e.textContent)})"
+      );
+      throw Error('Timed out: ' + code + '\n' + counts + '\n' + (await js('document.body.innerText')) + '\n' + errors.join('\n'));
     };
     const click = (text: string) =>
       js(
@@ -61,25 +65,18 @@ void app
       }
     };
     /**
-     * Waits until `code` reads the same over several frames in a row: the graph's layout or framing has stopped moving
-     * (a resize refit, a fit animation), so what is read next is where it came to rest, not a step on the way.
+     * Waits until the graph says it has come to rest (components/WorkflowGraph.tsx): its viewport is placed for this
+     * workflow at the canvas's current size, after any resize refit, and every node is drawn. What is read next is
+     * where it came to rest, not a step on the way.
      */
-    const steady = async (code: string, frames = 4) => {
-      const end = Date.now() + 15000;
-      let last: unknown = await js(code);
-      let same = 0;
-      while (same < frames) {
-        if (Date.now() > end) throw Error(`Never steady: ${code}: ${JSON.stringify(last)}\n${errors.join('\n')}`);
-        await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
-        const next: unknown = await js(code);
-        same = JSON.stringify(next) === JSON.stringify(last) ? same + 1 : 0;
-        last = next;
-      }
-    };
-    const viewportTransform = `document.querySelector('.react-flow__viewport')?.style.transform`;
-    const graphLayout = `[${viewportTransform},...[...document.querySelectorAll('.react-flow__node')].map(n=>n.style.transform)]`;
-    const capture = async (name: string) => {
-      await new Promise((r) => setTimeout(r, 500));
+    const graphSettled = () => waitSettled(win.webContents, 'workflow-graph');
+    /** Fonts loaded and no transition still running (an endless spinner does not count), so a screenshot shows the end state. */
+    const painted = () =>
+      wait(
+        "document.fonts.status==='loaded'&&document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+      );
+    const capture = async (name: string, settle = true) => {
+      if (settle) await painted();
       const dir = path.resolve('.impeccable/review/workflow-graph');
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
@@ -227,7 +224,7 @@ void app
       await capture('wide-toolbar-light');
       win.setContentSize(1280, 800);
       await wait(`innerWidth===1280`);
-      await steady(graphLayout);
+      await graphSettled();
       const positions = await js("[...document.querySelectorAll('.react-flow__node')].map(n=>n.style.transform)");
       const viewport = await js("document.querySelector('.react-flow__viewport').style.transform");
       await js('document.querySelector(\'[aria-label="Refresh checks"]\').click()');
@@ -361,7 +358,7 @@ void app
       await js(`document.querySelector('[aria-label="Close job details"]').click()`);
       await js(`document.querySelector('[aria-label="Expand Platform tests"]')?.click()`);
       await wait(`document.querySelectorAll('.workflow-job').length===5`);
-      await steady(graphLayout);
+      await graphSettled();
       const rememberedViewport = await js(`document.querySelector('.react-flow__viewport').style.transform`);
       await click('List');
       await click('Graph');
@@ -439,10 +436,18 @@ void app
       await capture('routing-fanin-dark');
       await js(`document.querySelector('.workflow-job-open[aria-label="build-macos: Passed"]').focus()`);
       await wait("[...document.querySelectorAll('.react-flow__edge-path')].some(e=>e.style.opacity==='0.18')");
-      await js(
-        `(()=>{const card=document.querySelector('.workflow-job-open[aria-label="build-macos: Passed"]').closest('.workflow-job');card.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,relatedTarget:document.body}));card.dispatchEvent(new MouseEvent('mouseout',{bubbles:true,relatedTarget:document.body}));})()`
-      );
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // The pointer enters and then leaves the focused card. Each changes the graph's hover state, so each is waited
+      // for as a graph render (lib/render-count.ts) before the next step.
+      const graphRenders = () => js<number>('window.__renderCounts?.WorkflowGraphView ?? 0');
+      await js('window.__renderCounts={};window.__countRenders=true');
+      for (const type of ['mouseover', 'mouseout']) {
+        const before = await graphRenders();
+        await js(
+          `document.querySelector('.workflow-job-open[aria-label="build-macos: Passed"]').closest('.workflow-job').dispatchEvent(new MouseEvent('${type}',{bubbles:true,relatedTarget:document.body}))`
+        );
+        await wait(`(window.__renderCounts?.WorkflowGraphView ?? 0)>${before}`);
+      }
+      await js('window.__countRenders=false');
       assert.ok(
         await js("[...document.querySelectorAll('.react-flow__edge-path')].some(e=>e.style.opacity==='0.18')"),
         'Keyboard focus preserves tracing after the pointer leaves'
@@ -496,18 +501,20 @@ void app
       );
       await wait("document.querySelectorAll('.workflow-job').length===23");
       // A running job's elapsed time ticks every second; only its duration label re-renders, not the graph or cards.
-      const runningDuration = `document.querySelector('[data-id="build-macos"] .workflow-job-duration')?.textContent ?? ''`;
+      const runningDuration = `(document.querySelector('[data-id="build-macos"] .workflow-job-duration')?.textContent ?? '')`;
       await wait(`!document.querySelector('.workflow-updating .animate-spin') && /\\d+s$/.test(${runningDuration})`);
       // Counting starts once the new graph has come to rest, so only the tick's renders are counted.
-      await steady(graphLayout);
+      await graphSettled();
       const durationBefore = await js<string>(runningDuration);
       await js('window.__renderCounts={};window.__countRenders=true');
-      await new Promise((resolve) => setTimeout(resolve, 3200));
+      // Counted over two ticks of the clock: the duration label has rendered twice and shows a new time.
+      await wait(
+        `(window.__renderCounts.WorkflowDuration??0)>=2 && /\\d+s$/.test(${runningDuration}) && ${runningDuration}!==${JSON.stringify(durationBefore)}`
+      );
       const tickRenders = await js<Partial<Record<string, number>>>(
         'window.__countRenders=false;window.__renderCounts'
       );
-      console.log('Workflow graph renders over 3 s of a running job:', JSON.stringify(tickRenders));
-      assert.notEqual(await js<string>(runningDuration), durationBefore, 'The running job duration keeps ticking');
+      console.log('Workflow graph renders over two ticks of a running job:', JSON.stringify(tickRenders));
       assert.ok((tickRenders.WorkflowDuration ?? 0) >= 2, 'The duration label re-renders each second');
       assert.equal(tickRenders.WorkflowGraphView ?? 0, 0, 'Clock ticks do not re-render the graph');
       assert.equal(tickRenders.WorkflowJobCard ?? 0, 0, 'Clock ticks do not re-render job cards');
@@ -701,7 +708,8 @@ void app
       await wait(
         `document.querySelector('.workflow-active-run').textContent==='Publish Gameplay gRPC Client Packages'`
       );
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Sampled until the graph has come to rest: a later recenter would be a refit still pending.
+      await graphSettled();
       await js(`window.samplingWorkflowSwitch=false;window.workflowSwitchObserver.disconnect()`);
       assert.equal(
         await js(`window.workflowSwitchFlashes`),
@@ -719,7 +727,7 @@ void app
       );
       // A visited workflow restores the user's framing instead of fitting again.
       await click('Fit entire workflow');
-      await steady(viewportTransform);
+      await graphSettled();
       const savedWorkflowViewport = await js(`document.querySelector('.react-flow__viewport').style.transform`);
       await js(
         `[...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Build and test').click()`
@@ -732,13 +740,13 @@ void app
         `document.querySelector('.workflow-active-run').textContent==='Publish Gameplay gRPC Client Packages'`
       );
       // Read once the framing has come to rest: a fit would come to rest elsewhere.
-      await steady(viewportTransform);
+      await graphSettled();
       assert.equal(await js(`document.querySelector('.react-flow__viewport').style.transform`), savedWorkflowViewport);
       // A slow selection keeps the current graph visible; a later selection wins.
       await js(`(()=>{
         const read=window.electronAPI.getWorkflowGraph;
         window.electronAPI.getWorkflowGraph=async(...args)=>{
-          if(args[0].runId===11){await new Promise(resolve=>{window.releaseWorkflowSwitch=resolve});const graph=await read(...args);window.releasedWorkflowSwitch=true;return graph;}
+          if(args[0].runId===11&&!window.releaseWorkflowSwitch){await new Promise(resolve=>{window.releaseWorkflowSwitch=resolve});const graph=await read(...args);setTimeout(()=>{window.releasedWorkflowSwitch=true});return graph;}
           return read(...args);
         };
         [...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Check LFS Issues').click();
@@ -758,9 +766,10 @@ void app
       );
       await wait(`document.querySelector('.workflow-active-run').textContent==='Seed Test Pipeline'`);
       await js(`window.releaseWorkflowSwitch()`);
-      // The slow answer has come back; it must not take over. Read after the app has had frames to apply it.
+      // The slow answer has come back; it must not take over. The graph counts its reads until each is handled and a
+      // live one has rendered (components/WorkflowGraph.tsx), so once it settles the answer has had its effect.
       await wait(`window.releasedWorkflowSwitch===true`);
-      await steady(`document.querySelector('.workflow-active-run').textContent`);
+      await graphSettled();
       assert.equal(await js(`document.querySelector('.workflow-active-run').textContent`), 'Seed Test Pipeline');
       await js(
         `[...document.querySelectorAll('.workflow-run-option')].find(n=>n.querySelector('strong').textContent==='Publish Gameplay gRPC Client Packages').click()`

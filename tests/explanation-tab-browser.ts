@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,15 +15,24 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw Error(`Timed out: ${expression}`);
+    // The state the timeout leaves, so the CI log alone explains it.
+    const state = await js(`(()=>{const member=window.largeExplanationMember;return {
+      status:[...document.querySelectorAll('.explanation-status')].map(e=>e.textContent),
+      tab:document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent,
+      changedFileCount:member?.changedFileCount,starts:window.starts,loads:window.loads,
+      text:document.body.innerText.slice(0,3000)}})()`).catch((error: unknown) => String(error));
+    throw Error(`Timed out: ${expression}\n${JSON.stringify(state, null, 2)}`);
   };
   const click = async (label: string) => {
+    await wait(
+      `[...document.querySelectorAll('button')].some(b=>b.checkVisibility({visibilityProperty:true})&&b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`
+    );
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 40));
   };
   const shots = path.resolve('.impeccable/review/explanation');
   fs.mkdirSync(shots, { recursive: true });
@@ -32,14 +41,17 @@ void app.whenReady().then(async () => {
     win.show();
     win.focus();
     await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
+    // Nothing mid-transition (looping spinners aside), so the shot shows the state it is named for.
+    await wait(
+      "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
     fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
     await waitForWorkbenchQueue(win.webContents);
     await js(
-      `window.starts=0;window.loads=0;const start=window.electronAPI.startReview,load=window.electronAPI.loadReview;window.electronAPI.startReview=(...a)=>{window.starts++;return start(...a)};window.electronAPI.loadReview=(...a)=>{window.loads++;return load(...a)};window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0;`
+      `window.starts=0;window.loads=0;const start=window.electronAPI.startReview,load=window.electronAPI.loadReview;window.electronAPI.startReview=(...a)=>{window.starts++;return start(...a)};window.electronAPI.loadReview=(...a)=>{window.loads++;return load(...a)};window.notifyQueue=()=>window.dispatchEvent(new CustomEvent('fixture-workbench-change'));window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -64,7 +76,7 @@ void app.whenReady().then(async () => {
       const q=await window.electronAPI.workbenchQueue();
       window.largeExplanationMember=q.items.find(i=>i.subject.title.includes('Fix reconnect')).subject.members[0];
       window.originalFileCount=window.largeExplanationMember.changedFileCount;
-      window.largeExplanationMember.changedFileCount=3237;
+      window.largeExplanationMember.changedFileCount=3237;window.notifyQueue();
     })()`);
     await wait("document.querySelector('.explanation-status')?.textContent.includes('3,000-file limit')");
     // Too large to explain: the form gives way to the disabled button, so nothing loads its inventory.
@@ -75,7 +87,7 @@ void app.whenReady().then(async () => {
     );
     assert.equal(await js('window.starts'), 0, 'Explain the limit before starting a job');
     await capture('large-pr-limit');
-    await js('window.largeExplanationMember.changedFileCount=window.originalFileCount');
+    await js('window.largeExplanationMember.changedFileCount=window.originalFileCount;window.notifyQueue()');
     await wait("!document.querySelector('.explanation-status')");
     // A start from the form that fails: the form keeps it, with one error and no page notice.
     await wait("!!document.querySelector('.explanation-setup-inline .explanation-setup-footer')");
@@ -85,7 +97,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("!!document.querySelector('.explanation-status')"), false);
     assert.equal(await js('window.starts'), 0);
     await js(
-      `(async()=>{const q=await window.electronAPI.workbenchQueue();q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-first-review',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',savedAt:new Date().toISOString()};})()`
+      `(async()=>{const q=await window.electronAPI.workbenchQueue();q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-first-review',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',savedAt:new Date().toISOString()};window.notifyQueue();})()`
     );
     await wait("document.querySelector('.explanation-status')?.textContent.includes('Try generating it again')");
     // A failed build (here after the form's failed start) shows the page notice only, not the form beside it.
@@ -108,7 +120,7 @@ void app.whenReady().then(async () => {
       window.emit=(...events)=>{for(const e of events){window.buildState=window.progressModel.reduceExplanationProgress(window.buildState,e);if(e.type==='phase')window.generationTask.detail=e.phase}window.generationTask.steps=window.progressModel.explanationSteps(window.buildState);window.generationTask.updatedAt=new Date().toISOString();window.generationListeners.forEach(f=>f())};
       window.electronAPI.listActivity=async()=>[{...window.generationTask,reviewId:'different-review',detail:'Wrong review',steps:undefined},structuredClone(window.generationTask)];
       const q=await window.electronAPI.workbenchQueue();
-      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'first-generation',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'generating',savedAt:new Date().toISOString()};
+      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'first-generation',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'generating',savedAt:new Date().toISOString()};window.notifyQueue();
     })()`);
     // A task without structured steps still renders rows from its single progress line.
     await wait(
@@ -223,7 +235,7 @@ void app.whenReady().then(async () => {
       Object.assign(window.generationTask,{status:'failed',canCancel:false,canRetry:true,detail:'1 of 2 topics saved.',updatedAt:new Date().toISOString()});
       window.retries=[];window.originalActivityAction=window.electronAPI.activityAction;window.electronAPI.activityAction=async(id,action)=>{window.retries.push(id+':'+action)};
       const q=await window.electronAPI.workbenchQueue();
-      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-build',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',error:'1 of 2 topics saved.',savedAt:new Date().toISOString()};
+      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-build',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',error:'1 of 2 topics saved.',savedAt:new Date().toISOString()};window.notifyQueue();
     })()`);
     await wait("!!document.querySelector('.explanation-build[data-status=failed]')");
     assert.match(
@@ -246,7 +258,7 @@ void app.whenReady().then(async () => {
       window.electronAPI.activityAction=window.originalActivityAction;
       window.buildState=window.firstState;window.generationTask=window.firstTask;
       const q=await window.electronAPI.workbenchQueue();
-      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'first-generation',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'generating',savedAt:new Date().toISOString()};
+      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'first-generation',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'generating',savedAt:new Date().toISOString()};window.notifyQueue();
       window.emit();
     })()`);
     await wait("document.querySelectorAll('.explanation-generating .task-subrows .task-row[data-status=failed]').length===1 && !document.querySelector('.explanation-build[data-status=failed]')");
@@ -285,14 +297,14 @@ void app.whenReady().then(async () => {
       window.emit({type:'finish',status:'completed'});
       window.generationTask.status='completed';
       const q=await window.electronAPI.workbenchQueue();
-      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review.status='completed';
+      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review.status='completed';window.notifyQueue();
     })()`);
     await wait("!document.querySelector('.draft-topic') && !document.querySelector('.explanation-status .loading-indicator')");
     assert.equal(await js("document.querySelector('.explanation-reader')?.dataset.kept"), 'yes', 'Updated in place');
     await capture('completed-in-place');
     await js(`(async()=>{
       const q=await window.electronAPI.workbenchQueue();
-      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-first-review',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',savedAt:new Date().toISOString()};
+      q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-first-review',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',savedAt:new Date().toISOString()};window.notifyQueue();
     })()`);
     await wait("!document.querySelector('.explanation-generating')");
     await js(
@@ -311,7 +323,7 @@ void app.whenReady().then(async () => {
       window.chatRequests=[];window.electronAPI.onChatProgress=callback=>{window.chatProgress=callback};window.electronAPI.offChatProgress=()=>{window.chatProgress=undefined};
       window.electronAPI.sendSlideChat=request=>{window.chatRequests.push(request);return new Promise((resolve,reject)=>{window.chatFinish=resolve;window.chatFail=reject})};
       window.failDiffSave=false;const savePreferences=window.electronAPI.savePreferences;
-      window.electronAPI.savePreferences=async prefs=>{await new Promise(r=>setTimeout(r,30));if(window.failDiffSave)throw Error('Disk full');return savePreferences(prefs)};
+      window.electronAPI.savePreferences=async prefs=>{/* timing-ok: latency */await new Promise(r=>setTimeout(r,30));if(window.failDiffSave)throw Error('Disk full');return savePreferences(prefs)};
 
     })()`);
     await click('Review queue');
@@ -404,10 +416,12 @@ void app.whenReady().then(async () => {
     await click('Open interactive explanation');
     await wait('!!document.querySelector(\'[aria-label="Interactive explanation"]\')');
     await click('Details & refine');
+    await wait("!!document.querySelector('#explainer-refinement')");
     await js("window.fill('#explainer-refinement','Show cancellation during a batch — 日本語 🧪')");
     await click('Back to explanation');
     await click('Open interactive explanation');
     await click('Details & refine');
+    await wait("!!document.querySelector('#explainer-refinement')");
     assert.equal(
       await js("document.querySelector('#explainer-refinement').value"),
       'Show cancellation during a batch — 日本語 🧪'
@@ -437,6 +451,7 @@ void app.whenReady().then(async () => {
     );
     await wait("!document.querySelector('.workbench-review [role=alert]')");
     await click('Diff appearance');
+    await wait('!!document.querySelector(\'[aria-label="Diff layout"]\')');
     await js("window.selectSetting('Diff layout','unified');window.selectSetting('Show surrounding lines','3')");
     await wait(
       "window.electronAPI.loadPreferences().then(p=>p.diffLayout==='unified'&&p.diffAppearance.contextLines===3)"
@@ -458,15 +473,20 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('[aria-label=\"Diff layout\"]')");
     await js('document.activeElement?.blur()');
     const readingSection = `(()=>{const c=document.querySelector('.explanation-document');const top=c.getBoundingClientRect().top+1;return [...c.querySelectorAll(':scope > [data-explanation-section]')].filter(s=>s.getBoundingClientRect().top<=top).at(-1)?.dataset.explanationSection})()`;
-    await js("document.querySelector('.explanation-document').scrollTop=600");
-    await new Promise((r) => setTimeout(r, 150));
+    // The reader's own scroll ends any position restore still following its anchor; the restore hears it as a scroll
+    // event, so read the section once that event has arrived.
+    await js(
+      "(()=>{const c=document.querySelector('.explanation-document');window.explanationScrolled=false;c.addEventListener('scroll',()=>{window.explanationScrolled=true},{once:true});const before=c.scrollTop;c.scrollTop=600;if(c.scrollTop===before)window.explanationScrolled=true})()"
+    );
+    await wait('window.explanationScrolled');
     const sectionBefore = await js<string | undefined>(readingSection);
     assert.equal(await js(reviewLayout), 'unified');
     assert.equal(await pressKey('d'), true);
     await wait(`${reviewLayout}==='split'`);
     await wait("window.electronAPI.loadPreferences().then(p=>p.diffLayout==='split')");
-    await new Promise((r) => setTimeout(r, 400));
-    assert.equal(await js(readingSection), sectionBefore, 'Switching layout keeps the reading position');
+    // The split diffs render and change height after the switch, and the reader follows its section meanwhile. Wait
+    // for the section to be back; the wait's backstop only catches a reader that never returns, and prints the state.
+    await wait(`${readingSection}===${JSON.stringify(sectionBefore ?? null)}`);
     await pressKey('s');
     assert.equal(await js(reviewLayout), 'split', 's chooses split; it does not toggle');
     // The cheatsheet lists the toggle. Layout keys wait while it, or any other modal, is open.
@@ -498,6 +518,7 @@ void app.whenReady().then(async () => {
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='command-queue.ts').click()");
     await wait("document.querySelector('.changes-pending-comment')?.textContent.includes('Keep the queue slot')");
     await click('Edit draft');
+    await wait("!!document.querySelector('.changes-draft-comment textarea')");
     await js("window.fill('.changes-draft-comment textarea','Release the queue slot even when cancellation throws.')");
     await click('Save draft');
     await click('Explanation');
@@ -578,14 +599,15 @@ void app.whenReady().then(async () => {
     }
     const loads = await js('window.loads');
     const topic = await js('document.querySelector(\'[aria-label="Explanation section"]\').value');
-    // Let the explicit smooth jump settle before testing an unchanged reading position.
-    await js(`(async()=>{const element=document.querySelector('.explanation-document');let previous=-1,stable=0;
-      for(let n=0;n<40&&stable<3;n++){await new Promise(r=>setTimeout(r,50));const top=element.scrollTop;stable=Math.abs(top-previous)<1?stable+1:0;previous=top;}})()`);
+    // Let the explicit smooth jump land before testing an unchanged reading position.
+    await waitSettled(win.webContents, 'explanation-navigation');
     const readingPosition = await js<number>("document.querySelector('.explanation-document').scrollTop");
     await click('Summary');
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Summary'");
     const header = await js("document.querySelector('.pr-overview-heading h1').textContent");
     // Hidden walkthrough shortcuts must not consume navigation in another tab.
     await click('Explanation');
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Explanation'");
     assert.equal(await js('document.querySelector(\'[aria-label="Explanation section"]\').value'), topic);
     assert.equal(await js('window.loads'), loads);
     await wait(`Math.abs(document.querySelector('.explanation-document').scrollTop-${readingPosition})<2`);
