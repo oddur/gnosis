@@ -63,7 +63,7 @@ void app.whenReady().then(async () => {
     assert.ok((await js<string[]>('window.__refreshed'))[0].endsWith('/152'));
     assert.equal(await js("document.querySelector('.queue-item.is-selected .queue-title')?.textContent"), selection);
     await menuAction(js, 'Actions for PR #152', 'Generate explanation');
-    await wait("!!document.querySelector('.explanation-setup-footer')");
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
     await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait('window.__generationRequests.length===1');
@@ -73,14 +73,14 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.electronAPI.workbenchQueue().then(q=>window.__briefingRequests[0]===q.items.find(i=>i.subject.members.some(m=>m.number===152)).subject.id)'), true);
     assert.equal(await js("document.querySelector('.queue-item.is-selected .queue-title')?.textContent"), selection);
     await menuAction(js, 'Stack actions', 'Generate explanation');
-    await wait("!!document.querySelector('.explanation-setup-footer')");
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
     await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait('window.__generationRequests.length===2');
     assert.equal(await js('window.electronAPI.workbenchQueue().then(q=>window.__generationRequests[1].subjectId===q.items.find(i=>i.subject.kind==="stack").subject.id)'), true);
     await js("document.querySelector('.queue-disclosure').click()");
     await menuAction(js, 'Actions for PR #121', 'Generate explanation');
-    await wait("!!document.querySelector('.explanation-setup-footer')");
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
     await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait('window.__generationRequests.length===3');
