@@ -8,6 +8,7 @@ import {
   type PrCheck,
 } from '../../lib/pr-checks';
 import { supersededChecks } from './superseded-runs';
+import type { CheckHistory } from '../../lib/check-estimates';
 /** Concurrency-cancelled earlier rounds of the same workflows; the newest round is green. */
 const supersededScenario =
   typeof location !== 'undefined' && new URLSearchParams(location.search).has('superseded-runs');
@@ -96,6 +97,8 @@ export function checksMocks() {
   return {
     ...workflowMocks(snapshots),
     getPrChecks,
+    // No past runs by default, so no estimates; the checks suite answers with a history of its own.
+    getCheckHistory: (): Promise<CheckHistory> => Promise.resolve({}),
     getCachedCheckDetails: (input: CheckSelection) => Promise.resolve(snapshots.get(input.url)?.details?.[input.id]),
     getCheckDetails: (input: CheckSelection): Promise<CheckDetails> =>
       Promise.resolve(
