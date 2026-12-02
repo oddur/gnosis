@@ -2,7 +2,7 @@ import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from '
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
-import { SYMBOL_LINKS_DUP_FILE, TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_SYMBOLS_MOVE_SOURCE, TREE_SYMBOLS_MOVE_TARGET, TREE_SYMBOLS_NEXT_FILE } from './fixtures/tree-symbols';
+import { SYMBOL_LINKS_DUP_FILE, SYMBOL_LINKS_TALL_FILE, TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_SYMBOLS_MOVE_SOURCE, TREE_SYMBOLS_MOVE_TARGET, TREE_SYMBOLS_NEXT_FILE } from './fixtures/tree-symbols';
 
 /**
  * The Changes tree's changed symbols (Settings › Review, Beta; components/ChangesSymbolTree.tsx). `?tree-symbols`
@@ -676,6 +676,7 @@ void app.whenReady().then(async () => {
         "window.diffHover=(root,text,word,meta=true)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const p=at.p;p.line.dispatchEvent(new PointerEvent('pointermove',{clientX:p.x,clientY:p.y,metaKey:meta,bubbles:true,composed:true}));const h=CSS.highlights.get('gnosis-symbol-link');const host=p.line.getRootNode().host;return h&&h.size?'underlined '+[...h][0].toString()+' '+host.getAttribute('data-symbol-link-hover'):'none'};" +
         "window.diffClick=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const p=at.p;for(const type of ['pointerdown','mousedown','pointerup','mouseup','click']){const C=type.startsWith('pointer')?PointerEvent:MouseEvent;p.line.dispatchEvent(new C(type,{clientX:p.x,clientY:p.y,metaKey:true,button:0,bubbles:true,composed:true,cancelable:true}))}return 'clicked'};" +
         "window.diffSelect=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const s=getSelection();s.removeAllRanges();s.addRange(at.p.range);document.dispatchEvent(new Event('selectionchange'));return 'selected'};" +
+        "window.diffNamesIn=(name,root)=>{const h=CSS.highlights.get(name),s=document.querySelector(root);return h&&s?[...h].filter(r=>s.contains(r.startContainer.getRootNode().host)).map(r=>r.toString()+(r.startContainer.parentElement.closest('[data-deletions]')?'@old':'@new')):[]};" +
         "window.diffNames=name=>{const h=CSS.highlights.get(name);return h?[...h].map(r=>r.toString()).sort():[]};" +
         "window.symbolKey=(type,key)=>window.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true}));void 0"
     );
@@ -746,6 +747,19 @@ void app.whenReady().then(async () => {
     await js("window.treeRow('dup.ts').querySelector('[data-item-section=content]').click()");
     assert.equal(await hoverReady(dupRow, 'runner.start()', 'start'), 'none', 'A function called as a member is not underlined');
     assert.equal(await hoverReady(dupRow, 'return added', 'added'), 'none', 'A local that shadows a changed function is not underlined');
+    // Split view, a hunk taller than the screen: ⌘ held underlines `flush` near the top of the new column, though the
+    // old column, listed first, runs past the bottom.
+    const tallRow = `.commit-stream-row[data-file=${JSON.stringify(SYMBOL_LINKS_TALL_FILE)}]`;
+    await js("document.querySelector('.commit-diff-stream').dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true,cancelable:true,composed:true}))");
+    await js("window.treeRow('tall.ts').querySelector('[data-item-section=content]').click()");
+    await waitStep(`window.deepAll('[data-code][data-deletions]',document.querySelector(${JSON.stringify(tallRow)})).length>0`, 'document.querySelector(".commit-diff-stream")?.className');
+    await hoverReady(tallRow, call, 'flush');
+    await js("window.symbolKey('keydown','Meta')");
+    await waitStep(`window.diffNamesIn('gnosis-symbol-link-all',${JSON.stringify(tallRow)}).includes('flush@new')`, `window.diffNamesIn('gnosis-symbol-link-all',${JSON.stringify(tallRow)})`);
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')");
+    await js("document.querySelector('.commit-diff-stream').dispatchEvent(new KeyboardEvent('keydown',{key:'u',bubbles:true,cancelable:true,composed:true}))");
+    await wait(`window.deepAll('[data-code][data-deletions]',document.querySelector(${JSON.stringify(tallRow)})).length===0`);
 
     // The Explanation's diff: its section shows tasks.ts's `start` too. The same underline, and flush, which no section
     // shows, opens Changes.

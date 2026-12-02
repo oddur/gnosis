@@ -1,6 +1,6 @@
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import type { OutlineSide } from './tree-symbol-paths';
-import type { SymbolDefinition, SymbolLinkTarget, SymbolResolver } from './symbol-links';
+import { patchWords, type SymbolDefinition, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
 
 /**
  * ⌘-click a name in a diff to go to it (components/DiffSymbolLinks.tsx): the pure parts. A diff's line is plain text
@@ -125,6 +125,8 @@ export interface DiffPlace {
   headSha?: string;
   line?: number;
   side: 'after' | 'before';
+  /** The row's text: on a side whose outline was not read, it tells whether the row defines the name. */
+  text?: string;
 }
 
 /** How a file binds a name besides defining it. */
@@ -184,8 +186,7 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
   for (let index = 0; index < lines.length && !local; index++) {
     const line = lines[index];
     if (!line.includes(name) || !word.test(line) || skip(index + 1)) continue;
-    if (/^\s*(?:use|import|using)\b/.test(line) && language !== 'typescript' && language !== 'tsx' && language !== 'javascript' && language !== 'python')
-      local = true;
+    if (/^\s*(?:import|using)\b/.test(line) && (language === 'java' || language === 'csharp' || language === 'go')) local = true;
     else if (locals.some((pattern) => pattern.test(line))) local = true;
   }
   if (!local && parameterOf(text, word)) local = true;
@@ -206,12 +207,91 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
       const rest = clause.replace(/\{[^}]*\}/, '');
       if (word.test(rest)) local = true; // A default or namespace import: it names the module, not a definition of it.
     }
+  } else if (language === 'rust') {
+    for (const match of text.matchAll(/\buse\s+([^;]+);/g))
+      for (const use of rustUses(match[1].replace(/\s+/g, ' '), [])) {
+        if ('glob' in use || (use.alias ?? use.item) !== name) continue;
+        if (use.alias && use.alias !== use.item) local = true;
+        else imported = { kind: 'import', source: use.module.join('::') };
+      }
   } else if (language === 'python') {
     for (const match of text.matchAll(/^\s*from\s+([.\w]+)\s+import\s+(\([^)]*\)|[^\n#]+)/gm)) importedAs(match[2], match[1]);
     for (const match of text.matchAll(/^\s*import\s+([^\n#]+)/gm)) if (word.test(match[1])) local = true;
   }
   if (local) return { kind: 'local' };
   return imported;
+}
+
+/** Splits a list at its top-level commas: `a, b::{c, d}` → `a`, `b::{c, d}`. */
+function topLevel(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0,
+    from = 0;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === '{') depth++;
+    else if (list[i] === '}') depth--;
+    else if (list[i] === ',' && depth === 0) {
+      parts.push(list.slice(from, i));
+      from = i + 1;
+    }
+  }
+  parts.push(list.slice(from));
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+type RustUse = { module: string[]; item: string; alias?: string } | { glob: true };
+/** The names a Rust `use` tree brings in, with the module each comes from: `super::a::{b, c as d, e::{self}}`. */
+export function rustUses(tree: string, prefix: string[]): RustUse[] {
+  const text = tree.trim();
+  const brace = text.indexOf('{');
+  if (brace >= 0 && text.endsWith('}')) {
+    const head = text.slice(0, brace).replace(/::\s*$/, '');
+    const base = [...prefix, ...head.split('::').map((part) => part.trim()).filter(Boolean)];
+    return topLevel(text.slice(brace + 1, -1)).flatMap((part) => rustUses(part, base));
+  }
+  const alias = /^(.*?)\s+as\s+([\w$]+)$/.exec(text);
+  const segments = [...prefix, ...(alias ? alias[1] : text).split('::').map((part) => part.trim()).filter(Boolean)];
+  const item = segments.at(-1);
+  if (!item) return [];
+  if (item === '*') return [{ glob: true }];
+  // `a::b::{self}` brings in `b` itself.
+  if (item === 'self') segments.pop();
+  const own = segments.at(-1);
+  return own ? [{ module: segments.slice(0, -1), item: own, alias: alias?.[2] }] : [];
+}
+
+/**
+ * The files a Rust module path names, without their extension: `super::market_actions` from `src/a/orders.rs` →
+ * `src/a/market_actions` (`.rs`, or a folder's `mod.rs`). `self`, `super` and `crate` (the nearest `src` folder) only:
+ * another crate's path is not followed.
+ */
+function rustModules(source: string, fromPath: string): { exact: string[] } | undefined {
+  const segments = source.split('::').filter(Boolean);
+  const parts = fromPath.split('/');
+  const stem = (parts.pop() ?? '').replace(/\.rs$/, '');
+  // A `mod.rs`, `lib.rs` or `main.rs` is its folder's module; another file is a module of its own, its children in a
+  // folder of its name.
+  const root = stem === 'mod' || stem === 'lib' || stem === 'main';
+  let base: string[];
+  let at = 1;
+  if (segments[0] === 'crate') {
+    const src = parts.lastIndexOf('src');
+    if (src < 0) return undefined;
+    base = parts.slice(0, src + 1);
+    if (segments.length === 1) return { exact: [[...base, 'lib'].join('/'), [...base, 'main'].join('/')] };
+  } else if (segments[0] === 'self') {
+    if (segments.length === 1) return { exact: [fromPath.replace(/\.rs$/, '')] };
+    base = root ? parts : [...parts, stem];
+  } else if (segments[0] === 'super') {
+    base = root ? parts.slice(0, -1) : parts;
+    for (; segments[at] === 'super'; at++) {
+      if (!base.length) return undefined;
+      base = base.slice(0, -1);
+    }
+  } else return undefined;
+  const path = [...base, ...segments.slice(at)].filter(Boolean).join('/');
+  if (!path) return undefined;
+  return { exact: [path, `${path}/mod`, ...(segments.length === at ? [`${path}/lib`, `${path}/main`] : [])] };
 }
 
 /** The files an import's source can name, without their extension: `./store` from `src/a.ts` → `src/store`. */
@@ -228,6 +308,7 @@ export function importedModules(source: string, fromPath: string, language: Synt
     }
     return out.join('/');
   };
+  if (language === 'rust') return rustModules(source, fromPath);
   if (language === 'python') {
     const dots = /^\.*/.exec(source)?.[0].length ?? 0;
     const module = source.slice(dots).split('.').filter(Boolean);
@@ -280,13 +361,18 @@ function resolveIn(
   if (!resolver.definitions || !resolver.file || !place.path || place.line === undefined || !place.headSha) return undefined;
   const file = resolver.file(place.path, place.url);
   if (!file || file.headSha !== place.headSha) return undefined;
-  const side = file.outline?.[place.side];
+  const exact = file.outline?.[place.side];
+  // A removed line in a file read on its new side only: that side's definitions and bindings stand in, and the row's
+  // own text tells whether it defines the name.
+  const side = exact ?? (place.side === 'before' ? file.outline?.after : undefined);
   if (!side) return undefined;
   const line = place.line;
   const own = side.definitions.filter((definition) => definition.name === name);
   // The name at its own definition, on the row's side, whichever side it is.
-  if (own.some((definition) => line >= definition.start && line <= Math.max(definition.start, definition.signatureEnd)))
-    return undefined;
+  if (exact) {
+    if (own.some((definition) => line >= definition.start && line <= Math.max(definition.start, definition.signatureEnd)))
+      return undefined;
+  } else if (place.text === undefined || patchWords([` ${place.text}`]).has(name)) return undefined;
   const found = resolver.definitions(name);
   if (qualified) {
     if (resolver.unread?.(name) ?? !resolver.complete) return undefined;
@@ -356,8 +442,9 @@ export function resolvableIn(
   place: DiffPlace
 ): { start: number; end: number; target: SymbolLinkTarget }[] {
   const language = place.path ? syntaxLanguage(place.path) : undefined;
+  const here = { ...place, text: line };
   return identifiersIn(line, language).flatMap((identifier) => {
-    const target = resolveDiffIdentifier(resolver, identifier, place);
+    const target = resolveDiffIdentifier(resolver, identifier, here);
     return target ? [{ start: identifier.start, end: identifier.end, target }] : [];
   });
 }

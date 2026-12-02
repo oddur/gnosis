@@ -48,7 +48,7 @@ export function diffNameAt(
   });
   if (!place?.path) return undefined;
   const identifier = identifierAt(row.textContent, column, syntaxLanguage(place.path));
-  return identifier && { identifier, place };
+  return identifier && { identifier, place: { ...place, text: row.textContent } };
 }
 
 
@@ -98,6 +98,9 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
   const scope = useDiffSymbolLinks();
   const latest = useRef(scope);
   latest.current = scope;
+  // What resolves changed (a file's symbols landed, a push): names on screen are revealed again while ⌘ is held.
+  const scopeChanged = useRef<() => void>(() => {});
+  useEffect(() => scopeChanged.current(), [scope]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -166,6 +169,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       const scope = latest.current;
       const ranges: Range[] = [];
       if (scope && revealHeld()) {
+        watchRows();
         let cache = rowNames.get(scope.resolver);
         if (!cache) rowNames.set(scope.resolver, (cache = new WeakMap()));
         let budget = MAX_REVEAL_ROWS;
@@ -174,11 +178,14 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
         for (const host of container.querySelectorAll('diffs-container')) {
           const box = host.getBoundingClientRect();
           if (box.bottom < 0 || box.top > bottom || box.right < 0 || box.left > right || !host.shadowRoot) continue;
-          for (const row of host.shadowRoot.querySelectorAll<HTMLElement>('[data-code] [data-line]')) {
+          // Column by column: a split diff lists its old column's rows first, and a row below the screen ends only its
+          // own column.
+          for (const column of host.shadowRoot.querySelectorAll('[data-code]'))
+          for (const row of column.querySelectorAll<HTMLElement>('[data-line]')) {
             const rect = row.getBoundingClientRect();
             if (rect.bottom < 0 || rect.height === 0) continue;
-            if (rect.top > bottom) break;
-            if (--budget < 0) break;
+            if (rect.top > bottom || budget <= 0) break;
+            budget--;
             const line = lineOf(row);
             const place = scope.place({
               path: datasetUp(row, 'filePath'),
@@ -206,6 +213,28 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       cancelAnimationFrame(revealFrame);
       revealFrame = requestAnimationFrame(reveal);
     };
+    // While ⌘ is held, rows that mount or change (a jump opens another file, a lazy file renders) are revealed too:
+    // the diffs' hosts in this view, and the rows in each one's shadow root.
+    const rows = new MutationObserver(revealSoon);
+    const watched = new WeakSet<Node>();
+    const watchRows = () => {
+      if (!watched.has(container)) {
+        watched.add(container);
+        rows.observe(container, { childList: true, subtree: true });
+      }
+      for (const host of container.querySelectorAll('diffs-container'))
+        if (host.shadowRoot && !watched.has(host.shadowRoot)) {
+          watched.add(host.shadowRoot);
+          rows.observe(host.shadowRoot, { childList: true, subtree: true, characterData: true });
+        }
+    };
+    const unwatchRows = () => {
+      rows.disconnect();
+      for (const node of [container, ...[...container.querySelectorAll('diffs-container')].map((host) => host.shadowRoot)])
+        if (node) watched.delete(node);
+    };
+    const sized = new ResizeObserver(revealSoon);
+    scopeChanged.current = revealSoon;
 
     const move = (event: PointerEvent) => {
       pointer = { x: event.clientX, y: event.clientY };
@@ -220,6 +249,13 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     const revealChanged = () => {
       down = revealHeld();
       if (pointer) show(pointer.x, pointer.y, down);
+      if (down) {
+        watchRows();
+        sized.observe(container);
+      } else {
+        unwatchRows();
+        sized.disconnect();
+      }
       reveal();
     };
     const blur = () => {
@@ -262,7 +298,12 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     window.addEventListener('resize', revealSoon);
     window.addEventListener('blur', blur);
     const stopReveal = subscribeReveal(revealChanged);
+    // A diff that mounts while ⌘ is held (Changes shown again after a jump) reveals at once.
+    if (revealHeld()) revealChanged();
     return () => {
+      scopeChanged.current = () => {};
+      rows.disconnect();
+      sized.disconnect();
       cancelAnimationFrame(frame);
       cancelAnimationFrame(revealFrame);
       clear();

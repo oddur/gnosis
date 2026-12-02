@@ -170,10 +170,10 @@ const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
  * file not read yet, so it stays text; a name with its file (`store.ts:flush`) links only when that path matches
  * exactly one of the PR's changed files, read or not (`paths`, every changed file's path), and that one is read.
  *
- * `unreadNames`, when given, relaxes that without reading anything: every word in the patches of the changed files whose
- * symbols are not known. A bare or owner-qualified name links when it is unique among the files read and none of those
- * words is it, since a changed definition almost always shows its name in its own hunk (a changed line, or the context
- * around it). The case left: a definition whose change shows nowhere near its name (a long body edited deep inside, its
+ * `unreadNames`, when given, relaxes that without reading anything: the names the patches of the changed files whose
+ * symbols are not known could define (`patchWords`). A bare or owner-qualified name links when it is unique among the
+ * files read and none of those is it, since a changed definition almost always shows its name in its own hunk (a
+ * changed line, the context around it, or the hunk header). The case left: a definition whose change shows nowhere near its name (a long body edited deep inside, its
  * signature outside every hunk) in a file not read yet; a link then could name the wrong one of two. Links never read.
  */
 export function createSymbolResolver(
@@ -302,9 +302,49 @@ export function coveringSection(
   return covering.find((one) => one.section === current) ?? covering[0];
 }
 
-/** The words of some patches, for `unreadNames`: identifiers on any of their lines, hunk headers included. */
+const WORDS = /[A-Za-z_$][\w$]*/g;
+/** A name after a defining keyword: `fn x`, `class X`, `const x`, `impl<T> X for Y`, Go's `func (r *T) x`. */
+const DEFINING =
+  /\b(?:fn|def|function\*?|class|struct|enum|trait|type|interface|impl|const|func|var|let|val|mod|module|namespace|record|union|object|macro_rules!)\s*(?:<[^>]*>\s*|\([^)]*\)\s*)?([A-Za-z_$][\w$]*)(?:\s*<[^>]*>)?(?:\s+for\s+([A-Za-z_$][\w$]*))?/g;
+/** A destructuring binding's names: `const { a, b } =`. */
+const DESTRUCTURING = /\b(?:const|let|var|val)\s*[{[]([^}\]]*)[}\]]/g;
+/** A member or variable defined at the start of a line: `flush = () =>`, `flush: () => void`, Python's `x = 1`. */
+const ASSIGNED = /^\s*(?:(?:export|static|readonly|public|private|protected|pub)\s+)*([A-Za-z_$][\w$]*)\s*[?!]?\s*(?::(?!:)|=(?![=>]))/;
+/** A method or function shape at the start of a line, modifiers and a return type first: `async flush(): T {`. */
+const METHOD =
+  /^\s*(?:(?:pub(?:\([^)]*\))?|async|export|default|static|public|private|protected|internal|override|virtual|abstract|readonly|unsafe|extern|final|sealed|synchronized|get|set|new|const)\s+)*(?:[\w$<>[\],.?]+\s+)?([A-Za-z_$][\w$]*)\s*(?:<[^()]*>)?\s*\(/;
+/** How a signature's line ends: its body, an arrow, or a parameter list that goes on. */
+const SIGNATURE_END = /(?:\{|=>|\(|,|:|\))\s*$/;
+const CONTROL = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'await', 'yield', 'new', 'typeof', 'match', 'with', 'elif']);
+
+/**
+ * The names some patches could define, for `unreadNames`: every word of a hunk header (which names the definition
+ * around the change), and on any line, the names in a definition's place (after `fn`, `class`, `const` and the like,
+ * an assignment or member at the start of a line, a method's shape). A name only used there does not count: a changed
+ * definition shows its own name in its patch or its hunk header, so this still fails closed for a file not read yet.
+ */
 export function patchWords(patches: readonly string[]): Set<string> {
   const words = new Set<string>();
-  for (const patch of patches) for (const match of patch.matchAll(/[A-Za-z_$][\w$]*/g)) words.add(match[0]);
+  const add = (word: string | undefined) => {
+    if (word) words.add(word);
+  };
+  for (const patch of patches)
+    for (const raw of patch.split('\n')) {
+      if (raw.startsWith('@@')) {
+        for (const match of raw.matchAll(WORDS)) add(match[0]);
+        continue;
+      }
+      const line = raw.replace(/^[-+ ]/, '');
+      for (const match of line.matchAll(DEFINING)) {
+        add(match[1]);
+        add(match[2]);
+      }
+      for (const match of line.matchAll(DESTRUCTURING)) for (const word of match[1].matchAll(WORDS)) add(word[0]);
+      add(ASSIGNED.exec(line)?.[1]);
+      if (SIGNATURE_END.test(line)) {
+        const name = METHOD.exec(line)?.[1];
+        if (name && !CONTROL.has(name)) add(name);
+      }
+    }
   return words;
 }

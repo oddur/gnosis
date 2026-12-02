@@ -4,6 +4,7 @@ import {
   identifierAt,
   identifiersIn,
   resolvableIn,
+  rustUses,
   importedModules,
   isCodeAt,
   nameBinding,
@@ -94,9 +95,38 @@ void test('what binds a name besides its definition', () => {
   assert.deepEqual(nameBinding('let (a, flush) = pair;', 'flush', 'rust'), { kind: 'local' }, 'A tuple pattern');
   assert.deepEqual(nameBinding('match x {\n    Some(flush) => flush(),\n}', 'flush', 'rust'), { kind: 'local' }, 'A match arm');
   assert.equal(nameBinding('if (flush) {\n  flush();\n}\nwhile (ready(flush)) {}', 'flush', 'typescript'), undefined, 'A condition binds nothing');
-  assert.deepEqual(nameBinding('use crate::store::flush;', 'flush', 'rust'), { kind: 'local' }, 'Rust imports are not followed');
+  assert.deepEqual(nameBinding('use crate::store::flush;', 'flush', 'rust'), { kind: 'import', source: 'crate::store' }, 'A Rust use');
+  assert.deepEqual(
+    nameBinding('use super::market_actions::{NO_SHIPPING_TIER, market_society, wallet_of};', 'market_society', 'rust'),
+    { kind: 'import', source: 'super::market_actions' },
+    'A Rust use group'
+  );
+  assert.deepEqual(nameBinding('use super::a::{\n    b::{c, flush},\n};', 'flush', 'rust'), { kind: 'import', source: 'super::a::b' }, 'Nested, over lines');
+  assert.deepEqual(nameBinding('use super::a::{drain as flush};', 'flush', 'rust'), { kind: 'local' }, 'A Rust rename is another name');
+  assert.equal(nameBinding('use super::a::{flush as f};', 'flush', 'rust'), undefined, 'Renamed away: flush itself is not bound');
+  assert.deepEqual(nameBinding('import java.util.List;', 'List', 'java'), { kind: 'local' }, 'A Java import is not followed');
   assert.equal(nameBinding('store.flush();\nflush();\nrun(x, flush)', 'flush', 'typescript'), undefined, 'Calls and arguments bind nothing');
   assert.equal(nameBinding('const flush = () => 1;', 'flush', 'typescript', (line) => line === 1), undefined, 'Its own definition line does not count');
+});
+
+void test('the names a Rust use tree brings in', () => {
+  assert.deepEqual(rustUses('super::a::{b, c as d, e::{self, f}, g::*}', []), [
+    { module: ['super', 'a'], item: 'b', alias: undefined },
+    { module: ['super', 'a'], item: 'c', alias: 'd' },
+    { module: ['super', 'a'], item: 'e', alias: undefined },
+    { module: ['super', 'a', 'e'], item: 'f', alias: undefined },
+    { glob: true },
+  ]);
+});
+
+void test('a Rust module path names files of the PR', () => {
+  assert.deepEqual(importedModules('super::market_actions', 'src/market/market_orders.rs', 'rust'), { exact: ['src/market/market_actions', 'src/market/market_actions/mod'] });
+  assert.deepEqual(importedModules('super::market_actions', 'src/market/mod.rs', 'rust'), { exact: ['src/market_actions', 'src/market_actions/mod'] }, 'From a mod.rs');
+  assert.deepEqual(importedModules('self::util', 'src/market/orders.rs', 'rust'), { exact: ['src/market/orders/util', 'src/market/orders/util/mod'] });
+  assert.deepEqual(importedModules('self::util', 'src/market/mod.rs', 'rust'), { exact: ['src/market/util', 'src/market/util/mod'] });
+  assert.deepEqual(importedModules('crate::market::actions', 'crates/sim/src/a/b.rs', 'rust'), { exact: ['crates/sim/src/market/actions', 'crates/sim/src/market/actions/mod'] });
+  assert.deepEqual(importedModules('super::super::x', 'src/a/b/c.rs', 'rust'), { exact: ['src/a/x', 'src/a/x/mod'] });
+  assert.equal(importedModules('serde::de', 'src/a.rs', 'rust'), undefined, 'Another crate');
 });
 
 void test('an import source names files of the PR', () => {
@@ -212,6 +242,27 @@ void test('a bare name the file binds otherwise does not jump; an import from a 
   const named = createSymbolResolver([util, bare, store], false, paths, new Set(['added', 'flush']));
   assert.equal(resolveDiffIdentifier(named, { name: 'added', qualified: false }, place('src/bare.ts', 1)), undefined, 'In an unread patch');
   assert.equal(resolveDiffIdentifier(named, { name: 'flush', qualified: true }, place('src/bare.ts', 2)), undefined, 'A member in an unread patch');
+});
+
+void test('Rust: a bare name used from a sibling module, and a removed line in a file read on its new side only', () => {
+  const societyDef = definition('function', 'market_society', 3, 6);
+  const sendDef = definition('method', 'send_to_market', 9, 12);
+  const actions = file('src/market/market_actions.rs', [symbol(societyDef), symbol(sendDef, [definition('impl', 'Market', 8, 13)])], [societyDef, sendDef], 'pub fn market_society() {}');
+  const orders = file(
+    'src/market/market_orders.rs',
+    [],
+    [],
+    'use super::market_actions::{NO_SHIPPING_TIER, market_society, wallet_of};\nfn run() {\n    market_society(acting);\n    self.send_to_market(x);\n}'
+  );
+  const rust = createSymbolResolver([actions, orders], true);
+  const at = (name: string, qualified: boolean, side: 'after' | 'before', text: string) =>
+    resolveDiffIdentifier(rust, { name, qualified, qualifier: qualified ? 'self' : undefined }, { path: 'src/market/market_orders.rs', line: 3, side, headSha: HEAD, text })?.id;
+  assert.equal(at('market_society', false, 'after', '    market_society(acting);'), 'function:market_society', 'Imported by use super::');
+  assert.equal(at('send_to_market', true, 'after', '    self.send_to_market(x);'), 'impl:Market>method:send_to_market', 'A method of the impl in another file');
+  assert.equal(at('send_to_market', true, 'before', '    self.send_to_market(x);'), 'impl:Market>method:send_to_market', 'The removed side alike');
+  assert.equal(at('market_society', false, 'before', '    market_society(acting);'), 'function:market_society', 'A bare name on the removed side');
+  assert.equal(at('market_society', false, 'before', 'fn market_society() {'), undefined, 'A removed definition is not a use');
+  assert.equal(at('market_society', false, 'before', undefined as unknown as string), undefined, 'No row text: no link');
 });
 
 void test('a removed line goes to its file’s definition, changed on the new side', () => {
