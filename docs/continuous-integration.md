@@ -67,11 +67,39 @@ The `Check (ubuntu-latest)`, `Check (macos-latest)`, and `Check (windows-latest)
 
 In the full set, six `Browser (shard n/6)` jobs on Linux run the full explainer, workbench and D2 browser suites in parallel. Run one after another, the suites take about 30 minutes. A shard takes about a sixth of that, and a failed shard can rerun alone.
 
-`scripts/run-browser-suites.mjs` reads the suite list from the `test:explainer`, `test:workbench` and `test:diagrams` scripts in `package.json`, so a new suite needs no other change. It balances shards by the measured durations in `scripts/browser-suite-durations.json`. A suite without a measurement gets the median duration. Each shard runs all of its suites after a failure and lists every failed suite at the end.
+`scripts/run-browser-suites.mjs` reads the suite list from the `test:explainer`, `test:workbench` and `test:diagrams` scripts in `package.json`, so a new suite needs no other change. It balances shards by the measured durations in `scripts/browser-suite-durations.json`. A suite without a measurement gets the median duration. Each shard runs all of its suites after a failure and lists every failed suite at the end. A suite is stopped only when it hangs, and a failed suite runs once more to tell a flake from a failure ([Hangs and flaky suites](#hangs-and-flaky-suites)).
 
 The macOS and Windows jobs balance with their own measurements, `scripts/browser-suite-durations-macos.json` and `scripts/browser-suite-durations-windows.json` (`--weights`). A suite's share of the time differs a lot between the platforms. These files were seeded with the median of each suite's `✔ name (Ns)` lines in the native job logs of five `main` runs on 2026-11-23 and 2026-11-24.
 
 `Check (ubuntu-latest)` runs `--verify` for the Linux, macOS and Windows shards, which fails if a suite is missing from the shards or appears in more than one. Each Linux and native shard uploads its measured durations as an artifact (`browser-suite-durations-<n>`, `browser-suite-durations-<platform>-<n>`). Copy them into the matching file when shards drift out of balance. If you change the number of native shards, change `NATIVE_SHARDS` in `scripts/run-browser-suites.mjs` too; `tests/unit-shards.test.ts` checks that they match.
+
+## Hangs and flaky suites
+
+A browser suite is not stopped because it is slow. A total time limit per suite failed suites that were still working on a slow runner: syntax-scope ran 281–302 s against 300 s. `scripts/run-browser-suites.mjs` stops a suite only when it hangs:
+
+- **No progress for 5 minutes** (`HANG_SECONDS`): no call into a page returned, and the suite printed no step or result line: a test runner's `✔`, `✖`, `▶`, `ok N` or `not ok N` line, or a suite's own `PASS: …` or `<what> passed` line. Other output, such as errors, `[perf]` lines and the page's console, is not progress: a stuck suite can keep printing it. Many suites print nothing until they pass, so `tests/timed-js.ts` touches a progress file (`GNOSIS_SUITE_PROGRESS_FILE`) when a page call returns, at most once a second. On a hang, the runner prints the suite's last 40 output lines and the last page call that returned, then kills the suite's process tree.
+- **Each page call gives up after 180 s** with the page's URL, load state and text (`tests/timed-js.ts`). That is shorter than the 5 minutes, so a call that never returns fails the suite first, with the page's state. The longest single call on CI took 117 s (syntax-scope's slowed-down scroll on Windows).
+- **A last-resort ceiling:** three times the suite's measured duration, at least 5 minutes and at most 15.5 (`suiteCeilingSeconds`), so one stuck suite cannot use up its job. A suite with no measurement gets the 15.5 minutes. `scripts/test-workbench.mjs` also stops any suite 15 minutes after its process starts, for a run outside the runner. A suite still making progress at that point is stopped as too slow.
+
+A suite that fails or hangs runs once more in the same job, up to 3 times per shard (`MAX_RERUNS`), when the rerun and the suites still to run fit in the job's time. That budget is the job's `timeout-minutes` less 6 minutes of setup. A step cannot read its job's timeout, so `JOB_TIMEOUT_MINUTES` in the runner holds it by platform and shard count: 24 minutes for Linux, 29 for Windows and for macOS on `main`, and 59 for the two macOS shards on a pull request. `tests/browser-suite-watchdog.test.ts` checks the table against `checks.yml`. `GNOSIS_JOB_BUDGET_SECONDS` overrides it, and outside CI there is no budget. A rerun that might not fit is skipped, so the job still ends with its summary and durations:
+
+- **It passes the second time:** the job passes, and the suite is a flake. The runner prints `::warning title=Flaky suite::<suite> failed then passed: <first failure line>`, which shows on the run's summary page, and adds the suite to a "Flaky browser suites" table in the job summary. Fix every flaky suite at its cause; the rerun only keeps an unrelated PR from going red.
+- **It fails again:** the job fails, as before.
+- **It reached the ceiling:** it does not run again. It was slow, not flaky, and a second run could use up the job's time.
+
+`--no-rerun` turns reruns off. `npm run test:perf` (`--perf`) never reruns, since a second try could hide a regression.
+
+## Timed waits in tests
+
+`scripts/check-test-timing.mjs` counts the fixed-time waits in `tests/**/*.ts` and `*.tsx`, outside `tests/fixtures`: calls to `sleep(…)` or to a helper whose whole body is a timer promise or a frame wait (also a multi-line `function`; when its delay is fixed, its definition counts too), inline timer promises such as `new Promise((r) => setTimeout(r, n))` or `setTimeout(() => r(x), n)` (also over several lines, and in page code inside a string), `setTimeout` from `node:timers/promises`, animation-frame waits (`new Promise((r) => requestAnimationFrame(r))`, nested `requestAnimationFrame`) and `waitForTimeout(…)`. A wait marked `// timing-ok: <reason>`, on any line it covers or on a comment line above it, does not count. On a helper's definition, the mark allows the helper and all its calls: use it for a fake's simulated latency that no check waits on (`timing-ok: latency`). Use `timing-ok: poll` for the interval of a loop that re-checks a condition, and `timing-ok: measure` for frames a performance measurement counts.
+
+Existing waits are being removed, so `scripts/test-timing-baseline.json` holds each file's count. The check fails when a file has more waits than its count, or when a file without an entry has any. `npm test` runs it (`tests/check-test-timing.test.ts`), so `Check (ubuntu-latest)` enforces it. `npm run check:test-timing` runs it alone.
+
+```sh
+npm run check:test-timing                      # the check
+node scripts/check-test-timing.mjs --list      # every counted line
+node scripts/check-test-timing.mjs --update    # lower the baseline after removing waits; it never raises a count
+```
 
 ## Windows unit tests
 
