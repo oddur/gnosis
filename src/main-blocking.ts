@@ -72,9 +72,56 @@ export function noteMainPhase(name: string) {
   lastMark = { name, at: epoch() };
 }
 let longTasks: MainLongTask[] = [];
-let histogram: ReturnType<typeof monitorEventLoopDelay> | undefined;
+/** Node's event-loop delay histogram, or a stand-in with the same reads. Times are nanoseconds. */
+export interface DelayHistogram {
+  enable(): unknown;
+  disable(): unknown;
+  reset(): void;
+  percentile(percentile: number): number;
+  readonly mean: number;
+  readonly max: number;
+}
+/** A CPU sampler: `stop` ends the current profile and returns it. */
+export interface MainLoopProfiler {
+  start(): void;
+  stop(): Profile | undefined;
+  close(): void;
+}
+/**
+ * What the monitor measures with: the clocks, the detector's interval, the histogram and the sampler. Tests pass a
+ * stand-in, so they can step the clocks and the loop instead of waiting on them.
+ */
+export interface MainLoopHost {
+  /** Monotonic milliseconds since `timeOrigin`. */
+  now(): number;
+  /** Epoch milliseconds of `now() === 0`. */
+  timeOrigin: number;
+  /** The wall clock: it runs on while the machine sleeps. */
+  wall(): number;
+  /** Calls `tick` every `ms` without keeping the process alive; returns a function that stops it. */
+  every(ms: number, tick: () => void): () => void;
+  histogram(): DelayHistogram;
+  profiler(): MainLoopProfiler;
+  /** Also record garbage-collection pauses. They are timed on the real clock. */
+  gc: boolean;
+}
+const realHost: MainLoopHost = {
+  now: () => performance.now(),
+  timeOrigin: performance.timeOrigin,
+  wall: () => Date.now(),
+  every(ms, tick) {
+    const timer = setInterval(tick, ms);
+    timer.unref();
+    return () => clearInterval(timer);
+  },
+  histogram: () => monitorEventLoopDelay({ resolution: 10 }),
+  profiler: inspectorProfiler,
+  gc: true,
+};
+let host = realHost;
+let histogram: DelayHistogram | undefined;
 let histogramSince = 0;
-const epoch = () => performance.timeOrigin + performance.now();
+const epoch = () => host.timeOrigin + host.now();
 
 export function recordMainSpan(name: string, start: number, end = epoch()) {
   const total = totals.get(name) ?? { ms: 0, count: 0 };
@@ -118,7 +165,7 @@ function restartHistogram() {
   // A disabled histogram that is enabled again records the whole gap since its last sample; a reset forgets it.
   histogram?.reset();
   if (!pausedFor.size) histogram?.enable();
-  histogramSince = Date.now();
+  histogramSince = host.wall();
 }
 /**
  * The system is going to sleep or the screen locked (`reason`). Nothing is measured until `noteSystemWake` with the
@@ -133,8 +180,8 @@ export function noteSystemWake(reason = 'suspend') {
   if (!pausedFor.delete(reason) || pausedFor.size) return;
   restartHistogram();
   // The detector's first turn after waking measures the sleep. Start it from now.
-  lastTurn = performance.now();
-  lastWall = Date.now();
+  lastTurn = host.now();
+  lastWall = host.wall();
   totals = new Map();
 }
 /** Follows Electron's `powerMonitor`: suspend and resume, and the screen lock where the platform reports it. */
@@ -146,8 +193,8 @@ export function watchSystemSleep(power: { on(event: string, listener: () => void
 }
 
 // ── Sampler ──
-type Profile = { nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number }; children?: number[] }[]; startTime: number; endTime: number; samples?: number[]; timeDeltas?: number[] };
-let sampler: { session: Session; since: number } | undefined;
+export type Profile = { nodes: { id: number; callFrame: { functionName: string; url: string; lineNumber: number; columnNumber: number }; children?: number[] }[]; startTime: number; endTime: number; samples?: number[]; timeDeltas?: number[] };
+let sampler: { profiler: MainLoopProfiler; since: number } | undefined;
 function frameName(frame: Profile['nodes'][number]['callFrame']) {
   const file = frame.url.split(/[\\/]/).at(-1);
   return `${frame.functionName || '(anonymous)'}${file ? ` ${file}:${frame.lineNumber + 1}:${frame.columnNumber + 1}` : ''}`;
@@ -197,25 +244,40 @@ function rotateSampler() {
   const current = sampler;
   if (!current) return;
   try {
-    let profile: Profile | undefined;
-    current.session.post('Profiler.stop', (error, result) => {
-      if (!error) profile = (result as { profile: Profile }).profile;
-    });
+    const profile = current.profiler.stop();
     if (profile) describeTasks(profile, current.since, epoch());
-    current.session.post('Profiler.start');
+    current.profiler.start();
     current.since = epoch();
   } catch {
     stopSampler();
   }
 }
+/** V8's sampling profiler through the inspector. Its replies arrive synchronously, inside `post`. */
+function inspectorProfiler(): MainLoopProfiler {
+  const session = new Session();
+  session.connect();
+  session.post('Profiler.enable');
+  session.post('Profiler.setSamplingInterval', { interval: SAMPLE_INTERVAL_US });
+  return {
+    start: () => session.post('Profiler.start'),
+    stop() {
+      let profile: Profile | undefined;
+      session.post('Profiler.stop', (error, result) => {
+        if (!error) profile = (result as { profile: Profile }).profile;
+      });
+      return profile;
+    },
+    close() {
+      session.post('Profiler.stop');
+      session.disconnect();
+    },
+  };
+}
 function startSampler() {
   try {
-    const session = new Session();
-    session.connect();
-    session.post('Profiler.enable');
-    session.post('Profiler.setSamplingInterval', { interval: SAMPLE_INTERVAL_US });
-    session.post('Profiler.start');
-    sampler = { session, since: epoch() };
+    const profiler = host.profiler();
+    profiler.start();
+    sampler = { profiler, since: epoch() };
   } catch {
     sampler = undefined;
   }
@@ -224,8 +286,7 @@ function stopSampler() {
   const current = sampler;
   sampler = undefined;
   try {
-    current?.session.post('Profiler.stop');
-    current?.session.disconnect();
+    current?.profiler.close();
   } catch {
     /* Already stopped. */
   }
@@ -233,22 +294,23 @@ function stopSampler() {
 
 /**
  * Starts the detector and the histogram, and with `sampler` a CPU sampler every 5 ms that names the functions inside
- * long tasks no span explains. Returns a function that stops them.
+ * long tasks no span explains. Returns a function that stops them. `host` replaces the clocks, interval, histogram and
+ * sampler; it stays in use until the returned function runs.
  */
-export function startMainLoopMonitor(options: { sampler?: boolean } = {}): () => void {
-  histogram = monitorEventLoopDelay({ resolution: 10 });
+export function startMainLoopMonitor(options: { sampler?: boolean; host?: MainLoopHost } = {}): () => void {
+  host = options.host ?? realHost;
+  histogram = host.histogram();
   histogram.enable();
-  histogramSince = Date.now();
+  histogramSince = host.wall();
   sleeps = 0;
   pausedFor.clear();
-  lastTurn = performance.now();
-  lastWall = Date.now();
+  lastTurn = host.now();
+  lastWall = host.wall();
   if (options.sampler) startSampler();
-  const rotation = options.sampler ? setInterval(rotateSampler, PROFILE_WINDOW_MS) : undefined;
-  rotation?.unref();
-  const timer = setInterval(() => {
-    const now = performance.now();
-    const wall = Date.now();
+  const stopRotation = options.sampler ? host.every(PROFILE_WINDOW_MS, rotateSampler) : undefined;
+  const stopTimer = host.every(LAG_INTERVAL_MS, () => {
+    const now = host.now();
+    const wall = host.wall();
     const lag = now - lastTurn - LAG_INTERVAL_MS;
     // The wall clock runs on while the machine sleeps; the monotonic clock may not. Either gap is sleep, not work.
     const slept = wall - lastWall - (now - lastTurn) > 5_000 || lag >= SLEEP_GAP_MS;
@@ -257,7 +319,7 @@ export function startMainLoopMonitor(options: { sampler?: boolean } = {}): () =>
     } else if (slept) {
       restartHistogram();
     } else if (lag >= LONG_TASK_MS) {
-      const end = performance.timeOrigin + now;
+      const end = host.timeOrigin + now;
       const start = end - lag;
       const work = [...totals]
         .filter(([, t]) => t.ms >= 1)
@@ -276,28 +338,29 @@ export function startMainLoopMonitor(options: { sampler?: boolean } = {}): () =>
     totals = new Map();
     lastTurn = now;
     lastWall = wall;
-  }, LAG_INTERVAL_MS);
-  timer.unref();
+  });
   // Garbage-collection pauses, by kind, as named work: a large heap pauses main with no script to blame.
   let gc: PerformanceObserver | undefined;
   try {
-    gc = new PerformanceObserver((list) => {
+    if (host.gc) gc = new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
         const kind = (entry as { detail?: { kind?: number } }).detail?.kind;
         const name = kind === 1 ? 'gc minor' : kind === 2 ? 'gc major' : kind === 4 ? 'gc incremental' : kind === 8 ? 'gc weak' : 'gc';
         recordMainSpan(name, performance.timeOrigin + entry.startTime, performance.timeOrigin + entry.startTime + entry.duration);
       }
     });
-    gc.observe({ entryTypes: ['gc'] });
+    gc?.observe({ entryTypes: ['gc'] });
   } catch {
     gc = undefined;
   }
+  const started = host;
   return () => {
-    clearInterval(timer);
-    if (rotation) clearInterval(rotation);
+    stopTimer();
+    stopRotation?.();
     stopSampler();
     gc?.disconnect();
     histogram?.disable();
+    if (host === started) host = realHost;
   };
 }
 
@@ -310,7 +373,7 @@ export function mainLoopReport(): MainLoopReport {
     eventLoopDelay: h
       ? {
           mean: ms(h.mean), p50: ms(h.percentile(50)), p90: ms(h.percentile(90)), p99: ms(h.percentile(99)), max: ms(h.max),
-          samplesFor: Date.now() - histogramSince,
+          samplesFor: host.wall() - histogramSince,
           ...(sleeps ? { sleeps } : {}),
         }
       : { mean: 0, p50: 0, p90: 0, p99: 0, max: 0, samplesFor: 0 },
@@ -322,7 +385,7 @@ export function mainLoopReport(): MainLoopReport {
 export function resetMainLoopReport() {
   longTasks = [];
   histogram?.reset();
-  histogramSince = Date.now();
+  histogramSince = host.wall();
 }
 
 /**

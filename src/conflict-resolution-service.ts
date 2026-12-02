@@ -262,6 +262,8 @@ interface Deps {
   typeCheckTimeout?: number;
   /** Milliseconds after the last change to a draft before it is type checked again. Tests change it. */
   typeCheckDelay?: number;
+  /** Runs `callback` after `ms` and returns a function that cancels it. Tests pass one they step by hand. */
+  typeCheckTimer?: (callback: () => void, ms: number) => () => void;
   /** Milliseconds a save waits for another request on the PR before it fails as busy (SAVE_WAIT). Tests change it. */
   saveWait?: number;
   /** A PR's type check status changed (`typeCheck`). */
@@ -637,7 +639,14 @@ export function createConflictResolutionService(deps: Deps) {
   }
   const typeChecks = new Map<string, TypeCheckRun>();
   /** A changed draft's type check, waiting for the changes to stop (`typeCheckDelay`), by draft key. */
-  const typeCheckLater = new Map<string, NodeJS.Timeout>();
+  const typeCheckLater = new Map<string, () => void>();
+  const typeCheckTimer =
+    deps.typeCheckTimer ??
+    ((callback: () => void, ms: number) => {
+      const timer = setTimeout(callback, ms);
+      timer.unref();
+      return () => clearTimeout(timer);
+    });
   /**
    * The draft changed (#445 item 24): a run in flight for an earlier draft stops at once, and the status reads waiting.
    * The draft is checked again once the changes stop (`typeCheckDelay`), so autosave doesn't start a run each time.
@@ -661,16 +670,15 @@ export function createConflictResolutionService(deps: Deps) {
       });
     else typeChecks.delete(key);
     if (run || clone) deps.typeCheckChanged?.(session.id);
-    clearTimeout(typeCheckLater.get(key));
-    const timer = setTimeout(() => {
+    typeCheckLater.get(key)?.();
+    const cancel = typeCheckTimer(() => {
       typeCheckLater.delete(key);
       if (deps.context().account !== ctx.account) return;
       const saved = deps.storage.read(key) as ConflictSession | undefined;
       if (saved?.id !== session.id || typeChecks.get(key)?.status.state === 'cancelled') return;
       startTypeCheck(ctx, saved);
     }, deps.typeCheckDelay ?? TYPE_CHECK_DELAY);
-    timer.unref();
-    typeCheckLater.set(key, timer);
+    typeCheckLater.set(key, cancel);
   }
   const typeCheckFingerprint = (session: ConflictSession) =>
     hash(JSON.stringify([session.headSha, session.baseSha, session.tree, session.files.map((f) => [f.path, typeCheckKey(f)])]));
@@ -679,7 +687,7 @@ export function createConflictResolutionService(deps: Deps) {
    * to let go of its worktree; a result that comes later is dropped.
    */
   async function stopTypeCheck(key: string, id: string) {
-    clearTimeout(typeCheckLater.get(key));
+    typeCheckLater.get(key)?.();
     typeCheckLater.delete(key);
     const run = typeChecks.get(key);
     if (!run) return;
@@ -695,7 +703,7 @@ export function createConflictResolutionService(deps: Deps) {
    */
   function startTypeCheck(ctx: Context, session: ConflictSession) {
     const key = storageKey(ctx.account, session.id);
-    clearTimeout(typeCheckLater.get(key));
+    typeCheckLater.get(key)?.();
     typeCheckLater.delete(key);
     const clone =
       session.status === 'editing' && session.preparation === 'conflicts' && !session.stale
@@ -2638,7 +2646,7 @@ export function createConflictResolutionService(deps: Deps) {
       run?.controller.abort();
       // Waiting for your changes: nothing runs yet, so it is stopped here.
       if (run?.status.state === 'waiting') {
-        clearTimeout(typeCheckLater.get(key));
+        typeCheckLater.get(key)?.();
         typeCheckLater.delete(key);
         run.status = { state: 'cancelled' };
         deps.typeCheckChanged?.(id);

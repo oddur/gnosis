@@ -26,6 +26,7 @@ import {
 } from '../lib/pr-people';
 import type { PrMetadata } from '../lib/types';
 import { commandRunner, createAfterClose } from '../lib/after-close';
+import { waitUntil } from './wait-until';
 
 const url = 'https://github.com/klang/engine/pull/7';
 type Failure = Error & { status?: number };
@@ -422,14 +423,19 @@ void test('reviewer candidates read access, people and teams together', async ()
   let most = 0;
   const graphql = f.client.graphql.bind(f.client);
   const listTeams = f.client.repos.listTeams.bind(f.client.repos);
+  // Every read is held until three are open at once: reads made one after another never get there.
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
   const track = <T>(run: () => Promise<T>) => {
     most = Math.max(most, ++inFlight);
-    return new Promise((resolve) => setTimeout(resolve, 5)).then(run).finally(() => inFlight--);
+    if (inFlight >= 3) open();
+    return opened.then(run).finally(() => inFlight--);
   };
   Object.assign(f.client, { graphql: (q: string, p: Record<string, unknown>) => track(() => graphql(q, p)) });
   Object.assign(f.client.repos, { listTeams: (p: Parameters<typeof listTeams>[0]) => track(() => listTeams(p)) });
-  await f.service.candidates(f.client, { url, field: 'reviewers' });
-  assert.ok(most >= 3, `access, people and teams overlap (${most} at once)`);
+  const reading = f.service.candidates(f.client, { url, field: 'reviewers' });
+  await waitUntil(() => most >= 3, 'access, people and teams to be read at once', () => ({ inFlight, most }));
+  await reading;
 });
 
 void test('write refresh: what each edit makes stale, and when GitHub shows it', () => {
@@ -561,7 +567,7 @@ void test('a forget during an access read keeps that read from being saved', asy
     },
   });
   const stale = f.service.access(f.client, url);
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await waitUntil(() => !first, 'the access read to start');
   f.service.forget(f.client, [url]);
   const fresh = f.service.access(f.client, url);
   release();
@@ -598,7 +604,7 @@ void test('a PR closing while access is being read keeps that read from being sa
   });
   f.service.observe(f.client, { url, state: 'open', merged: false });
   const stale = f.service.access(f.client, url);
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await waitUntil(() => !first, 'the access read to start');
   // Nothing is saved yet; the read reports the PR open, but it closed meanwhile.
   f.service.observe(f.client, { url, state: 'closed', merged: false });
   release();
@@ -707,7 +713,8 @@ void test('cached suggestions never leave a failed access read unhandled', async
       graphql: (q: string, p: Record<string, unknown>) => (/viewer\{login\}/.test(q) ? Promise.reject(fail('Bad gateway', 502)) : graphql(q, p)),
     });
     await assert.rejects(f.service.candidates(f.client, { url, field: 'reviewers' }), /Bad gateway/);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // Node reports a rejection nobody handled at the end of the turn it happened in; let two turns pass.
+    for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(unhandled, []);
   } finally {
     process.off('unhandledRejection', listener);
@@ -731,15 +738,21 @@ void test('labels are checked by name all at once', async () => {
   let inFlight = 0;
   let most = 0;
   const getLabel = f.client.issues.getLabel.bind(f.client.issues);
+  // Each check is held until all three are open: checks made one after another never get there.
+  let open!: () => void;
+  const opened = new Promise<void>((resolve) => (open = resolve));
   Object.assign(f.client.issues, {
     getLabel: async (p: Parameters<typeof getLabel>[0]) => {
       most = Math.max(most, ++inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (inFlight >= 3) open();
+      await opened;
       inFlight--;
       return getLabel(p);
     },
   });
-  await f.service.edit(f.client, { url, field: 'labels', add: [{ name: 'docs' }, { name: 'bug' }, { name: 'zz-archived' }], remove: [] });
+  const editing = f.service.edit(f.client, { url, field: 'labels', add: [{ name: 'docs' }, { name: 'bug' }, { name: 'zz-archived' }], remove: [] });
+  await waitUntil(() => most >= 3, 'the three label checks to run at once', () => ({ inFlight, most }));
+  await editing;
   assert.equal(most, 3);
 });
 

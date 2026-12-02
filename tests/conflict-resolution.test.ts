@@ -2144,8 +2144,9 @@ void test('a restack check that fails early waits for every read it started', as
     headBranch: 'feature',
   } as Parameters<typeof prepareRestack>[0];
   const read = async (url: string) => {
-    // The dependents answer late; the root answers at once from another account, so its check fails first.
-    if (url !== session.url) await new Promise((resolve) => setTimeout(resolve, 20));
+    // The dependents answer a turn of the loop later; the root answers at once from another account, so its check
+    // fails while they are still open.
+    if (url !== session.url) await new Promise((resolve) => setImmediate(resolve));
     finished.push(url);
     return { url, account: url === session.url ? 'someone-else' : 'tester' } as Awaited<
       ReturnType<Parameters<typeof prepareRestack>[2]['read']>

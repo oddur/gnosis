@@ -216,7 +216,8 @@ void test('checkpoint retry after restart reuses completed topics and retries on
       collectReviewTopics(
         [
           async () => {
-            await new Promise((resolve) => setTimeout(resolve, 10));
+            // Finish after the other writer has failed: its rejection is handled within this turn of the loop.
+            await new Promise((resolve) => setImmediate(resolve));
             const output = {
               narrative: 'Saved after the other writer failed.',
               reviewFocus: null,

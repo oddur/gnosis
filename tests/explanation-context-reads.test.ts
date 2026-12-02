@@ -112,7 +112,8 @@ void test('file churn reads every PR commit at once and dates run alongside', as
       getCommit: async ({ ref }: { ref: string }) => {
         inFlight++;
         peak = Math.max(peak, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        // A turn of the loop: every read started at once is in flight before any answers.
+        await new Promise((resolve) => setImmediate(resolve));
         inFlight--;
         const i = Number(ref.slice(1));
         return { data: { files: [{ filename: 'a.ts' }, ...(i % 3 === 0 ? [{ filename: 'b.ts' }] : [])] } };

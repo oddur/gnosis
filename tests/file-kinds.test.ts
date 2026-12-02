@@ -16,6 +16,7 @@ import { createFileFilterState } from '../src/file-filter-state';
 import { createFileClassificationService } from '../src/file-classification-service';
 import type { PrChanges } from '../lib/pr-changes';
 import type { Octokit } from '@octokit/rest';
+import { waitUntil } from './wait-until';
 const snapshot = {
   version: 1,
   url: 'https://github.com/o/r/pull/1',
@@ -158,7 +159,7 @@ void test('classification returns paths immediately, batches attributes in backg
   });
   assert.equal((await service.read(client, snapshot))['src/a.ts'].generated.value, true);
   release();
-  for (let i = 0; i < 30 && updates < 2; i++) await new Promise((r) => setTimeout(r, 5));
+  await waitUntil(() => updates >= 2, 'the attribute read to update the classification', () => ({ updates, calls: calls.length }));
   const later = await service.read(client, snapshot);
   assert.equal(later['src/a.ts'].generated.value, false);
   assert.match(later['src/a.ts'].generated.reason, /gitattributes/);
@@ -258,7 +259,7 @@ void test('classification and negative attribute lookups are reused after restar
   }) as typeof fetch;
   let pool = createGitHubClientPool({ ...clock, fetch: fetcher });
   const done = async (n: number) => {
-    for (let i = 0; i < 200 && updates < n; i++) await new Promise((r) => setTimeout(r, 5));
+    await waitUntil(() => updates >= n, `classification update ${n}`, () => ({ updates, calls }));
     assert.equal(updates, n);
   };
   try {
@@ -293,7 +294,8 @@ void test('classification and negative attribute lookups are reused after restar
   }
 });
 
-void test('attribute failures preserve path evidence and do not cause retries on each foreground read', async () => {
+void test('attribute failures preserve path evidence and do not cause retries on each foreground read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   let calls = 0;
   const client = {
     graphql: () => {
@@ -303,9 +305,15 @@ void test('attribute failures preserve path evidence and do not cause retries on
   } as unknown as Octokit;
   const service = createFileClassificationService();
   await service.read(client, snapshot);
-  await new Promise((r) => setTimeout(r, 10));
+  // The background read is promises only: one turn of the loop lets it fail and record when to try again.
+  await new Promise((resolve) => setImmediate(resolve));
   for (let i = 0; i < 5; i++) assert.equal((await service.read(client, snapshot))['src/a.ts'].generated.value, false);
   assert.equal(calls, 1);
+  // The failure was recorded with a one-minute backoff: once it passes, a read tries again.
+  t.mock.timers.tick(60_001);
+  await service.read(client, snapshot);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 2, 'A read after the backoff retries');
 });
 
 void test('extensions use the filename suffix, preserving a no-extension group', () => {

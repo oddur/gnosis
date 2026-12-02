@@ -249,17 +249,17 @@ void test('concurrent readers share fetches, and a bad SHA only affects its own 
 
 void test('an interactive reader stops waiting for a slow fetch; a background reader does not', async () => {
   const f = fixture();
-  // A fetch through a remote helper that sleeps first.
+  // A fetch through a remote helper that waits for the test to open a gate, so the interactive wait always ends first.
   const slow = path.join(f.root, 'slow.sh');
-  fs.writeFileSync(slow, `#!/bin/sh\nsleep 1\nexec git upload-pack "$@"\n`, { mode: 0o755 });
+  const gate = path.join(f.root, 'fetch-gate');
+  fs.writeFileSync(slow, `#!/bin/sh\nwhile [ ! -f "${gate.replaceAll('\\', '/')}" ]; do sleep 0.05; done\nexec git upload-pack "$@"\n`, { mode: 0o755 });
   // Git runs this setting through a shell; Windows separators must not become escapes.
   git(f.clone, 'config', 'remote.origin.uploadpack', `sh "${slow.replaceAll('\\', '/')}"`);
   const clones = createLocalClones({ interactiveFetchWaitMs: 50 });
   clones.configure([f.entry]);
-  const started = Date.now();
   const interactive = await withGitHubPriority('interactive', () => clones.read('o/r', (clone) => clone.mergeBase(f.base, f.second)));
-  assert.equal(interactive, undefined);
-  assert.ok(Date.now() - started < 900);
+  assert.equal(interactive, undefined, 'The interactive reader answered while the fetch was still held');
+  fs.writeFileSync(gate, '');
   const background = await withGitHubPriority('background', () => clones.read('o/r', (clone) => clone.mergeBase(f.base, f.second)));
   assert.equal(background, f.base);
 });

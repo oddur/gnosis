@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { waitUntil } from './wait-until';
 import {
   exitWhenHeld as exitWhenHeldUntyped,
   removeDetached as removeDetachedUntyped,
@@ -86,6 +87,5 @@ void test('a suite directory is removed by a detached process the runner does no
   fs.writeFileSync(path.join(dir, 'result'), '0');
   const child = removeDetached(dir);
   assert.ok(child, 'The removal started');
-  for (let i = 0; i < 100 && fs.existsSync(dir); i++) await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(fs.existsSync(dir), false);
+  await waitUntil(() => !fs.existsSync(dir), 'the detached process to remove the directory', () => fs.existsSync(dir) && fs.readdirSync(dir));
 });

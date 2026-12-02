@@ -833,10 +833,14 @@ void test('a burst beyond sixty starts is delayed, not rejected', async () => {
 void test('concurrent automatic reads cannot double the pacing rate', async () => {
   let now = 1_000_000;
   const calls: string[] = [];
+  let waits = 0;
   const pool = createGitHubClientPool({
     now: () => now,
     // The pacing loop rechecks on every turn; only the clock lets it through.
-    sleep: () => new Promise((resolve) => setImmediate(resolve)),
+    sleep: () => {
+      waits++;
+      return new Promise((resolve) => setImmediate(resolve));
+    },
     fetch: ((url: string) => {
       calls.push(url);
       return Promise.resolve(json({ ok: true }));
@@ -846,7 +850,8 @@ void test('concurrent automatic reads cannot double the pacing rate', async () =
   const reads = ['/first', '/second'].map((route) =>
     withGitHubPriority('background', () => client.request(`GET ${route}`))
   );
-  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+  // The first read has started and the second has gone round the pacing loop several times, held by the clock.
+  await settle(() => calls.length >= 1 && waits >= 5);
   assert.equal(calls.length, 1, 'The second slot does not start a second automatic read in the same interval');
   now += 3_600;
   await Promise.all(reads);
@@ -906,23 +911,29 @@ void test('budget writes are debounced off the request path and flushed on deman
   }
 });
 
-void test('a secondary limit is written without waiting for the debounce', async () => {
+void test('a secondary limit is written without waiting for the debounce', async (t) => {
+  // The debounce is a timer; with fake timers it never fires, so only an immediate write can reach the file.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-budget-secondary-'));
   const file = path.join(dir, 'budget.json');
   try {
     const h = harness(() => json({ message: 'secondary rate limit' }, 429, { 'retry-after': '60' }));
     await h.pool.setStorage(file);
     await assert.rejects(h.pool.client('secret').request('GET /limited'), GitHubBackoffError);
-    const deadline = Date.now() + 200;
-    let blockedUntil = 0;
-    while (!blockedUntil && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    // The write is real file I/O: turn the loop until it lands. The deadline only catches a hang.
+    const read = () => {
       try {
         const saved = Object.values(JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, { blockedUntil: number }>);
-        blockedUntil = saved[0]?.blockedUntil ?? 0;
+        return saved[0]?.blockedUntil ?? 0;
       } catch {
-        /* Not written yet. */
+        return 0; // Not written yet.
       }
+    };
+    const deadline = Date.now() + 30_000;
+    let blockedUntil = read();
+    while (!blockedUntil && Date.now() < deadline) {
+      await new Promise((resolve) => setImmediate(resolve));
+      blockedUntil = read();
     }
     assert.equal(blockedUntil, 1_061_000);
   } finally {

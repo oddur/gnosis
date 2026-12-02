@@ -146,6 +146,11 @@ void test('posting reads the revision and the changed lines together, and a move
   let inFlight = 0,
     peak = 0,
     head = 'head';
+  let bothOpen!: () => void;
+  const paired = new Promise<void>((resolve) => {
+    bothOpen = resolve;
+    setTimeout(resolve, 10_000).unref();
+  });
   const client = createGitHubClientPool({
     fetch: (async (url: string, init: RequestInit) => {
       let data: unknown;
@@ -153,7 +158,10 @@ void test('posting reads the revision and the changed lines together, and a move
       else {
         inFlight++;
         peak = Math.max(peak, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 5));
+        // The first reads are held until two are open at once; reads made one after another never get there, and the
+        // backstop lets them go so the assertion below reports it instead of a hang.
+        if (inFlight >= 2) bothOpen();
+        await paired;
         inFlight--;
         if (url.includes('/files')) {
           if (head === 'moved') return new Response(JSON.stringify({ message: 'Server Error' }), { status: 500 });
