@@ -1,6 +1,7 @@
 import { focusStackPr } from './stack-workspace';
 import type { QueueItem, WorkbenchQueue } from './workbench';
 import { isDependabot, sourceForPath } from './workbench';
+import { shownSymbolNotes } from './symbol-notes';
 import type { ReviewGuide, ReviewHistoryEntry } from './types';
 import type { GitHubReviewThreads } from './review-threads';
 
@@ -393,6 +394,34 @@ export function reviewDocuments(
         text: slide.explainer.description,
         destination: { ...destination, explore: true },
       });
+  }
+  // Symbol notes (lib/symbol-notes.ts): each written note, opened in the first section that shows its symbol's lines.
+  for (const note of shownSymbolNotes(review.symbolNotes)) {
+    const side = note.side === 'after' ? ('RIGHT' as const) : ('LEFT' as const);
+    const slide = review.slides.find((one) =>
+      one.diffHunks.some((hunk) => {
+        if (hunk.filePath !== note.filePath) return false;
+        const range = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(hunk.hunkHeader);
+        if (!range) return false;
+        const start = Number(side === 'RIGHT' ? range[3] : range[1]);
+        // A count left out of the header is one line.
+        const counted = side === 'RIGHT' ? range[4] : range[2];
+        const count = counted ? Number(counted) : 1;
+        return start <= note.end && start + count - 1 >= note.start;
+      })
+    );
+    if (!slide) continue;
+    const { member, path } = sourceForPath(review, note.filePath);
+    docs.push({
+      ...common,
+      source: member ? `${member.repo} #${member.number}` : common.source,
+      sourceUrl: member?.url ?? common.sourceUrl,
+      id: `symbol-note:${entry.id}:${note.key}`,
+      kind: 'insight',
+      title: `${path}:${note.start} · ${note.name}`,
+      text: [note.name, note.does, note.changed].filter(Boolean).join('\n'),
+      destination: { kind: 'review', reviewId: entry.id, slideId: slide.id, filePath: note.filePath, line: note.start, side },
+    });
   }
   return docs.map(boundDocument);
 }
