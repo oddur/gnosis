@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWindowSize } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, resizeWindow } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -205,17 +205,14 @@ return define.call(this,target,key,descriptor)};})()`,
     assert.equal(await js("document.querySelector('[aria-label=\"Explanation model\"]').querySelector('.model-picker-effort').textContent"), 'Extra high');
     assert.equal(await js("document.querySelector('[aria-label=\"Briefing model\"]').querySelector('.model-picker-effort').textContent"), 'Medium');
     await js("document.documentElement.classList.add('dark')");
-    win.setSize(640, 700);
-    await waitForWindowSize(win);
+    await resizeWindow(win, { width: 640, height: 700 });
     await capture('ai-narrow-dark');
     assert.equal(await js("document.querySelector('.setup-dialog').scrollWidth<=document.querySelector('.setup-dialog').clientWidth"), true);
-    win.setSize(560, 700);
-    await waitForWindowSize(win);
+    await resizeWindow(win, { width: 560, height: 700 });
     await capture('ai-stacked-dark');
     assert.equal(await js("document.querySelector('.setup-dialog').scrollWidth<=document.querySelector('.setup-dialog').clientWidth"), true);
     await js("document.documentElement.classList.remove('dark')");
-    win.setSize(1280, 850);
-    await waitForWindowSize(win);
+    await resizeWindow(win, { width: 1280, height: 850 });
     await click('Next');
     await current('Review setup');
     assert.equal(await js("document.querySelector('.setup-summary').textContent.includes('Explanations: Claude · Opus 5.5') && document.querySelector('.setup-summary').textContent.includes('Briefings: Codex · GPT-6.1 Terra')"), true);
@@ -369,8 +366,7 @@ return define.call(this,target,key,descriptor)};})()`,
     await click('Run setup again');
     await current('Choose queue views');
     await js("document.documentElement.classList.add('dark')");
-    win.setSize(640, 700);
-    await waitForWindowSize(win);
+    await resizeWindow(win, { width: 640, height: 700 });
     await capture('goals-narrow-dark');
 
     assert.equal(await js("document.querySelector('.setup-dialog').getBoundingClientRect().bottom <= innerHeight && document.querySelector('.setup-dialog').getBoundingClientRect().top >= 0"), true);

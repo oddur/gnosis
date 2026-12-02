@@ -454,41 +454,85 @@ export async function waitForValue(
 /**
  * A page script for `Page.addScriptToEvaluateOnNewDocument` (enable the Page domain first), so a check can run a poll
  * instead of sleeping through its period. It records the page's intervals, and its pending timeouts of a second or
- * more (polls built as a timeout chain; shorter ones are debounces and animations). `window.__timerProbe.run(maxMs)`
- * runs each one due within `maxMs` now, as if that time had passed: an interval once per call, a timeout once (it is
- * cleared). It returns what ran as `{kind, ms}`, so the check can assert that the poll it means ran.
+ * more. `window.__timerProbe.run(maxMs, {timeouts})` runs each interval due within `maxMs` once, as if that time had
+ * passed. Timeouts run only when asked (`timeouts: true`), once each, and are cleared: most are UI timers (a copied
+ * label's reset, a flush) rather than polls, so only a check about a poll built as a timeout chain opts in. It returns
+ * what ran as `{kind, ms}`, so the check can assert that the poll it means ran.
  */
 export const timerProbeSource = `(()=>{
   const timers=new Map();
   const setI=window.setInterval.bind(window),clearI=window.clearInterval.bind(window);
   const setT=window.setTimeout.bind(window),clearT=window.clearTimeout.bind(window);
   window.setInterval=(fn,ms,...args)=>{const id=setI(fn,ms,...args);if(typeof fn==='function')timers.set('i'+id,{kind:'interval',fn,ms:Number(ms)||0,args});return id;};
-  window.clearInterval=(id)=>{timers.delete('i'+id);clearI(id);};
   window.setTimeout=(fn,ms,...args)=>{const delay=Number(ms)||0;if(typeof fn!=='function'||delay<1000)return setT(fn,ms,...args);
     const id=setT(()=>{timers.delete('t'+id);fn(...args);},delay);timers.set('t'+id,{kind:'timeout',fn,ms:delay,args,id});return id;};
-  window.clearTimeout=(id)=>{timers.delete('t'+id);clearT(id);};
-  window.__timerProbe={run(maxMs){const ran=[];for(const [key,t] of [...timers])if(t.ms<=maxMs){
+  // Either clear function clears either kind of timer in the browser, so both forget both.
+  window.clearInterval=(id)=>{timers.delete('i'+id);timers.delete('t'+id);clearI(id);};
+  window.clearTimeout=(id)=>{timers.delete('i'+id);timers.delete('t'+id);clearT(id);};
+  window.__timerProbe={run(maxMs,options={}){const ran=[];for(const [key,t] of [...timers]){
+    if(t.ms>maxMs||(t.kind==='timeout'&&!options.timeouts))continue;
     if(t.kind==='timeout'){timers.delete(key);clearT(t.id);}
     ran.push({kind:t.kind,ms:t.ms});t.fn(...t.args);}return ran;}};
 })()`;
 
+/** How far a window's content may be from the size asked of setSize: the frame (Windows borders, a title bar). */
+const frameSlackPx = 40;
+
 /**
- * After setSize, setContentSize or setZoomFactor: waits until the page lays out at the window's content size divided
- * by its zoom. Both are read again on each poll, because the resize can land after the call returns.
+ * Resizes and zooms the window, then waits until the page lays out at it: first until Electron reports the new
+ * content size (near the one asked for, or, where the screen clamps the window, a size that differs from the old one),
+ * then until `innerWidth` (and `innerHeight` for a content size) is that size over the zoom. Everything is read again
+ * on each poll, because a resize can land after the call returns.
  */
-export async function waitForWindowSize(window: BrowserWindow, timeoutMs = 15_000): Promise<void> {
+export async function resizeWindow(
+  window: BrowserWindow,
+  size: { width?: number; height?: number; content?: boolean; zoom?: number },
+  timeoutMs = 15_000
+): Promise<void> {
+  const before = window.getContentSize();
+  if (size.width !== undefined && size.height !== undefined) {
+    if (size.content) window.setContentSize(size.width, size.height);
+    else window.setSize(size.width, size.height);
+  }
+  if (size.zoom !== undefined) window.webContents.setZoomFactor(size.zoom);
+  await waitForWindowSize(window, { ...size, before }, timeoutMs);
+}
+
+/**
+ * After setSize, setContentSize or setZoomFactor: waits until the page lays out at the window's content size over its
+ * zoom. With `width` (and `before`, the content size before the change), it first waits until Electron reports a
+ * content size near that width, or a clamped one that differs from `before`. Heights are compared for content sizes
+ * only: a window's outer height includes a title bar whose height differs by platform.
+ */
+export async function waitForWindowSize(
+  window: BrowserWindow,
+  options: { width?: number; height?: number; content?: boolean; before?: number[] } = {},
+  timeoutMs = 15_000
+): Promise<void> {
   const contents = window.webContents;
   const deadline = Date.now() + timeoutMs;
+  const { screen } = await import('electron');
+  const workAreaWidth = screen.getDisplayMatching(window.getBounds()).workAreaSize.width;
   let last: unknown;
+  let state = '';
   for (;;) {
     const [width, height] = window.getContentSize();
     const zoom = contents.getZoomFactor();
+    const requested = options.width;
+    // Clamped: smaller than asked, and either changed from before, or already as wide as the screen allows.
+    const clamped =
+      requested !== undefined &&
+      width < requested &&
+      !!options.before &&
+      (width !== options.before[0] || height !== options.before[1] || width >= workAreaWidth - frameSlackPx);
+    const reported = requested === undefined || Math.abs(width - requested) <= frameSlackPx || clamped;
     const expected = [Math.round(width / zoom), Math.round(height / zoom)];
-    last = await timedJs<[number, number]>(contents, '[innerWidth, innerHeight]', pollLimitMs);
+    const remaining = Math.max(1_000, deadline - Date.now());
+    last = await timedJs<[number, number]>(contents, '[innerWidth, innerHeight]', Math.min(pollLimitMs, remaining));
     const [w, h] = last as [number, number];
-    if (Math.abs(w - expected[0]) <= 1 && Math.abs(h - expected[1]) <= 1) return;
-    if (Date.now() >= deadline)
-      throw new Error(`The page did not lay out at ${expected.join('×')} (content ${width}×${height}, zoom ${zoom}): it is ${JSON.stringify(last)}\n${await pageDump(contents)}`);
+    state = `content ${width}×${height} (asked ${requested ?? '-'}, before ${options.before?.join('×') ?? '-'}), zoom ${zoom}, page ${w}×${h}`;
+    if (reported && Math.abs(w - expected[0]) <= 1 && (!options.content || Math.abs(h - expected[1]) <= 1)) return;
+    if (Date.now() >= deadline) throw new Error(`The page did not lay out at the window's new size: ${state}\n${await pageDump(contents)}`);
     await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
   }
 }

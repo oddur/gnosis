@@ -89,14 +89,18 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.settings-save-error')");
     await click('Queue & briefings');
     await click('Repositories');
+    // Add repository focuses the input in an animation frame. The frames requested while it is pressed are counted,
+    // so the check below runs after the app's own focus, not before a focus that could land after it.
+    await js(`(()=>{const raf=window.requestAnimationFrame;window.addFrames={queued:0,ran:0,raf};window.requestAnimationFrame=cb=>{window.addFrames.queued++;return raf(t=>{try{cb(t)}finally{window.addFrames.ran++}})}})()`);
     await click('Add repository');
+    await js('window.requestAnimationFrame=window.addFrames.raf;window.addFrames.queued');
+    await wait('window.addFrames.queued>0&&window.addFrames.ran===window.addFrames.queued');
     await fill('#watched-repos', 'long');
     await wait("!!document.querySelector('#watched-repos').closest('.relative').querySelector('li button')");
     win.focus();
     win.webContents.focus();
-    // Add repository focuses the input on the next frame. Once the input has focus, the move below is the last one,
-    // and the check is whether leaving the input dismisses the suggestions.
-    await wait("document.activeElement===document.querySelector('#watched-repos')");
+    // The app's own focus has run (above), so the move below is the last one, and the check is whether leaving the
+    // input dismisses the suggestions.
     await js("document.querySelector('#watched-repos').closest('.relative').querySelector('li button').focus()");
     assert.equal(
       await js(

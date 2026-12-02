@@ -35,11 +35,19 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await wait('window.syncFixture.subscriptions.size>0');
     const before = await js<{ queue: number; activity: number }>('({...window.syncFixture.counts})');
-    // Every interval that would have fired within the old 4.5 s window fires now. A poll it starts reads the queue
-    // before the push below lands, so once the pushed title shows, any poll would have been counted.
+    // Every interval, and every timeout of a second or more, due within the old 4.5 s window runs now. A poll one of them
+    // starts reads the queue before the push below lands, so once the pushed title shows, any poll would have been
+    // counted. A sentinel interval of the test's own shows the probe saw and ran the page's timers.
     assert.equal(await js('typeof window.__timerProbe'), 'object', 'the timer probe is installed');
+    await js('window.sentinelTicks=0;window.sentinelTimer=setInterval(()=>{window.sentinelTicks++},4000);void 0');
     // Twice, so a poll built as a timeout chain that re-arms itself runs its next round too.
-    console.log('Timers run in place of 4.5 s:', JSON.stringify([...(await js<unknown[]>('window.__timerProbe.run(4500)')), ...(await js<unknown[]>('window.__timerProbe.run(4500)'))]));
+    const ran = [
+      ...(await js<{ kind: string; ms: number }[]>('window.__timerProbe.run(4500,{timeouts:true})')),
+      ...(await js<{ kind: string; ms: number }[]>('window.__timerProbe.run(4500,{timeouts:true})')),
+    ];
+    console.log('Timers run in place of 4.5 s:', JSON.stringify(ran));
+    assert.equal(await js('window.sentinelTicks'), 2, `The probe ran the page's timers: ${JSON.stringify(ran)}`);
+    await js('clearInterval(window.sentinelTimer)');
     await js('window.syncFixture.rename()');
     await wait("document.body.textContent.includes('Updated through background sync')");
     assert.deepEqual(

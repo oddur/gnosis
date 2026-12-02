@@ -196,13 +196,12 @@ function Player({
         if (!element?.isConnected || !element.checkVisibility()) return true;
         if (!drawn.current.fontReady) return 'fonts are not measured yet';
         if (isResizing()) return 'the window resize has not settled';
-        // The observer has reported the width the element has now (fractional, as contentRect is), and the layout
-        // drawn is the one chosen for that width.
+        // The observer has reported the width the element has now, and the layout drawn is the one chosen for that
+        // width. clientWidth is rounded and contentRect is not, so they agree within a pixel.
         const style = getComputedStyle(element);
-        const box = element.getBoundingClientRect().width;
-        const width = box - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, side) => sum + parseFloat(style[side as 'paddingLeft']), 0);
+        const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const observed = observedWidth.current;
-        if (observed === null || Math.abs(observed - width) >= 0.5) return `the observer last saw ${observed}px, the content is ${width}px`;
+        if (observed === null || Math.abs(observed - width) > 1) return `the observer last saw ${observed}px, the content is ${width}px`;
         if (drawn.current.compact !== observed < 700) return `compact is ${drawn.current.compact} at ${observed}px`;
         return true;
       }),
