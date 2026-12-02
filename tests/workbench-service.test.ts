@@ -2384,6 +2384,8 @@ void test('a usage limit pauses automatic briefings with one notice, refunds the
     assert.deepEqual(tasks.map((t) => [t.id, t.status]), [['briefing-pause:claude', 'paused']], 'one notice, no failed row per PR');
     // Further pumps do not fire into the limit, including after a restart.
     for (let i = 0; i < 5; i++) await service.queue();
+    await service.whenBriefingsIdle();
+    assert.equal(calls, 1);
     const restarted = createWorkbenchService({ ...deps, storage: createMemoryStorage(saved) });
     await restarted.queue();
     // The restarted service discovers in the background, then pumps briefings: wait for both, then count.

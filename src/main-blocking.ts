@@ -295,10 +295,11 @@ function stopSampler() {
 /**
  * Starts the detector and the histogram, and with `sampler` a CPU sampler every 5 ms that names the functions inside
  * long tasks no span explains. Returns a function that stops them. `host` replaces the clocks, interval, histogram and
- * sampler; it stays in use until the returned function runs.
+ * sampler; it stays in use until the returned function runs. One monitor runs at a time: starting one stops the last.
  */
 export function startMainLoopMonitor(options: { sampler?: boolean; host?: MainLoopHost } = {}): () => void {
-  // This monitor's own host: its timer reads these clocks even after a later monitor replaces the module's host.
+  stopMonitor?.();
+  // This monitor's own host, which its timer reads.
   const started = options.host ?? realHost;
   host = started;
   histogram = started.histogram();
@@ -355,23 +356,35 @@ export function startMainLoopMonitor(options: { sampler?: boolean; host?: MainLo
   } catch {
     gc = undefined;
   }
-  return () => {
+  const stop = () => {
+    // A monitor already replaced was stopped then; stopping it again must not stop the one running now.
+    if (stopMonitor !== stop) return;
+    stopMonitor = undefined;
     stopTimer();
     stopRotation?.();
     stopSampler();
     gc?.disconnect();
     histogram?.disable();
-    // The real monitor's report stays readable after it stops. A test host's doesn't carry over: its clocks and
-    // histogram are not the real ones.
-    if (host !== started || started === realHost) return;
+    // The real monitor's report stays readable after it stops. A test host's doesn't carry over: its clocks, histogram
+    // and the work timed on them are not the real ones.
+    if (started === realHost) return;
     host = realHost;
     histogram = undefined;
     histogramSince = realHost.wall();
     longTasks = [];
+    spans = [];
+    totals = new Map();
+    lastMark = undefined;
+    sleeps = 0;
+    pausedFor.clear();
     lastTurn = realHost.now();
     lastWall = realHost.wall();
   };
+  stopMonitor = stop;
+  return stop;
 }
+/** Stops the monitor that is running, if any. */
+let stopMonitor: (() => void) | undefined;
 
 export function mainLoopReport(): MainLoopReport {
   // Describe the tasks of the current sample window too.

@@ -1,5 +1,11 @@
 import { spawn } from 'node:child_process';
 
+/** Why `runConflictProcess` stopped a process that ran past its `timeout`. Callers tell a timeout from a failure by it. */
+export const CONFLICT_PROCESS_TIMEOUT = 'The operation timed out. Reopen the workspace to check its saved state.';
+/** A process `runConflictProcess` stopped at its time limit, as opposed to one that failed. */
+export const isConflictProcessTimeout = (error: unknown) =>
+  error instanceof Error && error.message === CONFLICT_PROCESS_TIMEOUT;
+
 /** Bounded subprocess groups: cancellation also stops Git's network helpers. */
 export function runConflictProcess(
   command: string,
@@ -55,10 +61,7 @@ export function runConflictProcess(
     };
     const abort = () => stop(new Error('Operation cancelled. Reopen the workspace to inspect the saved draft.'));
     options.signal?.addEventListener('abort', abort, { once: true });
-    const timer = setTimeout(
-      () => stop(new Error('The operation timed out. Reopen the workspace to check its saved state.')),
-      options.timeout ?? 120_000
-    );
+    const timer = setTimeout(() => stop(new Error(CONFLICT_PROCESS_TIMEOUT)), options.timeout ?? 120_000);
     const cleanup = () => {
       clearTimeout(timer);
       clearTimeout(forceTimer);

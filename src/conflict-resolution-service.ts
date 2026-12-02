@@ -104,7 +104,7 @@ import type { SyntaxDefinition, SyntaxLanguage } from '../lib/syntax-scope';
 import type { StateStorage } from './app-data-store';
 import type { PrActionState } from '../lib/pr-actions';
 import { hasMergeConflicts } from '../lib/merge-conflicts';
-import { runConflictProcess } from './conflict-process';
+import { isConflictProcessTimeout, runConflictProcess } from './conflict-process';
 import { createConflictMemory } from './conflict-rerere';
 import {
   cascadeOutcomes,
@@ -1526,7 +1526,7 @@ export function createConflictResolutionService(deps: Deps) {
       } catch (error) {
         signal.throwIfAborted();
         console.warn(`[conflicts] Structural merge skipped ${file.path}.`, error);
-        if (error instanceof Error && error.message.startsWith('The operation timed out')) return false;
+        if (isConflictProcessTimeout(error)) return false;
         file.structuralNote = 'Structural merge couldn’t combine this file.';
         file.structuralRan = true;
         return true;
@@ -3213,7 +3213,7 @@ export function createConflictResolutionService(deps: Deps) {
                   );
                 } catch (error) {
                   signal.throwIfAborted();
-                  if (!(error instanceof Error && error.message.startsWith('The operation timed out'))) throw error;
+                  if (!isConflictProcessTimeout(error)) throw error;
                 }
                 // Out of time, Mergiraf falls back to Git's line merge and says nothing, as in mergeStructurally: that
                 // output is not its merge. The draft stays as it was, and the note says so.

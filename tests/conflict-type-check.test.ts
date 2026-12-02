@@ -2,6 +2,7 @@ import { test, type TestContext } from 'node:test';
 import { assertSavedState } from '../src/app-data-store';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -226,14 +227,20 @@ async function cleanedUp(sessionDir: string) {
   await assert.rejects(fs.stat(path.join(sessionDir, 'worktrees')), 'No worktree entry is left');
 }
 /** Waits for a check that was stopped to let go of its worktree. */
-async function eventuallyCleanedUp(sessionDir: string) {
-  // Up to 30 s: on Windows, ending a hung compiler's process tree and removing its worktree can take well over 5 s on a
-  // busy runner. The wait ends as soon as the folder is gone.
-  for (const end = Date.now() + 30_000; Date.now() < end; ) {
-    if (!(await fs.stat(path.join(sessionDir, 'type-check')).catch(() => undefined))) break;
-    await new Promise((r) => setTimeout(r, 25)); // timing-ok: poll
-  }
-  await cleanedUp(sessionDir);
+async function eventuallyCleanedUp(f: {
+  sessionDir: string;
+  session: { id: string };
+  service: { typeCheck: (id: string) => unknown };
+}) {
+  // On Windows, ending a hung compiler's process tree and removing its worktree can take well over 5 s on a busy
+  // runner. The wait ends as soon as the folder is gone; the backstop only catches a hang, with the folder and the check.
+  const folder = path.join(f.sessionDir, 'type-check');
+  await waitUntil(
+    async () => !(await fs.stat(folder).catch(() => undefined)),
+    'the stopped check to remove its worktree',
+    () => ({ folder: fsSync.existsSync(folder) ? fsSync.readdirSync(folder) : 'gone', check: f.service.typeCheck(f.session.id) })
+  );
+  await cleanedUp(f.sessionDir);
 }
 const HANG = 'setInterval(() => {}, 1000);\n';
 /**
@@ -421,7 +428,7 @@ void test('type check: a new preparation stops the running check before its fold
   assert.equal(f.service.typeCheck(session.id)?.state, 'running');
   f.service.cancelTypeCheck(session.id);
   assert.deepEqual(await f.settled(), { state: 'cancelled' });
-  await eventuallyCleanedUp(f.sessionDir);
+  await eventuallyCleanedUp(f);
 });
 
 void test('type check: a skipped check runs again on the next open (item 6)', async (t) => {
@@ -441,7 +448,7 @@ void test('type check: turning the setting off, or another clone, stops the chec
     f.live.clone = next;
     f.service.typeCheckSettingsChanged();
     assert.equal(f.service.typeCheck(f.session.id), undefined, 'Gone at once');
-    await eventuallyCleanedUp(f.sessionDir);
+    await eventuallyCleanedUp(f);
     assert.equal(f.service.typeCheck(f.session.id), undefined, 'No late result');
   }
 });
@@ -473,7 +480,7 @@ void test('type check: cleanup survives an account change, and startup removes l
   await f.started();
   // The account changes while the compiler runs; the run times out and still removes its worktree.
   f.live.account = 'someone-else';
-  await eventuallyCleanedUp(f.sessionDir);
+  await eventuallyCleanedUp(f);
   f.live.account = 'tester';
   assert.deepEqual(await f.settled(), { state: 'skipped', reason: TIMED_OUT });
   // What a crash leaves: a worktree with its link to the clone, and a folder of the first layout with one.

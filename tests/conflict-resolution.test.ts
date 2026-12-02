@@ -34,6 +34,7 @@ import * as TreeSitter from 'web-tree-sitter';
 import { createSyntaxEngine, type SyntaxLanguage } from '../lib/syntax-scope';
 import { conflictChecker, createConflictCheckWorker, moveProposer } from '../src/conflict-checks';
 import { canRetryStructural } from '../lib/conflict-flow';
+import { CONFLICT_PROCESS_TIMEOUT, isConflictProcessTimeout, runConflictProcess } from '../src/conflict-process';
 import { cascadeSentence } from '../lib/conflict-cascade';
 import * as undoCopy from '../lib/conflict-undo';
 import { normalizeRepositorySettings } from '../lib/repository-settings';
@@ -2419,15 +2420,31 @@ void test('a structural merge that runs out of time is retried with the Suggest 
 
 void test('a result that arrives after the budget is Mergiraf’s fallback, not its merge', async (t) => {
   const f = await fixture(t, false, jsonSample);
-  // Past the first budget it prints a file with no markers, as a line merge may; the retry answers properly.
+  // Past the first budget but before its process is stopped (twice the budget), it prints a file with no markers, as a
+  // line merge may; the retry answers properly.
   const fake = fakeStructuralMerge((budget) =>
-    budget === 10_000 ? { takes: 0, prints: merged } : { takes: 1000, prints: 'not the merge\n' }
+    budget === 10_000 ? { takes: 0, prints: merged } : { takes: 150, prints: 'not the merge\n' }
   );
   Object.assign(f.deps, { structuralMerge: fake.structuralMerge, structuralTimeouts: [100, 10_000, 60_000] });
   const file = (await f.run({ kind: 'open', url: f.state.url, restart: true })).session.files[0];
   assert.deepEqual(fake.budgets, [100, 10_000]);
   assert.equal(file.wholeFile, undefined);
   assert.deepEqual(JSON.parse(file.proposals?.[0]?.text ?? ''), { left: 1, right: 2 });
+});
+
+void test('a process stopped at its time limit is a timeout, not a failure', async () => {
+  // A child that never exits: the wrapper stops it at the limit, and the rejection is what callers read as a timeout.
+  const error: unknown = await runConflictProcess(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    timeout: 50,
+  }).then(
+    () => undefined,
+    (reason: unknown) => reason
+  );
+  assert.ok(isConflictProcessTimeout(error), String(error));
+  // A process that fails on its own is not a timeout.
+  const failed = await runConflictProcess(process.execPath, ['-e', 'process.exit(3)'], { timeout: 60_000 });
+  assert.equal(failed.code, 3);
+  assert.equal(isConflictProcessTimeout(new Error('Structural merge couldn’t combine this file.')), false);
 });
 
 /**
@@ -2451,7 +2468,7 @@ function fakeStructuralMerge(behave: (budget: number) => { takes: number; prints
         return new Promise<string>((resolve, reject) =>
           setImmediate(() => {
             clock = Math.max(clock, ends);
-            if (prints === undefined) reject(new Error('The operation timed out'));
+            if (prints === undefined) reject(new Error(CONFLICT_PROCESS_TIMEOUT));
             else resolve(prints);
           })
         );
