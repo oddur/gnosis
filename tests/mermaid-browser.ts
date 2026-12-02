@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -185,14 +185,28 @@ void app.whenReady().then(async () => {
     assert.ok(labelHeight >= 14, `Node labels render at body-text height (${labelHeight}px)`);
     // A plain vertical wheel over the diagram scrolls the page; a sideways swipe pans the wide graph.
     await js("document.querySelector('.mermaid-diagram').scrollIntoView({block:'center'})");
+    // The canvas has laid out at its size and nothing moves, so the point aimed at below is still over the canvas when
+    // the wheel arrives.
+    await previewWhole('The wide graph holds its layout before the wheel');
+    await waitForStill(win.webContents);
     const wheelAt = await js<{ x: number; y: number }>(
       "(()=>{const r=document.querySelector('.mermaid-diagram .diagram-canvas-viewport').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()"
     );
     const scroller = "(()=>{let e=document.querySelector('.mermaid-diagram').parentElement;while(e&&!(/(auto|scroll)/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight))e=e.parentElement;return e??document.scrollingElement})()";
     const scrollTop = () => js<number>(`${scroller}.scrollTop`);
     const pageBefore = await scrollTop();
+    // Records each wheel the page gets: where, on what, and whether a handler cancelled it (the bubble listener on
+    // window runs after the canvas's own), so a scroll that never comes says why.
+    await js(`window.wheels=[];addEventListener('wheel',e=>window.wheels.push({x:e.clientX,y:e.clientY,dy:e.deltaY,target:e.target?.className?.baseVal??e.target?.className}),{capture:true,passive:true});addEventListener('wheel',e=>{const w=window.wheels.at(-1);if(w)w.prevented=e.defaultPrevented},{passive:true});void 0`);
+    // The pointer enters the window first: a wheel is delivered where the pointer is.
+    win.webContents.sendInputEvent({ type: 'mouseMove', ...wheelAt });
     win.webContents.sendInputEvent({ type: 'mouseWheel', ...wheelAt, deltaX: 0, deltaY: -120 });
-    await wait(`${scroller}.scrollTop!==${pageBefore}`);
+    await waitFor(win.webContents, scoped(`${scroller}.scrollTop!==${pageBefore}`), {
+      label: `the page to scroll from ${pageBefore} after a wheel at ${JSON.stringify(wheelAt)}`,
+      dump: scoped(
+        `(()=>{const s=${scroller},c=document.querySelector('.mermaid-diagram .diagram-canvas'),v=c?.querySelector('.diagram-canvas-viewport')?.getBoundingClientRect();return {scroller:s===document.scrollingElement?'document':s?.className,scrollTop:s?.scrollTop,scrollHeight:s?.scrollHeight,clientHeight:s?.clientHeight,wheels:window.wheels,hit:document.elementFromPoint(${wheelAt.x},${wheelAt.y})?.className?.baseVal??document.elementFromPoint(${wheelAt.x},${wheelAt.y})?.className,viewport:v&&[v.x,v.y,v.width,v.height].map(Math.round),scale:c?.dataset.scale,hasFocus:document.hasFocus()}})()`
+      ),
+    });
     assert.equal(await scale(), 1, 'A plain wheel does not zoom');
     const artLeft = () => js<number>("document.querySelector('.mermaid-diagram .diagram-canvas-art').getBoundingClientRect().left");
     const left = await artLeft();

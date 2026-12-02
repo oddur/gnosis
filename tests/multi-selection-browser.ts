@@ -24,6 +24,17 @@ void app.whenReady().then(async () => {
       `(()=>{const b=${find};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
   };
+  /**
+   * Opens the selection's actions menu and chooses `label`. A menu still closing from the previous action, or still
+   * showing it, is waited out instead of toggled: the trigger is pressed only while no menu is open, until the item shows.
+   */
+  const chooseAction = async (label: string) => {
+    const item = `[...document.querySelectorAll('[role=menuitem]')].some(b=>b.checkVisibility()&&b.textContent.trim()===${JSON.stringify(label)})`;
+    await wait(
+      `${item}||(()=>{const t=[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&b.getAttribute('aria-label')==='Selected entry actions');if(t&&t.getAttribute('aria-expanded')!=='true'&&!document.querySelector('[role=menu]')){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})()`
+    );
+    await click(label);
+  };
   /** After setSize, the page lays out at the window's new content width. */
   const resized = () => wait(`innerWidth===${win.getContentSize()[0]}`);
   const row = (name: string) =>
@@ -87,35 +98,29 @@ void app.whenReady().then(async () => {
     await capture('queue-light');
     await click('Copy PR links');
     await waitForValue(win.webContents, "window.copiedSelection?.split('\\n').length", 5);
-    await click('Selected entry actions');
-    await click('Mark 1 PR as read');
+    await chooseAction('Mark 1 PR as read');
     await wait('window.selectionCalls.reads.length===1');
     assert.equal(await js('window.selectionCalls.reads[0].receipts.length'), 1);
-    await click('Selected entry actions');
-    await click('Star 5 PRs');
+    await chooseAction('Star 5 PRs');
     await wait('window.selectionCalls.stars.length===1');
     assert.equal(await js('window.selectionCalls.stars[0].members.length'), 5);
     await wait("document.querySelectorAll('.queue-item.is-selected .entry-star-marker').length===3");
     await js('window.failStar=true');
-    await click('Selected entry actions');
-    await click('Unstar 5 PRs');
+    await chooseAction('Unstar 5 PRs');
     await wait("document.body.textContent.includes('Saved stars unavailable')");
     assert.equal(await js("document.querySelectorAll('.queue-row-main[aria-pressed=true]').length"), 3);
     await js('window.failStar=false');
-    await click('Selected entry actions');
-    await click('Generate 3 explanations');
+    await chooseAction('Generate 3 explanations');
     await wait("!!document.querySelector('.explanation-setup-footer')");
     assert.equal(await js('window.selectionCalls.explanations.length'), 0, 'Bulk generation waits for the file and style choices');
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate 3 explanations').click()");
     await wait('window.selectionCalls.explanations.length===3');
     assert.equal(await js('new Set(window.selectionCalls.explanations.map(r=>r.subjectId)).size'), 3);
     await wait("!document.querySelector('.explanation-setup-dialog')");
-    await click('Selected entry actions');
-    await click('Generate 3 briefings');
+    await chooseAction('Generate 3 briefings');
     await wait('window.selectionCalls.briefings.length===3');
     await wait("![...document.querySelectorAll('.entry-menu-item')].some(e=>e.textContent==='Generate 3 briefings')");
-    await click('Selected entry actions');
-    await click('Refresh GitHub status');
+    await chooseAction('Refresh GitHub status');
     await wait('window.selectionCalls.refresh.length===5');
     // A different row gets its own menu, never the previous group's actions.
     await context(row('Add trace'));
@@ -167,8 +172,7 @@ void app.whenReady().then(async () => {
     assert.ok(await js("!document.querySelector('.queue-selection-summary')"));
     await select('Fix reconnect');
     await select('Reduce allocations', { metaKey: true });
-    await click('Selected entry actions');
-    await click('Mute 2 PRs');
+    await chooseAction('Mute 2 PRs');
     await wait('window.selectionCalls.mutes.length===1');
     assert.equal(await js('window.selectionCalls.mutes[0].members.length'), 2);
 
