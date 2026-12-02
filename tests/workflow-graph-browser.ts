@@ -492,7 +492,7 @@ void app
       );
       await wait("document.querySelectorAll('.workflow-job').length===23");
       // A running job's elapsed time ticks every second; only its duration label re-renders, not the graph or cards.
-      const runningDuration = `document.querySelector('[data-id="build-macos"] .workflow-job-duration')?.textContent ?? ''`;
+      const runningDuration = `(document.querySelector('[data-id="build-macos"] .workflow-job-duration')?.textContent ?? '')`;
       await wait(`!document.querySelector('.workflow-updating .animate-spin') && /\\d+s$/.test(${runningDuration})`);
       // Counting starts once the new graph has come to rest, so only the tick's renders are counted.
       await graphSettled();
