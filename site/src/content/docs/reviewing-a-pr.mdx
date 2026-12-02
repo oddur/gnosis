@@ -52,6 +52,21 @@ Changes shows the diff of the PR. A file tree is on the left.
 - For a Markdown file, choose **Preview** to read the rendered page, or **Source** to read the text.
 - For an image, Gnosis compares the old image with the new image.
 
+### Go to a changed symbol from the diff
+
+To go from a call to the function, method or class that it names, press <Kbd keys="⌘ Click" /> on the name in the diff. On Windows and Linux, use Ctrl-click. While you hold ⌘ (or Ctrl), a name that has a target shows an underline when the pointer is on it. Without the key, a click and a drag select text as usual.
+
+- Changes goes to the symbol, as when you select its row in the file tree.
+- A name goes to a symbol only if the PR changes that symbol. Other names have no underline.
+- A plain name, such as `flush()`, goes to its definition in the same file if that file has exactly one definition with that name. If not, exactly one changed symbol in the PR must have that name.
+- A member call, such as `store.flush()`, always needs exactly one changed symbol with that name in the PR. Gnosis does not know the type of `store`, so a common name such as `get` or `load` has no target when the PR changes more than one symbol with it.
+- A name in a string or a comment, and the name of a definition at its own definition, have no target.
+- Names get targets after Changes reads the symbols of the changed files. A name in another file must wait until Changes has read every changed file.
+
+You can also select exactly one name with the mouse or the keyboard. The selection menu then shows **Go to** and the name.
+
+The diffs in an explanation work the same way. If a section shows the symbol, the explanation goes to that section. If not, Changes opens. A commit, a range of commits or the combined diff of a stack has no targets.
+
 ### Find the changed functions and classes
 
 <Beta /> A TypeScript, JavaScript, Python, Go, Rust, Java or C# file in the file tree has a chevron. Select the chevron to see the functions, classes and methods that the file's changes touch. The file you read opens by itself.

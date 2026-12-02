@@ -36,7 +36,7 @@ export function diffNameAt(
   path?: string,
   url?: string
 ): { identifier: DiffIdentifier; place: DiffPlace } | undefined {
-  const identifier = identifierAt(row.textContent ?? '', column);
+  const identifier = identifierAt(row.textContent, column);
   if (!identifier) return undefined;
   const line = lineOf(row);
   return {
@@ -53,17 +53,16 @@ export function diffNameAt(
 const HIGHLIGHT = 'gnosis-symbol-link';
 /** Set on the diff's host while a name under the pointer links: the diff's stylesheet turns the pointer into a hand. */
 const HOVER = 'data-symbol-link-hover';
-const mac = () => window.electronAPI?.platform === 'darwin';
+const mac = () => window.electronAPI.platform === 'darwin';
 const held = (event: MouseEvent | KeyboardEvent) => (mac() ? event.metaKey : event.ctrlKey);
 const isModifier = (key: string) => key === (mac() ? 'Meta' : 'Control');
 
-type CaretDocument = Document & {
-  caretPositionFromPoint?: (
-    x: number,
-    y: number,
-    options?: { shadowRoots?: ShadowRoot[] }
-  ) => { offsetNode: Node; offset: number } | null;
-};
+/** Chromium's `caretPositionFromPoint` takes the shadow roots to look into (the DOM lib's type does not say so yet). */
+type CaretFromPoint = (
+  x: number,
+  y: number,
+  options?: { shadowRoots?: ShadowRoot[] }
+) => { offsetNode: Node; offset: number } | null;
 
 export function DiffSymbolLinks({
   containerRef,
@@ -83,18 +82,15 @@ export function DiffSymbolLinks({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    let shown: { host: Element; highlight: Highlight; id: string; start: number } | undefined;
+    let shown: { host: Element; highlight: Highlight; id: string; range: Range } | undefined;
     let pointer: { x: number; y: number; root: Node } | undefined;
 
     /** The changed symbol the name under a point goes to, with its range and the diff's host. */
     const hit = (x: number, y: number, root: Node) => {
       const { scope, path, url } = latest.current;
       if (!scope) return undefined;
-      const caret = (document as CaretDocument).caretPositionFromPoint?.(
-        x,
-        y,
-        root instanceof ShadowRoot ? { shadowRoots: [root] } : undefined
-      );
+      const caretAt = document.caretPositionFromPoint.bind(document) as CaretFromPoint;
+      const caret = caretAt(x, y, root instanceof ShadowRoot ? { shadowRoots: [root] } : undefined);
       if (!caret) return undefined;
       const row = codeLine(caret.offsetNode);
       if (!row) return undefined;
@@ -113,18 +109,27 @@ export function DiffSymbolLinks({
     const clear = () => {
       if (!shown) return;
       shown.host.removeAttribute(HOVER);
-      if (CSS.highlights?.get(HIGHLIGHT) === shown.highlight) CSS.highlights.delete(HIGHLIGHT);
+      if (CSS.highlights.get(HIGHLIGHT) === shown.highlight) CSS.highlights.delete(HIGHLIGHT);
       shown = undefined;
     };
     const show = (x: number, y: number, root: Node) => {
       const found = hit(x, y, root);
-      if (!found) return clear();
-      if (shown?.host === found.host && shown.id === found.target.id && shown.start === found.range.startOffset) return;
+      if (!found) {
+        clear();
+        return;
+      }
+      const { startContainer, startOffset } = found.range;
+      if (
+        shown?.id === found.target.id &&
+        shown.range.startContainer === startContainer &&
+        shown.range.startOffset === startOffset
+      )
+        return;
       clear();
       const highlight = new Highlight(found.range);
-      CSS.highlights?.set(HIGHLIGHT, highlight);
+      CSS.highlights.set(HIGHLIGHT, highlight);
       found.host.setAttribute(HOVER, found.target.name);
-      shown = { host: found.host, highlight, id: found.target.id, start: found.range.startOffset };
+      shown = { host: found.host, highlight, id: found.target.id, range: found.range };
     };
     const rootOf = (event: Event) => {
       const first = event.composedPath()[0];

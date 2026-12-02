@@ -15,7 +15,7 @@ import { syntaxLargeContents, syntaxLargeFiles } from './syntax-large';
 import { NOISE_FILES, noiseFilterContents, noiseFilterFiles } from './noise-filter';
 import { MOVE_FILES, movedSymbolsContents, movedSymbolsFiles, movedSymbolsLargeContents, movedSymbolsLargeFiles } from './moved-symbols';
 import { NAV_TOPIC_FILES, breadcrumbNavContents, breadcrumbNavFiles } from './breadcrumb-nav';
-import { TREE_SYMBOLS_FILE, localSymbolsContents, localSymbolsFile, symbolLinksContents, symbolLinksFiles, treeSymbolsAddedHunk, treeSymbolsContents, treeSymbolsFiles } from './tree-symbols';
+import { TREE_SYMBOLS_FILE, TREE_SYMBOLS_NEXT_FILE, localSymbolsContents, localSymbolsFile, symbolLinksContents, symbolLinksFiles, treeSymbolsAddedHunk, treeSymbolsContents, treeSymbolsStartHunk, treeSymbolsFiles } from './tree-symbols';
 import { peekReviewTarget } from '../../lib/tree-symbol-sync';
 import { pagerKeys, pagerOf } from '../../lib/review-paging';
 import { emptyReadVersions, type PrReadState, type MarkPrReadRequest } from '../../lib/pr-read-state';
@@ -1395,7 +1395,8 @@ const mocks = {
 for (const item of items) { item.starredUrls=item.subject.members.filter(m=>fixtureStars.some(e=>e.member.url===m.url)).map(m=>m.url);item.starred=!!item.starredUrls.length; }
 if (new URLSearchParams(location.search).has('threads')) Object.assign(mocks, threadMocks());
 // ?symbol-links, with ?tree-symbols (tests/tree-symbols-browser.ts): symbol links in review text (components/SymbolLink.tsx).
-// "Fix reconnect" gets an explanation whose one section shows store.ts's `added`, and a review thread on store.ts; both
+// "Fix reconnect" gets an explanation whose one section shows store.ts's `added` and tasks.ts's `start` (which calls
+// `flush`, for ⌘-click in its diff), and a review thread on store.ts; both
 // name `flush()`, `added`, `tasks.ts:start`, `dup.ts:start` and the ambiguous `start` in inline code.
 if (new URLSearchParams(location.search).has('symbol-links')) {
   const url = 'https://github.com/klang/engine/pull/150';
@@ -1409,8 +1410,8 @@ if (new URLSearchParams(location.search).has('symbol-links')) {
     snapshot: undefined,
     headSha: 'head-0',
     baseSha: 'base-0',
-    changedFiles: [{ filename: TREE_SYMBOLS_FILE, status: 'modified', additions: 1, deletions: 1 }],
-    slides: [{ ...base, title: 'Replace gone with added', narrative: names, diffHunks: [{ ...base.diffHunks[0], filePath: TREE_SYMBOLS_FILE, ...treeSymbolsAddedHunk(), renderedHtml: '' }], affectedFiles: [TREE_SYMBOLS_FILE], fileSummaries: [], inlineExplanations: [], explainer: undefined, reviewChecks: [], mermaidDiagram: undefined, d2Diagram: undefined }],
+    changedFiles: [{ filename: TREE_SYMBOLS_FILE, status: 'modified', additions: 1, deletions: 1 }, { filename: TREE_SYMBOLS_NEXT_FILE, status: 'modified', additions: 2, deletions: 2 }],
+    slides: [{ ...base, title: 'Replace gone with added', narrative: names, diffHunks: [{ ...base.diffHunks[0], filePath: TREE_SYMBOLS_FILE, ...treeSymbolsAddedHunk(), renderedHtml: '' }, { ...base.diffHunks[0], filePath: TREE_SYMBOLS_NEXT_FILE, ...treeSymbolsStartHunk(), renderedHtml: '' }], affectedFiles: [TREE_SYMBOLS_FILE, TREE_SYMBOLS_NEXT_FILE], fileSummaries: [], inlineExplanations: [], explainer: undefined, reviewChecks: [], mermaidDiagram: undefined, d2Diagram: undefined }],
   };
   const entry: ReviewHistoryEntry = { id: explained.reviewId ?? '', prTitle: explained.prTitle, prUrl: url, author: 'lena', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
   const listReviews = mocks.listReviews;

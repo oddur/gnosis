@@ -104,7 +104,8 @@ export const treeSymbolsFiles: PrChangeFile[] = [
  */
 export const SYMBOL_LINKS_DUP_FILE = 'src/zlinks/dup.ts';
 const dupBefore = ['export function start() {', '  return 0;', '}'];
-const dupAfter = ['export function start() {', '  return 9;', '}'];
+// Its `runner.start()` is a member call of the ambiguous name: ⌘ over it in the diff underlines nothing.
+const dupAfter = ['export function start() {', '  return runner.start() + 9;', '}'];
 export const symbolLinksFiles: PrChangeFile[] = [changed(SYMBOL_LINKS_DUP_FILE, 'symbol-links-dup-v1', dupBefore, dupAfter)];
 export const symbolLinksContents = (path: string): PrFileContents | undefined =>
   path === SYMBOL_LINKS_DUP_FILE ? { before: { kind: 'text', content: text(dupBefore) }, after: { kind: 'text', content: text(dupAfter) } } : undefined;
@@ -112,6 +113,12 @@ export const symbolLinksContents = (path: string): PrFileContents | undefined =>
 export const treeSymbolsAddedHunk = () => {
   const patch = treeSymbolsFiles[0].patch ?? '';
   const [hunkHeader, ...lines] = patch.slice(patch.lastIndexOf('\n@@') + 1).split('\n');
+  return { hunkHeader, content: lines.join('\n') };
+};
+/** The first hunk of tasks.ts, where `start` calls `flush`: the symbol-links section shows it too, for ⌘-click. */
+export const treeSymbolsStartHunk = () => {
+  const patch = treeSymbolsFiles[1].patch ?? '';
+  const [hunkHeader, ...lines] = patch.slice(0, patch.indexOf('\n@@')).split('\n');
   return { hunkHeader, content: lines.join('\n') };
 };
 export function treeSymbolsContents(path: string): PrFileContents | undefined {

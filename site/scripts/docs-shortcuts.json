@@ -2,6 +2,12 @@
   "note": "Shortcuts that live only in inline key handlers, so check-docs.mjs can't read them from the ? cheatsheet. Each entry names its source file and a piece of code that must still be there. Write macOS keys. Remove an entry when its shortcut is removed, and add one when a handler gets a new key.",
   "shortcuts": [
     {
+      "keys": "⌘ Click",
+      "label": "Go to the changed symbol a name in a diff names",
+      "source": "components/DiffSymbolLinks.tsx",
+      "evidence": "(mac() ? event.metaKey : event.ctrlKey)"
+    },
+    {
       "keys": "↓",
       "label": "Next PR in the queue",
       "source": "components/QueueRow.tsx",

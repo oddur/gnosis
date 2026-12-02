@@ -96,9 +96,11 @@ void test('the same-file reading needs the file itself, not one whose path ends 
   const resolver = createSymbolResolver([tasks, nested], true);
   const target = resolveDiffIdentifier(resolver, name('only'), { path: 'src/tasks.ts', line: 20, side: 'after' });
   assert.equal(target?.path, 'lib/src/tasks.ts', 'Found by the global rule, as the one definition in the PR');
-  const partial = createSymbolResolver([tasks, nested], false);
+  const partial = createSymbolResolver([tasks, nested], false, ['src/tasks.ts', 'lib/src/tasks.ts']);
   assert.equal(resolveDiffIdentifier(partial, name('only'), { path: 'src/tasks.ts', line: 20, side: 'after' }), undefined, 'Never as tasks.ts’s own');
-  assert.equal(resolveDiffIdentifier(partial, name('start'), { path: 'src/tasks.ts', line: 20, side: 'after' })?.path, 'src/tasks.ts', 'Its own file’s works before every file is known');
+  const unread = createSymbolResolver([tasks], false, ['src/tasks.ts', 'src/unread.ts']);
+  assert.equal(resolveDiffIdentifier(unread, name('start'), { path: 'src/tasks.ts', line: 20, side: 'after' })?.path, 'src/tasks.ts', 'Its own file’s works before every file is read');
+  assert.equal(resolveDiffIdentifier(unread, name('start'), { path: 'src/unread.ts', line: 2, side: 'after' }), undefined, 'Elsewhere it waits for every file');
 });
 
 void test('a name at its own definition does not link to itself', () => {
