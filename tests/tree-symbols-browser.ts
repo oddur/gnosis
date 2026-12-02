@@ -368,7 +368,20 @@ void app.whenReady().then(async () => {
     await wait("window.treeRows().some(r=>r.name==='flush') && !window.treeRows().some(r=>r.name==='worker.ts')");
     assert.ok((await rows()).some((r) => r.name === name), 'The matching symbol keeps its file');
     await search('');
-    await wait("window.treeRows().some(r=>r.name==='worker.ts')");
+    // The tree draws only the rows near its view. With store.ts open, worker.ts sits below the fold of a window the
+    // runner's screen clamps (Windows), so it is looked for through the whole list: each try that does not find it
+    // scrolls the tree on by half a view, and from the end back to the top.
+    const treeScroller = `(()=>{let e=window.deepAll('[role=treeitem]')[0];while(e&&!(e instanceof Element&&/(auto|scroll)/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight))e=e.parentNode instanceof ShadowRoot?e.parentNode.host:e.parentElement;return e})()`;
+    await waitFor(
+      win.webContents,
+      `document.querySelector('.changes-tree-controls input[placeholder]')?.value===''&&(window.treeRows().some(r=>r.name==='worker.ts')||(()=>{const e=${treeScroller};if(e)e.scrollTop=e.scrollTop+e.clientHeight>=e.scrollHeight-1?0:e.scrollTop+Math.max(1,e.clientHeight/2);return false})())`,
+      {
+        label: 'worker.ts back in the tree after clearing the search',
+        dump: `(()=>{const e=${treeScroller};return {search:document.querySelector('.changes-tree-controls input[placeholder]')?.value,rows:window.treeRows().map(r=>r.name+' '+r.level+(r.expanded?' '+r.expanded:'')),scroller:e?{top:e.scrollTop,height:e.scrollHeight,client:e.clientHeight}:null,files:document.querySelectorAll('.commit-stream-row[data-file]').length,viewport:[innerWidth,innerHeight]}})()`,
+      }
+    );
+    // Back to the top, where the next steps find store.ts and its symbols.
+    await js(`(()=>{const e=${treeScroller};if(e)e.scrollTop=0})()`);
 
     // ── Review with V: Unviewed only and Symbols on, V ticks each item and goes on, to the end ──
     await js(`document.querySelector('button[aria-label="Reset viewed"]:not(:disabled)')?.click()`);
