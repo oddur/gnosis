@@ -417,7 +417,19 @@ void app.whenReady().then(async () => {
         await debug.sendCommand('Runtime.releaseObjectGroup', { objectGroup });
       }
     };
+    /**
+     * React's work for this window, from its root: lanes with updates still to render, and how many fibers its
+     * development build keeps for them (pendingUpdatersLaneMap). A closed tab's fibers stay reachable through that map
+     * until its lane renders, so memory is read only once no lane is pending: the closed tabs have fully unmounted.
+     */
+    const reactRoot = `(()=>{const r=document.getElementById('root');const k=Object.keys(r).find(k=>k.startsWith('__reactContainer'));const root=r[k]?.stateNode;
+      if(!root)return null;const map=root.pendingUpdatersLaneMap;
+      return {pending:root.pendingLanes,suspended:root.suspendedLanes,pinged:root.pingedLanes,updaters:map?map.reduce((n,s)=>n+s.size,0):null}})()`;
     const listeners = async () => {
+      // Every update the closed tabs left has rendered. A lane that stays pending (a suspended transition whose data
+      // never comes) is recorded with the counts rather than waited on forever, so a failure below says so.
+      await poll(`(s=>!s||s.pending===0)(${reactRoot})`, 10_000);
+      const react = await js<{ pending: number; suspended: number; pinged: number; updaters: number | null } | null>(reactRoot);
       // One pass can leave megabytes for the next on a busy runner; collect until a pass frees under 1 MB.
       let heap = { usedSize: Infinity };
       for (let pass = 0; pass < 9; pass++) {
@@ -435,9 +447,10 @@ void app.whenReady().then(async () => {
         heapMB: Math.round(heap.usedSize / 1e5) / 10,
         fibers: await live(fiber),
         elements: await live('HTMLElement.prototype'),
+        react,
       };
     };
-    const counts: Record<string, { receivers: number; watches: number; heapMB: number; fibers: number; elements: number }> = { queue: await listeners() };
+    const counts: Record<string, Awaited<ReturnType<typeof listeners>>> = { queue: await listeners() };
 
     // Five PR tabs, each visited once so it mounts, then back to the queue.
     const tabs = "document.querySelectorAll('.workspace-tab-select')";
