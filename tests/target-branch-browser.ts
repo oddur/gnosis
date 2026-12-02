@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -7,25 +7,18 @@ import path from 'node:path';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1280, height: 800, show: true, webPreferences: { backgroundThrottling: false } });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(code)) return;
-      await new Promise(r => setTimeout(r, 40));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const input = '.queue-target-branch input';
   const fill = (selector: string, value: string) => js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));})()`);
   const capture = async (name: string) => {
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise(r => setTimeout(r, 200));
+    await waitForStill(win.webContents);
     assert.ok(await js("document.querySelector('.queue-target-branch')?.checkVisibility({visibilityProperty:true})"));
     assert.ok(await js("document.documentElement.scrollWidth <= innerWidth"));
     const dir = path.resolve('.impeccable/review/target-branch');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
@@ -51,6 +44,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
     win.setSize(800, 700);
+    await wait('innerWidth<=800');
     await capture('narrow');
     await click('[aria-label="Close filters"]');
     await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Save view…').click()");
@@ -58,8 +52,8 @@ void app.whenReady().then(async () => {
     await fill('.view-name-form input', 'All hot fixes');
     await js("document.querySelector('.view-name-form').requestSubmit()");
     await wait("document.querySelector('.queue-toolbar h1')?.textContent==='All hot fixes'");
-    win.reload();
-    await wait("document.querySelectorAll('.queue-item').length===2");
+    // The old document still answers for a moment after a reload; this waits for the new one.
+    await reloadWorkbenchPage(win, "document.querySelectorAll('.queue-item').length===2");
     await click('.queue-filter-toggle');
     await wait(`document.querySelector('${input}')?.value==='release/*'`);
     await click('[aria-label="Close filters"]');

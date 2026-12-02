@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -17,35 +17,30 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', ({ level, message }) => { if (level === 'error') console.error(message); });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
+  const expectValue = (code: string, expected: unknown, message?: string) =>
+    waitForValue(win.webContents, code, expected, message);
+  const closedPicker = "!document.querySelector('[data-slot=combobox-content]')";
   const click = async (selector: string) => {
     await js(
       `(()=>{const element=document.querySelector(${JSON.stringify(selector)});element.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'mouse',button:0}));element.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));element.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));element.dispatchEvent(new MouseEvent('click',{bubbles:true,button:0,detail:1}))})()`
     );
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   };
   const fill = (value: string) =>
     js(
       `(()=>{const input=document.querySelector('[data-slot=combobox-input]');input.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}))})()`
     );
+  // Waits until the page has seen the key's keyup, so the next step runs after the page handled the key.
   const key = async (keyCode: string) => {
+    const before = await js<number>("window.keyups ??= (addEventListener('keyup',()=>window.keyups++,true),0)");
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode });
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+    await wait(`window.keyups>${before}`);
   };
   const shots = path.resolve('.impeccable/review/searchable-selection');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   // Lists what keeps an open model picker from being fully visible: its trigger outside the
   // scrolling pane, or the popup outside the dialog or covered at a corner or at Done.
@@ -131,6 +126,7 @@ void app.whenReady().then(async () => {
     await key('Enter');
     await wait("window.electronAPI.workbenchQueue().then(q=>q.filters.labels.names.includes('bug'))");
     await key('Escape');
+    await wait(closedPicker);
     await click('[aria-label="Close filters"]');
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
     await wait("!!document.querySelector('[role=dialog]')");
@@ -146,6 +142,8 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('settings-dark');
     await key('Escape');
+    // The picker closing is the sign Escape was handled; Settings must still be open then.
+    await wait(closedPicker);
     assert.ok(await js("!!document.querySelector('[role=dialog]')"), 'Escape preserves Settings');
     await click('[aria-label="Code font"]');
     await fill('JetBrains');
@@ -153,12 +151,13 @@ void app.whenReady().then(async () => {
     await key('Enter');
     await wait("!document.querySelector('[data-slot=combobox-content]')");
     await click('[data-slot=dialog-close]');
+    await wait("!document.querySelector('[role=dialog]')");
     // Model and effort are saved together, including when changing harnesses.
     await js("window.selectOption('[aria-label=\"Review model\"]', 'gpt-6.2-sol')");
     await js("window.selectEffort('Review model', 'ultra')");
-    assert.equal(await js("window.electronAPI.loadPreferences().then(p=>p.effort)"), 'ultra');
+    await expectValue('window.electronAPI.loadPreferences().then(p=>p.effort)', 'ultra');
     await js("window.selectOption('[aria-label=\"Review model\"]', 'gpt-6-luna')");
-    assert.equal(await js("window.electronAPI.loadPreferences().then(p=>p.effort)"), 'max');
+    await expectValue('window.electronAPI.loadPreferences().then(p=>p.effort)', 'max');
     await js('window.openModelMenu()');
     assert.equal(await js("!!document.querySelector('.workspace-menu-popup [data-effort=ultra]')"), false);
     await js('window.closeModelMenu()');
@@ -177,7 +176,9 @@ void app.whenReady().then(async () => {
       await js(
         "(()=>{const p=document.querySelector('[aria-label=\"Briefing model\"]').closest('.settings-panel');p.scrollTop=p.scrollHeight})()"
       );
-      await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+      await wait(
+        "(p=>p.scrollTop>=p.scrollHeight-p.clientHeight-1)(document.querySelector('[aria-label=\"Briefing model\"]').closest('.settings-panel'))"
+      );
       await click('[aria-label="Briefing model"]');
       await wait(pickerPlaced);
       const hidden = await pickerHidden('Briefing model');
@@ -195,11 +196,13 @@ void app.whenReady().then(async () => {
     await js("window.selectEffort('Explanation model', 'xhigh')");
     await capture('effort-settings-dark');
     await click('[data-slot=dialog-close]');
-    assert.equal(await js("window.electronAPI.loadPreferences().then(p=>p.effort==='xhigh'&&p.proactiveEffort==='medium')"), true);
+    await expectValue("window.electronAPI.loadPreferences().then(p=>p.effort==='xhigh'&&p.proactiveEffort==='medium')", true);
+    await wait("!document.querySelector('[role=dialog]')");
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
     await wait("document.querySelector('[aria-label=\"Briefing model\"] .model-picker-effort')?.textContent==='Medium'");
     await capture('briefing-effort-dark');
     await click('[data-slot=dialog-close]');
+    await wait("!document.querySelector('[role=dialog]')");
     // A saved selection stays visible even when the cached option list no longer contains it.
     await js(
       "window.electronAPI.workbenchQueue().then(q=>window.electronAPI.workbenchSetFilters({...q.filters,author:'contributor-no-longer-in-the-queue'}))"
@@ -213,6 +216,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('[data-slot=combobox-item][data-selected]')");
     await capture('author-dark');
     await key('Escape');
+    await wait(closedPicker);
     win.setContentSize(640, 800);
     await wait('innerWidth===640');
     await click('[aria-label="Author"]');
@@ -226,6 +230,7 @@ void app.whenReady().then(async () => {
     );
     await capture('narrow-dark');
     await key('Escape');
+    await wait(closedPicker);
     await click('[aria-label="Close filters"]');
     win.setContentSize(1280, 800);
     win.webContents.setZoomFactor(2);

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -14,21 +14,19 @@ void app.whenReady().then(async () => {
     try { return await win.webContents.executeJavaScript(s) as T; }
     catch (error) { throw new Error(`${s}: ${String(error)}`); }
   };
-  const wait = async (s: string) => {
-    for (let i = 0; i < 150; i++) {
-      if (await js(s)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + s);
-  };
+  const wait = (s: string) => waitFor(win.webContents, s);
   const click = async (label: string) => {
+    const find = `[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+    // The button can appear a moment after the click that shows it.
+    await wait(`!!${find}`);
     await js(
-      `(()=>{const e=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.getBoundingClientRect().width&&(e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
+      `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 50));
   };
+  const contextField = 'document.querySelector(\'[aria-label="Show surrounding lines"]\')';
   const setContext = async (n: number) => {
     await click('Diff appearance');
+    await wait(`!!${contextField}`);
     await js(
       `(()=>{const e=document.querySelector('[aria-label="Show surrounding lines"]');e.value='${n}';e.dispatchEvent(new Event('change',{bubbles:true}));})()`
     );
@@ -67,7 +65,7 @@ void app.whenReady().then(async () => {
     await click('Commits');
     await wait("!!document.querySelector('.changes-file-header')");
     await click('Diff appearance');
-    assert.equal(await js('document.querySelector(\'[aria-label="Show surrounding lines"]\').value'), '5');
+    await waitForValue(win.webContents, `${contextField}?.value`, '5');
     await js(
       `document.querySelector('[role=dialog]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`
     );
@@ -77,14 +75,13 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
     await click('Diff appearance');
-    assert.equal(await js('document.querySelector(\'[aria-label="Show surrounding lines"]\').value'), '5');
+    await waitForValue(win.webContents, `${contextField}?.value`, '5');
     const dir = path.resolve('.impeccable/review/diff-context');
     fs.mkdirSync(dir, { recursive: true });
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await new Promise((r) => setTimeout(r, 200));
-    fs.writeFileSync(path.join(dir, 'appearance.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, 'appearance.png'), (await captureStill(win)).toPNG());
     await click('Reset appearance');
     await wait("document.querySelector('[aria-label=\"Show surrounding lines\"]').value==='3'");
     console.log(

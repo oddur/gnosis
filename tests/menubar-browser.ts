@@ -3,7 +3,7 @@
  * opening, the opaque fill without vibrancy, reduced motion, and truncation. Screenshots go to
  * .impeccable/review/menubar/.
  */
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -20,13 +20,7 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false, partition: `menubar-${Date.now()}` },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const cdp = win.webContents.debugger;
   const media = (features: { name: string; value: string }[]) => cdp.sendCommand('Emulation.setEmulatedMedia', { features });
   const key = async (keyName: string, options: { code?: string; keyCode?: number; text?: string; meta?: boolean } = {}) => {
@@ -39,17 +33,22 @@ void app.whenReady().then(async () => {
   const lastCall = async () => (await calls()).filter(([name]) => name !== 'resize').at(-1);
   const active = () => js<string | null>('document.activeElement?.dataset.rowId ?? null');
   const fit = async () => {
+    // The view reports its content height after it renders a state. Wait for the report of what it shows now.
+    const measured =
+      "(document.querySelector('.menubar-header')?.offsetHeight??0)+(document.querySelector('.menubar-body')?.firstElementChild?.offsetHeight??0)+(document.querySelector('.menubar-footer')?.offsetHeight??0)";
+    await wait(`window.menubarCalls.filter(c=>c[0]==='resize').at(-1)?.[1]===${measured}`);
     // The panel window takes the height the view reports, as main does with setContentSize.
     const resize = (await calls()).filter(([name]) => name === 'resize').at(-1);
-    win.setContentSize(360, Math.min(560, Math.ceil(Number(resize?.[1] ?? 560))));
-    await new Promise((r) => setTimeout(r, 120));
+    const height = Math.min(560, Math.ceil(Number(resize?.[1] ?? 560)));
+    win.setContentSize(360, height);
+    await wait(`Math.abs(innerHeight-${height})<=1`);
   };
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
     await fit();
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/menubar');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };
   try {
     await loadWorkbenchPage(win, new URL('/tests/fixtures/menubar.html', process.env.GNOSIS_WORKBENCH_URL).href);
@@ -157,10 +156,10 @@ void app.whenReady().then(async () => {
       const [x, y] = await js<[number, number]>(`(()=>{const r=document.querySelector("[data-row-id=${id}]");r.scrollIntoView({block:"nearest"});const b=r.getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]})()`);
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x - 2, y });
       await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-      await new Promise((r) => setTimeout(r, 50));
+      await wait(`document.querySelector("[data-row-id=${id}]").matches(':hover')`);
     };
     await point('pr36144');
-    assert.equal(await active(), 'pr36144', 'Hover selects');
+    await waitForValue(win.webContents, 'document.activeElement?.dataset.rowId ?? null', 'pr36144', 'Hover selects');
     assert.deepEqual(await selected(), ['pr36144'], 'One active row while hovering after keyboard navigation');
     await capture('selected-light');
     // The keyboard carries on from the hovered row; the still pointer does not keep a second highlight.
@@ -172,6 +171,7 @@ void app.whenReady().then(async () => {
     await key('Enter', { keyCode: 13, text: '\r' });
     assert.deepEqual(await lastCall(), ['open', 'pr36175']);
     await point('pr36160');
+    await waitForValue(win.webContents, 'document.activeElement?.dataset.rowId ?? null', 'pr36160', 'Hover selects');
     await key('Enter', { keyCode: 13, text: '\r' });
     assert.deepEqual(await lastCall(), ['open', 'pr36160'], 'Enter opens the hovered row');
     await key('Escape', { keyCode: 27 });

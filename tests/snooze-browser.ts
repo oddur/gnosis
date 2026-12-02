@@ -3,7 +3,7 @@
  * Undo, a wake with its "Back" line, Unsnooze, a snoozed stack member, Mute's Undo, and the menu bar panel.
  * Screenshots in light and dark go to .impeccable/review/snooze/.
  */
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -20,12 +20,12 @@ void app.whenReady().then(async () => {
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   let step = 'start';
   const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
+    try {
+      await waitFor(win.webContents, code);
+    } catch (error) {
+      await capture(`failure-${step}`).catch(() => undefined);
+      throw Error(`In "${step}": ${(error as Error).message}`);
     }
-    await capture(`failure-${step}`).catch(() => undefined);
-    throw Error(`Timed out in "${step}": ${code}\n${await js<string>('document.body.innerText.slice(0, 600)')}`);
   };
   const dir = path.resolve('.impeccable/review/snooze');
   fs.mkdirSync(dir, { recursive: true });
@@ -33,9 +33,7 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };
   const both = async (name: string) => {
     await js("document.documentElement.classList.remove('dark')");
@@ -45,10 +43,11 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
   };
   const click = async (label: string) => {
+    // The button can arrive a moment after the action that shows it (a view that loads).
+    await wait(`[...document.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`);
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`
     );
-    await new Promise((r) => setTimeout(r, 80));
   };
   const rows = () => js<number>("document.querySelectorAll('.queue-item').length");
   const hasPr = (n: number) => js<boolean>(`!!document.querySelector('[aria-label="Actions for PR #${n}"]')`);
@@ -64,7 +63,6 @@ void app.whenReady().then(async () => {
     if (!cdp.isAttached()) cdp.attach('1.3');
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: `Key${name.toUpperCase()}`, text: name, windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0) });
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: `Key${name.toUpperCase()}`, windowsVirtualKeyCode: name.toUpperCase().charCodeAt(0) });
-    await new Promise((r) => setTimeout(r, 80));
   };
   const snoozedCount = () => js<string>("document.querySelector('[aria-label=\"Snoozed\"] .nav-count')?.textContent ?? ''");
   try {
@@ -185,6 +183,7 @@ void app.whenReady().then(async () => {
     await js(`window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:${JSON.stringify({ source: 'notification', target: { kind: 'queue', section: 'snoozed' } })}}))`);
     await wait("document.querySelectorAll('.snoozed-pr-list li').length===1");
     win.setSize(640, 800);
+    await wait('innerWidth<=640');
     await capture('snoozed-narrow-light');
     assert.ok(await js('document.documentElement.scrollWidth <= window.innerWidth'));
     win.setSize(1280, 800);
@@ -194,15 +193,15 @@ void app.whenReady().then(async () => {
     try {
       await loadWorkbenchPage(menubar, new URL('/tests/fixtures/menubar.html?state=back', process.env.GNOSIS_WORKBENCH_URL).href);
       const mjs = <T = unknown>(code: string) => menubar.webContents.executeJavaScript(code) as Promise<T>;
-      for (let i = 0; i < 100 && !(await mjs('!!document.querySelector(".menubar-row")')); i++) await new Promise((r) => setTimeout(r, 50));
+      await waitFor(menubar.webContents, '!!document.querySelector(".menubar-row")');
       assert.equal(await mjs('document.querySelector(".menubar-row .menubar-row-reason")?.textContent'), 'Back');
       assert.equal(await mjs('document.querySelector(".menubar-footer-snoozed")?.textContent'), '3 snoozed');
       const cdp = menubar.webContents.debugger;
       cdp.attach('1.3');
       for (const scheme of ['light', 'dark']) {
         await cdp.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] });
-        await new Promise((r) => setTimeout(r, 250));
-        fs.writeFileSync(path.join(dir, `menubar-${scheme}.png`), (await menubar.webContents.capturePage()).toPNG());
+        await waitFor(menubar.webContents, `matchMedia('(prefers-color-scheme: dark)').matches===${scheme === 'dark'}`);
+        fs.writeFileSync(path.join(dir, `menubar-${scheme}.png`), (await captureStill(menubar)).toPNG());
       }
     } finally {
       menubar.destroy();

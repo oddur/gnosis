@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,13 +13,7 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = async (label: string) => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.getBoundingClientRect().width && (e.textContent.trim()===${JSON.stringify(label)}||e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -37,9 +31,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/setup-hardening');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   try {
     if (process.platform === 'darwin') app.show();
@@ -58,9 +50,14 @@ void app.whenReady().then(async () => {
       window.refs=[];window.validations=[];window.validationMode='ok';window.reviewStarts=[];
       window.validationResult={ok:true,changedFileCount:3,mergeBase:'abc1234'};
       window.electronAPI.listRepoRefs=path=>new Promise(resolve=>window.refs.push({path,resolve}));
-      window.electronAPI.validateLocalRepo=(...args)=>{window.validations.push(args);if(window.validationMode==='reject')return Promise.reject(Error('Git process unavailable'));if(window.validationMode==='pending')return new Promise(resolve=>window.finishValidation=resolve);return Promise.resolve(window.validationResult)};
+      window.electronAPI.validateLocalRepo=(...args)=>{window.validations.push(args);if(window.validationMode==='reject')return Promise.reject(Error('Git process unavailable'));if(window.validationMode==='pending')return window.pendingValidation=new Promise(resolve=>window.finishValidation=resolve);return Promise.resolve(window.validationResult)};
       window.electronAPI.pickRepoDir=async()=>{throw Error('Folder picker unavailable')};
       window.electronAPI.startReview=async r=>{window.reviewStarts.push(r);return {reviewId:'local-test'}};
+      // The local dialog reads branches 250 ms and previews 400 ms after an edit. Track those timers, so the end can
+      // wait until each has fired or been cleared instead of waiting for time to pass.
+      window.previewTimers=new Set();const set=window.setTimeout.bind(window),clear=window.clearTimeout.bind(window);
+      window.setTimeout=(fn,ms,...rest)=>{if(ms!==250&&ms!==400)return set(fn,ms,...rest);const id=set(()=>{window.previewTimers.delete(id);typeof fn==='function'?fn(...rest):0},ms);window.previewTimers.add(id);return id};
+      window.clearTimeout=id=>{window.previewTimers.delete(id);clear(id)};
     })()`);
 
     await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
@@ -92,13 +89,19 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.settings-save-error')");
     await click('Queue & briefings');
     await click('Repositories');
+    // Add repository focuses the input in an animation frame. The frames requested while it is pressed are counted,
+    // so the check below runs after the app's own focus, not before a focus that could land after it.
+    await js(`(()=>{const raf=window.requestAnimationFrame;window.addFrames={queued:0,ran:0,raf};window.requestAnimationFrame=cb=>{window.addFrames.queued++;return raf(t=>{try{cb(t)}finally{window.addFrames.ran++}})}})()`);
     await click('Add repository');
+    await js('window.requestAnimationFrame=window.addFrames.raf;window.addFrames.queued');
+    await wait('window.addFrames.queued>0&&window.addFrames.ran===window.addFrames.queued');
     await fill('#watched-repos', 'long');
     await wait("!!document.querySelector('#watched-repos').closest('.relative').querySelector('li button')");
     win.focus();
     win.webContents.focus();
+    // The app's own focus has run (above), so the move below is the last one, and the check is whether leaving the
+    // input dismisses the suggestions.
     await js("document.querySelector('#watched-repos').closest('.relative').querySelector('li button').focus()");
-    await new Promise((resolve) => setTimeout(resolve, 350));
     assert.equal(
       await js(
         "document.activeElement === document.querySelector('#watched-repos').closest('.relative').querySelector('li button')"
@@ -132,6 +135,7 @@ void app.whenReady().then(async () => {
       'Escape from a suggestion dismisses search before Settings'
     );
     win.setSize(640, 740);
+    await wait('innerWidth<=640');
     await js("document.querySelector('[aria-label^=\"Stop watching team/long\"]').scrollIntoView({block:'center'})");
     await capture('settings-long-repository');
     assert.equal(
@@ -178,6 +182,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('#local-repo-status').textContent.includes('Could not open the folder picker')");
     win.setSize(640, 740);
     win.webContents.setZoomFactor(2);
+    await wait('innerWidth<=320');
     await js("document.querySelector('#local-repo-status').scrollIntoView({block:'center'})");
     await capture('local-picker-error-zoom');
     assert.equal(
@@ -200,11 +205,12 @@ void app.whenReady().then(async () => {
     );
     await click('Cancel');
     await wait("!document.querySelector('#local-repo-path')");
-    await js('window.finishValidation(window.validationResult)');
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // The dialog awaited this validation before the test resolves it, so a callback added now runs after the dialog's.
+    await js('window.finishValidation(window.validationResult);window.pendingValidation.then(()=>true)');
     assert.deepEqual(await js('window.reviewStarts'), [], 'A dismissed validation must not start a hidden review');
     const reads = await js('window.refs.length+window.validations.length');
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Every branch read or preview the dialog had scheduled has fired or been cleared.
+    await wait('window.previewTimers.size===0');
     assert.equal(
       await js('window.refs.length+window.validations.length'),
       reads,

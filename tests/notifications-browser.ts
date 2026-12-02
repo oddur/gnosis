@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
@@ -16,16 +16,11 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string, tries = 300) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string, tries = 300) =>
+    waitFor(win.webContents, expression, { timeoutMs: Math.max(15_000, tries * 40) });
   const shots = path.resolve('.impeccable/review/notifications');
   fs.mkdirSync(shots, { recursive: true });
-  const capture = async (name: string) => fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+  const capture = async (name: string) => fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   const url = 'https://github.com/klang/engine/pull/120';
   const delivery = (extra: Record<string, unknown> = {}) => ({
     id: `n-${Math.random()}`,
@@ -221,8 +216,9 @@ void app.whenReady().then(async () => {
     assert.equal(await js("[...document.querySelectorAll('.settings-panel [role=switch]')].some(s=>s.getAttribute('aria-label')==='Desktop notifications'&&!s.closest('[data-state=active]'))"), false, 'The desktop switch moved out of Integrations');
     // Team requests on, with a sign-in GitHub reports without read:org: one quiet note under the switch.
     const teamNote = ".settings-panel [data-team-requests-note='notifications']";
+    // The fixture broadcasts the scopes synchronously, and the page's access store (useSyncExternalStore) renders a
+    // store change synchronously, so the panel has drawn with the new scopes once this call returns.
     await js("window.setFixtureGitHubScopes(['repo','workflow'])");
-    await new Promise((r) => setTimeout(r, 200));
     assert.equal(await js(`!!document.querySelector("${teamNote}")`), false, 'No note while team requests are off');
     await js("document.querySelector('[role=switch][aria-label=\"Requested from your team\"]').click()");
     await wait(`!!document.querySelector("${teamNote}")`);

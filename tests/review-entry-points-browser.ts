@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -9,12 +9,11 @@ void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1280, height: 800, show: true,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 180; i++) {
-      if (await js(code)) return;
-      await new Promise(r => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${code}`);
+  const wait = (code: string) => waitFor(win.webContents, code);
+  /** Shrinks the window and waits until the page lays out at the new width. */
+  const narrow = async (width: number, height: number) => {
+    win.setSize(width, height);
+    await wait(`innerWidth<=${width} && innerHeight<=${height}`);
   };
   const click = async (label: string) => {
     await js(`(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(e=>e.getBoundingClientRect().width && (e.textContent.trim()===${JSON.stringify(label)} || e.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
@@ -22,10 +21,8 @@ void app.whenReady().then(async () => {
   const dir = path.resolve('.impeccable/review/review-entry-points');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
     win.show(); win.focus();
-    await new Promise(r => setTimeout(r, 650));
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
@@ -45,7 +42,7 @@ void app.whenReady().then(async () => {
     await wait("!![...document.querySelectorAll('.pr-header-actions button')].find(b=>b.textContent==='Review PR #152'&&!b.disabled)");
     await capture('summary-light');
     await click('Review PR #152');
-    assert.equal(await js("document.querySelector('input[value=COMMENT]').checked"), true);
+    await waitForValue(win.webContents, "document.querySelector('input[value=COMMENT]')?.checked", true);
     assert.equal(await js("[...document.querySelectorAll('.review-submit-footer button')].find(b=>b.textContent.trim()==='Submit review').disabled"), true, 'An empty comment review cannot be submitted');
     await js("document.querySelector('input[value=COMMENT]').focus()");
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Down' });
@@ -56,7 +53,7 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('input[value=APPROVE]').focus()");
     await capture('review-dialog');
     await js("document.documentElement.classList.add('dark')");
-    win.setSize(640, 740);
+    await narrow(640, 740);
     await capture('review-dialog-narrow-dark');
     assert.equal(await js("document.querySelector('.review-submit-footer').getBoundingClientRect().bottom<=innerHeight"), true);
     win.setSize(1280, 800);
@@ -71,7 +68,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.reviewSubmissions[0].prUrl'), 'https://github.com/klang/engine/pull/152');
     assert.equal(await js('window.reviewSubmissions[0].event'), 'APPROVE');
     await click('Done');
-    win.setSize(640, 800);
+    await narrow(640, 800);
     await js("document.documentElement.classList.add('dark')");
     await capture('summary-narrow-dark');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
@@ -104,7 +101,7 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.review-submit-comments').scrollIntoView({block:'nearest'})");
     await capture('comments-light');
     await js("document.documentElement.classList.add('dark')");
-    win.setSize(520, 740);
+    await narrow(520, 740);
     await capture('comments-narrow-dark');
     assert.equal(await js("document.querySelector('.review-submit-footer').getBoundingClientRect().bottom<=innerHeight"), true);
     await js("document.querySelector('.review-submit-comment button').click()");

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,13 +13,7 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 30));
-    }
-    throw new Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const active = () => js<string>("import('/lib/diff-highlighter.ts').then(m=>m.DIFF_HIGHLIGHTER)");
   const openSettings = async () => {
     await wait("!!document.querySelector('.workspace-menu-trigger')");
@@ -33,18 +27,21 @@ void app.whenReady().then(async () => {
   const choose = (value: string) => js(`window.selectOption('#settings-diff-highlighter',${JSON.stringify(value)})`);
   const shots = path.resolve('.impeccable/review/highlighter-settings');
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
     await wait("!document.querySelector('[data-slot=combobox-content][data-open]')");
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
+    // A zoom step and back forces a full relayout and repaint before the capture; each step is waited on.
+    const ratio = await js<number>('devicePixelRatio');
     win.webContents.setZoomFactor(1.01);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await wait(`devicePixelRatio!==${ratio}`);
     win.webContents.setZoomFactor(1);
+    await wait(`devicePixelRatio===${ratio}`);
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
     await js("document.querySelector('#settings-diff-highlighter-restart').scrollIntoView({block:'nearest'})");
-    await new Promise((resolve) => setTimeout(resolve, 300));
     fs.mkdirSync(shots, { recursive: true });
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
+
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;
