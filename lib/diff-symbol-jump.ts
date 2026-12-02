@@ -1,6 +1,7 @@
 import { syntaxLanguage, type SyntaxLanguage } from './syntax-scope';
 import type { OutlineSide } from './tree-symbol-paths';
-import { patchWords, type SymbolDefinition, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
+import type { SymbolDefinition, SymbolLinkTarget, SymbolResolver } from './symbol-links';
+import { definitionOn } from './patch-symbols';
 
 /**
  * ⌘-click a name in a diff to go to it (components/DiffSymbolLinks.tsx): the pure parts. A diff's line is plain text
@@ -361,18 +362,18 @@ function resolveIn(
   if (!resolver.definitions || !resolver.file || !place.path || place.line === undefined || !place.headSha) return undefined;
   const file = resolver.file(place.path, place.url);
   if (!file || file.headSha !== place.headSha) return undefined;
+  const language = syntaxLanguage(file.path);
   const exact = file.outline?.[place.side];
-  // A removed line in a file read on its new side only: that side's definitions and bindings stand in, and the row's
-  // own text tells whether it defines the name.
-  const side = exact ?? (place.side === 'before' ? file.outline?.after : undefined);
-  if (!side) return undefined;
-  const line = place.line;
-  const own = side.definitions.filter((definition) => definition.name === name);
-  // The name at its own definition, on the row's side, whichever side it is.
-  if (exact) {
-    if (own.some((definition) => line >= definition.start && line <= Math.max(definition.start, definition.signatureEnd)))
-      return undefined;
-  } else if (place.text === undefined || patchWords([` ${place.text}`]).has(name)) return undefined;
+  // The name at its own definition is that definition, not a use: the row's own text says so, as the patch index reads
+  // definitions (lib/patch-symbols.ts), whether or not the file's outline is known; without the text, its outline.
+  if (place.text !== undefined) {
+    if (definitionOn(place.text, language)?.name === name) return undefined;
+  } else {
+    const line = place.line;
+    const at = (definition: { name: string; start: number; signatureEnd: number }) =>
+      definition.name === name && line >= definition.start && line <= Math.max(definition.start, definition.signatureEnd);
+    if (!exact || exact.definitions.some(at)) return undefined;
+  }
   const found = resolver.definitions(name);
   if (qualified) {
     if (resolver.unread?.(name) ?? !resolver.complete) return undefined;
@@ -384,20 +385,17 @@ function resolveIn(
     if (qualifier && /^[A-Z]/.test(qualifier) && qualifier !== 'Self') return undefined;
     return unique(members);
   }
-  const language = syntaxLanguage(file.path);
+  // A bare name needs what its own file defines and binds: the file is on screen, so its outline comes; until then
+  // nothing links, and then always the same target. A removed line in a file read on its new side only: that side's
+  // definitions and bindings stand in.
+  const side = exact ?? (place.side === 'before' ? file.outline?.after : undefined);
+  if (!side) return undefined;
+  const own = side.definitions.filter((definition) => definition.name === name);
   const binding = bindingIn(side, name, language);
   if (own.length) {
     if (own.length !== 1 || binding) return undefined;
-    // The changed definition is on its own side: this one when the row is, else the file's one definition of the name
-    // on the other side (a removed line calling a function the PR changed).
-    const at = (target: SymbolLinkTarget) => {
-      if (target.side === place.side) return target.start === own[0].start;
-      const there = file.outline?.[target.side]?.definitions.filter((definition) => definition.name === name);
-      return there?.length === 1 && there[0].start === target.start;
-    };
-    const mine = found.filter(
-      (definition) => definition.target.path === file.path && definition.target.url === file.url && at(definition.target)
-    );
+    // The file defines it once, and the PR changes it there: that one.
+    const mine = found.filter((definition) => definition.target.path === file.path && definition.target.url === file.url);
     if (mine.length !== 1 || (member(mine[0]) && !(language && IMPLICIT_THIS.has(language)))) return undefined;
     return mine[0].target;
   }

@@ -41,7 +41,7 @@ import { SYMBOL_LINKS_DUP_FILE, SYMBOL_LINKS_TALL_FILE, TREE_SYMBOLS_FILE, TREE_
  * - ⌘-click in a diff (components/DiffSymbolLinks.tsx): with ⌘ held, a call to a changed method under the pointer is
  *   underlined, and a click goes to it; an unchanged name, a function called as a member, a local that shadows a
  *   changed function, a name at its own definition and a hover without ⌘ underline nothing; without ⌘ a linking name
- *   gets a dotted underline. ⌘ held on its own underlines every linking name on screen and every link in review text,
+ *   gets a dotted underline. A name only an unopened file defines (`tall`) links too, and ⌘-click opens that file. ⌘ held on its own underlines every linking name on screen and every link in review text,
  *   until it is released or another key is pressed with it. A selection of exactly that name offers "Go to flush". The same in the
  *   Explanation's diff, where flush, shown by no section, opens Changes.
  *
@@ -735,6 +735,16 @@ void app.whenReady().then(async () => {
     await wait("window.diffNames('gnosis-symbol-link-all').includes('flush')");
     await js("window.symbolKey('keyup','Meta')");
     await wait("!CSS.highlights.has('gnosis-symbol-link-all')&&!document.documentElement.hasAttribute('data-symbol-links-reveal')");
+    // `tall` is defined only in src/zlinks/tall.ts, which nothing has opened: every file's patch says what it changes,
+    // so it links all the same, and ⌘-click opens that file at the definition.
+    const tallFile = `.commit-stream-row[data-file=${JSON.stringify(SYMBOL_LINKS_TALL_FILE)}]`;
+    assert.notEqual(await js(`document.querySelector(${JSON.stringify(tallFile)})?.dataset.active`), 'true', 'tall.ts is not open');
+    await waitStep(`window.diffHover(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})==='underlined tall tall'`, `window.diffHover(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})`);
+    assert.equal(await js(`window.diffClick(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})`), 'clicked');
+    await waitStep(
+      `document.querySelector(${JSON.stringify(tallFile)})?.dataset.active==='true'&&(()=>{const s=document.querySelector('.commit-diff-stream').getBoundingClientRect();const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(tallFile)})).find(e=>e.textContent.includes('export function tall()'));if(!l)return false;const b=l.getBoundingClientRect();return b.top>=s.top&&b.bottom<=s.bottom})()`,
+      `({active:document.querySelector(${JSON.stringify(tallFile)})?.dataset.active,target:window.__review.target()})`
+    );
     // ⌘-click goes to flush in store.ts, as its tree row does.
     assert.equal(await js(`window.diffClick(${diffArgs(tasksRow, call, 'flush')})`), 'clicked');
     await waitStep(atFlush, 'window.__review.target()');

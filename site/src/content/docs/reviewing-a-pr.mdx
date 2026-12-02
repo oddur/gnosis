@@ -65,7 +65,7 @@ To see every name you can go to, hold <Kbd keys="⌘" /> by itself. Every name w
 - A plain name that the file imports by name from another changed file, such as `import { flush } from './store'`, `from .store import flush` or `use super::store::{flush}`, goes to the definition in that file. A plain name that the file does not define or import needs exactly one changed function or type with that name in the PR.
 - A parameter, a variable or an alias with the same name can hide the symbol, so a name that the file also uses that way has no target.
 - A name in a string or a comment, and the name of a definition at its own definition, have no target.
-- Names get targets after Changes reads the symbols of the changed files. A name in another file must wait until Changes has read every changed file. An explanation written for an older version of the PR has no targets in its code.
+- Gnosis finds the changed symbols in the diff of every changed file, so a name has the same target whichever files you opened. A plain name gets its target when the symbols of its own file are known, which happens as that file shows. An explanation written for an older version of the PR has no targets in its code.
 
 You can also select exactly one name with the mouse or the keyboard. The selection menu then shows **Go to** and the name.
 

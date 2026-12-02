@@ -1,6 +1,7 @@
-import { definesSymbol, isCallable, walk } from './review-peek';
+import { definesSymbol, walk } from './review-peek';
 import type { TreeSymbolNode } from './tree-symbols';
 import type { FileOutline } from './tree-symbol-paths';
+import { patchDefinitionId, type PatchDefinition } from './patch-symbols';
 import type { DefinitionKind } from './syntax-scope';
 import { textHash } from './text-hash';
 
@@ -27,7 +28,13 @@ export interface SymbolLinkFile {
   path: string;
   /** The revision its symbols were read from. */
   headSha: string;
-  nodes: readonly TreeSymbolNode[];
+  /** Its tree rows, when known; ignored when `definitions` is given. */
+  nodes?: readonly TreeSymbolNode[];
+  /**
+   * Its changed definitions read from its patch (lib/patch-symbols.ts): the same whether or not the file was opened,
+   * so what a name links to does not depend on which files the reader opened.
+   */
+  definitions?: readonly PatchDefinition[];
   /** Everything the file defines, changed or not, on each side read (⌘-click in a diff, lib/diff-symbol-jump.ts). */
   outline?: FileOutline;
 }
@@ -124,10 +131,51 @@ export function symbolReferences(text: string): SymbolReference[] {
 /** The first parsed reading of a span, for display and tests. */
 export const symbolReference = (text: string): SymbolReference | undefined => symbolReferences(text)[0];
 
+/** A changed definition, from a file's patch or its tree rows, as the rule counts it. */
 interface Definition {
   file: SymbolLinkFile;
-  node: TreeSymbolNode;
-  owner?: string;
+  name: string;
+  kind: DefinitionKind;
+  owner?: { name: string; kind: DefinitionKind };
+  id: string;
+  side: 'after' | 'before';
+  start: number;
+  end: number;
+  signatureEnd?: number;
+}
+
+const CALLABLE_KINDS = new Set<DefinitionKind>(['function', 'method', 'test', 'macro']);
+
+/** A file's changed definitions: from its patch when given (every file alike), else from its tree rows. */
+function definitionsOf(file: SymbolLinkFile): Definition[] {
+  if (file.definitions)
+    return file.definitions.map((definition) => ({
+      file,
+      name: definition.name,
+      kind: definition.kind,
+      owner: definition.owner,
+      id: patchDefinitionId(definition),
+      side: definition.side,
+      start: definition.line,
+      end: definition.line,
+    }));
+  const out: Definition[] = [];
+  for (const node of walk(file.nodes ?? [])) {
+    if (!definesSymbol(node)) continue;
+    const parent = node.symbol?.parents.at(-1);
+    out.push({
+      file,
+      name: node.definition.name,
+      kind: node.definition.kind,
+      owner: parent && { name: parent.name, kind: parent.kind },
+      id: node.id,
+      side: node.symbol?.side ?? 'after',
+      start: node.definition.start,
+      end: node.definition.end,
+      signatureEnd: node.definition.signatureEnd,
+    });
+  }
+  return out;
 }
 
 /** A file path matches what a span wrote when it is the same, or ends with it after a `/`. */
@@ -143,29 +191,31 @@ const pathMatches = (path: string, written: string) => {
 function distinct(found: readonly Definition[]): Definition[] {
   const seenTypes = new Set<string>();
   return found.filter((definition) => {
-    if (isCallable(definition.node)) return true;
-    const key = `${definition.file.url}\u0000${definition.file.path}\u0000${definition.owner ?? ''}\u0000${definition.node.definition.name}`;
+    if (CALLABLE_KINDS.has(definition.kind)) return true;
+    const key = `${definition.file.url}\u0000${definition.file.path}\u0000${definition.owner?.name ?? ''}\u0000${definition.name}`;
     if (seenTypes.has(key)) return false;
     seenTypes.add(key);
     return true;
   });
 }
 
-const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
+const targetOf = ({ file, id, name, side, start, end, signatureEnd }: Definition): SymbolLinkTarget => ({
   key: file.key,
   url: file.url,
   path: file.path,
   headSha: file.headSha,
-  id: node.id,
-  name: node.definition.name,
-  side: node.symbol?.side ?? 'after',
-  start: node.definition.start,
-  end: node.definition.end,
-  signatureEnd: node.definition.signatureEnd,
+  id,
+  name,
+  side,
+  start,
+  end,
+  ...(signatureEnd === undefined ? {} : { signatureEnd }),
 });
 
 /**
- * A resolver over the changed definitions of `files`, by the unique-name rule. `complete`: every changed file of the
+ * A resolver over the changed definitions of `files`, by the unique-name rule. Changes gives every changed file with
+ * its patch's definitions (lib/patch-symbols.ts), so what links never depends on which files the reader opened, and
+ * `complete` unless a file has no patch; the tree rows and `unreadNames` below are for callers without patches. `complete`: every changed file of the
  * PR is among them, or known to list no symbols. Until then a bare or owner-qualified name could be defined again in a
  * file not read yet, so it stays text; a name with its file (`store.ts:flush`) links only when that path matches
  * exactly one of the PR's changed files, read or not (`paths`, every changed file's path), and that one is read.
@@ -184,20 +234,29 @@ export function createSymbolResolver(
 ): SymbolResolver {
   const byName = new Map<string, Definition[]>();
   for (const file of files)
-    for (const node of walk(file.nodes)) {
-      if (!definesSymbol(node)) continue;
-      const name = node.definition.name;
-      if (!IDENTIFIER.test(name)) continue;
-      const owner = node.symbol?.parents.at(-1)?.name;
-      let list = byName.get(name);
-      if (!list) byName.set(name, (list = []));
-      list.push({ file, node, owner });
+    for (const definition of definitionsOf(file)) {
+      if (!IDENTIFIER.test(definition.name)) continue;
+      let list = byName.get(definition.name);
+      if (!list) byName.set(definition.name, (list = []));
+      list.push(definition);
     }
+  // A definition removed from one file and added to another under its name is a move: its new copy is the one. (The
+  // tree's rows already say so; a patch only shows the two halves.)
+  for (const [name, list] of byName) {
+    const added = list.filter((definition) => definition.file.definitions && definition.side === 'after');
+    if (!added.length) continue;
+    byName.set(
+      name,
+      list.filter(
+        (definition) =>
+          !definition.file.definitions ||
+          definition.side === 'after' ||
+          !added.some((one) => one.file !== definition.file && one.kind === definition.kind && one.owner?.name === definition.owner?.name)
+      )
+    );
+  }
   const signature = [...byName]
-    .map(
-      ([name, list]) =>
-        `${name}=${list.map((d) => `${d.file.key}\u0000${d.node.id}\u0000${d.node.definition.start}`).join('|')}`
-    )
+    .map(([name, list]) => `${name}=${list.map((d) => `${d.file.key}\u0000${d.id}\u0000${d.side}\u0000${d.start}`).join('|')}`)
     .sort()
     // Each file's head and outline: a push or a new parse makes a new resolver, so nothing reads a file's old lines.
     .concat(files.map((file) => `@file\u0000${file.key}\u0000${file.url}\u0000${file.headSha}\u0000${outlineVersion(file.outline)}`))
@@ -219,7 +278,7 @@ export function createSymbolResolver(
       if (!complete && (!paths || matching.length !== 1)) return undefined;
       found = found.filter((definition) => pathMatches(definition.file.path, written));
     } else if (!complete && (!unreadNames || unreadNames.has(reference.name))) return undefined;
-    if (reference.owner) found = found.filter((definition) => definition.owner === reference.owner);
+    if (reference.owner) found = found.filter((definition) => definition.owner?.name === reference.owner);
     const unique = distinct(found);
     return unique.length === 1 ? targetOf(unique[0]) : undefined;
   };
@@ -228,14 +287,11 @@ export function createSymbolResolver(
     complete,
     unread: (name) => !complete && (!unreadNames || unreadNames.has(name)),
     definitions: (name) =>
-      distinct(byName.get(name) ?? []).map((definition) => {
-        const parent = definition.node.symbol?.parents.at(-1);
-        return {
-          target: targetOf(definition),
-          kind: definition.node.definition.kind,
-          owner: parent && { name: parent.name, kind: parent.kind },
-        };
-      }),
+      distinct(byName.get(name) ?? []).map((definition) => ({
+        target: targetOf(definition),
+        kind: definition.kind,
+        owner: definition.owner,
+      })),
     file: (path, url) => files.find((file) => file.path === path && (!url || file.url === url)),
     resolve(text) {
       if (cache.has(text)) return cache.get(text);
@@ -261,6 +317,14 @@ function outlineVersion(outline: FileOutline | undefined): number {
   if (version === undefined) outlineVersions.set(outline, (version = ++outlines));
   return version;
 }
+
+/** What Changes is asked to open for a link: its file, its item, and where the patch put its definition. */
+export const symbolLinkFile = (target: SymbolLinkTarget) => ({
+  url: target.url,
+  path: target.path,
+  item: target.id,
+  itemAt: { name: target.name, side: target.side, line: target.start },
+});
 
 /** A resolver that knows nothing: every span stays text. */
 export const NO_SYMBOLS: SymbolResolver = { signature: '', resolve: () => undefined };

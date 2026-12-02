@@ -13,6 +13,7 @@ import {
   type DiffPlace,
 } from '../lib/diff-symbol-jump';
 import { createSymbolResolver, type SymbolLinkFile } from '../lib/symbol-links';
+import { patchDefinitions } from '../lib/patch-symbols';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { symbolTree } from '../lib/tree-symbols';
@@ -319,4 +320,34 @@ void test('the names in a row that go somewhere, with where', () => {
   assert.deepEqual(row('export function start() {', 'src/tasks.ts', 1), [], 'Not a name at its own definition');
   assert.deepEqual(row('  return added() + load();', 'src/shadow.ts', 2), [], 'Not a shadowed name, nor an ambiguous one');
   assert.deepEqual(resolvableIn(links, 'flush();', { path: 'src/tasks.ts', line: 2, side: 'after', headSha: 'other' }), [], 'Not at another head');
+});
+
+void test('what a name links to does not depend on which other files are open', () => {
+  const fromPatch = (path: string, rows: string[]): SymbolLinkFile => ({ key: path, url: URL_A, headSha: HEAD, path, definitions: patchDefinitions(rows.join('\n'), path) });
+  const a = fromPatch('src/a.ts', ['@@ -1,4 +1,7 @@', ' export class Box {', '   open() {', '-    return 1;', '+    return 2;', '   }', ' }', '+export function alpha() {', '+  return 1;', '+}']);
+  const b = fromPatch('src/b.ts', ['@@ -1,2 +1,2 @@', '-export function beta() { return 1; }', '+export function beta() { return 2; }']);
+  const cText = "import { beta } from './b';\nexport function gamma() {\n  return alpha() + new Box().open() + beta();\n}";
+  const c: SymbolLinkFile = {
+    ...fromPatch('src/c.ts', ['@@ -2,3 +2,3 @@', ' export function gamma() {', '-  return 0;', '+  return alpha() + new Box().open() + beta();', ' }']),
+    outline: { after: { definitions: [definition('function', 'gamma', 2, 4)], text: cText } },
+  };
+  const opened = (one: SymbolLinkFile, list: SyntaxDefinition[]): SymbolLinkFile => ({ ...one, outline: { after: { definitions: list, text: `// ${one.path}` } } });
+  const aOpen = opened(a, [definition('class', 'Box', 1, 5), definition('method', 'open', 2, 4), definition('function', 'alpha', 6, 8)]);
+  const bOpen = opened(b, [definition('function', 'beta', 1, 1)]);
+  const row = '  return alpha() + new Box().open() + beta();';
+  const answers = [[a, b], [aOpen, b], [aOpen, bOpen]].map((others) => {
+    const resolver = createSymbolResolver([...others, c], true);
+    return {
+      text: ['alpha', 'Box.open', 'beta', 'b.ts:beta', 'open'].map((name) => resolver.resolve(name)?.id ?? null),
+      diff: resolvableIn(resolver, row, { path: 'src/c.ts', line: 3, side: 'after', headSha: HEAD }).map(
+        (one) => `${row.slice(one.start, one.end)}→${one.target.path}:${one.target.id}:${one.target.start}`
+      ),
+    };
+  });
+  assert.deepEqual(answers[0], {
+    text: ['function:alpha', 'class:Box>method:open', 'function:beta', 'function:beta', 'class:Box>method:open'],
+    diff: ['alpha→src/a.ts:function:alpha:6', 'open→src/a.ts:class:Box>method:open:2', 'beta→src/b.ts:function:beta:1'],
+  }, 'No other file open');
+  assert.deepEqual(answers[1], answers[0], 'Some files open');
+  assert.deepEqual(answers[2], answers[0], 'Every file open');
 });

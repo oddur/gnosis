@@ -62,8 +62,9 @@ const after = [
 ];
 
 const tasksBefore = ['export function start() {', '  return 1;', '}', '', ...filler.map((line) => line.replace('pad', 'wait')), '', 'export function stop() {', '  return 1;', '}'];
-// start's change calls store.ts's flush, its one definition among the changed symbols: a peek at flush lists start.
-const tasksAfter = tasksBefore.map((line, index) => (line === '  return 1;' ? (index === 1 ? '  return new Store().flush() + 1;' : '  return 2;') : line));
+// start's change calls store.ts's flush, its one definition among the changed symbols: a peek at flush lists start. It
+// calls `tall` too, which only `?symbol-links`'s src/zlinks/tall.ts defines: a link to a file not opened yet.
+const tasksAfter = tasksBefore.map((line, index) => (line === '  return 1;' ? (index === 1 ? '  return new Store().flush() + tall();' : '  return 2;') : line));
 
 const text = (lines: string[]) => `${lines.join('\n')}\n`;
 const longAfter = ['export function report(rows: number[]): number {', '  let total = 0;', ...Array.from({ length: 80 }, (_, i) => `  total += rows[${i}] ?? ${i};`), '  return total;', '}'];

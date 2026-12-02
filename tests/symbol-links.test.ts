@@ -95,7 +95,7 @@ void test('a type and its impl in one file are one definition; moved-away copies
   const rust = file('src/bridge.rs', [symbol('struct' as DefinitionKind, 'Bridge', 1, 3), symbol('impl' as DefinitionKind, 'Bridge', 5, 9)]);
   assert.equal(createSymbolResolver([rust], true).resolve('Bridge')?.start, 1);
   const moved = file('src/old.ts', [symbol('function', 'parse', 1, 3)]);
-  (moved.nodes[0] as { moveAway?: unknown }).moveAway = { key: 'src/new.ts', id: 'function:parse' };
+  ((moved.nodes ?? [])[0] as { moveAway?: unknown }).moveAway = { key: 'src/new.ts', id: 'function:parse' };
   const target = file('src/new.ts', [symbol('function', 'parse', 1, 3)]);
   assert.equal(createSymbolResolver([moved, target], true).resolve('parse')?.path, 'src/new.ts', 'The old copy of a move does not make it ambiguous');
 });

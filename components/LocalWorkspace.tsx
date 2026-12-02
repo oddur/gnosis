@@ -15,7 +15,7 @@ import {
 } from './ui/dropdown-menu';
 import { LoadingState } from './LoadingState';
 import { SymbolLinkProvider } from './SymbolLink';
-import type { SymbolLinkTarget } from '../lib/symbol-links';
+import { symbolLinkFile, type SymbolLinkTarget } from '../lib/symbol-links';
 import { PrChangesView } from './PrChangesView';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { worktreeLabel, worktreeStates, worktreeSummary, type LocalWorkSnapshot } from '../lib/local-work';
@@ -631,7 +631,7 @@ export function LocalWorkspace({
   const openSymbol = (link: SymbolLinkTarget) => {
     // The explanation's file, if one is waiting, gives way: it would apply again once this is cleared.
     setJump(undefined);
-    setSymbolJump({ snapshot: shown, file: { url: link.url, path: link.path, item: link.id } });
+    setSymbolJump({ snapshot: shown, file: symbolLinkFile(link) });
     openTab('changes');
   };
   if (embedded)
