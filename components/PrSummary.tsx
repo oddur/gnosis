@@ -234,6 +234,7 @@ function PrSummaryContent({
   onRenameStack,
   matchingUrls,
   onGenerate,
+  inlineSetup,
   generationActions,
   onReview,
   reviewRequest,
@@ -275,6 +276,8 @@ function PrSummaryContent({
   onRenameStack?: (name: string) => Promise<void>;
   matchingUrls?: string[];
   onGenerate: (previousReviewId?: string) => void;
+  /** The setup form for the empty Explanation tab; see PrExplanation. */
+  inlineSetup?: ComponentProps<typeof PrExplanation>['inlineSetup'];
   generationActions?: PrGenerationActionsFor;
   onReview?: (member: ReviewMember) => void;
   reviewRequest?: PrReviewRequest;
@@ -893,6 +896,7 @@ function PrSummaryContent({
             starting={starting}
             error={error}
             onGenerate={onGenerate}
+            inlineSetup={inlineSetup}
             onAiSetup={onAiSetup}
             onGitHubAuth={onGitHubAuth}
             onShowActivity={onShowActivity}
