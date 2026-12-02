@@ -114,7 +114,11 @@ ${SINCE_CSS}
 /* Lines a conflict resolver wrote, which neither side had (#445 item 10): the steady here. Last, so a dimming rule
    above never hides it. */
 ${WRITTEN_CSS}
-${FLAT_TOKEN_CSS}`;
+${FLAT_TOKEN_CSS}
+/* ⌘ held over a name that goes to a changed symbol (components/DiffSymbolLinks.tsx): a quiet underline in the link
+   colour, and a hand for the pointer. Nothing shows otherwise. */
+::highlight(gnosis-symbol-link) { text-decoration: underline 1px var(--ring, currentColor); text-underline-offset: 3px; }
+:host([data-symbol-link-hover]) [data-line] { cursor: pointer; }`;
 const NO_ANNOTATIONS: never[] = [];
 const NO_RAILS: readonly ScopeRail[] = [];
 const diffStyle = {

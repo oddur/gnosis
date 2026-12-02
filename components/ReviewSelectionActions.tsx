@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { PopoverManager, setPopoverPositionStyles } from '@pierre/diffs/edit';
-import { Bot, Copy } from 'lucide-react';
+import { Bot, Copy, CornerDownRight } from 'lucide-react';
 import { SUGGESTION_DRAFT_MAX_INSTRUCTION } from '../lib/chat-context';
 import type { SelectionPlace } from '../lib/selection-suggest';
 import { reviewCodeSelection } from './ReviewDiff';
 import { diffSelectionRange, formatChatSelection, type SelectedDiffLine } from '../lib/chat-selection';
+import { codeLine, datasetUp, lineOf, textOffsetIn } from '../lib/diff-code-dom';
+import { resolveDiffIdentifier, type DiffIdentifier, type DiffPlace } from '../lib/diff-symbol-jump';
+import { diffNameAt, useDiffSymbolLinks } from './DiffSymbolLinks';
 
 interface CodeSelection {
   text: string;
@@ -17,37 +20,10 @@ interface CodeSelection {
   range: Range;
   backward: boolean;
   root: Node;
+  /** The selection is exactly one name on one row: "Go to <name>" when it resolves (components/DiffSymbolLinks.tsx). */
+  name?: { identifier: DiffIdentifier; place: DiffPlace };
 }
 
-function codeLine(node: Node): HTMLElement | null {
-  const element = node instanceof Element ? node : node.parentElement;
-  return (
-    element?.closest<HTMLElement>(
-      '[data-code] [data-line], [data-file-path][data-line-number], [data-file-path][data-base-line]'
-    ) ?? null
-  );
-}
-
-/** A diff row's own line number and kind. Rows in a split diff's old column, and deleted rows, are old lines. */
-function lineOf(element: HTMLElement): SelectedDiffLine | undefined {
-  const type = element.dataset.lineType ?? '';
-  const old =
-    type === 'change-deletion' || (!type.startsWith('change-addition') && !!element.closest('[data-deletions]'));
-  const own = Number(element.dataset.line ?? (old ? element.dataset.baseLine : element.dataset.lineNumber));
-  if (!Number.isInteger(own) || own < 1) return undefined;
-  return { line: own, type: old ? 'deletion' : type === 'change-addition' ? 'addition' : 'context' };
-}
-
-/** A data attribute on a node or around it, out through the diff's shadow host. */
-function datasetUp(node: Node, key: 'filePath' | 'suggestScope'): string | undefined {
-  let current: Node | null = node;
-  while (current) {
-    if (current instanceof HTMLElement && current.dataset[key]) return current.dataset[key];
-    const parent: Node | null = current.parentNode;
-    current = parent instanceof ShadowRoot ? parent.host : parent;
-  }
-  return undefined;
-}
 /** The file a diff row belongs to: tagged on the row, or on a group around the diff's shadow host. */
 const filePathOf = (node: Node) => datasetUp(node, 'filePath');
 
@@ -78,7 +54,14 @@ function selectedCode(container: HTMLElement): CodeSelection | null {
   }
   const text = parts.join('\n');
   if (!text.trim()) return null;
+  let name: CodeSelection['name'];
+  if (start === end && /^[A-Za-z_$][\w$]*$/.test(text)) {
+    const column = textOffsetIn(start, range.startContainer, range.startOffset);
+    const found = diffNameAt(start, column);
+    if (found && found.identifier.start === column && found.identifier.end === column + text.length) name = found;
+  }
   return {
+    name,
     text,
     path: filePathOf(start),
     scope: datasetUp(start, 'suggestScope'),
@@ -106,6 +89,7 @@ export function ReviewSelectionActions({
   onAsk,
   resetKey,
   path,
+  url,
   suggest,
 }: {
   containerRef: RefObject<HTMLDivElement | null>;
@@ -114,8 +98,11 @@ export function ReviewSelectionActions({
   resetKey: string;
   /** The file, when the diff does not tag its rows or groups with one. */
   path?: string;
+  /** The PR the file belongs to, for "Go to <name>" (a stack lists several). */
+  url?: string;
   suggest?: SelectionSuggest;
 }) {
+  const symbolLinks = useDiffSymbolLinks();
   const [selection, setSelection] = useState<CodeSelection | null>(null);
   const [copyStatus, setCopyStatus] = useState('');
   // Suggest a change…: the instruction field replaces the actions until it is sent or cancelled.
@@ -304,6 +291,14 @@ export function ReviewSelectionActions({
   if (!selection) return null;
   const place: SelectionPlace = { path: selection.path ?? path, lines: selection.lines, code: selection.text, scope: selection.scope };
   const suggestProblem = suggest?.problem(place);
+  const goTo =
+    symbolLinks && selection.name
+      ? resolveDiffIdentifier(symbolLinks.resolver, selection.name.identifier, {
+          ...selection.name.place,
+          path: selection.name.place.path ?? path,
+          url,
+        })
+      : undefined;
   const close = () => {
     dismissed.current = true;
     held.current = false;
@@ -391,6 +386,18 @@ export function ReviewSelectionActions({
               }}
             >
               <Bot size={14} aria-hidden="true" /> Suggest a change…
+            </button>
+          )}
+          {goTo && symbolLinks && (
+            <button
+              data-symbol-go={goTo.id}
+              title={`Go to ${goTo.name} in ${goTo.path}`}
+              onClick={() => {
+                close();
+                symbolLinks.open(goTo);
+              }}
+            >
+              <CornerDownRight size={14} aria-hidden="true" /> Go to {goTo.name}
             </button>
           )}
           <button

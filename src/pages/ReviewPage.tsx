@@ -20,7 +20,8 @@ import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
 import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
-import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
+import { SymbolLinkContext, SymbolLinkOverride, type SymbolLinkScope } from '../../components/SymbolLink';
+import { DiffSymbolLinkContext } from '../../components/DiffSymbolLinks';
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationSection } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
@@ -551,6 +552,20 @@ function ReviewPageContent({
     inspectCode(found.section, found.filePath, found.line, target.side === 'before' ? 'LEFT' : 'RIGHT');
     return true;
   };
+  // ⌘-click on a name in a section's diff (components/DiffSymbolLinks.tsx) goes as the explanation's text does: to the
+  // section that shows the symbol, else to Changes. The code column's comments and chat keep the outer scope.
+  const openSymbolHereRef = useRef(openSymbolHere);
+  openSymbolHereRef.current = openSymbolHere;
+  const diffSymbolLinks = useMemo<SymbolLinkScope | undefined>(
+    () =>
+      outerSymbolLinks && {
+        resolver: outerSymbolLinks.resolver,
+        open: (target) => {
+          if (!openSymbolHereRef.current(target)) outerSymbolLinks.open(target);
+        },
+      },
+    [outerSymbolLinks]
+  );
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
@@ -1142,6 +1157,7 @@ function ReviewPageContent({
             renderCode={(slide, index) =>
               slide.draftStatus ? null : (
               <SymbolLinkContext.Provider value={outerSymbolLinks}>
+              <DiffSymbolLinkContext.Provider value={diffSymbolLinks}>
               <SlideView
                 {...sharedSlideProps}
                 presentation="code"
@@ -1160,6 +1176,7 @@ function ReviewPageContent({
                     : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens }
                 }
               />
+              </DiffSymbolLinkContext.Provider>
               </SymbolLinkContext.Provider>
               )
             }

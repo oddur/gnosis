@@ -51,7 +51,7 @@ const queue = file('src/queue.ts', [symbol('function', 'load', 1, 4), symbol('me
 const links = createSymbolResolver([store, queue], true);
 
 void test('a bare name links when exactly one changed definition has it, a method under its class too', () => {
-  assert.deepEqual(links.resolve('added'), { key: 'src/store.ts', url: 'https://github.com/o/r/pull/1', path: 'src/store.ts', headSha: 'head-1', id: 'function:added', name: 'added', side: 'after', start: 30, end: 34 });
+  assert.deepEqual(links.resolve('added'), { key: 'src/store.ts', url: 'https://github.com/o/r/pull/1', path: 'src/store.ts', headSha: 'head-1', id: 'function:added', name: 'added', side: 'after', start: 30, end: 34, signatureEnd: 30 });
   assert.equal(links.resolve('flush')?.id, 'class:Store>method:flush');
   assert.equal(links.resolve('drain')?.path, 'src/queue.ts');
 });

@@ -59,6 +59,7 @@ import { DiffFileHeader } from './DiffFileHeader';
 import { LfsDownload } from './LfsDownload';
 import { ReviewImageDiff } from './ReviewImageDiff';
 import { ReviewSelectionActions } from './ReviewSelectionActions';
+import { DiffSymbolLinkContext, DiffSymbolLinks } from './DiffSymbolLinks';
 import { useQuickEdit } from './QuickEdit';
 import { isWorktreeUrl } from '../lib/local-url';
 import { Button } from './ui/button';
@@ -1198,14 +1199,17 @@ export function PrFileInspection({
           )}
           {!showingPreview && (
             <EditorLineMenu target={editorTarget}>
+            <DiffSymbolLinkContext.Provider value={commit || combined || entry.snapshot.comparison ? null : undefined}>
             <div ref={code} className="changes-code">
               <ReviewSelectionActions
                 containerRef={code}
                 resetKey={activeKey}
                 onAsk={ask}
                 path={entry.file.path}
+                url={entry.snapshot.url}
                 suggest={selectionSuggest}
               />
+              <DiffSymbolLinks containerRef={code} path={entry.file.path} url={entry.snapshot.url} />
               {parts && !unchangedMove && (
                 <ChangesDiff
                   key={contentKey}
@@ -1290,6 +1294,7 @@ export function PrFileInspection({
                   />
                 )}
             </div>
+            </DiffSymbolLinkContext.Provider>
             </EditorLineMenu>
           )}
         </>

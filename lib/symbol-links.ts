@@ -40,6 +40,8 @@ export interface SymbolLinkTarget {
   side: 'after' | 'before';
   start: number;
   end: number;
+  /** The last line of its signature: a name on its lines up to here is the definition itself, not a use of it. */
+  signatureEnd?: number;
 }
 
 export interface SymbolResolver {
@@ -138,6 +140,7 @@ const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
   side: node.symbol?.side ?? 'after',
   start: node.definition.start,
   end: node.definition.end,
+  signatureEnd: node.definition.signatureEnd,
 });
 
 /**
