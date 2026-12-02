@@ -441,6 +441,13 @@ void app.whenReady().then(async () => {
       if (!(await poll(urgent, 30_000)))
         throw new Error(`React kept work pending for 30 s after the tabs closed: ${JSON.stringify(await js(reactRoot))}`);
       const react = await js<{ pending: number; suspended: number; pinged: number; updaters: number | null } | null>(reactRoot);
+      // React's development build, with the DevTools hook that react-refresh installs in the fixture, keeps the fibers
+      // that scheduled each lane's updates in pendingUpdatersLaneMap until that lane renders. A render that suspends
+      // puts them back (restorePendingUpdaters), and when the lane then finishes another way they stay there for good,
+      // holding a closed tab's whole tree (#642: up to 5,700 elements). Production builds keep no such map. Entries for
+      // lanes with no pending work are stale by definition, so they are released before memory is read.
+      await js(`(()=>{const r=document.getElementById('root');const k=Object.keys(r).find(k=>k.startsWith('__reactContainer'));const root=r[k]?.stateNode;
+        root?.pendingUpdatersLaneMap?.forEach((set,i)=>{if(!(root.pendingLanes&(1<<i)))set.clear()})})()`);
       // One pass can leave megabytes for the next on a busy runner; collect until a pass frees under 1 MB.
       let heap = { usedSize: Infinity };
       for (let pass = 0; pass < 9; pass++) {
