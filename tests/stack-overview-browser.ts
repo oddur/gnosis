@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -11,20 +11,15 @@ import path from 'node:path';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1280, height: 800, useContentSize: true, show: true, webPreferences: { backgroundThrottling: false } });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string, attempts = 300) => {
-    for (let i = 0; i < attempts; i++) { if (await js(code)) return; await new Promise(r => setTimeout(r, 40)); }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
-  };
+  const wait = (code: string, attempts = 300) => waitFor(win.webContents, code, { timeoutMs: Math.max(15_000, attempts * 40) });
   const viewport = async (width: number, height: number) => {
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await wait(`innerWidth===${width} && innerHeight===${height}`);
   };
   const shots = path.resolve(process.env.GNOSIS_CAPTURE_DIR || '.impeccable/review/stack-overview'); fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready.then(() => undefined)');
     await js("document.querySelectorAll('*').forEach(element=>{if(element.scrollTop)element.scrollTop=0});document.activeElement?.blur()");
-    await new Promise(r => setTimeout(r, 300));
-    fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   const theme = (dark: boolean) => js(`document.documentElement.classList.toggle('dark', ${dark})`);
   win.webContents.on('render-process-gone', (_event, details) => console.error('Renderer exited:', details.reason));

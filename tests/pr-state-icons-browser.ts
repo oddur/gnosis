@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -20,19 +20,11 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const captureDir = process.env.GNOSIS_CAPTURE_DIR || os.tmpdir();
   fs.mkdirSync(captureDir, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
-    fs.writeFileSync(path.join(captureDir, `gnosis-pr-state-icons-${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(captureDir, `gnosis-pr-state-icons-${name}.png`), (await captureStill(win)).toPNG());
   };
   const both = async (name: string) => {
     await capture(`${name}-light`);
@@ -45,7 +37,6 @@ void app.whenReady().then(async () => {
     await js(
       `[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)})).click()`
     );
-    await new Promise((r) => setTimeout(r, 60));
   };
   const openRow = async (title: string, action: string) => {
     await wait(`[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes(${JSON.stringify(title)}))`);

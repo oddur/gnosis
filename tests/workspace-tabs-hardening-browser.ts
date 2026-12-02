@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -13,19 +13,12 @@ void app.whenReady().then(async () => {
     if (event.level === 'error') console.error('renderer:', event.message);
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw Error('Timed out: ' + code);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const root = `document.querySelector('[data-workspace-active=true]')`;
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const image = await captureStill(win);
     fs.mkdirSync('/tmp/gnosis-tabs-hardening', { recursive: true });
-    fs.writeFileSync('/tmp/gnosis-tabs-hardening/' + name + '.png', (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync('/tmp/gnosis-tabs-hardening/' + name + '.png', image.toPNG());
   };
   try {
     const base = process.env.GNOSIS_WORKBENCH_URL;
@@ -73,7 +66,8 @@ void app.whenReady().then(async () => {
       await waitForWorkbenchQueue(win.webContents);
       // The Activity capsule is in the row too, with its widest fixture label.
       await wait("document.querySelector('.app-titlebar .activity-capsule')?.getAttribute('aria-label')?.includes('2 ready')");
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await wait('innerWidth===1100');
+      await waitForStill(win.webContents);
       const drag = await js<{ region: string; gap: number; interactive: number; width: number; zone: boolean; capsule: boolean }>(`(()=>{
         const row=document.querySelector('.app-titlebar');
         const r=row.getBoundingClientRect();
@@ -113,7 +107,8 @@ void app.whenReady().then(async () => {
     await win.loadURL(url);
     await wait('document.querySelectorAll(".workspace-tab").length===40');
     await waitForWorkbenchQueue(win.webContents);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // The benchmark counts the commits its own scrolling causes: start once the page is still.
+    await waitForStill(win.webContents);
     const metrics = await js(`(async()=>{
       window.tabProfile.commits=0;window.tabProfile.duration=0;
       const list=${root}.querySelector('.queue-list');
@@ -222,6 +217,7 @@ void app.whenReady().then(async () => {
     await wait(`${root}.querySelector('.queue-list')!==null && !${root}.querySelector('.workspace-recovery')`);
     win.setSize(700, 740);
     win.webContents.setZoomFactor(1.5);
+    await wait('innerWidth < 480');
     await capture('narrow-zoom');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
     win.webContents.setZoomFactor(1);

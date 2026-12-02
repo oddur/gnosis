@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 app.disableHardwareAcceleration();
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -13,19 +13,12 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 240; i++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw new Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/typography');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };
   try {
     const fixtureUrl = process.env.GNOSIS_WORKBENCH_URL;
@@ -70,6 +63,7 @@ void app.whenReady().then(async () => {
     }
     win.setContentSize(760, 900);
     win.webContents.setZoomFactor(2);
+    await wait('innerWidth<=381');
     for (const surface of ['Explanation', 'PR description', 'Comment', 'Markdown preview']) {
       await js(
         `[...document.querySelectorAll('nav button')].find(b=>b.textContent===${JSON.stringify(surface)}).click()`

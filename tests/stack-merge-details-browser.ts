@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -7,19 +7,16 @@ app.disableHardwareAcceleration();
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 1280, height: 850, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code).catch((error: unknown) => { throw new Error(`${code.slice(0, 300)}\n${String(error)}`); }) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 300; i++) { if (await js(code)) return; await new Promise(r => setTimeout(r, 40)); }
-    throw Error(`Timed out: ${code}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const viewport = async (width: number, height: number) => {
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await wait(`innerWidth===${width} && innerHeight===${height}`);
   };
   const capture = async (name: string) => {
-    await js('document.fonts.ready.then(() => undefined)');
-    await new Promise(r => setTimeout(r, 250));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/stack-merge-details'); fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
+
   };
   const row = (number: number) => `document.querySelector('.stack-overview [data-pr-url$="/${number}"]')`;
   try {

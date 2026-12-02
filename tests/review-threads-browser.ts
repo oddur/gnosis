@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,13 +13,7 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', (_e, _l, message) => console.log('renderer:', message));
   const js = <T = unknown>(code: string) => (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => { console.error('Failed browser expression:', code); throw error; });
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 160; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Timed out: ' + expression);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = async (label: string) =>
     js(`[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   const screenshots = path.join(os.tmpdir(), 'gnosis-thread-screenshots');
@@ -29,9 +23,7 @@ void app.whenReady().then(async () => {
     win.show();
     win.focus();
     await wait("document.visibilityState === 'visible'");
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 150));
-    fs.writeFileSync(path.join(screenshots, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(screenshots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
     const url = process.env.GNOSIS_WORKBENCH_URL;

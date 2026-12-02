@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,13 +15,7 @@ void app.whenReady().then(async () => {
   });
   window.webContents.on('console-message', (_e, _l, m) => console.log('renderer:', m));
   const js = <T = unknown>(code: string) => window.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(window.webContents, expression);
   const click = async (label: string) => {
     await js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
@@ -55,15 +49,14 @@ void app.whenReady().then(async () => {
     window.show();
     window.focus();
     await wait("document.visibilityState==='visible'");
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 700));
+    await waitForStill(window.webContents);
     fs.writeFileSync(
       path.join(os.tmpdir(), 'gnosis-commits-' + name + '.json'),
       await js<string>(
         `JSON.stringify({scroll:[...document.querySelectorAll('.changes-code-scroll')].map(e=>({top:e.scrollTop,height:e.clientHeight,scrollHeight:e.scrollHeight,rect:e.getBoundingClientRect().toJSON(),overflow:getComputedStyle(e).overflow})),rows:[...document.querySelectorAll('.commit-stream-row')].map(e=>({file:e.dataset.file,rect:e.getBoundingClientRect().toJSON(),header:e.querySelector('header')?.getBoundingClientRect().toJSON(),content:e.querySelector('.changes-code')?.getBoundingClientRect().toJSON()}))},null,2)`
       )
     );
-    fs.writeFileSync(path.join(shots, name + '.png'), (await window.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(window)).toPNG());
   };
   try {
     await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary`);
@@ -72,7 +65,7 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(window.webContents);
     await js("(async()=>{await (await import('/lib/inspection-cache.ts')).inspectionData.flush()})()");
     await js(
-      `window.commitReads=[];window.compareReads=[];window.fileReads=[];window.chatReads=[];window.threadReads=0;const list=window.electronAPI.getPrCommits,compare=window.electronAPI.getCommitComparison,file=window.electronAPI.getPrChangeFile,thread=window.electronAPI.getReviewThreads;window.electronAPI.getPrCommits=async(...args)=>{window.commitReads.push(args);return list(...args)};window.electronAPI.getCommitComparison=async s=>{window.compareReads.push(s);if(window.failComparison)throw Error('Comparison unavailable. Retry.');await new Promise(r=>setTimeout(r,40));return compare(s)};window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);return file(r)};window.electronAPI.askPrFile=async r=>{window.chatReads.push(r);return 'This exact comparison preserves the retry boundary.'};window.electronAPI.getReviewThreads=async(...args)=>{window.threadReads++;return thread(...args)};window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];window.openFile=name=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name).click();void 0;`
+      `window.commitReads=[];window.compareReads=[];window.fileReads=[];window.chatReads=[];window.threadReads=0;const list=window.electronAPI.getPrCommits,compare=window.electronAPI.getCommitComparison,file=window.electronAPI.getPrChangeFile,thread=window.electronAPI.getReviewThreads;window.electronAPI.getPrCommits=async(...args)=>{window.commitReads.push(args);return list(...args)};window.electronAPI.getCommitComparison=async s=>{window.compareReads.push(s);if(window.failComparison)throw Error('Comparison unavailable. Retry.');await new Promise(r=>setTimeout(r,40));/* timing-ok: latency */return compare(s)};window.electronAPI.getPrChangeFile=async r=>{window.fileReads.push(r);return file(r)};window.electronAPI.askPrFile=async r=>{window.chatReads.push(r);return 'This exact comparison preserves the retry boundary.'};window.electronAPI.getReviewThreads=async(...args)=>{window.threadReads++;return thread(...args)};window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];window.openFile=name=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name).click();void 0;`
     );
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
@@ -130,6 +123,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('viewed-dark');
     window.setSize(900, 740);
+    await wait('innerWidth<=900');
     await capture('viewed-narrow');
     window.setSize(1280, 800);
     await js("document.documentElement.classList.remove('dark')");
@@ -389,8 +383,11 @@ void app.whenReady().then(async () => {
       "document.querySelector('#large-stream-test .commit-stream-row[data-active=true]')?.dataset.file==='src/file119.ts'"
     );
     await waitSettled(window.webContents, 'diff-stream');
-    // Also the time a full-content read per file would have to start in: the second check is that none does.
-    await new Promise((r) => setTimeout(r, 500));
+    // A row reads full content, if it needs to, before it draws its lines: once every row on screen has drawn from its
+    // patch, the second check (that none read) can follow.
+    await wait(
+      "(()=>{const s=document.querySelector('#large-stream-test .commit-diff-stream').getBoundingClientRect();const rows=[...document.querySelectorAll('#large-stream-test .commit-stream-row')].filter(r=>{const b=r.getBoundingClientRect();return b.bottom>s.top&&b.top<s.bottom});return rows.length>0&&rows.every(r=>!!r.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line-type]'))})()"
+    );
     assert.ok(
       (await js<number>("document.querySelectorAll('#large-stream-test .commit-stream-row').length")) < 15,
       'A large commit does not mount every diff'
@@ -414,8 +411,7 @@ void app.whenReady().then(async () => {
     try {
       window.show();
       window.focus();
-      await new Promise((r) => setTimeout(r, 300));
-      fs.writeFileSync(path.join(os.tmpdir(), 'commits-failure.png'), (await window.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(os.tmpdir(), 'commits-failure.png'), (await captureStill(window)).toPNG());
       console.error(await js('document.body.innerText'));
     } finally {
       app.exit(1);

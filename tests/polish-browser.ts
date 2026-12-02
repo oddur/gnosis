@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,33 +13,25 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 150; i++) {
-      if (await js(expression)) return;
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(win.webContents, expression);
   const click = (text: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.scrollIntoView({block:'nearest'});b.click()})()`
     );
+  // sendInputEvent does not wait for the page. Once the page has seen the keyUp (counted by a window capture listener
+  // installed after load), the keyDown before it has been handled, so a check that the key did nothing can follow.
   const key = async (value: string) => {
+    const seen = await js<number>('window.__keyUps');
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: value });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: value });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await wait(`window.__keyUps>${seen}`);
   };
   const fill = (value: string) =>
     js(
       `(()=>{const e=document.querySelector('.command-palette input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}))})()`
     );
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    fs.writeFileSync(
-      path.join(os.tmpdir(), `gnosis-polish-${name}.png`),
-      (await win.webContents.capturePage()).toPNG()
-    );
+    fs.writeFileSync(path.join(os.tmpdir(), `gnosis-polish-${name}.png`), (await captureStill(win)).toPNG());
   };
   const openPalette = async () => {
     await js(
@@ -53,6 +45,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, url);
     win.webContents.setZoomFactor(1);
     await waitForWorkbenchQueue(win.webContents);
+    await js("window.__keyUps=0;window.addEventListener('keyup',()=>window.__keyUps++,true);void 0");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
@@ -68,7 +61,7 @@ void app.whenReady().then(async () => {
     await capture('commands-dark');
     const first = await js("document.querySelector('.command-palette input[role=combobox]').getAttribute('aria-activedescendant')");
     await key('Down');
-    assert.notEqual(await js("document.querySelector('.command-palette input[role=combobox]').getAttribute('aria-activedescendant')"), first);
+    await wait(`document.querySelector('.command-palette input[role=combobox]').getAttribute('aria-activedescendant')!==${JSON.stringify(first)}`);
     await js(
       "document.querySelector('.command-palette input[role=combobox]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}))"
     );
@@ -89,7 +82,7 @@ void app.whenReady().then(async () => {
     let restored = false;
     for (let i = 0; i < 150 && !restored; i++) {
       restored = await js<boolean>(opener);
-      if (!restored) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (!restored) await new Promise((resolve) => setTimeout(resolve, 50)); // timing-ok: poll
     }
     assert.ok(
       restored,
@@ -123,6 +116,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.review-narrative h1,.review-narrative h2')?.textContent"), topic);
     win.setSize(900, 680);
     win.webContents.setZoomFactor(2);
+    await wait('innerWidth<=450 && innerHeight<=340');
     await capture('shortcuts-zoom');
     assert.ok(
       await js(

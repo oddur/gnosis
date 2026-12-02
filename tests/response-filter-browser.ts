@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,19 +13,12 @@ void app.whenReady().then(async () => {
     webPreferences: { backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let n = 0; n < 240; n++) {
-      if (await js(code)) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText.slice(-4000)')}`);
-  };
+  const wait = (code: string) => waitFor(win.webContents, code);
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/response');
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
   const sidebar = (label: string) =>
     js(
@@ -103,8 +96,10 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.add('dark')");
     await capture('paused-dark');
     win.setContentSize(760, 800);
+    await wait('innerWidth<=760');
     await capture('paused-narrow');
     win.setContentSize(1280, 800);
+    await wait('innerWidth>760');
     await js("document.documentElement.classList.remove('dark');window.emitResponse(true,-1)");
     await wait("document.querySelector('.queue-response-status button')?.disabled===false");
     await js("document.querySelector('.queue-response-status button').click()");

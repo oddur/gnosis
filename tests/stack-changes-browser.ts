@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -12,13 +12,7 @@ void app.whenReady().then(async () => {
   });
   window.webContents.on('console-message', (_e, _l, m) => console.log('renderer:', m));
   const js = <T = unknown>(code: string) => window.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (expression: string) => {
-    for (let i = 0; i < 200; i++) {
-      if (await js(expression)) return;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw Error(`Timed out: ${expression}`);
-  };
+  const wait = (expression: string) => waitFor(window.webContents, expression);
   const click = (text: string) =>
     js(
       `[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`
@@ -26,9 +20,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/stack-changes');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 600));
-    fs.writeFileSync(path.join(shots, `${name}.png`), (await window.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(window)).toPNG());
   };
   try {
     await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary`);
@@ -150,6 +142,7 @@ void app.whenReady().then(async () => {
       deviceScaleFactor: 1,
       mobile: false,
     });
+    await wait('innerWidth===800');
     await capture('narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await window.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {

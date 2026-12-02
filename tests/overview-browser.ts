@@ -24,9 +24,8 @@
  * 1440×1000, the screenshot-37 shape at 1440×1000 and 760, the screenshot-39 volume at 1440×1000 and 760 with a stack
  * expanded, a light day, and the PR preview.
  */
-import { loadWorkbenchPage, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitSettled } from './workbench-ready';
 import { assertPerf, perfBudget } from './perf-budget';
-import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -66,17 +65,15 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };
   const wait = async (code: string, tries = 200) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
+    try {
+      await waitFor(win.webContents, code, { timeoutMs: Math.max(15_000, tries * 50) });
+    } catch (error) {
+      await capture(`failure-${step}`).catch(() => undefined);
+      throw Error(`In "${step}": ${(error as Error).message}\n${misses.join('\n')}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 3000)`)}`);
     }
-    await capture(`failure-${step}`).catch(() => undefined);
-    throw Error(`Timed out in "${step}": ${code}\n${misses.join('\n')}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 3000)`)}`);
   };
   const both = async (name: string) => {
     await js("document.documentElement.classList.remove('dark')");
@@ -100,7 +97,7 @@ void app.whenReady().then(async () => {
       const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
       if (done) break;
       if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
-      await new Promise((r) => setTimeout(r, 40));
+      await new Promise((r) => setTimeout(r, 40)); // timing-ok: poll
     }
   };
   const cdp = win.webContents.debugger;
@@ -1069,8 +1066,8 @@ void app.whenReady().then(async () => {
     for (const index of [0, 2, 1]) {
       await js(`document.querySelectorAll('.workspace-tab-select')[${index}].click()`);
       await wait(`${selectedTab} === ${index} && !!document.querySelector('${sidebar('Review queue')}') && (${overviewShown} === ${overviewCurrent})`, 600);
-      // Let a late default settle before reading what the tab shows.
-      await new Promise((r) => setTimeout(r, 300));
+      // A late default lands with the queue it follows: read what the tab shows once the newest queue has rendered.
+      await waitSettled(win.webContents, 'queue-shown');
       shows[index] = await js<boolean>(overviewShown);
       soft(await js(overviewCurrent), shows[index], `tab ${index}: the sidebar marks what the tab shows`);
     }

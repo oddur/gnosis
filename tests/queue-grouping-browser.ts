@@ -7,7 +7,7 @@
  *
  * Screenshots go to .impeccable/review/overview-frontpage/.
  */
-import { loadWorkbenchPage } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -30,17 +30,15 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
-    fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };
   const wait = async (code: string, tries = 200) => {
-    for (let i = 0; i < tries; i++) {
-      if (await js(code)) return;
-      await new Promise((r) => setTimeout(r, 50));
+    try {
+      await waitFor(win.webContents, code, { timeoutMs: Math.max(15_000, tries * 50), label: `"${step}": ${code}` });
+    } catch (error) {
+      await capture(`failure-grouping-${step}`).catch(() => undefined);
+      throw error;
     }
-    await capture(`failure-grouping-${step}`).catch(() => undefined);
-    throw Error(`Timed out in "${step}": ${code}\n${await js<string>(`(document.querySelector('${P}')?.innerText ?? document.body.innerText).slice(0, 1500)`)}`);
   };
   const both = async (name: string) => {
     await js("document.documentElement.classList.remove('dark')");
@@ -56,13 +54,13 @@ void app.whenReady().then(async () => {
     const vk = name.toUpperCase().charCodeAt(0);
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code, text: name, windowsVirtualKeyCode: vk });
     await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code, windowsVirtualKeyCode: vk });
-    await new Promise((r) => setTimeout(r, 120));
   };
   const sidebar = (label: string) => `${P} [data-sidebar-destination][aria-label="${label}"]`;
   const labels = () => js<string[]>(`[...document.querySelectorAll('${P} .queue-group-label')].map(e=>e.textContent)`);
   const counts = () => js<number[]>(`[...document.querySelectorAll('${P} .queue-group-count')].map(e=>Number(e.textContent))`);
   const shownIds = () => js<string[]>(`[...document.querySelectorAll('${P} [data-queue-id]')].map(e=>e.dataset.queueId)`);
-  const selectedId = () => js<string | undefined>(`(document.querySelector('${P} .queue-item.is-selected') ?? document.activeElement)?.closest('[data-queue-id]')?.dataset.queueId`);
+  const selected = `(document.querySelector('${P} .queue-item.is-selected') ?? document.activeElement)?.closest('[data-queue-id]')?.dataset.queueId`;
+  const selectedId = () => js<string | undefined>(selected);
   const groupOf = (id: string) => js<string | undefined>(`(()=>{let e=document.querySelector('${P} [data-queue-id="${id}"]');while(e&&!e.matches('[data-queue-group]'))e=e.previousElementSibling;return e?.dataset.queueGroup})()`);
   const chooseGroup = async (value: string) => {
     await js(`document.querySelector('${P} [data-queue-group-by]').click()`);
@@ -116,15 +114,13 @@ void app.whenReady().then(async () => {
     // j moves across groups in the order shown and skips the collapsed one; the briefing panel follows.
     await js('document.activeElement?.blur()');
     const order = await shownIds();
-    const visited: string[] = [];
     for (let i = 0; i < order.length; i++) {
       await key('j');
-      visited.push((await selectedId()) ?? '');
+      await waitForValue(win.webContents, `${selected} ?? ''`, order[i], `j ${i + 1} walks every shown entry, group by group`);
     }
-    assert.deepEqual(visited, order, 'j walks every shown entry, group by group');
-    assert.ok(!visited.some((id) => id.includes('klang/cli')), 'collapsed entries are skipped');
+    assert.ok(!order.some((id) => id.includes('klang/cli')), 'collapsed entries are skipped');
     await key('k');
-    assert.equal(await selectedId(), order.at(-2));
+    await waitForValue(win.webContents, selected, order.at(-2));
     await wait(`!!document.querySelector('${P} .briefing-panel')`);
 
     step = 'per-view';
@@ -163,7 +159,8 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`Number([...document.querySelectorAll('${P} .queue-group-heading')].find(h=>h.textContent.startsWith('Parked'))?.querySelector('.queue-group-count').textContent)`), 12);
     await js(`(()=>{const l=document.querySelector('${P} .queue-list');l.scrollTop=l.scrollHeight*0.55})()`);
     await wait(`!!document.querySelector('${P} .queue-group-heading[data-sticky]')`);
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'queue-list');
+    await wait(`(()=>{const h=document.querySelector('${P} .queue-group-heading[data-sticky]');const l=document.querySelector('${P} .queue-list');return !!h&&Math.round(h.getBoundingClientRect().top-l.getBoundingClientRect().top)===0})()`);
     const sticky = await js<{ group: string; offset: number }>(`(()=>{const h=document.querySelector('${P} .queue-group-heading[data-sticky]');const l=document.querySelector('${P} .queue-list');return {group:h.dataset.queueGroup,offset:Math.round(h.getBoundingClientRect().top-l.getBoundingClientRect().top)}})()`);
     assert.equal(sticky.offset, 0, `the current group's heading sticks to the top (${JSON.stringify(sticky)})`);
     // The stuck heading names the group of the first entry under it.
@@ -177,14 +174,19 @@ void app.whenReady().then(async () => {
     const answerCount = await js<number>(`Number(document.querySelector('${P} [data-queue-group="action:answer"] .queue-group-count').textContent)`);
     await js('document.activeElement?.blur()');
     await js(`document.querySelector('${P} [data-queue-group="action:answer"]').nextElementSibling?.querySelector('.queue-row-main')?.click()`);
-    for (let i = 0; i < answerCount; i++) await key('j');
+    await wait(`!!(${selected})`);
+    for (let i = 0; i < answerCount; i++) {
+      const before = await selectedId();
+      await key('j');
+      await wait(`(${selected}) !== ${JSON.stringify(before)}`);
+    }
     assert.equal(await groupOf((await selectedId()) ?? ''), 'action:review');
     win.setSize(760, 800);
-    await new Promise((r) => setTimeout(r, 400));
+    await wait('innerWidth <= 760');
     await js(`document.querySelector('${P} .queue-list').scrollTop = 0`);
     await both('grouped-action-760');
     win.setSize(1280, 800);
-    await new Promise((r) => setTimeout(r, 300));
+    await wait('innerWidth > 1000');
 
     step = 'deep-link';
     // A queue link can set the grouping: gnosis://queue?group=repository.
