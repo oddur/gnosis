@@ -12,10 +12,9 @@ export async function menuAction(js: <T = unknown>(code: string) => Promise<T>, 
   await js(
     `(()=>{const item=[...document.querySelectorAll('[role=menuitem]')].find(b=>b.textContent===${JSON.stringify(action)});if(!item)throw Error('Missing action '+${JSON.stringify(action)});window.__menuActionItem=item;item.click()})()`
   );
-  // The action has been taken and its menu let go, so the next menu opens fresh: the item is gone or hidden, its trigger
-  // no longer says the menu is open (the popup may still be leaving), or the action moved focus out of the menu (one
-  // that opens a review keeps the page's focus).
-  const done = `(()=>{const item=window.__menuActionItem,trigger=window.__menuActionTrigger;return !item.isConnected||!item.checkVisibility()||trigger?.getAttribute('aria-expanded')!=='true'||!item.closest('[role=menu]')?.contains(document.activeElement)})()`;
+  // The chosen item's menu has closed (the item is gone or hidden), so the next menu opens fresh. A menu that stays on
+  // screen after its action is a bug the reader sees (#645: Review PR… left it over the review).
+  const done = '!window.__menuActionItem.isConnected||!window.__menuActionItem.checkVisibility()';
   for (let i = 0; ; i++) {
     if (await js(done)) return;
     if (i >= 300)
