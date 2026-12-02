@@ -47,6 +47,9 @@ void app.whenReady().then(async () => {
     await click('Open PR overview');
     await click('Explanation');
     await wait("!!document.querySelector('.explanation-empty')");
+    // The setup form shows in the empty tab; loading it never starts a job.
+    await wait("!!document.querySelector('.explanation-empty .explanation-setup-inline .explanation-files-disclosure')");
+    assert.equal(await js("!!document.querySelector('.explanation-setup-dialog')"), false);
     assert.equal(await js('window.starts'), 0);
     assert.deepEqual(await js("[...document.querySelectorAll('.pr-overview-tabs button')].map(b=>b.textContent)"), [
       'Summary',
@@ -64,6 +67,8 @@ void app.whenReady().then(async () => {
       window.largeExplanationMember.changedFileCount=3237;
     })()`);
     await wait("document.querySelector('.explanation-status')?.textContent.includes('3,000-file limit')");
+    // Too large to explain: the form gives way to the disabled button, so nothing loads its inventory.
+    await wait("!document.querySelector('.explanation-setup-inline')");
     assert.equal(
       await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Generate explanation').disabled"),
       true
@@ -72,10 +77,19 @@ void app.whenReady().then(async () => {
     await capture('large-pr-limit');
     await js('window.largeExplanationMember.changedFileCount=window.originalFileCount');
     await wait("!document.querySelector('.explanation-status')");
+    // A start from the form that fails: the form keeps it, with one error and no page notice.
+    await wait("!!document.querySelector('.explanation-setup-inline .explanation-setup-footer')");
+    await js(`(()=>{const start=window.electronAPI.startReview;window.electronAPI.startReview=async()=>{window.electronAPI.startReview=start;throw new Error('Synthetic start failure')}})()`);
+    await js("[...document.querySelectorAll('.explanation-setup-inline button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
+    await wait("document.querySelector('.explanation-setup-inline .explanation-setup-error')?.textContent.includes('Synthetic start failure')");
+    assert.equal(await js("!!document.querySelector('.explanation-status')"), false);
+    assert.equal(await js('window.starts'), 0);
     await js(
       `(async()=>{const q=await window.electronAPI.workbenchQueue();q.items.find(i=>i.subject.title.includes('Fix reconnect')).review={id:'failed-first-review',prUrl:'https://github.com/klang/engine/pull/150',prTitle:'Fix reconnect',author:'lena',status:'failed',savedAt:new Date().toISOString()};})()`
     );
     await wait("document.querySelector('.explanation-status')?.textContent.includes('Try generating it again')");
+    // A failed build (here after the form's failed start) shows the page notice only, not the form beside it.
+    assert.equal(await js("!!document.querySelector('.explanation-setup-inline')"), false);
     assert.equal(
       await js("document.querySelector('.explanation-status').textContent.includes('saved version')"),
       false
@@ -671,7 +685,8 @@ void app.whenReady().then(async () => {
       'Drafts still belong to the displayed revision'
     );
     await click('Update explanation');
-    await wait("!!document.querySelector('.explanation-setup-footer')");
+    // Regenerating still opens the setup dialog.
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
     await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait("document.querySelector('.explanation-status')?.textContent.includes('Generating explanation')");
@@ -680,7 +695,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.explanation-status')?.textContent.includes('stopped before it finished. Your saved version is still available')");
     await capture('failed-update');
     await click('Retry generation');
-    await wait("!!document.querySelector('.explanation-setup-footer')");
+    // Regenerating still opens the setup dialog.
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate explanation').click()");
     await wait("!document.querySelector('.explanation-setup-dialog')");
     await wait("document.querySelector('.explanation-status')?.textContent.includes('Generating explanation')");
