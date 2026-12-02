@@ -3936,6 +3936,14 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .check-running { color:var(--color-warning); }
 .check-passed { color:var(--color-success); }
 .check-skipped { color:var(--muted-foreground); }
+/* Estimates from past runs: a quiet countdown and a thin bar in the text colour of the line they sit on. */
+.check-estimate { font-variant-numeric:tabular-nums; }
+.check-estimate.is-overdue { color:var(--color-warning); }
+.check-estimate-bar { display:block; height:2px; max-width:240px; margin-top:5px; border-radius:1px; overflow:hidden; background:color-mix(in srgb, currentColor 18%, transparent); }
+.check-estimate-bar > span { display:block; height:100%; background:currentColor; opacity:.7; transform-origin:left; transition:transform 300ms ease-out; }
+.checks-remaining { font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.checks-remaining:hover { color:var(--foreground); text-decoration:underline; text-underline-offset:3px; }
+@media (prefers-reduced-motion: reduce) { .check-estimate-bar > span { transition:none; } }
 .check-detail { overflow:auto; overscroll-behavior:contain; padding:24px; min-width:0; font-size:14px; line-height:1.6; }
 .check-detail-header { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:24px; }
 .check-detail-header h2 { display:flex; align-items:center; gap:8px; font-size:18px; font-weight:600; overflow-wrap:anywhere; }

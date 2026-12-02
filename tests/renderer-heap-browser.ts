@@ -129,6 +129,17 @@ void app.whenReady().then(async () => {
         import('/lib/use-syntax-contents.ts'),import('/lib/inspection-cache.ts')]);
       const s=syntaxContents.stats();const a=inspectionData.activity();const p=inspectionData.preparation();
       return p.queued+p.completed>0&&predictor.idle()&&s.running===0&&s.queued===0&&(!a||a.status==='paused')})()`;
+    /** What workDone reads, for a timeout: which part of the background work is still going. */
+    const workState = `(async()=>{const [{predictor},{syntaxContents},{inspectionData}]=await Promise.all([import('/lib/predictions.ts'),
+        import('/lib/use-syntax-contents.ts'),import('/lib/inspection-cache.ts')]);
+      const wanted=predictor.wanted();
+      return JSON.stringify({preparation:inspectionData.preparation(),activity:inspectionData.activity(),predictorIdle:predictor.idle(),
+        wanted:wanted.length,wantedSample:wanted.slice(0,8).map(r=>JSON.stringify(r).slice(0,200)),summary:predictor.summary?.(),
+        syntax:syntaxContents.stats()})})()`;
+    const waitWorkDone = () =>
+      wait(workDone).catch(async (error: unknown) => {
+        throw Error(`${(error as Error).message}\nWork state: ${await js<string>(workState).catch(String)}`);
+      });
     /** The JS heap after a full garbage collection, in MB, live fibers, and what the renderer's caches report. */
     const measure = async () => {
       // Collect until the heap settles: just after tabs close, React's passive cleanup and weak callbacks free more on
@@ -235,7 +246,7 @@ void app.whenReady().then(async () => {
     })()`);
     await wait(`!!document.querySelector('[data-queue-total="${24 + 7}"]')`);
     await wait("document.querySelectorAll('.queue-item').length>5");
-    await wait(workDone);
+    await waitWorkDone();
 
     const tabs = "document.querySelectorAll('.workspace-tab-select')";
     /** The file shown in the active tab's Changes stream. */
@@ -307,13 +318,13 @@ void app.whenReady().then(async () => {
       if (n % 5 === 4) {
         // Measured once the predictions and reads the steps started are done, so the sample counts what the open tabs
         // keep, not work still in flight.
-        await wait(workDone);
+        await waitWorkDone();
         const sample = await lowest();
         samples[`after ${n + 1} PRs`] = sample.heapMB;
         if (sample.heapMB > peak.heapMB) peak = sample;
       }
     }
-    await wait(workDone);
+    await waitWorkDone();
     const open = await lowest();
     samples['tabs open'] = open.heapMB;
     if (open.heapMB > peak.heapMB) peak = open;
@@ -330,7 +341,7 @@ void app.whenReady().then(async () => {
     const heapDiscussionsLeft = `(async()=>{const m=await import('/lib/review-discussion-cache.ts');
       return Array.from({length:24},(_,n)=>'https://github.com/fixture/heap/pull/'+(30000+n)).filter(u=>m.peekDiscussion(u)).length})()`;
     await wait(`${heapDiscussionsLeft}.then(n=>n===0)`);
-    await wait(workDone);
+    await waitWorkDone();
     // A heap over the budget is measured again a few times before it counts. On the macOS runner the same structure,
     // with the same cache bytes to the byte, once measured 77.9 MB and once 137.3 MB, and the extra was gone a
     // second later. Retained memory does not leave with time: a leaked tab or an unbounded cache still fails this and

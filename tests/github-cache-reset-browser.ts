@@ -15,10 +15,19 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 150; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 30));
     }
-    throw new Error(`Timed out: ${code}`);
+    const state = await js(
+      "({focused:document.activeElement?.outerHTML.slice(0,200),dialog:document.querySelector('[role=dialog]')?.textContent.slice(0,1500),predicted:window.predicted,rowIntents:window.rowIntents,queueIntents:window.queueIntents?.length,queuePreloads:window.queuePreloads,animations:document.getAnimations().filter(a=>a.playState==='running').map(a=>a.animationName??a.transitionProperty??a.constructor.name),body:document.body.innerText.slice(0,1500)})"
+    ).catch((error: unknown) => String(error));
+    throw new Error(`Timed out: ${code}\n${JSON.stringify(state)}`);
   };
+  /** Fonts loaded and no transition still running (an endless spinner does not count), so a screenshot shows the end state. */
+  const painted = () =>
+    wait(
+      "document.fonts.status==='loaded'&&document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
   /** A trusted key press through the DevTools protocol: Space, Enter or a digit. */
   const press = async (name: 'Space' | 'Enter' | `${number}`) => {
     if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
@@ -27,8 +36,8 @@ void app.whenReady().then(async () => {
     const windowsVirtualKeyCode = name === 'Space' ? 32 : name === 'Enter' ? 13 : name.charCodeAt(0);
     const text = name === 'Enter' ? '\r' : key;
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text });
+    // The protocol answers once the page has handled the event; callers wait on its effect.
     await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
-    await new Promise((r) => setTimeout(r, 50));
   };
   const saved = (check: string) => wait(`window.electronAPI.loadPreferences().then(p => ${check})`);
   const openIntegrations = async () => {
@@ -74,9 +83,8 @@ void app.whenReady().then(async () => {
     for (const theme of ['light', 'dark'] as const) {
       await js(`document.documentElement.classList.toggle('dark',${theme === 'dark'})`);
       await js(`${section}.scrollIntoView({block:'start'})`);
-      await js('document.fonts.ready');
       // Let the chips' colour transitions finish after the theme change.
-      await new Promise((r) => setTimeout(r, 800));
+      await painted();
       const rect = await js<{ x: number; y: number; width: number; height: number }>(
         "(()=>{const r=document.querySelector('[role=dialog]').getBoundingClientRect();return {x:Math.max(0,Math.floor(r.x)),y:Math.max(0,Math.floor(r.y)),width:Math.ceil(Math.min(r.width,innerWidth)),height:Math.ceil(Math.min(r.height,innerHeight))}})()"
       );
@@ -95,8 +103,11 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('#preload-amount-description').textContent"), /six files, failing job logs/);
     await saved("p.preloadAmount === 'eager'");
     await js("document.querySelector('#preload-budget').focus()");
+    // The first digit opens the list and moves focus to its search field; the next digit must go there.
     await press('1');
+    await wait("document.activeElement?.getAttribute('data-slot')==='combobox-input' && document.activeElement.value==='1'");
     await press('0');
+    await wait("document.activeElement?.value==='10'");
     await wait("[...document.querySelectorAll('[role=option]')].some(o=>o.textContent.startsWith('10%'))");
     await press('Enter');
     await wait("document.querySelector('#preload-budget').textContent.includes('10% of the hourly limit')");
@@ -140,9 +151,9 @@ void app.whenReady().then(async () => {
       [640, 'dark'],
     ] as const) {
       win.setSize(width, 800);
+      await wait(`innerWidth===${win.getContentSize()[0]}`);
       await js(`document.documentElement.classList.toggle('dark',${theme === 'dark'})`);
-      await js('document.fonts.ready');
-      await new Promise((r) => setTimeout(r, 200));
+      await painted();
       assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
       assert.equal(
         await js(
@@ -175,15 +186,21 @@ void app.whenReady().then(async () => {
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
     await click('Open PR overview');
     await wait("!!document.querySelector('.pr-description')");
-    await new Promise((r) => setTimeout(r, 800));
+    // The PR page declares its predictions when it mounts, and the predictor starts what it allows at once; the
+    // navigation's arrival is recorded after that. Once it is recorded, any prediction would have started.
+    await wait('window.__gnosisPredict.records().length>0');
     assert.deepEqual(await js('window.predicted'), [], 'No prediction runs while the setting is off');
     assert.equal(await js('window.__gnosisPredict.summary().predictions'), 0);
     assert.ok((await js<number>('window.__gnosisPredict.records().length')) > 0, 'Navigation is still measured');
     await click('Review queue');
     const row = "[...document.querySelectorAll('[data-queue-id]')].find(r=>r.textContent.includes('Reduce allocations'))";
     await wait(`!!${row}`);
-    await js(`(async()=>{const row=${row};row.querySelector('.queue-row-main').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));await new Promise(r=>setTimeout(r,300));})()`);
-    await new Promise((r) => setTimeout(r, 300));
+    // The hover reaches the predictor as an intent; with the setting off, the predictor passes nothing on for it.
+    await js(
+      "window.queueIntents=[];const intent=window.__gnosisPredict.intent;window.__gnosisPredict.intent=(owner,prediction)=>{if(owner==='queue-row'&&prediction)window.queueIntents.push(prediction);return intent(owner,prediction)};void 0"
+    );
+    await js(`${row}.querySelector('.queue-row-main').dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))`);
+    await wait('window.queueIntents.length>0');
     assert.equal(await js('window.rowIntents.some(urls=>urls&&urls.length>0)'), false, 'Queue-row hover is intent preloading too');
     assert.deepEqual(await js('window.predicted'), []);
 
@@ -193,8 +210,10 @@ void app.whenReady().then(async () => {
     await js(`${queueToggle}.click()`);
     await saved('p.prepareQueue === false');
     await wait('window.queuePreloads.at(-1)===0');
-    await js("document.dispatchEvent(new Event('visibilitychange'))");
-    await new Promise((r) => setTimeout(r, 200));
+    const sent = await js<number>(
+      "(()=>{const n=window.queuePreloads.length;document.dispatchEvent(new Event('visibilitychange'));return n})()"
+    );
+    await wait(`window.queuePreloads.length>${sent}`);
     assert.equal(await js('window.queuePreloads.at(-1)'), 0, 'Nothing is prepared for queue position alone');
     await js(`${queueToggle}.click()`);
     await saved('p.prepareQueue === true');

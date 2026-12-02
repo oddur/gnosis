@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -15,14 +15,48 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 300) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw Error(`Timed out: ${expression}`);
+    throw Error(`Timed out: ${expression}\nLayout: ${await js<string>(layout).catch(String)}`);
+  };
+  /** The Explanation's scroll position and each topic's place, height and whether it renders. */
+  const layout = `JSON.stringify([document.querySelector('.explanation-document')?.scrollTop,innerWidth,...[...document.querySelectorAll('[data-explanation-section]')].map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.top),Math.round(r.height),e.checkVisibility({contentVisibilityAuto:true})]})])`;
+  /**
+   * A probe each steady() call installs afresh, after its action: a ResizeObserver on the document and every topic (it
+   * hears content-visibility and blocks that resize), and the document's scroll events. A new observer always delivers
+   * once, in the first rendering after it is created, so `delivered` proves the page has laid out since the action.
+   * `quiet` is then true once a rendered frame has passed with no resize or scroll after the last one it heard.
+   */
+  const installProbe = `(()=>{window.layoutProbe?.stop();const d=document.querySelector('.explanation-document');if(!d)return false;
+    let frame=0,id=0;const probe={delivered:false,changed:0};
+    const changed=()=>{probe.changed=frame};
+    const observer=new ResizeObserver(()=>{probe.delivered=true;changed()});observer.observe(d);
+    d.querySelectorAll('[data-explanation-section]').forEach(s=>observer.observe(s));d.addEventListener('scroll',changed,{passive:true});
+    // timing-ok: measure (counts rendered frames since the last change; it waits on nothing by itself)
+    const tick=()=>{frame++;id=requestAnimationFrame(tick)};id=requestAnimationFrame(tick);
+    probe.quiet=()=>probe.delivered&&frame-probe.changed>=1;
+    probe.stop=()=>{observer.disconnect();d.removeEventListener('scroll',changed);cancelAnimationFrame(id)};window.layoutProbe=probe;return true})()`;
+  /**
+   * Waits until the Explanation is at rest after an action: no section jump or position restore still moving it
+   * (settled keys from ExplanationReader and useExplanationScroll), the page has laid out since, and nothing has
+   * resized or scrolled in the frame after. Read positions after this, not after a sleep.
+   */
+  const steady = async (label: string) => {
+    try {
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await waitSettled(win.webContents, 'explanation-scroll');
+      if (!(await js<boolean>(installProbe))) throw Error('no Explanation document');
+      await wait('window.layoutProbe.quiet()');
+    } catch (error) {
+      throw Error(`The layout did not come to rest ${label}: ${(error as Error).message}`);
+    }
   };
   const click = (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click()})()`
     );
+  // timing-ok: measure
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   let lastFind: Electron.Result | undefined;
   const find = (text: string) =>
@@ -43,8 +77,7 @@ void app.whenReady().then(async () => {
     await wait(
       `(()=>{const c=document.querySelector('.explanation-document');const s=document.querySelector('[data-explanation-section="${section}"]');return Math.abs(s.getBoundingClientRect().top-c.getBoundingClientRect().top)<40})()`
     );
-    await new Promise((r) => setTimeout(r, 300));
-    await js(frames);
+    await steady(`after going to topic ${section}`);
   };
   /** Grow, then shrink, a file far above the viewport in topic 9, as a skipped diff does when it renders at a
    * height other than its estimate. Topic 10 must not move: scroll anchoring keeps what the reader sees. */
@@ -56,10 +89,10 @@ void app.whenReady().then(async () => {
     await js(`(()=>{const f=${file};const c=document.querySelector('.explanation-document');
       if(f.getBoundingClientRect().bottom>c.getBoundingClientRect().top)throw Error('The first file of topic 9 is not above the viewport');
       f.style.minHeight=(f.offsetHeight+40000)+'px'})()`);
-    await js(frames);
+    await steady(`${label} after a file above grows`);
     const grown = await js<number>(place);
     await js(`${file}.style.minHeight=''`);
-    await js(frames);
+    await steady(`${label} after the file shrinks again`);
     const shrunk = await js<number>(place);
     assert.ok(
       Math.abs(grown - before) <= 1 && Math.abs(shrunk - before) <= 1,
@@ -98,7 +131,7 @@ void app.whenReady().then(async () => {
     await wait(
       '!!document.querySelector(\'[data-explanation-section="9"] [data-file-path$="huge.ts"] diffs-container\')'
     );
-    await new Promise((r) => setTimeout(r, 1500));
+    await steady('after the large topic renders');
     const huge = 'document.querySelector(\'[data-explanation-section="9"] [data-file-path$="huge.ts"]\')';
     assert.ok(
       (await js<number>(`${huge}.querySelectorAll('.changes-slice').length`)) >= 15,
@@ -121,8 +154,7 @@ void app.whenReady().then(async () => {
     await js(
       `(()=>{const c=document.querySelector('.explanation-document');c.scrollTop+=${huge}.getBoundingClientRect().top-c.getBoundingClientRect().top+1500})()`
     );
-    await new Promise((r) => setTimeout(r, 1000));
-    await js(frames);
+    await steady('after scrolling into the large file');
 
     const shape = await js<{ all: number; rendered: number; badges: number; svgs: number }>(`(()=>{
       const all=[...document.querySelectorAll('*')];
@@ -147,8 +179,8 @@ void app.whenReady().then(async () => {
     const emulate = (width: number) =>
       debug.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
     await emulate(from);
-    await js(frames);
-    await new Promise((r) => setTimeout(r, 500));
+    await wait(`innerWidth===${from}`);
+    await steady(`at ${from}px`);
     const widths = [
       ...Array.from({ length: 16 }, (_, i) => from - (i + 1) * 40),
       ...Array.from({ length: 16 }, (_, i) => from - 600 + (i + 1) * 40),
@@ -230,7 +262,8 @@ void app.whenReady().then(async () => {
     try {
       for (const width of [1040, 960, 1040]) {
         await emulate(width);
-        await js(frames);
+        await wait(`innerWidth===${width} && matchMedia('(min-width: 1000px)').matches===${width >= 1000}`);
+        await steady(`at ${width}px`);
       }
     } finally {
       await debug.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => {});
@@ -258,8 +291,7 @@ void app.whenReady().then(async () => {
     // frame after the resize has run. The tallest column gets no inline offset.
     await js(`window.selectOption('[aria-label="Explanation section"]','8')`);
     await wait('!!document.querySelector(\'[data-explanation-section="8"] .review-file-group\')');
-    await new Promise((r) => setTimeout(r, 800));
-    await js(frames);
+    await steady('at topic 8');
     const sticky = await js<{ top: string; expected: number; codeTop: string }>(`(()=>{
       const s=document.querySelector('[data-explanation-section="8"]');
       const text=s.querySelector('.explanation-section-text'),code=s.querySelector('.explanation-section-code');
@@ -294,9 +326,8 @@ void app.whenReady().then(async () => {
       );
       throw new Error(`${(error as Error).message}\nfind: ${JSON.stringify(lastFind)}\npage: ${state}`);
     }
-    // Late changes, such as a skipped block falling back to its estimate, show up within a second.
-    await new Promise((r) => setTimeout(r, 1000));
-    await js(frames);
+    // Late changes, such as a skipped block falling back to its estimate, settle first.
+    await steady('after find');
     await keepsInPlace('after find');
     // The failure seen on CI: the large file's block of slices was skipped with no remembered size, so it fell back
     // to its estimate. Too small an estimate shrinks the document, the browser clamps scrollTop, and the match ends
@@ -313,17 +344,18 @@ void app.whenReady().then(async () => {
         const now = await js<string>(`JSON.stringify([...document.querySelectorAll('[data-explanation-section]')].map(e=>Math.round(e.getBoundingClientRect().height)))`);
         still = now === last ? still + 1 : 0;
         last = now;
+        // timing-ok: poll
         await new Promise((r) => setTimeout(r, 100));
       }
       const sizesBefore = await js<string>(sizes);
       const before = await js<number>(place);
       await js(`(()=>{const b=${huge};const copy=b.cloneNode(false);
         copy.style.contentVisibility='hidden';window.__skippedBlock=[b,copy];b.replaceWith(copy)})()`);
-      await js(frames);
+      await steady('with the large file skipped');
       const skipped = await js<number>(place);
       const sizesSkipped = await js<string>(sizes);
       await js(`(()=>{const [b,copy]=window.__skippedBlock;copy.replaceWith(b);delete window.__skippedBlock})()`);
-      await js(frames);
+      await steady('with the large file back');
       const after = await js<number>(place);
       // An estimate is close, not exact: a few pixels per slice. Before the fix the match moved about 60,000px.
       assert.ok(
@@ -343,8 +375,7 @@ void app.whenReady().then(async () => {
         `${(error as Error).message}\npage: ${await js<string>(`(()=>{const c=document.querySelector('.explanation-document');const box=n=>{const r=document.querySelector('[data-explanation-section="'+n+'"]').getBoundingClientRect();return [Math.round(r.top),Math.round(r.bottom)]};return JSON.stringify({scrollTop:c.scrollTop,scrollHeight:c.scrollHeight,clientHeight:c.clientHeight,innerHeight,section9:box(9),section10:box(10)})})()`)}`
       );
     });
-    await new Promise((r) => setTimeout(r, 1000));
-    await js(frames);
+    await steady('after a topic jump');
     await keepsInPlace('after a topic jump');
     assert.ok((await find('marker2950')) >= 1, 'Find reaches a line inside a skipped slice of the large file');
     win.webContents.stopFindInPage('clearSelection');
@@ -363,7 +394,7 @@ void app.whenReady().then(async () => {
     })()`);
 
     // The reading position survives leaving the tab, anchored to the large file.
-    await new Promise((r) => setTimeout(r, 500));
+    await steady('after the deep link');
     const before = await js<{ top: number; offset: number }>(
       `(()=>{const c=document.querySelector('.explanation-document');return {top:c.scrollTop,offset:${huge}.getBoundingClientRect().top-c.getBoundingClientRect().top}})()`
     );

@@ -1,3 +1,6 @@
+/** What `settled()` says while a rested row waits for its delay. */
+export const ROW_INTENT_WAITING = 'a row intent is waiting to fire';
+
 /**
  * Fires once the pointer or keyboard focus rests on a row. Moving on restarts the delay, so a quick
  * pass over the queue or a held arrow key sends nothing until the selection rests. While the list scrolls, rows
@@ -49,6 +52,17 @@ export function createRowIntent({
       if (fired === null) return;
       fired = null;
       clear();
+    },
+    /**
+     * True when no intent is waiting to fire and a row entered now would count; otherwise why not. The browser checks
+     * wait on it (lib/test-settled.ts).
+     */
+    settled(): true | string {
+      if (timer) return ROW_INTENT_WAITING;
+      const since = now() - scrolledAt;
+      return since >= settleMs
+        ? true
+        : `the list scrolled ${Math.round(since)} ms ago; rows count after ${settleMs} ms`;
     },
     /** A rest is being timed: the row fires unless the pointer or focus moves on first. */
     pending: () => timer !== undefined,

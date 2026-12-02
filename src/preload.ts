@@ -3,6 +3,7 @@ import type { WorkbenchQueueDelta } from '../lib/workbench-delta';
 import type { AppUpdateStatus } from './update-state';
 import type { WorkbenchRevisions } from '../lib/workbench-revision';
 import type { WorkflowRuns, WorkflowGraph, WorkflowGraphInput } from '../lib/workflow-graph';
+import type { CheckHistory, CheckHistoryRequest } from '../lib/check-estimates';
 import type { GitHubSyncInterest, GitHubSyncEvent } from '../lib/github-sync';
 import type { GitHubWriteEvent } from '../lib/github-write-refresh';
 import type { HeadChange } from '../lib/pr-heads';
@@ -548,6 +549,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   prepareWorkflowGraph: (target?: CheckTarget): Promise<void> => ipcRenderer.invoke('prepare-workflow-graph', target),
   getWorkflowRuns: (target: CheckTarget, options?: ChecksOptions): Promise<WorkflowRuns | undefined> =>
     ipcRenderer.invoke('workflow-runs', target, options),
+  getCheckHistory: (input: CheckHistoryRequest): Promise<CheckHistory> => ipcRenderer.invoke('check-history', input),
   getWorkflowGraph: (input: WorkflowGraphInput, options?: ChecksOptions): Promise<WorkflowGraph | undefined> =>
     ipcRenderer.invoke('workflow-graph', input, options),
   getPrChecks: (target: CheckTarget, options?: ChecksOptions): Promise<PrChecks | undefined> =>
