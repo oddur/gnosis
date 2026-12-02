@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import {
-  normalizeInlineExplanations,
-  resolveGeneratedInlineExplanations,
-  numberExplanationDiffs,
-} from '../lib/inline-explanations';
+import { normalizeInlineExplanations, numberExplanationDiffs } from '../lib/inline-explanations';
 import type { DiffHunk, InlineExplanation } from '../lib/types';
 
 const filePath = 'PR-example~repo-12/src/queue.ts';
@@ -98,25 +94,8 @@ void test('saved notes are dropped when their source changes; file status preven
   );
 });
 
-void test('newly generated notes repair unique exact quotes without relocating saved notes', () => {
-  const wrong = { ...note, line: 99 };
-  assert.deepEqual(resolveGeneratedInlineExplanations([wrong], [hunk]), [note]);
-  assert.deepEqual(normalizeInlineExplanations([wrong], [hunk]), []);
-  assert.deepEqual(resolveGeneratedInlineExplanations([{ ...wrong, side: 'LEFT' }], [hunk]), []);
-  assert.deepEqual(resolveGeneratedInlineExplanations([{ ...wrong, filePath: 'src/queue.ts' }], [hunk]), []);
-  assert.deepEqual(resolveGeneratedInlineExplanations([{ ...wrong, code: 'return dispatchLater();' }], [hunk]), []);
-});
-
-void test('repair does not guess between duplicate statements or punctuation-only anchors', () => {
-  const duplicate = { ...hunk, hunkHeader: '@@ -100,1 +100,1 @@', content: '+return await dispatch();' };
-  assert.deepEqual(resolveGeneratedInlineExplanations([{ ...note, line: 50 }], [hunk, duplicate]), []);
-  assert.deepEqual(
-    resolveGeneratedInlineExplanations([note], [hunk, duplicate]),
-    [note],
-    'An exact coordinate still disambiguates'
-  );
-  const punctuation = { ...hunk, content: '+});' };
-  assert.deepEqual(resolveGeneratedInlineExplanations([{ ...note, line: 99, code: '});' }], [punctuation]), []);
+void test('saved notes of old explanations are never relocated, even to a unique exact quote', () => {
+  assert.deepEqual(normalizeInlineExplanations([{ ...note, line: 99 }], [hunk]), []);
 });
 
 void test('explicit changes take precedence over stale overlapping context regardless of hunk order', () => {
@@ -132,20 +111,14 @@ void test('explicit changes take precedence over stale overlapping context regar
   }
 });
 
-void test('conflicting explicit source cannot validate or repair an anchor', () => {
+void test('conflicting explicit source cannot validate an anchor', () => {
   const conflict = { ...hunk, content: hunk.content.replace('+return await dispatch();', '+return retry();') };
   for (const hunks of [
     [hunk, conflict],
     [conflict, hunk],
   ]) {
     assert.deepEqual(normalizeInlineExplanations([note], hunks), []);
-    assert.deepEqual(resolveGeneratedInlineExplanations([{ ...note, line: 99 }], hunks), []);
   }
-  assert.deepEqual(
-    resolveGeneratedInlineExplanations([{ ...note, line: 99 }], [hunk, hunk]),
-    [note],
-    'Repeated copies of the same coordinate are not ambiguity'
-  );
 });
 
 void test('prompt coordinates match source sides across additions, removals, files and no-newline markers', () => {

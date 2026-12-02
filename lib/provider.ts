@@ -31,7 +31,18 @@ export interface GenerateOptions {
   nonStrictMcp?: boolean;
   /** Use only supplied context, without built-in tools or user/project settings. */
   isolated?: boolean;
+  /**
+   * Ask for an answer of this JSON Schema (Claude's `--json-schema`, Codex's `--output-schema`). The result is the
+   * answer's JSON text. A CLI without the flag fails with `unsupportedSchemaFlag`; callers fall back to plain JSON.
+   */
+  jsonSchema?: Record<string, unknown>;
   signal?: AbortSignal;
+}
+
+/** Whether an error says the CLI does not know its structured-output flag (an older Claude or Codex). */
+export function unsupportedSchemaFlag(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /--(?:json|output)-schema/.test(message) && /unknown|unexpected|unrecognized|not supported|invalid option/i.test(message);
 }
 
 export interface QuickOptions {

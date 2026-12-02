@@ -35,6 +35,7 @@ export const claudeProvider: LLMProvider = {
     signal,
     isolated,
     images,
+    jsonSchema,
   }) {
     const claudePath = resolveClaudePath();
     const events = createClaudeEventHandler({ onChunk, onToolUse, onToolCall, onToolResult });
@@ -71,6 +72,7 @@ export const claudeProvider: LLMProvider = {
         '--verbose',
         '--include-partial-messages',
         '--no-session-persistence',
+        ...(jsonSchema ? ['--json-schema', JSON.stringify(jsonSchema)] : []),
         '--effort',
         normalizeEffort('claude', model, effort, thinking),
       ],
@@ -109,7 +111,9 @@ export const claudeProvider: LLMProvider = {
       },
     });
 
-    return events.getText().trim();
+    // A structured answer is returned as its JSON text, so callers parse one shape either way.
+    const structured = jsonSchema ? events.getStructured() : undefined;
+    return structured !== undefined ? JSON.stringify(structured) : events.getText().trim();
   },
 
   async quick({ content, systemPrompt, model, cwd }) {

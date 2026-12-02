@@ -84,6 +84,24 @@ void test('searches saved content by path and prose, ranks exact titles and pres
   assert.equal(searchDocuments(docs, 'starvation').some((h) => h.document.kind === 'insight'), true);
   assert.equal(searchDocuments(docs, 'rqslots')[0].document.kind, 'topic');
 });
+void test('symbol notes are searchable and open their symbol in the first section that shows it', () => {
+  const note = { key: 'k1', filePath: 'src/queue.ts', kind: 'function' as const, name: 'release', change: 'modified' as const, side: 'after' as const, start: 1, end: 4 };
+  const withNotes = {
+    ...review,
+    symbolNotes: [
+      { ...note, does: 'Frees a queue slot for the next waiter.', changed: 'Runs on cancellation too.' },
+      { ...note, key: 'k2', name: 'skipped' },
+      { ...note, key: 'k3', name: 'elsewhere', start: 90, end: 95, does: 'Not in any section.' },
+    ],
+  } as ReviewGuide;
+  const docs = reviewDocuments(withNotes, entry, queue);
+  const [hit] = searchDocuments(docs, 'waiter');
+  assert.equal(hit.document.kind, 'insight');
+  assert.equal(hit.document.title, 'src/queue.ts:1 · release');
+  assert.equal(hit.document.sourceUrl, entry.prUrl);
+  assert.deepEqual(hit.document.destination, { kind: 'review', reviewId: 'saved', slideId: 'topic-1', filePath: 'src/queue.ts', line: 1, side: 'RIGHT' });
+  assert.equal(docs.filter((d) => d.id.startsWith('symbol-note:')).length, 1, 'a skipped note, or one no section shows, is not indexed');
+});
 void test('bot exclusion is explicit and does not alter the underlying index', () => {
   const docs = reviewDocuments(review, entry, queue).map((d) => ({ ...d, bot: true }));
   assert.equal(searchDocuments(docs, 'queue').length, 0);

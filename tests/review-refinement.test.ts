@@ -25,9 +25,6 @@ const edit = {
   chapter: 0,
   evidence: ['// Client entries remain until the session ends.'],
   narrative: 'The service uses a new key when the prompt changes. The client session cache is unchanged.',
-  annotations: [
-    { index: 0, text: 'A prompt change selects a different service entry. It does not delete the old entry.' },
-  ],
 };
 
 void test('source-supported edits replace prose while preserving coverage, anchors and illustrations', () => {
@@ -40,23 +37,19 @@ void test('source-supported edits replace prose while preserving coverage, ancho
   assert.equal(result.diffHunkIds, draft.diffHunkIds);
   assert.equal(result.svgIllustration, draft.svgIllustration);
   assert.equal(result.reviewChecks, draft.reviewChecks);
-  assert.deepEqual(result.inlineExplanations[0], { ...anchor, text: edit.annotations[0].text });
-  assert.equal(draft.inlineExplanations[0].text, 'Creates the key.', 'input remains unchanged');
   assert.equal(applyExplanationEdits([draft], { edits: [] }, source)[0], draft);
-  const [pruned] = applyExplanationEdits([draft], { edits: [{ ...edit, annotations: [] }] }, source);
-  assert.deepEqual(pruned.inlineExplanations, []);
+  // Line notes are gone from new explanations (symbol notes replace them): an edit cannot touch an old one.
+  const [kept] = applyExplanationEdits([draft], { edits: [{ ...edit, annotations: [] }] }, source);
+  assert.deepEqual(kept.inlineExplanations, [anchor]);
 });
 
-void test('invalid citations, chapter mappings and annotation anchors cannot replace finished work', () => {
+void test('invalid citations and chapter mappings cannot replace finished work', () => {
   const invalid = [
     { ...edit, evidence: ['invented evidence absent from the supplied code'] },
     { ...edit, evidence: [] },
     { ...edit, chapter: 1 },
     { ...edit, chapter: -1 },
     { ...edit, narrative: '' },
-    { ...edit, annotations: [{ index: 1, text: 'New unsupported anchor' }] },
-    { ...edit, annotations: [edit.annotations[0], edit.annotations[0]] },
-    { ...edit, annotations: [{ index: 0, text: 'word '.repeat(46) }] },
   ];
   for (const candidate of invalid)
     assert.equal(applyExplanationEdits([draft], { edits: [candidate] }, source)[0], draft);
@@ -156,22 +149,22 @@ void test('cancellation before and during editing cancels instead of publishing 
   );
 });
 
-void test('malformed optional model notes cannot make the edit pass fail generation', async () => {
-  for (const notes of [null, {}, [null], [{ text: 'missing anchor' }]]) {
-    const drafts = [{ ...draft, inlineExplanations: notes }] as unknown as (typeof draft)[];
-    let calls = 0;
-    const result = await refineExplanationText({
-      drafts,
-      source,
-      model: DEFAULT_CODEX_MODEL,
-      generate: () => {
-        calls++;
-        return Promise.resolve('{"edits":[]}');
-      },
-    });
-    assert.equal(result, drafts);
-    assert.equal(calls, 0);
-  }
+void test('old line notes are never sent to the edit pass and come back untouched', async () => {
+  const drafts = [{ ...draft, inlineExplanations: [null, { text: 'missing anchor' }, anchor] }] as unknown as (typeof draft)[];
+  const contents: string[] = [];
+  const result = await refineExplanationText({
+    drafts,
+    source,
+    model: DEFAULT_CODEX_MODEL,
+    generate: (options) => {
+      contents.push(options.content);
+      return Promise.resolve(JSON.stringify({ edits: [edit] }));
+    },
+  });
+  assert.equal(contents.length, 1);
+  assert.doesNotMatch(contents[0], /annotations|missing anchor/);
+  assert.equal(result[0].narrative, edit.narrative);
+  assert.equal(result[0].inlineExplanations, drafts[0].inlineExplanations);
 });
 
 void test('source citations tolerate diff indentation but reject changed code and empty evidence', () => {
@@ -218,11 +211,11 @@ void test('whole-review source includes every hunk or explicitly declines an ove
   assert.equal(buildExplanationSource([{ ...hunks[0], expandedContent: 'x'.repeat(450_000) }]), null);
 });
 
-void test('a bad citation or anchor preserves that whole chapter but does not discard independent valid edits', () => {
+void test('a bad citation preserves that whole chapter but does not discard independent valid edits', () => {
   const drafts = [draft, { ...draft, title: 'Another chapter' }];
   for (const invalid of [
     { ...edit, chapter: 1, evidence: ['invented source quotation'] },
-    { ...edit, chapter: 1, annotations: [{ index: 3, text: 'Invalid anchor' }] },
+    { ...edit, chapter: 1, narrative: '' },
   ]) {
     for (const edits of [
       [edit, invalid],
@@ -231,7 +224,7 @@ void test('a bad citation or anchor preserves that whole chapter but does not di
       const rejected: (number | null)[] = [];
       const result = applyExplanationEdits(drafts, { edits }, source, (chapter) => rejected.push(chapter));
       assert.equal(result[0].narrative, edit.narrative);
-      assert.equal(result[1], drafts[1], 'Neither narrative nor annotations of the rejected chapter change');
+      assert.equal(result[1], drafts[1], 'The rejected chapter does not change');
       assert.deepEqual(rejected, [1]);
     }
   }
