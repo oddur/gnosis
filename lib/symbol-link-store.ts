@@ -21,6 +21,8 @@ export interface SymbolLinkSnapshot {
    * when exactly one of them has that path (lib/symbol-links.ts). Without it, such a name waits for `complete`.
    */
   paths?: readonly string[];
+  /** While not complete: the changed files that keep it so, and why (for state dumps). */
+  blocking?: readonly { path: string; reason: string }[];
 }
 interface Source {
   read: () => SymbolLinkSnapshot;
@@ -107,3 +109,10 @@ export const symbolLinksVersion = (scope: string) => versions.get(scope) ?? 0;
 
 /** The subject's files whose symbols are known now; none when Changes has not published them. */
 export const symbolLinkFiles = (scope: string): SymbolLinkSnapshot => sources.get(scope)?.read() ?? EMPTY;
+
+/** Each published scope's state, for the browser checks' state dumps: how many files are read, and what blocks. */
+export const symbolLinkDiagnostics = () =>
+  [...sources].map(([scope, source]) => {
+    const { files, complete, blocking } = source.read();
+    return { scope, read: files.map((file) => file.path), complete, blocking: blocking ?? [] };
+  });

@@ -607,7 +607,7 @@ void app.whenReady().then(async () => {
     );
     const waitLinks = (root: string, count: number) =>
       wait(`window.symbolLinks(${JSON.stringify(root)}).filter(c=>c.link).length===${count}`).catch(async (error: unknown) => {
-        const state = await js(`({links:window.symbolLinks(${JSON.stringify(root)}),target:window.__review.target()})`).catch(() => 'unreadable');
+        const state = await js(`({links:window.symbolLinks(${JSON.stringify(root)}),target:window.__review.target(),scopes:window.__review.symbolLinks()})`).catch(() => 'unreadable');
         throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
       });
     const target = () => js<{ key?: string; id?: string } | undefined>('window.__review.target()');

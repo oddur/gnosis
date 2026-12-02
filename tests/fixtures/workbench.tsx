@@ -15,6 +15,7 @@ import { syntaxLargeContents, syntaxLargeFiles } from './syntax-large';
 import { NOISE_FILES, noiseFilterContents, noiseFilterFiles } from './noise-filter';
 import { MOVE_FILES, movedSymbolsContents, movedSymbolsFiles, movedSymbolsLargeContents, movedSymbolsLargeFiles } from './moved-symbols';
 import { NAV_TOPIC_FILES, breadcrumbNavContents, breadcrumbNavFiles } from './breadcrumb-nav';
+import { symbolLinkDiagnostics } from '../../lib/symbol-link-store';
 import { TREE_SYMBOLS_FILE, localSymbolsContents, localSymbolsFile, symbolLinksContents, symbolLinksFiles, treeSymbolsAddedHunk, treeSymbolsContents, treeSymbolsFiles } from './tree-symbols';
 import { peekReviewTarget } from '../../lib/tree-symbol-sync';
 import { pagerKeys, pagerOf } from '../../lib/review-paging';
@@ -47,6 +48,8 @@ import { review as example, slide, explainer } from './explainer';
 // What the review is on, for the tree-symbols suite's reports on a timeout.
 (window as unknown as { __review: unknown }).__review = {
   target: () => peekReviewTarget(),
+  // Symbol links: which files are read, and which keep bare names from linking (lib/symbol-link-store.ts).
+  symbolLinks: () => symbolLinkDiagnostics(),
   pagers: () => pagerKeys().map((key) => ({ key, top: pagerOf(key)?.lines('@top')?.length ?? null })),
 };
 // The browser checks wait on window.__gnosisSettled instead of sleeping (lib/test-settled.ts).
