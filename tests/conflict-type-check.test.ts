@@ -231,7 +231,7 @@ async function eventuallyCleanedUp(sessionDir: string) {
   // busy runner. The wait ends as soon as the folder is gone.
   for (const end = Date.now() + 30_000; Date.now() < end; ) {
     if (!(await fs.stat(path.join(sessionDir, 'type-check')).catch(() => undefined))) break;
-    await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => setTimeout(r, 25)); // timing-ok: poll
   }
   await cleanedUp(sessionDir);
 }

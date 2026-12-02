@@ -104,7 +104,7 @@ function github() {
           await held;
         }
       }
-      await new Promise((r) => setTimeout(r, wait * scale));
+      await new Promise((r) => setTimeout(r, wait * scale)); // timing-ok: latency
       if (isPr) {
         active--;
         prsDone++;

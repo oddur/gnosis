@@ -562,7 +562,7 @@ function pagedFixture(total: number, changedFiles = total) {
         peak = Math.max(peak, ++flying);
         // Later pages answer first, so the order of arrival never decides the order of files.
         if (!open) await new Promise<void>((resolve) => waiting.push(resolve));
-        await new Promise((resolve) => setTimeout(resolve, (40 - page) % 7));
+        await new Promise((resolve) => setTimeout(resolve, (40 - page) % 7)); // timing-ok: latency
         flying--;
         return json(
           Array.from({ length: Math.max(0, Math.min(100, total - (page - 1) * 100)) }, (_, i) => ({
