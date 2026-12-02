@@ -3198,7 +3198,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
    if it does not fit; the count shows up to 99+. Both say everything in their tooltip and accessible name. */
 .queue-signals > .queue-checks { flex:0 0 7.5em; width:7.5em; min-width:0; margin-left:6px; }
 .queue-signals > .queue-checks .queue-checks-label { min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.queue-comments-cell { display:flex; flex:0 0 3.5em; width:3.5em; margin-left:6px; }
+.queue-comments-cell { display:flex; align-items:center; align-self:stretch; flex:0 0 3.5em; width:3.5em; margin-left:6px; }
 /* The status cell is 13rem, and a longer status ends in an ellipsis; its tooltip starts with the whole label.
    When the line is short, the time gives way first, then the repository name (which truncates in the middle as
    entity badges do) and the status. The PR badge, the author, checks and comments never truncate (#549).
