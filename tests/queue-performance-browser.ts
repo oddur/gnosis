@@ -8,19 +8,30 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string) => {
     for (let i = 0; i < 150; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     throw Error(`Timed out: ${expression}`);
   };
   /**
-   * Waits until `busy` (a page expression counting work since `reset` ran) stays 0 for `quietMs`: the previous step's
-   * renders and reads have stopped landing, so a count that starts now sees only what the next step causes (#447).
+   * React has no work left: its root reports no lane pending, suspended or pinged, so every update scheduled so far
+   * (a tab switch's renders, effects that set state) has rendered and committed. Then the page's own settled keys.
+   * The backstop only catches a hang, and its message shows the root's lanes and the keys' reasons.
    */
-  const quiet = (reset: string, busy: string, quietMs = 400, timeoutMs = 10_000) =>
-    js<boolean>(`(async()=>{const deadline=performance.now()+${timeoutMs};
-      while(performance.now()<deadline){${reset};await new Promise(r=>setTimeout(r,${quietMs}));if(!(${busy}))return true}return false})()`).then((ok) => {
-      if (!ok) throw Error(`Never quiet for ${quietMs} ms: ${busy}`);
-    });
+  const reactRoot = `(()=>{const r=document.getElementById('root');const k=Object.keys(r).find(k=>k.startsWith('__reactContainer'));const root=r[k]?.stateNode;
+    return root?{pending:root.pendingLanes,suspended:root.suspendedLanes,pinged:root.pingedLanes}:null})()`;
+  const reactIdle = async (keys: string[] = [], timeoutMs = 60_000) => {
+    const idle = `(s=>!!s&&s.pending===0&&s.suspended===0&&s.pinged===0)(${reactRoot})`;
+    // timing-ok: poll
+    for (const end = Date.now() + timeoutMs; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20)))
+      if (await js(idle)) {
+        for (const key of keys) await waitSettled(win.webContents, key, timeoutMs);
+        // Waiting on the keys may have let more work in; idle again means nothing is left.
+        if (await js(idle)) return;
+      }
+    const reasons = await js(`(${JSON.stringify(keys)}).map(k=>[k,window.__gnosisSettled?.settled(k)])`);
+    throw Error(`React did not go idle within ${timeoutMs / 1000}s: ${JSON.stringify({ root: await js(reactRoot), keys: reasons })}`);
+  };
   const click = (text: string) => js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
   // Milliseconds from the click to the first frame that shows the PR page.
   const openOverview = () => js<number>(`new Promise(resolve => {
@@ -64,6 +75,7 @@ void app.whenReady().then(async () => {
       const queue=document.querySelector('.queue-list');
       queue.scrollTop=500*104;
       for(let attempt=0;attempt<30;attempt++){
+        // timing-ok: poll (the seek loop re-checks for the target row)
         await new Promise(resolve=>setTimeout(resolve,50));
         if(document.querySelector('[data-queue-id="synthetic-500"]'))return;
         const candidates=[...document.querySelectorAll('[data-index]')].filter(el=>Number(el.dataset.index)>0);
@@ -107,16 +119,19 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.queue-toolbar button[aria-label]').click()");
     // The refresh has read the queue and the list has drawn what it read.
     await wait(`window.queueReads>${reads}`);
-    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    await waitSettled(win.webContents, 'workbench-store', 60_000);
     await waitSettled(win.webContents, 'queue-list');
     assert.ok(Math.abs(await js<number>("document.querySelector('.queue-list').scrollTop") - offset) < 2, 'Cache refresh retains scroll position');
     const coldOpen = await openOverview();
     const returnFrames = await js<Array<{ rows: number; visible: number; loading: boolean }>>(`new Promise(resolve => {
       const frames = [];
-      // Returning must use the queue already in memory, even if backend reads stall.
+      // Returning must use the queue already in memory, even if backend reads stall. Reads started while they stall
+      // are answered once the sampling ends: a read left pending forever would keep the store busy for the rest of
+      // the suite (a background discovery started here never finished on Windows).
       const methods = ['workbenchQueue', 'workbenchSnapshot'];
       const originals = methods.map(name => window.electronAPI[name]);
-      methods.forEach(name => { window.electronAPI[name] = () => new Promise(() => {}); });
+      const stalled = [];
+      methods.forEach((name, index) => { window.electronAPI[name] = (...args) => new Promise(resolve => stalled.push(() => resolve(originals[index](...args)))); });
       document.querySelector('.pr-summary-page button').click();
       function sample() {
         const queue = document.querySelector('.queue-list');
@@ -130,6 +145,7 @@ void app.whenReady().then(async () => {
         }
         if (frames.length === 12) {
           methods.forEach((name, index) => { window.electronAPI[name] = originals[index]; });
+          for (const answer of stalled.splice(0)) answer();
           resolve(frames);
         }
         else requestAnimationFrame(sample);
@@ -161,10 +177,14 @@ void app.whenReady().then(async () => {
       window.resetCounts=()=>{window.counts.snapshots=0;window.counts.reviews=0;window.__queueRowRenders=0};
       window.__countRenders=true;window.resetCounts();
     })()`);
-    // Clearing the search re-reads and re-renders the queue; counting starts once that has stopped landing. A read
-    // still on its way counted as the push's second snapshot on macOS.
-    await quiet('window.resetCounts()', 'window.counts.snapshots||window.counts.reviews||window.__queueRowRenders');
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
+    // Clearing the search saves the filters and re-reads and re-renders the queue; counting starts once all of that has
+    // landed. A read still on its way counted as the push's second snapshot on macOS.
+    /** Every change notification has been read (or found unchanged) and rendered, and the rows have settled. */
+    const settle = async () => {
+      await waitSettled(win.webContents, 'workbench-store', 60_000);
+      await waitSettled(win.webContents, 'queue-list');
+    };
+    await settle();
     type Counts = { snapshots: number; reviews: number; rows: number };
     const counts = () => js<Counts>('({...window.counts,rows:window.__queueRowRenders})');
     const revisions = await js<{ revision: string; historyRevision: string }>(
@@ -173,6 +193,7 @@ void app.whenReady().then(async () => {
     await js('window.resetCounts()');
     // One call sends all five, so they land inside the store's 50 ms grouping window on a slow runner too: five separate
     // round trips could straddle it and read twice (macOS, run 45639307684).
+    // The store hears each push at once and reads (or not) after its grouping window: settled means it has decided.
     await js(`for(let i=0;i<5;i++)window.dispatchEvent(new CustomEvent('fixture-workbench-change',{detail:${JSON.stringify(revisions)}}))`);
     await settle();
     const withRevisions = await counts();
@@ -200,9 +221,8 @@ void app.whenReady().then(async () => {
     console.log('Open PR overview to PR page (ms):', JSON.stringify({ cold: coldOpen, second: secondOpen }));
     await js("document.querySelector('.pr-summary-page button').click()");
     await wait("!document.querySelector('.pr-summary-page')&&!!document.querySelector('.queue-list')?.checkVisibility()");
-    // Settled: the rows are drawn where they will stay. The pause also gives a reload the chance to show in the counts.
+    // Settled: any read returning started has landed in the counts, and the rows are drawn where they will stay.
     await settle();
-    await waitSettled(win.webContents, 'queue-list');
 
     assert.equal(await js('window.keptRow.isConnected&&document.querySelector(\'[data-queue-id="synthetic-525"] .queue-row-main\')===window.keptRow'), true, 'Returning keeps the same row element');
     // The rows on screen stay where they were. The scroll offset itself may move: the opened PR's page can publish
@@ -252,15 +272,15 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.pr-changes')===window.keptChanges"), true, 'Changes stays mounted across tabs');
     assert.equal(await js<number>('window.keptScroller.scrollTop'), changesScroll, 'Changes keeps its scroll position');
     // A status tick re-renders only status. Focus also asks the store for a snapshot, which changes nothing.
-    // Counting starts once the PR page has stopped rendering after the tab switch: on Windows a late PrChangesView
+    // Counting starts once React has rendered everything the tab switch scheduled: on Windows a late PrChangesView
     // render from it landed inside the count (#447).
     const watched = ['PrSummaryContent', 'PrChangesView', 'PrFeedbackView', 'PrExplanation', 'PrDetails', 'Markdown', 'CommentMarkdown'];
-    await quiet('window.__renderCounts={};window.__countRenders=true', `${JSON.stringify(watched)}.some(n=>window.__renderCounts[n])`);
+    await reactIdle(['workbench-store', 'diff-stream']);
     await js('window.__renderCounts={};window.__countRenders=true;window.dispatchEvent(new Event("focus"))');
     await wait('(window.__renderCounts.PrStatusLine??0)>=1').catch(() => {});
-    // What else the tick renders comes with it or with the snapshot read that focus starts: this window is the check
-    // that nothing does.
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    // What else the tick renders comes with it or with the snapshot read that focus starts. Once that read has been
+    // handled and React has rendered everything, the counts below are the check that nothing else rendered.
+    await reactIdle(['workbench-store']);
     const tick = await js<Partial<Record<string, number>>>('window.__countRenders=false;window.__renderCounts');
     console.log('Status tick render counts:', JSON.stringify(tick));
     assert.ok((tick.PrStatusLine ?? 0) >= 1, 'The status line re-ages on focus: ' + JSON.stringify(tick));

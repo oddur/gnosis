@@ -32,15 +32,19 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
   const CheckIcon = checkSummaryIcons[state];
   const failed = values.reduce((n, value) => n + (value.checks.failed ?? 0), 0);
   const CheckControl = onChecks ? 'button' : 'span';
+  // The words in the row's fixed-width checks cell (src/globals.css): short, so sync changing them never changes the
+  // cell's width. The tooltip and accessible name say it in full.
   const checkLabel = !complete
+    ? loaded
+      ? 'Unavailable'
+      : 'Not loaded'
+    : !total
+      ? 'No checks'
+      : state === 'failure' ? (failed ? `${failed} failed` : 'Failing') : `${passed + skipped}/${total}`;
+  const checkDescription = !complete
     ? loaded
       ? 'Checks unavailable'
       : 'Checks not loaded'
-    : !total
-      ? 'No checks'
-      : state === 'failure' ? (failed ? `${failed} failed` : 'Checks failing') : `${passed + skipped}/${total}`;
-  const checkDescription = !complete
-    ? checkLabel
     : `${passed} of ${total} checks passed${skipped ? `, ${skipped} skipped or neutral` : ''}${state === 'failure' ? ', some checks failed' : state === 'pending' ? ', checks pending' : ''}${stack ? ' across this stack' : ''}. Last checked ${lastChecked}.`;
   const counts = subject.members.map(
     (m) => prCommentTotal(m, values.find((v) => v.url === m.url && v.headSha === m.headSha))
@@ -102,7 +106,7 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
                 aria-label={`${comments} comments, including inline review comments`}
               >
                 <MessageSquare size={14} aria-hidden="true" />
-                {comments}
+                {comments > 99 ? '99+' : comments}
               </span>
             )}
           </span>
