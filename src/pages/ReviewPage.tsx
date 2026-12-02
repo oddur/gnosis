@@ -19,7 +19,9 @@ import { findReviewBlock, findReviewLine, openReviewLine } from '../../component
 import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
+import { coveringSection, type SymbolLinkTarget } from '../../lib/symbol-links';
 import { type DiffAppearance } from '../../lib/review-diff';
 import { ArrowLeft, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -32,7 +34,7 @@ import { StaleBanner } from '../../components/StaleBanner';
 import { ExplanationReader, type ExplanationReaderHandle } from '../../components/ExplanationReader';
 import { readReviewState, writeReviewState } from '../../lib/renderer-review-state';
 import { explanationPositionKey } from '../../lib/use-explanation-scroll';
-import { subjectForReview } from '../../lib/workbench';
+import { sourceForPath, subjectForReview } from '../../lib/workbench';
 import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
@@ -538,6 +540,24 @@ function ReviewPageContent({
     setCodeTarget({ section, filePath, line, side, nonce: Date.now() });
   }
   const [codeTarget, setCodeTarget] = useState<{ section: number; filePath: string; line?: number; side?: DiffSide; nonce: number }>();
+  // A symbol link in the explanation's text (components/SymbolLink.tsx) goes to the section that shows the symbol, the
+  // one being read when it is one of them; with none, the outer scope opens it in Changes. Its comments and chat keep
+  // the outer scope: they open Changes.
+  const outerSymbolLinks = useContext(SymbolLinkContext);
+  const openSymbolHere = (target: SymbolLinkTarget) => {
+    const found = coveringSection(
+      review.slides.filter((slide) => !slide.draftStatus),
+      target,
+      (filePath) => {
+        const source = sourceForPath(review, filePath);
+        return source.path === target.path && (!source.member || source.member.url === target.url);
+      },
+      readingSection.current || undefined
+    );
+    if (!found) return false;
+    inspectCode(found.section, found.filePath, found.line, target.side === 'before' ? 'LEFT' : 'RIGHT');
+    return true;
+  };
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
@@ -1096,6 +1116,7 @@ function ReviewPageContent({
         className={`review-chat-workspace flex-1 overflow-hidden flex flex-row min-h-0${chatOpen && currentSlide > 0 ? ' chat-open' : ''}`}
       >
         <div className="review-chat-content flex-1 min-w-0 overflow-hidden flex flex-col">
+          <SymbolLinkOverride open={openSymbolHere}>
           <ExplanationReader
             ref={reader}
             active={active}
@@ -1127,6 +1148,7 @@ function ReviewPageContent({
             }
             renderCode={(slide, index) =>
               slide.draftStatus ? null : (
+              <SymbolLinkContext.Provider value={outerSymbolLinks}>
               <SlideView
                 {...sharedSlideProps}
                 presentation="code"
@@ -1145,6 +1167,7 @@ function ReviewPageContent({
                     : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens }
                 }
               />
+              </SymbolLinkContext.Provider>
               )
             }
             tool={
@@ -1165,6 +1188,7 @@ function ReviewPageContent({
               ) : undefined
             }
           />
+          </SymbolLinkOverride>
         </div>
         {chatOpen && currentSlide > 0 && (
           <SlideChatSheet

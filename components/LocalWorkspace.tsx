@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { LoadingState } from './LoadingState';
+import { SymbolLinkProvider } from './SymbolLink';
 import { PrChangesView } from './PrChangesView';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { worktreeLabel, worktreeStates, worktreeSummary, type LocalWorkSnapshot } from '../lib/local-work';
@@ -329,7 +330,12 @@ export function LocalWorkspace({
       file: current ? { ...jump.target, headSha: jump.headSha } : { url: jump.target.url, path: jump.target.path },
     });
   }, [jump, shown, changedFiles]);
-  const initialFile = jump?.snapshot && jump.snapshot === shown ? jump.file : undefined;
+  const explanationFile = jump?.snapshot && jump.snapshot === shown ? jump.file : undefined;
+  // A symbol link (components/SymbolLink.tsx) names an item of the listing shown, which published it: opened as is,
+  // until the explanation opens another file.
+  const [symbolJump, setSymbolJump] = useState<ChangesInitialFile>();
+  useEffect(() => setSymbolJump(undefined), [jump]);
+  const initialFile = symbolJump ?? explanationFile;
   useEffect(() => {
     if (!explainedLocal) {
       setChangedFiles(0);
@@ -624,6 +630,13 @@ export function LocalWorkspace({
     );
 
   return (
+    <SymbolLinkProvider
+      scope={subject?.id ?? url}
+      open={(link) => {
+        setSymbolJump({ url: link.url, path: link.path, item: link.id });
+        openTab('changes');
+      }}
+    >
     <main className="pr-summary-page showing-changes local-workspace" data-local-workspace={target.path}>
       <div className="pr-summary-toolbar">
         <div className="pr-summary-toolbar-inner">
@@ -785,5 +798,6 @@ export function LocalWorkspace({
       )}
       {body}
     </main>
+    </SymbolLinkProvider>
   );
 }

@@ -20,7 +20,11 @@ import { DiffWorkerPool, diffThemeName } from '../lib/diff-worker-pool';
 import { publishDiffLayout, useBeforeDiffLayoutChange, useDiffLayout, useDiffLayoutTarget } from '../lib/use-diff-layout';
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PrHeaderReviewContext } from '../lib/pr-header-review';
-import { useSyntaxPrefetch } from '../lib/use-syntax-contents';
+import { useSyntaxPrefetch, whenSettled } from '../lib/use-syntax-contents';
+import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
+import { onMoves } from '../lib/moved-symbols-store';
+import { publishSymbolLinks, symbolLinksChanged } from '../lib/symbol-link-store';
+import type { SymbolLinkFile } from '../lib/symbol-links';
 import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
 import type { QuietToggles } from '../lib/review-diff';
 import { useNoiseFilter, useQuietSummary } from '../lib/use-semantic-noise';
@@ -137,6 +141,8 @@ export interface ChangesInitialFile {
   side?: 'before' | 'after';
   /** Set when jumping from an agent brief comment, which belongs to the view it was written in. */
   view?: AgentBriefView;
+  /** A review item of the file to go to, as its tree row does (a symbol link, components/SymbolLink.tsx). */
+  item?: string;
 }
 export interface CommitWorkspace {
   breadcrumbs?: ReviewCrumb[];
@@ -603,7 +609,8 @@ export function PrChangesView({
     );
     if (match && !initialFile.view && initialFile.headSha && match.snapshot.metadata.headSha !== initialFile.headSha) {
       setError('This annotation belongs to an older commit. Open its source on GitHub from Checks.');
-    } else if (match) void select(match.key);
+    } else if (match && initialFile.item) goToLinkedItem(match, initialFile.item);
+    else if (match) void select(match.key);
     else if (snapshots.length)
       setError(snapshots.some(s => s.url === initialFile.url && s.filesTruncated)
         ? `“${initialFile.path}” is not in the files GitHub returned. This PR’s file list is incomplete.`
@@ -757,6 +764,22 @@ export function PrChangesView({
     setTreeReveal((previous) => ({ key, id, nonce: (previous?.nonce ?? 0) + 1, focus }));
     goToSymbol(key, symbol);
     if (focus) keepFocusInWorkspace();
+  }
+  /** A symbol link's item (components/SymbolLink.tsx): gone to as its tree row goes; the file alone when it is not known. */
+  function goToLinkedItem(target: Entry, id: string) {
+    const source = { fileKey: viewKey(target), snapshot: target.snapshot, file: target.file };
+    const symbols = treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+    let node: TreeSymbolNode | undefined;
+    if (symbols?.state === 'ready')
+      (function find(nodes: readonly TreeSymbolNode[]) {
+        for (const one of nodes) {
+          if (node) return;
+          if (one.id === id) node = one;
+          else find(one.children);
+        }
+      })(symbols.nodes);
+    if (node) goToItem(target.key, id, node, false);
+    else void select(target.key);
   }
   /** V's focus goes to the next row (the tree does that); with no tree to take it, it stays in the diff. */
   function keepFocusInWorkspace() {
@@ -1200,6 +1223,38 @@ export function PrChangesView({
     });
     return () => stops.forEach((stop) => stop());
   }, [visibleSignature, revision, treeSymbols]);
+  // Symbol links (components/SymbolLink.tsx): the PR's files whose symbols the caches know, for review text to link
+  // names against. Nothing is read for them: the prefetch and the files on screen fill the caches, and links follow as
+  // parses land, once the view is still. A commit or the stack's combined diff is not the PR's own changes.
+  const linkFiles = useRef<() => SymbolLinkFile[]>(() => []);
+  linkFiles.current = () =>
+    entries.flatMap((e) => {
+      const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
+      if (!treeSymbolsSupported(source, codeSettings)) return [];
+      const symbols = peekTreeSymbols(source, codeSettings, noiseFilter);
+      return symbols.state === 'ready' ? [{ key: e.key, url: e.snapshot.url, path: e.file.path, nodes: symbols.nodes }] : [];
+    });
+  const linkScope = commit || combined ? undefined : subject.id;
+  useEffect(() => {
+    if (!linkScope) return;
+    // As the tree's own symbols do (lib/use-tree-symbols.ts): one update once the view is still, however many land.
+    let pending: (() => void) | undefined;
+    const changed = () => {
+      if (pending) return;
+      pending = whenSettled(() => {
+        pending = undefined;
+        symbolLinksChanged(linkScope);
+      });
+    };
+    const stops = [publishSymbolLinks(linkScope, () => linkFiles.current()), onDefinitions(changed), onNoise(changed), onMoves(changed)];
+    return () => {
+      pending?.();
+      stops.forEach((stop) => stop());
+    };
+  }, [linkScope]);
+  useEffect(() => {
+    if (linkScope) symbolLinksChanged(linkScope);
+  }, [linkScope, entries, codeSettings, noiseFilter]);
   useEffect(() => {
     setBeforeCollapse(() => stream.current?.preservePosition());
     return () => {

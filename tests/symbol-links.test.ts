@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { withChatSymbols } from '../lib/chat-citations';
+import type { ChangedSymbol } from '../lib/symbol-outline';
+import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
+import { coveringSection, createSymbolResolver, symbolReference, type SymbolLinkFile } from '../lib/symbol-links';
+import { symbolTree } from '../lib/tree-symbols';
+
+/** Symbol links in review text (lib/symbol-links.ts): which inline code names link, and where to. */
+
+const definition = (kind: DefinitionKind, name: string, start: number, end: number): SyntaxDefinition => ({
+  kind,
+  name,
+  label: name,
+  crumb: name,
+  start,
+  end,
+  signatureEnd: start,
+});
+const symbol = (
+  kind: DefinitionKind,
+  name: string,
+  start: number,
+  end: number,
+  parents: SyntaxDefinition[] = [],
+  side: ChangedSymbol['side'] = 'after'
+): ChangedSymbol => ({
+  id: [...parents.map((p) => `${p.kind}:${p.name}`), `${kind}:${name}`].join('>'),
+  change: 'modified',
+  definition: definition(kind, name, start, end),
+  side,
+  parents,
+  first: { side, line: start },
+  added: 1,
+  deleted: 0,
+});
+const file = (path: string, symbols: ChangedSymbol[], url = 'https://github.com/o/r/pull/1'): SymbolLinkFile => ({
+  key: path,
+  url,
+  path,
+  nodes: symbolTree(symbols),
+});
+
+const storeClass = definition('class', 'Store', 1, 20);
+const store = file('src/store.ts', [symbol('method', 'flush', 5, 8, [storeClass]), symbol('function', 'load', 22, 25), symbol('function', 'added', 30, 34)]);
+const queue = file('src/queue.ts', [symbol('function', 'load', 1, 4), symbol('method', 'drain', 10, 14, [definition('class', 'Queue', 8, 20)])]);
+const links = createSymbolResolver([store, queue]);
+
+void test('a bare name links when exactly one changed definition has it, a method under its class too', () => {
+  assert.deepEqual(links.resolve('added'), { key: 'src/store.ts', url: 'https://github.com/o/r/pull/1', path: 'src/store.ts', id: 'function:added', name: 'added', side: 'after', start: 30, end: 34 });
+  assert.equal(links.resolve('flush')?.id, 'class:Store>method:flush');
+  assert.equal(links.resolve('drain')?.path, 'src/queue.ts');
+});
+
+void test('an ambiguous name stays text: fail closed', () => {
+  assert.equal(links.resolve('load'), undefined, 'load is defined in store.ts and queue.ts');
+  assert.equal(links.resolve('load()'), undefined);
+});
+
+void test('qualified forms narrow the definitions first', () => {
+  assert.equal(links.resolve('Store.flush')?.id, 'class:Store>method:flush');
+  assert.equal(links.resolve('Store#flush')?.id, 'class:Store>method:flush');
+  assert.equal(links.resolve('Store::flush')?.id, 'class:Store>method:flush');
+  assert.equal(links.resolve('Queue.flush'), undefined, 'flush is not under Queue');
+  assert.equal(links.resolve('src/store.ts:load')?.path, 'src/store.ts');
+  assert.equal(links.resolve('store.ts#load')?.path, 'src/store.ts');
+  assert.equal(links.resolve('queue.ts:load()')?.path, 'src/queue.ts');
+  assert.equal(links.resolve('store.ts#Store.flush')?.id, 'class:Store>method:flush');
+  assert.equal(links.resolve('other.ts:load'), undefined, 'A file the PR does not change');
+});
+
+void test('call parentheses and generics are stripped', () => {
+  assert.equal(links.resolve('flush()')?.id, 'class:Store>method:flush');
+  assert.equal(links.resolve('added(rows, 2)')?.name, 'added');
+  assert.equal(links.resolve('added<T>()')?.name, 'added');
+  assert.equal(links.resolve('Store.flush<Map<string, number>>()')?.id, 'class:Store>method:flush');
+  assert.deepEqual(symbolReference('load<T>(id)'), { name: 'load' });
+  assert.deepEqual(symbolReference('src/a.ts:Store.flush'), { file: 'src/a.ts', owner: 'Store', name: 'flush' });
+});
+
+void test('unknown names, unchanged names and text that is no name stay plain', () => {
+  assert.equal(links.resolve('missing'), undefined);
+  assert.equal(links.resolve('Store'), undefined, 'The class is a context row: it did not change');
+  assert.equal(links.resolve('const x = flush()'), undefined);
+  assert.equal(links.resolve('flush() + 1'), undefined);
+  assert.equal(links.resolve(''), undefined);
+  assert.equal(createSymbolResolver([]).resolve('flush'), undefined, 'No symbols known yet');
+});
+
+void test('a type and its impl in one file are one definition; moved-away copies are none', () => {
+  const rust = file('src/bridge.rs', [symbol('struct' as DefinitionKind, 'Bridge', 1, 3), symbol('impl' as DefinitionKind, 'Bridge', 5, 9)]);
+  assert.equal(createSymbolResolver([rust]).resolve('Bridge')?.start, 1);
+  const moved = file('src/old.ts', [symbol('function', 'parse', 1, 3)]);
+  (moved.nodes[0] as { moveAway?: unknown }).moveAway = { key: 'src/new.ts', id: 'function:parse' };
+  const target = file('src/new.ts', [symbol('function', 'parse', 1, 3)]);
+  assert.equal(createSymbolResolver([moved, target]).resolve('parse')?.path, 'src/new.ts', 'The old copy of a move does not make it ambiguous');
+});
+
+void test('the signature changes only with what resolves', () => {
+  assert.equal(createSymbolResolver([store, queue]).signature, links.signature);
+  assert.notEqual(createSymbolResolver([store]).signature, links.signature);
+});
+
+void test('an explanation section covers a symbol when one of its hunks overlaps it in its file', () => {
+  const slides = [
+    { slideNumber: 1, diffHunks: [{ filePath: 'src/queue.ts', hunkHeader: '@@ -1,3 +1,4 @@' }] },
+    { slideNumber: 2, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -4,4 +6,4 @@' }] },
+    { slideNumber: 3, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -1,2 +1,2 @@' }, { filePath: 'src/store.ts', hunkHeader: '@@ -5,3 +7,3 @@' }] },
+  ];
+  const flush = { side: 'after' as const, start: 5, end: 8 };
+  const same = (path: string) => path === 'src/store.ts';
+  assert.deepEqual(coveringSection(slides, flush, same), { section: 2, filePath: 'src/store.ts', line: 6 });
+  assert.deepEqual(coveringSection(slides, flush, same, 3), { section: 3, filePath: 'src/store.ts', line: 7 }, 'The section being read wins');
+  assert.equal(coveringSection(slides, { side: 'after', start: 30, end: 34 }, same), undefined, 'No section shows it');
+  assert.equal(coveringSection(slides, { side: 'before', start: 9, end: 12 }, same), undefined, 'Old-side lines are read from the old range');
+});
+
+void test('chat answers: inline code that reads as a name becomes a symbol island, other code stays', () => {
+  assert.equal(withChatSymbols('Call `flush()` first.'), 'Call :sym[flush()]{text="flush()"} first.');
+  assert.equal(withChatSymbols('See `src/store.ts:load`.'), 'See :sym[src/store.ts:load]{text="src/store.ts:load"}.');
+  assert.equal(withChatSymbols('Run `npm test -- --watch`.'), 'Run `npm test -- --watch`.');
+  assert.equal(withChatSymbols('```ts\nflush();\n`x`\n```'), '```ts\nflush();\n`x`\n```', 'Fenced code is left alone');
+  assert.equal(withChatSymbols('No code here.'), 'No code here.');
+});

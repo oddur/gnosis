@@ -171,6 +171,31 @@ function citeLine(line: string): string {
 /** Turn citations outside code into citation islands. Fenced, indented and inline code is left alone. */
 export function withChatCitations(markdown: string): string {
   if (!markdown.includes('[')) return markdown;
+  return mapProseLines(markdown, '[', citeLine);
+}
+
+/** The island a symbol name in inline code becomes (components/SymbolLink.tsx `SymbolCode`). */
+export const CHAT_SYMBOL_ISLAND = 'sym';
+/** A span read as a symbol name at all: words, `.`, `#`, `::`, a path, generics and one call's parentheses. */
+const SYMBOL_SPAN = /^[A-Za-z_$./][\w$./#:<>, ]*(?:\([^()`]*\))?$/;
+/**
+ * Inline code spans that read as a symbol name, outside fences and indented code, become inline islands with the span's
+ * text, `:sym[flush()]{text="flush()"}`, which ChatMarkdown mounts as the code span, a link when the name resolves
+ * (lib/symbol-links.ts). Any other span stays code. Run after withChatCitations, which leaves inline code alone.
+ */
+export function withChatSymbols(markdown: string): string {
+  if (!markdown.includes('`')) return markdown;
+  return mapProseLines(markdown, '`', (line) =>
+    line.replace(/(?<!`)`([^`\n]{1,200})`(?!`)/g, (whole: string, text: string) =>
+      SYMBOL_SPAN.test(text) && /[A-Za-z_$]/.test(text)
+        ? `:${CHAT_SYMBOL_ISLAND}[${label(text.replace(/[<>]/g, ''))}]{text=${attribute(text)}}`
+        : whole
+    )
+  );
+}
+
+/** Applies `rewrite` to each line of prose holding `marker`: lines of fenced and indented code are left as they are. */
+function mapProseLines(markdown: string, marker: string, rewrite: (line: string) => string): string {
   const lines = markdown.split('\n');
   const code = new Set<number>();
   for (const fence of findFences(lines))
@@ -182,8 +207,8 @@ export function withChatCitations(markdown: string): string {
     const line = lines[i];
     const deep = /^( {4}|\t)/.test(line);
     indented = deep && (indented || ((i === 0 || !lines[i - 1].trim()) && !continuesListItem(lines, i)));
-    if (code.has(i) || indented || !line.includes('[')) continue;
-    lines[i] = citeLine(line);
+    if (code.has(i) || indented || !line.includes(marker)) continue;
+    lines[i] = rewrite(line);
   }
   return lines.join('\n');
 }

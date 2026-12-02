@@ -15,7 +15,7 @@ import { syntaxLargeContents, syntaxLargeFiles } from './syntax-large';
 import { NOISE_FILES, noiseFilterContents, noiseFilterFiles } from './noise-filter';
 import { MOVE_FILES, movedSymbolsContents, movedSymbolsFiles, movedSymbolsLargeContents, movedSymbolsLargeFiles } from './moved-symbols';
 import { NAV_TOPIC_FILES, breadcrumbNavContents, breadcrumbNavFiles } from './breadcrumb-nav';
-import { localSymbolsContents, localSymbolsFile, treeSymbolsContents, treeSymbolsFiles } from './tree-symbols';
+import { TREE_SYMBOLS_FILE, localSymbolsContents, localSymbolsFile, symbolLinksContents, symbolLinksFiles, treeSymbolsAddedHunk, treeSymbolsContents, treeSymbolsFiles } from './tree-symbols';
 import { peekReviewTarget } from '../../lib/tree-symbol-sync';
 import { pagerKeys, pagerOf } from '../../lib/review-paging';
 import { emptyReadVersions, type PrReadState, type MarkPrReadRequest } from '../../lib/pr-read-state';
@@ -1065,6 +1065,7 @@ const mocks = {
       ...(new URLSearchParams(location.search).has('noise-filter') ? noiseFilterFiles : []),
       ...(new URLSearchParams(location.search).has('moved-symbols') ? movedSymbolsFiles : []),
       ...(new URLSearchParams(location.search).has('tree-symbols') ? treeSymbolsFiles : []),
+      ...(new URLSearchParams(location.search).has('symbol-links') ? symbolLinksFiles : []),
       ...(new URLSearchParams(location.search).has('moved-symbols-large') ? movedSymbolsLargeFiles() : []),
       // A file renamed into a long path, for the file header's left-collapsing path and its rename display.
       ...(new URLSearchParams(location.search).has('renamed-file') ? [{path:'src/transport/ECORuntime/Core/ECONemoConnector.cs',previousPath:'src/transport/Legacy/NemoConnector.cs',status:'renamed' as const,additions:1,deletions:1,changeId:'renamed-v1'}] : []),
@@ -1087,7 +1088,7 @@ const mocks = {
     return {...snapshot, comparison:selection,comparisonBase:parent,metadata:{...snapshot.metadata,baseSha:parent,headSha:selection.lastSha}};
   },
   getPrChangeFile: (request: import('../../lib/pr-changes').PrFileRequest) => {
-    const gapFile = diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path);
+    const gapFile = diffGapContents(request.path) ?? syntaxScopeContents(request.path) ?? syntaxLargeContents(request.path) ?? breadcrumbNavContents(request.path) ?? noiseFilterContents(request.path) ?? movedSymbolsContents(request.path) ?? movedSymbolsLargeContents(request.path) ?? treeSymbolsContents(request.path) ?? symbolLinksContents(request.path);
     if (gapFile) return Promise.resolve(gapFile);
     if (new URLSearchParams(location.search).has('markdown-review')) return Promise.resolve({ before: request.path.endsWith('/new.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownBefore }, after: request.path.endsWith('/removed.md') ? { kind: 'absent' as const } : { kind: 'text' as const, content: markdownAfter } });
     if(request.path.endsWith('.svg')) {const image={kind:'image' as const,dataUrl:'data:image/svg+xml;base64,'+btoa('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="140"><rect width="300" height="140" fill="#5076b8"/><text x="30" y="75" fill="white">Queue flow</text></svg>')};return Promise.resolve({before:image,after:image});}
@@ -1393,6 +1394,44 @@ const mocks = {
 };
 for (const item of items) { item.starredUrls=item.subject.members.filter(m=>fixtureStars.some(e=>e.member.url===m.url)).map(m=>m.url);item.starred=!!item.starredUrls.length; }
 if (new URLSearchParams(location.search).has('threads')) Object.assign(mocks, threadMocks());
+// ?symbol-links, with ?tree-symbols (tests/tree-symbols-browser.ts): symbol links in review text (components/SymbolLink.tsx).
+// "Fix reconnect" gets an explanation whose one section shows store.ts's `added`, and a review thread on store.ts; both
+// name `flush()`, `added`, `tasks.ts:start`, `dup.ts:start` and the ambiguous `start` in inline code.
+if (new URLSearchParams(location.search).has('symbol-links')) {
+  const url = 'https://github.com/klang/engine/pull/150';
+  const names = 'Both `tasks.ts:start` and `dup.ts:start` change, so `start` alone names neither. `flush()` returns 2 now, and `added` replaces `gone`.';
+  const base = review.slides[0];
+  const explained: ReviewGuide = {
+    ...review,
+    reviewId: 'symbol-links-review',
+    prUrl: url,
+    prTitle: otherTitles[0],
+    snapshot: undefined,
+    headSha: 'head-0',
+    baseSha: 'base-0',
+    changedFiles: [{ filename: TREE_SYMBOLS_FILE, status: 'modified', additions: 1, deletions: 1 }],
+    slides: [{ ...base, title: 'Replace gone with added', narrative: names, diffHunks: [{ ...base.diffHunks[0], filePath: TREE_SYMBOLS_FILE, ...treeSymbolsAddedHunk(), renderedHtml: '' }], affectedFiles: [TREE_SYMBOLS_FILE], fileSummaries: [], inlineExplanations: [], explainer: undefined, reviewChecks: [], mermaidDiagram: undefined, d2Diagram: undefined }],
+  };
+  const entry: ReviewHistoryEntry = { id: explained.reviewId ?? '', prTitle: explained.prTitle, prUrl: url, author: 'lena', savedAt: date, riskLevel: 'medium', status: 'completed', summary: review.summary };
+  const listReviews = mocks.listReviews;
+  const loadReview = mocks.loadReview;
+  const getReviewThreads = mocks.getReviewThreads;
+  Object.assign(mocks, {
+    listReviews: async () => [...(await listReviews()), entry],
+    loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
+    getReviewThreads: (prUrl: string) =>
+      prUrl !== url
+        ? (getReviewThreads as (prUrl: string) => ReturnType<typeof getReviewThreads>)(prUrl)
+        : Promise.resolve({
+            headSha: 'head-0',
+            baseSha: 'base-0',
+            threads: [{
+              id: 'symbol-links-thread', path: TREE_SYMBOLS_FILE, line: 7, startLine: null, diffSide: 'RIGHT', isResolved: false, isOutdated: false, viewerCanResolve: true, viewerCanUnresolve: false,
+              comments: [{ id: 'symbol-links-comment', databaseId: 401, body: names, createdAt: date, url: `${url}#discussion_r401`, author: { login: 'maya', avatarUrl: '' } }],
+            }],
+          }),
+  });
+}
 // ?deep-links: pull/404 is gone or private, and pull/777 is muted.
 if (new URLSearchParams(location.search).has('deep-links')) {
   const metadata = mocks.getPrMetadata;

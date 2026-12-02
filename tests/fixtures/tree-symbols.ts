@@ -98,6 +98,22 @@ export const treeSymbolsFiles: PrChangeFile[] = [
   changed(TREE_SYMBOLS_MOVE_SOURCE, 'tree-symbols-move-source-v1', sourceBefore, sourceAfter),
   changed(TREE_SYMBOLS_MOVE_TARGET, 'tree-symbols-move-target-v1', [], targetAfter, 'added'),
 ];
+/**
+ * `?symbol-links` too (tests/tree-symbols-browser.ts): `src/zlinks/dup.ts` changes a second `start`, so the bare name
+ * `start` is ambiguous and stays text, while `tasks.ts:start` and `dup.ts:start` link.
+ */
+export const SYMBOL_LINKS_DUP_FILE = 'src/zlinks/dup.ts';
+const dupBefore = ['export function start() {', '  return 0;', '}'];
+const dupAfter = ['export function start() {', '  return 9;', '}'];
+export const symbolLinksFiles: PrChangeFile[] = [changed(SYMBOL_LINKS_DUP_FILE, 'symbol-links-dup-v1', dupBefore, dupAfter)];
+export const symbolLinksContents = (path: string): PrFileContents | undefined =>
+  path === SYMBOL_LINKS_DUP_FILE ? { before: { kind: 'text', content: text(dupBefore) }, after: { kind: 'text', content: text(dupAfter) } } : undefined;
+/** The last hunk of store.ts, which holds `added`: the symbol-links explanation's one section shows it. */
+export const treeSymbolsAddedHunk = () => {
+  const patch = treeSymbolsFiles[0].patch ?? '';
+  const [hunkHeader, ...lines] = patch.slice(patch.lastIndexOf('\n@@') + 1).split('\n');
+  return { hunkHeader, content: lines.join('\n') };
+};
 export function treeSymbolsContents(path: string): PrFileContents | undefined {
   const sides =
     path === TREE_SYMBOLS_FILE

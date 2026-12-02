@@ -16,6 +16,7 @@ import { MermaidDiagram } from './MermaidDiagram';
 import { D2Diagram } from './D2Diagram';
 import { countRender } from '../lib/render-count';
 import { ExcerptContext } from './excerpt-context';
+import { SymbolCode, inlineCodeText } from './SymbolLink';
 
 interface Props {
   children: string;
@@ -120,15 +121,17 @@ const components: Components = {
       {children}
     </a>
   ),
+  // An inline span that names a symbol the PR changes links to it (components/SymbolLink.tsx).
   code: ({ className, children }) => (
-    <code
+    <SymbolCode
+      text={inlineCodeText(children, className)}
       className={cn(
         'font-mono text-[0.9em] font-medium bg-muted/50 border border-border/60 rounded-[3px] px-[0.35em] py-[0.05em] text-foreground',
         className
       )}
     >
       {children}
-    </code>
+    </SymbolCode>
   ),
   pre: MarkdownCodeBlock,
   table: ({ children }) => (
@@ -173,7 +176,11 @@ const githubComponents: Components = {
   ...components,
   img: ({ src, ...props }) => <MarkdownImage key={src} src={src} {...props} authenticate />,
   pre: GitHubCodeBlock,
-  code: ({ children, className }) => <code className={className}>{children}</code>,
+  code: ({ children, className }) => (
+    <SymbolCode text={inlineCodeText(children, className)} className={className}>
+      {children}
+    </SymbolCode>
+  ),
   table: ({ children }) => (
     <div className="pr-table-scroll" role="region" aria-label="Scrollable PR table" tabIndex={0}>
       <table>{children}</table>
