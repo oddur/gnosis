@@ -171,21 +171,132 @@ function citeLine(line: string): string {
 /** Turn citations outside code into citation islands. Fenced, indented and inline code is left alone. */
 export function withChatCitations(markdown: string): string {
   if (!markdown.includes('[')) return markdown;
+  return mapProseLines(markdown, '[', citeLine);
+}
+
+/** The island a symbol name in inline code becomes (components/SymbolLink.tsx `SymbolCode`). */
+export const CHAT_SYMBOL_ISLAND = 'sym';
+/** A span read as a symbol name at all: words, `.`, `#`, `::`, a path, generics and one call's parentheses. */
+const SYMBOL_SPAN = /^[A-Za-z_$./][\w$./#:<>, ]*(?:\([^()`]*\))?$/;
+/**
+ * Inline code spans that read as a symbol name, outside fences and indented code, become inline islands with the span's
+ * text, `:sym[flush()]{text="flush()"}`, which ChatMarkdown mounts as the code span, a link when the name resolves
+ * (lib/symbol-links.ts). Spans are read as Markdown reads them: a run of backticks opens one that the next run of the
+ * same length closes, and an escaped backtick opens none. Only single-backtick spans are rewritten, and none in a link's
+ * text (`[`flush`](url)`), which is the link's to click. Any other span stays code. Run after withChatCitations, which
+ * leaves inline code alone.
+ */
+export function withChatSymbols(markdown: string): string {
+  if (!markdown.includes('`')) return markdown;
   const lines = markdown.split('\n');
+  const prose = proseLines(lines);
+  // Reference definitions (`[label]: url`) make `[label]` alone a link.
+  const references = new Set<string>();
+  for (let i = 0; i < lines.length; i++) {
+    const definition = prose[i] && /^ {0,3}\[((?:[^[\]\\]|\\.)+)\]:/.exec(lines[i]);
+    if (definition) references.add(referenceLabel(definition[1]));
+  }
+  // A code span can run on over lines of its paragraph: each paragraph is read whole, and split again after.
+  for (let i = 0; i < lines.length; ) {
+    if (!prose[i] || !lines[i].trim()) {
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end + 1 < lines.length && prose[end + 1] && lines[end + 1].trim()) end++;
+    const paragraph = lines.slice(i, end + 1).join('\n');
+    if (paragraph.includes('`')) lines.splice(i, end - i + 1, ...symbolLine(paragraph, references).split('\n'));
+    i = end + 1;
+  }
+  return lines.join('\n');
+}
+
+const referenceLabel = (label: string) => label.trim().replace(/\s+/g, ' ').toLowerCase();
+
+const symbolIsland = (text: string) =>
+  text.length <= 200 && SYMBOL_SPAN.test(text) && /[A-Za-z_$]/.test(text)
+    ? `:${CHAT_SYMBOL_ISLAND}[${label(text.replace(/[<>]/g, ''))}]{text=${attribute(text)}}`
+    : undefined;
+
+/** Where a paragraph's link texts are: `[text](url)`, `[text][ref]`, and `[ref]` alone when it is defined, and a definition's own `[ref]:`, by index. */
+function linkTexts(text: string, references: ReadonlySet<string>): [number, number][] {
+  const out: [number, number][] = [];
+  for (const match of text.matchAll(/!?\[((?:[^[\]\\]|\\.)*)\](?=([([:])?)/g)) {
+    const next = match[2];
+    if (next || references.has(referenceLabel(match[1]))) out.push([match.index, match.index + match[0].length]);
+  }
+  return out;
+}
+
+function symbolLine(line: string, references: ReadonlySet<string>): string {
+  const links = linkTexts(line, references);
+  let out = '';
+  for (let i = 0; i < line.length; ) {
+    const char = line[i];
+    if (char === '\\') {
+      out += line.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (char !== '`') {
+      out += char;
+      i++;
+      continue;
+    }
+    let run = 0;
+    while (line[i + run] === '`') run++;
+    // The closing run: the next run of exactly as many backticks.
+    let close = -1;
+    for (let j = i + run; j < line.length; ) {
+      if (line[j] !== '`') {
+        j++;
+        continue;
+      }
+      let length = 0;
+      while (line[j + length] === '`') length++;
+      if (length === run) {
+        close = j;
+        break;
+      }
+      j += length;
+    }
+    if (close < 0) {
+      out += line.slice(i, i + run);
+      i += run;
+      continue;
+    }
+    const start = i;
+    const inLink = links.some(([from, to]) => start >= from && start < to);
+    out += (run === 1 && !inLink && symbolIsland(line.slice(i + 1, close))) || line.slice(i, close + run);
+    i = close + run;
+  }
+  return out;
+}
+
+/** Applies `rewrite` to each line of prose holding `marker`: lines of fenced and indented code are left as they are. */
+function mapProseLines(markdown: string, marker: string, rewrite: (line: string) => string): string {
+  const lines = markdown.split('\n');
+  const prose = proseLines(lines);
+  for (let i = 0; i < lines.length; i++) if (prose[i] && lines[i].includes(marker)) lines[i] = rewrite(lines[i]);
+  return lines.join('\n');
+}
+
+/** Which lines are prose: not in a fence, and not indented code. */
+function proseLines(lines: readonly string[]): boolean[] {
   const code = new Set<number>();
   for (const fence of findFences(lines))
     for (let i = fence.start; i <= Math.min(fence.end, lines.length - 1); i++) code.add(i);
   // Indented code: lines of four spaces or a tab that start after a blank line, outside a list item's continuation,
   // and run until a line that is not indented.
   let indented = false;
+  const prose: boolean[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const deep = /^( {4}|\t)/.test(line);
     indented = deep && (indented || ((i === 0 || !lines[i - 1].trim()) && !continuesListItem(lines, i)));
-    if (code.has(i) || indented || !line.includes('[')) continue;
-    lines[i] = citeLine(line);
+    prose.push(!code.has(i) && !indented);
   }
-  return lines.join('\n');
+  return prose;
 }
 
 /** A line indented under a list item continues that item; it is prose, not indented code. */

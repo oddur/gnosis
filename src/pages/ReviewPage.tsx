@@ -19,7 +19,10 @@ import { findReviewBlock, findReviewLine, openReviewLine } from '../../component
 import { useCommandCenter, useCommandScope } from '../../lib/command-center';
 import type { SearchDestination } from '../../lib/command-search';
 import { useSessionDraft } from '../../lib/session-drafts';
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
+import type { SymbolLinkTarget } from '../../lib/symbol-links';
+import { explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
 import { ArrowLeft, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
@@ -80,6 +83,11 @@ interface Props {
   onOpenChanges?: () => void;
   /** Opens one file, optionally at a line range, in the PR's Changes view. */
   onOpenChangesFile?: (target: ChangesFileTarget) => void;
+  /**
+   * A local explanation: whether the worktree's files changed since it was written (or it is not the newest). Its
+   * head stays the same through edits, so only `false` lets a symbol link find its section by lines.
+   */
+  localCodeChanged?: boolean;
   onBack: () => void;
   /** Opens a queue destination in this workspace; the title bar uses it for home, setup and account actions. */
   onNavigateHome?: (target: Extract<SearchDestination, { kind: 'home' }>) => void;
@@ -135,6 +143,7 @@ function ReviewPageContent({
   initialPreferences,
   onOpenChanges,
   onOpenChangesFile,
+  localCodeChanged,
   origin,
   onSelectReview,
 }: Props) {
@@ -538,6 +547,25 @@ function ReviewPageContent({
     setCodeTarget({ section, filePath, line, side, nonce: Date.now() });
   }
   const [codeTarget, setCodeTarget] = useState<{ section: number; filePath: string; line?: number; side?: DiffSide; nonce: number }>();
+  // A symbol link in the explanation's text (components/SymbolLink.tsx) goes to the section that shows the symbol, the
+  // one being read when it is one of them (lib/symbol-link-sections.ts); with none, or for an explanation of another
+  // head, the outer scope opens it in Changes. Its comments and chat keep the outer scope: they open Changes.
+  const outerSymbolLinks = useContext(SymbolLinkContext);
+  const openSymbolHere = (target: SymbolLinkTarget) => {
+    if (isLocal && localCodeChanged !== false) {
+      noteSymbolRoute({ id: target.id, to: 'changes', why: 'local files changed since the explanation' });
+      return false;
+    }
+    const found = explanationSection(review, target, readingSection.current || undefined);
+    noteSymbolRoute(
+      found
+        ? { id: target.id, to: 'section', section: found.section, line: found.line }
+        : { id: target.id, to: 'changes', why: `no section shows it at head ${target.headSha} (explanation ${review.headSha ?? 'none'})` }
+    );
+    if (!found) return false;
+    inspectCode(found.section, found.filePath, found.line, target.side === 'before' ? 'LEFT' : 'RIGHT');
+    return true;
+  };
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!codeTarget || inspectedTarget.current === codeTarget.nonce) return;
@@ -1096,6 +1124,7 @@ function ReviewPageContent({
         className={`review-chat-workspace flex-1 overflow-hidden flex flex-row min-h-0${chatOpen && currentSlide > 0 ? ' chat-open' : ''}`}
       >
         <div className="review-chat-content flex-1 min-w-0 overflow-hidden flex flex-col">
+          <SymbolLinkOverride open={openSymbolHere}>
           <ExplanationReader
             ref={reader}
             active={active}
@@ -1127,6 +1156,7 @@ function ReviewPageContent({
             }
             renderCode={(slide, index) =>
               slide.draftStatus ? null : (
+              <SymbolLinkContext.Provider value={outerSymbolLinks}>
               <SlideView
                 {...sharedSlideProps}
                 presentation="code"
@@ -1145,6 +1175,7 @@ function ReviewPageContent({
                     : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens }
                 }
               />
+              </SymbolLinkContext.Provider>
               )
             }
             tool={
@@ -1165,6 +1196,7 @@ function ReviewPageContent({
               ) : undefined
             }
           />
+          </SymbolLinkOverride>
         </div>
         {chatOpen && currentSlide > 0 && (
           <SlideChatSheet

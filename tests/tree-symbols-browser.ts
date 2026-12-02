@@ -35,6 +35,9 @@ import { TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_SYMBOLS_MOVE_SOURCE, TR
  *   to "Everything viewed" with its Review PR action; Shift+V takes the last one back.
  * - Search matches a symbol's name.
  * - With the setting off, the tree is the plain file tree again.
+ * - Symbol links (`?symbol-links`): inline code in a review thread and in the explanation that names a changed symbol is
+ *   a link, an ambiguous name is not; a comment's link goes to the symbol in Changes, the explanation's goes to its own
+ *   section when one shows the symbol, else to Changes.
  *
  * Every step waits for what the page shows; none sleeps for a fixed time.
  */
@@ -588,6 +591,74 @@ void app.whenReady().then(async () => {
     await wait(`!!window.treeRow(${JSON.stringify(name)})`);
     assert.equal(await expandedState(), null, 'With the setting off, files have no chevron');
     assert.equal(await js("!!window.treeRow('flush')"), false, 'and no symbol rows');
+
+    // ── Symbol links in review text (components/SymbolLink.tsx) ──
+    // A fresh session with ?symbol-links: Fix reconnect's explanation and a review thread on store.ts name changed
+    // symbols in inline code (tests/fixtures/workbench.tsx). `start` is changed in tasks.ts and dup.ts, so it alone stays
+    // code; the qualified names link. Links appear as Changes' prefetch parses the files, so each check waits for them.
+    await js('localStorage.clear();sessionStorage.clear()');
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?tree-symbols&symbol-links`);
+    await waitForWorkbenchQueue(win.webContents);
+    await install();
+    await js(
+      "window.symbolLinks=root=>window.deepAll(root+' code').map(c=>({text:c.textContent,link:c.parentElement?.matches('.symbol-link')?c.parentElement.getAttribute('aria-label'):null,id:c.parentElement?.getAttribute('data-symbol-link')??null}));" +
+        "window.clickSymbol=(root,text)=>{const b=window.deepAll(root+' .symbol-link').find(b=>b.textContent===text);if(!b)throw Error('No link '+text);b.click()};" +
+        "window.deepActiveLine=()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?.closest?.('[data-line]')?.textContent??''};void 0"
+    );
+    const waitLinks = (root: string, count: number) =>
+      wait(`window.symbolLinks(${JSON.stringify(root)}).filter(c=>c.link).length===${count}`).catch(async (error: unknown) => {
+        const state = await js(`({links:window.symbolLinks(${JSON.stringify(root)}),target:window.__review.target(),scopes:window.__review.symbolLinks()})`).catch(() => 'unreadable');
+        throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
+      });
+    const target = () => js<{ key?: string; id?: string } | undefined>('window.__review.target()');
+    await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR overview')");
+    await clickButton('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Changes')");
+    await clickButton('Changes');
+    await wait(`!!window.treeRow(${JSON.stringify(name)})`);
+    await js(`window.treeRow(${JSON.stringify(name)}).querySelector('[data-item-section=content]').click()`);
+    // The review thread on store.ts: five names link, the ambiguous `start` does not.
+    const comment = '.pr-changes .github-comment-body';
+    await waitLinks(comment, 5);
+    const commentCodes = await js<{ text: string; link: string | null; id: string | null }[]>(`window.symbolLinks(${JSON.stringify(comment)})`);
+    console.log('Comment symbol links:', JSON.stringify(commentCodes));
+    assert.equal(commentCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code');
+    assert.equal(commentCodes.find((c) => c.text === 'flush()')?.link, `Go to flush in ${TREE_SYMBOLS_FILE}`, 'Call parentheses are dropped; the link names its file');
+    assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.link, `Go to start in ${TREE_SYMBOLS_NEXT_FILE}`, 'A qualified name links');
+    // A comment's link goes to the symbol in Changes, as its tree row does.
+    await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);
+    await wait(`window.__review.target()?.id==='function:start'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}`);
+
+    // The explanation's text: the same links, with Changes now hidden in its tab (its effects cleaned up): what it
+    // published stays for the PR view. `added` is in the one section, so it goes there; `flush()` is not, so it opens
+    // Changes.
+    await clickButton('Explanation');
+    const prose = '.slide-prose';
+    await waitLinks(prose, 5);
+    const proseCodes = await js<{ text: string; link: string | null }[]>(`window.symbolLinks(${JSON.stringify(prose)})`);
+    assert.equal(proseCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code in the explanation too');
+    // Another app tab hides this PR view in its <Activity>, and its effects clean up; back on it, the links come back,
+    // though Changes is still hidden in its own tab and publishes nothing.
+    const tabs = await js<number>('document.querySelectorAll(".workspace-tab").length');
+    const own = await js<number>(`[...document.querySelectorAll('.workspace-tab-select')].findIndex(t=>t.getAttribute('aria-selected')==='true')`);
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'t',metaKey:true,bubbles:true}))");
+    await wait(`document.querySelectorAll('.workspace-tab').length===${tabs + 1}`);
+    await js(`document.querySelectorAll('.workspace-tab-select')[${own}].click()`);
+    await wait(`document.querySelectorAll('.workspace-tab-select')[${own}].getAttribute('aria-selected')==='true'&&!!document.querySelector('.slide-prose')?.checkVisibility()`);
+    await waitLinks(prose, 5);
+    await js(`window.clickSymbol(${JSON.stringify(prose)},'added')`);
+    await wait("window.deepActiveLine().includes('export function added()')").catch(async (error: unknown) => {
+      const state = await js('({line:window.deepActiveLine(),route:window.__review.symbolRoute()})').catch(() => 'unreadable');
+      throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
+    });
+    // The review target is not a signal here: leaving Changes for another tab ends it. The routing decision and the
+    // explanation still showing are.
+    assert.deepEqual(await js('window.__review.symbolRoute()?.to'), 'section', 'A symbol its section shows stays in the explanation');
+    assert.equal(await js("!!document.querySelector('.slide-prose')?.checkVisibility()"), true, 'The explanation still shows');
+    await js(`window.clickSymbol(${JSON.stringify(prose)},'flush()')`);
+    await wait(`window.__review.target()?.id==='class:Store>method:flush'&&document.querySelector(${JSON.stringify(fileRow)})?.dataset.active==='true'`);
+    assert.equal((await target())?.key, TREE_SYMBOLS_FILE, 'flush() opens store.ts in Changes');
 
     assert.equal(errors.filter((e) => !/favicon/.test(e)).length, 0, errors.join('\n'));
     console.log('Tree symbols checks passed');

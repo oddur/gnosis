@@ -6884,6 +6884,12 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .symbol-peek-call { font-family:var(--font-mono); color:var(--muted-foreground); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1; }
 .symbol-peek-note { margin:4px 0; color:var(--muted-foreground); font-size:var(--type-caption); }
 .symbol-peek-link { color:var(--foreground); text-decoration:underline; }
+/* A symbol link in review text (components/SymbolLink.tsx): the inline code keeps its look; hover and focus underline it. */
+.symbol-link { display:inline; padding:0; margin:0; border:0; background:none; font:inherit; color:inherit; text-align:inherit; cursor:pointer; border-radius:3px; }
+.symbol-link > code { text-decoration:underline transparent; text-underline-offset:3px; text-decoration-thickness:1px; transition:text-decoration-color .15s; }
+.symbol-link:hover > code, .symbol-link:focus-visible > code { text-decoration-color:var(--ring); }
+.symbol-link:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
+@media (prefers-reduced-motion: reduce) { .symbol-link > code { transition:none; } }
 .symbol-peek-footer { padding:6px 12px; border-top:1px solid var(--border); font-size:12px; color:var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .symbol-peek { animation:none; transition:none; } }
 .symbol-peek-method h4 { margin:4px 0 2px; font-family:var(--font-mono); font-size:inherit; font-weight:500; }

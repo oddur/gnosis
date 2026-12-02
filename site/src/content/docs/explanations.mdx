@@ -60,6 +60,15 @@ When you change a repository's **Reduce noise** level, the explanations that use
 - Press <Kbd keys="1 – 9" /> to go to a section by its number.
 - Press <Kbd keys="c" /> to ask about the section in chat. See [Chat](/docs/chat/).
 
+### Symbol links
+
+When the text names a function, method or class that the PR changes, the name in code style is a link. Select it to go to that symbol:
+
+- If a section shows the symbol, the explanation goes to that section's code.
+- If no section shows it, Changes opens at the symbol, as when you select its row in the file tree.
+
+A name links only if exactly one changed symbol in the PR has that name. A common name such as `get` or `load` stays plain text when the PR changes more than one symbol with it. A qualified name, such as `Store.flush` or `store.ts:flush`, links to its symbol. Links use the symbols that Changes has already read. Gnosis never reads a file only to make a link. A plain name links only when no changed file that is not read yet shows that name in its diff, because such a file can define a symbol with the same name. In the rare case that a changed definition does not show its own name anywhere in its diff, a link can go to the wrong one of two symbols. A name with its file, such as `store.ts:flush`, links as soon as that file is read. Names that the PR does not change never link.
+
 ### Inline explanations
 
 An inline explanation is a short note directly above a changed function, method, or class. It shows on a blue background with the Bot icon. It is not a GitHub comment.

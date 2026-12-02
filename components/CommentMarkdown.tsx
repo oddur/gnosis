@@ -9,6 +9,7 @@ import { nameMarkdownTasks } from '../lib/markdown-tasks';
 import { countRender } from '../lib/render-count';
 import { parseSuggestions, type SuggestionBlock } from '../lib/suggestions';
 import { SuggestionDiff } from './SuggestionDiff';
+import { InLinkText, SymbolCode, inlineCodeText } from './SymbolLink';
 
 const REMARK = [remarkGfm];
 // GitHub renders the HTML comments carry, such as a bot's <details> disclosure, and drops what is unsafe. The same
@@ -25,10 +26,16 @@ const commentComponents: Components = {
         if (href && /^https?:\/\//.test(href)) void window.electronAPI.openExternal(href);
       }}
     >
-      {children}
+      <InLinkText>{children}</InLinkText>
     </a>
   ),
   img: ({ src, ...props }) => <MarkdownImage key={src} src={src} {...props} authenticate />,
+  // An inline span that names a symbol the PR changes links to it (components/SymbolLink.tsx).
+  code: ({ children, className }) => (
+    <SymbolCode text={inlineCodeText(children, className)} className={className}>
+      {children}
+    </SymbolCode>
+  ),
 };
 
 const codeText = (node: unknown): string =>

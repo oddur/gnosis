@@ -1,0 +1,263 @@
+import { definesSymbol, isCallable, walk } from './review-peek';
+import type { TreeSymbolNode } from './tree-symbols';
+import { textHash } from './text-hash';
+
+/**
+ * Symbol links in review text: an inline code span in an explanation, a comment or a chat answer that names a symbol
+ * this PR changes goes to it. Pure parts here; components/SymbolLink.tsx draws a link, lib/symbol-link-store.ts holds
+ * what Changes knows.
+ *
+ * The rule is the peek's callers rule (lib/review-peek.ts `findCallers`), and fails closed: a bare name links only when
+ * exactly one changed definition across the PR's files has it, so `get` or `load` with several stays text, and only once
+ * every changed file's symbols are known (`complete`): a file not read yet could define it too.
+ * A qualified name (`Store.flush`, `Store#flush`, `Store::flush`, `src/store.ts:flush`, `store.ts#flush`) narrows the
+ * definitions first, and still needs exactly one. Call parentheses and generics are dropped first (`flush()`,
+ * `load<T>(id)`). Only changed definitions count: an unchanged name is plain text.
+ *
+ * `SymbolResolver` is the seam: an import-aware index can replace `createSymbolResolver` without the renderers changing.
+ */
+
+/** A changed file of the PR whose symbols are known: Changes' entry key, its path and tree rows. */
+export interface SymbolLinkFile {
+  key: string;
+  /** The PR it belongs to (a stack lists several). */
+  url: string;
+  path: string;
+  /** The revision its symbols were read from. */
+  headSha: string;
+  nodes: readonly TreeSymbolNode[];
+}
+
+/** Where a link goes: a review item of Changes, and the lines of its definition for an explanation's section. */
+export interface SymbolLinkTarget {
+  key: string;
+  url: string;
+  path: string;
+  /** The revision the symbol was read from: an explanation of another head does not show it by these lines. */
+  headSha: string;
+  /** The review item's id (`class:Store>method:flush`). */
+  id: string;
+  name: string;
+  side: 'after' | 'before';
+  start: number;
+  end: number;
+}
+
+export interface SymbolResolver {
+  /** The changed symbol an inline code span names, or undefined: unknown, ambiguous or not a name at all. */
+  resolve(text: string): SymbolLinkTarget | undefined;
+  /** What the resolver knows, as text: two resolvers with the same signature resolve every name alike. */
+  readonly signature: string;
+}
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+/** The longest span read as a name: a sentence in backticks is not one. */
+const MAX_REFERENCE = 200;
+
+export interface SymbolReference {
+  /** A file the name is in, as written (`src/store.ts`, `store.ts`). */
+  file?: string;
+  /** The name the symbol is defined under (`Store` in `Store.flush`). */
+  owner?: string;
+  name: string;
+}
+
+/** Drops generics, however nested, and one trailing argument list: `load<T>(id)` → `load`. */
+function bareCall(text: string): string {
+  let out = text.trim();
+  for (let before = ''; before !== out; ) {
+    before = out;
+    out = out.replace(/<[^<>]*>/g, '');
+  }
+  return out.replace(/\s*\([^()]*\)\s*$/, '').replace(/\s*\(\)\s*$/, '');
+}
+
+/** The parts of a name: `Owner.name`, `Owner#name`, `Owner::name`, or a bare `name`. Undefined when it is not one. */
+function nameParts(text: string): { owner?: string; name: string } | undefined {
+  const parts = text.split(/::|[.#]/);
+  if (!parts.every((part) => IDENTIFIER.test(part))) return undefined;
+  const name = parts[parts.length - 1];
+  return parts.length > 1 ? { owner: parts[parts.length - 2], name } : { name };
+}
+
+/**
+ * What an inline code span names, as written. A file part is the text before the last `:` or `#` when that reads as a
+ * path (a `/` or a file extension); the resolver decides whether a PR file has it.
+ */
+export function symbolReferences(text: string): SymbolReference[] {
+  if (!text || text.length > MAX_REFERENCE) return [];
+  const bare = bareCall(text);
+  if (!bare || /\s/.test(bare)) return [];
+  const out: SymbolReference[] = [];
+  const split = /^(.+?\.[A-Za-z0-9]+|.*\/.+?)(?::|#)([^:#/]+)$/.exec(bare);
+  if (split) {
+    const parts = nameParts(split[2]);
+    if (parts) out.push({ file: split[1], ...parts });
+  }
+  const parts = nameParts(bare);
+  if (parts) out.push(parts);
+  return out;
+}
+
+/** The first parsed reading of a span, for display and tests. */
+export const symbolReference = (text: string): SymbolReference | undefined => symbolReferences(text)[0];
+
+interface Definition {
+  file: SymbolLinkFile;
+  node: TreeSymbolNode;
+  owner?: string;
+}
+
+/** A file path matches what a span wrote when it is the same, or ends with it after a `/`. */
+const pathMatches = (path: string, written: string) => {
+  const clean = written.replace(/^\.?\//, '');
+  return path === clean || path.endsWith(`/${clean}`);
+};
+
+/**
+ * The definitions a name means, by file, counted as the callers rule counts them: every callable once (overloads and
+ * methods of several classes each count), and a type once per file (a struct and its impl are one type).
+ */
+function distinct(found: readonly Definition[]): Definition[] {
+  const seenTypes = new Set<string>();
+  return found.filter((definition) => {
+    if (isCallable(definition.node)) return true;
+    const key = `${definition.file.url}\u0000${definition.file.path}\u0000${definition.owner ?? ''}\u0000${definition.node.definition.name}`;
+    if (seenTypes.has(key)) return false;
+    seenTypes.add(key);
+    return true;
+  });
+}
+
+const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
+  key: file.key,
+  url: file.url,
+  path: file.path,
+  headSha: file.headSha,
+  id: node.id,
+  name: node.definition.name,
+  side: node.symbol?.side ?? 'after',
+  start: node.definition.start,
+  end: node.definition.end,
+});
+
+/**
+ * A resolver over the changed definitions of `files`, by the unique-name rule. `complete`: every changed file of the
+ * PR is among them, or known to list no symbols. Until then a bare or owner-qualified name could be defined again in a
+ * file not read yet, so it stays text; a name with its file (`store.ts:flush`) links only when that path matches
+ * exactly one of the PR's changed files, read or not (`paths`, every changed file's path), and that one is read.
+ *
+ * `unreadNames`, when given, relaxes that without reading anything: every word in the patches of the changed files whose
+ * symbols are not known. A bare or owner-qualified name links when it is unique among the files read and none of those
+ * words is it, since a changed definition almost always shows its name in its own hunk (a changed line, or the context
+ * around it). The case left: a definition whose change shows nowhere near its name (a long body edited deep inside, its
+ * signature outside every hunk) in a file not read yet; a link then could name the wrong one of two. Links never read.
+ */
+export function createSymbolResolver(
+  files: readonly SymbolLinkFile[],
+  complete: boolean,
+  paths?: readonly string[],
+  unreadNames?: ReadonlySet<string>
+): SymbolResolver {
+  const byName = new Map<string, Definition[]>();
+  for (const file of files)
+    for (const node of walk(file.nodes)) {
+      if (!definesSymbol(node)) continue;
+      const name = node.definition.name;
+      if (!IDENTIFIER.test(name)) continue;
+      const owner = node.symbol?.parents.at(-1)?.name;
+      let list = byName.get(name);
+      if (!list) byName.set(name, (list = []));
+      list.push({ file, node, owner });
+    }
+  const signature = [...byName]
+    .map(
+      ([name, list]) =>
+        `${name}=${list.map((d) => `${d.file.key}\u0000${d.node.id}\u0000${d.node.definition.start}`).join('|')}`
+    )
+    .sort()
+    .concat(
+      complete
+        ? '@complete'
+        : `@partial\u0000${paths?.join('\u0000') ?? ''}\u0000${unreadNames ? textHash([...unreadNames].sort().join(' ')) : '-'}`
+    )
+    .join('\n');
+  const cache = new Map<string, SymbolLinkTarget | undefined>();
+  const resolveOne = (reference: SymbolReference): SymbolLinkTarget | undefined | null => {
+    let found = byName.get(reference.name) ?? [];
+    if (reference.file) {
+      const written = reference.file;
+      // A file part no PR file has: this reading does not apply (`Store.flush#x` reads as a name instead).
+      const matching = (paths ?? files.map((file) => file.path)).filter((path) => pathMatches(path, written));
+      if (!matching.length) return null;
+      // Not every file is read: the path must name one changed file, and the PR's list must say so.
+      if (!complete && (!paths || matching.length !== 1)) return undefined;
+      found = found.filter((definition) => pathMatches(definition.file.path, written));
+    } else if (!complete && (!unreadNames || unreadNames.has(reference.name))) return undefined;
+    if (reference.owner) found = found.filter((definition) => definition.owner === reference.owner);
+    const unique = distinct(found);
+    return unique.length === 1 ? targetOf(unique[0]) : undefined;
+  };
+  return {
+    signature,
+    resolve(text) {
+      if (cache.has(text)) return cache.get(text);
+      let result: SymbolLinkTarget | undefined;
+      for (const reference of symbolReferences(text)) {
+        const one = resolveOne(reference);
+        if (one === null) continue;
+        result = one;
+        break;
+      }
+      cache.set(text, result);
+      return result;
+    },
+  };
+}
+
+/** A resolver that knows nothing: every span stays text. */
+export const NO_SYMBOLS: SymbolResolver = { signature: '', resolve: () => undefined };
+
+/** A hunk header's ranges: `@@ -a,b +c,d @@`. */
+function hunkRange(header: string, side: 'after' | 'before'): { start: number; end: number } | undefined {
+  const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(header);
+  if (!match) return undefined;
+  const start = Number(side === 'after' ? match[3] : match[1]);
+  const written = (side === 'after' ? match[4] : match[2]) as string | undefined;
+  const count = written === undefined ? 1 : Number(written);
+  // A side with no lines: an added or deleted file (`-0,0`) shows nothing of it; inside a file (a pure insertion or a
+  // zero-context deletion) the hunk sits at its line, which counts as one.
+  if (count === 0 && start === 0) return undefined;
+  return { start, end: start + Math.max(count, 1) - 1 };
+}
+
+/**
+ * The explanation section (1-based) that shows a symbol: one of its hunks is in the symbol's file and overlaps its
+ * definition on its side. `current` wins when it is one of them, else the first. `sameFile` matches a section's file
+ * path to the target (a stack's explanation names files by member). With it, the hunk's file path and the first line of
+ * the symbol the hunk shows, for the jump to land on.
+ */
+export function coveringSection(
+  slides: readonly { slideNumber: number; diffHunks: readonly { filePath: string; hunkHeader: string }[] }[],
+  target: Pick<SymbolLinkTarget, 'side' | 'start' | 'end'>,
+  sameFile: (filePath: string) => boolean,
+  current?: number
+): { section: number; filePath: string; line: number } | undefined {
+  const covering: { section: number; filePath: string; line: number }[] = [];
+  for (const slide of slides)
+    for (const hunk of slide.diffHunks) {
+      if (!sameFile(hunk.filePath)) continue;
+      const range = hunkRange(hunk.hunkHeader, target.side);
+      if (!range || range.start > target.end || range.end < target.start) continue;
+      covering.push({ section: slide.slideNumber, filePath: hunk.filePath, line: Math.max(range.start, target.start) });
+      break;
+    }
+  return covering.find((one) => one.section === current) ?? covering[0];
+}
+
+/** The words of some patches, for `unreadNames`: identifiers on any of their lines, hunk headers included. */
+export function patchWords(patches: readonly string[]): Set<string> {
+  const words = new Set<string>();
+  for (const patch of patches) for (const match of patch.matchAll(/[A-Za-z_$][\w$]*/g)) words.add(match[0]);
+  return words;
+}
