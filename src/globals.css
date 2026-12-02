@@ -3211,7 +3211,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-comments-cell { display:flex; align-items:center; align-self:stretch; flex:0 0 3.5em; width:3.5em; margin-left:6px; }
 /* The status cell is 13rem, and a longer status ends in an ellipsis; its tooltip starts with the whole label.
    When the line is short, the time gives way first, then the repository name (which truncates in the middle as
-   entity badges do) and the status. The PR badge, the author, checks and comments never truncate (#549).
+   entity badges do) and the status. The PR badge and the author never truncate (#549); the checks and comments
+   cells keep their fixed widths, and a checks label too long for its cell ends in an ellipsis.
    In a very narrow list the status keeps its colored icon and moves its words (and a stack's blocked count) to the
    tooltip and assistive technology, so the PR and author keep their room. */
 .queue-metadata-line { container-type:inline-size; }

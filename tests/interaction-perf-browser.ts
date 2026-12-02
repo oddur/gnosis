@@ -199,15 +199,17 @@ void app.whenReady().then(async () => {
    * Waits until the page has accounted for the inputs sent since `since`, instead of a settling time. The recorder above
    * logs each input after the frame that follows its handlers. One that took a frame or more also gets an Event Timing
    * entry (input to next paint, 16 ms or more), which the monitor records once it has attributed the frames: wait for
-   * that record too. Ours ends before the paint, so from 24 ms on the browser's is surely over its 16 ms floor; if the
-   * record still does not come, the step keeps our own measure. False: nothing reached the page.
+   * that record too. Ours ends before the paint, so from 32 ms on the browser's is surely over its 16 ms floor, and a
+   * record that never comes is a failure (with what the page had). False: nothing reached the page.
    */
   const settleInput = async (since: number) => {
     const at = Math.floor(since);
     const recorded = `window.__perf.slowInteractions().some(e=>e.at>=${at})`;
     if (!(await poll(`window.__inputs.some(e=>e.at>=${at})||${recorded}`, 5_000))) return false;
-    await poll(`!window.__inputs.some(e=>e.at>=${at}&&e.duration>=24)||${recorded}`, 1_500);
-    return true;
+    // An input of 32 ms or more by our clock is over the browser's 16 ms floor by its own: its record must come.
+    if (await poll(`!window.__inputs.some(e=>e.at>=${at}&&e.duration>=32)||${recorded}`, 15_000)) return true;
+    const state = await js(`({inputs:window.__inputs.filter(e=>e.at>=${at}),records:window.__perf.slowInteractions().filter(e=>e.at>=${at}).length,monitor:window.__perf.interactionMonitorState()})`);
+    throw new Error(`The interaction monitor never recorded an input of 32 ms or more: ${JSON.stringify(state)}`);
   };
   /** `slow`: the input is known to take 100 ms or more. The monitor records such an interaction once its frames are
    * attributed, up to a second later when the input waited, so wait for the entry instead of the usual settling time. */
@@ -428,8 +430,9 @@ void app.whenReady().then(async () => {
       return {pending:root.pendingLanes,suspended:root.suspendedLanes,pinged:root.pingedLanes,updaters:map?map.reduce((n,s)=>n+s.size,0):null}})()`;
     const listeners = async () => {
       // Every update the closed tabs left has rendered. A lane that stays pending (a suspended transition whose data
-      // never comes) is recorded with the counts rather than waited on forever, so a failure below says so.
-      await poll(`(s=>!s||s.pending===0)(${reactRoot})`, 10_000);
+      // never comes) fails here with the root's lanes: that is a stuck transition, not a slow one.
+      if (!(await poll(`(s=>!s||s.pending===0)(${reactRoot})`, 30_000)))
+        throw new Error(`React kept work pending for 30 s after the tabs closed: ${JSON.stringify(await js(reactRoot))}`);
       const react = await js<{ pending: number; suspended: number; pinged: number; updaters: number | null } | null>(reactRoot);
       // One pass can leave megabytes for the next on a busy runner; collect until a pass frees under 1 MB.
       let heap = { usedSize: Infinity };
@@ -492,7 +495,7 @@ void app.whenReady().then(async () => {
       window.__storm={ticks:0,ms:0};
       const tick=async()=>{
         const started=performance.now();
-        const n=++window.__storm.ticks;
+        const n=window.__storm.started=(window.__storm.started??0)+1;
         const now=new Date().toISOString();
         const items=window.__bgItems;
         for(let k=0;k<6;k++){const item=items[(n*7+k*13)%items.length];item.subject={...item.subject,members:item.subject.members.map(m=>({...m,updatedAt:now}))};}
@@ -507,6 +510,8 @@ void app.whenReady().then(async () => {
         for(const t of due)if(t.kind==='metadata'&&members.has(t.url))window.syncFixture.emit({kind:'metadata',url:t.url,value:{...members.get(t.url),updatedAt:now}});
         await window.changeFixture?.tick(1000);
         window.__storm.ms+=performance.now()-started;
+        // Counted when its work is done, so waiting for N ticks waits for N finished ones.
+        window.__storm.ticks++;
       };
       window.__storm.tick=tick;
       window.__storm.timer=setInterval(()=>void tick(),2000);
@@ -569,8 +574,8 @@ void app.whenReady().then(async () => {
     for (const [where, total, n, max] of quiet.top) console.log(`  ${total} ms in ${n} scripts (max ${max}): ${where}`);
 
     // From here sync runs only when the test says. For the timings below each input lands while a sync update is
-    // being handled: the test holds sync, runs a tick (its updates wait in the fixture), aims, then delivers the
-    // updates and sends the input at once, so the input queues behind the work they cause. Without this, inputs would
+    // being handled: the test holds sync, runs a tick (its github-sync and workbench-changed updates wait in the
+    // fixture; the change-signals tick inside it runs at once), aims, then delivers the held updates and sends the input at once, so the input queues behind the work they cause. Without this, inputs would
     // mostly fall between updates, and the timing would look fine however long an update's work blocked input. The
     // timing is report-only; nothing here asserts where such a racing click lands (see the queue rows below for that).
     await js('clearInterval(window.__storm.timer)');
@@ -713,6 +718,8 @@ void app.whenReady().then(async () => {
     assert.ok(statusRows.length >= 2, `Several queue rows show a status to click: ${statusRows.length}`);
     const badge = (i: number) =>
       `document.querySelector('[data-workspace-active=true] [data-queue-id=${JSON.stringify(statusRows[i % statusRows.length])}] .queue-metadata .queue-status-line')`;
+    // The stray-click guard (above) holds back a click that would run a control the test did not aim at.
+    await js('window.__perfQueue={clicks:0,onAim:0,held:[],misses:[]}');
     for (let i = 0; i < 8; i++) {
       await measure('idle queue row', idle(click(row(i % 8))), 'true');
       await measure('idle queue badge', idle(click(badge(i))), 'true');
@@ -731,8 +738,8 @@ void app.whenReady().then(async () => {
     assert.ok(racing.clicks >= 32, `Every racing queue row and badge input arrives as a click: ${racing.clicks}`);
 
     // ── Queue status cells hold still under sync, so a click aimed before an update lands after it ──
-    // Two invariants instead of a race. Sync is held while the test aims at a row's status: a tick's updates wait in
-    // the fixture. The test measures the status cells, delivers the updates, waits until the queue has read and drawn
+    // Two invariants instead of a race. Sync is held while the test aims at a row's status: a tick's github-sync and
+    // workbench-changed updates wait in the fixture (its change-signals tick, which the queue rows do not show, runs at once). The test measures the status cells, delivers the updates, waits until the queue has read and drawn
     // them, and measures again: no cell may move by more than half a pixel. Then it clicks where it aimed before the
     // update, and the click must land on the status. Before the checks and comments cells had fixed widths, a count
     // that changed moved a "Stack status" icon about 7 px, and up to four racing clicks in 48 landed beside it.
@@ -749,6 +756,9 @@ void app.whenReady().then(async () => {
       const { x, y } = await point(target);
       // The pointer rests where it will click, so the queue holds its order while it is there (#549).
       win.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+      // Earlier work has landed, so only this tick's updates fall between the two measurements.
+      for (const key of ['workbench-store', 'queue-signals']) await waitSettled(win.webContents, key, 60_000);
+      await queueSettled('virtual');
       await js('window.syncFixture.pause()');
       await js('window.__storm.tick()');
       delivered += await js<number>('window.syncFixture.held()');
@@ -762,7 +772,9 @@ void app.whenReady().then(async () => {
           const was = before[k][part];
           const box = now[part];
           if (!was || !box) continue;
-          if (box.some((v, n) => Math.abs(v - was[n]) > 0.5))
+          // The status icon by its left edge and its middle: the lead status can change, and with it the 14 px icon.
+          const deltas = part === 'icon' ? [box[0] - was[0], box[1] + box[3] / 2 - (was[1] + was[3] / 2)] : box.map((v, n) => v - was[n]);
+          if (deltas.some((d) => Math.abs(d) > 0.5))
             shifts.push(`tick ${i + 1}, ${now.id} ${part}: ${was.map(Math.round).join(' ')} -> ${box.map(Math.round).join(' ')}`);
         }
       await js(`(()=>{document.querySelectorAll('[data-perf-aim]').forEach(e=>e.removeAttribute('data-perf-aim'));${target}?.setAttribute('data-perf-aim','')})()`);
@@ -912,10 +924,10 @@ void app.whenReady().then(async () => {
       b.addEventListener('click',()=>{window.__probeClicks++});document.body.append(b)})()`);
     const probePoint = await point("document.querySelector('.perf-probe')");
     // The click must reach the page while the timer runs. A fixed head start raced on macOS runners: the click arrived
-    // after the timer had finished and waited behind nothing. Instead the timer says when it starts (console messages
-    // leave the renderer while its main thread is busy), the click is sent 30 ms later, and the timer runs until the click
-    // has been queued for 150 ms (isInputPending), and at least 250 ms. Without isInputPending it runs to the 3 s cap.
-    // The timer says when it has been running for 30 ms; console messages leave the renderer while it is busy.
+    // after the timer had finished and waited behind nothing. Instead the timer says when it has run for 30 ms (a
+    // 'gnosis-busy-30' console message: those leave the renderer while its main thread is busy), the click is sent
+    // then, and the timer runs until the click has been queued for 150 ms (isInputPending), and at least 250 ms.
+    // Without isInputPending it runs to the 3 s cap.
     const busyStart = () => new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => {
         win.webContents.off('console-message', started);
@@ -1073,7 +1085,7 @@ void app.whenReady().then(async () => {
         key('Escape');
         await wait("!document.querySelector('.pr-summary-page')&&document.querySelectorAll('.queue-item').length===1");
         await waitSettled(win.webContents, 'workbench-store', 60_000);
-    await queueSettled('short');
+        await queueSettled('short');
       }
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
       await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR overview')");

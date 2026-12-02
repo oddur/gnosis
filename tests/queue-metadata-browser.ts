@@ -130,7 +130,9 @@ void app.whenReady().then(async () => {
       });
       assert.deepEqual(shifted, [], `${label}: the status, checks and comments cells hold still`);
       // Not vacuous: each row's cells were measured, the status icon on at least one row.
-      assert.ok(after.every((row) => row.cells.line && row.cells.checks && row.cells.comments), `${label}: every row has its cells`);
+      // A row's metadata line is what sync updates; each one measured has its checks and comments cells.
+      const lines = after.filter((row) => row.cells.line);
+      assert.ok(lines.length >= 2 && lines.every((row) => row.cells.checks && row.cells.comments), `${label}: the rows' metadata lines have their cells`);
       assert.ok(after.some((row, i) => row.cells.icon && before[i].cells.icon), `${label}: a status icon was measured before and after`);
     };
     for (const [width, height] of [[1280, 800], [1024, 677], [860, 760], [720, 760]] as const) {

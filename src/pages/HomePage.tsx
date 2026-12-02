@@ -843,15 +843,26 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       window.removeEventListener('gnosis-pr-action-completed', afterPrAction);
     };
   }, [refresh, initialize]);
-  // Browser checks: the queue has not settled while filter edits wait to be saved, since saving them reads it again.
-  useEffect(() => registerSettled('workbench-store', () => (pendingFilters.current ? 'filter edits are waiting to be saved' : true)), []);
+  // Browser checks: the queue has not settled while a filter save is scheduled or on its way, since saving reads it
+  // again. A save that failed keeps its edits for a retry but is no longer on its way.
+  const filterSaves = useRef(0);
+  useEffect(() => registerSettled('workbench-store', () => (filterSaves.current ? 'a filter save is on its way' : true)), []);
   useEffect(() => {
     if (!pendingFilters.current || !auth?.authenticated) return;
     const version = filterVersion.current;
+    filterSaves.current++;
+    let fired = false;
     const timer = setTimeout(() => {
+      fired = true;
       const next = pendingFilters.current;
-      if (!next) return;
+      if (!next) {
+        filterSaves.current--;
+        return;
+      }
       void enqueueWrite(() => window.electronAPI.workbenchSetFilters(next))
+        .finally(() => {
+          filterSaves.current--;
+        })
         .then((result) => {
           if (version !== filterVersion.current) return;
           pendingFilters.current = null;
@@ -864,7 +875,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           if (alive.current) setError(`Could not save queue filters: ${String(e)}`);
         });
     }, 300);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      if (!fired) filterSaves.current--;
+    };
   }, [filters, auth?.authenticated]);
   useEffect(
     () => () => {
