@@ -111,7 +111,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('.queue-row-main[aria-pressed=true]').length"), 3);
     await js('window.failStar=false');
     await chooseAction('Generate 3 explanations');
-    await wait("!!document.querySelector('.explanation-setup-footer')");
+    await wait("!!document.querySelector('.explanation-setup-dialog .explanation-setup-footer')");
     assert.equal(await js('window.selectionCalls.explanations.length'), 0, 'Bulk generation waits for the file and style choices');
     await js("[...document.querySelectorAll('.explanation-setup-dialog button')].find(b=>b.textContent.trim()==='Generate 3 explanations').click()");
     await wait('window.selectionCalls.explanations.length===3');
