@@ -13,14 +13,23 @@ void app.whenReady().then(async () => {
     throw Error(`Timed out: ${expression}`);
   };
   /**
-   * Waits until `busy` (a page expression counting work since `reset` ran) stays 0 for `quietMs`: the previous step's
-   * renders and reads have stopped landing, so a count that starts now sees only what the next step causes (#447).
+   * React has no work left: its root reports no lane pending, suspended or pinged, so every update scheduled so far
+   * (a tab switch's renders, effects that set state) has rendered and committed. Then the page's own settled keys.
+   * The backstop only catches a hang, and its message shows the root's lanes and the keys' reasons.
    */
-  const quiet = (reset: string, busy: string, quietMs = 400, timeoutMs = 10_000) =>
-    js<boolean>(`(async()=>{const deadline=performance.now()+${timeoutMs};
-      while(performance.now()<deadline){${reset};await new Promise(r=>setTimeout(r,${quietMs}));if(!(${busy}))return true}return false})()`).then((ok) => {
-      if (!ok) throw Error(`Never quiet for ${quietMs} ms: ${busy}`);
-    });
+  const reactRoot = `(()=>{const r=document.getElementById('root');const k=Object.keys(r).find(k=>k.startsWith('__reactContainer'));const root=r[k]?.stateNode;
+    return root?{pending:root.pendingLanes,suspended:root.suspendedLanes,pinged:root.pingedLanes}:null})()`;
+  const reactIdle = async (keys: string[] = [], timeoutMs = 60_000) => {
+    const idle = `(s=>!!s&&s.pending===0&&s.suspended===0&&s.pinged===0)(${reactRoot})`;
+    for (const end = Date.now() + timeoutMs; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 20)))
+      if (await js(idle)) {
+        for (const key of keys) await waitSettled(win.webContents, key, timeoutMs);
+        // Waiting on the keys may have let more work in; idle again means nothing is left.
+        if (await js(idle)) return;
+      }
+    const reasons = await js(`(${JSON.stringify(keys)}).map(k=>[k,window.__gnosisSettled?.settled(k)])`);
+    throw Error(`React did not go idle within ${timeoutMs / 1000}s: ${JSON.stringify({ root: await js(reactRoot), keys: reasons })}`);
+  };
   const click = (text: string) => js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
   // Milliseconds from the click to the first frame that shows the PR page.
   const openOverview = () => js<number>(`new Promise(resolve => {
@@ -260,15 +269,15 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('.pr-changes')===window.keptChanges"), true, 'Changes stays mounted across tabs');
     assert.equal(await js<number>('window.keptScroller.scrollTop'), changesScroll, 'Changes keeps its scroll position');
     // A status tick re-renders only status. Focus also asks the store for a snapshot, which changes nothing.
-    // Counting starts once the PR page has stopped rendering after the tab switch: on Windows a late PrChangesView
+    // Counting starts once React has rendered everything the tab switch scheduled: on Windows a late PrChangesView
     // render from it landed inside the count (#447).
     const watched = ['PrSummaryContent', 'PrChangesView', 'PrFeedbackView', 'PrExplanation', 'PrDetails', 'Markdown', 'CommentMarkdown'];
-    await quiet('window.__renderCounts={};window.__countRenders=true', `${JSON.stringify(watched)}.some(n=>window.__renderCounts[n])`);
+    await reactIdle(['workbench-store', 'diff-stream']);
     await js('window.__renderCounts={};window.__countRenders=true;window.dispatchEvent(new Event("focus"))');
     await wait('(window.__renderCounts.PrStatusLine??0)>=1').catch(() => {});
     // What else the tick renders comes with it or with the snapshot read that focus starts. Once that read has been
-    // handled and rendered, the counts below are the check that nothing else rendered.
-    await waitSettled(win.webContents, 'workbench-store', 60_000);
+    // handled and React has rendered everything, the counts below are the check that nothing else rendered.
+    await reactIdle(['workbench-store']);
     const tick = await js<Partial<Record<string, number>>>('window.__countRenders=false;window.__renderCounts');
     console.log('Status tick render counts:', JSON.stringify(tick));
     assert.ok((tick.PrStatusLine ?? 0) >= 1, 'The status line re-ages on focus: ' + JSON.stringify(tick));
