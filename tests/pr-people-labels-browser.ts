@@ -87,11 +87,20 @@ void app.whenReady().then(async () => {
     console.log(`PPSHOT ${name} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
   };
   /**
-   * The palette has chosen the result Enter runs (its first, in the effect after the results render): the results'
-   * `data-chosen`. Results with nothing in them have nothing to choose.
+   * The palette has chosen the result Enter runs: an item is aria-selected (its selection effect picks the first, after
+   * the results render). Results with no item to run, only the disabled "No local matches" note, have nothing to choose.
+   * A timeout prints the results' items.
    */
-  const commandChosen = () =>
-    wait("(r=>!!r&&(!r.querySelector('[cmdk-item]')||!!r.dataset.chosen))(document.querySelector('.global-command-results'))");
+  const commandChosen = async () => {
+    const results = "document.querySelector('.global-command-results')";
+    const enabled = `[...(${results}?.querySelectorAll('[cmdk-item]')??[])].filter(e=>e.getAttribute('aria-disabled')!=='true'&&e.dataset.disabled!=='true')`;
+    await wait(`!!${results}&&(${enabled}.length===0||${enabled}.some(e=>e.getAttribute('aria-selected')==='true'))`).catch(async (error: unknown) => {
+      const items = await js<string>(
+        `JSON.stringify([...(${results}?.querySelectorAll('[cmdk-item]')??[])].map(e=>({value:e.dataset.value,selected:e.getAttribute('aria-selected'),disabled:e.getAttribute('aria-disabled'),text:e.textContent.trim().slice(0,60)})))`
+      );
+      throw new Error(`${(error as Error).message}\nPalette items: ${items}`);
+    });
+  };
   /** Opens the command palette with a command query; resolves with the results' text once one is chosen. */
   const palette = async (query: string) => {
     await key('k', ['meta']);
