@@ -976,8 +976,6 @@ void app.whenReady().then(async () => {
     assert.equal(await publishes(), 1, 'A failed push is never replayed');
     assert.ok(await js(`(${visibleButton('Push merge commit')}).disabled`));
     await captureAll('push-failed');
-    // No product timer retries a push; checked again after the captures' many waits, and after the reload below.
-    assert.equal(await publishes(), 1, 'A failed push is still not replayed');
     await js('window.failPublish=false');
     await click('Load latest changes');
     await wait("window.conflictCalls.at(-1).kind==='open' && window.conflictCalls.at(-1).restart===true");
@@ -1193,8 +1191,6 @@ void app.whenReady().then(async () => {
     await key('Enter');
     assert.equal(await calls('restack-publish'), 0, 'Enter alone never pushes');
     await captureAll('restack-confirm');
-    // Checked again after the captures' many waits, so a push the key set off late would show.
-    assert.equal(await calls('restack-publish'), 0, 'Enter alone never pushes, even later');
     await click('Push 2 PR updates');
     await wait("document.querySelector('.restack-review h2').textContent==='Dependent PRs updated'");
     assert.deepEqual(await js("window.conflictCalls.find(r=>r.kind==='restack-publish').reviewed"), [

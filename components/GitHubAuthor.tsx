@@ -16,7 +16,7 @@ export function GitHubAuthor({ login, bot = false, tabIndex }: { login: string; 
   const profile = resolved?.login === login ? resolved.profile : null;
   const valid = isGitHubLogin(login);
   // For the browser checks (lib/test-settled.ts): profile answers not handled yet, and a handled one not yet rendered.
-  const answers = useRef<{ waiting: number; rendering?: object }>({ waiting: 0 });
+  const answers = useRef({ waiting: 0, rendering: false });
   useEffect(
     () =>
       registerSettled('github-author', () => {
@@ -25,15 +25,16 @@ export function GitHubAuthor({ login, bot = false, tabIndex }: { login: string; 
       }),
     []
   );
+  // Any commit after an answer was handled has rendered it.
   useLayoutEffect(() => {
-    if (answers.current.rendering === resolved) answers.current.rendering = undefined;
-  }, [resolved]);
+    answers.current.rendering = false;
+  });
   useEffect(() => {
     if (!open || !valid) return;
     let cancelled = false;
     const answer = (next: { login: string; profile: GitHubProfile | null }) => {
       if (!cancelled) {
-        answers.current.rendering = next;
+        answers.current.rendering = true;
         setResolved(next);
       }
     };
