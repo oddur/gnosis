@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -10,12 +10,17 @@ void app.whenReady().then(async () => {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = async (code: string) => {
-    for (let i = 0; i < 160; i++) {
+  const wait = async (code: string, timeoutMs = 10_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    throw new Error(`Timed out: ${code}`);
+    const state = await js(
+      "({reads:window.predictReads,intents:window.openIntents,wanted:window.__gnosisPredict?.wanted(),idle:window.__gnosisPredict?.idle(),focus:document.hasFocus(),visible:document.visibilityState,screen:document.body.innerText.slice(0,2000)})"
+    ).catch(String);
+    throw new Error(`Timed out: ${code}\nState: ${JSON.stringify(state)}`);
   };
   const click = (label: string) =>
     js(
@@ -33,7 +38,7 @@ void app.whenReady().then(async () => {
     // Let discovery prepare the queue before opening either inspection tab.
     await js(`(async()=>{window.inspection=(await import('/lib/inspection-cache.ts')).inspectionData;await window.inspection.flush();window.inspectionReads=[];
       for(const name of ['getPrChanges','getPrCommits','getPrChangeFile','getCommitComparison']) {
-        const original=window.electronAPI[name];window.electronAPI[name]=async(...args)=>{window.inspectionReads.push({name,args});await new Promise(r=>setTimeout(r,250));return original(...args)};
+        const original=window.electronAPI[name];window.electronAPI[name]=async(...args)=>{window.inspectionReads.push({name,args});/* timing-ok: latency */await new Promise(r=>setTimeout(r,250));return original(...args)};
       }
       window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];
       window.loadingFlashes=[];new MutationObserver(()=>{if([...document.querySelectorAll('.changes-loading,.commits-loading')].some(e=>{const r=e.getBoundingClientRect(),p=e.closest('.commit-diff-stream')?.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom>Math.max(0,p?.top??0)&&r.top<Math.min(innerHeight,p?.bottom??innerHeight)}))window.loadingFlashes.push(document.body.innerText)}).observe(document.body,{subtree:true,childList:true});
@@ -83,10 +88,12 @@ void app.whenReady().then(async () => {
       window.electronAPI.getPrChangeFile=async(...args)=>{const s=await file(...args);return args[0].headSha===window.nextRevision.headSha?{...s,after:{kind:'text',content:'const newlyPreparedRevision = true;'}}:s};
       const loadQueue=window.electronAPI.workbenchQueue;
       window.electronAPI.workbenchQueue=async(...args)=>{const q=await loadQueue(...args);return {...q,items:q.items.map(i=>({...i,subject:{...i.subject,members:i.subject.members.map(m=>m.url===member.url?window.nextRevision:m)}}))}};
-      document.dispatchEvent(new Event('visibilitychange'));
-      await new Promise(r=>setTimeout(r,100));
-      await window.inspection.flush();
+      document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
     })()`);
+    // Preparation runs once the queue shows the new head; drain it until the new revision is prepared.
+    await wait(
+      "window.inspection.flush().then(()=>window.inspection.peekChanges(window.nextRevision)?.metadata.headSha==='new-prepared-head')"
+    );
     assert.equal(
       await js("window.deepAll('*').some(e=>e.children.length===0&&e.textContent.includes('newlyPreparedRevision'))"),
       false,
@@ -124,9 +131,13 @@ void app.whenReady().then(async () => {
       api.getPrChangeFile=(request,mode)=>request.url!==member.url?file(request,mode):held('file',mode)?new Promise(()=>{}):file(request,mode);
       api.prOpenCommitted=(targets,label)=>{window.committed.push({urls:targets.map(t=>t.url),tiers:targets.map(t=>t.tier),label});return Promise.resolve()};
       api.predictWorkflowGraph=(targets,label)=>{window.graphs.push({urls:targets.map(t=>t.url),label});return Promise.resolve()};
-      document.dispatchEvent(new Event('visibilitychange'));
-      await new Promise(r=>setTimeout(r,100));
+      document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
     })()`);
+    // Open the PR once the queue shows its new head, or the predictor warms the revision discovery already prepared.
+    await wait(
+      `import('/lib/workbench-store.ts').then(m=>m.workbenchStore.getQueue().items.some(i=>i.subject.members.some(p=>p.headSha==='${'9'.repeat(40)}')))`
+    );
+    await waitSettled(win.webContents, 'queue-shown');
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Document worker lifecycle')).click()");
     await click('Open PR overview');
     await wait("!!document.querySelector('.pr-description')");
@@ -168,32 +179,37 @@ void app.whenReady().then(async () => {
       window.openPreloads=[];window.openIntents=[];
       window.electronAPI.prOpenPreload=targets=>{window.openPreloads.push(targets)};
       window.electronAPI.prOpenIntent=targets=>{window.openIntents.push(targets)};
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
     })()`);
     await wait(`window.openPreloads.some(targets=>targets.some(t=>t.url===${JSON.stringify(pr)}&&/^[0-9a-f]{40}$/.test(t.headSha)))`);
     // A pointer can only rest on a row the list shows, and rows that pass under a still pointer while the list scrolls
     // are not hovers (lib/row-intent.ts ignores them for 250 ms). The queue re-renders for the new revisions and puts
     // its scroll position back after this preload is sent; in the 1024 px window macOS runners give, that scroll
-    // landed between the hovers below and dropped them. Bring the row into view, then hover once the list has been
-    // still for longer than the settle time.
-    await js(`(()=>{const list=document.querySelector('.queue-list');window.queueScrolledAt=performance.now();
-      list.addEventListener('scroll',()=>{window.queueScrolledAt=performance.now()});
+    // landed between the hovers below and dropped them. Bring the row into view, then hover once the list has stopped
+    // and the page says a hover would count (lib/row-intent.ts).
+    // A scroll's event arrives a frame after the position moves; the list has told the intent about every move once the
+    // position matches the last scroll event's.
+    await js(`(()=>{const list=document.querySelector('.queue-list');window.queueScrollSeen=list.scrollTop;
+      list.addEventListener('scroll',()=>{window.queueScrollSeen=list.scrollTop});
       ${row}.querySelector('.queue-row-main').scrollIntoView({block:'center'})})()`);
-    await wait('performance.now()-window.queueScrolledAt>500');
+    await waitSettled(win.webContents, 'queue-shown');
+    await wait(
+      "document.querySelector('.queue-list').scrollTop===window.queueScrollSeen && window.__gnosisSettled.settled('queue-row-intent')===true"
+    );
     // Intents wait for a focused window. Focus is emulated above; say so if it is not what stopped the intent.
     assert.equal(await js('document.hasFocus()'), true, 'The window is not focused, so no hover intent can be sent');
-    // Moving over a row and its children, then resting, sends one intent; leaving the list clears it.
-    await js(`(async()=>{
+    // Moving over a row and its children, then resting, sends one intent; leaving the list clears it. A second intent
+    // for the same rest would make the leave below the third entry, not the second.
+    await js(`(()=>{
       window.openIntents=[];window.hoverScrolls=[];const start=performance.now();
-      const list=document.querySelector('.queue-list'),scrolled=()=>window.hoverScrolls.push(Math.round(performance.now()-start));
-      list.addEventListener('scroll',scrolled);
+      const list=document.querySelector('.queue-list');window.hoverScrolled=()=>window.hoverScrolls.push(Math.round(performance.now()-start));
+      list.addEventListener('scroll',window.hoverScrolled);
       const row=${row};
-      for(const target of [row.querySelector('.queue-row-main'),row,row.querySelector('.queue-row-main')]){
-        target.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));await new Promise(r=>setTimeout(r,40));
-      }
-      await new Promise(r=>setTimeout(r,300));
-      list.removeEventListener('scroll',scrolled);
+      for(const target of [row.querySelector('.queue-row-main'),row,row.querySelector('.queue-row-main')])
+        target.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
     })()`);
+    await wait('window.openIntents.length>0');
+    await js("document.querySelector('.queue-list').removeEventListener('scroll',window.hoverScrolled)");
     assert.deepEqual(
       await js('window.openIntents.map(targets=>targets&&targets.map(t=>t.url))'),
       [[pr]],
@@ -246,20 +262,19 @@ void app.whenReady().then(async () => {
         api.getPrChangeFile=(request,mode)=>request.url!==member.url?file(request,mode):held('file',mode)?new Promise(()=>{}):file(request,mode);
         api.prOpenCommitted=(targets,label)=>{window.committed.push({urls:targets.map(t=>t.url),label});return Promise.resolve()};
         api.predictWorkflowGraph=(targets,label)=>{window.graphs.push({urls:targets.map(t=>t.url),label});return Promise.resolve()};
-        document.dispatchEvent(new Event('visibilitychange'));
-        await new Promise(r=>setTimeout(r,100));
+        document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
       })()`);
       // Queue updates render as a transition. Open the PR once the queue shows the new revision, or the predictor
       // first warms the revision it replaced.
       await wait(
         `import('/lib/workbench-store.ts').then(m=>m.workbenchStore.getQueue().items.some(i=>i.subject.members.some(p=>p.headSha==='${'7'.repeat(40)}')))`
       );
-      await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(r,50))))');
+      await waitSettled(win.webContents, 'queue-shown');
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).click()");
       await click('Open PR overview');
       await wait("!!document.querySelector('.pr-description')");
       await wait("window.predictReads.some(r=>r.name==='changes'&&r.mode==='pr-tab:changes') && window.committed.length>0 && window.__gnosisPredict.wanted().some(k=>k.startsWith('open:')&&k.includes('#a')&&!k.includes('#a0')) && window.__gnosisPredict.idle()");
-      await new Promise((r) => setTimeout(r, 300));
+      // Idle: every wanted resource for the open PR has run, so the reads below are complete.
       return {
         files: await js<number>("window.predictReads.filter(r=>r.name==='file'&&r.mode==='pr-tab:changes').length"),
         graphs: await js<number>('window.graphs.length'),

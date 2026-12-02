@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { readReviewState, scheduleReviewStateWrite, writeReviewState } from './renderer-review-state';
 import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor } from './diff-layout';
+import { registerSettled } from './test-settled';
 
 export function explanationPositionKey(id: string, pane: string) {
   return `gnosis-explanation-position:${id}:${pane}`;
@@ -112,6 +113,16 @@ export function useExplanationScroll(key: string, active = true) {
   const pending = useRef(Promise.resolve());
   const observer = useRef<ResizeObserver | null>(null);
   const stopRestore = useRef<(() => void) | undefined>(undefined);
+  /** Whether a restore or a layout change is still moving the reader to their place. */
+  const moving = useRef<() => boolean>(() => false);
+  // For the browser checks: nothing is still putting the reader back in place.
+  useEffect(
+    () =>
+      registerSettled('explanation-scroll', () =>
+        moving.current() ? 'the reading position is still being kept' : true
+      ),
+    []
+  );
   const capture = useCallback((element: HTMLElement) => {
     position.current = {
       top: element.scrollTop,
@@ -171,6 +182,7 @@ export function useExplanationScroll(key: string, active = true) {
     for (const type of ['wheel', 'pointerdown', 'keydown'] as const)
       element.addEventListener(type, stop, { passive: true });
     stopRestore.current = stop;
+    moving.current = () => stopRestore.current === stop;
     frame = requestAnimationFrame(step);
   }, []);
   /** Keep the reader's place while code changes height in place, as when diffs switch layout. In a long code
@@ -192,6 +204,7 @@ export function useExplanationScroll(key: string, active = true) {
       if (stopRestore.current === cancel) stopRestore.current = undefined;
     };
     stopRestore.current = cancel;
+    moving.current = () => stopRestore.current === cancel && stop.active();
   }, []);
   const ref = useCallback(
     (element: HTMLDivElement | null) => {

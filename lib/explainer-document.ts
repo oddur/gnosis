@@ -137,6 +137,8 @@ const RUNTIME = String.raw`
     }
     const layoutKey = innerWidth + ':' + innerHeight + ':' + fit;
     if (layoutKey !== lastLayout) { lastLayout = layoutKey; motion?.sync(); }
+    // The size and mode the drawing was last fitted for, so a check can wait for the fit instead of a delay.
+    document.documentElement.dataset.explainerLayout = layoutKey;
   }
   function scheduleLayout() {
     if (!layoutFrame) layoutFrame = requestAnimationFrame(layout);

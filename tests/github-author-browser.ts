@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -15,24 +15,13 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 150; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    throw Error('Timed out: ' + code);
-  };
-  /** Waits until `code` reads the same (as JSON) over three frame pairs in a row, and returns it. */
-  const steady = async <T = unknown>(code: string): Promise<T> => {
-    let last: string | undefined;
-    let same = 0;
-    for (let i = 0; i < 250; i++) {
-      const value = await js<T>(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return ${code}})()`);
-      const now = JSON.stringify(value);
-      if (now === last && ++same >= 2) return value;
-      if (now !== last) {
-        last = now;
-        same = 0;
-      }
-    }
-    throw Error(`Never steady: ${code}\nlast: ${last}`);
+    const state = await js(
+      "({focus:document.activeElement?.outerHTML.slice(0,300),tooltips:[...document.querySelectorAll('.github-author-tooltip')].map(t=>t.textContent),calls:window.profileCalls,failed:window.failedProfiles,hasFocus:document.hasFocus(),size:[innerWidth,innerHeight,devicePixelRatio]})"
+    ).catch((error: unknown) => String(error));
+    throw Error(`Timed out: ${code}\n${JSON.stringify(state)}`);
   };
   // Sent input counts as handled once the page has seen it, so the next step reads what it caused.
   const handled = (event: 'mousemove' | 'keyup') => js<number>(`window.__handled?.${event}??0`);
@@ -48,8 +37,10 @@ void app.whenReady().then(async () => {
     await wait(`(window.__handled?.keyup??0)>${before}`);
   };
   const capture = async (name: string) => {
-    await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
+    // Fonts loaded and no transition still running (an endless spinner does not count).
+    await wait(
+      "document.fonts.status==='loaded'&&document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
     fs.writeFileSync(
       path.join(os.tmpdir(), `gnosis-authors-${name}.png`),
       (await win.webContents.capturePage()).toPNG()
@@ -65,9 +56,10 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await js(`(()=>{window.__handled={mousemove:0,keyup:0};for(const t of ['mousemove','keyup'])addEventListener(t,()=>window.__handled[t]++,true)})()`);
     await js(
-      `(()=>{window.profileCalls=0;window.openedProfiles=[];window.copiedValues=[];Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{window.copiedValues.push(text)}});const load=window.electronAPI.getGitHubProfile;window.electronAPI.getGitHubProfile=(login)=>{window.profileCalls++;return new Promise(resolve=>{window.resolveProfile=()=>resolve(load(login))})};window.electronAPI.openExternal=(url)=>{window.openedProfiles.push(url);return Promise.resolve()}})()`
+      `(()=>{window.profileCalls=0;window.openedProfiles=[];window.copiedValues=[];Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{window.copiedValues.push(text)}});const load=window.electronAPI.getGitHubProfile;window.electronAPI.getGitHubProfile=(login)=>{window.profileCalls++;return new Promise(resolve=>{window.resolveProfile=async()=>{const profile=await load(login);resolve(profile);return profile}})};window.electronAPI.openExternal=(url)=>{window.openedProfiles.push(url);return Promise.resolve()}})()`
     );
-    await new Promise((r) => setTimeout(r, 450));
+    // Authors are on screen; none was hovered or focused, so none asked for a profile.
+    await wait("document.querySelectorAll('.queue-meta .github-author [data-slot=avatar]').length>0");
     assert.equal(await js('window.profileCalls'), 0, 'Rendering authors does not request profiles');
     assert.equal(
       await js("document.querySelectorAll('button .github-author').length"),
@@ -87,9 +79,10 @@ void app.whenReady().then(async () => {
       'No partial card while loading'
     );
     await moveTo({ x: 5, y: 5 });
+    // The page has handled the leave, which closed the pending tooltip. The profile then arrives; the author reports
+    // when its answer is handled and anything it changed has rendered (components/GitHubAuthor.tsx).
     await js('window.resolveProfile()');
-    // The time a late tooltip would have to show up in.
-    await new Promise((r) => setTimeout(r, 100));
+    await waitSettled(win.webContents, 'github-author');
     assert.equal(
       await js("!!document.querySelector('.github-author-tooltip')"),
       false,
@@ -120,9 +113,9 @@ void app.whenReady().then(async () => {
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab'}));document.querySelector('.queue-meta .github-author').focus()");
     await wait('window.profileCalls === 3');
     await escape();
+    // As above: the page handled Escape, then the profile arrives and is handled and rendered before the check.
     await js('window.resolveProfile()');
-    // The time a late tooltip would have to show up in.
-    await new Promise((r) => setTimeout(r, 100));
+    await waitSettled(win.webContents, 'github-author');
     assert.equal(
       await js("!!document.querySelector('.github-author-tooltip')"),
       false,
@@ -138,7 +131,6 @@ void app.whenReady().then(async () => {
     await js(
       "document.activeElement.blur();window.failedProfiles=0;void (window.electronAPI.getGitHubProfile=()=>{window.failedProfiles++;return Promise.reject(new Error('offline'))})"
     );
-    await new Promise((r) => setTimeout(r, 300));
     const second = await js<{ x: number; y: number }>(
       "(()=>{const r=document.querySelectorAll('.queue-meta .github-author')[1].getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()"
     );
@@ -156,13 +148,15 @@ void app.whenReady().then(async () => {
     for (let i = 0; ; i++) {
       if (Math.abs((await js<number>('innerWidth')) * 2 - win.getContentSize()[0]) <= 2) break;
       if (i >= 150) throw Error(`The page never took the window's width at zoom 2: ${await js<number>('innerWidth')} for ${win.getContentSize()[0]}`);
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    await js("document.querySelectorAll('.queue-meta .github-author')[1].scrollIntoView({block:'center'})");
-    // The fixture's queue is too short to be virtualized, so no settled key: wait for the author to stop moving.
-    await steady("(r=>[Math.round(r.x),Math.round(r.y)])(document.querySelectorAll('.queue-meta .github-author')[1].getBoundingClientRect())");
+    // An instant scroll, whatever the list's scroll-behavior: the author is in place when it returns.
+    await js("document.querySelectorAll('.queue-meta .github-author')[1].scrollIntoView({block:'center',behavior:'instant'})");
+    await wait(
+      "(r=>r.top>=0&&r.bottom<=innerHeight)(document.querySelectorAll('.queue-meta .github-author')[1].getBoundingClientRect())"
+    );
     await js('document.activeElement.blur()');
-    await new Promise((r) => setTimeout(r, 250));
     win.focus();
     win.webContents.focus();
     // A window without focus drops the keyboard state that lets focus open a tooltip.
@@ -172,9 +166,9 @@ void app.whenReady().then(async () => {
     // The tooltip is placed a frame after it mounts.
     const inBounds =
       "(()=>{const r=document.querySelector('.github-author-tooltip').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()";
-    await wait(inBounds).catch(() => {});
+    // The tooltip stays inside the zoomed window.
+    await wait(inBounds);
     await capture('zoom');
-    assert.ok(await js(inBounds), 'The tooltip stays inside the zoomed window');
     console.log(
       'GitHub authors passed: lazy hover, profile details, keyboard/Escape, copy on click, valid row controls, offline fallback, themes and zoom.'
     );
@@ -188,7 +182,7 @@ void app.whenReady().then(async () => {
         "({focus:document.activeElement?.outerHTML.slice(0,300),tooltips:[...document.querySelectorAll('.github-author-tooltip')].map(t=>t.textContent),calls:window.profileCalls,failed:window.failedProfiles,hasFocus:document.hasFocus()})"
       )
     );
-    await capture('failure');
+    await capture('failure').catch(() => {});
     win.webContents.setZoomFactor(1);
     win.destroy();
     app.exit(1);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { MapPin, Building2, Bell } from 'lucide-react';
 import { ContextMenuItem } from './ui/context-menu';
 import { toast } from './ui/toast';
@@ -6,6 +6,7 @@ import { useRepositorySettings } from '../lib/use-repository-settings';
 import { Avatar, AvatarImage, AvatarFallback } from './ui/avatar';
 import { EntityBadge } from './EntityBadge';
 import { githubAvatarUrl, isGitHubLogin, type GitHubProfile } from '../lib/github-profile';
+import { registerSettled } from '../lib/test-settled';
 
 /** One author identity. Profile details load only after deliberate hover or keyboard focus. */
 export function GitHubAuthor({ login, bot = false, tabIndex }: { login: string; /** GraphQL reported a Bot. */ bot?: boolean; /** -1 keeps it out of the tab order. */ tabIndex?: number }) {
@@ -14,18 +15,38 @@ export function GitHubAuthor({ login, bot = false, tabIndex }: { login: string; 
   const [resolved, setResolved] = useState<{ login: string; profile: GitHubProfile | null } | null>(null);
   const profile = resolved?.login === login ? resolved.profile : null;
   const valid = isGitHubLogin(login);
+  // For the browser checks (lib/test-settled.ts): profile answers not handled yet, and a handled one not yet rendered.
+  const answers = useRef({ waiting: 0, rendering: false });
+  useEffect(
+    () =>
+      registerSettled('github-author', () => {
+        const { waiting, rendering } = answers.current;
+        return waiting ? `${waiting} profile answers are on their way` : rendering ? 'a profile is not rendered yet' : true;
+      }),
+    []
+  );
+  // Any commit after an answer was handled has rendered it.
+  useLayoutEffect(() => {
+    answers.current.rendering = false;
+  });
   useEffect(() => {
     if (!open || !valid) return;
     let cancelled = false;
+    const answer = (next: { login: string; profile: GitHubProfile | null }) => {
+      if (!cancelled) {
+        answers.current.rendering = true;
+        setResolved(next);
+      }
+    };
+    answers.current.waiting++;
     void Promise.resolve()
       .then(() => window.electronAPI.getGitHubProfile(login))
-      .then((value) => {
-        if (!cancelled) {
-          setResolved({ login, profile: value });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setResolved({ login, profile: null });
+      .then(
+        (value) => answer({ login, profile: value }),
+        () => answer({ login, profile: null })
+      )
+      .finally(() => {
+        answers.current.waiting--;
       });
     return () => {
       cancelled = true;

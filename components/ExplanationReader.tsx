@@ -18,6 +18,7 @@ import { useBeforeDiffLayoutChange } from '../lib/use-diff-layout';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
 import { scrollToMovingTarget } from '../lib/diff-layout';
+import { registerSettled } from '../lib/test-settled';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -87,12 +88,13 @@ export function ExplanationReader({
     trackReading();
   }, [review]);
   const navigating = useRef(false);
-  const stopFollowing = useRef(() => {});
+  const stopFollowing = useRef<(() => void) & { active?: () => boolean }>(() => {});
   useEffect(() => {
     if (!active) {
       navigating.current = false;
       stopFollowing.current();
       cancelAnimationFrame(navigationFrame.current);
+      navigationFrame.current = 0;
       cancelAnimationFrame(frame.current);
     }
   }, [active]);
@@ -105,6 +107,20 @@ export function ExplanationReader({
     element.addEventListener('scrollend', settled);
     return () => element.removeEventListener('scrollend', settled);
   }, [reading.node]);
+  // For the browser checks: a section jump has started, its smooth scroll has ended, and its hold has let go.
+  useEffect(
+    () =>
+      registerSettled('explanation-navigation', () =>
+        navigationFrame.current
+          ? 'a section jump is about to start'
+          : navigating.current
+            ? 'a section jump is scrolling'
+            : stopFollowing.current.active?.()
+              ? 'the jump holds its section in place while it renders'
+              : true
+      ),
+    []
+  );
   const [revealed, setRevealed] = useState<number | null>(null);
   useEffect(
     () => () => {
@@ -182,6 +198,7 @@ export function ExplanationReader({
     cancelAnimationFrame(navigationFrame.current);
     const origin = window.document.activeElement;
     navigationFrame.current = requestAnimationFrame(() => {
+      navigationFrame.current = 0;
       const container = reading.node.current;
       const target = container?.querySelector<HTMLElement>(`[data-explanation-section="${index}"]`);
       if (!container || !target) return;
@@ -212,6 +229,7 @@ export function ExplanationReader({
       setRevealed(index);
       cancelAnimationFrame(navigationFrame.current);
       navigationFrame.current = requestAnimationFrame(() => {
+        navigationFrame.current = 0;
         reading.node.current
           ?.querySelector(`[data-explanation-section="${index}"] .explanation-section-code`)
           ?.scrollIntoView({ block: 'nearest' });
