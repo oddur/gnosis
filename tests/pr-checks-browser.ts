@@ -21,6 +21,7 @@ void app.whenReady().then(async () => {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error(
@@ -36,8 +37,17 @@ void app.whenReady().then(async () => {
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
+  /** Resizes the content and waits until the page has the size the window got (a small screen may clamp it). */
+  const resize = async (width: number, height: number) => {
+    win.setContentSize(width, height);
+    const [contentWidth, contentHeight] = win.getContentSize();
+    await wait(`innerWidth===${contentWidth} && innerHeight===${contentHeight}`);
+  };
+  // A shot waits for fonts and for finite animations (a panel opening, a fade) to finish; spinners loop forever.
   const capture = async (name: string) => {
-    await new Promise((r) => setTimeout(r, 180));
+    await wait(
+      "document.fonts.status==='loaded' && document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
     const dir = path.resolve('.impeccable/review/pr-checks');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
@@ -93,8 +103,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.check-row').length===6");
     await js(`window.graphFallbacks=0;window.graphObserver=new MutationObserver(()=>{if(document.body.innerText.includes('Loading graph view'))window.graphFallbacks++});window.graphObserver.observe(document.body,{subtree:true,childList:true,characterData:true})`);
     await click('Graph');
-    await wait("!!document.querySelector('.workflow-host:not([hidden])')");
-    await new Promise((r) => setTimeout(r, 200));
+    // The graph has drawn its jobs; had its code suspended, the fallback would have shown before this.
+    await wait("!!document.querySelector('.workflow-host:not([hidden]) .react-flow__node')");
     assert.equal(await js('window.graphFallbacks'), 0, `The graph view opens without its loading fallback: ${JSON.stringify(await js("({wanted:window.__gnosisPredict.wanted(),summary:window.__gnosisPredict.summary(),visible:document.visibilityState,online:navigator.onLine,focus:document.hasFocus()})"))}`);
     await js('window.graphObserver.disconnect()');
     await click('List');
@@ -200,14 +210,22 @@ void app.whenReady().then(async () => {
     await click('Load log');
     await js("[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes('TypeScript')).click()");
     await wait("document.querySelector('.check-detail-header h2')?.textContent==='TypeScript'");
+    // Record whether the late log ever shows, from now until a later selection has rendered.
+    await js(
+      "window.wrongLogShown=false;window.wrongLogObserver=new MutationObserver(()=>{if(document.querySelector('.check-detail')?.textContent.includes('WRONG JOB LOG'))window.wrongLogShown=true});window.wrongLogObserver.observe(document.body,{subtree:true,childList:true,characterData:true})"
+    );
     await js("window.finishCheckLog({text:'WRONG JOB LOG',truncated:false})");
-    await new Promise((r) => setTimeout(r, 80));
-    assert.ok(!(await js("document.querySelector('.check-detail').textContent.includes('WRONG JOB LOG')")));
     assert.ok(
       await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Re-run failed jobs').disabled")
     );
     await js("[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes('Buildkite')).click()");
     await wait("document.querySelector('.check-detail').textContent.includes('Requirement unknown')");
+    // A later selection has rendered since the late log arrived, so the log had its chance to show.
+    assert.equal(
+      await js('window.wrongLogObserver.disconnect(),window.wrongLogShown'),
+      false,
+      'A late log never shows in another check'
+    );
     assert.ok(!(await js("!!document.querySelector('.check-logs')")));
     // Queue checks shortcut preserves the stack and its source groups.
     await loadWorkbenchPage(win, url + '?checks');
@@ -232,12 +250,10 @@ void app.whenReady().then(async () => {
     await capture('stack-scrolled');
     await js("document.querySelector('.checks-list').scrollTop=0;document.querySelector('.check-detail').scrollTop=0");
     await js("document.documentElement.classList.add('dark')");
-    win.setContentSize(900, 760);
-    await new Promise((r) => setTimeout(r, 150));
+    await resize(900, 760);
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await capture('laptop-dark');
-    win.setContentSize(620, 760);
-    await new Promise((r) => setTimeout(r, 150));
+    await resize(620, 760);
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await capture('narrow-dark');
     // A stale queued list entry must use fresh job state, with a local live clock.
@@ -274,16 +290,16 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.stepDetailCalls'), initialCalls, 'Timer must not request GitHub data');
     // Each tick re-renders only the running step's duration label, not the step list.
     await js('window.__renderCounts={};window.__countRenders=true');
-    await new Promise((resolve) => setTimeout(resolve, 2200));
+    // Two ticks of the step clock (one a second), then read what they rendered.
+    await wait('(window.__renderCounts.CheckStepDuration ?? 0) >= 2');
     const stepRenders = await js<Partial<Record<string, number>>>('window.__countRenders=false;window.__renderCounts');
     assert.ok((stepRenders.CheckStepDuration ?? 0) >= 2, 'The running step duration ticks');
     assert.equal(stepRenders.CheckJobSteps ?? 0, 0, 'Clock ticks do not re-render the step list');
-    win.setContentSize(1280, 800);
+    await resize(1280, 800);
     await capture('running-desktop');
-    win.setContentSize(900, 760);
+    await resize(900, 760);
     await capture('running-laptop');
-    win.setContentSize(620, 1000);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await resize(620, 1000);
     await js("document.querySelector('.check-job-steps').scrollIntoView({block:'end'})");
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     await capture('running-narrow');
@@ -374,6 +390,64 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[role=dialog]').textContent.includes('All reruns requested')");
     assert.deepEqual(await js('window.bulkCalls.map(r=>r.id)'), ['check:21', 'check:22', 'check:22']);
     await click('Done');
+    // Estimates from past runs (lib/check-estimates.ts). Start times are set from the page's clock when the checks
+    // arrive, so no time has to pass: 2 of 8 minutes in reads "~6 min left" for the next minute, 13 minutes in is past
+    // 1.5 × 8, and a queued job only says Queued.
+    await js(`(()=>{
+      const snapshot=[...window.checksFixture.snapshots.values()][0];
+      const repo=new URL(snapshot.url).pathname.split('/').slice(0,3).join('/');
+      const base=snapshot.checks[0];
+      const now=Date.now();
+      const usual=[480000,480000,480000,480000,480000];
+      window.historyReads=[];
+      window.electronAPI.getCheckHistory=async request=>{
+        window.historyReads.push(request);
+        return {77:{checkedAt:now,branch:{'Browser (ubuntu-latest N/5)':usual,'Unit tests':usual,'Package':usual}}};
+      };
+      const actions=(id,name,status,startedAt)=>({...base,id:'check:'+id,databaseId:id,kind:'check',provider:'GitHub Actions',name,status,conclusion:null,
+        startedAt,completedAt:null,url:'https://github.com'+repo+'/actions/runs/500/job/'+id,workflowRun:{id:500,workflowId:77,event:'pull_request'}});
+      window.syncFixture.emit({kind:'checks',url:snapshot.url,value:{...snapshot,checkedAt:Date.now()+10000,checks:[
+        actions(50,'Browser (ubuntu-latest 2/5)','in_progress',new Date(now-120000).toISOString()),
+        actions(51,'Unit tests','in_progress',new Date(now-13*60000).toISOString()),
+        actions(52,'Package','queued',null),
+        {...base,id:'status:53',databaseId:0,kind:'status',provider:'Buildkite',name:'Buildkite / e2e',status:'in_progress',conclusion:null,
+          startedAt:new Date(now-60000).toISOString(),completedAt:null,url:'https://buildkite.com/acme/e2e/builds/1',workflowRun:undefined},
+      ]}});
+    })()`);
+    await wait("document.querySelector('.checks-remaining')?.textContent==='Checks: ~6 min left'");
+    await js(
+      "(()=>{const b=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent.startsWith('Checks'));b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()"
+    );
+    const row = (name: string) =>
+      `[...document.querySelectorAll('.check-row')].find(b=>b.querySelector('strong')?.textContent===${JSON.stringify(name)})`;
+    await wait(`${row('Browser (ubuntu-latest 2/5)')}?.textContent.includes('~6 min left')`);
+    assert.ok(await js(`!!${row('Browser (ubuntu-latest 2/5)')}.querySelector('.check-estimate-bar')`), 'A running job shows its progress bar');
+    assert.ok(
+      await js(`${row('Unit tests')}?.textContent.includes('taking longer than usual (usually 8 min)')`),
+      'A job past 1.5 times its estimate says it is taking longer than usual'
+    );
+    assert.ok(await js(`!${row('Unit tests')}.querySelector('.check-estimate-bar')`));
+    assert.ok(await js(`${row('Package')}?.textContent.includes('Queued') && !${row('Package')}.querySelector('.check-estimate')`), 'A queued job says Queued, with no estimate');
+    assert.ok(!(await js<boolean>(`${row('Package')}.textContent.includes('left')`)), 'A queued job has no countdown');
+    assert.ok(await js(`!${row('Buildkite / e2e')}.querySelector('.check-estimate')`), 'An external status has no estimate');
+    // The detail shows the same estimate.
+    await js(`${row('Browser (ubuntu-latest 2/5)')}.click()`);
+    await wait("document.querySelector('.check-detail-header h2')?.textContent==='Browser (ubuntu-latest 2/5)'");
+    await wait("document.querySelector('.check-detail-header .check-estimate')?.textContent==='~6 min left'");
+    // A status clock tick re-renders the estimate without asking for history again.
+    const reads = await js<number>('window.historyReads.length');
+    assert.ok(reads >= 1);
+    await js("window.__renderCounts={};window.__countRenders=true;window.dispatchEvent(new Event('focus'))");
+    await wait('(window.__renderCounts.CheckEstimate ?? 0) > 0');
+    await js('window.__countRenders=false');
+    assert.equal(await js('window.historyReads.length'), reads, 'Clock ticks never read history');
+    await capture('estimates-light');
+    await js("document.documentElement.classList.add('dark')");
+    await resize(620, 900);
+    assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
+    await capture('estimates-narrow-dark');
+    await js("document.documentElement.classList.remove('dark')");
+    await resize(1280, 800);
     console.log('PR Checks browser checks passed');
     win.destroy();
     app.exit(0);

@@ -92,12 +92,19 @@ export function diffLineAnchorTop(scroller: HTMLElement, block: HTMLElement, anc
 }
 
 /** Keep `scroller` at the position `resolve` returns while diffs re-render and virtualized rows re-measure.
- * The reader's next wheel, pointer or key press hands scrolling back to them. Returns a function that stops. */
-export function followScrollAnchor(scroller: HTMLElement, resolve: () => number | undefined, duration = 1000) {
+ * The reader's next wheel, pointer or key press hands scrolling back to them. Returns a function that stops; its
+ * `active()` says whether it still follows. */
+export function followScrollAnchor(
+  scroller: HTMLElement,
+  resolve: () => number | undefined,
+  duration = 1000
+): (() => void) & { active: () => boolean } {
   const until = performance.now() + duration;
   const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
   let frame = 0;
+  let stopped = false;
   const stop = () => {
+    stopped = true;
     cancelAnimationFrame(frame);
     clearTimeout(listen);
     for (const type of inputs) scroller.removeEventListener(type, stop);
@@ -119,7 +126,7 @@ export function followScrollAnchor(scroller: HTMLElement, resolve: () => number 
     for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
   });
   frame = requestAnimationFrame(step);
-  return stop;
+  return Object.assign(stop, { active: () => !stopped && performance.now() <= until && scroller.isConnected });
 }
 
 /** Hold a scroll target in place for `duration` ms while content around it renders. Corrections run in a
@@ -162,7 +169,8 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
   for (const child of scroller.children) observer.observe(child);
   scroller.addEventListener('scroll', check, { passive: true });
   for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
-  return stop;
+  /** Whether the hold still corrects the position. */
+  return Object.assign(stop, { active: () => !stopped });
 }
 
 /** Scroll to a target that can move while lazily drawn content changes height on the way. A destination computed
@@ -170,7 +178,7 @@ export function holdScrollTarget(scroller: HTMLElement, resolve: () => number | 
  * help: that content is below the anchor. So when the scroll ends it is put on the target itself, which is then
  * held for `settle` ms while what it landed on renders (#288). Aiming the smooth scroll again as the target moves
  * restarts its easing every frame, so it crawls. The reader's wheel, pointer or key press, or the returned
- * function, stops it. */
+ * function, stops it; its `active()` says whether the scroll or the hold after it is still going. */
 export function scrollToMovingTarget(
   scroller: HTMLElement,
   resolve: () => number | undefined,
@@ -179,9 +187,13 @@ export function scrollToMovingTarget(
   const clamp = (top: number) => Math.max(0, Math.min(top, scroller.scrollHeight - scroller.clientHeight));
   const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
   let stopped = false;
-  let hold: (() => void) | undefined;
+  let hold: ReturnType<typeof holdScrollTarget> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined = undefined;
+  /** A smooth scroll is on its way and has not landed. */
+  let scrolling = false;
+  const active = () => !stopped && (scrolling || !!hold?.active());
   const detach = () => {
+    scrolling = false;
     clearTimeout(timer);
     scroller.removeEventListener('scrollend', land);
     for (const type of inputs) scroller.removeEventListener(type, stop);
@@ -205,19 +217,20 @@ export function scrollToMovingTarget(
     hold = holdScrollTarget(scroller, resolve, settle);
   }
   const first = resolve();
-  if (first === undefined) return stop;
+  if (first === undefined) return Object.assign(stop, { active });
   const destination = clamp(first);
   // A smooth scroll that has nowhere to go never ends with scrollend.
   if (!smooth || Math.abs(destination - scroller.scrollTop) <= 1) {
     scroller.scrollTo({ top: destination, behavior: 'instant' });
     land();
-    return stop;
+    return Object.assign(stop, { active });
   }
   scroller.scrollTo({ top: destination, behavior: 'smooth' });
+  scrolling = true;
   scroller.addEventListener('scrollend', land);
   for (const type of inputs) scroller.addEventListener(type, stop, { passive: true });
   timer = setTimeout(stop, limit);
-  return stop;
+  return Object.assign(stop, { active });
 }
 
 /**

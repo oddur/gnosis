@@ -1,6 +1,6 @@
 import { loadWorkbenchPage } from './workbench-ready';
 import assert from 'node:assert/strict';
-import { app, BrowserWindow, clipboard } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 void app.whenReady().then(async () => {
@@ -10,7 +10,6 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { backgroundThrottling: false, partition: `chat-fixture-${Date.now()}` },
   });
-  const previousClipboard = clipboard.readText();
   // Renderer errors explain a failure that only shows as a timeout.
   win.webContents.on('console-message', ({ level, message }) => {
     if (level === 'error') console.error('[renderer]', message);
@@ -19,6 +18,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string, tries = 200) => {
     for (let i = 0; i < tries; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 25));
     }
     throw Error(`Timed out: ${code}\n${await js<string>('document.body.innerText')}`);
@@ -53,9 +53,12 @@ void app.whenReady().then(async () => {
     fs.writeFileSync(path.join(shots, name + '.png'), png);
     if (printShots) console.log(`CHATSHOT ${name} ${png.toString('base64')}`);
   };
+  /** Fonts loaded and nothing animating: what a screenshot shows is what stays. */
+  const still =
+    "document.fonts.status==='loaded' && document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)";
   const capture = async (name: string) => {
     await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 250));
+    await wait(still);
     if (!(await js("!!document.querySelector('#chat-surface')"))) {
       save(name, (await win.webContents.capturePage()).toPNG());
       return;
@@ -92,6 +95,19 @@ void app.whenReady().then(async () => {
       const range=document.createRange();range.selectNodeContents(line);const s=getSelection();s.removeAllRanges();s.addRange(range);
       document.dispatchEvent(new Event('selectionchange'));return true})()`);
   const finish = (text: string) => js(`window.chatFixture.finish(${JSON.stringify(text)})`);
+  /**
+   * True once the message scroller has handled the transcript's current height. The scroller reacts to a resize in the
+   * animation frame after its ResizeObserver fires; this probe's observer is created later, so its callback and frame
+   * run after the scroller's. The first call installs the probe.
+   */
+  const scrollerHandled = `(()=>{const c=document.querySelector('[data-slot=message-scroller-content]');if(!c)return false;
+    const p=window.scrollerProbe;if(!p||p.element!==c){p?.observer.disconnect();const probe={element:c,height:-1};
+    probe.observer=new ResizeObserver(()=>requestAnimationFrame(()=>{probe.height=c.getBoundingClientRect().height}));
+    probe.observer.observe(c);window.scrollerProbe=probe;return false}
+    return p.height===c.getBoundingClientRect().height})()`;
+  /** The scroller's latest message holds `text`, and the scroller has handled its height. */
+  const latestHandled = (text: string) =>
+    `[...document.querySelectorAll('.chat-message-body')].at(-1)?.textContent.includes(${JSON.stringify(text)}) && ${scrollerHandled}`;
   try {
     await loadWorkbenchPage(win, new URL('/tests/fixtures/chat.html', process.env.GNOSIS_WORKBENCH_URL).href);
     win.webContents.debugger.attach('1.3');
@@ -350,10 +366,13 @@ void app.whenReady().then(async () => {
       "document.querySelector('.chat-selection-chip [data-slot=attachment-title]')?.textContent==='queue.ts · L41'"
     );
     assert.equal(await js("document.querySelector('textarea').value"), 'What happens if a worker stops?');
+    // The page's clipboard write is recorded, not sent to the system clipboard: its write resolves before the
+    // browser process has updated the system pasteboard (macOS CI read '' there), and the suite must not depend on
+    // the machine's clipboard. "Answer copied" shows once the app's write has resolved.
+    await js('window.copiedTexts=[];navigator.clipboard.writeText=async text=>{window.copiedTexts.push(text)};void 0');
     await click('Copy answer');
     await wait('!!document.querySelector(\'[aria-label="Answer copied"]\')');
-    // Windows exposes native CRLF line endings through the system clipboard.
-    assert.equal(clipboard.readText().replace(/\r\n/g, '\n'), answer);
+    assert.deepEqual(await js('window.copiedTexts'), [answer]);
     await click('Send question');
     assert.match(
       await js<string>('window.chatFixture.requests[1].question'),
@@ -397,7 +416,7 @@ void app.whenReady().then(async () => {
     await capture('trace-live-tools-dark');
     await js("document.documentElement.classList.remove('dark')");
     await wait("document.querySelectorAll('[data-slot=message-scroller-item]').length===4");
-    await new Promise((r) => setTimeout(r, 300));
+    await wait(scrollerHandled);
     const anchor = await js<number>(
       "(()=>{const v=document.querySelector('[data-slot=message-scroller-viewport]');const q=document.querySelectorAll('[data-slot=message-scroller-item]')[2];return q.getBoundingClientRect().top-v.getBoundingClientRect().top})()"
     );
@@ -409,14 +428,14 @@ void app.whenReady().then(async () => {
           (_, i) => `**Recovery step ${i + 1}.** The coordinator waits for the worker before dispatching more work.`
         ).join('\n\n')
     );
-    await new Promise((r) => setTimeout(r, 350));
+    await wait(latestHandled('Recovery step 30.'));
     await js(
       "(()=>{const v=document.querySelector('[data-slot=message-scroller-viewport]');v.dispatchEvent(new WheelEvent('wheel',{bubbles:true,deltaY:-300}));v.scrollTop=0;v.dispatchEvent(new Event('scroll'))})()"
     );
-    await new Promise((r) => setTimeout(r, 100));
     const top = await js<number>("document.querySelector('[data-slot=message-scroller-viewport]').scrollTop");
     await emit('\n\nMore details arrive while you read.');
-    await new Promise((r) => setTimeout(r, 200));
+    // Had the scroller followed the text, it would have scrolled by the time it handled the longer answer.
+    await wait(latestHandled('More details arrive while you read.'));
     assert.ok(
       Math.abs((await js<number>("document.querySelector('[data-slot=message-scroller-viewport]').scrollTop")) - top) <
         5,
@@ -589,7 +608,8 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.chat-trace[data-streaming]')");
     // Measure the actual review composition, not just a standalone chat panel.
     const fullCapture = async (name: string) => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+      await js('document.fonts.ready');
+      await wait(still);
       save(name, (await win.webContents.capturePage()).toPNG());
     };
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
@@ -972,12 +992,10 @@ void app.whenReady().then(async () => {
     console.log(
       'Chat passed: anchored turns, manual reading during streaming, jump to latest, copy, Stop/retry, quoted code, draft isolation, narrow dark layout.'
     );
-    clipboard.writeText(previousClipboard);
     app.exit(0);
   } catch (error) {
     console.error(error);
     await capture('failure');
-    clipboard.writeText(previousClipboard);
     app.exit(1);
   }
 });

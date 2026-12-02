@@ -88,6 +88,7 @@ import { Button } from './ui/button';
 import { timeAgo } from '../lib/utils';
 import { settledObserver } from '../lib/resize-activity';
 import { countRender } from '../lib/render-count';
+import { registerSettled } from '../lib/test-settled';
 import { useElapsedNow } from '../lib/status-clock';
 
 let rememberedGrouping: WorkflowGrouping | undefined;
@@ -742,6 +743,11 @@ export function WorkflowGraphView({
   const [graphError, setGraphError] = useState('');
   const error = runError || graphError;
   const [loadingRuns, setLoadingRuns] = useState(false);
+  // For the browser checks: graph and run reads not answered yet, and a live answer whose render has not committed.
+  const graphAnswers = useRef({ waiting: 0, rendering: false });
+  useLayoutEffect(() => {
+    graphAnswers.current.rendering = false;
+  });
   const [loadingGraph, setLoadingGraph] = useState(false);
   const [retry, setRetry] = useState(0);
   const requests = useRef({ runs: refreshNonce, graph: refreshNonce, retry: 0, graphRetry: 0 });
@@ -775,6 +781,7 @@ export function WorkflowGraphView({
         setRunId((current) => (value.runs.some((r) => r.id === current) ? current : preferredWorkflow(value.runs)?.id));
       }
     };
+    graphAnswers.current.waiting++;
     void (async () => {
       const saved = await window.electronAPI.getWorkflowRuns(target, { cachedOnly: true });
       apply(saved);
@@ -784,7 +791,12 @@ export function WorkflowGraphView({
         if (live) setRunError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
-        if (live) setLoadingRuns(false);
+        graphAnswers.current.waiting--;
+        if (live) {
+          // Loading was on, so this always renders; the commit clears the mark.
+          graphAnswers.current.rendering = true;
+          setLoadingRuns(false);
+        }
       });
     return () => {
       live = false;
@@ -852,9 +864,12 @@ export function WorkflowGraphView({
       while (preparedGraphs.current.size > 12)
         preparedGraphs.current.delete(preparedGraphs.current.keys().next().value as string);
     }
-    setGraph((current) =>
-      current?.key === key && current.value.checkedAt > value.checkedAt ? current : { key, value }
-    );
+    setGraph((current) => {
+      if (current?.key === key && current.value.checkedAt > value.checkedAt) return current;
+      // A new graph renders; the commit clears the mark (for the browser checks).
+      graphAnswers.current.rendering = true;
+      return { key, value };
+    });
   };
   // Network refresh follows check freshness and explicit refresh, never canvas navigation.
   useEffect(() => {
@@ -867,6 +882,7 @@ export function WorkflowGraphView({
     requests.current.graph = refreshNonce;
     setLoadingGraph(true);
     setGraphError('');
+    graphAnswers.current.waiting++;
     void (async () => {
       const saved = await window.electronAPI.getWorkflowGraph(request.input, { cachedOnly: true });
       if (isLive()) applyGraph(saved, request);
@@ -884,7 +900,12 @@ export function WorkflowGraphView({
         if (isLive()) setGraphError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
-        if (isLive()) setLoadingGraph(false);
+        graphAnswers.current.waiting--;
+        if (isLive()) {
+          // Loading was on, so this always renders; the commit clears the mark.
+          graphAnswers.current.rendering = true;
+          setLoadingGraph(false);
+        }
       });
     return () => {
       lifecycle.abort();
@@ -898,6 +919,7 @@ export function WorkflowGraphView({
     if (!active || previous.graphKey !== request.graphKey || previous.viewKey === request.viewKey || !run) return;
     let live = true;
     setGraphError('');
+    graphAnswers.current.waiting++;
     void window.electronAPI
       .getWorkflowGraph(request.input, { cachedOnly: true })
       .then((value) => {
@@ -907,6 +929,9 @@ export function WorkflowGraphView({
       })
       .catch((e: unknown) => {
         if (live) setGraphError(e instanceof Error ? e.message : String(e));
+      })
+      .finally(() => {
+        graphAnswers.current.waiting--;
       });
     return () => {
       live = false;
@@ -914,16 +939,48 @@ export function WorkflowGraphView({
   }, [graphKey, viewKey, active]);
   const canvas = useRef<HTMLDivElement>(null);
   const [canvasSize, setCanvasSize] = useState('');
+  /** The canvas size the ResizeObserver last reported, for the browser checks: canvasSize once it has rendered. */
+  const observedSize = useRef('');
+  /** The size the graph fits in (canvasBounds: the canvas less an overlaid check detail), so the fit follows it too. */
+  const [fitSize, setFitSize] = useState('');
   useEffect(() => {
-    if (!canvas.current) return;
+    const element = canvas.current;
+    if (!element) return;
     // The graph re-fits to the canvas once a window resize settles, not on every step of the drag.
+    // State changes wait for the next frame, outside the observer's delivery: a render they start can resize an observed
+    // element, and inside the delivery that is a ResizeObserver loop error. Unchanged sizes change nothing.
+    let frame = 0;
+    const update = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const size = observedSize.current;
+        if (size) setCanvasSize((previous) => (previous === size ? previous : size));
+        const bounds = canvasBounds();
+        const fit = bounds ? `${bounds.width}x${bounds.height}` : '';
+        if (fit) setFitSize((previous) => (previous === fit ? previous : fit));
+      });
+    };
     const observer = settledObserver((entries) => {
-      const entry = entries[entries.length - 1];
-      if (entry.contentRect.width > 0 && entry.contentRect.height > 0)
-        setCanvasSize(`${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`);
+      const entry = entries.find((item) => item.target === element);
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0)
+        observedSize.current = `${Math.round(entry.contentRect.width)}x${Math.round(entry.contentRect.height)}`;
+      update();
     });
-    observer.observe(canvas.current);
-    return () => observer.disconnect();
+    observer.observe(element);
+    // The check detail can overlay the canvas. Its width follows the panes (min(460px, 100%)), not its content, so the
+    // panes are observed rather than the detail: the detail's box changes with React Flow's own render in the same frame,
+    // and observing it was a ResizeObserver loop error. It opens and closes by a class on the panes and its `hidden`.
+    const panes = element.closest('.checks-panes');
+    if (panes) observer.observe(panes);
+    const toggles = new MutationObserver(update);
+    if (panes) toggles.observe(panes, { attributes: true, attributeFilter: ['class'] });
+    const detail = panes?.querySelector('.check-detail');
+    if (detail) toggles.observe(detail, { attributes: true, attributeFilter: ['hidden'] });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      toggles.disconnect();
+    };
   }, []);
   const [flow, setFlow] = useState<ReactFlowInstance<JobNode>>();
   const selectedNode = graph?.nodes.find((node) => selectedId && node.jobs.some((job) => job.checkId === selectedId));
@@ -958,6 +1015,8 @@ export function WorkflowGraphView({
     );
   };
   const fitted = useRef('');
+  /** The canvas size the last fit used, as its key spells it. */
+  const fittedBounds = useRef('');
   const fittedGraph = useRef('');
   const canvasBounds = () => {
     const bounds = canvas.current?.getBoundingClientRect();
@@ -982,9 +1041,37 @@ export function WorkflowGraphView({
       fittedGraph.current !== graphKey &&
       (session.viewports?.[viewportKey] ?? (session.viewportKey === viewportKey ? session.viewport : undefined));
     fitted.current = key;
+    fittedBounds.current = `${bounds.width}x${bounds.height}`;
     fittedGraph.current = graphKey;
     void flow.setViewport(restore || readableWorkflowViewport(viewportGraph ?? graph, bounds.width, bounds.height));
-  }, [flow, topology, graphKey, canvasSize, anchorId, graph?.focus?.id, active]);
+  }, [flow, topology, graphKey, canvasSize, fitSize, anchorId, graph?.focus?.id, active]);
+  // For the browser checks (lib/test-settled.ts): the viewport is placed for this graph at the canvas's current size,
+  // React Flow draws that viewport, and every node is measured.
+  const placed = useRef<() => true | string>(() => true);
+  placed.current = () => {
+    const element = canvas.current;
+    if (!active || !element?.isConnected || !element.checkVisibility()) return true;
+    const answers = graphAnswers.current;
+    if (answers.waiting) return `${answers.waiting} graph answers are on their way`;
+    if (answers.rendering) return 'a graph answer is not rendered yet';
+    if (!flow || !graph || !topology) return 'the graph is not laid out yet';
+    // A size the ResizeObserver reported that has not rendered yet.
+    if (canvasSize !== observedSize.current)
+      return `the canvas is ${observedSize.current}, the graph was laid out for ${canvasSize || 'no size'}`;
+    const bounds = canvasBounds();
+    const live = bounds ? `${bounds.width}x${bounds.height}` : '';
+    if (live !== fittedBounds.current) return `the graph fits ${live || 'no size'}, the last fit used ${fittedBounds.current || 'none'}`;
+    const key = `${viewportKey}:${fittedBounds.current}:${anchorId ?? ''}`;
+    if (fitted.current !== key) return `the viewport is placed for ${fitted.current || 'nothing'}, not ${key}`;
+    const { x, y, zoom } = flow.getViewport();
+    const shown = element.querySelector<HTMLElement>('.react-flow__viewport')?.style.transform ?? '';
+    const [sx, sy, sz] = (/translate\(([-\d.e]+)px,\s*([-\d.e]+)px\)\s*scale\(([-\d.e]+)\)/.exec(shown) ?? []).slice(1).map(Number);
+    if (!(Math.abs(sx - x) < 0.01 && Math.abs(sy - y) < 0.01 && Math.abs(sz - zoom) < 0.0001))
+      return `the viewport shows '${shown}', not ${x},${y} at ${zoom}`;
+    const unmeasured = [...element.querySelectorAll<HTMLElement>('.react-flow__node')].filter((n) => n.style.visibility === 'hidden').length;
+    return unmeasured ? `${unmeasured} nodes are not measured yet` : true;
+  };
+  useEffect(() => registerSettled('workflow-graph', () => placed.current()), []);
   const displayed = useMemo(
     () =>
       graph?.nodes.map((n) => ({

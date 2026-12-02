@@ -56,7 +56,7 @@ void test('the writer repairs broken JSON without a second model call', async (t
   const generate = t.mock.method(getProvider('codex'), 'generate', () => Promise.resolve(partlyEscapedCode));
   const slide = await generateSlide({ providerName: 'codex', model: DEFAULT_CODEX_MODEL, topicContext: 'Selected patch' });
   assert.equal(slide.title, 'Boot checks for the published Rust and Node images');
-  assert.equal(slide.inlineExplanations?.[0].code, 'CMD ["node", "--version"]');
+  assert.equal((slide as { inlineExplanations?: { code: string }[] }).inlineExplanations?.[0].code, 'CMD ["node", "--version"]');
   assert.equal(generate.mock.calls.length, 1);
 });
 

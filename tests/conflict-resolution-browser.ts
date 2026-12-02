@@ -5,6 +5,7 @@ import { blockFingerprints } from '../lib/conflict-stats';
 import { typeCheckKey } from '../lib/conflict-verify';
 import { parsePatchFiles } from '@pierre/diffs';
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { app, BrowserWindow } from 'electron';
 app.disableHardwareAcceleration();
 import { execFileSync } from 'node:child_process';
@@ -28,9 +29,27 @@ void app.whenReady().then(async () => {
     (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => {
       throw new Error(`${error instanceof Error ? error.message : String(error)}\n${code.slice(0, 400)}`);
     });
+  // The runner kills a suite at its time limit without a word (macOS run 46302334408 stopped here after 300 s with no
+  // output). Shortly before that, say what it was waiting on, how long the suite has run, and what the page shows.
+  const started = Date.now();
+  let waitingOn = 'loading the fixture';
+  const suiteLimit = Number(process.env.GNOSIS_SUITE_LIMIT_MS);
+  if (suiteLimit > 20_000)
+    setTimeout(() => {
+      void win.webContents
+        .executeJavaScript(
+          "JSON.stringify({focus:document.activeElement?.outerHTML.slice(0,300),text:document.body.innerText.slice(0,3000)})"
+        )
+        .catch((error: unknown) => String(error))
+        .then((page) =>
+          console.error(`Still running after ${Math.round((Date.now() - started) / 1000)}s, waiting on: ${waitingOn}\n${page}`)
+        );
+    }, suiteLimit - 15_000).unref();
   const wait = async (code: string) => {
+    waitingOn = code.slice(0, 400);
     for (let n = 0; n < 400; n++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((r) => setTimeout(r, 30));
     }
     throw Error(
@@ -66,6 +85,7 @@ void app.whenReady().then(async () => {
   };
   const click = async (label: string) => {
     if (RESET_ITEMS.includes(label) && !(await js<boolean>(`!!(${visibleButton(label)})`))) {
+      // timing-ok: poll
       for (let n = 0; n < 200 && !(await resetItem(label)); n++) await new Promise((r) => setTimeout(r, 30));
       // Found and clicked in one step, reopening the menu if it closed. An item can leave between two steps: an
       // autosave changes the draft, its verdict key with it, and until that check is back the reset point is the
@@ -81,7 +101,27 @@ void app.whenReady().then(async () => {
   };
   const exists = (label: string) =>
     RESET_ITEMS.includes(label) ? resetItem(label) : js<boolean>(`!!(${visibleButton(label)})`);
+  /**
+   * Keys go in through the debugger; its keyup reaches the page after the keydown's handlers have run, and React
+   * renders a key's update before the event returns. The page counts keyups, so a press is over once the count moves.
+   */
+  const keyUps = () =>
+    js<number>("window.testKeyUps ?? (window.testKeyUps=0, addEventListener('keyup',()=>{window.testKeyUps++},true), 0)");
+  const keyHandled = (before: number) => wait(`window.testKeyUps>${before}`);
+  /** Polls `read` until it gives `expected` (or matches it), for a result a key or click sets off in a later frame. */
+  const until = async <T,>(read: () => Promise<T>, expected: T | RegExp, message?: string) => {
+    const matches = (value: unknown) =>
+      expected instanceof RegExp ? expected.test(String(value)) : isDeepStrictEqual(value, expected);
+    for (let n = 0; n < 400; n++) {
+      if (matches(await read())) return;
+      // timing-ok: poll
+      await new Promise((r) => setTimeout(r, 30));
+    }
+    if (expected instanceof RegExp) assert.match(String(await read()), expected, message);
+    else assert.deepEqual(await read(), expected, message);
+  };
   const key = async (value: string) => {
+    const before = await keyUps();
     const named: Record<string, [string, number]> = { Enter: ['Enter', 13], Escape: ['Escape', 27], ' ': ['Space', 32] };
     const [code, vk] = named[value] ?? [
       /\d/.test(value) ? `Digit${value}` : `Key${value.toUpperCase()}`,
@@ -100,13 +140,14 @@ void app.whenReady().then(async () => {
       code,
       windowsVirtualKeyCode: vk,
     });
-    await new Promise((r) => setTimeout(r, 150));
+    await keyHandled(before);
   };
   const publishes = () => js<number>("window.conflictCalls.filter(r=>r.kind==='publish').length");
   /** Cmd+Enter on macOS, Ctrl+Enter elsewhere: the one key that presses a focused Push button. */
   const modEnter = async (modifier?: 'meta' | 'ctrl') => {
     const mac = await js<boolean>("window.electronAPI.platform==='darwin'");
     const modifiers = (modifier ?? (mac ? 'meta' : 'ctrl')) === 'meta' ? 4 : 2;
+    const before = await keyUps();
     for (const type of ['keyDown', 'keyUp'] as const)
       await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
         type,
@@ -116,7 +157,7 @@ void app.whenReady().then(async () => {
         modifiers,
         ...(type === 'keyDown' ? { text: '\r' } : {}),
       });
-    await new Promise((r) => setTimeout(r, 150));
+    await keyHandled(before);
   };
   /** The confirmation's groups (#445 item 12): each one's count and whether it is open. */
   const confirmGroupsShown = () =>
@@ -131,7 +172,10 @@ void app.whenReady().then(async () => {
   const printed = (process.env.GNOSIS_CONFLICT_SHOTS ?? '').split(',').filter((prefix) => prefix && prefix !== '1');
   const capture = async (name: string) => {
     await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
+    // Nothing mid-transition (looping spinners aside), so the shot shows the state it is named for.
+    await wait(
+      "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+    );
     fs.mkdirSync(dir, { recursive: true });
     const png = (await win.webContents.capturePage()).toPNG();
     fs.writeFileSync(path.join(dir, `${name}.png`), png);
@@ -149,6 +193,7 @@ void app.whenReady().then(async () => {
     const layout = `JSON.stringify([innerWidth,innerHeight,...[...document.querySelectorAll('.conflict-workspace,.restack-review,.app-toast')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})])`;
     let last = await js<string>(layout);
     for (let same = 0, n = 0; same < 3 && n < 200; n++) {
+      // timing-ok: poll
       await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
       const next = await js<string>(layout);
       same = next === last ? same + 1 : 0;
@@ -241,7 +286,7 @@ void app.whenReady().then(async () => {
       window.electronAPI.onConflictTypeCheckChanged=cb=>{window.typeCheckListeners.push(cb);return()=>{window.typeCheckListeners=window.typeCheckListeners.filter(x=>x!==cb);};};
       window.electronAPI.conflictResolution=async req=>{
         window.conflictCalls.push(req);const s=window.conflictFixture;
-        if(req.kind==='open'){if(window.failOpen)throw Error(window.failOpen);if(window.slowOpen)await new Promise(r=>setTimeout(r,window.slowOpen));return {session:structuredClone(s)};}
+        if(req.kind==='open'){if(window.failOpen)throw Error(window.failOpen);if(window.slowOpen)/* timing-ok: latency */await new Promise(r=>setTimeout(r,window.slowOpen));return {session:structuredClone(s)};}
         // As the service does: a save from an earlier version lands while its file is the one it started from.
         if(['save','edit-file','undo-edit-file','accept-edit-file'].includes(req.kind)&&req.base!==undefined){if(s.status==='published')throw Error(window.refusals.pushed);if(req.version>s.version)throw Error(window.stale);const f=s.files.find(f=>f.path===req.path);if(!f)throw Error(window.refusals.left);const r=window.rev(f);if(r!==req.base)throw Error(r.split('.')[0]===req.base.split('.')[0]?window.refusals.changed:window.refusals.conflicts);}
         else if(req.version!==s.version)throw Error('The saved resolution changed. Reopen the workspace before continuing.');
@@ -450,10 +495,10 @@ void app.whenReady().then(async () => {
         button: 'left',
         clickCount: 1,
       });
-    // The toast leaving shows the click was handled. Then a short window for a close the click might set off late: the
-    // workspace must still be there after it (a negative check, so it waits on time).
+    // The toast leaving shows the click was handled. A close it set off would save the draft first, which the workspace
+    // reports as not settled; once it has settled, the workspace must still be there.
     await wait("!document.querySelector('.app-toast')");
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.ok(
       await js("!!document.querySelector('.conflict-workspace')"),
       'Dismissing a notification must not close Resolve conflicts'
@@ -499,9 +544,9 @@ void app.whenReady().then(async () => {
     // Keyboard: J/K move between conflicts, 1/2/3 keep a side, and each choice leaves a note with Undo.
     await js(`${block(0)}.focus()`);
     await key('j');
-    assert.equal(await activeBlock(), '1');
+    await until(() => activeBlock(), '1');
     await key('k');
-    assert.equal(await activeBlock(), '0');
+    await until(() => activeBlock(), '0');
     await key('1');
     await wait(`${block(0)}?.dataset.state==='kept'`);
     assert.match(await js<string>(`${block(0)}.querySelector('.conflict-kept').textContent`), /Kept PR change·Undo/);
@@ -881,20 +926,20 @@ void app.whenReady().then(async () => {
     await js('delete window.conflictFixture.dependents');
     await js("document.querySelector('.conflict-confirm .step-card-body').focus()");
     await key('Enter');
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 0, 'Enter alone never pushes');
     // Nor in the message, which sits in the bar beside Push (#445 distill).
     await js("document.querySelector('.conflict-confirm-message input').focus()");
     await key('Enter');
     await modEnter();
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 0, 'Enter or Cmd+Enter in the message never pushes');
     // Not on the Push button either: Enter and Space do nothing there, and neither does the wrong modifier.
     await pushButton();
     await key('Enter');
     await key(' ');
     await modEnter(await js<boolean>("window.electronAPI.platform==='darwin'") ? 'ctrl' : 'meta');
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 0, 'Only a click or Cmd+Enter on Push pushes');
     assert.equal(
       await js(`(${visibleButton('Push merge commit')}).getAttribute('aria-keyshortcuts')`),
@@ -927,7 +972,7 @@ void app.whenReady().then(async () => {
       await js<string>("[...document.querySelectorAll('.conflict-error > div > p')].map(p=>p.textContent).join(' ')"),
       /rejected|Git could not|stale info/
     );
-    await new Promise((r) => setTimeout(r, 400));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 1, 'A failed push is never replayed');
     assert.ok(await js(`(${visibleButton('Push merge commit')}).disabled`));
     await captureAll('push-failed');
@@ -1144,7 +1189,6 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.restack-review [aria-current=step]')?.dataset.step==='push'");
     assert.equal(await js("document.querySelectorAll('.restack-confirm li').length"), 2);
     await key('Enter');
-    await new Promise((r) => setTimeout(r, 300));
     assert.equal(await calls('restack-publish'), 0, 'Enter alone never pushes');
     await captureAll('restack-confirm');
     await click('Push 2 PR updates');
@@ -1508,7 +1552,7 @@ void app.whenReady().then(async () => {
     // File shortcuts pause in the confirmation, and Enter never pushes.
     await key('m');
     await key('Enter');
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 2, 'Neither shortcuts nor Enter push');
     // Escape cancels the workspace without pushing; the draft stays saved locally.
     await key('Escape');
@@ -1824,7 +1868,7 @@ void app.whenReady().then(async () => {
     // J and K visit both conflicts that need you: the one to decide and the one to check.
     await js(`${block(0)}.focus()`);
     await key('j');
-    assert.equal(await activeBlock(), '1');
+    await until(() => activeBlock(), '1');
     await captureAll('buckets-check');
 
     // Compare with: PR · main · both (#445 item 9). In every mode the Decide and the Check card stay on screen, under
@@ -1871,6 +1915,7 @@ void app.whenReady().then(async () => {
       js<string[]>(
         `[...document.querySelectorAll('.conflict-compare-diff[data-compare=${mode}] diffs-container')].flatMap(h=>[...(h.shadowRoot?.querySelectorAll('[data-line][data-conflict-label]')??[])]).map(r=>r.dataset.conflictSide+' '+r.dataset.conflictLabel)`
       );
+    // timing-ok: poll
     for (let n = 0; n < 200 && (await namedSides('pr')).length < 2; n++) await new Promise((r) => setTimeout(r, 30));
     assert.deepEqual((await namedSides('pr')).slice(0, 2), ['pr PR', 'base main']);
     // Lines revealed in PR survive a round trip through main and both (#486): each mode keeps its reveals for the
@@ -1923,6 +1968,7 @@ void app.whenReady().then(async () => {
       'The legend keeps its order and tints in every mode'
     );
     // Against main the diff shows main's lines first; they keep main's tint and name, the PR's keep the PR's.
+    // timing-ok: poll
     for (let n = 0; n < 200 && (await namedSides('main')).length < 2; n++) await new Promise((r) => setTimeout(r, 30));
     assert.deepEqual((await namedSides('main')).slice(0, 2), ['base main', 'pr PR']);
     // Main keeps its own reveals across a round trip too (#486), apart from PR's: they are lines of another version.
@@ -1945,7 +1991,7 @@ void app.whenReady().then(async () => {
     // J and K still visit both.
     await js(`${block(0)}.focus()`);
     await key('j');
-    assert.equal(await activeBlock(), '1');
+    await until(() => activeBlock(), '1');
     await captureAll('compare-main');
     // both: per conflict the PR side, main's side and the result, with the card under them. Nothing is chosen in the
     // Decide conflict, so it has no result row that could pass for one.
@@ -1978,7 +2024,7 @@ void app.whenReady().then(async () => {
     assert.match(await rowText(1, 'result'), /return 3;/);
     await js(`${block(0)}.focus()`);
     await key('j');
-    assert.equal(await activeBlock(), '1', 'J and K visit the cards in both too');
+    await until(() => activeBlock(), '1', 'J and K visit the cards in both too');
     await captureAll('compare-both');
     // The choice is remembered for the session: across files, and when the view closes and opens again.
     await js("[...document.querySelectorAll('.conflict-files button')].find(b=>b.querySelector('span').textContent==='src/imports.ts').click()");
@@ -2140,7 +2186,10 @@ void app.whenReady().then(async () => {
       for (const theme of ['light', 'dark']) {
         await js(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);
         await js('document.fonts.ready');
-        await new Promise((r) => setTimeout(r, 300));
+        // Nothing mid-transition (looping spinners aside), so the shot shows the state it is named for.
+        await wait(
+          "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+        );
         console.log(`CONFLICTSHOT keymap-legend-${theme} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
       }
     await js("document.documentElement.classList.remove('dark')");
@@ -2149,7 +2198,7 @@ void app.whenReady().then(async () => {
     // A on a conflict with no proposal changes nothing and says why.
     const draft = () => js<string>("document.querySelector('.conflict-workspace') && window.conflictFixture.files[0].result");
     await key('a');
-    assert.equal(await js(`${block(0)}.dataset.state`), 'open');
+    await until(() => js(`${block(0)}.dataset.state`), 'open');
     assert.match(await footerSays(), /no proposal that needs you/);
     // U is the card's Undo: the Check proposal goes, and the conflict waits in Decide with Use the proposal.
     assert.equal(await js(`${block(1)}.querySelector('[aria-label^="Undo"],[aria-label^="Remove"]').getAttribute('aria-keyshortcuts')`), 'U');
@@ -2198,7 +2247,7 @@ void app.whenReady().then(async () => {
     // J to conflict 2, then V: focus is on the switch, and A still accepts conflict 2, not the first that needs you.
     await key('j');
     await key('j');
-    assert.equal(await activeBlock(), '1');
+    await until(() => activeBlock(), '1');
     await key('v');
     await wait("document.querySelector('.conflict-compare [data-compare=main]')?.getAttribute('aria-pressed')==='true'");
     assert.equal(await activeBlock(), null, 'V moves focus to the switch');
@@ -2251,7 +2300,7 @@ void app.whenReady().then(async () => {
     await js(`${block(0)}.querySelector('[data-conflict-edit]').click()`);
     await wait(`!!${inlineEditor(0)} && ${inlineEditor(0)}.getRootNode().activeElement===${inlineEditor(0)}`);
     for (const letter of ['a', 'u', 'v', 'g', 'm']) await key(letter);
-    assert.equal(await js("document.querySelector('.conflict-compare [aria-pressed=true]')?.dataset.compare"), 'pr');
+    await until(() => js("document.querySelector('.conflict-compare [aria-pressed=true]')?.dataset.compare"), 'pr');
     assert.equal(await js(`${block(0)}.dataset.state`), 'editing');
     assert.equal(await calls('preview'), 0);
     await key('Escape');
@@ -2267,7 +2316,7 @@ void app.whenReady().then(async () => {
     await key('g');
     await wait(`${showMergedInput}.checked && document.activeElement===${showMergedInput}`);
     await key('g');
-    assert.equal(await js(`${showMergedInput}.checked`), true, 'G never turns it off');
+    await until(() => js(`${showMergedInput}.checked`), true, 'G never turns it off');
     await key('j');
     await wait("document.activeElement?.dataset.conflictPrimary==='mark-reviewed'");
     // An unsaved edit in place holds M, Mark reviewed and a file switch: the text stays, and the hint says why.
@@ -2277,7 +2326,7 @@ void app.whenReady().then(async () => {
     await wait(`${inlineEditor(0)}?.textContent.includes('z')`);
     await js(`${block(1)}.focus()`);
     await key('m');
-    assert.match(await footerSays(), /Save or cancel your edit first/);
+    await until(() => footerSays(), /Save or cancel your edit first/);
     await js("document.querySelector('[data-conflict-primary=mark-reviewed]').click()");
     await key('n');
     assert.equal(await js('window.conflictFixture.files[0].resolved'), false, 'Nothing was marked reviewed');
@@ -2321,7 +2370,7 @@ void app.whenReady().then(async () => {
     await wait("document.activeElement?.classList.contains('step-card-body')");
     await modEnter();
     await key('Enter');
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 0, 'Cmd+Enter never pushes from the view');
     // G in the confirmation opens Merged for you; not from the commit message field.
     await js("document.querySelector('.conflict-confirm-message input').focus()");
@@ -2507,7 +2556,7 @@ void app.whenReady().then(async () => {
     // While the conflicts are hidden, the proposal is the file's one stop for J and K.
     await wait("document.activeElement?.closest('.conflict-block')?.dataset.conflictIndex==='-1'");
     await key('j');
-    assert.equal(await activeBlock(), '-1');
+    await until(() => activeBlock(), '-1');
     // The proposal's preview marks the lines neither side had (#445 item 10), as many as its legend counts.
     const markedIn = (scope: string) =>
       `[...document.querySelectorAll(${JSON.stringify(scope)})].flatMap(e=>[...e.querySelectorAll('diffs-container')]).flatMap(h=>[...(h.shadowRoot?.querySelectorAll('[data-line][data-written-line]')??[])]).length`;
@@ -2535,13 +2584,13 @@ void app.whenReady().then(async () => {
     );
     await js(`${whole}.focus()`);
     await key('j');
-    assert.equal(await activeBlock(), '0');
+    await until(() => activeBlock(), '0');
     await key('k');
-    assert.equal(await activeBlock(), '-1');
+    await until(() => activeBlock(), '-1');
     await captureAll('whole-file-conflicts-shown');
     // 1, 2 and 3 never choose for a conflict while the proposal has focus.
     await key('1');
-    assert.equal(await js(`${block(0)}.dataset.state`), 'open');
+    await until(() => js(`${block(0)}.dataset.state`), 'open');
     // Once you choose a conflict yourself, the proposal steps aside; Reset file brings it back.
     await key('j');
     await key('1');
@@ -2695,7 +2744,10 @@ void app.whenReady().then(async () => {
     const shot = async (name: string, dark = false) => {
       if (!process.env.GNOSIS_CONFLICT_SHOTS) return;
       await js('document.fonts.ready');
-      await new Promise((r) => setTimeout(r, 300));
+      // Nothing mid-transition (looping spinners aside), so the shot shows the state it is named for.
+      await wait(
+        "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
+      );
       const print = async (suffix: string) =>
         console.log(`CONFLICTSHOT ${name}${suffix} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
       await print('');
@@ -2801,7 +2853,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.conflict-footer-status').textContent"), /^0 of 3 files reviewed$/);
     await shot('p1-all-merged', true);
     await key('j');
-    assert.equal(await js('document.activeElement?.dataset.conflictPrimary'), 'mark-reviewed');
+    await until(() => js('document.activeElement?.dataset.conflictPrimary'), 'mark-reviewed');
     await shot('p1-all-merged-j');
     // Undo, then Keep both on a Merged conflict: Kept both, not Merged again.
     await js(`[...${block(0)}.querySelectorAll('button')].find(b=>['Undo','Decide myself','Remove proposal'].includes(b.textContent.trim())).click()`);
@@ -2842,7 +2894,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[data-conflict-primary]')?.dataset.conflictPrimary==='mark-reviewed'");
     // Focus is on Mark reviewed only when the file opened with nothing to do, or after J; never moved there by a check.
     if (!(await js('document.activeElement?.dataset.conflictPrimary'))) await key('j');
-    assert.equal(await js('document.activeElement?.dataset.conflictPrimary'), 'mark-reviewed');
+    await until(() => js('document.activeElement?.dataset.conflictPrimary'), 'mark-reviewed');
     await shot('p1-only-merged', true);
     await key('m');
     await wait("window.conflictCalls.some(r=>r.kind==='save'&&r.resolved)");
@@ -3011,7 +3063,7 @@ void app.whenReady().then(async () => {
     await key('Enter');
     await pushButton();
     await key('Enter');
-    await new Promise((r) => setTimeout(r, 300));
+    await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 0, 'Enter alone never pushes');
     await click('Close');
     // Use the proposal after Undo is your choice (#445 item 12): saved as the `proposal` pick, listed under You decided.

@@ -4,9 +4,28 @@ import { text } from 'node:stream/consumers';
 import process from 'node:process';
 import { setInterval, setTimeout } from 'node:timers';
 
-const input = JSON.parse(await text(process.stdin));
+const stdin = await text(process.stdin);
 const args = process.argv.slice(2);
 const output = args[args.indexOf('--output-last-message') + 1];
+// Symbol notes (lib/symbol-notes-generate.ts): a note for each symbol, the second skipped, in the final message file.
+// With --output-schema, the schema must be the one written beside the prompt; an older Codex rejects the flag.
+if (stdin.includes('<symbol id=')) {
+  const schemaAt = args.indexOf('--output-schema');
+  if (schemaAt >= 0 && stdin.includes('no-schema-flag')) {
+    process.stderr.write("error: unexpected argument '--output-schema' found\n");
+    process.exit(2);
+  }
+  const schema = schemaAt >= 0 ? JSON.parse(fs.readFileSync(args[schemaAt + 1], 'utf8')) : undefined;
+  const how = schema?.properties?.notes ? 'schema' : 'plain';
+  const notes = [...stdin.matchAll(/<symbol id="(s\d+)"[^>]*change="(\w+)"/g)].map(([, id, change], index) =>
+    index === 1
+      ? { id, skip: true, does: null, changed: null }
+      : { id, skip: false, does: `Does ${id} (${how}).`, changed: change === 'added' ? null : `Changed ${id}.` }
+  );
+  fs.writeFileSync(output, JSON.stringify({ notes }));
+  process.exit(0);
+}
+const input = JSON.parse(stdin);
 const instructionArg = args.find((arg) => arg.startsWith('model_instructions_file='));
 const instructions = fs.readFileSync(JSON.parse(instructionArg.split('=').slice(1).join('=')), 'utf8');
 const emit = (event) => process.stdout.write(JSON.stringify(event) + '\n');

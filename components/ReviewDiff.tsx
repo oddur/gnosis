@@ -22,6 +22,7 @@ import { fileRevisionKey, type PrChangeFile, type PrChanges, type PrFileRequest 
 import { currentCodeIntelligence } from '@/lib/use-syntax-contents';
 import { LFS_VERSION } from '@/lib/git-lfs';
 import type { DiffHunk, DiffSide, FileMetadata, InlineExplanation, PendingReviewComment } from '@/lib/types';
+import type { SymbolNote } from '@/lib/symbol-notes';
 import { InlineCodeExplanation } from './InlineCodeExplanation';
 import { openQuietLine } from '@/lib/diff-here';
 import { ChangesDiff } from './ChangesDiff';
@@ -69,7 +70,10 @@ interface Props {
   hiddenContext?: ReadonlyMap<number, string>;
   commentCallbacks?: CommentCallbacks;
   threads?: GitHubReviewThread[];
+  /** Line notes of explanations written before symbol notes. */
   inlineExplanations?: InlineExplanation[];
+  /** The explanation's notes on this file's changed symbols (lib/symbol-notes.ts), as Changes shows them. */
+  symbolNotes?: readonly SymbolNote[];
   renderThread?: (thread: GitHubReviewThread) => ReactNode;
   /** The PR revision the topic was written against; without it, gaps reveal only lines the topic saved. */
   source?: ReviewDiffSource;
@@ -139,6 +143,7 @@ export function ReviewDiff({
   commentCallbacks,
   threads = [],
   inlineExplanations = [],
+  symbolNotes,
   renderThread,
   source,
   keyScope = '',
@@ -570,6 +575,7 @@ export function ReviewDiff({
           onCollapseScope={model.collapseScope}
           noise={model.noise}
           moves={model.moves}
+          symbolNotes={symbolNotes}
           outline={
             outline
               ? {

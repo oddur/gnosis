@@ -1,6 +1,7 @@
 import type { GitHubTokenKind } from '../lib/github-access';
 import type { AppUpdateStatus } from './update-state';
 import type { WorkflowRuns, WorkflowGraph, WorkflowGraphInput } from '../lib/workflow-graph';
+import type { CheckHistory, CheckHistoryRequest } from '../lib/check-estimates';
 import type { GitHubSyncInterest, GitHubSyncEvent } from '../lib/github-sync';
 import type { OpenTarget } from '../lib/pr-open-targets';
 import type { OnboardingState, SetupDraft } from '../lib/onboarding';
@@ -273,6 +274,8 @@ declare global {
       reRenderHunks: (review: ReviewGuide) => Promise<ReviewGuide>;
       prepareWorkflowGraph?: (target?: CheckTarget) => Promise<void>;
       getWorkflowRuns: (target: CheckTarget, options?: ChecksOptions) => Promise<WorkflowRuns | undefined>;
+      /** Past job durations of the PR's running workflows, for check estimates. Optional: fixtures may leave it out. */
+      getCheckHistory?: (input: CheckHistoryRequest) => Promise<CheckHistory>;
       getWorkflowGraph: (input: WorkflowGraphInput, options?: ChecksOptions) => Promise<WorkflowGraph | undefined>;
       getPrChecks: (target: CheckTarget, options?: ChecksOptions) => Promise<PrChecks | undefined>;
       getCachedCheckDetails: (target: CheckSelection) => Promise<CheckDetails | undefined>;

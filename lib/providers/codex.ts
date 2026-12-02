@@ -87,6 +87,12 @@ async function generate(opts: GenerateOptions): Promise<string> {
       await fs.writeFile(imagePath, Buffer.from(image.base64, 'base64'), { mode: 0o600 });
       imageArgs.push('--image', imagePath);
     }
+    const schemaArgs: string[] = [];
+    if (opts.jsonSchema) {
+      const schemaPath = path.join(dir, 'schema.json');
+      await fs.writeFile(schemaPath, JSON.stringify(opts.jsonSchema), { mode: 0o600 });
+      schemaArgs.push('--output-schema', schemaPath);
+    }
     const events = createCodexEventHandler(opts.onChunk, opts.onToolCall, opts.onToolResult);
     await spawnCliStreaming({
       binPath: resolveBinaryPath('codex', [path.join(os.homedir(), '.volta/bin/codex')]),
@@ -107,6 +113,7 @@ async function generate(opts: GenerateOptions): Promise<string> {
         'never',
         '--output-last-message',
         outputPath,
+        ...schemaArgs,
         '-c',
         `model_instructions_file=${JSON.stringify(instructionsPath)}`,
         '-c',
@@ -136,9 +143,11 @@ async function generate(opts: GenerateOptions): Promise<string> {
       processLine: events.processLine,
       signal: opts.signal,
       debugLog: false,
-      handleExitError: () => {
+      handleExitError: (stderr: string) => {
         const failure = events.getFailure();
-        return failure ? new Error(failure) : undefined;
+        if (failure) return new Error(failure);
+        // An older Codex rejects --output-schema before it starts; its usage error names the flag.
+        return opts.jsonSchema && /--output-schema/.test(stderr) ? new Error(stderr.trim().slice(0, 300)) : undefined;
       },
     });
     const failure = events.getFailure();

@@ -1,4 +1,6 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { ROW_INTENT_WAITING } from '../lib/row-intent';
+import { withinPerf } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -30,6 +32,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string, tries = 400) => {
     for (let i = 0; i < tries; i++) {
       if (await js(code)) return;
+      // timing-ok: poll
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     const state = await js(`({reads:window.instantViews?.reads.slice(-25).map(r=>[r.name,r.mode,r.url?.split('/').pop(),Math.round(performance.now()-r.at)]),
@@ -69,9 +72,16 @@ void app.whenReady().then(async () => {
     win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await waitForWorkbenchQueue(win.webContents);
-    // The copy is saved two seconds after the queue or its rows' status last changed.
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    const lastChecks = await js<string[]>("[...document.querySelectorAll('.queue-checks')].map(e=>e.textContent)");
+    // The copy is saved two seconds after the queue or its rows' status last changed. Read the rows once every save has
+    // been written and they read the same twice, so no status arrived in between.
+    const readChecks = () => js<string[]>("[...document.querySelectorAll('.queue-checks')].map(e=>e.textContent)");
+    let lastChecks: string[] = [];
+    for (let tries = 0, previous: string[] | undefined; ; tries++, previous = lastChecks) {
+      if (tries === 20) throw new Error(`Queue checks kept changing: ${JSON.stringify([previous, lastChecks])}`);
+      await waitSettled(win.webContents, 'review-state');
+      lastChecks = await readChecks();
+      if (previous?.join('|') === lastChecks.join('|')) break;
+    }
 
     // 2. Restart with the snapshot and GitHub slow. The saved queue paints before main answers.
     await loadWorkbenchPage(win, slow);
@@ -83,7 +93,8 @@ void app.whenReady().then(async () => {
     metrics.queueAfterFirstRenderMs = Math.round(start.queue - start.firstRender);
     metrics.queueFromNavigationMs = Math.round(start.queue);
     metrics.queueLoadingStates = start.loading.map((entry) => entry.title);
-    check(start.queue - start.firstRender <= QUEUE_BUDGET_MS && (start.snapshot === undefined || start.queue < start.snapshot),
+    check(withinPerf('instant-views saved queue after first render', start.queue - start.firstRender, QUEUE_BUDGET_MS) &&
+      (start.snapshot === undefined || start.queue < start.snapshot),
       'The saved queue paints before main answers');
     check(!start.loading.some((entry) => entry.title.includes('Loading review queue')), 'No queue loading screen with a saved queue');
     const firstChecks = await js<string[]>('window.instantViews.firstChecks');
@@ -108,7 +119,9 @@ void app.whenReady().then(async () => {
     // Its Changes were read once, so main's cache has them for the next launch. Back to Summary, which is restored.
     await timeTo(changesReady, "window.openTab('Changes')");
     await timeTo("!!document.querySelector('.pr-description')", "window.openTab('Summary')");
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    // Restart once the reads for this PR have answered and the open tab is saved.
+    await wait('window.__gnosisPredict.idle()', 400).catch(() => {});
+    await waitSettled(win.webContents, 'review-state');
     await loadWorkbenchPage(win, slow);
     await wait('window.instantViews?.firstDescription!==undefined', 200).catch(() => {});
     const restored = await js<{ firstRender: number; description?: number; loading: { title: string; at: number }[] }>(
@@ -133,9 +146,8 @@ void app.whenReady().then(async () => {
     const changesTab = await timeTo(changesReady, "window.openTab('Changes')");
     metrics.restoredPrChangesTab = changesTab;
     await wait(changesReady, 1200);
-    await wait('window.__gnosisPredict.idle()', 400).catch(() => {});
-    await new Promise((resolve) => setTimeout(resolve, SLOW_NETWORK + 600));
-    await wait('window.__gnosisPredict.idle()', 400).catch(() => {});
+    // Neighbours are predicted once main has answered; wait until they are wanted and their reads have run.
+    await wait("window.__gnosisPredict.wanted().some(k=>k.startsWith('neighbour:')) && window.__gnosisPredict.idle()", 800).catch(() => {});
     const jMove = await timeTo(changesReady + "&&!document.querySelector('.pr-overview-heading h1')?.textContent.includes('Fix reconnect')",
       "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'j',bubbles:true}))");
     metrics.jToNeighbourChanges = jMove;
@@ -144,28 +156,30 @@ void app.whenReady().then(async () => {
     const records = await js<{ key: string; outcome: string; ttcMs: number }[]>('window.__gnosisPredict.records()');
     const arrival = records.filter((record) => record.key.startsWith('pr-open:')).at(-1);
     metrics.neighbourArrival = arrival;
-    check(jMove.ms >= 0 && jMove.ms <= SWITCH_BUDGET_MS && !jMove.loading.length && arrival?.outcome === 'hit',
+    check(jMove.ms >= 0 && withinPerf('instant-views j to neighbour Changes', jMove.ms, SWITCH_BUDGET_MS) && !jMove.loading.length && arrival?.outcome === 'hit',
       'j to a prepared neighbour shows its diff with no loading state (a predictor hit)');
     // And back with k: the PR we came from is still prepared.
     const kMove = await timeTo(changesReady + "&&!!document.querySelector('.pr-overview-heading h1')?.textContent.includes('Fix reconnect')",
       "document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'k',bubbles:true}))");
     metrics.kBackChanges = kMove;
-    check(kMove.ms >= 0 && kMove.ms <= SWITCH_BUDGET_MS && !kMove.loading.length, 'k back to the previous PR is instant');
+    check(kMove.ms >= 0 && withinPerf('instant-views k back Changes', kMove.ms, SWITCH_BUDGET_MS) && !kMove.loading.length, 'k back to the previous PR is instant');
 
     // 6. Hover: resting on a row prepares it once; a quick sweep while scrolling prepares nothing.
     await click('Review queue');
     await wait("!!document.querySelector('.queue-row-main')");
     const hoverTitle = 'Handle empty batches';
     const row = (title: string) => `[...document.querySelectorAll('[data-queue-id]')].find(r=>r.textContent.includes(${JSON.stringify(title)}))`;
+    // Hover once a hover would count: the queue has rendered and the list is still (lib/row-intent.ts).
+    await waitSettled(win.webContents, 'queue-shown');
+    await waitSettled(win.webContents, 'queue-row-intent');
     await js('window.instantViews.intents.length=0;window.hoverReadsFrom=window.instantViews.reads.length');
-    await js(`(async()=>{
+    await js(`(()=>{
       const row=${row(hoverTitle)};
-      for(const target of [row.querySelector('.queue-row-main'),row,row.querySelector('.queue-row-main')]){target.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));await new Promise(r=>setTimeout(r,40))}
-      await new Promise(r=>setTimeout(r,400));
+      for(const target of [row.querySelector('.queue-row-main'),row,row.querySelector('.queue-row-main')])target.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));
     })()`);
-    // The fixture's reads are sequential and slow; a real hover usually rests about as long as they take.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await wait('window.__gnosisPredict.idle()', 600).catch(() => {});
+    // The rest fires its intent; then the fixture's sequential, slow reads run until the predictor is idle.
+    await waitSettled(win.webContents, 'queue-row-intent');
+    await wait('window.instantViews.intents.some(Boolean) && window.__gnosisPredict.idle()', 600).catch(() => {});
     const hover = await js<{ intents: (string[] | null)[]; reads: Read[] }>("({intents:window.instantViews.intents,reads:window.instantViews.reads.slice(window.hoverReadsFrom)})");
     const hoverUrl = await js<string>(`${row(hoverTitle)}.querySelector('a[href*="/pull/"]')?.href ?? ''`).catch(() => '');
     metrics.hoverIntents = hover.intents;
@@ -176,14 +190,18 @@ void app.whenReady().then(async () => {
     check(predicted.length > 0 && new Set(predicted.map((read) => read.name)).size === predicted.length,
       `Hover prepares the PR's inventory and first file once: ${JSON.stringify(metrics.hoverReads)} ${hoverUrl}`);
     await js(`${row(hoverTitle)}.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,relatedTarget:document.body}))`);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await wait('window.instantViews.intents.at(-1)===null');
     await js('window.instantViews.intents.length=0');
-    await js(`(async()=>{
+    // A wheel scroll passes rows under the still pointer: each arrives with a scroll, so none starts its hover delay.
+    const sweep = await js<string | true>(`(()=>{
       const list=document.querySelector('.queue-list');
-      // A slow wheel scroll: each row stays under the still pointer for longer than the hover delay.
-      for(const row of [...document.querySelectorAll('[data-queue-id]')]){list.dispatchEvent(new Event('scroll'));row.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}));await new Promise(r=>setTimeout(r,200))}
-      await new Promise(r=>setTimeout(r,300));
+      for(const row of [...document.querySelectorAll('[data-queue-id]')]){list.dispatchEvent(new Event('scroll'));row.dispatchEvent(new PointerEvent('pointerover',{bubbles:true}))}
+      return window.__gnosisSettled.settled('queue-row-intent');
     })()`);
+    metrics.sweepIntentState = sweep;
+    check(sweep !== ROW_INTENT_WAITING, 'No row the sweep passed waits to send an intent');
+    // Once the list has settled nothing is left to fire, so what was sent is all the sweep sends.
+    await waitSettled(win.webContents, 'queue-row-intent');
     metrics.sweepIntents = await js<unknown[]>('window.instantViews.intents');
     check((metrics.sweepIntents as unknown[]).filter(Boolean).length === 0, 'A scroll sweep across rows prepares nothing');
 
@@ -191,7 +209,7 @@ void app.whenReady().then(async () => {
     await js(`${row(hoverTitle)}.querySelector('.queue-row-main').click()`);
     const open = await timeTo("!!document.querySelector('.pr-description')", "[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Open PR overview').click()");
     metrics.openHoveredPr = open;
-    check(open.ms >= 0 && open.ms <= SWITCH_BUDGET_MS && !open.loading.length, 'A hovered PR opens with no loading state');
+    check(open.ms >= 0 && withinPerf('instant-views open hovered PR', open.ms, SWITCH_BUDGET_MS) && !open.loading.length, 'A hovered PR opens with no loading state');
     const changes = await timeTo(changesReady, "window.openTab('Changes')");
     metrics.hoveredPrChanges = changes;
     check(changes.ms >= 0 && !changes.loading.length, 'Changes of a hovered PR opens with no loading state');
