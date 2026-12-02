@@ -149,9 +149,13 @@ void app.whenReady().then(async () => {
     await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     // A hidden Overview (the PR opened in another tab) unmounts its previews' effects, so nothing may be registered:
     // with no preview trigger mounted, none can open.
+    // Only a hidden Overview may have none registered; a shown one has its rows' previews.
+    if (!(await js<boolean>('!!window.__gnosisSettled')))
+      throw new Error("waitSettled('pr-preview'): the page did not install the settled registry");
     await waitFor(
       win.webContents,
-      "(()=>{const r=window.__gnosisSettled;return !r.checks.get('pr-preview')?.size||r.settled('pr-preview')===true})()",
+      `(()=>{const r=window.__gnosisSettled;const ov=document.querySelector('${section('next')}');const hidden=!ov||!ov.getClientRects().length;
+        return (hidden&&!r.checks.get('pr-preview')?.size)||r.settled('pr-preview')===true})()`,
       { label: 'no PR preview waiting for its delay', dump: "String(window.__gnosisSettled.settled('pr-preview'))" }
     );
   };

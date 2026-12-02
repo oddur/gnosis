@@ -85,7 +85,7 @@ const HELPER_HEAD =
 const TIMERS_IMPORT = /import\s+([^;]+?)\s+from\s+['"](?:node:)?timers\/promises['"]/g;
 
 const isComment = (line) => /^\s*(\/\/|\/?\*)/.test(line);
-const escape = (name) => name.replace(/\$/g, '\\$');
+const escape = (name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The local names a file calls `setTimeout` from node:timers/promises by: `delay(` for a named import, `timers.setTimeout(`. */
 function timersPromiseCalls(source) {
@@ -111,16 +111,18 @@ const FUNCTION_NAME = new RegExp(
   'g'
 );
 /** A read compared with the read before it: the names on both sides, `now === last`, `next == prev`. */
-const SAME_AS_LAST = /([A-Za-z_$][\w$.]*)\s*(?<![!=<>])===?\s*([A-Za-z_$][\w$.]*)/g;
+const SAME_AS_LAST =
+  /(?<![\w$.?])([A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)\s*(?<![!=<>])===?\s*([A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)/g;
 /**
  * Candidates for "until it reads the same N times running". A counter that restarts, as a ternary
  * (`same = now === last ? same + 1 : 0`, `still = Math.abs(off) > 1 ? 0 : still + 1`); a comparison with the last read
  * that ends the loop or counts (`if (now === last) return`, `if (now === last) { if (++same >= 2)`). `stablePolls`
  * keeps those that really compare a read with the one before.
  */
-const STABLE_TERNARY = /\b([A-Za-z_$][\w$]*)\s*=\s*([^;\n?]*?)\?\s*(?:\1\s*\+\s*1\s*:\s*0|0\s*:\s*\1\s*\+\s*1)\b/g;
+const STABLE_TERNARY =
+  /\b([A-Za-z_$][\w$]*)\s*=\s*((?:[^;\n?]|\?\.)*?)\?(?!\.)\s*(?:\1\s*\+\s*1\s*:\s*0|0\s*:\s*\1\s*\+\s*1)\b/g;
 const STABLE_IF =
-  /\bif\s*\(([^()\n]*?(?<![!=<>])===?\s*[A-Za-z_$][\w$]*)\s*\)\s*\{?\s*(return\b|break\b|if\s*\(\s*\+\+)/g;
+  /\bif\s*\(([^()\n]*?(?<![!=<>])===?\s*[A-Za-z_$][\w$]*(?:\??\.[\w$]+)*)\s*\)\s*\{?\s*(return\b|break\b|if\s*\(\s*\+\+)/g;
 
 /** The index just past the bracket that closes the one at `open` (`(`, `[` or `{`), or the end of the source. */
 function closing(source, open) {
@@ -171,14 +173,25 @@ function frameLoops(source) {
   for (const match of source.matchAll(FUNCTION_NAME)) {
     const name = match[1] ?? match[2] ?? match[3];
     const [bodyStart, bodyEnd] = functionBody(source, match.index + match[0].length);
-    const self = new RegExp(`requestAnimationFrame\\(\\s*${escape(name)}\\s*\\)`);
-    if (!self.test(source.slice(bodyStart, bodyEnd))) continue;
-    const start = new RegExp(
-      `(?:requestAnimationFrame|setTimeout)\\(\\s*${escape(name)}\\s*[,)]|(?<![\\w.$])${escape(name)}\\(\\s*\\)`,
+    // `requestAnimationFrame(tick)`, or through a wrapper: `requestAnimationFrame(() => tick())`, `(t) => tick(t)`.
+    const self = new RegExp(
+      `requestAnimationFrame\\(\\s*(?:${escape(name)}\\s*\\)|(?:\\(\\s*[\\w$]*\\s*\\)|[\\w$]+)\\s*=>\\s*\\{?\\s*${escape(name)}\\()`,
       'g'
     );
-    const started = [...source.matchAll(start)].some((call) => call.index < match.index || call.index >= bodyEnd);
-    if (started) found.push({ index: match.index, 0: source.slice(match.index, bodyEnd), name });
+    const reschedules = [...source.slice(bodyStart, bodyEnd).matchAll(self)].map((call) => bodyStart + call.index);
+    if (!reschedules.length) continue;
+    // Started after its body and before the name is defined again: `requestAnimationFrame(tick)`,
+    // `setTimeout(tick, 0)`, `tick()` or `step(performance.now())`.
+    const next = [...source.matchAll(FUNCTION_NAME)].find(
+      (other) => other.index > match.index && (other[1] ?? other[2] ?? other[3]) === name
+    );
+    const end = next?.index ?? source.length;
+    const start = new RegExp(
+      `(?:requestAnimationFrame|setTimeout)\\(\\s*${escape(name)}\\s*[,)]|(?<![\\w.$])${escape(name)}\\(`,
+      'g'
+    );
+    const started = [...source.matchAll(start)].some((call) => call.index >= bodyEnd && call.index < end);
+    if (started) found.push({ index: match.index, 0: source.slice(match.index, bodyEnd), name, reschedules });
   }
   return found;
 }
@@ -193,20 +206,33 @@ const around = (source, index) => source.slice(Math.max(0, index - 600), index +
  */
 function stablePolls(source) {
   const found = [];
-  /** `a === b` in `text`, where the loop assigns one side from the other: the read before. */
+  /**
+   * `a === b` in `text`, where the loop assigns one side from the other, whole: the read before. Compared by their
+   * roots, so `now.top === last.top` counts with `last = now`, and `e === document.body` not with `e = document.x()`.
+   */
   const comparesWithLast = (text, index) =>
     [...text.matchAll(SAME_AS_LAST)].some(([, a, b]) => {
       const loop = around(source, index);
-      const assigned = (to, from) => new RegExp(`(?<![\\w.$])${escape(to)}\\s*=\\s*${escape(from)}\\b`).test(loop);
-      return assigned(b, a) || assigned(a, b);
+      const root = (name) => name.split(/\??\./)[0];
+      const assigned = (to, from) =>
+        new RegExp(`(?<![\\w.$])${escape(root(to))}\\s*=\\s*${escape(root(from))}\\s*(?![\\w$.?(\\[])`).test(loop);
+      return root(a) !== root(b) && (assigned(b, a) || assigned(a, b));
     });
-  /** A threshold on a value the loop reads again each time: `off` in `Math.abs(off) > 1`, read with `await`. */
-  const thresholdOnRead = (text, index) =>
-    [...text.matchAll(/([A-Za-z_$][\w$]*)(?:\.[\w$.]+)?\s*\)?\s*[<>]=?\s*[\d.]+/g)].some(([, name]) =>
-      new RegExp(`(?<![\\w.$])${escape(name)}\\s*=\\s*await\\b`).test(source.slice(Math.max(0, index - 600), index))
-    );
+  /**
+   * A threshold on a value the loop reads again each time: `off` in `Math.abs(off) > 1`, assigned in the loop
+   * (`off = await js(step)`, `const { off } = step()`), and not the counter itself (a counter that wraps around).
+   */
+  const thresholdOnRead = (text, index, counter) =>
+    [...text.matchAll(/([A-Za-z_$][\w$]*)(?:\.[\w$.]+)?\s*\)?\s*[<>]=?\s*[\d.]+/g)].some(([, name]) => {
+      if (name === counter) return false;
+      const loop = around(source, index);
+      const n = escape(name);
+      return new RegExp(
+        `(?<![\\w.$])${n}\\s*=(?![=>])|[{[][^{}[\\]=;]*(?<![\\w.$])${n}(?![\\w$])[^{}[\\]=;]*[}\\]]\\s*=(?![=>])`
+      ).test(loop);
+    });
   for (const match of source.matchAll(STABLE_TERNARY))
-    if (comparesWithLast(match[2], match.index) || thresholdOnRead(match[2], match.index)) found.push(match);
+    if (comparesWithLast(match[2], match.index) || thresholdOnRead(match[2], match.index, match[1])) found.push(match);
   for (const match of source.matchAll(STABLE_IF)) if (comparesWithLast(match[1], match.index)) found.push(match);
   return found.sort((a, b) => a.index - b.index);
 }
@@ -245,6 +271,8 @@ export function timedWaits(source) {
 
   /** Each helper's name and the kind of wait its calls are. */
   const helpers = new Map([['sleep', 'sleep']]);
+  /** Where each helper is defined. */
+  const helperAt = new Map();
   /** [start, end) of each helper body that is not itself a wait: its delay is the helper's parameter. */
   const notWaits = [];
   for (const [kind, pattern] of [
@@ -271,6 +299,7 @@ export function timedWaits(source) {
         continue;
       }
       helpers.set(name, kind);
+      helperAt.set(name, from + head.index);
       if (kind !== 'sleep') continue;
       const params = (head[2] ?? head[3] ?? head[5] ?? '')
         .split(',')
@@ -281,7 +310,7 @@ export function timedWaits(source) {
     }
   // A frame loop counts as a loop, once: its calls are not frame waits of their own.
   const loops = frameLoops(source);
-  for (const loop of loops) helpers.delete(loop.name);
+  for (const loop of loops) if (helperAt.get(loop.name) === loop.index) helpers.delete(loop.name);
   const notWait = (index) => notWaits.some(([start, end]) => index >= start && index < end);
   const calls = (kind) =>
     [...helpers]
@@ -306,11 +335,12 @@ export function timedWaits(source) {
   const waits = [];
   const counted = new Set();
   // A frame wait inside a frame loop is how the loop reschedules: the loop counts, once.
-  const inLoop = (index) => loops.some((loop) => index > loop.index && index < loop.index + loop[0].length);
+  const inLoop = (match) =>
+    loops.some((loop) => loop.reschedules.some((at) => at >= match.index && at < match.index + match[0].length));
   for (const [kind, pattern] of patterns)
     for (const match of Array.isArray(pattern) ? pattern : source.matchAll(pattern)) {
       if (counted.has(match.index) || notWait(match.index)) continue;
-      if (kind === 'animation frames' && inLoop(match.index)) continue;
+      if (kind === 'animation frames' && inLoop(match)) continue;
       const index = lineOf(match.index);
       if (isComment(lines[index]) || allowed(match.index, match.index + match[0].length)) continue;
       counted.add(match.index);
