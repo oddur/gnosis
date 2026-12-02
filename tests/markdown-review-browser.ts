@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import fs from 'node:fs';
@@ -30,6 +30,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 240; i++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error('Timed out: ' + code + '\n' + (await js<string>('document.body.innerText.slice(-3500)')));
@@ -43,10 +44,33 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.focus();
     await js('document.fonts.ready');
-    await new Promise((r) => setTimeout(r, 300));
     const dir = path.resolve('.impeccable/review/markdown-review');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
+  };
+  /** The stream has placed the file a jump brought into view, and every diff's jump has landed. */
+  const landed = async () => {
+    await waitSettled(win.webContents, 'diff-stream-hold');
+    await waitSettled(win.webContents, 'diff-stream');
+    await waitSettled(win.webContents, 'changes-jump');
+  };
+  /**
+   * Resizes the window and waits until the page has the size the window got (a small screen may clamp it), has had a
+   * resize event at it, and that resize has settled (lib/resize-activity.ts).
+   */
+  const resized = async (width: number, height: number) => {
+    await js(`import('/lib/resize-activity.ts').then(()=>true)`);
+    const before = win.getContentSize();
+    win.setSize(width, height);
+    for (let i = 0; ; i++) {
+      const [w, h] = win.getContentSize();
+      const moved = w !== before[0] || h !== before[1];
+      const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
+      if (done) return;
+      if (i >= 400) throw Error(`The page did not settle at ${w}×${h}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
+      await new Promise((r) => setTimeout(r, 40));
+    }
   };
   const within = (expression: string) =>
     js(`(()=>{const root=document.querySelector(${JSON.stringify(target)});${expression}})()`);
@@ -71,7 +95,8 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='docs/retry.md'"
     );
-    await new Promise((r) => setTimeout(r, 1700));
+    await waitSettled(win.webContents, 'diff-stream-hold');
+    await waitSettled(win.webContents, 'diff-stream');
     await within("root.scrollIntoView({block:'start'})");
     await within(
       "const toggle=root.querySelector('.markdown-review-toolbar input'); if(!toggle.checked) toggle.click()"
@@ -102,7 +127,7 @@ void app.whenReady().then(async () => {
       "[...root.querySelectorAll('[data-md-block]')].find(b=>b.textContent.includes('Keep credentials')).querySelector('.markdown-source-link').click()"
     );
     await wait(`document.querySelector('${target} .changes-code')?.checkVisibility({visibilityProperty:true})`);
-    await new Promise((r) => setTimeout(r, 300));
+    await landed();
     await mode('Preview');
     await wait(
       `document.querySelector('${target} .markdown-review-document')?.textContent.includes('Keep credentials')`
@@ -121,7 +146,7 @@ void app.whenReady().then(async () => {
       "[...root.querySelectorAll('.markdown-selection-actions button')].find(b=>b.textContent.includes('Comment in source')).click()"
     );
     await wait(`document.querySelector('${target} .changes-code')?.checkVisibility({visibilityProperty:true})`);
-    await new Promise((r) => setTimeout(r, 300));
+    await landed();
     await wait(
       `(()=>{const root=document.querySelector('${target}');return [...root.querySelectorAll('diffs-container')].some(host=>host.getAttribute('aria-label')==='Source at new line 3' && document.activeElement===host)})()`
     );
@@ -232,8 +257,9 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.review-file-group .markdown-review ins')");
     await js("document.querySelector('.review-file-group .markdown-review h1').closest('[data-md-block]').querySelector('.markdown-source-link').click()");
     await wait('!!document.querySelector(\'diffs-container[aria-label="Source at new line 10"]\')');
-    // Wait through the post-scroll state update: the destination must remain expanded.
-    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    // The jump has landed and the view that asked for it has cleared it ('review-source'): the destination must remain
+    // expanded and focused after that update.
+    await waitSettled(win.webContents, 'review-source');
     assert.ok(await js("[...document.querySelectorAll('.review-file-group diffs-container')].some(host => host.shadowRoot?.querySelector('[data-line-number=\"10\"]'))"));
     assert.equal(await js("document.activeElement?.getAttribute('aria-label')"), 'Source at new line 10');
     await click('Preview');
@@ -241,9 +267,8 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.review-file-group .markdown-review-toolbar input').click()");
     await wait("document.querySelector('.review-file-group .markdown-review-mode')?.textContent==='Topic excerpts'");
     assert.ok(await js("!document.querySelector('.review-file-group del')"));
-    win.setSize(900, 760);
+    await resized(900, 760);
     await js("document.documentElement.classList.add('dark')");
-    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     assert.ok(await js("!!document.querySelector('.explanation-section-code .markdown-review')"), 'The preview stays in the reading document at laptop widths');
     assert.equal(await js('document.documentElement.scrollWidth > innerWidth'), false);
     await capture('explanation-laptop');

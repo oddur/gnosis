@@ -72,15 +72,33 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-workbench-test-'));
 // One offset, computed here, shifts `Date` (not timers or performance.now) in the test main
 // (tests/electron-test-shim.ts) and, before any fixture script runs, in every fixture page, so reloads keep the clock.
 const fixtureClockOffset = String(Date.parse('2026-11-20T12:00:00Z') - Date.now());
+/**
+ * Shifts the page's `Date` as tests/fixture-clock.ts `shiftClock` does (same marker, so a later shiftClock replaces
+ * it). It goes into each fixture page as an inline classic script, which runs before any module and fetches nothing.
+ * It used to import /tests/fixture-clock.ts in a module script: when that one request failed (the dev server drops a
+ * connection now and then on Windows CI), the page ran on the real clock, every fixture PR was past the 30-day
+ * inactivity limit, and the queue loaded empty ("No PRs match your filters and repository inactivity settings").
+ */
+function shiftPageClock(offset) {
+  const real = Symbol.for('gnosis.fixture-clock.real-date');
+  const RealDate = Date[real] ?? Date;
+  class ShiftedDate extends RealDate {
+    constructor(...args) {
+      if (args.length) super(...args);
+      else super(RealDate.now() + offset);
+    }
+    static now() {
+      return RealDate.now() + offset;
+    }
+  }
+  Object.defineProperty(ShiftedDate, real, { value: RealDate });
+  Object.defineProperty(ShiftedDate, 'name', { value: 'Date' });
+  globalThis.Date = ShiftedDate;
+}
 const fixtureClock = {
   name: 'fixture-clock',
   transformIndexHtml: () => [
-    {
-      tag: 'script',
-      attrs: { type: 'module' },
-      children: `import { shiftClock } from '/tests/fixture-clock.ts'; shiftClock(${fixtureClockOffset});`,
-      injectTo: 'head-prepend',
-    },
+    { tag: 'script', children: `(${shiftPageClock.toString()})(${fixtureClockOffset});`, injectTo: 'head-prepend' },
   ],
 };
 const server = await createServer({ configFile: 'vite.renderer.config.ts', plugins: [fixtureClock], cacheDir: path.resolve('node_modules/.vite-workbench', createHash('sha256').update(process.cwd()).digest('hex').slice(0, 16)), server: { host: '127.0.0.1', port: 0 } });

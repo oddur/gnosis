@@ -228,6 +228,8 @@ export function D2Diagram({
             <div
               key={frame.layoutId ?? frame.id}
               className="mermaid-preview-canvas d2-frame"
+              // The theme this diagram was compiled for: the browser checks wait for it after a theme change.
+              data-d2-theme={dark ? 'dark' : 'light'}
               dangerouslySetInnerHTML={{ __html: svg }}
             />
             <span className="mermaid-expand">

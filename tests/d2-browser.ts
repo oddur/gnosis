@@ -17,6 +17,7 @@ void app.whenReady().then(async () => {
   const wait = async (condition: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(condition)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((resolve) => setTimeout(resolve, 75));
     }
     throw new Error(`Timed out: ${condition}`);
@@ -25,6 +26,16 @@ void app.whenReady().then(async () => {
     js(
       `(()=>{const b=[...${scope}.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing button '+${JSON.stringify(label)});b.click()})()`
     );
+  /**
+   * Chooses a gallery example and waits for its diagram. The gallery remounts the diagram in the same render that marks
+   * the tab current, so a diagram shown once the tab is current is the chosen one.
+   */
+  const choose = async (label: string) => {
+    await click(label);
+    await wait(
+      `[...document.querySelectorAll('.d2-prototype-tabs button')].find(b=>b.textContent.trim()===${JSON.stringify(label)})?.getAttribute('aria-current')==='page' && !!document.querySelector('.d2-preview svg')`
+    );
+  };
   const directory = path.resolve('.impeccable/review/d2-integration');
   fs.mkdirSync(directory, { recursive: true });
   const capture = async (name: string) => {
@@ -32,7 +43,6 @@ void app.whenReady().then(async () => {
     win.show();
     win.focus();
     await js('document.fonts.ready');
-    await new Promise((resolve) => setTimeout(resolve, 300));
     await js(
       'Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))'
     );
@@ -133,9 +143,7 @@ void app.whenReady().then(async () => {
     for (const dark of [false, true]) {
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
       for (const name of ['Architecture', 'Sequence', 'Before & after']) {
-        await click(name);
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        await wait("!!document.querySelector('.d2-preview svg')");
+        await choose(name);
         assert.equal(
           await js(
             "(()=>{const p=document.querySelector('.d2-preview');return p.scrollHeight<=p.clientHeight+1&&p.scrollWidth<=p.clientWidth+1})()"
@@ -245,8 +253,9 @@ void app.whenReady().then(async () => {
     );
     await click('Expand diagram');
     await wait("!!document.querySelector('.d2-dialog svg')");
+    const zoomBefore = await js<string>(`${dialog}.querySelector('[aria-label="Zoom level"]').textContent`);
     await click('Zoom in', dialog);
-    await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await wait(`${dialog}.querySelector('[aria-label="Zoom level"]').textContent!==${JSON.stringify(zoomBefore)}`);
     await js(
       `${dialog}.getAnimations({subtree:true}).filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})).reduce((p,a)=>p.then(()=>a),Promise.resolve())`
     );
@@ -294,9 +303,7 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${galleryURL}?generated`);
     await wait("!!document.querySelector('.d2-preview svg')");
     for (const name of ['Architecture', 'Sequence', 'Algorithm']) {
-      await click(name);
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      await wait("!!document.querySelector('.d2-preview svg')");
+      await choose(name);
       await capture(`generated-${name}`);
       await click('Expand diagram');
       await wait("!!document.querySelector('.d2-dialog svg')");
@@ -328,11 +335,10 @@ void app.whenReady().then(async () => {
     for (const dark of [false, true]) {
       await js("document.querySelector('.d2-view-nav button').click()");
       await wait("document.querySelector('.d2-step-count')?.textContent.includes('1 of 3')");
+      // A theme change recompiles and returns to the first step: the diagram shown is the one compiled for this theme.
       await js(`document.documentElement.classList.toggle('dark',${dark})`);
-      await js('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-      // A theme change recompiles and returns to the first step.
       await wait(
-        "!!document.querySelector('.d2-preview svg') && document.querySelector('.d2-step-count')?.textContent.includes('1 of 3')"
+        `!!document.querySelector('.d2-preview .d2-frame[data-d2-theme=${dark ? 'dark' : 'light'}] svg') && document.querySelector('.d2-step-count')?.textContent.includes('1 of 3')`
       );
       await click('Next diagram step');
       await wait("document.querySelector('.d2-step-count')?.textContent.includes('2 of 3')");
