@@ -255,8 +255,15 @@ void test('review submission waits for draft removal and recovers after a failed
     assert.deepEqual(submitted, [['retained']], 'the removed draft must not be posted');
   } finally {
     // Radix restores focus in a timer when it unmounts. The unmount runs on a fake clock, which then runs the timers it
-    // set, so the DOM globals stay until they have run.
+    // set, so the DOM globals stay until they have run. A timer set before the fake clock is real: clearing it clears it
+    // on the real clock too.
+    const realClearTimeout = globalThis.clearTimeout;
     mock.timers.enable({ apis: ['setTimeout'] });
+    const fakeClearTimeout = globalThis.clearTimeout;
+    globalThis.clearTimeout = ((id?: Parameters<typeof clearTimeout>[0]) => {
+      fakeClearTimeout(id);
+      realClearTimeout(id);
+    }) as typeof clearTimeout;
     try {
       act(() => {
         root.unmount();
@@ -265,7 +272,9 @@ void test('review submission waits for draft removal and recovers after a failed
         mock.timers.runAll();
       });
     } finally {
+      // Puts back the real setTimeout and clearTimeout.
       mock.timers.reset();
+      globalThis.clearTimeout = realClearTimeout;
     }
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

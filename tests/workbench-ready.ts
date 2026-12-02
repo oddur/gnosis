@@ -60,16 +60,19 @@ export function diffLayoutExpression(keys: readonly string[] = DIFF_LAYOUT_KEYS,
 /**
  * Waits until the diff layout is settled (diffLayoutExpression): the diffs near the view have their real heights
  * (lib/diff-heights.ts) and nothing is moving them. Waiting on the keys one by one could pass a key that a later one
- * unsettles again. On the hang backstop it prints each key's reason.
+ * unsettles again. On the hang backstop it prints each key's reason. Returns whether the layout was still moving when
+ * it was called: an aim made before it may have landed short through no fault of its own.
  */
 export async function waitDiffLayout(
   contents: WebContents,
   keys: readonly string[] = DIFF_LAYOUT_KEYS,
   timeoutMs = 15_000,
   required: readonly string[] = []
-): Promise<void> {
+): Promise<boolean> {
   const reasons = diffLayoutExpression(keys, required);
+  if ((await timedJs(contents, reasons, pollLimitMs)) === true) return false;
   await waitFor(contents, `${reasons}===true`, { timeoutMs, label: `the diff layout to settle (${keys.join(', ')})`, dump: reasons });
+  return true;
 }
 
 const loadTimeoutMs = 60_000;
@@ -594,4 +597,42 @@ export async function captureStill(window: BrowserWindow): Promise<Electron.Nati
     console.warn(`Capturing a page that did not go still: ${(error as Error).message.split('\n').slice(0, 3).join(' ')}`)
   );
   return contents.capturePage();
+}
+
+/**
+ * Aims at a diff line until it is in place, as a reader's jump lands. `aim` moves toward the target and returns how far
+ * off it was before moving (within a pixel: in place), whether the scroller is at either end, and what to print on a
+ * failure. Before each aim, `settle` and waitDiffLayout wait for the diffs near the view to take their real heights.
+ * Another aim is allowed only when that wait found the layout still moving after the last one: once the layout has
+ * settled, a line that is still off its place moved without anything changing height, a layout shift to fix in the
+ * app, and this fails with each aim's offset. At an end of the scroller, it settles and aims once more, then accepts
+ * the place: a line the scroller cannot reach is as close as it gets.
+ */
+export async function aimDiffLine(
+  contents: WebContents,
+  label: string,
+  aim: () => Promise<{ off: number; atEnd: boolean; detail?: unknown }>,
+  settle: () => Promise<void> = async () => {}
+): Promise<void> {
+  const aims: { off: number; moving: boolean; detail?: unknown }[] = [];
+  let moving = true;
+  let atEndAims = 0;
+  await settle();
+  await waitDiffLayout(contents);
+  for (;;) {
+    const { off, atEnd, detail } = await aim();
+    aims.push({ off: Math.round(off), moving, detail });
+    if (Math.abs(off) <= 1) return;
+    if (!moving) throw new Error(`${label} moved ${Math.round(off)}px off its place after the layout had settled (a layout shift). Aims: ${JSON.stringify(aims)}`);
+    await settle();
+    moving = await waitDiffLayout(contents);
+    if (atEnd) {
+      if (atEndAims++) {
+        await settle();
+        return;
+      }
+      moving = true;
+    }
+    if (aims.length >= 10) throw new Error(`${label} never reached its place in ${aims.length} aims. Aims: ${JSON.stringify(aims)}`);
+  }
 }

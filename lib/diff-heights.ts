@@ -9,8 +9,9 @@ import { registerSettled } from './test-settled';
  * (components/ChangesDiff.tsx), and a hunk's diff host is empty until Pierre fills it. Each change moves what is below
  * it, and the app reacts to it in ResizeObserver callbacks (row measurements, pinned headers, held scroll positions).
  *
- * The Changes stream and the Explanation document register their scrollers. For each one that is visible, the key is
- * unsettled while, within a viewport above or below its view:
+ * It covers the Changes stream and the Explanation document only: they register their scrollers. Other diff scrollers
+ * (Conflicts, Conversation, step cards) do not. For each registered scroller that is visible, the key is unsettled
+ * while, within a viewport above or below its view:
  * - a part has a ResizeObserver delivery still to come: its height now is not the height last delivered for it, or it
  *   was never delivered (the check starts observing a part when it first sees it near the view);
  * - a slice of a large diff, or a hunk's diff host, has not drawn yet;
@@ -19,7 +20,7 @@ import { registerSettled } from './test-settled';
  */
 export const DIFF_HEIGHTS_KEY = 'diff-heights';
 
-/** Scrollers nested in a registered one (DIFF_SCROLLER in components/ChangesDiff.tsx) read their parts themselves. */
+/** Diff scrollers (DIFF_SCROLLER in components/ChangesDiff.tsx). Parts inside one nested in a registered scroller are not that view's. */
 const SCROLLERS = '.commit-diff-stream, [data-diff-scroller]';
 /** What takes its height late: content-visibility parts, virtualized stream rows, slices and hunks' diff hosts. */
 const PARTS = [
@@ -85,11 +86,15 @@ function contentsSkipped(element: Element) {
   return false;
 }
 
-/** A slice not drawn yet, or a hunk's host Pierre has not filled: no lines and no height. Pierre gives every hunk, and
- * even an empty file, at least one line. */
-function drawing(element: Element, height: number) {
+/**
+ * A slice not drawn yet, or a hunk's diff host Pierre has not filled: no lines. Pierre gives every hunk, and even an
+ * empty file, at least one line. Rows, file groups and sections are never drawing themselves. (A host with no box at
+ * all is skipped before this.)
+ */
+function drawing(element: Element) {
   if (element.matches('.changes-slice')) return !element.hasAttribute('data-drawn') && !contentsSkipped(element);
-  return height === 0 && !element.shadowRoot?.querySelector('[data-line]');
+  if (element.localName === 'diffs-container') return !element.shadowRoot?.querySelector('[data-line]');
+  return false;
 }
 
 // The heights ResizeObserver last delivered, for the parts near a view. Only the checks use it.
@@ -138,7 +143,7 @@ export function diffHeightsSettled(): true | string {
         width: rect.width,
         rendered,
         skipped: contentsSkipped(element),
-        drawing: drawing(element, rect.height),
+        drawing: drawing(element),
         height: rect.height,
         delivered: deliveredHeight(element),
       });

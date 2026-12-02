@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { aimDiffLine, loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
@@ -346,24 +346,17 @@ void app.whenReady().then(async () => {
     await closeMenu();
     await openFile('src/noise/indent.py');
     await wait(`!!document.querySelector(${JSON.stringify(row('src/noise/indent.py') + ' [data-noise-bar]')})`);
-    // The stream may still be settling on the file it opened: once it lets go, place the line until it is in place, each
-    // time once the diffs near the view have taken their real heights (lib/diff-heights.ts). This polls toward the place,
-    // not for the value to hold still. A line the stream cannot scroll to (it is at either end) is as close as it gets.
+    // The stream may still be settling on the file it opened: once it lets go, place the line, each aim once the diffs
+    // near the view have taken their real heights (aimDiffLine). Once the layout has settled, a line that still moves
+    // fails as a layout shift.
     await released();
     const place = `(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/indent.py'))})).find(e=>e.textContent.includes('return total'));const off=l.getBoundingClientRect().top-s.getBoundingClientRect().top-240;if(Math.abs(off)>1)s.scrollTop+=off;return off})()`;
-    const atEnd = `(s=>s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1)(document.querySelector('.commit-diff-stream'))`;
-    for (const offs: number[] = []; ; ) {
-      await settle();
-      await waitDiffLayout(win.webContents);
-      const off = await js<number>(place);
-      offs.push(Math.round(off));
-      if (Math.abs(off) <= 1) break;
-      if (await js<boolean>(atEnd)) {
-        await settle();
-        break;
-      }
-      if (offs.length >= 10) throw Error(`The line never reached its place, ${offs.length} aims after the layout settled: off by ${offs.join(', ')} px`);
-    }
+    await aimDiffLine(
+      win.webContents,
+      'The line "return total"',
+      () => js<{ off: number; atEnd: boolean }>(`(()=>{const off=${place};const s=document.querySelector('.commit-diff-stream');return {off,atEnd:s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1}})()`),
+      () => settle()
+    );
     const top = await js<number>(`(()=>{const s=document.querySelector('.commit-diff-stream');const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(row('src/noise/indent.py'))})).find(e=>e.textContent.includes('return total'));return Math.round(l.getBoundingClientRect().top-s.getBoundingClientRect().top)})()`);
     await js('document.activeElement?.blur()');
     const press = () => typeKey('W', 'w');

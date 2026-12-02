@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { aimDiffLine, loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { assertPerf, perfBudget } from './perf-budget';
@@ -222,30 +222,18 @@ void app.whenReady().then(async () => {
     await released();
   };
   /**
-   * Aims `step` (a page function that moves to its target and returns how far off it was) until the target is in place:
-   * each aim waits for the diffs around the view to take their real heights first (lib/diff-heights.ts). Files above
-   * mount and take their heights as they come near (a topic's file groups are content-visibility: auto), so an aim can
-   * land short; the next one, after the layout has settled, corrects it. This polls toward the target, not for the
-   * value to hold still. A target the scroller cannot reach (it is at either end) is as close as it gets.
+   * Aims `step` (a page function that moves to its target and returns how far off it was) until the target is in place,
+   * each time once the diffs near the view have taken their real heights (aimDiffLine). Files above mount and take their
+   * heights as they come near (a topic's file groups are content-visibility: auto), so an aim can land short while the
+   * layout still moves; once it has settled, a target that still moves fails as a layout shift.
    */
-  const aim = async (step: string, scroller: string) => {
-    const atEnd = `(s=>s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1)(window.q(${JSON.stringify(scroller)}))`;
-    const offs: number[] = [];
-    for (;;) {
-      await settle();
-      await waitDiffLayout(win.webContents);
-      const off = await js<number>(step);
-      offs.push(Math.round(off));
-      if (Math.abs(off) <= 1) break;
-      if (await js<boolean>(atEnd)) {
-        await settle();
-        break;
-      }
-      if (offs.length >= 10) throw Error(`${step} never reached its target, ${offs.length} aims after the layout settled: off by ${offs.join(', ')} px`);
-    }
-    // An aim after the first that still had to move means the target moved after the layout settled: worth a look.
-    if (offs.length > 2) console.log(`${step}: ${offs.length} aims, off by ${offs.join(', ')} px`);
-  };
+  const aim = (step: string, scroller: string) =>
+    aimDiffLine(
+      win.webContents,
+      step,
+      () => js<{ off: number; atEnd: boolean }>(`(()=>{const off=${step};const s=window.q(${JSON.stringify(scroller)});return {off,atEnd:s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1}})()`),
+      settle
+    );
   /** Scrolls the line with `text` to right under the pinned headers, until it holds still. */
   const pinAt = async (root: string, scroller: string, text: string, deleted = false) => {
     const args = `${JSON.stringify(root)},${JSON.stringify(scroller)},${JSON.stringify(text)},${deleted}`;
