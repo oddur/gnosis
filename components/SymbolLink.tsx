@@ -63,7 +63,7 @@ export function SymbolLinkProvider({
   const last = useRef<SymbolResolver>(NO_SYMBOLS);
   const resolver = useMemo(() => {
     const known = symbolLinkFiles(scope);
-    const next = createSymbolResolver(known.files, known.complete, known.paths);
+    const next = createSymbolResolver(known.files, known.complete, known.paths, known.unreadNames);
     if (next.signature === last.current.signature) return last.current;
     last.current = next;
     return next;

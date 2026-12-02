@@ -1,5 +1,6 @@
 import { definesSymbol, isCallable, walk } from './review-peek';
 import type { TreeSymbolNode } from './tree-symbols';
+import { textHash } from './text-hash';
 
 /**
  * Symbol links in review text: an inline code span in an explanation, a comment or a chat answer that names a symbol
@@ -145,11 +146,18 @@ const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
  * PR is among them, or known to list no symbols. Until then a bare or owner-qualified name could be defined again in a
  * file not read yet, so it stays text; a name with its file (`store.ts:flush`) links only when that path matches
  * exactly one of the PR's changed files, read or not (`paths`, every changed file's path), and that one is read.
+ *
+ * `unreadNames`, when given, relaxes that without reading anything: every word in the patches of the changed files whose
+ * symbols are not known. A bare or owner-qualified name links when it is unique among the files read and none of those
+ * words is it, since a changed definition almost always shows its name in its own hunk (a changed line, or the context
+ * around it). The case left: a definition whose change shows nowhere near its name (a long body edited deep inside, its
+ * signature outside every hunk) in a file not read yet; a link then could name the wrong one of two. Links never read.
  */
 export function createSymbolResolver(
   files: readonly SymbolLinkFile[],
   complete: boolean,
-  paths?: readonly string[]
+  paths?: readonly string[],
+  unreadNames?: ReadonlySet<string>
 ): SymbolResolver {
   const byName = new Map<string, Definition[]>();
   for (const file of files)
@@ -168,7 +176,11 @@ export function createSymbolResolver(
         `${name}=${list.map((d) => `${d.file.key}\u0000${d.node.id}\u0000${d.node.definition.start}`).join('|')}`
     )
     .sort()
-    .concat(complete ? '@complete' : `@partial\u0000${paths?.join('\u0000') ?? ''}`)
+    .concat(
+      complete
+        ? '@complete'
+        : `@partial\u0000${paths?.join('\u0000') ?? ''}\u0000${unreadNames ? textHash([...unreadNames].sort().join(' ')) : '-'}`
+    )
     .join('\n');
   const cache = new Map<string, SymbolLinkTarget | undefined>();
   const resolveOne = (reference: SymbolReference): SymbolLinkTarget | undefined | null => {
@@ -181,7 +193,7 @@ export function createSymbolResolver(
       // Not every file is read: the path must name one changed file, and the PR's list must say so.
       if (!complete && (!paths || matching.length !== 1)) return undefined;
       found = found.filter((definition) => pathMatches(definition.file.path, written));
-    } else if (!complete) return undefined;
+    } else if (!complete && (!unreadNames || unreadNames.has(reference.name))) return undefined;
     if (reference.owner) found = found.filter((definition) => definition.owner === reference.owner);
     const unique = distinct(found);
     return unique.length === 1 ? targetOf(unique[0]) : undefined;
@@ -241,4 +253,11 @@ export function coveringSection(
       break;
     }
   return covering.find((one) => one.section === current) ?? covering[0];
+}
+
+/** The words of some patches, for `unreadNames`: identifiers on any of their lines, hunk headers included. */
+export function patchWords(patches: readonly string[]): Set<string> {
+  const words = new Set<string>();
+  for (const patch of patches) for (const match of patch.matchAll(/[A-Za-z_$][\w$]*/g)) words.add(match[0]);
+  return words;
 }

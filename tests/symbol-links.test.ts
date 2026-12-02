@@ -6,7 +6,7 @@ import { publishSymbolLinks, reviveSymbolLinks, symbolLinkFiles, symbolLinksVers
 import type { ReviewGuide } from '../lib/types';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
-import { coveringSection, createSymbolResolver, symbolReference, type SymbolLinkFile } from '../lib/symbol-links';
+import { coveringSection, createSymbolResolver, patchWords, symbolReference, type SymbolLinkFile } from '../lib/symbol-links';
 import { symbolTree } from '../lib/tree-symbols';
 
 /** Symbol links in review text (lib/symbol-links.ts): which inline code names link, and where to. */
@@ -177,10 +177,17 @@ void test("published files outlive the view's own cleanup until the scope withdr
   assert.equal(symbolLinkFiles('scope-a').files.length, 1);
   assert.equal(watching, 1);
   // A view shown again publishes anew: the old watch stops.
-  publishSymbolLinks('scope-a', () => ({ files: [store, queue], complete: true }), () => {
-    watching++;
-    return () => watching--;
-  });
+  // The owner is what the view holds (its ref): revival goes through it, so a view that is gone keeps nothing here.
+  const owner = { current: () => ({ files: [store, queue], complete: true }) };
+  publishSymbolLinks(
+    'scope-a',
+    () => owner.current(),
+    () => {
+      watching++;
+      return () => watching--;
+    },
+    owner
+  );
   assert.equal(watching, 1);
   assert.equal(symbolLinkFiles('scope-a').files.length, 2);
   // Hidden (an app tab) and shown again: the scope revives what was published, with its watch.
@@ -215,4 +222,23 @@ void test('a withdrawn scope with no listeners keeps no version', () => {
   assert.ok(symbolLinksVersion('scope-b') > 0);
   withdrawSymbolLinks('scope-b');
   assert.equal(symbolLinksVersion('scope-b'), 0);
+});
+
+void test('files not read yet: a bare name links when none of their patch words is it', () => {
+  const unreadPatch = ['@@ -1,3 +1,3 @@ export function load() {', ' const rows = read();', '-return rows;', '+return rows.slice();'].join('\n');
+  const words = patchWords([unreadPatch]);
+  assert.ok(words.has('load') && words.has('rows') && words.has('slice'));
+  const partial = createSymbolResolver([store, queue], false, ['src/store.ts', 'src/queue.ts', 'src/unread.ts'], words);
+  assert.equal(partial.resolve('added')?.id, 'function:added', 'added appears nowhere in the unread patch');
+  assert.equal(partial.resolve('Store.flush')?.id, 'class:Store>method:flush');
+  const named = createSymbolResolver([store, queue], false, undefined, patchWords(['@@ -1 +1 @@\n-added();\n+added(1);']));
+  assert.equal(named.resolve('added'), undefined, 'The unread file mentions added: it could define it');
+  assert.equal(createSymbolResolver([store, queue], false, undefined, undefined).resolve('added'), undefined, 'A file with no patch: no bare name');
+});
+
+void test('a source published without an owner is not kept once withdrawn', () => {
+  publishSymbolLinks('scope-c', () => ({ files: [store], complete: true }), () => () => {});
+  withdrawSymbolLinks('scope-c');
+  reviveSymbolLinks('scope-c');
+  assert.equal(symbolLinkFiles('scope-c').files.length, 0);
 });

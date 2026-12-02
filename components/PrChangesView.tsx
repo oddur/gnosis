@@ -24,7 +24,7 @@ import { useSyntaxPrefetch, whenSettled } from '../lib/use-syntax-contents';
 import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
 import { onMoves } from '../lib/moved-symbols-store';
 import { publishSymbolLinks, symbolLinksChanged } from '../lib/symbol-link-store';
-import type { SymbolLinkFile } from '../lib/symbol-links';
+import { patchWords, type SymbolLinkFile } from '../lib/symbol-links';
 import type { SymbolLinkSnapshot } from '../lib/symbol-link-store';
 import { treeSymbolLanguage } from '../lib/tree-symbols';
 import { syntaxLanguage } from '../lib/syntax-scope';
@@ -95,12 +95,30 @@ import { usePrDiscussions } from '../lib/use-pr-discussions';
 import { countRender } from '../lib/render-count';
 import { openDiffComments } from '../lib/response-needed';
 
+/**
+ * Symbol links' watch (lib/symbol-link-store.ts): more symbols are known once a parse, a comparison or a move lands, as
+ * the tree's own symbols do (lib/use-tree-symbols.ts): one update once the view is still, however many land. Outside
+ * the view, so a withdrawn source that keeps it holds nothing of the view's.
+ */
+function watchSymbolLinks(notify: () => void) {
+  let pending: (() => void) | undefined;
+  const changed = () => {
+    if (pending) return;
+    pending = whenSettled(() => {
+      pending = undefined;
+      notify();
+    });
+  };
+  const stops = [onDefinitions(changed), onNoise(changed), onMoves(changed)];
+  return () => {
+    pending?.();
+    stops.forEach((stop) => stop());
+  };
+}
 /** Keys that scroll the diff when it has focus: pressing one there is the reader moving on their own. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 /** How long the place `n` went to stays where the next `n` starts, while the diff scrolls there. */
 const NAV_CURSOR_MS = 1_500;
-/** Files a symbol link's completeness reads at most, beyond what the prefetch and the view read. */
-const LINK_READS = 300;
 /** A file with these has no symbols a link could mean: it is known, not missing. */
 const KNOWN_NONE = new Set(['No changed lines', 'An image has no symbols', 'No text to read symbols from', 'Stored in Git LFS']);
 /** How long `n` waits for one file's symbols to be read and parsed. */
@@ -1236,84 +1254,57 @@ export function PrChangesView({
   // still. A commit or the stack's combined diff is not the PR's own changes. What is published stays while this view
   // hides in another tab (its effects clean up then); the PR view's scope withdraws it (lib/symbol-link-store.ts).
   const linkFiles = useRef<() => SymbolLinkSnapshot>(() => ({ files: [], complete: false }));
-  // Fail closed, but only on files that could define a symbol: a file in a language without tree symbols, a binary or
-  // LFS side, or a deleted file defines none a link could mean, so it counts as known. A file that could (a supported
-  // language not read yet, too large, a failed read, skipped as generated or turned off) keeps the list incomplete;
-  // `blocking` says which and why, for the browser checks' state dumps.
-  const linkFailures = useRef(new Map<string, string>());
+  // Fail closed without reading anything for links: a file in a language without tree symbols, a binary or LFS side,
+  // or a deleted file defines no symbol a link could mean, so it counts as known. A file that could but whose symbols
+  // are not known (not read yet, too large, a failed read, skipped as generated or turned off) gives its patch's words
+  // instead: a bare name links only when no such word is it (lib/symbol-links.ts `unreadNames`). A file with no patch
+  // at all could define anything, so then no bare name links. `blocking` says which files and why, for state dumps.
+  const unreadWords = useRef<{ key: string; words: Set<string> }>({ key: '', words: new Set() });
   linkFiles.current = () => {
     const blocking: { path: string; reason: string }[] = incomplete ? [{ path: '', reason: 'The PR’s file list is incomplete' }] : [];
+    let opaque = incomplete || entries.length === 0;
+    const unread: { key: string; patch: string }[] = [];
     const files = entries.flatMap((e): SymbolLinkFile[] => {
       const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
       const path = e.file.status === 'deleted' ? (e.file.previousPath ?? e.file.path) : e.file.path;
-      if (!treeSymbolLanguage(syntaxLanguage(path))) return [];
-      if (!treeSymbolsSupported(source, codeSettings)) {
-        if (e.file.status !== 'deleted') blocking.push({ path: e.file.path, reason: 'Skipped: generated or turned off' });
-        return [];
+      if (!treeSymbolLanguage(syntaxLanguage(path)) || e.file.status === 'deleted') {
+        // A deleted file's symbols still count once read: its removed definitions are changes too.
+        const symbols = e.file.status === 'deleted' && treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+        return symbols?.state === 'ready' ? [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes }] : [];
       }
-      const symbols = peekTreeSymbols(source, codeSettings, noiseFilter);
-      if (symbols.state === 'ready')
+      const symbols = treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+      if (symbols?.state === 'ready')
         return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes }];
-      if (e.file.status === 'deleted') return [];
-      if (symbols.state === 'loading')
-        blocking.push({ path: e.file.path, reason: linkFailures.current.get(source.fileKey) ?? 'Not read yet' });
-      else if (!KNOWN_NONE.has(symbols.reason)) blocking.push({ path: e.file.path, reason: symbols.reason });
+      if (symbols?.state === 'none' && KNOWN_NONE.has(symbols.reason)) return [];
+      const reason = !symbols ? 'Skipped: generated or turned off' : symbols.state === 'none' ? symbols.reason : 'Not read yet';
+      if (e.file.patch === undefined) {
+        opaque = true;
+        blocking.push({ path: e.file.path, reason: `${reason}, and no patch` });
+      } else {
+        unread.push({ key: source.fileKey, patch: e.file.patch });
+        blocking.push({ path: e.file.path, reason: `${reason}: names in its patch stay plain` });
+      }
       return [];
     });
-    return { files, complete: entries.length > 0 && !blocking.length, paths: entries.map((e) => e.file.path), blocking };
+    // The words are worked out again only when the files not read change: most updates read one more file, or none.
+    function wordsOf(list: readonly { key: string; patch: string }[]) {
+      const key = list.map((one) => one.key).join('\n');
+      if (unreadWords.current.key !== key) unreadWords.current = { key, words: patchWords(list.map((one) => one.patch)) };
+      return unreadWords.current.words;
+    }
+    return {
+      files,
+      complete: !opaque && !unread.length,
+      paths: entries.map((e) => e.file.path),
+      unreadNames: opaque ? undefined : wordsOf(unread),
+      blocking,
+    };
   };
   const linkScope = commit || combined ? undefined : subject.id;
   useEffect(() => {
     if (!linkScope) return;
-    publishSymbolLinks(
-      linkScope,
-      () => linkFiles.current(),
-      (notify) => {
-        // As the tree's own symbols do (lib/use-tree-symbols.ts): one update once the view is still, however many land.
-        let pending: (() => void) | undefined;
-        const changed = () => {
-          if (pending) return;
-          pending = whenSettled(() => {
-            pending = undefined;
-            notify();
-          });
-        };
-        const stops = [onDefinitions(changed), onNoise(changed), onMoves(changed)];
-        return () => {
-          pending?.();
-          stops.forEach((stop) => stop());
-        };
-      }
-    );
+    publishSymbolLinks(linkScope, () => linkFiles.current(), watchSymbolLinks, linkFiles);
   }, [linkScope]);
-  // Completeness must not depend on how far the reader scrolled or the prefetch reached: the files that could define a
-  // symbol and are not read yet are read and parsed one at a time, each once the view is still, up to LINK_READS files.
-  // A read that fails is not tried again; the file then blocks bare names, with its reason.
-  useEffect(() => {
-    if (!linkScope) return;
-    let live = true;
-    // Read through a call: the cleanup sets `live` while the reads await.
-    const over = () => !live;
-    void (async () => {
-      let reads = 0;
-      for (const e of entries) {
-        if (over() || reads >= LINK_READS) return;
-        const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
-        if (e.file.status === 'deleted' || linkFailures.current.has(source.fileKey) || !treeSymbolsSupported(source, codeSettings)) continue;
-        if (peekTreeSymbols(source, codeSettings, noiseFilter).state !== 'loading') continue;
-        reads++;
-        await new Promise<void>((resolve) => whenSettled(resolve));
-        if (over()) return;
-        const value = await loadTreeSymbols(source, codeSettings, noiseFilter, NAV_LOAD_MS);
-        if (value.state === 'none' && peekTreeSymbols(source, codeSettings, noiseFilter).state === 'loading')
-          linkFailures.current.set(source.fileKey, value.reason);
-        if (!over()) symbolLinksChanged(linkScope);
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  }, [linkScope, entries, codeSettings, noiseFilter]);
   useEffect(() => {
     if (linkScope) symbolLinksChanged(linkScope);
   }, [linkScope, entries, codeSettings, noiseFilter, incomplete]);
