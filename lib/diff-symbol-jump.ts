@@ -95,6 +95,8 @@ export function identifierAt(line: string, offset: number, language?: SyntaxLang
   if (!IDENTIFIER.test(name) || !isCodeAt(line, start, language)) return undefined;
   // A private name (`this.#flush`) is its class's own: never a changed symbol of that name elsewhere.
   if (line[start - 1] === '#') return undefined;
+  // A key or a name being declared, not a use: `save({ flush: true })`, a key on its own line, `(a: T)`, `f(a, b: 1)`.
+  if (/^\s*:(?!:)/.test(line.slice(end)) && /(?:^|[{,(])\s*$/.test(line.slice(0, start))) return undefined;
   const before = line.slice(Math.max(0, start - 3), start);
   const separator =
     before.endsWith('::') || before.endsWith('->') || before.endsWith('?.')
@@ -181,11 +183,12 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
     new RegExp(`(?:^|[;{])\\s*${n}\\s*(?:,\\s*[\\w$]+\\s*)+(?::=|=(?![=>]))`),
     new RegExp(`(?<![\\w$.])${n}\\s*=>`),
     new RegExp(`\\bfor\\s*\\(?\\s*(?:(?:let|const|var)\\s+)?(?:[\\w$]+\\s*,\\s*)*${n}(?![\\w$])`),
-    new RegExp(`\\bas\\s+${n}(?![\\w$])`),
+
     new RegExp(`\\bcatch\\s*\\(\\s*${n}(?![\\w$])`),
     new RegExp(`\\|\\s*(?:mut\\s+)?${n}\\s*[|,:]`),
     new RegExp(`\\blambda\\b[^:]*(?<![\\w$])${n}(?![\\w$])`),
   ];
+  const alias = new RegExp(`\\bas\\s+${n}(?![\\w$])`);
   const lines = text.split('\n');
   let local = false;
   for (let index = 0; index < lines.length && !local; index++) {
@@ -193,6 +196,8 @@ export function nameBinding(text: string, name: string, language: SyntaxLanguage
     if (!line.includes(name) || !word.test(line) || skip(index + 1)) continue;
     if (/^\s*(?:import|using)\b/.test(line) && (language === 'java' || language === 'csharp' || language === 'go')) local = true;
     else if (locals.some((pattern) => pattern.test(line))) local = true;
+    // `as name` binds in an import or export, a Rust use, a Python import, with or except; elsewhere it is a cast.
+    else if (alias.test(line) && /^\s*(?:import|export|use|pub(?:\([^)]*\))?\s+use|from|with|async\s+with|except)\b/.test(line)) local = true;
   }
   // Go writes a parameter's type after its name (`flush func()`).
   const follows = language === 'go' ? '(?=\\s*(?:[:,)=?}\\]|]|$)|\\s+[\\w*[&])' : '(?=\\s*(?:[:,)=?}\\]|]|$))';
@@ -414,6 +419,8 @@ function resolveIn(
       if (unknown.some((one) => one.owner === owner && OVERLOADS.test(one.path))) return undefined;
       return unique(owned);
     }
+    // `this.flush()` in a type the row's file knows, which changed no `flush`: its own, unchanged, or one it inherits.
+    if (qualifier && SELF.has(qualifier) && owner !== undefined) return undefined;
     if (qualifier && /^[A-Z]/.test(qualifier) && qualifier !== 'Self') return undefined;
     // A value's member (`obj.flush()`, `self.run()`): the one method of that name, unless its own file has a changed
     // member the patch does not name, which could be another of that name.
@@ -431,7 +438,16 @@ function resolveIn(
   const side = exact ?? (place.side === 'before' ? outline?.after : undefined);
   if (!side) return undefined;
   const own = side.definitions.filter((definition) => definition.name === name);
-  const binding = bindingIn(side, name, language);
+  let binding = bindingIn(side, name, language);
+  if (!exact) {
+    // A removed row with its old side unread: the new text stands in, and the lines the patch removed must not define
+    // or bind it either (a deleted local). Without them, nothing.
+    if (file.removed === undefined) return undefined;
+    if (file.removed.split('\n').some((removed) => definitionOn(removed, language)?.name === name)) return undefined;
+    const removed = nameBinding(file.removed, name, language);
+    if (removed?.kind === 'local') binding = removed;
+    else binding ??= removed;
+  }
   if (own.length) {
     if (own.length !== 1 || binding) return undefined;
     // The file defines it once, and the PR changes it there: that one.

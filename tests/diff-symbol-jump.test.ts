@@ -262,6 +262,7 @@ void test('Rust: a bare name used from a sibling module, and a removed line in a
     [],
     'use super::market_actions::{NO_SHIPPING_TIER, market_society, wallet_of};\nfn run() {\n    market_society(acting);\n    self.send_to_market(x);\n}'
   );
+  orders.removed = '    market_society(acting);\n    self.send_to_market(x);';
   const rust = createSymbolResolver([actions, orders], true);
   const at = (name: string, qualified: boolean, side: 'after' | 'before', text: string) =>
     resolveDiffIdentifier(rust, { name, qualified, qualifier: qualified ? 'self' : undefined }, { path: 'src/market/market_orders.rs', line: 3, side, headSha: HEAD, text })?.id;
@@ -269,6 +270,12 @@ void test('Rust: a bare name used from a sibling module, and a removed line in a
   assert.equal(at('send_to_market', true, 'after', '    self.send_to_market(x);'), 'impl:Market>method:send_to_market', 'A method of the impl in another file');
   assert.equal(at('send_to_market', true, 'before', '    self.send_to_market(x);'), 'impl:Market>method:send_to_market', 'The removed side alike');
   assert.equal(at('market_society', false, 'before', '    market_society(acting);'), 'function:market_society', 'A bare name on the removed side');
+  // A local the patch removed shadows it there; a file whose removed lines are not known links no bare name there.
+  const shadowed = createSymbolResolver([actions, { ...orders, removed: '    let market_society = pick();\n    market_society(acting);' }], true);
+  const removedAt = (resolver: ReturnType<typeof createSymbolResolver>) =>
+    resolveDiffIdentifier(resolver, { name: 'market_society', qualified: false }, { path: 'src/market/market_orders.rs', line: 3, side: 'before', headSha: HEAD, text: '    market_society(acting);' })?.id;
+  assert.equal(removedAt(shadowed), undefined, 'A deleted local');
+  assert.equal(removedAt(createSymbolResolver([actions, { ...orders, removed: undefined }], true)), undefined, 'Removed lines unknown');
   assert.equal(at('market_society', false, 'before', 'fn market_society() {'), undefined, 'A removed definition is not a use');
   assert.equal(at('market_society', false, 'before', undefined as unknown as string), undefined, 'No row text: no link');
 });
@@ -551,4 +558,35 @@ void test('a worktree file’s outline is its bytes’: an older text under the 
   publishDiffOutline(worktree, 'src/c.ts', HEAD, { after: definitions, afterText: 'new text' }, 'blob-new');
   assert.equal(diffOutline(worktree, 'src/c.ts', HEAD, 'blob-new')?.after?.text, 'new text');
   assert.equal(diffOutline(worktree, 'src/c.ts', HEAD, 'blob-old')?.after?.text, 'old text', 'Each text keeps its own');
+});
+
+void test('review round 2: self in a type that changed no such member, object keys, casts, a worktree edit', () => {
+  // this.flush() in Panel, which defines its own unchanged flush, is not Store's flush.
+  const fromPatch = (path: string, rows: string[]): SymbolLinkFile => ({ key: path, url: URL_A, headSha: HEAD, path, definitions: patchDefinitions(rows.join('\n'), path) });
+  const store = fromPatch('src/store.ts', ['@@ -1,4 +1,4 @@', ' export class Store {', '   flush() {', '-    return 1;', '+    return 2;']);
+  const panelText = 'export class Panel {\n  flush() {}\n  run() {\n    this.flush();\n  }\n}';
+  const panel: SymbolLinkFile = {
+    ...fromPatch('src/panel.ts', ['@@ -3,3 +3,3 @@', '   run() {', '-    go();', '+    this.flush();', '   }']),
+    outline: { after: { definitions: [definition('class', 'Panel', 1, 6), definition('method', 'flush', 2, 2), definition('method', 'run', 3, 5)], text: panelText } },
+  };
+  const resolver = createSymbolResolver([store, panel], true);
+  const self = resolveDiffIdentifier(resolver, { name: 'flush', qualified: true, qualifier: 'this' }, { path: 'src/panel.ts', line: 4, side: 'after', headSha: HEAD, text: '    this.flush();' });
+  assert.equal(self, undefined, 'Panel’s own flush');
+  assert.equal(
+    resolveDiffIdentifier(resolver, { name: 'flush', qualified: true, qualifier: 'store' }, { path: 'src/panel.ts', line: 4, side: 'after', headSha: HEAD, text: '    store.flush();' })?.id,
+    'class:Store>method:flush',
+    'A value’s flush is still Store’s'
+  );
+  // Object keys and declared names are not uses.
+  assert.equal(identifierAt('save({ flush: true });', 8), undefined, 'An object key');
+  assert.equal(identifierAt('    flush: true,', 5), undefined, 'A key on its own line');
+  assert.equal(identifierAt('save({ a: 1, flush: true });', 14), undefined, 'A later key');
+  assert.equal(identifierAt('save({ a: flush });', 11)?.name, 'flush', 'A value');
+  assert.equal(identifierAt('Store::flush()', 7)?.name, 'flush', 'A path, not a key');
+  // A cast is no alias binding.
+  assert.equal(nameBinding('const s = x as Store;\ns.flush();', 'Store', 'typescript'), undefined, 'A cast');
+  assert.deepEqual(nameBinding("import { a as Store } from './a';", 'Store', 'typescript'), { kind: 'local' }, 'An import alias');
+  assert.deepEqual(nameBinding('with open(p) as flush:\n    flush.read()', 'flush', 'python'), { kind: 'local' }, 'A with target');
+  // A worktree edit that keeps every name and line still makes a new resolver.
+  assert.notEqual(createSymbolResolver([{ ...store, blobSha: 'one' }], true).signature, createSymbolResolver([{ ...store, blobSha: 'two' }], true).signature);
 });

@@ -229,7 +229,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     // While ⌘ is held, rows that mount or change (a jump opens another file, a lazy file renders) are revealed too:
     // the diffs' hosts in this view, and the rows in each one's shadow root.
     const rows = new MutationObserver(revealSoon);
-    const watched = new WeakSet<Node>();
+    let watched = new WeakSet<Node>();
     const watchRows = () => {
       if (!watched.has(container)) {
         watched.add(container);
@@ -243,8 +243,8 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     };
     const unwatchRows = () => {
       rows.disconnect();
-      for (const node of [container, ...[...container.querySelectorAll('diffs-container')].map((host) => host.shadowRoot)])
-        if (node) watched.delete(node);
+      // Every root watched since, re-attached ones included, is watched afresh next time.
+      watched = new WeakSet<Node>();
     };
     const sized = new ResizeObserver(revealSoon);
     scopeChanged.current = revealSoon;

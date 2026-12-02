@@ -30,6 +30,8 @@ export interface SymbolLinkFile {
   headSha: string;
   /** The listing's content identity of its new side: a worktree's file is these bytes (lib/diff-outlines.ts). */
   blobSha?: string;
+  /** The lines its patch removes, for a removed row whose old side was not read (lib/diff-symbol-jump.ts). */
+  removed?: string;
   /** Its tree rows, when known; ignored when `definitions` is given. */
   nodes?: readonly TreeSymbolNode[];
   /**
@@ -281,7 +283,9 @@ export function createSymbolResolver(
         (file.definitions ?? []).filter((one) => one.unknown).map((one) => `@unknown\u0000${file.key}\u0000${one.owner?.name ?? ''}`)
       )
     )
-    .concat(files.map((file) => `@file\u0000${file.key}\u0000${file.url}\u0000${file.headSha}\u0000${outlineVersion(file.outline)}`))
+    .concat(
+      files.map((file) => `@file\u0000${file.key}\u0000${file.url}\u0000${file.headSha}\u0000${file.blobSha ?? ''}\u0000${outlineVersion(file.outline)}`)
+    )
     .concat(
       complete
         ? '@complete'

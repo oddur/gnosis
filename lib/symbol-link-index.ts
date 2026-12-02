@@ -1,5 +1,5 @@
 import type { PrChanges } from './pr-changes';
-import { cachedPatchDefinitions } from './patch-symbols';
+import { cachedPatchDefinitions, removedLines } from './patch-symbols';
 import type { SymbolLinkSnapshot } from './symbol-link-store';
 import type { SymbolLinkFile } from './symbol-links';
 import { syntaxLanguage } from './syntax-scope';
@@ -42,7 +42,7 @@ export function symbolLinkIndex(changes: SymbolLinkChanges, published: SymbolLin
       const read = known.get(`${snapshot.url}\u0000${file.path}`);
       const outline = read?.headSha === headSha ? read.outline : undefined;
       if (file.patch !== undefined)
-        return [{ key, url: snapshot.url, path: file.path, headSha, blobSha: file.blobSha, definitions: cachedPatchDefinitions(`${key}\u0000${headSha}`, file.patch, path, file.hunkHeaders), outline }];
+        return [{ key, url: snapshot.url, path: file.path, headSha, blobSha: file.blobSha, definitions: cachedPatchDefinitions(`${key}\u0000${headSha}`, file.patch, path, file.hunkHeaders), removed: removedLines(file.patch), outline }];
       // A patch dropped to bound memory left what it defines.
       if (file.symbols) return [{ key, url: snapshot.url, path: file.path, headSha, blobSha: file.blobSha, definitions: file.symbols, outline }];
       // A rename with no changes defines nothing new, and a deleted file nothing the new code could mean.

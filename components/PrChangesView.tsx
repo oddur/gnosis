@@ -25,7 +25,7 @@ import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
 import { onMoves } from '../lib/moved-symbols-store';
 import { publishSymbolLinks, symbolLinksChanged } from '../lib/symbol-link-store';
 import type { SymbolLinkFile } from '../lib/symbol-links';
-import { cachedPatchDefinitions } from '../lib/patch-symbols';
+import { cachedPatchDefinitions, removedLines } from '../lib/patch-symbols';
 import type { SymbolLinkSnapshot } from '../lib/symbol-link-store';
 import { treeSymbolLanguage } from '../lib/tree-symbols';
 import { syntaxLanguage } from '../lib/syntax-scope';
@@ -1303,6 +1303,7 @@ export function PrChangesView({
           headSha: e.snapshot.metadata.headSha,
           blobSha: e.file.blobSha,
           definitions: cachedPatchDefinitions(`${e.key}\u0000${e.snapshot.metadata.headSha}`, e.file.patch, path, e.file.hunkHeaders),
+          removed: removedLines(e.file.patch),
           outline: symbols?.state === 'ready' ? symbols.outline : undefined,
         },
       ];

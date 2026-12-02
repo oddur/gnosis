@@ -403,6 +403,14 @@ export function patchDefinitions(patch: string, path: string, hunkHeaders?: read
   });
 }
 
+/** The text of the lines a patch removes, one per line. */
+export const removedLines = (patch: string) =>
+  patch
+    .split('\n')
+    .filter((line) => line.startsWith('-'))
+    .map((line) => line.slice(1))
+    .join('\n');
+
 /** A changed definition's review item id, as the Changes tree writes one: `class:Store>method:flush`. */
 export const patchDefinitionId = (definition: Pick<PatchDefinition, 'name' | 'kind' | 'owner'>) =>
   `${definition.owner ? `${definition.owner.kind}:${definition.owner.name}>` : ''}${definition.kind}:${definition.name}`;
