@@ -170,7 +170,7 @@ export const CEILING_FLOOR_SECONDS = 300;
 export const CEILING_FACTOR = 3;
 /**
  * The longest any suite may run, and the ceiling of a suite with no measurement. scripts/test-workbench.mjs stops a
- * suite 900 s after it starts, and says why, so this is a little longer.
+ * suite WORKBENCH_CEILING_SECONDS after it starts, and says why, so this is a little longer.
  */
 export const SUITE_CEILING_SECONDS = 930;
 /** A failed or hung suite runs once more, at most this many times per run: more failures than that are not flakes. */
@@ -180,18 +180,31 @@ export const TAIL_LINES = 40;
 /** The variable that names the file tests/timed-js.ts touches whenever a call into a page returns. */
 export const PROGRESS_FILE_VARIABLE = 'GNOSIS_SUITE_PROGRESS_FILE';
 /**
- * The seconds a shard's job may spend running suites: the job's `timeout-minutes` in .github/workflows/checks.yml
- * (Linux 30, Windows 35, macOS 35 on main and 65 for the two pull-request shards), less about 6 minutes for checkout,
- * npm ci and setup. A rerun that might not finish inside it is skipped, so the job still ends with its summary and
- * durations. GNOSIS_JOB_BUDGET_SECONDS overrides it.
+ * Each browser job's `timeout-minutes` in .github/workflows/checks.yml, by platform and shard count. A step cannot
+ * read its job's timeout, so this table must follow the workflow: Linux 6 shards 30, Windows 5 shards 35, macOS 4 shards
+ * (main) 35 and 2 shards (pull requests) 65. tests/browser-suite-watchdog.test.ts checks it against the workflow.
  */
-export const JOB_BUDGET_SECONDS = { linux: 24 * 60, win32: 29 * 60, darwin: 29 * 60 };
+export const JOB_TIMEOUT_MINUTES = { 'linux 6': 30, 'win32 5': 35, 'darwin 4': 35, 'darwin 2': 65 };
+/** Minutes of a job that go to checkout, npm ci and setup before the suites start. */
+export const JOB_SETUP_MINUTES = 6;
+/** Seconds the scripts/test-workbench.mjs ceiling allows a suite from its process start. */
+export const WORKBENCH_CEILING_SECONDS = 900;
 
-/** The job budget for this platform, in seconds. */
-export function jobBudgetSeconds(platform = process.platform, value = process.env.GNOSIS_JOB_BUDGET_SECONDS) {
-  const configured = Number(value);
-  if (value && Number.isFinite(configured) && configured > 0) return configured;
-  return JOB_BUDGET_SECONDS[platform] ?? JOB_BUDGET_SECONDS.linux;
+const flag = (value) => !!value && value !== '0' && value.toLowerCase() !== 'false';
+
+/**
+ * The seconds a shard's job may spend running suites: its timeout less setup. A rerun that might not finish inside it
+ * is skipped, so the job still ends with its summary and durations. GNOSIS_JOB_BUDGET_SECONDS overrides it. Outside CI
+ * there is no budget. A shard count not in the table gets the shortest timeout.
+ *
+ * @param {{ platform?: string, shards?: number, env?: Record<string, string | undefined> }} [options]
+ */
+export function jobBudgetSeconds({ platform = process.platform, shards, env = process.env } = {}) {
+  const configured = Number(env.GNOSIS_JOB_BUDGET_SECONDS);
+  if (env.GNOSIS_JOB_BUDGET_SECONDS && Number.isFinite(configured) && configured > 0) return configured;
+  if (!flag(env.CI) && !flag(env.GITHUB_ACTIONS)) return Infinity;
+  const minutes = JOB_TIMEOUT_MINUTES[`${platform} ${shards}`] ?? Math.min(...Object.values(JOB_TIMEOUT_MINUTES));
+  return (minutes - JOB_SETUP_MINUTES) * 60;
 }
 
 /**
@@ -215,12 +228,12 @@ export function isAssertionLine(line) {
 }
 
 /**
- * Whether a line reports a step or a result of the suite: a test runner's `✔`, `✖`, `ok`, `not ok` or `▶` line, a
- * `PASS` or `… passed` line, a `[perf]` measurement, or an error. Page console lines (`renderer: …`) are not.
+ * Whether a line reports a step or a result of the suite: a test runner's `✔`, `✖`, `▶`, `ok N` or `not ok N` line, or a
+ * suite's own result line, `PASS: …` or `<what> passed` (`Sidebar passed: …`, `PR Checks browser checks passed`).
+ * Errors, measurements and page console lines are not: a stuck suite can keep printing those.
  */
 export function isProgressLine(line) {
-  if (/^\s*renderer:/.test(line)) return false;
-  return /^\s*(?:[✔✖▶⚠]|ok \d|not ok\b|PASS\b|\[perf\])/.test(line) || /\bpassed\b/i.test(line) || isFailureLine(line);
+  return /^\s*(?:[✔✖▶] |(?:not )?ok \d+\b|PASS\b)/.test(line) || /^[A-Z][^:]{0,80}\bpassed(?:[.:]|$)/.test(line.trim());
 }
 
 /** A suite's output as it arrives: its last `limit` lines, and the lines that say why it failed. */
@@ -287,7 +300,7 @@ export function watchdogVerdict({ now, startedAt, lastProgressAt, hangSeconds = 
  * Whether a suite's first attempt, which ended with `outcome` (an exit code, 'hang' or 'ceiling') after `seconds`,
  * runs once more. A failure or a hang does, while reruns are left and the rerun can finish inside the job's budget: it
  * may take as long as the attempt did or as its ceiling, whichever is less. A suite stopped as too slow, by this runner
- * or by scripts/test-workbench.mjs (900 s), does not: it was slow, not flaky.
+ * or by scripts/test-workbench.mjs (WORKBENCH_CEILING_SECONDS), does not: it was slow, not flaky.
  */
 export function shouldRerun({
   outcome,
@@ -298,7 +311,7 @@ export function shouldRerun({
   elapsedSeconds = 0,
   budgetSeconds = Infinity,
 }) {
-  if (outcome === 0 || outcome === 'ceiling' || reruns >= maxReruns || seconds >= 870) return false;
+  if (outcome === 0 || outcome === 'ceiling' || reruns >= maxReruns || seconds >= WORKBENCH_CEILING_SECONDS - 30) return false;
   return elapsedSeconds + Math.min(Math.max(seconds, 60), ceilingSeconds) <= budgetSeconds;
 }
 
@@ -498,7 +511,7 @@ async function main() {
   const failed = [];
   const flaky = [];
   let reruns = 0;
-  const budget = jobBudgetSeconds();
+  const budget = jobBudgetSeconds({ shards: shard ? Number(shard.split('/')[1]) : undefined });
   const started = performance.now();
   // A detached suite does not get the terminal's Ctrl+C, so a stop is passed on to the suite that is running.
   let running;

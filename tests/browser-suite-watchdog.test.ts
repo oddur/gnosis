@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   HANG_SECONDS,
-  JOB_BUDGET_SECONDS,
+  JOB_TIMEOUT_MINUTES,
   MAX_RERUNS,
   SUITE_CEILING_SECONDS,
   SuiteOutput,
@@ -63,8 +64,8 @@ void test('only step and result lines, and page calls, count as progress; consol
     'not ok 4 - x',
     'PASS: D2 in SlideView',
     'Sidebar passed: rail',
-    '[perf] scroll: 10 ms (budget 50 ms)',
-    'AssertionError [ERR_ASSERTION]: x',
+    'PR Checks browser checks passed',
+    '▶ conflict flow',
   ])
     assert.ok(isProgressLine(line), line);
   for (const line of [
@@ -72,6 +73,10 @@ void test('only step and result lines, and page calls, count as progress; consol
     'renderer: Uncaught SyntaxError: x',
     'Saved work could not be persisted',
     'heartbeat',
+    '[perf] scroll: 10 ms (budget 50 ms)',
+    'AssertionError [ERR_ASSERTION]: x',
+    'Error: Timeout: !!document.querySelector(".x")',
+    'retrying: 3 of 5 passed so far, waiting',
     '',
   ])
     assert.ok(!isProgressLine(line), line);
@@ -105,10 +110,39 @@ void test('a rerun that might not finish inside the job budget, with the suites 
     shouldRerun({ outcome: 'hang', seconds: 400, reruns: 0, ceilingSeconds: 300, elapsedSeconds: 1100, budgetSeconds }),
     true
   );
-  assert.equal(jobBudgetSeconds('linux', undefined), JOB_BUDGET_SECONDS.linux);
-  assert.equal(jobBudgetSeconds('win32', ''), JOB_BUDGET_SECONDS.win32);
-  assert.equal(jobBudgetSeconds('darwin', '3600'), 3600, 'GNOSIS_JOB_BUDGET_SECONDS overrides it');
-  assert.equal(jobBudgetSeconds('aix', 'nonsense'), JOB_BUDGET_SECONDS.linux);
+  const ci = { CI: 'true' };
+  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 6, env: ci }), 24 * 60);
+  assert.equal(
+    jobBudgetSeconds({ platform: 'darwin', shards: 2, env: ci }),
+    59 * 60,
+    'the pull-request macOS shards have 65 minutes'
+  );
+  assert.equal(jobBudgetSeconds({ platform: 'darwin', shards: 4, env: { GITHUB_ACTIONS: 'true' } }), 29 * 60);
+  assert.equal(
+    jobBudgetSeconds({ platform: 'aix', shards: 3, env: ci }),
+    24 * 60,
+    'an unknown job gets the shortest timeout'
+  );
+  assert.equal(
+    jobBudgetSeconds({ platform: 'darwin', shards: 2, env: { ...ci, GNOSIS_JOB_BUDGET_SECONDS: '3600' } }),
+    3600
+  );
+  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 6, env: {} }), Infinity, 'a local run has no budget');
+  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 6, env: { CI: 'false' } }), Infinity);
+});
+
+// A step cannot read its job's timeout-minutes, so the runner keeps a table that must follow the workflow.
+void test('the job timeout table matches the browser jobs in checks.yml', () => {
+  const workflow = readFileSync('.github/workflows/checks.yml', 'utf8');
+  const jobs = new Map<string, number>();
+  const linux = /name: Browser \(shard \$\{\{ matrix\.shard \}\}\/(\d+)\)[\s\S]*?timeout-minutes: (\d+)/.exec(workflow);
+  assert.ok(linux, 'the Linux browser job');
+  jobs.set(`linux ${linux[1]}`, Number(linux[2]));
+  for (const [, os, shards, timeout] of workflow.matchAll(
+    /"os":"(macos|windows)-latest"[^}]*?"shards":(\d+)[^}]*?"timeout":(\d+)/g
+  ))
+    jobs.set(`${os === 'macos' ? 'darwin' : 'win32'} ${shards}`, Number(timeout));
+  assert.deepEqual(Object.fromEntries(jobs), JOB_TIMEOUT_MINUTES);
 });
 
 void test("a suite's output keeps its last lines across chunks, and its failure reads as the assertion", () => {

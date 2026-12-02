@@ -11,6 +11,7 @@ import electron from 'electron';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timers';
 import console from 'node:console';
 import { requireBrowserTestEnvironment } from './browser-test-host.mjs';
+import { WORKBENCH_CEILING_SECONDS } from './run-browser-suites.mjs';
 
 // The ceiling counts from here, so the build and the dev server's start count too, as they do for the suite runner.
 const processStarted = Date.now();
@@ -120,7 +121,7 @@ try {
   // time limit per suite failed suites that were still progressing on a slow runner (syntax-scope ran 281–302 s against
   // 300 s), so every CI suite gets the same 15 minutes, three times the slowest suite. The local-only gallery and
   // structure bench run for longer.
-  const suiteLimitMs = process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : 900000;
+  const suiteLimitMs = process.env.GNOSIS_STRUCTURE_BENCH || process.argv.includes('--conflict-gallery') ? 3600000 : WORKBENCH_CEILING_SECONDS * 1000;
   const env = {
     ...process.env,
     // Each call into a page ends long before the suite does (tests/timed-js.ts).

@@ -102,6 +102,45 @@ void test('setTimeout from node:timers/promises counts, by any local name', () =
   );
 });
 
+void test('a fixed-delay or frame helper counts its definition and every call; a helper that does more counts once', () => {
+  const source = [
+    'const settle = () => new Promise((resolve) => setTimeout(resolve, 400));',
+    'const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));',
+    'const capture = async (name: string) => {',
+    '  await new Promise((r) => setTimeout(r, 250));',
+    '  write(name, await page());',
+    '};',
+    'await settle();',
+    'await frames();',
+    "await capture('light');",
+  ].join('\n');
+  assert.deepEqual(kinds(source), [
+    '1 timer promise',
+    '2 animation frames',
+    '4 timer promise',
+    '7 sleep',
+    '8 animation frames',
+  ]);
+});
+
+void test('timing-ok on any line of a multi-line wait allows it; on a helper, it allows the helper and its calls', () => {
+  const source = [
+    'await new Promise<void>((resolve) => {',
+    '  setTimeout(resolve, 100); // timing-ok: poll',
+    '});',
+    '// timing-ok: latency of the fake server',
+    'const network = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 5));',
+    'await network(1);',
+  ].join('\n');
+  assert.deepEqual(kinds(source), []);
+});
+
+void test('an import of setTimeout from node:timers/promises as sleep counts each call once', () => {
+  assert.deepEqual(kinds("import { setTimeout as sleep } from 'node:timers/promises';\nawait sleep(100);"), [
+    '2 timers/promises',
+  ]);
+});
+
 void test('a poll interval marked timing-ok, on its line or the line above, does not count', () => {
   const source = [
     'const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));',
