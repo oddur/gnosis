@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   identifierAt,
+  identifiersIn,
+  resolvableIn,
   importedModules,
   isCodeAt,
   nameBinding,
@@ -244,4 +246,26 @@ void test('a name at its own definition does not link to itself, on either side'
   assert.equal(go('stop', { path: 'src/tasks.ts', line: 12 }), undefined, 'A signature over several lines');
   assert.equal(go('stop', { path: 'src/tasks.ts', line: 11, side: 'before' }), undefined, 'The old side’s signature');
   assert.equal(go('flush', { path: 'src/store.ts', line: 5 }, 'this'), undefined, 'A member at its own definition');
+});
+
+void test('every name of a line that is code, for ⌘ held', () => {
+  assert.deepEqual(
+    identifiersIn("  log('flush', store.flush(), 0x1f); // flush").map((one) => one.name),
+    ['log', 'store', 'flush'],
+    'Not in strings, comments or numbers'
+  );
+  assert.deepEqual(identifiersIn('a.#flush + b').map((one) => one.name), ['a', 'b'], 'Not a private name');
+  assert.deepEqual(identifiersIn('x'.repeat(1_001)), [], 'A minified line is skipped');
+});
+
+void test('the names in a row that go somewhere, with where', () => {
+  const row = (text: string, path: string, line: number) =>
+    resolvableIn(links, text, { path, line, side: 'after', headSha: HEAD }).map((one) => [text.slice(one.start, one.end), one.target.id]);
+  assert.deepEqual(row('  return new Store().flush() + start();', 'src/tasks.ts', 2), [
+    ['flush', 'class:Store>method:flush'],
+    ['start', 'function:start'],
+  ]);
+  assert.deepEqual(row('export function start() {', 'src/tasks.ts', 1), [], 'Not a name at its own definition');
+  assert.deepEqual(row('  return added() + load();', 'src/shadow.ts', 2), [], 'Not a shadowed name, nor an ambiguous one');
+  assert.deepEqual(resolvableIn(links, 'flush();', { path: 'src/tasks.ts', line: 2, side: 'after', headSha: 'other' }), [], 'Not at another head');
 });

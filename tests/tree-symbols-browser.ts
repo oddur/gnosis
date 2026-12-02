@@ -40,7 +40,9 @@ import { SYMBOL_LINKS_DUP_FILE, TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_
  *   section when one shows the symbol, else to Changes.
  * - ⌘-click in a diff (components/DiffSymbolLinks.tsx): with ⌘ held, a call to a changed method under the pointer is
  *   underlined, and a click goes to it; an unchanged name, a function called as a member, a local that shadows a
- *   changed function, a name at its own definition and a hover without ⌘ underline nothing. A selection of exactly that name offers "Go to flush". The same in the
+ *   changed function, a name at its own definition and a hover without ⌘ underline nothing; without ⌘ a linking name
+ *   gets a dotted underline. ⌘ held on its own underlines every linking name on screen and every link in review text,
+ *   until it is released or another key is pressed with it. A selection of exactly that name offers "Go to flush". The same in the
  *   Explanation's diff, where flush, shown by no section, opens Changes.
  *
  * Every step waits for what the page shows; none sleeps for a fixed time.
@@ -673,7 +675,9 @@ void app.whenReady().then(async () => {
         "window.diffAt=(root,text,word)=>{let p=window.diffWord(root,text,word);if(!p)return {state:'missing'};p.line.scrollIntoView({block:'center',behavior:'instant'});p=window.diffWord(root,text,word);const hit=p.line.getRootNode().elementFromPoint?.(p.x,p.y);return hit&&p.line.contains(hit)?{state:'ready',p}:{state:'hidden'}};" +
         "window.diffHover=(root,text,word,meta=true)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const p=at.p;p.line.dispatchEvent(new PointerEvent('pointermove',{clientX:p.x,clientY:p.y,metaKey:meta,bubbles:true,composed:true}));const h=CSS.highlights.get('gnosis-symbol-link');const host=p.line.getRootNode().host;return h&&h.size?'underlined '+[...h][0].toString()+' '+host.getAttribute('data-symbol-link-hover'):'none'};" +
         "window.diffClick=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const p=at.p;for(const type of ['pointerdown','mousedown','pointerup','mouseup','click']){const C=type.startsWith('pointer')?PointerEvent:MouseEvent;p.line.dispatchEvent(new C(type,{clientX:p.x,clientY:p.y,metaKey:true,button:0,bubbles:true,composed:true,cancelable:true}))}return 'clicked'};" +
-        "window.diffSelect=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const s=getSelection();s.removeAllRanges();s.addRange(at.p.range);document.dispatchEvent(new Event('selectionchange'));return 'selected'};void 0"
+        "window.diffSelect=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const s=getSelection();s.removeAllRanges();s.addRange(at.p.range);document.dispatchEvent(new Event('selectionchange'));return 'selected'};" +
+        "window.diffNames=name=>{const h=CSS.highlights.get(name);return h?[...h].map(r=>r.toString()).sort():[]};" +
+        "window.symbolKey=(type,key)=>window.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true}));void 0"
     );
     const call = 'new Store().flush()';
     const tasksRow = `.commit-stream-row[data-file=${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}]`;
@@ -710,6 +714,26 @@ void app.whenReady().then(async () => {
     assert.equal(await hover(tasksRow, call, 'Store'), 'none', 'An unchanged class is not underlined');
     assert.equal(await hover(tasksRow, call, 'flush', false), 'none', 'Without ⌘ nothing is underlined');
     assert.equal(await hoverReady(tasksRow, 'export function start()', 'start'), 'none', 'A name at its own definition is no link to itself');
+    // Without ⌘ a linking name under the pointer has a dotted underline, saying ⌘-click goes there.
+    assert.equal(await hover(tasksRow, call, 'flush', false), 'none');
+    assert.deepEqual(await js('window.diffNames("gnosis-symbol-link-hint")'), ['flush'], 'A dotted underline without ⌘');
+    // ⌘ held on its own: every linking name in the rows on screen underlines, and so does every link in review text.
+    await js("window.symbolKey('keydown','Meta')");
+    await waitStep(
+      "window.diffNames('gnosis-symbol-link-all').includes('flush')&&document.documentElement.hasAttribute('data-symbol-links-reveal')",
+      "({names:window.diffNames('gnosis-symbol-link-all'),reveal:document.documentElement.hasAttribute('data-symbol-links-reveal')})"
+    );
+    const revealedNames = await js<string[]>("window.diffNames('gnosis-symbol-link-all')");
+    assert.ok(!revealedNames.includes('Store') && !revealedNames.includes('start'), `Only names that go somewhere: ${revealedNames.join(', ')}`);
+    // A link in the review thread underlines: its code's underline is no longer transparent.
+    await wait(`(()=>{const c=window.deepAll(${JSON.stringify(`${comment} .symbol-link > code`)})[0];return !!c&&!['rgba(0, 0, 0, 0)','transparent'].includes(getComputedStyle(c).textDecorationColor)})()`);
+    // A shortcut pressed with ⌘ ends it, as releasing ⌘ does.
+    await js("window.symbolKey('keydown','k')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')&&!document.documentElement.hasAttribute('data-symbol-links-reveal')");
+    await js("window.symbolKey('keydown','Meta')");
+    await wait("window.diffNames('gnosis-symbol-link-all').includes('flush')");
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')&&!document.documentElement.hasAttribute('data-symbol-links-reveal')");
     // ⌘-click goes to flush in store.ts, as its tree row does.
     assert.equal(await js(`window.diffClick(${diffArgs(tasksRow, call, 'flush')})`), 'clicked');
     await waitStep(atFlush, 'window.__review.target()');
@@ -731,6 +755,10 @@ void app.whenReady().then(async () => {
     await waitStep(`window.diffHover(${diffArgs(code, call, 'flush')})==='underlined flush flush'`, `window.diffHover(${diffArgs(code, call, 'flush')})`);
     assert.equal(await hover(code, call, 'Store'), 'none', 'An unchanged class is not underlined in the explanation either');
     assert.equal(await hoverReady(code, 'export function start()', 'start'), 'none', 'Nor a name at its own definition');
+    await js("window.symbolKey('keydown','Meta')");
+    await waitStep("window.diffNames('gnosis-symbol-link-all').includes('flush')", "window.diffNames('gnosis-symbol-link-all')");
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')");
     assert.equal(await js(`window.diffClick(${diffArgs(code, call, 'flush')})`), 'clicked');
     await waitStep(atFlush, 'window.__review.target()');
     await startInTasks();

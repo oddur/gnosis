@@ -330,3 +330,34 @@ function resolveIn(
   if (resolver.unread?.(name) ?? !resolver.complete) return undefined;
   return unique(free);
 }
+
+/** Lines longer than this are not searched for every name: a minified line would cost a frame on its own. */
+const MAX_REVEAL_LINE = 1_000;
+
+/** Every name in a line that is code, left to right (`identifierAt` at each one). */
+export function identifiersIn(line: string, language?: SyntaxLanguage): DiffIdentifier[] {
+  if (line.length > MAX_REVEAL_LINE) return [];
+  const out: DiffIdentifier[] = [];
+  for (const match of line.matchAll(/[A-Za-z_$][\w$]*/g)) {
+    if (match.index > 0 && WORD.test(line[match.index - 1])) continue;
+    const identifier = identifierAt(line, match.index, language);
+    if (identifier?.start === match.index) out.push(identifier);
+  }
+  return out;
+}
+
+/**
+ * The names in a row that go to a changed symbol, by the rule above, with where each goes: what ⌘ held underlines
+ * in a diff's rows on screen (components/DiffSymbolLinks.tsx).
+ */
+export function resolvableIn(
+  resolver: SymbolResolver,
+  line: string,
+  place: DiffPlace
+): { start: number; end: number; target: SymbolLinkTarget }[] {
+  const language = place.path ? syntaxLanguage(place.path) : undefined;
+  return identifiersIn(line, language).flatMap((identifier) => {
+    const target = resolveDiffIdentifier(resolver, identifier, place);
+    return target ? [{ start: identifier.start, end: identifier.end, target }] : [];
+  });
+}

@@ -16,6 +16,7 @@ import {
   symbolLinksVersion,
   withdrawSymbolLinks,
 } from '../lib/symbol-link-store';
+import { subscribeReveal } from '../lib/symbol-reveal';
 
 /**
  * Symbol links in review text (lib/symbol-links.ts): an inline code span that names a symbol this PR changes is a link
@@ -59,6 +60,8 @@ export function SymbolLinkProvider({
     reviveSymbolLinks(scope);
     return () => withdrawSymbolLinks(scope);
   }, [scope]);
+  // ⌘ held on its own underlines every link on screen (lib/symbol-reveal.ts): the page listens while a PR view does.
+  useEffect(() => subscribeReveal(() => {}), []);
   // A parse that lands without changing what resolves keeps the resolver, so no span renders again for it.
   const last = useRef<SymbolResolver>(NO_SYMBOLS);
   const resolver = useMemo(() => {

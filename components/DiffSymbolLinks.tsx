@@ -2,16 +2,19 @@ import { createContext, useContext, useEffect, useRef, type RefObject } from 're
 import type { SymbolLinkScope } from './SymbolLink';
 import { syntaxLanguage } from '../lib/syntax-scope';
 import { codeLine, datasetUp, lineOf, rangeIn, textOffsetIn } from '../lib/diff-code-dom';
-import { identifierAt, resolveDiffIdentifier, type DiffIdentifier, type DiffPlace } from '../lib/diff-symbol-jump';
+import { identifierAt, resolvableIn, resolveDiffIdentifier, type DiffIdentifier, type DiffPlace } from '../lib/diff-symbol-jump';
+import { revealHeld, subscribeReveal } from '../lib/symbol-reveal';
 
 /**
  * ⌘-click (Ctrl-click off macOS) a name in a diff to go to the symbol it names, when this PR changes it
- * (lib/diff-symbol-jump.ts). While the modifier is held, a name under the pointer that resolves is underlined and the
- * pointer turns into a hand; a plain click or drag selects text as before. The selection actions offer the same jump as
+ * (lib/diff-symbol-jump.ts). A name under the pointer that resolves has a dotted underline; with the modifier held it is
+ * solid and the pointer turns into a hand. Holding the modifier on its own also underlines every such name in the rows
+ * on screen (lib/symbol-reveal.ts), so the reader sees where they can go. A plain click or drag selects text as before. The selection actions offer the same jump as
  * "Go to <name>" (components/ReviewSelectionActions.tsx), for the keyboard.
  *
- * Nothing is drawn per name: the pointer's position is read when it moves with the modifier held, and the one name
- * under it is underlined with a CSS highlight (`::highlight(gnosis-symbol-link)`, ChangesDiff's stylesheet).
+ * Nothing is drawn per name: the pointer's position is read when it moves, and the names are underlined with CSS
+ * highlights (`::highlight(gnosis-symbol-link…)`, ChangesDiff's stylesheet). The reveal reads only the rows on screen,
+ * at most MAX_REVEAL_ROWS of them, and keeps each row's names until its text or the resolver changes.
  * Changes and the Explanation draw their diffs with the same ChangesDiff, and both mount this beside their selection
  * actions, so the two behave alike. A click goes where a symbol link in review text goes (components/SymbolLink.tsx):
  * the Explanation's scope goes to its own section first.
@@ -48,12 +51,29 @@ export function diffNameAt(
   return identifier && { identifier, place };
 }
 
+
+/** The name under a ⌘-held pointer: a solid underline, and a hand for the pointer. */
 const HIGHLIGHT = 'gnosis-symbol-link';
+/** A name under the pointer without ⌘: a dotted underline, saying ⌘-click goes there. */
+const HINT = 'gnosis-symbol-link-hint';
+/** Every name on screen that goes somewhere, while ⌘ is held on its own (lib/symbol-reveal.ts). */
+const ALL = 'gnosis-symbol-link-all';
 /** Set on the diff's host while a name under the pointer links: the diff's stylesheet turns the pointer into a hand. */
 const HOVER = 'data-symbol-link-hover';
 const mac = () => window.electronAPI.platform === 'darwin';
 const held = (event: MouseEvent | KeyboardEvent) => (mac() ? event.metaKey : event.ctrlKey);
-const isModifier = (key: string) => key === (mac() ? 'Meta' : 'Control');
+
+/** Rows looked at per reveal, across every diff of one view: the rest wait for the next scroll. */
+const MAX_REVEAL_ROWS = 400;
+/** Each diff's revealed names; one highlight paints them all, so diffs on screen together do not replace each other. */
+const revealed = new Map<object, Range[]>();
+function paintRevealed() {
+  const ranges = [...revealed.values()].flat();
+  if (ranges.length) CSS.highlights.set(ALL, new Highlight(...ranges));
+  else CSS.highlights.delete(ALL);
+}
+/** A row's linking names, kept while its text, its place and the resolver are the same. */
+const rowNames = new WeakMap<object, WeakMap<Element, { key: string; found: { start: number; end: number }[] }>>();
 
 /** Chromium's `caretPositionFromPoint` takes the shadow roots to look into (the DOM lib's type does not say so yet). */
 type CaretFromPoint = (
@@ -82,11 +102,13 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    let shown: { host: Element; highlight: Highlight; id: string; range: Range } | undefined;
+    const self = {};
+    let shown: { host: Element; highlight: Highlight; name: string; id: string; range: Range } | undefined;
     let pointer: { x: number; y: number } | undefined;
     // The modifier as last seen: a scroll carries no keys.
     let down = false;
-    let frame = 0;
+    let frame = 0,
+      revealFrame = 0;
 
     /** The changed symbol the name under a point goes to, with its range and the diff's host. */
     const hit = (x: number, y: number) => {
@@ -113,64 +135,107 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     const clear = () => {
       if (!shown) return;
       shown.host.removeAttribute(HOVER);
-      if (CSS.highlights.get(HIGHLIGHT) === shown.highlight) CSS.highlights.delete(HIGHLIGHT);
+      if (CSS.highlights.get(shown.name) === shown.highlight) CSS.highlights.delete(shown.name);
       shown = undefined;
     };
-    const show = (x: number, y: number) => {
+    /** Underlines the linking name under a point: solid with ⌘ held (`strong`), dotted without. */
+    const show = (x: number, y: number, strong: boolean) => {
       const found = hit(x, y);
       if (!found) {
         clear();
         return;
       }
+      const name = strong ? HIGHLIGHT : HINT;
       const { startContainer, startOffset } = found.range;
       if (
-        shown?.id === found.target.id &&
+        shown?.name === name &&
+        shown.id === found.target.id &&
         shown.range.startContainer === startContainer &&
         shown.range.startOffset === startOffset
       )
         return;
       clear();
       const highlight = new Highlight(found.range);
-      CSS.highlights.set(HIGHLIGHT, highlight);
-      found.host.setAttribute(HOVER, found.target.name);
-      shown = { host: found.host, highlight, id: found.target.id, range: found.range };
+      CSS.highlights.set(name, highlight);
+      if (strong) found.host.setAttribute(HOVER, found.target.name);
+      shown = { host: found.host, highlight, name, id: found.target.id, range: found.range };
     };
+
+    /** Every linking name in this diff's rows on screen, painted with the others' (lib/symbol-reveal.ts). */
+    const reveal = () => {
+      const scope = latest.current;
+      const ranges: Range[] = [];
+      if (scope && revealHeld()) {
+        let cache = rowNames.get(scope.resolver);
+        if (!cache) rowNames.set(scope.resolver, (cache = new WeakMap()));
+        let budget = MAX_REVEAL_ROWS;
+        const bottom = innerHeight,
+          right = innerWidth;
+        for (const host of container.querySelectorAll('diffs-container')) {
+          const box = host.getBoundingClientRect();
+          if (box.bottom < 0 || box.top > bottom || box.right < 0 || box.left > right || !host.shadowRoot) continue;
+          for (const row of host.shadowRoot.querySelectorAll<HTMLElement>('[data-code] [data-line]')) {
+            const rect = row.getBoundingClientRect();
+            if (rect.bottom < 0 || rect.height === 0) continue;
+            if (rect.top > bottom) break;
+            if (--budget < 0) break;
+            const line = lineOf(row);
+            const place = scope.place({
+              path: datasetUp(row, 'filePath'),
+              line: line?.line,
+              side: line?.type === 'deletion' ? 'before' : 'after',
+            });
+            if (!place) continue;
+            const text = row.textContent;
+            const key = `${text}\u0000${place.path ?? ''}\u0000${place.url ?? ''}\u0000${place.headSha ?? ''}\u0000${place.side}\u0000${place.line ?? ''}`;
+            let known = cache.get(row);
+            if (known?.key !== key) cache.set(row, (known = { key, found: resolvableIn(scope.resolver, text, place) }));
+            for (const one of known.found) {
+              const range = rangeIn(row, one.start, one.end);
+              if (range) ranges.push(range);
+            }
+          }
+        }
+      }
+      if (ranges.length) revealed.set(self, ranges);
+      else if (!revealed.delete(self)) return;
+      paintRevealed();
+    };
+    const revealSoon = () => {
+      if (!revealHeld()) return;
+      cancelAnimationFrame(revealFrame);
+      revealFrame = requestAnimationFrame(reveal);
+    };
+
     const move = (event: PointerEvent) => {
       pointer = { x: event.clientX, y: event.clientY };
       down = held(event);
-      if (down) show(pointer.x, pointer.y);
-      else clear();
+      show(pointer.x, pointer.y, down);
     };
     const leave = () => {
       pointer = undefined;
       clear();
     };
-    const keyDown = (event: KeyboardEvent) => {
-      if (!isModifier(event.key)) return;
-      down = true;
-      if (pointer) show(pointer.x, pointer.y);
-    };
-    const keyUp = (event: KeyboardEvent) => {
-      if (!isModifier(event.key)) return;
-      down = false;
-      clear();
+    // ⌘ pressed or released over a still pointer, and every name on screen with it.
+    const revealChanged = () => {
+      down = revealHeld();
+      if (pointer) show(pointer.x, pointer.y, down);
+      reveal();
     };
     const blur = () => {
       down = false;
       clear();
     };
-    // The diff moves under a still pointer: the name under it is another one.
+    // The diff moves under a still pointer: the name under it is another one, and others come into view.
     const scrolled = () => {
-      if (down && pointer) show(pointer.x, pointer.y);
+      if (pointer) show(pointer.x, pointer.y, down);
+      revealSoon();
     };
     const wheel = (event: WheelEvent) => {
       down = held(event);
-      if (!down) clear();
       // The wheel's scroll lands after this event: look again once it has.
-      else {
-        cancelAnimationFrame(frame);
-        frame = requestAnimationFrame(scrolled);
-      }
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(scrolled);
     };
     // A press on a name that links is the jump's: no selection starts. It still reaches the page, so a press outside
     // a popover closes it.
@@ -194,12 +259,15 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
     container.addEventListener('click', click, true);
     container.addEventListener('wheel', wheel, { passive: true });
     document.addEventListener('scroll', scrolled, { capture: true, passive: true });
-    window.addEventListener('keydown', keyDown);
-    window.addEventListener('keyup', keyUp);
+    window.addEventListener('resize', revealSoon);
     window.addEventListener('blur', blur);
+    const stopReveal = subscribeReveal(revealChanged);
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(revealFrame);
       clear();
+      stopReveal();
+      if (revealed.delete(self)) paintRevealed();
       container.removeEventListener('pointermove', move);
       container.removeEventListener('pointerleave', leave);
       container.removeEventListener('pointerdown', press, true);
@@ -207,8 +275,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
       container.removeEventListener('click', click, true);
       container.removeEventListener('wheel', wheel);
       document.removeEventListener('scroll', scrolled, { capture: true });
-      window.removeEventListener('keydown', keyDown);
-      window.removeEventListener('keyup', keyUp);
+      window.removeEventListener('resize', revealSoon);
       window.removeEventListener('blur', blur);
     };
   }, [containerRef]);

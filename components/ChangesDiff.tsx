@@ -115,9 +115,10 @@ ${SINCE_CSS}
    above never hides it. */
 ${WRITTEN_CSS}
 ${FLAT_TOKEN_CSS}
-/* ⌘ held over a name that goes to a changed symbol (components/DiffSymbolLinks.tsx): a quiet underline in the link
-   colour, and a hand for the pointer. Nothing shows otherwise. */
-::highlight(gnosis-symbol-link) { text-decoration: underline 1px var(--ring, currentColor); text-underline-offset: 3px; }
+/* Names that go to a changed symbol (components/DiffSymbolLinks.tsx): under the pointer a dotted underline, with ⌘
+   held a solid one in the link colour and a hand for the pointer; ⌘ held on its own underlines every one on screen. */
+::highlight(gnosis-symbol-link), ::highlight(gnosis-symbol-link-all) { text-decoration: underline 1px var(--ring, currentColor); text-underline-offset: 3px; }
+::highlight(gnosis-symbol-link-hint) { text-decoration: underline dotted 1px color-mix(in srgb, var(--ring, currentColor) 70%, transparent); text-underline-offset: 3px; }
 :host([data-symbol-link-hover]) [data-line] { cursor: pointer; }`;
 const NO_ANNOTATIONS: never[] = [];
 const NO_RAILS: readonly ScopeRail[] = [];
