@@ -164,7 +164,6 @@ For a running GitHub Actions job, Gnosis estimates the time that is left, for ex
 
 - Gnosis uses runs on the PR's branch in the PR's own repository. If there are fewer than 3 runs of the job, it uses runs on the repository's default branch. Cancelled runs do not count.
 - Each shard of a matrix job has its own history. For example, "Browser (windows-latest 3/5)" uses its own runs. If a shard has fewer than 3 runs, Gnosis uses the runs of all "Browser (windows-latest N/5)" shards together.
-- Shards of a matrix job share their history. For example, "Browser (windows-latest 3/5)" uses the runs of every "Browser (windows-latest N/5)" job.
 - The time starts when the job starts, not when it is queued. A queued job shows **Queued** and no estimate: GitHub does not say if it waits for a runner, an approval or another run.
 - When a job runs more than 1.5 times longer than its estimate, it shows "taking longer than usual (usually 8 min)". The job may be stuck.
 - A job with fewer than 3 successful runs, and checks from other services than GitHub Actions, show no estimate.

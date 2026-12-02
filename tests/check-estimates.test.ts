@@ -226,14 +226,14 @@ function fakeGitHub(options: {
   const calls: string[] = [];
   const client = {
     actions: {
-      listWorkflowRuns: (params: { workflow_id: number; branch: string; status: string }) => {
+      listWorkflowRuns: (params: { workflow_id: number; branch: string; status: string; page?: number }) => {
         calls.push(`runs ${params.workflow_id} ${params.branch} ${params.status}`);
         if (options.fail) return Promise.reject(new Error('API rate limit exceeded'));
         const runs = options.runs[`${params.workflow_id}:${params.branch}`] ?? [];
         return Promise.resolve({
           data: {
             total_count: runs.length,
-            workflow_runs: runs.map((run, index) => {
+            workflow_runs: runs.slice(((params.page ?? 1) - 1) * 30, (params.page ?? 1) * 30).map((run, index) => {
               const spec = typeof run === 'number' ? { id: run } : run;
               return {
                 id: spec.id,
@@ -339,6 +339,21 @@ void test('cancelled runs and runs from another head repository are left out bef
     calls.filter((call) => call.startsWith('jobs')),
     ['jobs 5 latest', 'jobs 2 latest']
   );
+});
+
+void test("other forks' runs on the same branch name don't use up the history: it reads more pages", async () => {
+  const others = Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, repo: 'someone/r' }));
+  const { client, calls } = fakeGitHub({
+    runs: { '77:feature': [...others, 3, 2, 1] },
+    jobs: { 3: [job('Build', 5)], 2: [job('Build', 5)], 1: [job('Build', 5)] },
+  });
+  const history = await readCheckHistory(
+    client,
+    { ...request, workflows: [{ id: 77, jobs: ['Build'] }] },
+    { now: () => T0, store: memoryStore() }
+  );
+  assert.deepEqual(history['77']?.branch, { Build: [5 * MIN, 5 * MIN, 5 * MIN] });
+  assert.equal(calls.filter((call) => call.startsWith('runs')).length, 2);
 });
 
 void test('reads at the same time share one request', async () => {

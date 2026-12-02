@@ -1,10 +1,12 @@
 import type { Octokit } from '@octokit/rest';
 import { githubCacheFor } from '../lib/github-client';
+import { readJobPages } from './workflow-graph-service';
 import {
   hasEnoughRuns,
   jobDurations,
   MAX_HISTORY_JOBS,
   MAX_HISTORY_WORKFLOWS,
+  MAX_SAMPLES,
   type CheckHistory,
   type CheckHistoryRequest,
   type WorkflowHistory,
@@ -15,7 +17,7 @@ export const HISTORY_TTL = 60 * 60_000;
 /** The default branch's name changes rarely. */
 const DEFAULT_BRANCH_TTL = 24 * 60 * 60_000;
 /** Finished runs whose jobs are read per branch: one jobs request each. */
-export const HISTORY_RUNS = 8;
+export const HISTORY_RUNS = MAX_SAMPLES;
 
 /** Where history is kept between reads. The app's GitHub cache, which is saved on disk. */
 export interface HistoryStore {
@@ -82,6 +84,8 @@ function repository(url: string) {
 
 /** Completed runs listed per branch, so that enough remain once cancelled and other runs are left out. */
 const LISTED_RUNS = 30;
+/** The most pages of runs read per branch. */
+const LISTED_PAGES = 3;
 /**
  * The durations of each job in a workflow's last finished runs on one branch of one repository, newest run first. A
  * fork's branch can share its name with a branch in the base repository, so runs from other head repositories are
@@ -96,42 +100,59 @@ async function branchDurations(
   branch: string,
   headRepo: string
 ) {
-  const { data } = await client.actions.listWorkflowRuns({
-    owner,
-    repo,
-    workflow_id: workflowId,
-    branch,
-    status: 'completed',
-    exclude_pull_requests: true,
-    per_page: LISTED_RUNS,
-  });
-  const runs = data.workflow_runs
-    .filter(
-      (run) =>
-        run.head_branch === branch &&
-        // A deleted fork has no head repository, whatever the type says.
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-        run.head_repository?.full_name.toLowerCase() === headRepo.toLowerCase() &&
-        (run.conclusion === 'success' || run.conclusion === 'failure')
-    )
+  type Run = Awaited<ReturnType<Octokit['actions']['listWorkflowRuns']>>['data']['workflow_runs'][number];
+  const matching: Run[] = [];
+  // Runs of other forks' same-named branches, and cancelled runs, can fill a page: read on, up to three pages.
+  for (let page = 1; page <= LISTED_PAGES && matching.length < HISTORY_RUNS; page++) {
+    const { data } = await client.actions.listWorkflowRuns({
+      owner,
+      repo,
+      workflow_id: workflowId,
+      branch,
+      status: 'completed',
+      exclude_pull_requests: true,
+      per_page: LISTED_RUNS,
+      page,
+    });
+    matching.push(
+      ...data.workflow_runs.filter(
+        (run) =>
+          run.head_branch === branch &&
+          // A deleted fork has no head repository, whatever the type says.
+          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+          run.head_repository?.full_name.toLowerCase() === headRepo.toLowerCase() &&
+          (run.conclusion === 'success' || run.conclusion === 'failure')
+      )
+    );
+    if (data.workflow_runs.length < LISTED_RUNS) break;
+  }
+  const runs = matching
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id)
     .slice(0, HISTORY_RUNS);
   const jobs = await Promise.all(
     runs.map(async (run) => {
-      const { data } = await client.actions.listJobsForWorkflowRun({
-        owner,
-        repo,
-        run_id: run.id,
-        filter: 'latest',
-        per_page: 100,
-      });
-      return data.jobs.map((job) => ({
-        name: job.name,
-        status: job.status,
-        conclusion: job.conclusion,
-        startedAt: job.started_at,
-        completedAt: job.completed_at ?? null,
-      }));
+      const { pages } = await readJobPages(
+        async (page) =>
+          (
+            await client.actions.listJobsForWorkflowRun({
+              owner,
+              repo,
+              run_id: run.id,
+              filter: 'latest',
+              per_page: 100,
+              page,
+            })
+          ).data
+      );
+      return pages
+        .flatMap((page) => page.jobs)
+        .map((job) => ({
+          name: job.name,
+          status: job.status,
+          conclusion: job.conclusion,
+          startedAt: job.started_at,
+          completedAt: job.completed_at ?? null,
+        }));
     })
   );
   return jobDurations(jobs);

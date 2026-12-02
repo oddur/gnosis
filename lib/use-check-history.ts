@@ -9,6 +9,20 @@ import {
   type CheckHistoryRequest,
 } from './check-estimates';
 
+/** The check results that may show estimates: an open PR's, for its current head commit only. */
+export function currentCheckValues(
+  subject: Pick<ReviewSubject, 'members'>,
+  values: Partial<Record<string, PrChecks>>
+): Partial<Record<string, PrChecks>> {
+  const current: Partial<Record<string, PrChecks>> = {};
+  for (const member of subject.members) {
+    const snapshot = values[member.url];
+    if (snapshot?.headSha === member.headSha && member.state === 'open' && !member.merged)
+      current[member.url] = snapshot;
+  }
+  return current;
+}
+
 /** The history requests for a subject: each member with unfinished GitHub Actions jobs, by workflow. */
 export function checkHistoryRequests(
   subject: Pick<ReviewSubject, 'kind' | 'members'>,
