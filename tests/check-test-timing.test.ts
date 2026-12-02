@@ -51,6 +51,71 @@ void test('sleeps, timer promises, frame waits and waitForTimeout count; helper 
   ]);
 });
 
+void test('a single frame that resolves counts, in an arrow body or through a timer, and so does Promise(requestAnimationFrame)', () => {
+  const source = [
+    "await js('new Promise(r=>requestAnimationFrame(()=>r(true)))');",
+    'await new Promise((resolve) => requestAnimationFrame(() => resolve()));',
+    "const frame = () => js('new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)))');",
+    'await new Promise(r=>requestAnimationFrame(()=>{first=performance.now();requestAnimationFrame(r)}));',
+    'await new Promise(requestAnimationFrame);',
+    'await new Promise(window.requestAnimationFrame);',
+    'requestAnimationFrame(() => { for (const x of xs) draw(x); });',
+    'new Promise((resolve) => { const id = requestAnimationFrame(() => paint()); resolve(id); });',
+  ].join('\n');
+  assert.deepEqual(kinds(source), [
+    '1 animation frames',
+    '2 animation frames',
+    '3 animation frames',
+    '4 animation frames',
+    '5 animation frames',
+    '6 animation frames',
+  ]);
+});
+
+void test('a function that reschedules itself with requestAnimationFrame counts once, where it is defined', () => {
+  const source = [
+    'const tick = () => {',
+    '  frame++;',
+    '  requestAnimationFrame(tick);',
+    '};',
+    'requestAnimationFrame(tick);',
+    "const check = () => document.querySelector('.page') ? resolve() : requestAnimationFrame(check); check();",
+    'function sample() {',
+    '  frames.push(read());',
+    '  if (frames.length < 12) requestAnimationFrame(sample);',
+    '} requestAnimationFrame(sample);',
+    "await js('(()=>{let n=0;const t=()=>{if(++n===3)fire();else requestAnimationFrame(t)};requestAnimationFrame(t)})()');",
+    '// timing-ok: measure',
+    'const count = () => { n++; requestAnimationFrame(count); };',
+    'const draw = () => paint();',
+    'requestAnimationFrame(draw);',
+  ].join('\n');
+  assert.deepEqual(kinds(source), ['1 frame loop', '6 frame loop', '7 frame loop', '11 frame loop']);
+});
+
+void test('a loop that waits until a value reads the same several times running counts', () => {
+  const source = [
+    'for (let same = 0, n = 0; same < 3 && n < 200; n++) {',
+    '  const next = await js(layout);',
+    '  same = next === last ? same + 1 : 0;',
+    '  last = next;',
+    '}',
+    'for (let i = 0, still = 0; i < 80 && still < 3; i++) {',
+    '  still = Math.abs(off) > 1 ? 0 : still + 1;',
+    '}',
+    'if (now === last) {',
+    '  if (++same >= 2) return value;',
+    '}',
+    'if (now && now === last) return JSON.parse(now);',
+    '// timing-ok: poll (a fixed point, not a wait)',
+    'same = next === last ? same + 1 : 0;',
+    'count = ok ? count + 1 : count;',
+    'if (row.status !== before.at(i)?.status) changed++;',
+    'const moved = w !== before[0] || h !== before[1];',
+  ].join('\n');
+  assert.deepEqual(kinds(source), ['3 stable polls', '7 stable polls', '9 stable polls', '12 stable polls']);
+});
+
 void test('a multi-line helper definition is a helper, and its calls count', () => {
   const source = [
     'function pause(ms: number): Promise<void> {',

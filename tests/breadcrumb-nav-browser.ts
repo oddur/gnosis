@@ -202,7 +202,7 @@ void app.whenReady().then(async () => {
             if(e.getAttribute('data-here-part')==='body'){out.body++;out.bodyTexts.push(e.textContent.trim())}else out.sig.push(e.textContent.trim())}}
         out.del=[...new Set(out.del)].sort((a,b)=>a-b);out.add=[...new Set(out.add)].sort((a,b)=>a-b);out.bodyTexts=out.bodyTexts.slice(0,400);return out};
       // The scroller's scrollTop from now (the first sample is taken at once, so a jump that lands before the next frame
-      // still shows as a move) and on each of the next 90 frames, into window.__samples.
+      // still shows as a move) and on each of the next 90 frames, into window.__samples. timing-ok: measure
       window.sampleScroll=scroller=>{const s=window.q(scroller);const v=[Math.round(s.scrollTop)];window.__samples=v;let n=0;const t=()=>{v.push(Math.round(s.scrollTop));if(++n<90)requestAnimationFrame(t)};requestAnimationFrame(t);void 0};
       // Show scope's rails: the gutter cells marked, by their line number.
       window.rails=root=>window.deepAll('[data-column-number][data-scope-rail]',window.q(root)).filter(c=>!c.closest('[data-deletions]')).map(c=>c.getAttribute('data-column-number')+':'+c.getAttribute('data-scope-rail'));
@@ -731,6 +731,7 @@ void app.whenReady().then(async () => {
     // A jump stopped by the wheel, and by a key, mid-way: it does not land, and nothing is marked.
     for (const stop of ['wheel', 'key'] as const) {
       await pin(far, STREAM, 'total += 50 * 2;');
+      // Three frames into the jump's scroll, the stop. timing-ok: input (a reader's wheel or key mid-scroll)
       await js(`(()=>{const s=window.q('${STREAM}');s.addEventListener('scroll',()=>{let n=0;const t=()=>{if(++n===3)s.dispatchEvent(${stop === 'wheel' ? "new WheelEvent('wheel')" : "new KeyboardEvent('keydown',{key:'ArrowDown'})"});else requestAnimationFrame(t)};requestAnimationFrame(t)},{once:true})})()`);
       clickPoint(await js<{ x: number; y: number }>(`window.crumbCenter(${JSON.stringify(far)},'Go to impl Client')`));
       // Stopped, or landed if the stop failed.

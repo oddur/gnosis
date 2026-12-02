@@ -382,6 +382,7 @@ void app.whenReady().then(async () => {
         const target=item();if(!target)throw Error('Missing tree item '+name);window.clickAt=performance.now();target.click()};
       // Each large file's first frame with parsed breadcrumbs, and whether it ever showed Loading structure….
       window.appear={};window.loadingShown={};
+      // timing-ok: measure (the first frame each file shows its breadcrumbs in)
       const watch=()=>{for(const row of document.querySelectorAll('.commit-stream-row[data-file^="src/large/"]')){const p=row.dataset.file;
         if(!window.loadingShown[p]&&row.querySelector('[data-structure=loading]'))window.loadingShown[p]=performance.now();
         if(window.appear[p]===undefined&&row.querySelector('.diff-gap-scope:not([data-provisional]) .diff-gap-symbol'))window.appear[p]=performance.now()}
@@ -1140,6 +1141,7 @@ void app.whenReady().then(async () => {
       let run: { start: number; end: number; frames: number; longest: number; median: number };
       try {
         run = await js(`(async()=>{const s=document.querySelector('.commit-diff-stream');const start=performance.now();const gaps=[];let last=start;s.scrollTop=0;
+          // timing-ok: measure (the gaps between the frames of a scroll)
           let i=0;for(;i<200&&s.scrollTop+s.clientHeight<s.scrollHeight;i++){s.scrollTop+=500;await new Promise(r=>requestAnimationFrame(()=>r()));const t=performance.now();gaps.push(t-last);last=t}
           gaps.sort((a,b)=>a-b);return {start,end:performance.now(),frames:i,longest:Math.round(gaps.at(-1)??0),median:Math.round(gaps[gaps.length>>1]??0)}})()`);
       } finally {
@@ -1366,7 +1368,7 @@ void app.whenReady().then(async () => {
       window.jumped=p=>window.hereMarks(window.stickyRow(p));
       // Distinct shown lines whose text has \`text\`, by their number.
       window.shownCount=(p,text)=>new Set(window.deepAll('[data-line]',window.stickyRow(p)).filter(e=>e.textContent.includes(text)&&e.getBoundingClientRect().height>0).map(e=>e.textContent)).size;
-      // The stream's scrollTop each frame, for 90 frames, into window.__samples.
+      // The stream's scrollTop each frame, for 90 frames, into window.__samples. timing-ok: measure
       window.sampleScroll=()=>{const s=window.stream();const v=[Math.round(s.scrollTop)];window.__samples=v;let n=0;const t=()=>{v.push(Math.round(s.scrollTop));if(++n<90)requestAnimationFrame(t)};requestAnimationFrame(t);void 0};
       window.crumbCenter=(p,label)=>{const b=[...window.stickyRow(p).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')===label);
         if(!b)throw Error('No pinned crumb '+label);const r=b.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}};
@@ -1611,7 +1613,7 @@ void app.whenReady().then(async () => {
     await wait(`window.jumpState('src/far.ts').crumbs.length===2`);
     const beforeCancel = await js<number>('Math.round(window.stream().scrollTop)');
     const cancelAt = await js<{ x: number; y: number }>(`window.crumbCenter('src/far.ts','Go to class FarRunner')`);
-    // Three frames into the jump's scroll, a wheel event.
+    // Three frames into the jump's scroll, a wheel event. timing-ok: input (a reader's wheel mid-scroll)
     await js(`(()=>{const s=window.stream();s.addEventListener('scroll',()=>{let n=0;const t=()=>{if(++n===3)s.dispatchEvent(new WheelEvent('wheel'));else requestAnimationFrame(t)};requestAnimationFrame(t)},{once:true})})()`);
     sent++;
     win.webContents.sendInputEvent({ type: 'mouseDown', x: cancelAt.x, y: cancelAt.y, button: 'left', clickCount: 1 });

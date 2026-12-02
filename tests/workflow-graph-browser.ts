@@ -702,6 +702,7 @@ void app
         window.workflowSwitchFrames=[];window.workflowSwitchFlashes=0;window.samplingWorkflowSwitch=true;
         window.workflowSwitchObserver=new MutationObserver(()=>{if(document.querySelector('.workflow-canvas .checks-empty'))window.workflowSwitchFlashes++});
         window.workflowSwitchObserver.observe(document.querySelector('.workflow-canvas'),{childList:true,subtree:true});
+        // timing-ok: measure (samples what each frame of the switch shows)
         const sample=()=>{if(!window.samplingWorkflowSwitch)return; if(document.querySelector('.workflow-active-run')?.textContent==='Publish Gameplay gRPC Client Packages')window.workflowSwitchFrames.push(document.querySelector('.react-flow__viewport')?.style.transform??'missing');requestAnimationFrame(sample)};requestAnimationFrame(sample);
         document.querySelector('.workflow-run-option').click();
       })()`);

@@ -8,7 +8,13 @@
 //   - an inline timer promise: `new Promise((r) => setTimeout(r, 300))` or `setTimeout(() => r(x), 300)`, also over
 //     several lines and inside page code in a string;
 //   - a call to `setTimeout` from node:timers/promises;
-//   - an animation-frame wait: `new Promise((r) => requestAnimationFrame(r))` or nested `requestAnimationFrame` calls;
+//   - an animation-frame wait: `new Promise((r) => requestAnimationFrame(r))`, `new Promise(requestAnimationFrame)`, a
+//     frame callback that resolves (`requestAnimationFrame(() => r(x))`), or nested `requestAnimationFrame` calls;
+//   - a frame loop: a function that schedules itself with `requestAnimationFrame(tick)`, to wait or to sample frames;
+//   - a "stable for N polls" loop, which waits until a value reads the same several times running: a counter that
+//     restarts when the value changes (`same = now === last ? same + 1 : 0`, `still = off > 1 ? 0 : still + 1`), or a
+//     read compared with the last one that ends the loop (`if (now === last) return`, `if (++same >= 2)`). How long a
+//     value must hold still is a guess about time; the app reports when it is done instead (a settled key);
 //   - `waitForTimeout(…)`.
 //
 // A wait is allowed when a line it covers, or a comment line above it, carries `timing-ok: <reason>`. On a helper's
@@ -18,6 +24,8 @@
 //     `wait(code)` helper's `await sleep(40)`. The interval is not what the test asserts on.
 //   - `timing-ok: measure` on frame waits that a performance measurement counts (reported through tests/perf-budget.ts).
 //   - `timing-ok: latency` on a fake's simulated latency that no check waits on.
+//   - `timing-ok: input` on input a test sends a few frames into an animation, as a reader acting mid-scroll does; what
+//     it checks after waits on state.
 //
 // Existing waits are being removed, so scripts/test-timing-baseline.json holds each file's count, which may only go down:
 // the check fails when a file has more than its baseline, and a file without an entry may have none.
@@ -51,9 +59,30 @@ const TIMER_PROMISE = new RegExp(
   `${EXECUTOR}${GLOBAL}setTimeout\\(\\s*(?:\\1|\\(\\s*\\)\\s*=>\\s*\\{?\\s*\\1\\([^()]*\\)\\s*;?\\s*\\}?)\\s*,\\s*([^)]*?)\\s*\\)`,
   'g'
 );
-/** `new Promise(r => requestAnimationFrame(r))` and `requestAnimationFrame(() => requestAnimationFrame(…))`. */
+/** A frame callback's head: `() =>`, `t =>`, `(t) =>`. */
+const FRAME_CALLBACK = String.raw`(?:\(\s*\)|\w+|\(\s*\w+\s*\))\s*=>\s*`;
+/**
+ * `new Promise(r => requestAnimationFrame(r))`, a frame callback that calls the resolver, perhaps after other
+ * statements or through `setTimeout(r, 0)` (`requestAnimationFrame(() => r(x))`), `new Promise(requestAnimationFrame)`,
+ * and `requestAnimationFrame(() => requestAnimationFrame(…))`.
+ */
 const FRAME_WAIT = new RegExp(
-  `${EXECUTOR}${GLOBAL}requestAnimationFrame\\(\\s*\\1\\s*\\)|requestAnimationFrame\\(\\s*(?:\\(\\s*\\)|\\w+|\\(\\s*\\w+\\s*\\))\\s*=>\\s*\\{?\\s*${GLOBAL}requestAnimationFrame\\(`,
+  `${EXECUTOR}${GLOBAL}requestAnimationFrame\\(\\s*(?:\\1\\s*\\)|${FRAME_CALLBACK}(?:\\{[^{}]*?)?(?:(?<![\\w.$])\\1\\(|${GLOBAL}(?:setTimeout|requestAnimationFrame)\\(\\s*\\1\\b))` +
+    `|new Promise\\s*\\(\\s*${GLOBAL}requestAnimationFrame\\s*\\)` +
+    `|requestAnimationFrame\\(\\s*${FRAME_CALLBACK}\\{?\\s*${GLOBAL}requestAnimationFrame\\(`,
+  'g'
+);
+/** Where a function is named: `const tick = () =>`, `const t=async()=>`, `function sample(`. Group 1 or 2 is the name. */
+const FUNCTION_NAME =
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g;
+/**
+ * "Until it reads the same N times running": a counter that restarts when the value changes, as a ternary
+ * (`same = now === last ? same + 1 : 0`, `still = Math.abs(off) > 1 ? 0 : still + 1`), or a read compared with the
+ * last one that ends the loop or counts (`if (now === last) return`, `if (now === last) { if (++same >= 2)`).
+ */
+const STABLE_POLLS = new RegExp(
+  String.raw`\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n=]*?[=!<>]=?[^;\n]*?\?\s*(?:\1\s*\+\s*1\s*:\s*0|0\s*:\s*\1\s*\+\s*1)\b` +
+    String.raw`|\bif\s*\([^()\n]*?===?\s*(?:last|prev|previous)\s*\)\s*\{?\s*(?:return\b|break\b|if\s*\(\s*\+\+)`,
   'g'
 );
 const WAIT_FOR_TIMEOUT = /\bwaitForTimeout\(/g;
@@ -82,6 +111,35 @@ function timersPromiseCalls(source) {
     if (whole && !clause.trim().startsWith('{')) calls.push(`${whole}.setTimeout`);
   }
   return calls;
+}
+
+/**
+ * Each frame loop in `source`: a function that schedules itself with `requestAnimationFrame(name)`. One per function,
+ * from its definition to where it reschedules (the first such call after it), so `timing-ok` above the definition or
+ * on any line of its body allows it. It must be started after that (a second call), which does not count again.
+ */
+function frameLoops(source) {
+  const found = [];
+  const definitions = [...source.matchAll(FUNCTION_NAME)].map((match) => ({
+    name: match[1] ?? match[2],
+    index: match.index,
+  }));
+  definitions.forEach(({ name, index }, i) => {
+    const next = definitions.slice(i + 1).find((other) => other.name === name)?.index ?? source.length;
+    const call = new RegExp(`requestAnimationFrame\\(\\s*${escape(name)}\\s*\\)`, 'g');
+    call.lastIndex = index;
+    const match = call.exec(source);
+    if (!match || match.index >= next) return;
+    // A loop is started after its body: `requestAnimationFrame(tick)` or `tick()` again. A one-shot callback is not.
+    const start = new RegExp(
+      `requestAnimationFrame\\(\\s*${escape(name)}\\s*\\)|(?<![\\w.$])${escape(name)}\\(\\s*\\)`,
+      'g'
+    );
+    start.lastIndex = match.index + match[0].length;
+    const again = start.exec(source);
+    if (again && again.index < next) found.push({ index, 0: source.slice(index, match.index + match[0].length) });
+  });
+  return found;
 }
 
 /**
@@ -160,7 +218,7 @@ export function timedWaits(source) {
       .join('|');
   const call = (names) => new RegExp(`(?<![\\w.$])(?<!function\\s+)(?:${names})\\(`, 'g');
   const timerCalls = timersPromiseCalls(source).map((name) => name.split('.').map(escape).join('\\.'));
-  /** @type {[string, RegExp][]} */
+  /** @type {[string, RegExp | { index: number, 0: string }[]][]} */
   const patterns = [
     // First, so `import { setTimeout as sleep }` counts once, as what it is.
     ...(timerCalls.length ? [['timers/promises', call(timerCalls.join('|'))]] : []),
@@ -168,13 +226,15 @@ export function timedWaits(source) {
     ...(calls('animation frames') ? [['animation frames', call(calls('animation frames'))]] : []),
     ['timer promise', TIMER_PROMISE],
     ['animation frames', FRAME_WAIT],
+    ['frame loop', frameLoops(source)],
+    ['stable polls', STABLE_POLLS],
     ['waitForTimeout', WAIT_FOR_TIMEOUT],
   ];
 
   const waits = [];
   const counted = new Set();
   for (const [kind, pattern] of patterns)
-    for (const match of source.matchAll(pattern)) {
+    for (const match of Array.isArray(pattern) ? pattern : source.matchAll(pattern)) {
       if (counted.has(match.index) || notWait(match.index)) continue;
       const index = lineOf(match.index);
       if (isComment(lines[index]) || allowed(match.index, match.index + match[0].length)) continue;
