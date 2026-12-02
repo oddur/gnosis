@@ -1461,14 +1461,16 @@ if (new URLSearchParams(location.search).has('merge-conflicts')) {
   // #121 (a stack member) conflicts, #151 is DIRTY while mergeable is UNKNOWN, and GitHub never finishes #153.
   const readSignals = mocks.getQueueSignals;
   const calls: { urls: string[]; options?: import('../../lib/queue-signals').QueueSignalOptions }[] = [];
-  const held: (() => void)[] = [];
+  const held: { urls: string[]; answer: () => void }[] = [];
   const gate = {
     open: false,
     /** Reads waiting for the release. */
     held: () => held.length,
+    /** The PRs the held reads ask for. */
+    heldUrls: () => held.flatMap(read => read.urls),
     release() {
       gate.open = true;
-      for (const answer of held.splice(0)) answer();
+      for (const read of held.splice(0)) read.answer();
     },
   };
   Object.assign(window, { mergeCalls: calls, mergeGate: gate });
@@ -1476,7 +1478,7 @@ if (new URLSearchParams(location.search).has('merge-conflicts')) {
   Object.assign(mocks, { getQueueSignals: async (requests: import('../../lib/queue-signals').QueueSignalRequest[], options?: import('../../lib/queue-signals').QueueSignalOptions) => {
     if (options?.cachedOnly) return [];
     calls.push({ urls: requests.map(request => request.url), options });
-    if (!gate.open) await new Promise<void>(resolve => held.push(resolve));
+    if (!gate.open) await new Promise<void>(resolve => held.push({ urls: requests.map(request => request.url), answer: resolve }));
     return (await readSignals(requests)).map(value => value.readiness
       ? { ...value, readiness: { ...value.readiness, mergeable: merge(value.url)[0], mergeState: merge(value.url)[1] } }
       : value);

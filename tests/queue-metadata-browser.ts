@@ -365,15 +365,25 @@ void app.whenReady().then(async () => {
     const select = "[...document.querySelectorAll('#queue-filter-panel label')].find(label => label.querySelector('span')?.textContent === 'Merge conflicts')?.querySelector('select')";
     assert.deepEqual(await js(`[...${select}.options].map(option => option.textContent)`), ['Any', 'Has conflicts']);
     await js(`${select}.focus()`);
-    // The filter's own reads: after H, a read asks for a stack member (#121), which no row's own signals read.
-    const callsBefore = await js<number>('window.mergeCalls.length');
     key('H');
     await wait(`${select}.value === 'conflicts'`);
-    // GitHub's answers are held (window.mergeGate, tests/fixtures/workbench.tsx): the loading line shows until they come,
-    // and the filter's own reads are among those held.
-    await wait(`/Checking merge state for \\d+ PRs?…/.test(document.querySelector('.queue-merge-status')?.textContent ?? '') && window.mergeGate.held() > 0 && window.mergeCalls.slice(${callsBefore}).some(call => call.urls.some(url => url.endsWith('/121')))`);
+    // GitHub's answers are held (window.mergeGate, tests/fixtures/workbench.tsx): the loading line shows until they come.
+    const mergeState =
+      "JSON.stringify({status: document.querySelector('.queue-merge-status')?.textContent ?? null, held: window.mergeGate.held(), heldUrls: window.mergeGate.heldUrls(), calls: window.mergeCalls.map(call => ({urls: call.urls, options: Object.keys(call.options ?? {})}))})";
+    try {
+      await wait(`/Checking merge state for \\d+ PRs?…/.test(document.querySelector('.queue-merge-status')?.textContent ?? '') && window.mergeGate.held() > 0`);
+    } catch (error) {
+      throw new Error(`${(error as Error).message}\nmerge state: ${await js<string>(mergeState)}`);
+    }
     await capture('merge-loading');
     await js('window.mergeGate.release()');
+    // The filter reads the merge state of a stack member (#121), which has no row of its own: the read may have been
+    // asked for before H and joined by the filter, so any read counts, once the answers are let through.
+    try {
+      await wait("window.mergeCalls.some(call => call.urls.some(url => url.endsWith('/121')))");
+    } catch (error) {
+      throw new Error(`${(error as Error).message}\nmerge state: ${await js<string>(mergeState)}`);
+    }
     key('Escape');
     await slowWait("document.querySelectorAll('.queue-item').length === 2");
     assert.deepEqual(
