@@ -57,9 +57,9 @@ function lockProbe(profileDirectory: string, ...args: string[]) {
   return { events, until, exit };
 }
 
-/** Re-checks `ready` until it holds; a hang fails after 20 s with `label` and what `state` says. */
-async function pollFor(ready: () => boolean, label: string, state: () => unknown = () => undefined) {
-  for (const deadline = Date.now() + 20_000; !ready(); ) {
+/** Re-checks `ready` until it holds; a hang fails after `timeoutMs` with `label` and what `state` says. */
+async function pollFor(ready: () => boolean, label: string, state: () => unknown = () => undefined, timeoutMs = 20_000) {
+  for (const deadline = Date.now() + timeoutMs; !ready(); ) {
     if (Date.now() > deadline) throw new Error(`Timed out: ${label}: ${JSON.stringify(state())}`);
     await new Promise((resolve) => setTimeout(resolve, 20)); // timing-ok: poll
   }
@@ -253,19 +253,15 @@ void app.whenReady().then(async () => {
     // Titles lead with the event, then the subject (#385).
     assert.deepEqual(desktop.map((options) => options.title), ['Explanation ready · Smoke PR'], 'Unfocused: a desktop notification');
     assert.deepEqual(toasts, []);
-    // A virtual display may not grant focus; check the focused route only when the window really has it. It has once
-    // its focus event comes; a display that never grants it is given up on after 5 s, and the route is not checked.
-    const shown = window;
-    const gotFocus = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), 5_000);
-      shown.once('focus', () => {
-        clearTimeout(timer);
-        resolve(true);
-      });
-    });
+    // A virtual display may not grant focus: poll until the window has it, and check the focused route then. A display
+    // that has not granted it after 10 s never will; the log says the route went unchecked.
     window.show();
     window.focus();
-    const focused = !!BrowserWindow.getFocusedWindow() || (await gotFocus);
+    const focused = await pollFor(() => !!BrowserWindow.getFocusedWindow(), 'window focus', () => null, 10_000).then(
+      () => true,
+      () => false
+    );
+    if (!focused) console.warn('electron-smoke: this display never gave the window focus; the focused notification route was not checked.');
     notifications.local({ ...ready, key: 'explanation|smoke-2' });
     if (focused) {
       assert.equal(desktop.length, 1, 'Focused: no desktop notification');

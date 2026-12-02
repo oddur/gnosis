@@ -157,8 +157,19 @@ function followPage() {
     isConnected: true,
     slicesDrawing: false,
     getBoundingClientRect: () => ({ top: 0, bottom: 400, height: 400 }),
-    querySelectorAll: () =>
-      scroller.slicesDrawing ? [{ getBoundingClientRect: () => ({ top: 200, bottom: 300 }) }] : [],
+    querySelectorAll: () => [
+      ...(scroller.slicesDrawing
+        ? [
+            {
+              getBoundingClientRect: () => ({ top: 200, bottom: 300 }),
+              getClientRects: () => [{}],
+              checkVisibility: () => true,
+            },
+          ]
+        : []),
+      // A slice of a collapsed file: not rendered, so not waited for.
+      { getBoundingClientRect: () => ({ top: 0, bottom: 0 }), getClientRects: () => [], checkVisibility: () => false },
+    ],
     addEventListener() {},
     removeEventListener() {},
   };
@@ -223,7 +234,10 @@ void test('followScrollAnchor untilSettled ends once the layout has changed and 
     page.frame([page.children[1]]);
     assert.equal(follow.active(), true, 'the last frame saw a change');
     page.frame();
-    assert.equal(follow.active(), false, 'in place, nothing drawing, and a rendering with no change: it ends');
+    page.frame();
+    assert.equal(follow.active(), true, 'two frames at rest are not enough');
+    page.frame();
+    assert.equal(follow.active(), false, 'in place, nothing drawing, and three renderings with no change: it ends');
   } finally {
     page.restore();
   }

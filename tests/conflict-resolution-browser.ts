@@ -183,7 +183,8 @@ void app.whenReady().then(async () => {
   };
   /**
    * Resizes the window and waits for the page to take the new size, instead of 300 ms, then for the workspace to have
-   * nothing in flight (its settled key) and for its fonts and transitions to finish. A CI display can clamp the size,
+   * nothing in flight (its settled key), for the footer's reserve to match the footer at the new size, and for fonts and
+   * transitions to finish. A CI display can clamp the size,
    * so a size that moved toward the target counts too. Checks that depend on the new size wait on what they read.
    */
   const resize = async (width: number, height: number) => {
@@ -193,6 +194,12 @@ void app.whenReady().then(async () => {
     if (before[0] !== width || before[1] !== height) await wait(target).catch(() => undefined);
     if (await js<boolean>("!!window.__gnosisSettled?.checks.get('conflict-workspace')?.size"))
       await waitSettled(win.webContents, 'conflict-workspace');
+    // The layout the checks read at the new size: notifications keep clear of the footer through
+    // --conflict-footer-reserve, which the workspace's ResizeObserver writes from the footer's height.
+    await wait(
+      `(()=>{const f=document.querySelector('.conflict-footer');if(!f||!f.checkVisibility())return true;
+        return getComputedStyle(document.documentElement).getPropertyValue('--conflict-footer-reserve').trim()===Math.ceil(f.getBoundingClientRect().height)+12+'px'})()`
+    );
     await waitForStill(win.webContents);
   };
   /** Light, dark and narrow captures of one state. The window returns to its size and theme. */

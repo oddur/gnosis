@@ -72,19 +72,6 @@ const FRAME_WAIT = new RegExp(
     `|requestAnimationFrame\\(\\s*${FRAME_CALLBACK}\\{?\\s*${GLOBAL}requestAnimationFrame\\(`,
   'g'
 );
-/** Where a function is named: `const tick = () =>`, `const t=async()=>`, `function sample(`. Group 1 or 2 is the name. */
-const FUNCTION_NAME =
-  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*=>|\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g;
-/**
- * "Until it reads the same N times running": a counter that restarts when the value changes, as a ternary
- * (`same = now === last ? same + 1 : 0`, `still = Math.abs(off) > 1 ? 0 : still + 1`), or a read compared with the
- * last one that ends the loop or counts (`if (now === last) return`, `if (now === last) { if (++same >= 2)`).
- */
-const STABLE_POLLS = new RegExp(
-  String.raw`\b([A-Za-z_$][\w$]*)\s*=\s*[^;\n=]*?[=!<>]=?[^;\n]*?\?\s*(?:\1\s*\+\s*1\s*:\s*0|0\s*:\s*\1\s*\+\s*1)\b` +
-    String.raw`|\bif\s*\([^()\n]*?===?\s*(?:last|prev|previous)\s*\)\s*\{?\s*(?:return\b|break\b|if\s*\(\s*\+\+)`,
-  'g'
-);
 const WAIT_FOR_TIMEOUT = /\bwaitForTimeout\(/g;
 const EXECUTOR_AT_END = new RegExp(`${EXECUTOR}$`);
 /**
@@ -114,32 +101,114 @@ function timersPromiseCalls(source) {
 }
 
 /**
- * Each frame loop in `source`: a function that schedules itself with `requestAnimationFrame(name)`. One per function,
- * from its definition to where it reschedules (the first such call after it), so `timing-ok` above the definition or
- * on any line of its body allows it. It must be started after that (a second call), which does not count again.
+ * Where a function is named: `const tick = () =>`, `const t = async (): void =>`, `const f = function (`,
+ * `function sample(`, `async function step(`. Group 1, 2 or 3 is the name.
+ */
+const FUNCTION_NAME = new RegExp(
+  String.raw`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*(?:async\s*)?(?:<[^>]*>\s*)?(?:\([^()]*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=;{}]+?)?=>` +
+    String.raw`|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*(?:async\s+)?function\b\s*\*?\s*[\w$]*\s*\(` +
+    String.raw`|\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(`,
+  'g'
+);
+/** A read compared with the read before it: the names on both sides, `now === last`, `next == prev`. */
+const SAME_AS_LAST = /([A-Za-z_$][\w$.]*)\s*(?<![!=<>])===?\s*([A-Za-z_$][\w$.]*)/g;
+/**
+ * Candidates for "until it reads the same N times running". A counter that restarts, as a ternary
+ * (`same = now === last ? same + 1 : 0`, `still = Math.abs(off) > 1 ? 0 : still + 1`); a comparison with the last read
+ * that ends the loop or counts (`if (now === last) return`, `if (now === last) { if (++same >= 2)`). `stablePolls`
+ * keeps those that really compare a read with the one before.
+ */
+const STABLE_TERNARY = /\b([A-Za-z_$][\w$]*)\s*=\s*([^;\n?]*?)\?\s*(?:\1\s*\+\s*1\s*:\s*0|0\s*:\s*\1\s*\+\s*1)\b/g;
+const STABLE_IF =
+  /\bif\s*\(([^()\n]*?(?<![!=<>])===?\s*[A-Za-z_$][\w$]*)\s*\)\s*\{?\s*(return\b|break\b|if\s*\(\s*\+\+)/g;
+
+/** The index just past the bracket that closes the one at `open` (`(`, `[` or `{`), or the end of the source. */
+function closing(source, open) {
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    const c = source[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return source.length;
+}
+
+/**
+ * The body of the function whose head ends at `from`: a block in braces, or an arrow's expression, which runs until a
+ * `;`, a line break, or a closing bracket or `,` outside the brackets it opens.
+ */
+function functionBody(source, from) {
+  let i = from;
+  // A function's parameters and return type come before its block.
+  if (source[i - 1] === '(') i = closing(source, i - 1);
+  while (i < source.length && /\s/.test(source[i])) i++;
+  if (source[i] === ':') while (i < source.length && source[i] !== '{' && source[i] !== '=') i++;
+  if (source.startsWith('=>', i)) i += 2;
+  while (i < source.length && /\s/.test(source[i])) i++;
+  if (source[i] === '{') return [i, closing(source, i)];
+  const start = i;
+  for (let depth = 0; i < source.length; i++) {
+    const c = source[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}' || c === ',') {
+      if (depth === 0) break;
+      if (c !== ',') depth--;
+    } else if ((c === ';' || c === '\n') && depth === 0) break;
+  }
+  return [start, i];
+}
+
+/**
+ * Each frame loop in `source`: a function that schedules itself with `requestAnimationFrame(name)` in its own body,
+ * and is started somewhere outside it (`requestAnimationFrame(name)`, `setTimeout(name, …)` or `name()`). One per
+ * function, spanning its definition, so `timing-ok` above the definition or on any line of its body allows it.
  */
 function frameLoops(source) {
   const found = [];
-  const definitions = [...source.matchAll(FUNCTION_NAME)].map((match) => ({
-    name: match[1] ?? match[2],
-    index: match.index,
-  }));
-  definitions.forEach(({ name, index }, i) => {
-    const next = definitions.slice(i + 1).find((other) => other.name === name)?.index ?? source.length;
-    const call = new RegExp(`requestAnimationFrame\\(\\s*${escape(name)}\\s*\\)`, 'g');
-    call.lastIndex = index;
-    const match = call.exec(source);
-    if (!match || match.index >= next) return;
-    // A loop is started after its body: `requestAnimationFrame(tick)` or `tick()` again. A one-shot callback is not.
+  for (const match of source.matchAll(FUNCTION_NAME)) {
+    const name = match[1] ?? match[2] ?? match[3];
+    const [bodyStart, bodyEnd] = functionBody(source, match.index + match[0].length);
+    const self = new RegExp(`requestAnimationFrame\\(\\s*${escape(name)}\\s*\\)`);
+    if (!self.test(source.slice(bodyStart, bodyEnd))) continue;
     const start = new RegExp(
-      `requestAnimationFrame\\(\\s*${escape(name)}\\s*\\)|(?<![\\w.$])${escape(name)}\\(\\s*\\)`,
+      `(?:requestAnimationFrame|setTimeout)\\(\\s*${escape(name)}\\s*[,)]|(?<![\\w.$])${escape(name)}\\(\\s*\\)`,
       'g'
     );
-    start.lastIndex = match.index + match[0].length;
-    const again = start.exec(source);
-    if (again && again.index < next) found.push({ index, 0: source.slice(index, match.index + match[0].length) });
-  });
+    const started = [...source.matchAll(start)].some((call) => call.index < match.index || call.index >= bodyEnd);
+    if (started) found.push({ index: match.index, 0: source.slice(match.index, bodyEnd), name });
+  }
   return found;
+}
+
+/** The loop text around `index`: the 600 characters before it and the 400 after, where a poll keeps its reads. */
+const around = (source, index) => source.slice(Math.max(0, index - 600), index + 400);
+
+/**
+ * Each "stable for N polls" loop: a comparison of a read with the read before it (`now === last`, with `last = now` in
+ * the same loop), or a threshold on a value read again each time (`Math.abs(off) > 1`, `off` assigned from an `await`),
+ * that restarts a counter or ends the loop. A counter that wraps around or counts failures is not one.
+ */
+function stablePolls(source) {
+  const found = [];
+  /** `a === b` in `text`, where the loop assigns one side from the other: the read before. */
+  const comparesWithLast = (text, index) =>
+    [...text.matchAll(SAME_AS_LAST)].some(([, a, b]) => {
+      const loop = around(source, index);
+      const assigned = (to, from) => new RegExp(`(?<![\\w.$])${escape(to)}\\s*=\\s*${escape(from)}\\b`).test(loop);
+      return assigned(b, a) || assigned(a, b);
+    });
+  /** A threshold on a value the loop reads again each time: `off` in `Math.abs(off) > 1`, read with `await`. */
+  const thresholdOnRead = (text, index) =>
+    [...text.matchAll(/([A-Za-z_$][\w$]*)(?:\.[\w$.]+)?\s*\)?\s*[<>]=?\s*[\d.]+/g)].some(([, name]) =>
+      new RegExp(`(?<![\\w.$])${escape(name)}\\s*=\\s*await\\b`).test(source.slice(Math.max(0, index - 600), index))
+    );
+  for (const match of source.matchAll(STABLE_TERNARY))
+    if (comparesWithLast(match[2], match.index) || thresholdOnRead(match[2], match.index)) found.push(match);
+  for (const match of source.matchAll(STABLE_IF)) if (comparesWithLast(match[1], match.index)) found.push(match);
+  return found.sort((a, b) => a.index - b.index);
 }
 
 /**
@@ -210,6 +279,9 @@ export function timedWaits(source) {
       const delay = match[2].match(/[A-Za-z_$][\w$]*/g) ?? [];
       if (delay.some((word) => params.includes(word))) notWaits.push([match.index, end]);
     }
+  // A frame loop counts as a loop, once: its calls are not frame waits of their own.
+  const loops = frameLoops(source);
+  for (const loop of loops) helpers.delete(loop.name);
   const notWait = (index) => notWaits.some(([start, end]) => index >= start && index < end);
   const calls = (kind) =>
     [...helpers]
@@ -225,17 +297,20 @@ export function timedWaits(source) {
     ...(calls('sleep') ? [['sleep', call(calls('sleep'))]] : []),
     ...(calls('animation frames') ? [['animation frames', call(calls('animation frames'))]] : []),
     ['timer promise', TIMER_PROMISE],
+    ['frame loop', loops],
     ['animation frames', FRAME_WAIT],
-    ['frame loop', frameLoops(source)],
-    ['stable polls', STABLE_POLLS],
+    ['stable polls', stablePolls(source)],
     ['waitForTimeout', WAIT_FOR_TIMEOUT],
   ];
 
   const waits = [];
   const counted = new Set();
+  // A frame wait inside a frame loop is how the loop reschedules: the loop counts, once.
+  const inLoop = (index) => loops.some((loop) => index > loop.index && index < loop.index + loop[0].length);
   for (const [kind, pattern] of patterns)
     for (const match of Array.isArray(pattern) ? pattern : source.matchAll(pattern)) {
       if (counted.has(match.index) || notWait(match.index)) continue;
+      if (kind === 'animation frames' && inLoop(match.index)) continue;
       const index = lineOf(match.index);
       if (isComment(lines[index]) || allowed(match.index, match.index + match[0].length)) continue;
       counted.add(match.index);
@@ -329,9 +404,10 @@ function main() {
     return;
   }
   console.error(
-    'These tests wait a fixed time (sleep, a timer promise, animation frames or waitForTimeout). Wait for a condition\n' +
-      'or `waitSettled` instead (AGENTS.md). A poll interval inside a loop that re-checks a condition is fine: mark it\n' +
-      '`// timing-ok: poll`.\n'
+    'These tests wait a fixed time (sleep, a timer promise, animation frames, a frame loop or waitForTimeout), or wait\n' +
+      'until a value stops changing (stable polls). Wait for a condition or `waitSettled` instead (AGENTS.md). A poll\n' +
+      'interval inside a loop that re-checks a condition is fine: mark it `// timing-ok: poll`. A stable-polls loop is\n' +
+      'not a poll: wait for a settled key the app reports (`waitSettled`), adding one in lib/test-settled.ts if needed.\n'
   );
   for (const { file, count: n, allowed, waits } of over) {
     console.error(`${file}: ${n} timed waits, ${allowed} allowed by ${BASELINE_FILE}`);

@@ -93,11 +93,13 @@ export function diffLineAnchorTop(scroller: HTMLElement, block: HTMLElement, anc
 
 /**
  * Whether a slice of a large diff near the view (within a viewport above or below it) still waits to mount or to draw:
- * it shows its estimated height until then, and takes its real height when it draws (components/ChangesDiff.tsx).
+ * it shows its estimated height until then, and takes its real height when it draws (components/ChangesDiff.tsx). A
+ * slice that is not rendered (a collapsed file, a hidden tab) has no layout to wait for.
  */
 export function diffsDrawingNear(scroller: HTMLElement) {
   const view = scroller.getBoundingClientRect();
   for (const slice of scroller.querySelectorAll('.changes-slice:not([data-drawn])')) {
+    if (!slice.getClientRects().length || !slice.checkVisibility()) continue;
     const rect = slice.getBoundingClientRect();
     if (rect.bottom > view.top - view.height && rect.top < view.bottom + view.height) return true;
   }
@@ -110,9 +112,12 @@ export function diffsDrawingNear(scroller: HTMLElement) {
  *
  * It follows for `duration` ms. With `untilSettled` it ends sooner, once the layout has come to rest: the height of
  * something in the scroller has changed since it began (a ResizeObserver delivery says so, or the layout read in a
- * frame), the rendering after the last change brought no other (no delivery, and the same heights, since the last
- * frame), the position is where `resolve` puts it, and no slice of a large diff near the view still waits to draw.
- * When no height changes, it follows for `duration`. */
+ * frame), and then `SETTLED_FRAMES` frames running brought no other change (no delivery, the same heights), found the
+ * position where `resolve` puts it, and no slice of a large diff near the view still waiting to draw. The reader is
+ * followed until then, so a late change still has their place kept; when no height changes, for `duration`. */
+/** Frames running at rest after which a follow `untilSettled` ends. */
+const SETTLED_FRAMES = 3;
+
 export function followScrollAnchor(
   scroller: HTMLElement,
   resolve: () => number | undefined,
@@ -128,6 +133,8 @@ export function followScrollAnchor(
   const heights = new Map<Element, number>();
   let changed = false;
   let delivered = false;
+  /** Frames running that found the layout at rest. */
+  let quiet = 0;
   let observer: ResizeObserver | undefined;
   if (untilSettled) {
     for (const child of scroller.children) heights.set(child, child.getBoundingClientRect().height);
@@ -169,7 +176,8 @@ export function followScrollAnchor(
         if (before !== undefined && Math.abs(height - before) >= 0.5) changed = delivered = true;
         heights.set(child, height);
       }
-      if (changed && !delivered && inPlace && !diffsDrawingNear(scroller)) {
+      quiet = changed && !delivered && inPlace && !diffsDrawingNear(scroller) ? quiet + 1 : 0;
+      if (quiet >= SETTLED_FRAMES) {
         stop();
         return;
       }

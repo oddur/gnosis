@@ -61,7 +61,17 @@ void test('healthy stack members arrive while an earlier PR is stalled; cancella
     controller.signal,
     2
   );
-  await healthy.promise;
+  // A hang fails with what did arrive, not at the runner's time limit.
+  let backstop: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    healthy.promise,
+    new Promise<never>((_, reject) => {
+      backstop = setTimeout(
+        () => reject(new Error(`The healthy members never arrived: received ${JSON.stringify(received)}, started ${JSON.stringify(started)}`)),
+        10_000
+      );
+    }),
+  ]).finally(() => clearTimeout(backstop));
   assert.deepEqual(received, [2, 3]);
   assert.deepEqual(started, [1, 2, 3]);
   stalled.resolve(1);

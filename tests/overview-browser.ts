@@ -141,13 +141,19 @@ void app.whenReady().then(async () => {
   };
   /**
    * A PR preview that the pointer or focus would open has opened, or never will: no preview waits for its delay
-   * (PR_PREVIEW_DELAY, the 'pr-preview' settled key in components/EntityBadge.tsx). Before it, a move with no movement
+   * (PR_PREVIEW_DELAY, the 'pr-preview' settled key in components/EntityBadge.tsx), or none is mounted. Before it, a move with no movement
    * at (x, y), as Chromium sends under a still pointer, is delivered and handled (CDP input is acknowledged once the
    * page has handled it), so a preview it would start is counted.
    */
   const previewsSettled = async (x: number, y: number) => {
     await cdp.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-    await waitSettled(win.webContents, 'pr-preview');
+    // A hidden Overview (the PR opened in another tab) unmounts its previews' effects, so nothing may be registered:
+    // with no preview trigger mounted, none can open.
+    await waitFor(
+      win.webContents,
+      "(()=>{const r=window.__gnosisSettled;return !r.checks.get('pr-preview')?.size||r.settled('pr-preview')===true})()",
+      { label: 'no PR preview waiting for its delay', dump: "String(window.__gnosisSettled.settled('pr-preview'))" }
+    );
   };
   const sidebar = (label: string) => `${P} [data-sidebar-destination][aria-label="${label}"]`;
   const section = (name: string) => `${P} .morning-section[data-section="${name}"]`;

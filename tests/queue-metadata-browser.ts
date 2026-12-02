@@ -365,10 +365,13 @@ void app.whenReady().then(async () => {
     const select = "[...document.querySelectorAll('#queue-filter-panel label')].find(label => label.querySelector('span')?.textContent === 'Merge conflicts')?.querySelector('select')";
     assert.deepEqual(await js(`[...${select}.options].map(option => option.textContent)`), ['Any', 'Has conflicts']);
     await js(`${select}.focus()`);
+    // Reads already held (the queue's own signals) do not count: choosing the filter must ask for more.
+    const heldBefore = await js<number>('window.mergeGate.held()');
     key('H');
     await wait(`${select}.value === 'conflicts'`);
-    // GitHub's answers are held (window.mergeGate, tests/fixtures/workbench.tsx): the loading line shows until they come.
-    await wait("/Checking merge state for \\d+ PRs?…/.test(document.querySelector('.queue-merge-status')?.textContent ?? '') && window.mergeGate.held() > 0");
+    // GitHub's answers are held (window.mergeGate, tests/fixtures/workbench.tsx): the loading line shows until they come,
+    // and the filter's own reads are among those held.
+    await wait(`/Checking merge state for \\d+ PRs?…/.test(document.querySelector('.queue-merge-status')?.textContent ?? '') && window.mergeGate.held() > ${heldBefore}`);
     await capture('merge-loading');
     await js('window.mergeGate.release()');
     key('Escape');
