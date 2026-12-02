@@ -65,10 +65,6 @@ void app.whenReady().then(async () => {
   const type = (selector: string, text: string) =>
     js(`(()=>{const input=${selector};Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,${JSON.stringify(text)});input.dispatchEvent(new Event('input',{bubbles:true}))})()`);
   /**
-   * Resizes the window, or zooms the page, and waits until the page has the size the window got (a small screen may
-   * clamp it) at that zoom, and the timeline has measured its rows.
-   */
-  /**
    * Resizes the window (and zooms the page) and waits until the page has the size the window got. The size is read
    * again on every poll: on X11 the window takes it later, and Electron first reports the old one, so a size read once
    * could be the old size and pass at once. There (Linux CI, no window manager) the window gets the size asked for; a
@@ -86,6 +82,7 @@ void app.whenReady().then(async () => {
       await new Promise((r) => setTimeout(r, 40));
     }
   };
+  /** `sized`, then the timeline has measured its rows. */
   const resize = async (width: number, height: number, zoom = 1) => {
     await sized(width, height, zoom);
     if (await js('!!document.querySelector(".feedback-timeline")')) await waitSettled(win.webContents, 'feedback-timeline');

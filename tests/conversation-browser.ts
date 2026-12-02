@@ -32,10 +32,6 @@ void app.whenReady().then(async () => {
   const click = (label: string) =>
     js(`(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)});if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`);
   /**
-   * Resizes the window and waits until the page has the new size and the timeline has measured its rows. The size is
-   * the one the window got: a small screen (the 1024px Windows runner) clamps it.
-   */
-  /**
    * Resizes the window (and zooms the page) and waits until the page has the size the window got. The size is read
    * again on every poll: on X11 the window takes it later, and Electron first reports the old one, so a size read once
    * could be the old size and pass at once. There (Linux CI, no window manager) the window gets the size asked for; a
@@ -53,6 +49,7 @@ void app.whenReady().then(async () => {
       await new Promise((r) => setTimeout(r, 40));
     }
   };
+  /** `sized`, then the timeline has measured its rows. */
   const resize = async (width: number, height: number) => {
     await sized(width, height);
     await timeline();

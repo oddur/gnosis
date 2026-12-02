@@ -23,17 +23,6 @@ interface Input {
 }
 
 /**
- * Keeps a queue view in sync when the reader switches to it, and prepares it when they rest on it in the sidebar.
- *
- * Switching to a view or section asks main once to read its first screenful of rows again (`refreshQueueRows`). Main
- * skips rows read within 30 s, so moving between two views does not read them twice. The first view after loading is
- * left to startup and focus wake.
- *
- * Resting on a saved view or section for 150 ms applies its filters to the current queue here and sends its top rows to
- * main's queue preparation (`prOpenViewHover`): paced, automatic, and only for saved copies that are missing or old.
- * Leaving cancels what has not started; a quick pass sends nothing. Nothing is sent while the saved queue copy is shown.
- */
-/**
  * A clock the browser checks hold the rest timer with (tests/saved-view-sync-browser.ts): while it is set, a rest on a
  * view waits in `pending` instead of on a timer, so a sweep over the sidebar is quick however slow the runner is, and
  * `scheduled` counts the views the sweep entered.
@@ -58,6 +47,17 @@ function scheduleRest(run: () => void, ms: number): () => void {
   return () => clearTimeout(timer);
 }
 
+/**
+ * Keeps a queue view in sync when the reader switches to it, and prepares it when they rest on it in the sidebar.
+ *
+ * Switching to a view or section asks main once to read its first screenful of rows again (`refreshQueueRows`). Main
+ * skips rows read within 30 s, so moving between two views does not read them twice. The first view after loading is
+ * left to startup and focus wake.
+ *
+ * Resting on a saved view or section for 150 ms applies its filters to the current queue here and sends its top rows to
+ * main's queue preparation (`prOpenViewHover`): paced, automatic, and only for saved copies that are missing or old.
+ * Leaving cancels what has not started; a quick pass sends nothing. Nothing is sent while the saved queue copy is shown.
+ */
 export function useViewSync({ login, queue, filters, shownKey, shownUrls, ready }: Input) {
   const latest = useRef({ login, queue, filters, shownKey });
   latest.current = { login, queue, filters, shownKey };

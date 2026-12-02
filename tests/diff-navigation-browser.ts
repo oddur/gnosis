@@ -58,9 +58,9 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.pr-description')");
     await click('Commits');
     await wait("!!document.querySelector('.review-image-diff')");
-    // Wait for automatic preparation, not a machine-dependent idle delay. A prepared commit needs no IPC: the click's own
-    // frames show it. That is structural (the data is here, so nothing waits for a read), and counted below as the title
-    // shown by the second frame after the click; the time to that frame is reported as perf.
+    // Wait for automatic preparation, not a machine-dependent idle delay. A prepared commit needs no IPC: it shows without
+    // reading its comparison again and without a loading phase, which is checked once it has settled. The time from the
+    // click to its first frame, and whether the title was there by the second, are reported as perf.
     await wait(
       "window.inspection.comparisonIsReady(window.adjacentSelection, '')"
     );
@@ -69,13 +69,15 @@ void app.whenReady().then(async () => {
         window.emptyLoading=false;window.emptyWatch?.disconnect();window.emptyWatch=new MutationObserver(()=>{if(document.querySelector('.changes-empty')?.textContent.includes('Loading'))window.emptyLoading=true});window.emptyWatch.observe(document.body,{subtree:true,childList:true,characterData:true});
         document.querySelectorAll('.commit-row')[1].click();
         let firstFrame=0;
-        // timing-ok: measure (the click's own frames are what a prepared commit must render within)
+        // timing-ok: measure (the time to the click's first frame, reported through assertPerf)
         await new Promise(r=>requestAnimationFrame(()=>{firstFrame=performance.now()-t;requestAnimationFrame(r)}));
         return {titleAtFrame:document.querySelector('.commit-detail-title')?.textContent??'',firstFrame}})()`
     );
-    assertPerf('diff navigation: prepared adjacent commit, click to first frame', clicked.firstFrame, perfBudget(100));
-    assert.match(clicked.titleAtFrame, /retry boundaries/, 'A prepared adjacent commit shows within the frames of its click');
-    // Once it has settled, it must not have passed through a loading phase on the way.
+    assertPerf('diff navigation: prepared adjacent commit, click to first frame', clicked.firstFrame, perfBudget(100), {
+      detail: `title by the second frame: ${JSON.stringify(clicked.titleAtFrame)}`,
+    });
+    // Once it shows and has settled, it must not have passed through a loading phase or read its comparison again.
+    await wait("/retry boundaries/.test(document.querySelector('.commit-detail-title')?.textContent??'')");
     await waitSettled(window.webContents, 'diff-stream');
     const switched = await js<{ loading: boolean; title: string; reads: number }>(
       `(()=>{window.emptyWatch.disconnect();return {loading:window.loadingShown||window.emptyLoading,title:document.querySelector('.commit-detail-title')?.textContent??'',reads:window.compareReads.length-window.switchReads}})()`

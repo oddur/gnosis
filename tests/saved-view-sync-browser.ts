@@ -134,11 +134,12 @@ void app.whenReady().then(async () => {
     );
     // The rest timer is held (lib/use-view-sync.ts, __gnosisViewIntentClock), so each stop is entered, and waited for,
     // without the time a slow runner takes counting as a rest. Moving on drops the stop's rest; leaving drops the last.
+    // Any rest still held is then run, so one that was not dropped shows in `hovers`.
     await js('window.__gnosisViewIntentClock={pending:new Set(),scheduled:0};void 0');
     for (const [sx, sy] of stops) await moveTo(sx, sy);
     await moveTo(qx, qy);
     const sweep = await js<{ scheduled: number; pending: number }>(
-      '(()=>{const c=window.__gnosisViewIntentClock;delete window.__gnosisViewIntentClock;return {scheduled:c.scheduled,pending:c.pending.size}})()'
+      '(()=>{const c=window.__gnosisViewIntentClock;delete window.__gnosisViewIntentClock;const pending=c.pending.size;for(const run of [...c.pending])run();return {scheduled:c.scheduled,pending}})()'
     );
     assert.ok(sweep.scheduled >= 2, `The sweep entered the views it passed: ${JSON.stringify(sweep)}`);
     assert.equal(sweep.pending, 0, 'Moving on and leaving dropped every rest');

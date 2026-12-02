@@ -151,6 +151,18 @@ void app.whenReady().then(async () => {
       );
       return { heapMB: Math.round(heap.usedSize / 1e5) / 10, fibers: await fibers(), caches };
     };
+    /**
+     * The lower of two readings of the same state: one reading can hold garbage a later one frees (see the closed
+     * heap below), and a peak counts what the open tabs keep, not that noise.
+     */
+    const lowest = async () => {
+      let low = await measure();
+      for (let i = 1; i < 2; i++) {
+        const next = await measure();
+        if (next.heapMB < low.heapMB) low = next;
+      }
+      return low;
+    };
     const snapshot = async (name: string) => {
       const dir = process.env.GNOSIS_HEAP_SNAPSHOT_DIR;
       if (!dir) return;
@@ -296,13 +308,13 @@ void app.whenReady().then(async () => {
         // Measured once the predictions and reads the steps started are done, so the sample counts what the open tabs
         // keep, not work still in flight.
         await wait(workDone);
-        const sample = await measure();
+        const sample = await lowest();
         samples[`after ${n + 1} PRs`] = sample.heapMB;
         if (sample.heapMB > peak.heapMB) peak = sample;
       }
     }
     await wait(workDone);
-    const open = await measure();
+    const open = await lowest();
     samples['tabs open'] = open.heapMB;
     if (open.heapMB > peak.heapMB) peak = open;
     // A tab opened onto a PR keeps no queue behind it until the reader goes back to its queue (#355): only the queue
