@@ -1,5 +1,6 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -57,10 +58,8 @@ export function SymbolLinkProvider({
   changes?: SymbolLinkChanges;
   children: ReactNode;
 }) {
-  const version = useSyncExternalStore(
-    (listener) => subscribeSymbolLinks(scope, listener),
-    () => symbolLinksVersion(scope)
-  );
+  const subscribe = useCallback((listener: () => void) => subscribeSymbolLinks(scope, listener), [scope]);
+  const version = useSyncExternalStore(subscribe, () => symbolLinksVersion(scope));
   // Hidden (an app tab's <Activity>) or gone, the PR view's links go; shown again, they come back, though Changes may
   // still be hidden in its own tab and publish nothing (lib/symbol-link-store.ts).
   useEffect(() => {

@@ -163,14 +163,18 @@ export function parseNumstat(output: string) {
 /** Languages whose diff drivers name an indented definition in a hunk header, as GitHub's headers do. */
 const HEADER_DRIVERS: Record<string, string> = { cs: 'csharp', java: 'java', rs: 'rust', go: 'golang', py: 'python', kt: 'kotlin' };
 let headerAttributes: string | undefined;
-/** A Git attributes file mapping those extensions to their drivers, written once. */
+const HEADER_ATTRIBUTES = Object.entries(HEADER_DRIVERS)
+  .map(([extension, driver]) => `*.${extension} diff=${driver}\n`)
+  .join('');
+/**
+ * A Git attributes file mapping those extensions to their drivers, in a folder of its own made for it (never a path
+ * someone else could have placed), made again if it went.
+ */
 function headerAttributesFile(): string {
-  if (headerAttributes) return headerAttributes;
-  const file = path.join(os.tmpdir(), 'gnosis-hunk-header-drivers.gitattributes');
-  const content = Object.entries(HEADER_DRIVERS)
-    .map(([extension, driver]) => `*.${extension} diff=${driver}\n`)
-    .join('');
-  if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== content) fs.writeFileSync(file, content);
+  if (headerAttributes && fs.existsSync(headerAttributes)) return headerAttributes;
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-hunk-headers-'));
+  const file = path.join(folder, 'drivers.gitattributes');
+  fs.writeFileSync(file, HEADER_ATTRIBUTES, { flag: 'wx' });
   return (headerAttributes = file);
 }
 export const wantsHunkHeaders = (filename: string) => !!HEADER_DRIVERS[filename.slice(filename.lastIndexOf('.') + 1).toLowerCase()];

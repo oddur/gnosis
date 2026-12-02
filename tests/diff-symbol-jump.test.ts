@@ -14,7 +14,7 @@ import {
 } from '../lib/diff-symbol-jump';
 import { createSymbolResolver, type SymbolLinkFile } from '../lib/symbol-links';
 import { patchDefinitions } from '../lib/patch-symbols';
-import { publishDiffOutline } from '../lib/diff-outlines';
+import { diffOutline, publishDiffOutline } from '../lib/diff-outlines';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 import { symbolTree } from '../lib/tree-symbols';
@@ -540,4 +540,15 @@ void test('what a name links to does not depend on which other files are open', 
     answers[0].diff,
     'Outlined by its own diff'
   );
+});
+
+void test('a worktree file’s outline is its bytes’: an older text under the same head is not read', () => {
+  const worktree = 'local:/repo#worktree';
+  const definitions = [definition('function', 'gamma', 1, 3)];
+  publishDiffOutline(worktree, 'src/c.ts', HEAD, { after: definitions, afterText: 'old text' }, 'blob-old');
+  assert.equal(diffOutline(worktree, 'src/c.ts', HEAD, 'blob-new'), undefined, 'The edited file’s bytes have no outline yet');
+  assert.equal(diffOutline(worktree, 'src/c.ts', HEAD, 'blob-old')?.after?.text, 'old text');
+  publishDiffOutline(worktree, 'src/c.ts', HEAD, { after: definitions, afterText: 'new text' }, 'blob-new');
+  assert.equal(diffOutline(worktree, 'src/c.ts', HEAD, 'blob-new')?.after?.text, 'new text');
+  assert.equal(diffOutline(worktree, 'src/c.ts', HEAD, 'blob-old')?.after?.text, 'old text', 'Each text keeps its own');
 });

@@ -3,6 +3,7 @@ import type { OutlineSide } from './tree-symbol-paths';
 import { OVERLOADS, typeFileMatches, type SymbolDefinition, type SymbolLinkTarget, type SymbolResolver } from './symbol-links';
 import { definitionOn } from './patch-symbols';
 import { diffOutline } from './diff-outlines';
+import { isWorktreeUrl } from './local-url';
 
 /**
  * ⌘-click a name in a diff to go to it (components/DiffSymbolLinks.tsx): the pure parts. A diff's line is plain text
@@ -383,7 +384,7 @@ function resolveIn(
   if (!file || file.headSha !== place.headSha) return undefined;
   const language = syntaxLanguage(file.path);
   // What its own file defines and binds: as a diff of it parsed it (whichever view shows it), else as Changes read it.
-  const outline = diffOutline(file.url, file.path, file.headSha) ?? file.outline;
+  const outline = diffOutline(file.url, file.path, file.headSha, isWorktreeUrl(file.url) ? file.blobSha : undefined) ?? file.outline;
   const exact = outline?.[place.side];
   // The name at its own definition is that definition, not a use: the row's own text says so, as the patch index reads
   // definitions (lib/patch-symbols.ts), whether or not the file's outline is known; without the text, its outline.

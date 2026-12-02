@@ -28,6 +28,8 @@ export interface SymbolLinkFile {
   path: string;
   /** The revision its symbols were read from. */
   headSha: string;
+  /** The listing's content identity of its new side: a worktree's file is these bytes (lib/diff-outlines.ts). */
+  blobSha?: string;
   /** Its tree rows, when known; ignored when `definitions` is given. */
   nodes?: readonly TreeSymbolNode[];
   /**

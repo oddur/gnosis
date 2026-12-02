@@ -14,7 +14,11 @@ const listeners = new Set<() => void>();
 const KEPT = 1_000;
 let version = 0;
 
-const keyOf = (url: string, path: string, headSha: string) => `${url}\u0000${path}\u0000${headSha}`;
+/**
+ * A worktree's head stays the same through edits: its file's content hash (`blobSha`, the listing's) is part of the key
+ * there, so an outline of older bytes (an outdated explanation's) is never read for newer ones.
+ */
+const keyOf = (url: string, path: string, headSha: string, content?: string) => `${url}\u0000${path}\u0000${headSha}\u0000${content ?? ''}`;
 
 /** The same side object while its definitions and text are the same: bindings are cached per side object. */
 function sameSide(previous: OutlineSide | undefined, definitions: readonly SyntaxDefinition[] | undefined, text: string | undefined): OutlineSide | undefined {
@@ -28,9 +32,10 @@ export function publishDiffOutline(
   url: string,
   path: string,
   headSha: string,
-  sides: { after?: readonly SyntaxDefinition[]; afterText?: string; before?: readonly SyntaxDefinition[]; beforeText?: string }
+  sides: { after?: readonly SyntaxDefinition[]; afterText?: string; before?: readonly SyntaxDefinition[]; beforeText?: string },
+  content?: string
 ) {
-  const key = keyOf(url, path, headSha);
+  const key = keyOf(url, path, headSha, content);
   const previous = outlines.get(key);
   const after = sameSide(previous?.after, sides.after, sides.afterText) ?? previous?.after;
   const before = sameSide(previous?.before, sides.before, sides.beforeText) ?? previous?.before;
@@ -47,7 +52,8 @@ export function publishDiffOutline(
 }
 
 /** The outline a diff published for this file at this head, if one did. */
-export const diffOutline = (url: string, path: string, headSha: string): FileOutline | undefined => outlines.get(keyOf(url, path, headSha));
+export const diffOutline = (url: string, path: string, headSha: string, content?: string): FileOutline | undefined =>
+  outlines.get(keyOf(url, path, headSha, content));
 
 /** Bumps whenever an outline lands: a diff's names are looked at again. */
 export const diffOutlinesVersion = () => version;

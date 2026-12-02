@@ -1284,13 +1284,13 @@ export function PrChangesView({
       const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
       const symbols = treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
       if (e.file.patch === undefined && e.file.symbols)
-        return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, definitions: e.file.symbols, outline: symbols?.state === 'ready' ? symbols.outline : undefined }];
+        return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, blobSha: e.file.blobSha, definitions: e.file.symbols, outline: symbols?.state === 'ready' ? symbols.outline : undefined }];
       if (e.file.patch === undefined) {
         // A rename with no changes defines nothing new, and a deleted file nothing the new code could mean.
         if ((!e.file.additions && !e.file.deletions) || e.file.status === 'deleted') return [];
         // No patch to read: its tree rows once the file is read, and until then names cannot be unique PR-wide.
         if (symbols?.state === 'ready')
-          return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes, outline: symbols.outline }];
+          return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, blobSha: e.file.blobSha, nodes: symbols.nodes, outline: symbols.outline }];
         opaque = true;
         blocking.push({ path: e.file.path, reason: 'No patch, not read yet' });
         return [];
@@ -1301,6 +1301,7 @@ export function PrChangesView({
           url: e.snapshot.url,
           path: e.file.path,
           headSha: e.snapshot.metadata.headSha,
+          blobSha: e.file.blobSha,
           definitions: cachedPatchDefinitions(`${e.key}\u0000${e.snapshot.metadata.headSha}`, e.file.patch, path, e.file.hunkHeaders),
           outline: symbols?.state === 'ready' ? symbols.outline : undefined,
         },

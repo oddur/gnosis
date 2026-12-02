@@ -64,7 +64,7 @@ const HOVER = 'data-symbol-link-hover';
 const mac = () => window.electronAPI.platform === 'darwin';
 const held = (event: MouseEvent | KeyboardEvent) => (mac() ? event.metaKey : event.ctrlKey);
 
-/** Rows looked at per reveal, across every diff of one view: the rest wait for the next scroll. */
+/** Rows looked at per reveal, per diff (each DiffSymbolLinks): the rest wait for the next scroll. */
 const MAX_REVEAL_ROWS = 400;
 /** Each diff's revealed names; one highlight paints them all, so diffs on screen together do not replace each other. */
 const revealed = new Map<object, Range[]>();
@@ -181,10 +181,20 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
           if (box.bottom < 0 || box.top > bottom || box.right < 0 || box.left > right || !host.shadowRoot) continue;
           // Column by column: a split diff lists its old column's rows first, and a row below the screen ends only its
           // own column.
-          for (const column of host.shadowRoot.querySelectorAll('[data-code]'))
-          for (const row of column.querySelectorAll<HTMLElement>('[data-line]')) {
+          for (const column of host.shadowRoot.querySelectorAll('[data-code]')) {
+          const columnRows = [...column.querySelectorAll<HTMLElement>('[data-line]')];
+          // Rows are in order: the first one on screen by halving, not by measuring every row above it.
+          let low = 0,
+            high = columnRows.length;
+          while (low < high) {
+            const middle = (low + high) >> 1;
+            if (columnRows[middle].getBoundingClientRect().bottom < 0) low = middle + 1;
+            else high = middle;
+          }
+          for (let at = low; at < columnRows.length; at++) {
+            const row = columnRows[at];
             const rect = row.getBoundingClientRect();
-            if (rect.bottom < 0 || rect.height === 0) continue;
+            if (rect.height === 0) continue;
             if (rect.top > bottom || budget <= 0) break;
             budget--;
             const line = lineOf(row);
@@ -203,6 +213,7 @@ export function DiffSymbolLinks({ containerRef }: { containerRef: RefObject<HTML
               const range = rangeIn(row, one.start, one.end);
               if (range) ranges.push(range);
             }
+          }
           }
         }
       }

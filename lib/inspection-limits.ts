@@ -1,5 +1,7 @@
 import type { PrChangeFile, PrChanges } from './pr-changes';
-import { patchDefinitions } from './patch-symbols';
+import { patchDefinitions, type PatchDefinition } from './patch-symbols';
+import { syntaxLanguage } from './syntax-scope';
+import { treeSymbolLanguage } from './tree-symbols';
 
 export const GITHUB_PR_FILE_LIMIT = 3000;
 export const INVENTORY_MEMORY_BYTES = 32 * 1024 * 1024;
@@ -44,14 +46,30 @@ export const RENDERER_IDLE_MS = 15 * 60 * 1000;
  */
 function symbolsOf(file: PrChangeFile, patch: string): Pick<PrChangeFile, 'symbols'> {
   const path = file.status === 'deleted' ? (file.previousPath ?? file.path) : file.path;
-  const symbols = patchDefinitions(patch, path, file.hunkHeaders);
-  return symbols.length ? { symbols } : {};
+  // Only files that can define a symbol; for those, an empty list too: it says the patch was read and defines nothing.
+  if (!treeSymbolLanguage(syntaxLanguage(path))) return {};
+  // Each compaction of the same file list asks again: read a patch once per change, path and headers.
+  const key = `${file.changeId}\u0000${path}\u0000${file.hunkHeaders?.join('\n') ?? ''}`;
+  let symbols = summaries.get(key);
+  if (!symbols) {
+    symbols = patchDefinitions(patch, path, file.hunkHeaders);
+    summaries.set(key, symbols);
+    for (const old of summaries.keys()) {
+      if (summaries.size <= SUMMARIES) break;
+      summaries.delete(old);
+    }
+  }
+  return { symbols };
 }
+const summaries = new Map<string, PatchDefinition[]>();
+const SUMMARIES = 4_000;
 
 /** Keep paths and revision identities; large patches load as full files on demand. */
 export function compactInventory(snapshot: PrChanges): PrChanges {
   let remaining = INVENTORY_PATCH_BYTES,
     deferred = false;
+  // Symbol links read only a PR's own file list: a commit's or a stack's comparison needs no summary.
+  const linked = !snapshot.comparison && !snapshot.stackComparison;
   const files = snapshot.files.map((file) => {
     if (!file.patch) return file;
     const bytes = file.patch.length * 2;
@@ -60,7 +78,7 @@ export function compactInventory(snapshot: PrChanges): PrChanges {
       return file;
     }
     deferred = true;
-    return { ...file, patch: undefined, hunkHeaders: undefined, ...symbolsOf(file, file.patch) };
+    return { ...file, patch: undefined, hunkHeaders: undefined, ...(linked ? symbolsOf(file, file.patch) : {}) };
   });
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- the map callback records omitted patches
   return deferred ? { ...snapshot, files, patchesDeferred: true } : snapshot;

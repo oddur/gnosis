@@ -262,6 +262,26 @@ void test('an inventory over its patch budget yields the same index as one under
   assert.deepEqual(index(compacted).files[0].definitions?.map((one) => patchDefinitionId(one)), ['class:Store>method:flush', 'class:Store>method:drain']);
 });
 
+void test('a dropped patch that defines nothing still counts as read', () => {
+  const url = 'https://github.com/o/r/pull/1';
+  const imports = ['@@ -1,1 +1,4001 @@', ...Array.from({ length: 4_000 }, (_, i) => `+import { name${i} } from './module${i}';`), ' '].join('\n');
+  const snapshot = {
+    version: 1,
+    url,
+    metadata: { headSha: 'h1', baseSha: 'b1' },
+    comparisonBase: 'b1',
+    fetchedAt: 0,
+    files: [{ path: 'src/barrel.ts', status: 'modified', additions: 4000, deletions: 0, changeId: 'imports', patch: imports }],
+  } as unknown as PrChanges;
+  const compacted = compactInventory(snapshot);
+  assert.equal(compacted.files[0].patch, undefined);
+  assert.deepEqual(compacted.files[0].symbols, []);
+  const index = symbolLinkIndex({ snapshots: [compacted], missing: false, stack: false, urls: [url] }, { files: [], complete: false });
+  assert.equal(index.complete, true, 'The index stays complete');
+  const commit = compactInventory({ ...snapshot, comparison: {} } as unknown as PrChanges);
+  assert.equal(commit.files[0].symbols, undefined, 'A commit’s comparison keeps no summary');
+});
+
 void test('the index a PR view builds from its file lists, before Changes ever opens', () => {
   const url = 'https://github.com/o/r/pull/1';
   const snapshot = (files: PrChanges['files']) => ({ url, metadata: { headSha: 'h1', baseSha: 'b1' }, files }) as unknown as PrChanges;
