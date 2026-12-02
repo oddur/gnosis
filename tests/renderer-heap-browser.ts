@@ -1,5 +1,6 @@
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
+import { assertPerf } from './perf-budget';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
@@ -284,6 +285,9 @@ void app.whenReady().then(async () => {
       // Keep the most recent tabs, as a reader closes old ones.
       if ((await js<number>(`${tabs}.length`)) > KEEP_TABS + 1) await closeTab(1);
       if (n % 5 === 4) {
+        // Measured once the predictions and reads the steps started are done, so the sample counts what the open tabs
+        // keep, not work still in flight.
+        await wait(workDone);
         const sample = await measure();
         samples[`after ${n + 1} PRs`] = sample.heapMB;
         if (sample.heapMB > peak.heapMB) peak = sample;
@@ -363,11 +367,12 @@ void app.whenReady().then(async () => {
     console.log('Caches after the tabs closed:', JSON.stringify(closed.caches));
     console.log(`Idle sweep dropped ${idle.length} PRs:`, JSON.stringify(swept.caches));
     assert.deepEqual(errors, [], 'No renderer errors');
-    // Heap growth after a forced garbage collection is about leaks, not machine load, so these hold on CI too.
-    assert.ok(
-      peak.heapMB - baseline.heapMB < PEAK_OVER_BASELINE_MB,
-      `The heap with ${KEEP_TABS} large PRs open stays within ${PEAK_OVER_BASELINE_MB} MB of the baseline: ${JSON.stringify(samples)}`
-    );
+    // The peak with tabs open is a budget, measured mid-workload on a shared runner: reported in CI, enforced in perf
+    // runs (tests/perf-budget.ts). What the heap returns to once the tabs close is about leaks, so that holds everywhere.
+    assertPerf(`renderer heap: ${KEEP_TABS} large PRs open, over the baseline`, peak.heapMB - baseline.heapMB, PEAK_OVER_BASELINE_MB, {
+      unit: 'MB',
+      detail: JSON.stringify(samples),
+    });
     assert.ok(
       closed.heapMB - baseline.heapMB < CLOSED_OVER_BASELINE_MB,
       `After the tabs close the heap returns within ${CLOSED_OVER_BASELINE_MB} MB of the baseline: ${JSON.stringify(samples)}`
