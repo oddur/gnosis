@@ -12,6 +12,8 @@ import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timer
 import console from 'node:console';
 import { requireBrowserTestEnvironment } from './browser-test-host.mjs';
 
+// The ceiling counts from here, so the build and the dev server's start count too, as they do for the suite runner.
+const processStarted = Date.now();
 requireBrowserTestEnvironment();
 const prBadgePreviews = process.argv.includes('--pr-badge-previews');
 const fileFilters = process.argv.includes('--file-filters');
@@ -156,7 +158,7 @@ try {
       stop();
       killTree();
       reject(new Error(`Workbench browser checks were still running after ${suiteLimitMs / 1000}s, their ceiling`));
-    }, suiteLimitMs);
+    }, Math.max(0, suiteLimitMs - (Date.now() - processStarted)));
     const stop = () => {
       clearTimeout(timer);
       clearInterval(resultPoll);

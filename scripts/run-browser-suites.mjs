@@ -156,17 +156,21 @@ export function shardSuites(suites, durations, index, count) {
 }
 
 /**
- * A suite is stopped as hung after this many seconds without progress: no output, and no call into a page returning
- * (tests/timed-js.ts touches the file in PROGRESS_FILE_VARIABLE when one does). Many suites print nothing until they
- * pass, but they return page calls all the time. The limit is longer than one page call's own limit (180 s), so a
- * call that never returns fails first, with the page's state. The longest single call on CI took 117 s
- * (syntax-scope's slowed-down scroll on Windows).
+ * A suite is stopped as hung after this many seconds without progress. Progress is a call into a page returning
+ * (tests/timed-js.ts touches the file in PROGRESS_FILE_VARIABLE when one does) or a line that reports a step or a
+ * result (isProgressLine). Other output, such as page console noise, is not progress: a deadlocked suite can keep
+ * printing it. The limit is longer than one page call's own limit (180 s), so a call that never returns fails first,
+ * with the page's state. The longest quiet stretch in four CI runs on three platforms was 117 s (syntax-scope's
+ * slowed-down scroll on Windows, one page call).
  */
 export const HANG_SECONDS = 300;
+/** No suite is stopped as too slow before this, however short its measured duration. */
+export const CEILING_FLOOR_SECONDS = 300;
+/** A suite may run this many times its measured duration before it is stopped as too slow. */
+export const CEILING_FACTOR = 3;
 /**
- * The last resort: a suite still making progress is stopped after this long, well inside the browser jobs' 30–35
- * minute timeouts. The slowest suites take about 300 s on a slow runner. scripts/test-workbench.mjs stops a suite at
- * 900 s itself and prints why; this catches a runner that does not.
+ * The longest any suite may run, and the ceiling of a suite with no measurement. scripts/test-workbench.mjs stops a
+ * suite 900 s after it starts, and says why, so this is a little longer.
  */
 export const SUITE_CEILING_SECONDS = 930;
 /** A failed or hung suite runs once more, at most this many times per run: more failures than that are not flakes. */
@@ -175,45 +179,97 @@ export const MAX_RERUNS = 3;
 export const TAIL_LINES = 40;
 /** The variable that names the file tests/timed-js.ts touches whenever a call into a page returns. */
 export const PROGRESS_FILE_VARIABLE = 'GNOSIS_SUITE_PROGRESS_FILE';
+/**
+ * The seconds a shard's job may spend running suites: the job's `timeout-minutes` in .github/workflows/checks.yml
+ * (Linux 30, Windows 35, macOS 35 on main and 65 for the two pull-request shards), less about 6 minutes for checkout,
+ * npm ci and setup. A rerun that might not finish inside it is skipped, so the job still ends with its summary and
+ * durations. GNOSIS_JOB_BUDGET_SECONDS overrides it.
+ */
+export const JOB_BUDGET_SECONDS = { linux: 24 * 60, win32: 29 * 60, darwin: 29 * 60 };
 
-/** Whether a line reads as the error a failing suite prints: `Error: …`, `AssertionError [ERR_ASSERTION]: …`, `not ok`. */
-export function isFailureLine(line) {
-  return /^\s*(?:Uncaught )?\w*Error(?: \[\w+\])?: \S/.test(line) || /^\s*not ok\b/.test(line);
+/** The job budget for this platform, in seconds. */
+export function jobBudgetSeconds(platform = process.platform, value = process.env.GNOSIS_JOB_BUDGET_SECONDS) {
+  const configured = Number(value);
+  if (value && Number.isFinite(configured) && configured > 0) return configured;
+  return JOB_BUDGET_SECONDS[platform] ?? JOB_BUDGET_SECONDS.linux;
 }
 
-/** A suite's output as it arrives in chunks: its last `limit` lines and the first line that reads as a failure. */
+/**
+ * How long a suite may run before it is stopped as too slow, in seconds: 3× its measured duration and at least 5
+ * minutes, up to SUITE_CEILING_SECONDS. One hung suite cannot use up its shard's job this way.
+ */
+export function suiteCeilingSeconds(key, durations) {
+  const own = durations[key];
+  if (typeof own !== 'number' || own <= 0) return SUITE_CEILING_SECONDS;
+  return Math.min(SUITE_CEILING_SECONDS, Math.max(CEILING_FLOOR_SECONDS, Math.round(CEILING_FACTOR * own)));
+}
+
+/** Whether a line reads as an error: `Error: …`, `AssertionError [ERR_ASSERTION]: …`, `not ok …`. */
+export function isFailureLine(line) {
+  return /^\s*(?:Uncaught )?\w*Error(?: \[\w+\])?: \S/.test(line) || isAssertionLine(line);
+}
+
+/** Whether a line is a failed assertion: the clearest reason a suite failed. */
+export function isAssertionLine(line) {
+  return /^\s*AssertionError\b/.test(line) || /^\s*not ok\b/.test(line);
+}
+
+/**
+ * Whether a line reports a step or a result of the suite: a test runner's `✔`, `✖`, `ok`, `not ok` or `▶` line, a
+ * `PASS` or `… passed` line, a `[perf]` measurement, or an error. Page console lines (`renderer: …`) are not.
+ */
+export function isProgressLine(line) {
+  if (/^\s*renderer:/.test(line)) return false;
+  return /^\s*(?:[✔✖▶⚠]|ok \d|not ok\b|PASS\b|\[perf\])/.test(line) || /\bpassed\b/i.test(line) || isFailureLine(line);
+}
+
+/** A suite's output as it arrives: its last `limit` lines, and the lines that say why it failed. */
 export class SuiteOutput {
   constructor(limit = TAIL_LINES) {
     this.limit = limit;
     this.lines = [];
-    this.partial = '';
-    this.firstFailure = undefined;
+    /** Each stream's line that has not ended yet. */
+    this.partials = { stdout: '', stderr: '' };
+    /** The first failed assertion. */
+    this.assertion = undefined;
+    /** The last error line. */
+    this.lastError = undefined;
+    /** Why the watchdog stopped the suite. */
+    this.stopReason = undefined;
   }
 
-  push(text) {
-    const parts = (this.partial + text).split(/\r?\n/);
-    this.partial = parts.pop() ?? '';
+  /** Adds text from one stream and returns whether it completed a line that reports progress. */
+  push(text, stream = 'stdout') {
+    const parts = ((this.partials[stream] ?? '') + text).split(/\r?\n/);
+    this.partials[stream] = parts.pop() ?? '';
+    let progress = false;
     for (const line of parts) {
-      if (this.firstFailure === undefined && isFailureLine(line)) this.firstFailure = line.trim();
+      if (this.assertion === undefined && isAssertionLine(line)) this.assertion = line.trim();
+      if (isFailureLine(line)) this.lastError = line.trim();
+      progress ||= isProgressLine(line);
       this.lines.push(line);
     }
     if (this.lines.length > this.limit) this.lines.splice(0, this.lines.length - this.limit);
+    return progress;
   }
 
   /** The last lines, including a line that has not ended yet. */
   tail() {
-    return (this.partial ? [...this.lines, this.partial] : this.lines).slice(-this.limit);
+    const unfinished = Object.values(this.partials).filter(Boolean);
+    return [...this.lines, ...unfinished].slice(-this.limit);
   }
 
-  /** One line that says why the suite failed: its first error line, else the last line it printed. */
+  /**
+   * One line that says why the suite failed: the first failed assertion, else the last error line, else the last line
+   * printed. A suite the watchdog stopped says that first.
+   */
   failureSummary() {
-    if (this.firstFailure) return this.firstFailure;
-    return (
-      this.tail()
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .at(-1) ?? '(no output)'
-    );
+    const last = this.tail()
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .at(-1);
+    const reason = this.assertion ?? this.lastError ?? last ?? '(no output)';
+    return this.stopReason ? `${this.stopReason}. Last output: ${reason}` : reason;
   }
 }
 
@@ -229,12 +285,21 @@ export function watchdogVerdict({ now, startedAt, lastProgressAt, hangSeconds = 
 
 /**
  * Whether a suite's first attempt, which ended with `outcome` (an exit code, 'hang' or 'ceiling') after `seconds`,
- * runs once more. A failure or a hang does while reruns are left. A suite stopped at the ceiling, by this runner or by
- * scripts/test-workbench.mjs, does not: it was slow, not flaky, and running it again could use up the job's time.
+ * runs once more. A failure or a hang does, while reruns are left and the rerun can finish inside the job's budget: it
+ * may take as long as the attempt did or as its ceiling, whichever is less. A suite stopped as too slow, by this runner
+ * or by scripts/test-workbench.mjs (900 s), does not: it was slow, not flaky.
  */
-export function shouldRerun({ outcome, seconds, reruns, maxReruns = MAX_RERUNS, ceilingSeconds = SUITE_CEILING_SECONDS }) {
-  if (outcome === 0 || outcome === 'ceiling' || reruns >= maxReruns) return false;
-  return seconds < ceilingSeconds - 60;
+export function shouldRerun({
+  outcome,
+  seconds,
+  reruns,
+  maxReruns = MAX_RERUNS,
+  ceilingSeconds = SUITE_CEILING_SECONDS,
+  elapsedSeconds = 0,
+  budgetSeconds = Infinity,
+}) {
+  if (outcome === 0 || outcome === 'ceiling' || reruns >= maxReruns || seconds >= 870) return false;
+  return elapsedSeconds + Math.min(Math.max(seconds, 60), ceilingSeconds) <= budgetSeconds;
 }
 
 /** A GitHub Actions workflow command's message, with the characters it treats specially escaped. */
@@ -314,11 +379,14 @@ export function runSuite(command, env, onChild = () => {}, limits = {}) {
       [child.stdout, process.stdout],
       [child.stderr, process.stderr],
     ])
-      stream.on('data', (chunk) => {
-        target.write(chunk);
-        output.push(chunk.toString());
-        lastProgressAt = Date.now();
+    {
+      // Decoded as UTF-8 across chunks, so a character split between two chunks stays whole.
+      stream.setEncoding('utf8');
+      stream.on('data', (text) => {
+        target.write(text);
+        if (output.push(text, stream === child.stderr ? 'stderr' : 'stdout')) lastProgressAt = Date.now();
       });
+    }
     const finish = (code) => {
       // After the grace period, the late exit of the killed shell must not touch the next suite.
       if (done) return;
@@ -349,7 +417,7 @@ export function runSuite(command, env, onChild = () => {}, limits = {}) {
       stopped = verdict;
       const why =
         verdict === 'hang'
-          ? `made no progress for ${hangSeconds}s: no output, and no call into a page returned`
+          ? `made no progress for ${hangSeconds}s: no call into a page returned, and it printed no step or result`
           : `was still running after ${ceilingSeconds}s`;
       const call = lastPageCall(progressFile, now);
       console.log(
@@ -360,7 +428,7 @@ export function runSuite(command, env, onChild = () => {}, limits = {}) {
           ...output.tail().map((line) => `  | ${line}`),
         ].join('\n')
       );
-      output.firstFailure = `${verdict === 'hang' ? 'Hung' : 'Stopped'}: it ${why}. Last output: ${output.failureSummary()}`;
+      output.stopReason = `${verdict === 'hang' ? 'Hung' : 'Stopped'}: it ${why}`;
       killTree(child);
       // A killed tree exits at once. If the shell still does not report an exit, move on anyway.
       // A shell that outlives its kill (taskkill failed on Windows) must not keep this runner alive after the last suite.
@@ -430,6 +498,7 @@ async function main() {
   const failed = [];
   const flaky = [];
   let reruns = 0;
+  const budget = jobBudgetSeconds();
   const started = performance.now();
   // A detached suite does not get the terminal's Ctrl+C, so a stop is passed on to the suite that is running.
   let running;
@@ -439,12 +508,13 @@ async function main() {
       process.exit(signal === 'SIGTERM' ? 143 : 130);
     });
   const describe = (outcome) => (outcome === 'hang' ? 'hung' : outcome === 'ceiling' ? 'stopped at the ceiling' : 'failed');
-  for (const suite of selected) {
+  for (const [index, suite] of selected.entries()) {
+    const ceiling = suiteCeilingSeconds(suite.key, durations);
     let firstFailure;
     for (let attempt = 1; ; attempt++) {
       console.log(`\n▶ ${suite.key}${attempt > 1 ? ' (run again)' : ''}: ${suite.command}`);
       const suiteStarted = performance.now();
-      const { outcome, output } = await runSuite(suite.command, env, (child) => (running = child));
+      const { outcome, output } = await runSuite(suite.command, env, (child) => (running = child), { ceilingSeconds: ceiling });
       const seconds = Math.round((performance.now() - suiteStarted) / 1000);
       measured[suite.key] = seconds;
       if (outcome === 0) {
@@ -461,7 +531,13 @@ async function main() {
         break;
       }
       console.log(`✖ ${suite.key} (${seconds}s) ${describe(outcome)}`);
-      if (attempt === 1 && shouldRerun({ outcome, seconds, reruns, maxReruns })) {
+      // The suites still to run need their time too: their measured durations, or a minute each.
+      const ahead = selected.slice(index + 1).reduce((sum, next) => sum + (durations[next.key] ?? 60), 0);
+      const elapsedSeconds = (performance.now() - started) / 1000 + ahead;
+      const rerun = { outcome, seconds, reruns, maxReruns, ceilingSeconds: ceiling, elapsedSeconds, budgetSeconds: budget };
+      if (attempt === 1 && reruns < maxReruns && !shouldRerun(rerun) && shouldRerun({ ...rerun, budgetSeconds: Infinity }))
+        console.log(`  Not running ${suite.key} again: with the suites still to run, it might not finish inside the job's ${budget}s.`);
+      if (attempt === 1 && shouldRerun(rerun)) {
         firstFailure = output.failureSummary();
         reruns++;
         console.log(`  Running ${suite.key} once more to tell a flake from a failure: ${firstFailure}`);
@@ -491,7 +567,16 @@ async function main() {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === self) {
+/** Whether node was asked to run this file, also through a symlinked path such as a linked node_modules. */
+function isMain() {
+  try {
+    return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fs.realpathSync(self);
+  } catch {
+    return false;
+  }
+}
+
+if (isMain()) {
   main().catch((error) => {
     console.error(error);
     process.exitCode = 1;

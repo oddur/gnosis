@@ -20,8 +20,10 @@ export const SUITE_LIMIT_VARIABLE = 'GNOSIS_SUITE_LIMIT_MS';
  * The longest one call may take. Some checks run one long script on purpose: syntax-scope scrolls 200 frames at 1/6 CPU
  * in a single call, which took 75–117 s on a Windows runner, so the limit is 180 s. That is shorter than the 300 s
  * scripts/run-browser-suites.mjs waits for progress before it stops a suite as hung, so a call that never returns fails
- * with the page's state first. Only the local-only runs with an hour's limit (conflict-gallery, the structure bench) do
- * longer work in one call, and their calls may run until 15 s before that limit.
+ * with the page's state first. interaction-perf and header-stability used to get longer calls, but their longest
+ * stretches without output were 108 s and 24 s in four CI runs on Linux, macOS and Windows (2026-11-30 to 12-02), and
+ * one stretch can hold several calls. Only the local-only runs with an hour's limit (conflict-gallery, the structure
+ * bench) do longer work in one call, and their calls may run until 15 s before that limit.
  */
 export function harnessCallLimitMs(suiteLimitMs = Number(process.env[SUITE_LIMIT_VARIABLE])): number {
   if (!Number.isFinite(suiteLimitMs) || suiteLimitMs <= 0) return 180_000;

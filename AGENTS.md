@@ -43,9 +43,9 @@ A fixed wait is too short on a slow CI runner, and the check then fails at rando
 - **Timeouts only catch hangs,** and print what was waited on and the relevant DOM or model state, so the CI log alone explains the failure.
 - **Fix the cause.** A flake that shows a race or a layout shift in the product is fixed in the product. For a failure seen only in CI, add the state dump first, read it from CI, then fix it.
 
-`npm run lint` and `npm test` run `scripts/check-test-timing.mjs`, which counts the fixed-time waits in `tests/` (`sleep(…)`, timer promises, frame waits, `waitForTimeout`). Existing waits are being removed, so each file may have at most its count in `scripts/test-timing-baseline.json`, and a new file none. When you remove waits, lower the baseline with `node scripts/check-test-timing.mjs --update`. Never raise it.
+`npm test` and `npm run check:test-timing` run `scripts/check-test-timing.mjs`, which counts the fixed-time waits in `tests/` (`sleep(…)`, timer promises, frame waits, `waitForTimeout`). Existing waits are being removed, so each file may have at most its count in `scripts/test-timing-baseline.json`, and a new file none. When you remove waits, lower the baseline with `node scripts/check-test-timing.mjs --update`. Never raise it.
 
-In CI, `scripts/run-browser-suites.mjs` stops a browser suite only when it makes no progress for 5 minutes, and prints its last output. A suite that fails or hangs runs once more. If it passes then, the job passes, and the suite is reported as flaky in a warning and in the job summary. Treat a flaky suite as a failure to fix at its cause ([details](docs/continuous-integration.md#hangs-and-flaky-suites)).
+In CI, `scripts/run-browser-suites.mjs` stops a browser suite only when it makes no progress for 5 minutes (no page call returns and it reports no step or result), or when it runs far longer than it usually takes, and prints its last output. A suite that fails or hangs runs once more. If it passes then, the job passes, and the suite is reported as flaky in a warning and in the job summary. Treat a flaky suite as a failure to fix at its cause ([details](docs/continuous-integration.md#hangs-and-flaky-suites)).
 
 ## Performance budgets
 

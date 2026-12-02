@@ -51,6 +51,57 @@ void test('sleeps, timer promises, frame waits and waitForTimeout count; helper 
   ]);
 });
 
+void test('a multi-line helper definition is a helper, and its calls count', () => {
+  const source = [
+    'function pause(ms: number): Promise<void> {',
+    '  return new Promise((resolve) => {',
+    '    setTimeout(resolve, ms);',
+    '  });',
+    '}',
+    'const later = <T>(value: T, delay: number) =>',
+    '  new Promise<T>((resolve) => setTimeout(() => resolve(value), delay));',
+    'await pause(50);',
+    'await later(1, 20);',
+  ].join('\n');
+  assert.deepEqual(kinds(source), ['8 sleep', '9 sleep']);
+});
+
+void test('a timer that calls the resolver, and a timer promise over several lines, count', () => {
+  const source = [
+    'await new Promise((resolve) => setTimeout(() => resolve(undefined), 50));',
+    'await new Promise<void>((resolve) => {',
+    '  setTimeout(() => {',
+    '    resolve();',
+    '  }, 100);',
+    '});',
+    'const network = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 5));',
+  ].join('\n');
+  assert.deepEqual(
+    kinds(source),
+    ['1 timer promise', '2 timer promise', '7 timer promise'],
+    'a fixed delay is not a helper'
+  );
+});
+
+void test('setTimeout from node:timers/promises counts, by any local name', () => {
+  assert.deepEqual(kinds("import { setTimeout } from 'node:timers/promises';\nawait setTimeout(100);"), [
+    '2 timers/promises',
+  ]);
+  assert.deepEqual(
+    kinds(
+      "import { setImmediate, setTimeout as delay } from 'timers/promises';\nawait delay(100);\nawait setImmediate();"
+    ),
+    ['2 timers/promises']
+  );
+  assert.deepEqual(kinds("import * as timers from 'node:timers/promises';\nawait timers.setTimeout(100);"), [
+    '2 timers/promises',
+  ]);
+  assert.deepEqual(
+    kinds("import { setImmediate } from 'node:timers/promises';\nawait setImmediate();\nsetTimeout(done, 5);"),
+    []
+  );
+});
+
 void test('a poll interval marked timing-ok, on its line or the line above, does not count', () => {
   const source = [
     'const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));',

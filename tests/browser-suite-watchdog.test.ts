@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   HANG_SECONDS,
+  JOB_BUDGET_SECONDS,
   MAX_RERUNS,
   SUITE_CEILING_SECONDS,
   SuiteOutput,
   flakyAnnotation,
   flakySummaryMarkdown,
   isFailureLine,
+  isProgressLine,
+  jobBudgetSeconds,
   shouldRerun,
+  suiteCeilingSeconds,
   watchdogVerdict,
 } from '../scripts/run-browser-suites.mjs';
 import { harnessCallLimitMs } from './timed-js';
@@ -43,6 +47,44 @@ void test('the watchdog outlasts a page call, so a hung call reports its page fi
   assert.ok(ceiling > 900 && ceiling < (30 * 60) / 1.5);
 });
 
+void test('a suite may run 3× its measured duration, at least 5 minutes and at most the ceiling', () => {
+  const durations = { short: 20, long: 286, huge: 400, zero: 0 };
+  assert.equal(suiteCeilingSeconds('short', durations), 300);
+  assert.equal(suiteCeilingSeconds('long', durations), 858);
+  assert.equal(suiteCeilingSeconds('huge', durations), SUITE_CEILING_SECONDS);
+  assert.equal(suiteCeilingSeconds('new', durations), SUITE_CEILING_SECONDS, 'an unmeasured suite gets the ceiling');
+  assert.equal(suiteCeilingSeconds('zero', durations), SUITE_CEILING_SECONDS);
+});
+
+void test('only step and result lines, and page calls, count as progress; console noise does not', () => {
+  for (const line of [
+    '✔ the queue sorts (12ms)',
+    'ok 3 - merges',
+    'not ok 4 - x',
+    'PASS: D2 in SlideView',
+    'Sidebar passed: rail',
+    '[perf] scroll: 10 ms (budget 50 ms)',
+    'AssertionError [ERR_ASSERTION]: x',
+  ])
+    assert.ok(isProgressLine(line), line);
+  for (const line of [
+    'renderer: [vite] connecting...',
+    'renderer: Uncaught SyntaxError: x',
+    'Saved work could not be persisted',
+    'heartbeat',
+    '',
+  ])
+    assert.ok(!isProgressLine(line), line);
+  const output = new SuiteOutput();
+  assert.equal(
+    output.push('renderer: noise\nmore noise\n'),
+    false,
+    'a deadlocked suite printing noise makes no progress'
+  );
+  assert.equal(output.push('✔ step'), false, 'a line counts once it ends');
+  assert.equal(output.push(' one\n'), true);
+});
+
 void test('a failed or hung suite runs once more; a pass, a suite at the ceiling or a used-up rerun budget does not', () => {
   assert.equal(shouldRerun({ outcome: 1, seconds: 40, reruns: 0 }), true);
   assert.equal(shouldRerun({ outcome: 'hang', seconds: 320, reruns: 0 }), true);
@@ -54,13 +96,28 @@ void test('a failed or hung suite runs once more; a pass, a suite at the ceiling
   assert.equal(shouldRerun({ outcome: 1, seconds: 40, reruns: 0, maxReruns: 0 }), false, '--no-rerun');
 });
 
-void test("a suite's output keeps its last lines across chunks and its first error line", () => {
+void test('a rerun that might not finish inside the job budget, with the suites still to run, is skipped', () => {
+  const budgetSeconds = 24 * 60;
+  assert.equal(shouldRerun({ outcome: 1, seconds: 100, reruns: 0, elapsedSeconds: 1200, budgetSeconds }), true);
+  assert.equal(shouldRerun({ outcome: 1, seconds: 300, reruns: 0, elapsedSeconds: 1200, budgetSeconds }), false);
+  // A hang took 300 s, but its rerun can take no longer than the suite's ceiling.
+  assert.equal(
+    shouldRerun({ outcome: 'hang', seconds: 400, reruns: 0, ceilingSeconds: 300, elapsedSeconds: 1100, budgetSeconds }),
+    true
+  );
+  assert.equal(jobBudgetSeconds('linux', undefined), JOB_BUDGET_SECONDS.linux);
+  assert.equal(jobBudgetSeconds('win32', ''), JOB_BUDGET_SECONDS.win32);
+  assert.equal(jobBudgetSeconds('darwin', '3600'), 3600, 'GNOSIS_JOB_BUDGET_SECONDS overrides it');
+  assert.equal(jobBudgetSeconds('aix', 'nonsense'), JOB_BUDGET_SECONDS.linux);
+});
+
+void test("a suite's output keeps its last lines across chunks, and its failure reads as the assertion", () => {
   const output = new SuiteOutput(3);
   output.push('one\r\ntw');
   output.push('o\nrenderer: Uncaught SyntaxError: Invalid left-hand side\n');
   output.push('Timed out loading http://x after 60s; loading it once more.\n');
   output.push(
-    'AssertionError [ERR_ASSERTION]: open large file: 17 style recalculations\n    at test.cjs:927:29\nError: later\npart'
+    'Error: Timeout waiting\nAssertionError [ERR_ASSERTION]: open large file: 17 style recalculations\n    at test.cjs:927:29\nError: later\npart'
   );
   assert.deepEqual(output.tail(), ['    at test.cjs:927:29', 'Error: later', 'part']);
   assert.equal(output.failureSummary(), 'AssertionError [ERR_ASSERTION]: open large file: 17 style recalculations');
@@ -68,6 +125,23 @@ void test("a suite's output keeps its last lines across chunks and its first err
   quiet.push('Starting\nStill going\n\n');
   assert.equal(quiet.failureSummary(), 'Still going', 'without an error line, the last line printed');
   assert.equal(new SuiteOutput().failureSummary(), '(no output)');
+  const errors = new SuiteOutput();
+  errors.push('Error: a retried load failed\nError: Timeout: !!document.querySelector(".x")\n');
+  assert.equal(
+    errors.failureSummary(),
+    'Error: Timeout: !!document.querySelector(".x")',
+    'without an assertion, the last error'
+  );
+  errors.stopReason = 'Hung: it made no progress for 300s';
+  assert.equal(
+    errors.failureSummary(),
+    'Hung: it made no progress for 300s. Last output: Error: Timeout: !!document.querySelector(".x")'
+  );
+  const streams = new SuiteOutput();
+  streams.push('out ', 'stdout');
+  streams.push('err line\n', 'stderr');
+  streams.push('line\n', 'stdout');
+  assert.deepEqual(streams.tail(), ['err line', 'out line'], 'stdout and stderr keep their own partial lines');
   assert.ok(isFailureLine("Error: Timeout: !!document.querySelector('[data-request-review]')"));
   assert.ok(isFailureLine('not ok 3 - merges'));
   assert.ok(!isFailureLine('renderer: Uncaught TypeError: x is undefined'), 'page console noise is not the failure');
