@@ -29,7 +29,8 @@ void app.whenReady().then(async () => {
   // Screenshots for review, not checks: taken once fonts have loaded and the queue (when there is one) has settled.
   const capture = async (name: string) => {
     await js('document.fonts.ready.then(()=>true)');
-    if (await js('!!document.querySelector(".queue-list")')) await waitSettled(win.webContents, 'queue-list', 5_000).catch(() => {});
+    if (await js('!!document.querySelector(".queue-list")'))
+      await waitSettled(win.webContents, 'queue-list', 5_000).catch((error: unknown) => console.log(`Screenshot ${name} taken before the queue settled: ${String(error)}`));
     fs.writeFileSync(path.join(os.tmpdir(), `gnosis-queue-metadata-${name}.png`), (await capturePage()).toPNG());
   };
   /**

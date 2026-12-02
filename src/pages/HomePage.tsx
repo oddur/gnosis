@@ -314,6 +314,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const activeQueueView = queue.savedViews?.views.find((view) => view.id === queue.savedViews?.activeId);
   const filtersLoaded = useRef(false);
   const pendingFilters = useRef<QueueFilters | null>(null);
+  /** Filter saves scheduled or on their way, and whether the last one failed (for the browser checks' settled key). */
+  const filterSaves = useRef(0);
+  const filterSaveFailed = useRef(false);
   const filterVersion = useRef(0);
   // Unsaved filter edits hold the shared store, so a read from before the edit cannot replace it.
   const filterHold = useRef<(() => void) | null>(null);
@@ -469,6 +472,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     setFilters((current) => {
       const next = normalizeQueueFilters({ ...current, ...('repo' in patch ? { repos: undefined } : {}), ...patch });
       pendingFilters.current = next;
+      filterSaveFailed.current = false;
       return next;
     });
   };
@@ -773,8 +777,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       if (force && pendingFilters.current) {
         const pending = pendingFilters.current;
         const version = filterVersion.current;
-        await enqueueWrite(() => window.electronAPI.workbenchSetFilters(pending));
-        if (version === filterVersion.current) { pendingFilters.current = null; releaseFilters(); }
+        filterSaves.current++;
+        try {
+          await enqueueWrite(() => window.electronAPI.workbenchSetFilters(pending));
+        } finally {
+          filterSaves.current--;
+        }
+        if (version === filterVersion.current) { pendingFilters.current = null; filterSaveFailed.current = false; releaseFilters(); }
       }
       await workbenchStore.refresh({ discover: !cachedOnly, force });
       if (alive.current) setQueueFailed(false);
@@ -844,11 +853,23 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     };
   }, [refresh, initialize]);
   // Browser checks: the queue has not settled while a filter save is scheduled or on its way, since saving reads it
-  // again. A save that failed keeps its edits for a retry but is no longer on its way.
-  const filterSaves = useRef(0);
-  useEffect(() => registerSettled('workbench-store', () => (filterSaves.current ? 'a filter save is on its way' : true)), []);
+  // again, or while edits wait for their save to be scheduled (a restored location sets them before its effect runs).
+  // A save that failed keeps its edits for a retry but is no longer on its way.
+  const signedIn = useRef(false);
+  signedIn.current = !!auth?.authenticated;
+  useEffect(() => registerSettled('workbench-store', () => {
+    if (filterSaves.current) return 'a filter save is on its way';
+    if (pendingFilters.current && signedIn.current && !filterSaveFailed.current) return 'filter edits wait for their save';
+    return true;
+  }), []);
   useEffect(() => {
-    if (!pendingFilters.current || !auth?.authenticated) return;
+    if (!pendingFilters.current) return;
+    // Nothing saves edits while signed out: let other tabs' reads apply instead of holding them.
+    if (!auth?.authenticated) {
+      releaseFilters();
+      return;
+    }
+    filterSaveFailed.current = false;
     const version = filterVersion.current;
     filterSaves.current++;
     let fired = false;
@@ -871,7 +892,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         })
         .catch((e: unknown) => {
           // Keep the edits pending for an explicit retry, but let other tabs keep updating.
-          if (version === filterVersion.current) releaseFilters();
+          if (version === filterVersion.current) {
+            filterSaveFailed.current = true;
+            releaseFilters();
+          }
           if (alive.current) setError(`Could not save queue filters: ${String(e)}`);
         });
     }, 300);
@@ -885,6 +909,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       if (pendingFilters.current) {
         const pending = pendingFilters.current;
         pendingFilters.current = null;
+        // Unmounted, this page's settled check is gone; the store's own check covers the read the release starts.
         void enqueueWrite(() => window.electronAPI.workbenchSetFilters(pending)).catch(() => {}).finally(releaseFilters);
       } else releaseFilters();
     },
@@ -1434,6 +1459,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         filtersLoaded.current = true;
         const restoredFilters = normalizeQueueFilters(next.filters);
         pendingFilters.current = restoredFilters;
+        filterSaveFailed.current = false;
         holdForFilters();
         setFilters(restoredFilters);
       }
