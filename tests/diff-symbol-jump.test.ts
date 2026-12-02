@@ -440,7 +440,8 @@ void test('a C# PR shaped like a Unity animation change: every changed name link
     '+',
   ]);
   const system = fromPatch('Client/SeedlingVisualizerClientSystem.cs', [
-    '@@ -584,6 +584,9 @@ public void OnAnimStateUpdate(EntityContext ctx, AnimState state) {',
+    // The header names the method around a body-only change, cut short as git cuts long headers.
+    '@@ -584,6 +584,9 @@ public void OnCharacterAnimStateComponentUpdate(EntityContext ctx, CharacterAnimSt',
     '-                if (!itemOnly) {',
     '+                if (itemOnly) {',
     '+                    instance.behavior.RetargetLoopAnimationState(CreateAnimState(instance.animation));',
@@ -460,7 +461,18 @@ void test('a C# PR shaped like a Unity animation change: every changed name link
   const resolver = createSymbolResolver([animator, utils, behavior, system, tests], true);
   assert.deepEqual(resolver.unknownMembers, [], 'Nothing the patches show is an unnamed member');
   const text = Object.fromEntries(
-    ['SeedlingAnimationUtils.PlaysClipOf', 'PlaysClipOf', 'RetargetLoopAnimationState', 'TaskVariationRange', 'LoopStateFallback', 'OnNewActionStarted', 'ActionType'].map(
+    [
+      'SeedlingAnimationUtils.PlaysClipOf',
+      'PlaysClipOf',
+      'RetargetLoopAnimationState',
+      'TaskVariationRange',
+      'LoopStateFallback',
+      'OnNewActionStarted',
+      'ActionType',
+      'OnCharacterAnimStateComponentUpdate',
+      'SeedlingVisualizerClientSystem.OnCharacterAnimStateComponentUpdate(ctx, state)',
+      'Klang.Seed.Seedlings.SeedlingAnimator.ActionType',
+    ].map(
       (name) => [name, resolver.resolve(name)?.path ?? null]
     )
   );
@@ -472,6 +484,9 @@ void test('a C# PR shaped like a Unity animation change: every changed name link
     LoopStateFallback: 'Runtime/SeedlingAnimator.cs',
     OnNewActionStarted: 'Client/SeedlingVisualizerClientBehavior.cs',
     ActionType: 'Runtime/SeedlingAnimator.cs',
+    OnCharacterAnimStateComponentUpdate: 'Client/SeedlingVisualizerClientSystem.cs',
+    'SeedlingVisualizerClientSystem.OnCharacterAnimStateComponentUpdate(ctx, state)': 'Client/SeedlingVisualizerClientSystem.cs',
+    'Klang.Seed.Seedlings.SeedlingAnimator.ActionType': 'Runtime/SeedlingAnimator.cs',
   });
   assert.equal(resolver.resolve('AnimQueue.ActionType'), undefined, 'A header naming a closed struct gives no owner');
   // In the diffs: member calls by value and by the type's file name.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { InLinkText, SymbolCode, SymbolLinkContext, type SymbolLinkScope } from '../components/SymbolLink';
+import { InlineCodeExplanation } from '../components/InlineCodeExplanation';
 import type { SymbolLinkTarget } from '../lib/symbol-links';
 
 /** An inline code span as components/SymbolLink.tsx draws it: a link to its symbol, never inside a Markdown link. */
@@ -25,4 +26,10 @@ void test("inline code in a Markdown link's text stays code: the click is the li
     </a>
   );
   assert.equal(html, '<a href="https://example.com">see <code>flush</code></a>');
+});
+
+void test('an inline explanation in a diff links the names it writes in code, as review text does', () => {
+  const html = render(<InlineCodeExplanation explanation={{ side: 'RIGHT', line: 3, text: 'Calls `flush` once, not `other`.' } as never} />);
+  assert.match(html, /<button type="button" class="symbol-link" aria-label="Go to flush in src\/store.ts"/);
+  assert.match(html, /<code>other<\/code>/);
 });

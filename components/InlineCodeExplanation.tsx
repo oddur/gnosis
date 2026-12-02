@@ -1,10 +1,20 @@
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import type { InlineExplanation } from '../lib/types';
+import { SymbolCode, inlineCodeText } from './SymbolLink';
+
+/** Inline code naming a changed symbol is a link, as in the rest of review text (components/SymbolLink.tsx). */
+const components: Components = {
+  code: ({ className, children }) => (
+    <SymbolCode text={inlineCodeText(children, className)} className={className}>
+      {children}
+    </SymbolCode>
+  ),
+};
 
 export function InlineCodeExplanation({ explanation }: { explanation: InlineExplanation }) {
   return (
     <aside className="inline-code-explanation" aria-label="Code explanation">
-      <ReactMarkdown allowedElements={['p', 'code', 'strong', 'em']} unwrapDisallowed skipHtml>
+      <ReactMarkdown allowedElements={['p', 'code', 'strong', 'em']} unwrapDisallowed skipHtml components={components}>
         {explanation.text}
       </ReactMarkdown>
     </aside>
