@@ -595,6 +595,8 @@ export interface ChangedFile {
   deletions: number;
   previous_filename?: string;
   patch?: string;
+  /** A local clone's language-aware hunk headers, one per hunk of `patch` (lib/local-clone.ts). */
+  hunkHeaders?: string[];
 }
 
 export interface FreshnessCommit {

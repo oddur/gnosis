@@ -20,7 +20,15 @@ import { DiffWorkerPool, diffThemeName } from '../lib/diff-worker-pool';
 import { publishDiffLayout, useBeforeDiffLayoutChange, useDiffLayout, useDiffLayoutTarget } from '../lib/use-diff-layout';
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { PrHeaderReviewContext } from '../lib/pr-header-review';
-import { useSyntaxPrefetch } from '../lib/use-syntax-contents';
+import { useSyntaxPrefetch, whenSettled } from '../lib/use-syntax-contents';
+import { onDefinitions, onNoise } from '../lib/syntax-scope-client';
+import { onMoves } from '../lib/moved-symbols-store';
+import { publishSymbolLinks, symbolLinksChanged } from '../lib/symbol-link-store';
+import type { SymbolLinkFile } from '../lib/symbol-links';
+import { cachedPatchDefinitions, removedLines } from '../lib/patch-symbols';
+import type { SymbolLinkSnapshot } from '../lib/symbol-link-store';
+import { treeSymbolLanguage } from '../lib/tree-symbols';
+import { syntaxLanguage } from '../lib/syntax-scope';
 import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
 import type { QuietToggles } from '../lib/review-diff';
 import { useNoiseFilter, useQuietSummary } from '../lib/use-semantic-noise';
@@ -88,6 +96,26 @@ import { usePrDiscussions } from '../lib/use-pr-discussions';
 import { countRender } from '../lib/render-count';
 import { openDiffComments } from '../lib/response-needed';
 
+/**
+ * Symbol links' watch (lib/symbol-link-store.ts): more symbols are known once a parse, a comparison or a move lands, as
+ * the tree's own symbols do (lib/use-tree-symbols.ts): one update once the view is still, however many land. Outside
+ * the view, so a withdrawn source that keeps it holds nothing of the view's.
+ */
+function watchSymbolLinks(notify: () => void) {
+  let pending: (() => void) | undefined;
+  const changed = () => {
+    if (pending) return;
+    pending = whenSettled(() => {
+      pending = undefined;
+      notify();
+    });
+  };
+  const stops = [onDefinitions(changed), onNoise(changed), onMoves(changed)];
+  return () => {
+    pending?.();
+    stops.forEach((stop) => stop());
+  };
+}
 /** Keys that scroll the diff when it has focus: pressing one there is the reader moving on their own. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 /** How long the place `n` went to stays where the next `n` starts, while the diff scrolls there. */
@@ -137,6 +165,10 @@ export interface ChangesInitialFile {
   side?: 'before' | 'after';
   /** Set when jumping from an agent brief comment, which belongs to the view it was written in. */
   view?: AgentBriefView;
+  /** A review item of the file to go to, as its tree row does (a symbol link, components/SymbolLink.tsx). */
+  item?: string;
+  /** Where that item's definition is (a symbol link read from the patch): the line to go to when no row has its id. */
+  itemAt?: { name: string; side: 'before' | 'after'; line: number };
 }
 export interface CommitWorkspace {
   breadcrumbs?: ReviewCrumb[];
@@ -192,6 +224,8 @@ export function PrChangesView({
   // A file chosen in the tree is scrolled to a frame later (select, below), and the stream then holds it in place: the
   // browser checks count that hold from the choice, not from the scroll.
   const fileJumps = useRef(0);
+  // The newest symbol link jump: one still waiting for its file's symbols gives way to a newer one.
+  const linkJumps = useRef(0);
   useLayoutEffect(() => registerSettled('diff-stream-hold', () => (fileJumps.current ? 'a jump to a file is on its way' : true)), []);
   const workspace = useRef<HTMLElement>(null);
   const [chatFocusRequest, setChatFocusRequest] = useState(0);
@@ -603,7 +637,8 @@ export function PrChangesView({
     );
     if (match && !initialFile.view && initialFile.headSha && match.snapshot.metadata.headSha !== initialFile.headSha) {
       setError('This annotation belongs to an older commit. Open its source on GitHub from Checks.');
-    } else if (match) void select(match.key);
+    } else if (match && initialFile.item) goToLinkedItem(match, initialFile.item, initialFile.itemAt);
+    else if (match) void select(match.key);
     else if (snapshots.length)
       setError(snapshots.some(s => s.url === initialFile.url && s.filesTruncated)
         ? `“${initialFile.path}” is not in the files GitHub returned. This PR’s file list is incomplete.`
@@ -757,6 +792,59 @@ export function PrChangesView({
     setTreeReveal((previous) => ({ key, id, nonce: (previous?.nonce ?? 0) + 1, focus }));
     goToSymbol(key, symbol);
     if (focus) keepFocusInWorkspace();
+  }
+  /**
+   * A symbol link's item (components/SymbolLink.tsx): gone to as its tree row goes, the row with its id, else the row
+   * of that name holding its line. With the file's symbols not known yet (a file not opened), its line, which the
+   * patch gave: which symbol the link means never changes, only how exactly the jump lands.
+   */
+  function goToLinkedItem(target: Entry, id: string, at?: ChangesInitialFile['itemAt']) {
+    const source = { fileKey: viewKey(target), snapshot: target.snapshot, file: target.file };
+    const supported = treeSymbolsSupported(source, codeSettings);
+    const find = (nodes: readonly TreeSymbolNode[], matches: (one: TreeSymbolNode) => boolean): TreeSymbolNode | undefined => {
+      for (const one of nodes) {
+        if (matches(one)) return one;
+        const inner = find(one.children, matches);
+        if (inner) return inner;
+      }
+      return undefined;
+    };
+    const land = (symbols: ReturnType<typeof peekTreeSymbols> | undefined) => {
+      let node: TreeSymbolNode | undefined;
+      if (symbols?.state === 'ready') {
+        node = find(symbols.nodes, (one) => one.id === id);
+        if (!node && at)
+          node = find(
+            symbols.nodes,
+            (one) =>
+              !!one.symbol &&
+              one.definition.name === at.name &&
+              one.symbol.side === at.side &&
+              one.definition.start <= at.line &&
+              one.definition.end >= at.line
+          );
+      }
+      if (node) goToItem(target.key, node.id, node, false);
+      else if (at) jumpToLines(target, { line: at.line, side: at.side });
+      else void select(target.key);
+    };
+    const ticket = ++linkJumps.current;
+    const known = supported ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+    // A link names files not opened yet (every patch says what it changes): the file's symbols are read now, at the top
+    // priority as a file on screen is, and the jump lands on its item once they are; meanwhile the file shows.
+    if (known?.state !== 'loading') {
+      land(known);
+      return;
+    }
+    void select(target.key);
+    void loadTreeSymbols(source, codeSettings, noiseFilter, NAV_LOAD_MS).then(
+      (symbols) => {
+        if (ticket === linkJumps.current) land(symbols);
+      },
+      () => {
+        if (ticket === linkJumps.current) land(undefined);
+      }
+    );
   }
   /** V's focus goes to the next row (the tree does that); with no tree to take it, it stays in the diff. */
   function keepFocusInWorkspace() {
@@ -1200,6 +1288,57 @@ export function PrChangesView({
     });
     return () => stops.forEach((stop) => stop());
   }, [visibleSignature, revision, treeSymbols]);
+  // Symbol links (components/SymbolLink.tsx, components/DiffSymbolLinks.tsx): what every changed file of the PR
+  // changes, read from its patch (lib/patch-symbols.ts), the same whichever files the reader opened, and the outline of
+  // each file the caches know (a file on screen), for a diff's names to see what their own file defines and binds.
+  // Nothing is read for them. A file with no patch (GitHub sends none for a very large diff), or a file list GitHub cut
+  // short, could define anything: names then link only within a file a span names. A commit or the stack's combined
+  // diff is not the PR's own changes. What is published stays while this view hides in another tab (its effects clean
+  // up then); the PR view's scope withdraws it (lib/symbol-link-store.ts).
+  const linkFiles = useRef<() => SymbolLinkSnapshot>(() => ({ files: [], complete: false }));
+  linkFiles.current = () => {
+    const blocking: { path: string; reason: string }[] = incomplete ? [{ path: '', reason: 'The PR’s file list is incomplete' }] : [];
+    let opaque = incomplete || entries.length === 0;
+    const files = entries.flatMap((e): SymbolLinkFile[] => {
+      const path = e.file.status === 'deleted' ? (e.file.previousPath ?? e.file.path) : e.file.path;
+      if (!treeSymbolLanguage(syntaxLanguage(path))) return [];
+      const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
+      const symbols = treeSymbolsSupported(source, codeSettings) ? peekTreeSymbols(source, codeSettings, noiseFilter) : undefined;
+      if (e.file.patch === undefined && e.file.symbols)
+        return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, blobSha: e.file.blobSha, definitions: e.file.symbols, outline: symbols?.state === 'ready' ? symbols.outline : undefined }];
+      if (e.file.patch === undefined) {
+        // A rename with no changes defines nothing new, and a deleted file nothing the new code could mean.
+        if ((!e.file.additions && !e.file.deletions) || e.file.status === 'deleted') return [];
+        // No patch to read: its tree rows once the file is read, and until then names cannot be unique PR-wide.
+        if (symbols?.state === 'ready')
+          return [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, blobSha: e.file.blobSha, nodes: symbols.nodes, outline: symbols.outline }];
+        opaque = true;
+        blocking.push({ path: e.file.path, reason: 'No patch, not read yet' });
+        return [];
+      }
+      return [
+        {
+          key: e.key,
+          url: e.snapshot.url,
+          path: e.file.path,
+          headSha: e.snapshot.metadata.headSha,
+          blobSha: e.file.blobSha,
+          definitions: cachedPatchDefinitions(e.snapshot.url, `${e.key}\u0000${e.snapshot.metadata.headSha}`, e.file.patch, path, e.file.hunkHeaders),
+          removed: removedLines(e.file.patch),
+          outline: symbols?.state === 'ready' ? symbols.outline : undefined,
+        },
+      ];
+    });
+    return { files, complete: !opaque, paths: entries.map((e) => e.file.path), blocking };
+  };
+  const linkScope = commit || combined ? undefined : subject.id;
+  useEffect(() => {
+    if (!linkScope) return;
+    publishSymbolLinks(linkScope, () => linkFiles.current(), watchSymbolLinks, linkFiles);
+  }, [linkScope]);
+  useEffect(() => {
+    if (linkScope) symbolLinksChanged(linkScope);
+  }, [linkScope, entries, codeSettings, noiseFilter, incomplete]);
   useEffect(() => {
     setBeforeCollapse(() => stream.current?.preservePosition());
     return () => {

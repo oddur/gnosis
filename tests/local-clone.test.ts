@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createGitHubClientPool, closeCaches } from './cache-test-pool';
 import {
+  alignedHunkHeaders,
   createLocalClones,
   inspectLocalClone,
   normalizeLocalClones,
@@ -215,6 +216,31 @@ void test('changes match GitHub file semantics, including renames, type changes,
   // Sections after a type change must not shift onto the wrong file.
   assert.match(byName.get('keep.ts')?.patch ?? '', /\+changed again/);
   assert.match(byName.get('after-type-change.ts')?.patch ?? '', /\+still attributed correctly/);
+});
+
+void test('a C# change deep in a method gets a language-aware hunk header beside its plain patch', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-clone-headers-'));
+  const work = path.join(root, 'work');
+  git(root, 'init', '-q', '-b', 'main', work);
+  const body = Array.from({ length: 20 }, (_, i) => `            var v${i} = ${i};`);
+  const before = ['namespace Seed {', '    public class Store {', '        public void Flush(int a)', '        {', ...body, '        }', '    }', '}', ''].join('\n');
+  write(work, 'Store.cs', before);
+  write(work, 'plain.ts', 'export const a = 1;\n');
+  const base = commit(work, 'Base');
+  write(work, 'Store.cs', before.replace('var v15 = 15;', 'var v15 = 16;'));
+  write(work, 'plain.ts', 'export const a = 2;\n');
+  const head = commit(work, 'Head');
+  const clones = createLocalClones();
+  clones.configure([{ repo: 'o/r', path: work, remote: 'origin' }]);
+  const changes = await clones.read('O/R', (clone) => clone.changes(base, head));
+  const store = changes?.files.find((file) => file.filename === 'Store.cs');
+  // A plain diff names the last line that starts a line; the C# driver names the method around the change.
+  assert.match(store?.patch ?? '', /^@@ [^@]+ @@ namespace Seed \{/);
+  assert.deepEqual(store?.hunkHeaders?.map((header) => header.trim()), ['public void Flush(int a)']);
+  assert.equal(changes?.files.find((file) => file.filename === 'plain.ts')?.hunkHeaders, undefined, 'No driver for TypeScript');
+  assert.deepEqual(alignedHunkHeaders('@@ -1,2 +1,2 @@ a\n-x\n+y', '@@ -1,2 +1,2 @@ b\n-x\n+y'), ['b']);
+  assert.equal(alignedHunkHeaders('@@ -1,2 +1,2 @@ a\n-x\n+y', '@@ -1,3 +1,3 @@ b\n-x\n+y'), undefined, 'Other hunks: none');
+  assert.equal(alignedHunkHeaders('@@ -1,2 +1,2 @@ a\n-x\n+y', '@@ -1,2 +1,2 @@ a\n-x\n+y'), undefined, 'The same headers: none');
 });
 
 void test('missing commits are fetched by SHA without touching refs, FETCH_HEAD, or the working tree', async () => {

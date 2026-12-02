@@ -1,15 +1,25 @@
 import { useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import { Bot, ChevronDown, ChevronRight } from 'lucide-react';
 import type { SymbolNote } from '../lib/symbol-notes';
+import { SymbolCode, inlineCodeText } from './SymbolLink';
 
 /** Notes the reader collapsed this session, by content key: a slice that draws again keeps them collapsed. */
 const collapsed = new Set<string>();
 
+/** A name in backticks that a changed symbol has is a link, as in the rest of review text (components/SymbolLink.tsx). */
+const components: Components = {
+  code: ({ className, children }) => (
+    <SymbolCode text={inlineCodeText(children, className)} className={className}>
+      {children}
+    </SymbolCode>
+  ),
+};
+
 /** Inline Markdown only: code names in backticks, emphasis. */
 function Inline({ text }: { text: string }) {
   return (
-    <ReactMarkdown allowedElements={['code', 'strong', 'em']} unwrapDisallowed skipHtml>
+    <ReactMarkdown allowedElements={['code', 'strong', 'em']} unwrapDisallowed skipHtml components={components}>
       {text}
     </ReactMarkdown>
   );

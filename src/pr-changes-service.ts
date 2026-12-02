@@ -166,6 +166,7 @@ export function createPrChangesService(clones = localClones) {
         files: files.map((file) => ({
           path: file.filename,
           patch: file.patch,
+          ...(file.hunkHeaders ? { hunkHeaders: file.hunkHeaders } : {}),
           previousPath: file.previous_filename,
           status: file.status,
           additions: file.additions,

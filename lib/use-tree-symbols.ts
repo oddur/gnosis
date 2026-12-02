@@ -211,7 +211,11 @@ function lookUp(source: TreeSymbolSource, settings: CodeIntelligenceSettings, fi
     if (keys) lines.set(id, keys);
   }
   const calls = itemCalls(lines, rows);
-  const peeked: Peeked = { value: { state: 'ready', nodes, top, prints, calls } };
+  const outline = {
+    after: afterText !== undefined && fileDefinitions.after ? { definitions: fileDefinitions.after, text: afterText } : undefined,
+    before: beforeText !== undefined && fileDefinitions.before ? { definitions: fileDefinitions.before, text: beforeText } : undefined,
+  };
+  const peeked: Peeked = { value: { state: 'ready', nodes, top, prints, calls, outline } };
   made.delete(fileKey);
   made.set(fileKey, { url: snapshot.url, inputs, peeked });
   for (const key of made.keys()) {

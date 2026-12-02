@@ -2,7 +2,7 @@ import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from '
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
-import { TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_SYMBOLS_MOVE_SOURCE, TREE_SYMBOLS_MOVE_TARGET, TREE_SYMBOLS_NEXT_FILE } from './fixtures/tree-symbols';
+import { SYMBOL_LINKS_DUP_FILE, SYMBOL_LINKS_TALL_FILE, TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_SYMBOLS_MOVE_SOURCE, TREE_SYMBOLS_MOVE_TARGET, TREE_SYMBOLS_NEXT_FILE } from './fixtures/tree-symbols';
 
 /**
  * The Changes tree's changed symbols (Settings › Review, Beta; components/ChangesSymbolTree.tsx). `?tree-symbols`
@@ -35,6 +35,15 @@ import { TREE_SYMBOLS_FILE, TREE_SYMBOLS_LONG_FILE, TREE_SYMBOLS_MOVE_SOURCE, TR
  *   to "Everything viewed" with its Review PR action; Shift+V takes the last one back.
  * - Search matches a symbol's name.
  * - With the setting off, the tree is the plain file tree again.
+ * - Symbol links (`?symbol-links`): inline code in a review thread and in the explanation that names a changed symbol is
+ *   a link, an ambiguous name is not; a comment's link goes to the symbol in Changes, the explanation's goes to its own
+ *   section when one shows the symbol, else to Changes.
+ * - ⌘-click in a diff (components/DiffSymbolLinks.tsx): with ⌘ held, a call to a changed method under the pointer is
+ *   underlined, and a click goes to it; an unchanged name, a function called as a member, a local that shadows a
+ *   changed function, a name at its own definition and a hover without ⌘ underline nothing; without ⌘ a linking name
+ *   gets a dotted underline. A name only an unopened file defines (`tall`) links too, and ⌘-click opens that file. ⌘ held on its own underlines every linking name on screen and every link in review text,
+ *   until it is released or another key is pressed with it. A selection of exactly that name offers "Go to flush". The same in the
+ *   Explanation's diff, where flush, shown by no section, opens Changes.
  *
  * Every step waits for what the page shows; none sleeps for a fixed time.
  */
@@ -588,6 +597,229 @@ void app.whenReady().then(async () => {
     await wait(`!!window.treeRow(${JSON.stringify(name)})`);
     assert.equal(await expandedState(), null, 'With the setting off, files have no chevron');
     assert.equal(await js("!!window.treeRow('flush')"), false, 'and no symbol rows');
+
+    // ── Symbol links in review text (components/SymbolLink.tsx) ──
+    // A fresh session with ?symbol-links: Fix reconnect's explanation and a review thread on store.ts name changed
+    // symbols in inline code (tests/fixtures/workbench.tsx). `start` is changed in tasks.ts and dup.ts, so it alone stays
+    // code; the qualified names link. Links appear as Changes' prefetch parses the files, so each check waits for them.
+    await js('localStorage.clear();sessionStorage.clear()');
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?tree-symbols&symbol-links`);
+    await waitForWorkbenchQueue(win.webContents);
+    await install();
+    const linkHelpers =
+      "window.symbolLinks=root=>window.deepAll(root+' code').map(c=>({text:c.textContent,link:c.parentElement?.matches('.symbol-link')?c.parentElement.getAttribute('aria-label'):null,id:c.parentElement?.getAttribute('data-symbol-link')??null}));" +
+        "window.clickSymbol=(root,text)=>{const b=window.deepAll(root+' .symbol-link').find(b=>b.textContent===text);if(!b)throw Error('No link '+text);b.click()};" +
+        "window.deepActiveLine=()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?.closest?.('[data-line]')?.textContent??''};void 0";
+    await js(linkHelpers);
+    const waitLinks = (root: string, count: number) =>
+      wait(`window.symbolLinks(${JSON.stringify(root)}).filter(c=>c.link).length===${count}`).catch(async (error: unknown) => {
+        const state = await js(`({links:window.symbolLinks(${JSON.stringify(root)}),target:window.__review.target(),scopes:window.__review.symbolLinks()})`).catch(() => 'unreadable');
+        throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
+      });
+    const target = () => js<{ key?: string; id?: string } | undefined>('window.__review.target()');
+    await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR overview')");
+    await clickButton('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Changes')");
+    await clickButton('Changes');
+    await wait(`!!window.treeRow(${JSON.stringify(name)})`);
+    await js(`window.treeRow(${JSON.stringify(name)}).querySelector('[data-item-section=content]').click()`);
+    // The review thread on store.ts: five names link, the ambiguous `start` does not.
+    const comment = '.pr-changes .github-comment-body';
+    await waitLinks(comment, 5);
+    const commentCodes = await js<{ text: string; link: string | null; id: string | null }[]>(`window.symbolLinks(${JSON.stringify(comment)})`);
+    console.log('Comment symbol links:', JSON.stringify(commentCodes));
+    assert.equal(commentCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code');
+    assert.equal(commentCodes.find((c) => c.text === 'flush()')?.link, `Go to flush in ${TREE_SYMBOLS_FILE}`, 'Call parentheses are dropped; the link names its file');
+    assert.equal(commentCodes.find((c) => c.text === 'tasks.ts:start')?.link, `Go to start in ${TREE_SYMBOLS_NEXT_FILE}`, 'A qualified name links');
+    // A comment's link goes to the symbol in Changes, as its tree row does.
+    await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);
+    await wait(`window.__review.target()?.id==='function:start'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}`).catch(async (error: unknown) => {
+      // What the link went to, where Changes is, and whether tasks.ts's rows were known.
+      const state = await js(
+        `({target:window.__review.target(),active:document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file??null,tab:[...document.querySelectorAll('[role=tab][aria-selected=true]')].map(t=>t.textContent.trim()),startRow:!!window.treeRow('start')})`
+      ).catch(() => 'unreadable');
+      throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
+    });
+
+    // The explanation's text: the same links, with Changes now hidden in its tab (its effects cleaned up): what it
+    // published stays for the PR view. `added` is in the one section, so it goes there; `flush()` is not, so it opens
+    // Changes.
+    await clickButton('Explanation');
+    const prose = '.slide-prose';
+    await waitLinks(prose, 5);
+    const proseCodes = await js<{ text: string; link: string | null }[]>(`window.symbolLinks(${JSON.stringify(prose)})`);
+    assert.equal(proseCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code in the explanation too');
+    // Another app tab hides this PR view in its <Activity>, and its effects clean up; back on it, the links come back,
+    // though Changes is still hidden in its own tab and publishes nothing.
+    const tabs = await js<number>('document.querySelectorAll(".workspace-tab").length');
+    const own = await js<number>(`[...document.querySelectorAll('.workspace-tab-select')].findIndex(t=>t.getAttribute('aria-selected')==='true')`);
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'t',metaKey:true,bubbles:true}))");
+    await wait(`document.querySelectorAll('.workspace-tab').length===${tabs + 1}`);
+    await js(`document.querySelectorAll('.workspace-tab-select')[${own}].click()`);
+    await wait(`document.querySelectorAll('.workspace-tab-select')[${own}].getAttribute('aria-selected')==='true'&&!!document.querySelector('.slide-prose')?.checkVisibility()`);
+    await waitLinks(prose, 5);
+    await js(`window.clickSymbol(${JSON.stringify(prose)},'added')`);
+    await wait("window.deepActiveLine().includes('export function added()')").catch(async (error: unknown) => {
+      const state = await js('({line:window.deepActiveLine(),route:window.__review.symbolRoute()})').catch(() => 'unreadable');
+      throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(state)}`);
+    });
+    // The review target is not a signal here: leaving Changes for another tab ends it. The routing decision and the
+    // explanation still showing are.
+    assert.deepEqual(await js('window.__review.symbolRoute()?.to'), 'section', 'A symbol its section shows stays in the explanation');
+    assert.equal(await js("!!document.querySelector('.slide-prose')?.checkVisibility()"), true, 'The explanation still shows');
+    await js(`window.clickSymbol(${JSON.stringify(prose)},'flush()')`);
+    await wait(`window.__review.target()?.id==='class:Store>method:flush'&&document.querySelector(${JSON.stringify(fileRow)})?.dataset.active==='true'`);
+    assert.equal((await target())?.key, TREE_SYMBOLS_FILE, 'flush() opens store.ts in Changes');
+
+    // ── ⌘-click a name in a diff (components/DiffSymbolLinks.tsx) ──
+    // Events go to the row at the name's own point, with ⌘ (metaKey: the fixture's platform is macOS). The jump hit-tests
+    // synchronously, so each hover's answer is there when the dispatch returns; a hover first waits for the name to be on
+    // screen at that point, so "nothing underlined" is never read off a row that is not there yet.
+    const diffHelpers =
+      "window.diffWord=(root,text,word)=>{const scope=document.querySelector(root);if(!scope)return null;const line=window.deepAll('[data-code] [data-line]',scope).find(e=>e.textContent.includes(text));if(!line)return null;const at=line.textContent.indexOf(text)+text.indexOf(word);const w=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);let seen=0;for(let n=w.nextNode();n;n=w.nextNode()){const l=n.textContent.length;if(at>=seen&&at+word.length<=seen+l){const range=document.createRange();range.setStart(n,at-seen);range.setEnd(n,at-seen+word.length);const r=range.getBoundingClientRect();return{line,range,x:r.left+r.width/2,y:r.top+r.height/2}}seen+=l}return null};" +
+        "window.diffAt=(root,text,word)=>{let p=window.diffWord(root,text,word);if(!p)return {state:'missing'};p.line.scrollIntoView({block:'center',behavior:'instant'});p=window.diffWord(root,text,word);const hit=p.line.getRootNode().elementFromPoint?.(p.x,p.y);return hit&&p.line.contains(hit)?{state:'ready',p}:{state:'hidden'}};" +
+        "window.diffHover=(root,text,word,meta=true)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const p=at.p;p.line.dispatchEvent(new PointerEvent('pointermove',{clientX:p.x,clientY:p.y,metaKey:meta,bubbles:true,composed:true}));const h=CSS.highlights.get('gnosis-symbol-link');const host=p.line.getRootNode().host;return h&&h.size?'underlined '+[...h][0].toString()+' '+host.getAttribute('data-symbol-link-hover'):'none'};" +
+        "window.diffClick=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const p=at.p;for(const type of ['pointerdown','mousedown','pointerup','mouseup','click']){const C=type.startsWith('pointer')?PointerEvent:MouseEvent;p.line.dispatchEvent(new C(type,{clientX:p.x,clientY:p.y,metaKey:true,button:0,bubbles:true,composed:true,cancelable:true}))}return 'clicked'};" +
+        "window.diffSelect=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const s=getSelection();s.removeAllRanges();s.addRange(at.p.range);document.dispatchEvent(new Event('selectionchange'));return 'selected'};" +
+        "window.diffNamesIn=(name,root)=>{const h=CSS.highlights.get(name),s=document.querySelector(root);return h&&s?[...h].filter(r=>s.contains(r.startContainer.getRootNode().host)).map(r=>r.toString()+(r.startContainer.parentElement.closest('[data-deletions]')?'@old':'@new')):[]};" +
+        "window.diffNames=name=>{const h=CSS.highlights.get(name);return h?[...h].map(r=>r.toString()).sort():[]};" +
+        "window.symbolKey=(type,key)=>window.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true}));void 0";
+    await js(diffHelpers);
+    const call = 'new Store().flush()';
+    const tasksRow = `.commit-stream-row[data-file=${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}]`;
+    const diffArgs = (root: string, text: string, word: string) => [root, text, word].map((a) => JSON.stringify(a)).join(',');
+    const hover = (root: string, text: string, word: string, meta = true) =>
+      js<string>(`window.diffHover(${diffArgs(root, text, word)},${meta})`);
+    const waitStep = (expression: string, describe: string) =>
+      wait(expression).catch(async (error: unknown) => {
+        throw new Error(`${(error as Error).message}\nState: ${JSON.stringify(await js(describe).catch(() => 'unreadable'))}`);
+      });
+    /** Waits for the name to be on screen at its point, then hovers it once and says what is underlined. */
+    const hoverReady = async (root: string, text: string, word: string, meta = true) => {
+      await waitStep(`window.diffAt(${diffArgs(root, text, word)}).state==='ready'`, `window.diffAt(${diffArgs(root, text, word)}).state`);
+      return hover(root, text, word, meta);
+    };
+    // Back on start in tasks.ts by the review thread's link, store.ts opened first so its thread shows.
+    const startInTasks = async () => {
+      await js(`window.treeRow(${JSON.stringify(name)}).querySelector('[data-item-section=content]').click()`);
+      await waitLinks(comment, 5);
+      await js(`window.clickSymbol(${JSON.stringify(comment)},'tasks.ts:start')`);
+      await wait(`window.__review.target()?.id==='function:start'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}`);
+    };
+    const atFlush = `window.__review.target()?.id==='class:Store>method:flush'&&window.__review.target()?.key===${JSON.stringify(TREE_SYMBOLS_FILE)}&&document.querySelector(${JSON.stringify(fileRow)})?.dataset.active==='true'`;
+    const goToFlush = async (root: string) => {
+      await waitStep(`window.diffSelect(${diffArgs(root, call, 'flush')})==='selected'`, `window.diffAt(${diffArgs(root, call, 'flush')}).state`);
+      await wait("document.querySelector('.review-selection-actions [data-symbol-go]')?.textContent.trim()==='Go to flush'");
+      await js("document.querySelector('.review-selection-actions [data-symbol-go]').click()");
+      await waitStep(atFlush, 'window.__review.target()');
+    };
+
+    // Changes: tasks.ts's `start` calls `flush`, changed once in the PR: ⌘ over it underlines it.
+    await startInTasks();
+    await waitStep(`window.diffHover(${diffArgs(tasksRow, call, 'flush')})==='underlined flush flush'`, `window.diffHover(${diffArgs(tasksRow, call, 'flush')})`);
+    assert.equal(await hover(tasksRow, call, 'Store'), 'none', 'An unchanged class is not underlined');
+    assert.equal(await hover(tasksRow, call, 'flush', false), 'none', 'Without ⌘ nothing is underlined');
+    assert.equal(await hoverReady(tasksRow, 'export function start()', 'start'), 'none', 'A name at its own definition is no link to itself');
+    // Without ⌘ a linking name under the pointer has a dotted underline, saying ⌘-click goes there.
+    assert.equal(await hover(tasksRow, call, 'flush', false), 'none');
+    assert.deepEqual(await js('window.diffNames("gnosis-symbol-link-hint")'), ['flush'], 'A dotted underline without ⌘');
+    // ⌘ held on its own: every linking name in the rows on screen underlines, and so does every link in review text.
+    await js("window.symbolKey('keydown','Meta')");
+    await waitStep(
+      "window.diffNames('gnosis-symbol-link-all').includes('flush')&&document.documentElement.hasAttribute('data-symbol-links-reveal')",
+      "({names:window.diffNames('gnosis-symbol-link-all'),reveal:document.documentElement.hasAttribute('data-symbol-links-reveal')})"
+    );
+    const revealedNames = await js<string[]>("window.diffNames('gnosis-symbol-link-all')");
+    assert.ok(!revealedNames.includes('Store') && !revealedNames.includes('start'), `Only names that go somewhere: ${revealedNames.join(', ')}`);
+    // A link in the review thread underlines: its code's underline is no longer transparent.
+    await wait(`(()=>{const c=window.deepAll(${JSON.stringify(`${comment} .symbol-link > code`)})[0];return !!c&&!['rgba(0, 0, 0, 0)','transparent'].includes(getComputedStyle(c).textDecorationColor)})()`);
+    // A shortcut pressed with ⌘ ends it, as releasing ⌘ does.
+    await js("window.symbolKey('keydown','k')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')&&!document.documentElement.hasAttribute('data-symbol-links-reveal')");
+    await js("window.symbolKey('keydown','Meta')");
+    await wait("window.diffNames('gnosis-symbol-link-all').includes('flush')");
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')&&!document.documentElement.hasAttribute('data-symbol-links-reveal')");
+    // `tall` is defined only in src/zlinks/tall.ts, which nothing has opened: every file's patch says what it changes,
+    // so it links all the same, and ⌘-click opens that file at the definition.
+    const tallFile = `.commit-stream-row[data-file=${JSON.stringify(SYMBOL_LINKS_TALL_FILE)}]`;
+    assert.notEqual(await js(`document.querySelector(${JSON.stringify(tallFile)})?.dataset.active`), 'true', 'tall.ts is not open');
+    await waitStep(`window.diffHover(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})==='underlined tall tall'`, `window.diffHover(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})`);
+    assert.equal(await js(`window.diffClick(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})`), 'clicked');
+    await waitStep(
+      `document.querySelector(${JSON.stringify(tallFile)})?.dataset.active==='true'&&(()=>{const s=document.querySelector('.commit-diff-stream').getBoundingClientRect();const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(tallFile)})).find(e=>e.textContent.includes('export function tall()'));if(!l)return false;const b=l.getBoundingClientRect();return b.top>=s.top&&b.bottom<=s.bottom})()`,
+      `({active:document.querySelector(${JSON.stringify(tallFile)})?.dataset.active,target:window.__review.target()})`
+    );
+    // ⌘-click goes to flush in store.ts, as its tree row does.
+    assert.equal(await js(`window.diffClick(${diffArgs(tasksRow, call, 'flush')})`), 'clicked');
+    await waitStep(atFlush, 'window.__review.target()');
+    // The selection actions offer the same jump, for the keyboard, when the selection is exactly the name.
+    await startInTasks();
+    await goToFlush(tasksRow);
+    // dup.ts's `runner.start()` names a function as a member, so it is not underlined; nor is its local `added`, which
+    // would otherwise go to store.ts's `added`, the PR's one function of that name.
+    const dupRow = `.commit-stream-row[data-file=${JSON.stringify(SYMBOL_LINKS_DUP_FILE)}]`;
+    await js("window.treeRow('dup.ts').querySelector('[data-item-section=content]').click()");
+    assert.equal(await hoverReady(dupRow, 'runner.start()', 'start'), 'none', 'A function called as a member is not underlined');
+    assert.equal(await hoverReady(dupRow, 'return added', 'added'), 'none', 'A local that shadows a changed function is not underlined');
+    // Split view, a hunk taller than the screen: ⌘ held underlines `flush` near the top of the new column, though the
+    // old column, listed first, runs past the bottom.
+    const tallRow = `.commit-stream-row[data-file=${JSON.stringify(SYMBOL_LINKS_TALL_FILE)}]`;
+    await js("document.querySelector('.commit-diff-stream').dispatchEvent(new KeyboardEvent('keydown',{key:'s',bubbles:true,cancelable:true,composed:true}))");
+    await js("window.treeRow('tall.ts').querySelector('[data-item-section=content]').click()");
+    await waitStep(`window.deepAll('[data-code][data-deletions]',document.querySelector(${JSON.stringify(tallRow)})).length>0`, 'document.querySelector(".commit-diff-stream")?.className');
+    await hoverReady(tallRow, call, 'flush');
+    await js("window.symbolKey('keydown','Meta')");
+    await waitStep(`window.diffNamesIn('gnosis-symbol-link-all',${JSON.stringify(tallRow)}).includes('flush@new')`, `window.diffNamesIn('gnosis-symbol-link-all',${JSON.stringify(tallRow)})`);
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')");
+    await js("document.querySelector('.commit-diff-stream').dispatchEvent(new KeyboardEvent('keydown',{key:'u',bubbles:true,cancelable:true,composed:true}))");
+    await wait(`window.deepAll('[data-code][data-deletions]',document.querySelector(${JSON.stringify(tallRow)})).length===0`);
+
+    // The Explanation's diff: its section shows tasks.ts's `start` too. The same underline, and flush, which no section
+    // shows, opens Changes.
+    await startInTasks();
+    await clickButton('Explanation');
+    const code = '.review-code';
+    await waitStep(`window.diffHover(${diffArgs(code, call, 'flush')})==='underlined flush flush'`, `window.diffHover(${diffArgs(code, call, 'flush')})`);
+    assert.equal(await hover(code, call, 'Store'), 'none', 'An unchanged class is not underlined in the explanation either');
+    assert.equal(await hoverReady(code, 'export function start()', 'start'), 'none', 'Nor a name at its own definition');
+    await js("window.symbolKey('keydown','Meta')");
+    await waitStep("window.diffNames('gnosis-symbol-link-all').includes('flush')", "window.diffNames('gnosis-symbol-link-all')");
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')");
+    assert.equal(await js(`window.diffClick(${diffArgs(code, call, 'flush')})`), 'clicked');
+    await waitStep(atFlush, 'window.__review.target()');
+    await startInTasks();
+    await clickButton('Explanation');
+    await goToFlush(code);
+
+    // Straight to the Explanation, Changes never opened: links come from every file's patch, not from Changes, so the
+    // explanation's names link and ⌘ held underlines the section diff's `flush` all the same.
+    await js('localStorage.clear();sessionStorage.clear()');
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?tree-symbols&symbol-links`);
+    await waitForWorkbenchQueue(win.webContents);
+    await install();
+    await js(linkHelpers);
+    await js(diffHelpers);
+    await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR overview')");
+    await clickButton('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Explanation')");
+    await clickButton('Explanation');
+    await waitLinks(prose, 5);
+    assert.equal(await js('!!document.querySelector(".pr-changes")'), false, 'Changes was never opened');
+    await hoverReady(code, call, 'flush');
+    await js("window.symbolKey('keydown','Meta')");
+    // `tall()` is a bare name: what tasks.ts defines and binds comes from the section diff's own parse of it.
+    await waitStep(
+      "window.diffNames('gnosis-symbol-link-all').includes('flush')&&window.diffNames('gnosis-symbol-link-all').includes('tall')",
+      "window.diffNames('gnosis-symbol-link-all')"
+    );
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')");
+    await waitStep(`window.diffHover(${diffArgs(code, 'flush() + tall()', 'tall')})==='underlined tall tall'`, `window.diffHover(${diffArgs(code, 'flush() + tall()', 'tall')})`);
 
     assert.equal(errors.filter((e) => !/favicon/.test(e)).length, 0, errors.join('\n'));
     console.log('Tree symbols checks passed');

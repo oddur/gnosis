@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useState, type ComponentProps, type MouseEvent } from 'react';
 import { Markdown as Words, type PluginConfig, type ReactiveIslands } from '@pierre/words/react';
 import { createHighlightsPlugin } from '@pierre/words/highlights';
 import { themes as highlightsThemes } from '@pierre/highlights/themes/loader';
@@ -15,8 +15,9 @@ import {
   parseChatDiff,
   withChatIslands,
 } from '../lib/chat-diffs';
-import { CHAT_CITATION_ISLAND, withChatCitations } from '../lib/chat-citations';
+import { CHAT_CITATION_ISLAND, CHAT_SYMBOL_ISLAND, withChatCitations, withChatSymbols } from '../lib/chat-citations';
 import { ChatCitation } from './ChatCitation';
+import { SymbolCode } from './SymbolLink';
 import { D2Diagram } from './D2Diagram';
 import type { D2DiagramSpec } from '../lib/types';
 import { MermaidDiagram } from './MermaidDiagram';
@@ -173,6 +174,17 @@ function chatIslands(theme: string): ReactiveIslands {
           inline: true,
           render: (data) => <ChatCitation data={data} />,
         },
+        // Inline code that reads as a symbol name (lib/chat-citations.ts `withChatSymbols`): the code span, a link to
+        // the changed symbol it names when it resolves (components/SymbolLink.tsx).
+        [CHAT_SYMBOL_ISLAND]: {
+          inline: true,
+          render: (data) =>
+            typeof data.text === 'string' ? (
+              <SymbolCode text={data.text} codeProps={{ 'data-markdown': 'code' } as ComponentProps<'code'>}>
+                {data.text}
+              </SymbolCode>
+            ) : null,
+        },
         [CHAT_D2_ISLAND]: {
           fallback: 'Loading diagram…',
           render: (data) => (typeof data.source === 'string' ? <ChatD2 source={data.source} /> : null),
@@ -199,7 +211,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   const theme = diffThemeName(id);
   useLayoutEffect(() => applyCodePalette(theme), [theme]);
   const plugins = useCodePlugins(id);
-  const source = useMemo(() => withChatCitations(withChatIslands(children)), [children]);
+  const source = useMemo(() => withChatSymbols(withChatCitations(withChatIslands(children))), [children]);
   return (
     <Words
       className={cn('markdown-body chat-markdown select-text', className)}
