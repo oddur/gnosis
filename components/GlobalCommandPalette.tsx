@@ -363,6 +363,8 @@ export function GlobalCommandPalette({
                 selectionTouched.current = true;
               }}
               aria-busy={pending || busy}
+              // The result Enter runs: the browser checks wait for it before they press Enter.
+              data-chosen={value}
             >
               {groups.length > 0 && (
                 <CommandGroup heading={term ? 'Matching work' : 'Recent & available work'}>

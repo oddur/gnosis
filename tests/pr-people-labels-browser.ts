@@ -87,9 +87,12 @@ void app.whenReady().then(async () => {
     console.log(`PPSHOT ${name} ${(await win.webContents.capturePage()).toPNG().toString('base64')}`);
   };
   /**
-   * Opens the command palette with a command query; resolves with the results' text. The palette chooses its first
-   * result in the effect after the results render, which has run by the time the results are read.
+   * The palette has chosen the result Enter runs (its first, in the effect after the results render): the results'
+   * `data-chosen`. Results with nothing in them have nothing to choose.
    */
+  const commandChosen = () =>
+    wait("(r=>!!r&&(!r.querySelector('[cmdk-item]')||!!r.dataset.chosen))(document.querySelector('.global-command-results'))");
+  /** Opens the command palette with a command query; resolves with the results' text once one is chosen. */
   const palette = async (query: string) => {
     await key('k', ['meta']);
     await wait("!!document.querySelector('.global-command-dialog')");
@@ -97,6 +100,7 @@ void app.whenReady().then(async () => {
       `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(query)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
     await wait("document.querySelector('.global-command-results')?.getAttribute('aria-busy')!=='true'");
+    await commandChosen();
     return js<string>("document.querySelector('.global-command-results')?.textContent ?? ''");
   };
   /** Resizes the window and waits until the page has the size the window got (a small screen may clamp it). */
@@ -301,6 +305,7 @@ void app.whenReady().then(async () => {
       `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'> edit labels');e.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
     await wait("/Edit labels/.test(document.querySelector('.global-command-results')?.textContent ?? '')");
+    await commandChosen();
     await key('Enter');
     await wait("document.querySelector('.pr-people-popup')?.dataset.field==='labels' && document.activeElement?.matches('.pr-people-popup [data-slot=combobox-input]')");
     await key('Escape');

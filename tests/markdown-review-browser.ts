@@ -54,23 +54,21 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'changes-jump');
   };
   /**
-   * Waits until `expression` gives the same value (as JSON) over three frames in a row, and returns it: what is read
-   * next has stopped changing. For views with no settled key (an Explanation's source view).
+   * Resizes the window and waits until the page has the size the window got (a small screen may clamp it), has had a
+   * resize event at it, and that resize has settled (lib/resize-activity.ts).
    */
-  const steady = async <T = unknown>(expression: string, tries = 250): Promise<T> => {
-    let last: string | undefined;
-    let same = 0;
-    for (let i = 0; i < tries; i++) {
-      const value = await js<T>(`(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return ${expression}})()`);
-      const now = JSON.stringify(value);
-      if (now === last) {
-        if (++same >= 2) return value;
-      } else {
-        last = now;
-        same = 0;
-      }
+  const resized = async (width: number, height: number) => {
+    await js(`import('/lib/resize-activity.ts').then(()=>true)`);
+    const before = win.getContentSize();
+    win.setSize(width, height);
+    for (let i = 0; ; i++) {
+      const [w, h] = win.getContentSize();
+      const moved = w !== before[0] || h !== before[1];
+      const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
+      if (done) return;
+      if (i >= 400) throw Error(`The page did not settle at ${w}×${h}`);
+      await new Promise((r) => setTimeout(r, 40));
     }
-    throw Error(`Never steady: ${expression}\nlast: ${last}`);
   };
   const within = (expression: string) =>
     js(`(()=>{const root=document.querySelector(${JSON.stringify(target)});${expression}})()`);
@@ -257,23 +255,18 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.review-file-group .markdown-review ins')");
     await js("document.querySelector('.review-file-group .markdown-review h1').closest('[data-md-block]').querySelector('.markdown-source-link').click()");
     await wait('!!document.querySelector(\'diffs-container[aria-label="Source at new line 10"]\')');
-    // Read once the jump and the state update after it have stopped changing the page (an Explanation source view has no
-    // settled key): the destination must remain expanded.
-    const destination = await steady<{ shown: boolean; focus: string | null }>(
-      "({shown:[...document.querySelectorAll('.review-file-group diffs-container')].some(host => host.shadowRoot?.querySelector('[data-line-number=\"10\"]')),focus:document.activeElement?.getAttribute('aria-label')??null})"
-    );
-    assert.ok(destination.shown);
-    assert.equal(destination.focus, 'Source at new line 10');
+    // The jump has landed and the view that asked for it has cleared it ('review-source'): the destination must remain
+    // expanded and focused after that update.
+    await waitSettled(win.webContents, 'review-source');
+    assert.ok(await js("[...document.querySelectorAll('.review-file-group diffs-container')].some(host => host.shadowRoot?.querySelector('[data-line-number=\"10\"]'))"));
+    assert.equal(await js("document.activeElement?.getAttribute('aria-label')"), 'Source at new line 10');
     await click('Preview');
     await wait("!!document.querySelector('.review-file-group .markdown-review ins')");
     await js("document.querySelector('.review-file-group .markdown-review-toolbar input').click()");
     await wait("document.querySelector('.review-file-group .markdown-review-mode')?.textContent==='Topic excerpts'");
     assert.ok(await js("!document.querySelector('.review-file-group del')"));
-    win.setSize(900, 760);
+    await resized(900, 760);
     await js("document.documentElement.classList.add('dark')");
-    // The page has the new width (the window's own, which a small screen may clamp) and its diffs have laid out again.
-    await wait(`innerWidth===${win.getContentSize()[0]}`);
-    await steady("[document.documentElement.scrollWidth,innerWidth,!!document.querySelector('.explanation-section-code .markdown-review')]");
     assert.ok(await js("!!document.querySelector('.explanation-section-code .markdown-review')"), 'The preview stays in the reading document at laptop widths');
     assert.equal(await js('document.documentElement.scrollWidth > innerWidth'), false);
     await capture('explanation-laptop');

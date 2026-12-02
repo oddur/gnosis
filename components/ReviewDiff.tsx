@@ -10,6 +10,7 @@ import type { GitHubReviewThread } from '../lib/review-threads';
 import type { DiffLineAnnotation, FileDiffOptions, SelectedLineRange } from '@pierre/diffs';
 import { commentPlaceOf, validCommentRange } from '@/lib/review-comment';
 import { DIFF_HIGHLIGHTER } from '@/lib/diff-highlighter';
+import { registerSettled } from '@/lib/test-settled';
 import { CODE_THEMES } from '@/lib/constants';
 import { outlineSignature, publishOutline } from '@/lib/section-symbols';
 import { DEFAULT_DIFF_APPEARANCE, diffContextLines, reviewFileStatus, type DiffAppearance } from '@/lib/review-diff';
@@ -153,6 +154,17 @@ export function ReviewDiff({
   suggestionChat,
 }: Props) {
   const root = useRef<HTMLDivElement>(null);
+  // A jump to a source line is on its way until the view that asked for it has heard it landed and cleared it
+  // (onSourceLocationShown). The browser checks wait for that before they read the destination.
+  const pendingSource = useRef(sourceLocation);
+  pendingSource.current = sourceLocation;
+  useEffect(
+    () =>
+      registerSettled('review-source', () =>
+        pendingSource.current && root.current?.isConnected ? `a jump to source line ${pendingSource.current.start} is on its way` : true
+      ),
+    []
+  );
   // Without the file's status, a topic whose saved hunks add (or delete) the whole file is an added (or deleted) file,
   // shown as Changes shows one: unified, and whole.
   const fileStatus = useMemo(() => reviewFileStatus(knownStatus, hunks), [knownStatus, hunks]);
