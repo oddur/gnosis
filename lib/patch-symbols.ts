@@ -104,7 +104,12 @@ const CLASS_LIKE: [RegExp, DefinitionKind][] = [
   [new RegExp(`^\\s*${MODIFIERS}namespace\\s+([A-Za-z_][\\w.]*)`), 'module'],
 ];
 /** A Java or C# method: modifiers, a return type, the name and its parameters, not a statement (`;`). */
-const TYPED_METHOD = /^\s*((?:[a-z]+\s+)*)(?:<[^>]+>\s+)?([\w<>[\],.?]+)\s+([A-Za-z_]\w*)\s*\([^;]*$/;
+const TYPED_METHOD = /^\s*((?:[a-z]+\s+)*)(?:<[^>]+>\s+)?([\w<>[\],.?]+)\s+([A-Za-z_]\w*)\s*(?:<[^()]*>)?\s*\([^;]*(?:;\s*)?$/;
+/**
+ * A C# property: modifiers, a type and its name, then its body (`=> value;`, `{ get; set; }`), or nothing more on the
+ * line (its accessors follow on their own lines).
+ */
+const PROPERTY = new RegExp(`^\\s*(?:(?:public|private|protected|internal|static|virtual|override|abstract|sealed|new|readonly|required|extern|unsafe)\\s+)+[\\w<>[\\],.?]+\\s+([A-Za-z_]\\w*)\\s*(?:=>|\\{\\s*(?:get|set|init|private|protected|internal)\\b|$)`);
 /** A constructor: modifiers and the name. */
 const CONSTRUCTOR = new RegExp(`^\\s*(?:(?:public|private|protected|internal|static)\\s+)+([A-Z]\\w*)\\s*\\([^;]*$`);
 const NOT_TYPES = new Set(['return', 'new', 'throw', 'else', 'await', 'yield', 'case', 'goto', 'using', 'import', 'package']);
@@ -145,7 +150,11 @@ export function definitionOn(line: string, language: SyntaxLanguage | undefined)
       if (found) return found;
       const constant = TYPED_CONSTANT.exec(line)?.[1];
       if (constant) return { name: constant, kind: 'property' };
-      if (/;\s*$/.test(line) || /^\s*[.@)}]/.test(line)) return undefined;
+      if (/^\s*[.@)}[]/.test(line)) return undefined;
+      // A statement ends in `;`; an expression-bodied member (`=> …;`) is a definition all the same.
+      if (/;\s*$/.test(line) && !/\)\s*=>|^[^=(]*=>/.test(line)) return undefined;
+      const property = language === 'csharp' ? PROPERTY.exec(line)?.[1] : undefined;
+      if (property && !CONTROL.has(property)) return { name: property, kind: 'property' };
       const typed = TYPED_METHOD.exec(line);
       if (typed && !NOT_TYPES.has(typed[2]) && !CONTROL.has(typed[3]) && !typed[1].split(/\s+/).some((word) => NOT_TYPES.has(word)))
         return { name: typed[3], kind: 'method' };
@@ -158,6 +167,8 @@ export function definitionOn(line: string, language: SyntaxLanguage | undefined)
 }
 
 const COMMENT = /^\s*(?:\/\/|#|\/\*|\*)/;
+/** An attribute or decorator line: `[SerializeField]`, `@Override`, `#[derive(…)]` (a comment's `#` covers Rust). */
+const ATTRIBUTE = /^\s*(?:@[\w.]+(?:\(.*\))?\s*$|\[[\w.]+(?:\(.*\))?(?:,\s*[\w.]+(?:\(.*\))?)*\]\s*$)/;
 /** A type whose body holds methods, so a change in it may be in a method the patch does not name. */
 function holdsMethods(kind: DefinitionKind, language: SyntaxLanguage | undefined): boolean {
   if (kind === 'class' || kind === 'impl' || kind === 'trait') return true;
@@ -217,6 +228,8 @@ function hunkDefinitions(
   };
   // A hunk inside a Go `const (` block: the header names the block's first line.
   let goBlock = language === 'go' && GO_BLOCK.test(headerText);
+  // A changed comment or attribute just above: it belongs to the next definition.
+  let noted = false;
   for (const row of rows) {
     if (!row.text.trim()) continue;
     if (language === 'go') {
@@ -231,10 +244,12 @@ function hunkDefinitions(
     }
     const indent = indentOf(row.text);
     const closes = /^\s*[}\])]/.test(row.text);
+    // A brace alone under a signature opens its body (C#'s style): the definition goes on.
+    const opens = /^\s*\{\s*$/.test(row.text);
     // A line at or left of a definition's own indentation ends it, unless it only closes it (`}`), which is still its.
     while (stack.length && !stack[stack.length - 1].header && indent <= stack[stack.length - 1].indent) {
       const top = stack[stack.length - 1];
-      if (indent === top.indent && closes) break;
+      if (indent === top.indent && (closes || opens)) break;
       close(top);
       stack.pop();
     }
@@ -252,13 +267,24 @@ function hunkDefinitions(
         side: row.type === '-' ? 'before' : 'after',
         line: row.type === '-' ? row.oldLine : row.newLine,
         changed: false,
-        own: row.type !== ' ',
+        own: row.type !== ' ' || noted,
       });
+      noted = false;
       continue;
     }
-    if (row.type === ' ' || COMMENT.test(row.text)) continue;
+    // A comment, doc comment or attribute: inside a function, a change of it; above a member, of the member below.
+    // Either way never an unknown member.
+    if (COMMENT.test(row.text) || ATTRIBUTE.test(row.text)) {
+      if (row.type === ' ') continue;
+      const around = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent));
+      if (around && !TYPE_KINDS.has(around.found.kind)) around.changed = true;
+      else noted = true;
+      continue;
+    }
+    noted = false;
+    if (row.type === ' ') continue;
     // The innermost definition this changed line is inside; a header's, only for a line indented into it.
-    const inner = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent || (closes && open.indent === indent)));
+    const inner = [...stack].reverse().find((open) => (open.header ? indent > 0 : open.indent < indent || ((closes || opens) && open.indent === indent)));
     // Inside a type that holds methods, with no member shown: some member changed, which one is not known.
     if (inner && holdsMethods(inner.found.kind, language)) unknown.set(inner.found.name, inner.found.kind);
     else if (inner) inner.changed = true;

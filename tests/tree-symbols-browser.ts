@@ -606,11 +606,11 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?tree-symbols&symbol-links`);
     await waitForWorkbenchQueue(win.webContents);
     await install();
-    await js(
+    const linkHelpers =
       "window.symbolLinks=root=>window.deepAll(root+' code').map(c=>({text:c.textContent,link:c.parentElement?.matches('.symbol-link')?c.parentElement.getAttribute('aria-label'):null,id:c.parentElement?.getAttribute('data-symbol-link')??null}));" +
         "window.clickSymbol=(root,text)=>{const b=window.deepAll(root+' .symbol-link').find(b=>b.textContent===text);if(!b)throw Error('No link '+text);b.click()};" +
-        "window.deepActiveLine=()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?.closest?.('[data-line]')?.textContent??''};void 0"
-    );
+        "window.deepActiveLine=()=>{let e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;return e?.closest?.('[data-line]')?.textContent??''};void 0";
+    await js(linkHelpers);
     const waitLinks = (root: string, count: number) =>
       wait(`window.symbolLinks(${JSON.stringify(root)}).filter(c=>c.link).length===${count}`).catch(async (error: unknown) => {
         const state = await js(`({links:window.symbolLinks(${JSON.stringify(root)}),target:window.__review.target(),scopes:window.__review.symbolLinks()})`).catch(() => 'unreadable');
@@ -670,7 +670,7 @@ void app.whenReady().then(async () => {
     // Events go to the row at the name's own point, with ⌘ (metaKey: the fixture's platform is macOS). The jump hit-tests
     // synchronously, so each hover's answer is there when the dispatch returns; a hover first waits for the name to be on
     // screen at that point, so "nothing underlined" is never read off a row that is not there yet.
-    await js(
+    const diffHelpers =
       "window.diffWord=(root,text,word)=>{const scope=document.querySelector(root);if(!scope)return null;const line=window.deepAll('[data-code] [data-line]',scope).find(e=>e.textContent.includes(text));if(!line)return null;const at=line.textContent.indexOf(text)+text.indexOf(word);const w=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);let seen=0;for(let n=w.nextNode();n;n=w.nextNode()){const l=n.textContent.length;if(at>=seen&&at+word.length<=seen+l){const range=document.createRange();range.setStart(n,at-seen);range.setEnd(n,at-seen+word.length);const r=range.getBoundingClientRect();return{line,range,x:r.left+r.width/2,y:r.top+r.height/2}}seen+=l}return null};" +
         "window.diffAt=(root,text,word)=>{let p=window.diffWord(root,text,word);if(!p)return {state:'missing'};p.line.scrollIntoView({block:'center',behavior:'instant'});p=window.diffWord(root,text,word);const hit=p.line.getRootNode().elementFromPoint?.(p.x,p.y);return hit&&p.line.contains(hit)?{state:'ready',p}:{state:'hidden'}};" +
         "window.diffHover=(root,text,word,meta=true)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const p=at.p;p.line.dispatchEvent(new PointerEvent('pointermove',{clientX:p.x,clientY:p.y,metaKey:meta,bubbles:true,composed:true}));const h=CSS.highlights.get('gnosis-symbol-link');const host=p.line.getRootNode().host;return h&&h.size?'underlined '+[...h][0].toString()+' '+host.getAttribute('data-symbol-link-hover'):'none'};" +
@@ -678,8 +678,8 @@ void app.whenReady().then(async () => {
         "window.diffSelect=(root,text,word)=>{const at=window.diffAt(root,text,word);if(at.state!=='ready')return at.state;const s=getSelection();s.removeAllRanges();s.addRange(at.p.range);document.dispatchEvent(new Event('selectionchange'));return 'selected'};" +
         "window.diffNamesIn=(name,root)=>{const h=CSS.highlights.get(name),s=document.querySelector(root);return h&&s?[...h].filter(r=>s.contains(r.startContainer.getRootNode().host)).map(r=>r.toString()+(r.startContainer.parentElement.closest('[data-deletions]')?'@old':'@new')):[]};" +
         "window.diffNames=name=>{const h=CSS.highlights.get(name);return h?[...h].map(r=>r.toString()).sort():[]};" +
-        "window.symbolKey=(type,key)=>window.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true}));void 0"
-    );
+        "window.symbolKey=(type,key)=>window.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true}));void 0";
+    await js(diffHelpers);
     const call = 'new Store().flush()';
     const tasksRow = `.commit-stream-row[data-file=${JSON.stringify(TREE_SYMBOLS_NEXT_FILE)}]`;
     const diffArgs = (root: string, text: string, word: string) => [root, text, word].map((a) => JSON.stringify(a)).join(',');
@@ -788,6 +788,27 @@ void app.whenReady().then(async () => {
     await startInTasks();
     await clickButton('Explanation');
     await goToFlush(code);
+
+    // Straight to the Explanation, Changes never opened: links come from every file's patch, not from Changes, so the
+    // explanation's names link and ⌘ held underlines the section diff's `flush` all the same.
+    await js('localStorage.clear();sessionStorage.clear()');
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?tree-symbols&symbol-links`);
+    await waitForWorkbenchQueue(win.webContents);
+    await install();
+    await js(linkHelpers);
+    await js(diffHelpers);
+    await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR overview')");
+    await clickButton('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Explanation')");
+    await clickButton('Explanation');
+    await waitLinks(prose, 5);
+    assert.equal(await js('!!document.querySelector(".pr-changes")'), false, 'Changes was never opened');
+    await hoverReady(code, call, 'flush');
+    await js("window.symbolKey('keydown','Meta')");
+    await waitStep("window.diffNames('gnosis-symbol-link-all').includes('flush')", "window.diffNames('gnosis-symbol-link-all')");
+    await js("window.symbolKey('keyup','Meta')");
+    await wait("!CSS.highlights.has('gnosis-symbol-link-all')");
 
     assert.equal(errors.filter((e) => !/favicon/.test(e)).length, 0, errors.join('\n'));
     console.log('Tree symbols checks passed');

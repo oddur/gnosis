@@ -16,6 +16,7 @@ import {
   symbolLinksVersion,
   withdrawSymbolLinks,
 } from '../lib/symbol-link-store';
+import { symbolLinkIndex, type SymbolLinkChanges } from '../lib/symbol-link-index';
 import { subscribeReveal } from '../lib/symbol-reveal';
 
 /**
@@ -44,10 +45,16 @@ export const InLinkText = ({ children }: { children: ReactNode }) => (
 export function SymbolLinkProvider({
   scope,
   open,
+  changes,
   children,
 }: {
   scope: string;
   open: (target: SymbolLinkTarget) => void;
+  /**
+   * The PR's changed files, read from its patches wherever links show (lib/symbol-link-index.ts): with them, links do
+   * not wait for the Changes tab, which then only adds outlines. Without them, what Changes published.
+   */
+  changes?: SymbolLinkChanges;
   children: ReactNode;
 }) {
   const version = useSyncExternalStore(
@@ -65,12 +72,13 @@ export function SymbolLinkProvider({
   // A parse that lands without changing what resolves keeps the resolver, so no span renders again for it.
   const last = useRef<SymbolResolver>(NO_SYMBOLS);
   const resolver = useMemo(() => {
-    const known = symbolLinkFiles(scope);
+    const published = symbolLinkFiles(scope);
+    const known = changes ? symbolLinkIndex(changes, published) : published;
     const next = createSymbolResolver(known.files, known.complete, known.paths, known.unreadNames);
     if (next.signature === last.current.signature) return last.current;
     last.current = next;
     return next;
-  }, [scope, version]);
+  }, [scope, version, changes]);
   const latest = useRef(open);
   latest.current = open;
   const value = useMemo<SymbolLinkScope>(() => ({ resolver, open: (target) => latest.current(target) }), [resolver]);

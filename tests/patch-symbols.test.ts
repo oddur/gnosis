@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { definitionOn, patchDefinitionId, patchDefinitions } from '../lib/patch-symbols';
+import { symbolLinkIndex } from '../lib/symbol-link-index';
+import type { PrChanges } from '../lib/pr-changes';
 
 /** The changed definitions a patch shows (lib/patch-symbols.ts): what symbol links resolve against, for every file. */
 
@@ -147,6 +149,57 @@ void test('a change in a method the patch does not name is an unknown member of 
   assert.deepEqual(defs(patch('@@ -1,3 +1,3 @@ export class Store {', '-  // old note', '+  // new note'), 'a.ts'), [], 'A comment is not a member');
 });
 
+void test('C#: Allman braces, expression-bodied properties, static helpers, doc comments and attributes', () => {
+  // Modelled on a Unity PR: a property added, a method changed under a brace on its own line, a static helper, and a
+  // member whose doc comment alone changed.
+  const animator = defs(
+    patch(
+      '@@ -10,14 +10,17 @@ namespace Seed.Seedling',
+      '     internal sealed partial class SeedlingAnimator : MonoBehaviour',
+      '     {',
+      '         [SerializeField] private Animator animator;',
+      '+        internal int ActionType => controller.ActionType;',
+      '+        public bool IsLooping { get; private set; }',
+      '         private protected void TaskVariationRange()',
+      '         {',
+      '-            var range = 1;',
+      '+            var range = controller.Range;',
+      '         }',
+      '-        /// <summary>Falls back.</summary>',
+      '+        /// <summary>Falls back to the idle loop.</summary>',
+      '         internal LoopState LoopStateFallback',
+      '         {',
+      '             get { return LoopState.Idle; }',
+      '         }',
+      '+        public T Find<T>(int id) where T : Component',
+      '+        {',
+      '+        }'
+    ),
+    'Assets/Seedling/SeedlingAnimator.cs'
+  );
+  assert.deepEqual(animator, [
+    'class:SeedlingAnimator>property:ActionType@after:13',
+    'class:SeedlingAnimator>property:IsLooping@after:14',
+    'class:SeedlingAnimator>method:TaskVariationRange@after:15',
+    'class:SeedlingAnimator>property:LoopStateFallback@after:20',
+    'class:SeedlingAnimator>method:Find@after:24',
+  ]);
+  assert.deepEqual(
+    defs(
+      patch('@@ -1,8 +1,8 @@', ' public static class SeedlingAnimationUtils', ' {', '     public static bool PlaysClipOf(Animator animator, string clip)', '     {', '-        return false;', '+        return animator.HasState(0, clip.GetHashCode());', '     }', ' }'),
+      'Assets/Seedling/SeedlingAnimationUtils.cs'
+    ),
+    ['class:SeedlingAnimationUtils>method:PlaysClipOf@after:3']
+  );
+  assert.deepEqual(
+    defs(patch('@@ -40,3 +40,3 @@ public class SeedlingVisualizerClientSystem', '         [Inject]', '-        /// <summary>Old.</summary>', '+        /// <summary>New.</summary>'), 'a.cs'),
+    [],
+    'A doc comment or attribute change makes no unknown member'
+  );
+  assert.equal(definitionOn('            return controller.ActionType;', 'csharp'), undefined);
+  assert.equal(definitionOn('            var f = () => 1;', 'csharp'), undefined);
+});
+
 void test('a definition changed on both sides is its new copy; a removed one stays on its old side', () => {
   assert.deepEqual(defs(patch('@@ -1,3 +1,3 @@', '-export function load(a) {', '+export function load(a, b) {', '   return a;'), 'a.ts'), ['function:load@after:1']);
   assert.deepEqual(defs(patch('@@ -5,3 +4,0 @@', '-export function gone() {', '-  return 0;', '-}'), 'a.ts'), ['function:gone@before:5']);
@@ -169,4 +222,23 @@ void test('a header definition gives way to the same one found exactly in anothe
     '+  e();',
   ].join('\n');
   assert.deepEqual(defs(two, 'a.ts'), ['function:long@after:1']);
+});
+
+void test('the index a PR view builds from its file lists, before Changes ever opens', () => {
+  const url = 'https://github.com/o/r/pull/1';
+  const snapshot = (files: PrChanges['files']) => ({ url, metadata: { headSha: 'h1', baseSha: 'b1' }, files }) as unknown as PrChanges;
+  const changes = (files: PrChanges['files'], missing = false) => ({ snapshots: [snapshot(files)], missing, stack: false, urls: [url] });
+  const patched = { path: 'src/a.ts', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'a', patch: '@@ -1,1 +1,1 @@\n-export function alpha() {}\n+export function alpha(n) {}' };
+  const empty = { files: [], complete: false };
+  const index = symbolLinkIndex(changes([patched]), empty);
+  assert.equal(index.complete, true);
+  assert.deepEqual(index.files.map((file) => [file.key, file.definitions?.map((one) => one.name)]), [['src/a.ts', ['alpha']]]);
+  assert.equal(symbolLinkIndex({ snapshots: [], missing: true, stack: false, urls: [url] }, empty).complete, false, 'A list not loaded yet');
+  const unpatched = { path: 'src/big.ts', status: 'modified' as const, additions: 900, deletions: 0, changeId: 'b' };
+  assert.equal(symbolLinkIndex(changes([patched, unpatched]), empty).complete, false, 'A file with no patch, not read');
+  const deleted = { path: 'src/old.ts', status: 'deleted' as const, additions: 0, deletions: 3, changeId: 'c' };
+  assert.equal(symbolLinkIndex(changes([patched, deleted]), empty).complete, true, 'A deleted file without a patch');
+  const outline = { after: { definitions: [], text: '' } };
+  const published = { files: [{ key: 'src/a.ts', url, path: 'src/a.ts', headSha: 'h1', outline }], complete: true };
+  assert.equal(symbolLinkIndex(changes([patched]), published).files[0].outline, outline, 'Changes adds the outline');
 });

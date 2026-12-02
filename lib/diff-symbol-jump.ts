@@ -416,9 +416,7 @@ function resolveIn(
     if (qualifier && /^[A-Z]/.test(qualifier) && qualifier !== 'Self') return undefined;
     // A value's member (`obj.flush()`, `self.run()`): the one method of that name, if no unnamed member could be it.
     if (unknown.length) return undefined;
-    return unique(
-      inPr.filter((definition) => definition.kind !== 'property' && (member(definition) || definition.owner?.kind === 'module'))
-    );
+    return unique(inPr.filter((definition) => member(definition) || definition.owner?.kind === 'module'));
   }
   // A bare name needs what its own file defines and binds: the file is on screen, so its outline comes; until then
   // nothing links, and then always the same target. A removed line in a file read on its new side only: that side's
