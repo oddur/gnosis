@@ -30,9 +30,9 @@ void app.whenReady().then(async () => {
     const row = `window.deepAll('[role=treeitem]').find(e=>e.dataset.itemPath===${JSON.stringify(path)})`;
     await wait(`!!${row}`);
     await js(`${row}.scrollIntoView({block:'nearest'})`);
-    // The row is on screen and the tree has stopped scrolling, rather than a guess of two frames.
+    // The row is drawn and the tree has stopped scrolling, rather than a guess of two frames.
     await wait(
-      `(()=>{const e=${row};if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&r.top>=0&&r.bottom<=innerHeight&&!window.deepAll('[data-is-scrolling]').length})()`
+      `(()=>{const e=${row};if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&!window.deepAll('[data-is-scrolling]').length})()`
     );
     await js(
       `(()=>{const row=window.deepAll('[data-item-path]').find(e=>e.dataset.itemPath===${JSON.stringify(path)}&&e.getAttribute('role')==='treeitem');if(!row)throw Error('Missing row '+${JSON.stringify(path)});row.focus();const r=row.getBoundingClientRect();row.dispatchEvent(${keyboard ? "new KeyboardEvent('keydown',{key:'F10',shiftKey:true,bubbles:true,composed:true})" : "new MouseEvent('contextmenu',{button:2,bubbles:true,composed:true,clientX:r.x+40,clientY:r.y+10})"})})()`

@@ -72,6 +72,8 @@ void app.whenReady().then(async () => {
     // The page's intervals are recorded from its first script on, so the check runs the activity poll's interval
     // itself instead of sleeping through its 2 s period.
     if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+    // Scripts for new documents run only while the Page domain is enabled.
+    await win.webContents.debugger.sendCommand('Page.enable');
     await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
       source: `(()=>{const intervals=new Map();const set=window.setInterval.bind(window);const clear=window.clearInterval.bind(window);
 window.setInterval=(fn,ms,...args)=>{const id=set(fn,ms,...args);if(typeof fn==='function')intervals.set(id,{fn,ms:Number(ms)||0,args});return id;};

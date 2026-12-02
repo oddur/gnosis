@@ -22,10 +22,12 @@ void app.whenReady().then(async () => {
       `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
   };
-  const reveal = async (label: string) => {
-    if (!(await js(`!!document.querySelector('[aria-label=${JSON.stringify(label)}]')`)))
-      await click('Show full review hierarchy');
-  };
+  // The control can render a moment after the previous choice. Opens the hierarchy only while it is closed, so a
+  // control that is still on its way does not make the next poll close it again.
+  const reveal = (label: string) =>
+    wait(
+      `!!document.querySelector('[aria-label=${JSON.stringify(label)}]')||(()=>{const t=document.querySelector('[aria-label="Show full review hierarchy"]');if(t&&t.getAttribute('aria-expanded')!=='true'){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})()`
+    );
   const choose = async (label: string, value: string) => {
     await reveal(label);
     await js(`window.selectOption('[aria-label=${JSON.stringify(label)}]',${JSON.stringify(value)})`);

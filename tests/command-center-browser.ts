@@ -26,14 +26,15 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode, modifiers });
     return Promise.resolve();
   };
-  const fill = async (value: string) => {
+  // `selected`: Enter or the preview acts on the first result. A query that only offers Search GitHub has none selected.
+  const fill = async (value: string, selected = true) => {
     await js(
       `(()=>{const e=document.querySelector('.global-command-dialog input[role=combobox]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
     // The search for this query has answered (busy is set in the same commit as the new query), and the palette has
     // selected the first result, which the preview and Enter act on.
     await wait(
-      `document.querySelector('.global-command-dialog input[role=combobox]').value===${JSON.stringify(value)}&&document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'&&(!document.querySelector('.global-command-results [cmdk-item]')||!!document.querySelector('.global-command-results [cmdk-item][aria-selected=true]'))`
+      `document.querySelector('.global-command-dialog input[role=combobox]').value===${JSON.stringify(value)}&&document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'${selected ? "&&(!document.querySelector('.global-command-results [cmdk-item]')||!!document.querySelector('.global-command-results [cmdk-item][aria-selected=true]'))" : ''}`
     );
   };
   const open = async () => {
@@ -120,13 +121,13 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.chat-sheet textarea')");
     assert.equal(await js("document.querySelector('.chat-sheet textarea').value"), 'Keep my unfinished question');
     await open();
-    await fill('zzzz-unavailable');
+    await fill('zzzz-unavailable', false);
     assert.equal(await js('window.remoteSearchCalls'), 0);
     await click('Search GitHub…');
     await wait('window.remoteSearchCalls===1');
     await wait("document.querySelector('.global-command-results').textContent.includes('Remote queue improvement')");
     await capture('remote-results');
-    await fill('something else');
+    await fill('something else', false);
     assert.equal(
       await js("document.querySelector('.global-command-results').textContent.includes('Remote queue improvement')"),
       false,

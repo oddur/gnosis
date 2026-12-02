@@ -45,6 +45,8 @@ void app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     // From the next document on, `window.onboardingLoads` counts saved-setup reads the app has applied: the count
     // goes up in a task queued after the app's own handler of the read, so after the render it scheduled.
+    // Scripts for new documents run only while the Page domain is enabled.
+    await win.webContents.debugger.sendCommand('Page.enable');
     await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
       source: `(()=>{window.onboardingLoads=0;const define=Object.defineProperty;Object.defineProperty=function(target,key,descriptor){
 if(target===window&&key==='electronAPI'&&descriptor&&descriptor.value){const api=descriptor.value;descriptor={...descriptor,value:new Proxy(api,{get(t,k){const v=Reflect.get(t,k);

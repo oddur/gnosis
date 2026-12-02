@@ -931,6 +931,8 @@ void app.whenReady().then(async () => {
     await laidOut();
     // From the next document on, the page's intervals are recorded, so the checks below run the Activity drawer's
     // 2 s poll themselves instead of sleeping through it.
+    // Scripts for new documents run only while the Page domain is enabled.
+    await window.webContents.debugger.sendCommand('Page.enable');
     await window.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
       source: `(()=>{const intervals=new Map();const set=window.setInterval.bind(window);const clear=window.clearInterval.bind(window);
 window.setInterval=(fn,ms,...args)=>{const id=set(fn,ms,...args);if(typeof fn==='function')intervals.set(id,{fn,ms:Number(ms)||0,args});return id;};
