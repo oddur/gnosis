@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue, timerProbeSource } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 void app.whenReady().then(async () => {
@@ -20,18 +20,15 @@ void app.whenReady().then(async () => {
       `(()=>{const button=${find};if(!button)throw Error('Missing '+${JSON.stringify(label)});button.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));button.click()})()`
     );
   };
-  // Records the page's intervals from its first script on, so the check can run each one as if its period had passed,
-  // rather than sleeping through a period and hoping a poll would have fired.
+  // Records the page's intervals and long timeouts from its first script on, so the check can run each one as if its
+  // period had passed, rather than sleeping through a period and hoping a poll would have fired.
   // A window that has never loaded a page may not answer the debugger until it navigates.
   await win.loadURL('about:blank');
   win.webContents.debugger.attach('1.3');
   // Scripts for new documents run only while the Page domain is enabled.
   await win.webContents.debugger.sendCommand('Page.enable');
   await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-    source: `(()=>{const intervals=new Map();const set=window.setInterval.bind(window);const clear=window.clearInterval.bind(window);
-window.setInterval=(fn,ms,...args)=>{const id=set(fn,ms,...args);if(typeof fn==='function')intervals.set(id,{fn,ms:Number(ms)||0,args});return id;};
-window.clearInterval=(id)=>{intervals.delete(id);clear(id);};
-window.__intervalProbe={run(maxMs){let ran=0;for(const {fn,ms,args} of [...intervals.values()])if(ms<=maxMs){fn(...args);ran++;}return ran;}};})()`,
+    source: timerProbeSource,
   });
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&file-filters&checks&github-sync`);
@@ -40,8 +37,9 @@ window.__intervalProbe={run(maxMs){let ran=0;for(const {fn,ms,args} of [...inter
     const before = await js<{ queue: number; activity: number }>('({...window.syncFixture.counts})');
     // Every interval that would have fired within the old 4.5 s window fires now. A poll it starts reads the queue
     // before the push below lands, so once the pushed title shows, any poll would have been counted.
-    assert.equal(await js('typeof window.__intervalProbe'), 'object', 'the interval probe is installed');
-    await js('window.__intervalProbe.run(4500)');
+    assert.equal(await js('typeof window.__timerProbe'), 'object', 'the timer probe is installed');
+    // Twice, so a poll built as a timeout chain that re-arms itself runs its next round too.
+    console.log('Timers run in place of 4.5 s:', JSON.stringify([...(await js<unknown[]>('window.__timerProbe.run(4500)')), ...(await js<unknown[]>('window.__timerProbe.run(4500)'))]));
     await js('window.syncFixture.rename()');
     await wait("document.body.textContent.includes('Updated through background sync')");
     assert.deepEqual(

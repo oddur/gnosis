@@ -185,7 +185,9 @@ void app.whenReady().then(async () => {
     await js('window.releaseIdle()');
     // The settling key has reached the field before the measured keys start.
     await wait(`document.querySelector('.changes-comment-composer textarea').value==='K'`);
-    await js(`window.keyEvents=[];window.keyObserver=new PerformanceObserver(list=>{for(const e of list.getEntries())if(['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration})});window.keyObserver.observe({type:'event',durationThreshold:16});void 0`);
+    // The settling key's entries arrive after its next paint, possibly after this observer starts: only events that start
+    // after it are the measured keys'.
+    await js(`window.keyEvents=[];window.keyStart=performance.now();window.keyObserver=new PerformanceObserver(list=>{for(const e of list.getEntries())if(e.startTime>=window.keyStart&&['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration})});window.keyObserver.observe({type:'event',durationThreshold:16});void 0`);
     const text = 'eep the retry bounda'.slice(0, KEYS);
     // GNOSIS_TYPING_INVALIDATIONS=1 records invalidations during the measured keys and prints them. With
     // GNOSIS_TYPING_CPU_SLOWDOWN=4 the renderer runs as on a slow CI runner.
@@ -216,7 +218,7 @@ void app.whenReady().then(async () => {
     const keys = perKey(events);
     // Entries the observer has queued but not delivered yet are taken here rather than waited for.
     const durations = await js<{ name: string; id: number; duration: number }[]>(
-      "(()=>{for(const e of window.keyObserver.takeRecords())if(['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration});return window.keyEvents})()"
+      "(()=>{for(const e of window.keyObserver.takeRecords())if(e.startTime>=window.keyStart&&['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration});return window.keyEvents})()"
     );
     const byKey = new Map<number, number>();
     for (const e of durations) byKey.set(e.id, Math.max(byKey.get(e.id) ?? 0, e.duration));

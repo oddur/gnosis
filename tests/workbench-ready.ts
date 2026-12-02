@@ -452,6 +452,48 @@ export async function waitForValue(
 }
 
 /**
+ * A page script for `Page.addScriptToEvaluateOnNewDocument` (enable the Page domain first), so a check can run a poll
+ * instead of sleeping through its period. It records the page's intervals, and its pending timeouts of a second or
+ * more (polls built as a timeout chain; shorter ones are debounces and animations). `window.__timerProbe.run(maxMs)`
+ * runs each one due within `maxMs` now, as if that time had passed: an interval once per call, a timeout once (it is
+ * cleared). It returns what ran as `{kind, ms}`, so the check can assert that the poll it means ran.
+ */
+export const timerProbeSource = `(()=>{
+  const timers=new Map();
+  const setI=window.setInterval.bind(window),clearI=window.clearInterval.bind(window);
+  const setT=window.setTimeout.bind(window),clearT=window.clearTimeout.bind(window);
+  window.setInterval=(fn,ms,...args)=>{const id=setI(fn,ms,...args);if(typeof fn==='function')timers.set('i'+id,{kind:'interval',fn,ms:Number(ms)||0,args});return id;};
+  window.clearInterval=(id)=>{timers.delete('i'+id);clearI(id);};
+  window.setTimeout=(fn,ms,...args)=>{const delay=Number(ms)||0;if(typeof fn!=='function'||delay<1000)return setT(fn,ms,...args);
+    const id=setT(()=>{timers.delete('t'+id);fn(...args);},delay);timers.set('t'+id,{kind:'timeout',fn,ms:delay,args,id});return id;};
+  window.clearTimeout=(id)=>{timers.delete('t'+id);clearT(id);};
+  window.__timerProbe={run(maxMs){const ran=[];for(const [key,t] of [...timers])if(t.ms<=maxMs){
+    if(t.kind==='timeout'){timers.delete(key);clearT(t.id);}
+    ran.push({kind:t.kind,ms:t.ms});t.fn(...t.args);}return ran;}};
+})()`;
+
+/**
+ * After setSize, setContentSize or setZoomFactor: waits until the page lays out at the window's content size divided
+ * by its zoom. Both are read again on each poll, because the resize can land after the call returns.
+ */
+export async function waitForWindowSize(window: BrowserWindow, timeoutMs = 15_000): Promise<void> {
+  const contents = window.webContents;
+  const deadline = Date.now() + timeoutMs;
+  let last: unknown;
+  for (;;) {
+    const [width, height] = window.getContentSize();
+    const zoom = contents.getZoomFactor();
+    const expected = [Math.round(width / zoom), Math.round(height / zoom)];
+    last = await timedJs<[number, number]>(contents, '[innerWidth, innerHeight]', pollLimitMs);
+    const [w, h] = last as [number, number];
+    if (Math.abs(w - expected[0]) <= 1 && Math.abs(h - expected[1]) <= 1) return;
+    if (Date.now() >= deadline)
+      throw new Error(`The page did not lay out at ${expected.join('×')} (content ${width}×${height}, zoom ${zoom}): it is ${JSON.stringify(last)}\n${await pageDump(contents)}`);
+    await new Promise((resolve) => setTimeout(resolve, 25)); // timing-ok: poll
+  }
+}
+
+/**
  * True once fonts have loaded and no finite CSS animation or transition is running or about to start. Infinite ones
  * (spinners, pulses) never finish and do not count.
  */

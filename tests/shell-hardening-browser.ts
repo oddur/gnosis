@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, timerProbeSource } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -69,16 +69,13 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelectorAll('.app-toast').length > 0 && !document.querySelector('.app-toast[role=dialog]') && document.querySelector('.app-toast').getAttribute('aria-roledescription') === 'notification'"), true);
     await capture('notification-error');
     // Isolated shell: overlapping activity actions and an older polling response.
-    // The page's intervals are recorded from its first script on, so the check runs the activity poll's interval
+    // The page's timers are recorded from its first script on (timerProbeSource), so the check runs the activity poll's interval
     // itself instead of sleeping through its 2 s period.
     if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
     // Scripts for new documents run only while the Page domain is enabled.
     await win.webContents.debugger.sendCommand('Page.enable');
     await win.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-      source: `(()=>{const intervals=new Map();const set=window.setInterval.bind(window);const clear=window.clearInterval.bind(window);
-window.setInterval=(fn,ms,...args)=>{const id=set(fn,ms,...args);if(typeof fn==='function')intervals.set(id,{fn,ms:Number(ms)||0,args});return id;};
-window.clearInterval=(id)=>{intervals.delete(id);clear(id);};
-window.__intervalProbe={run(maxMs){let ran=0;for(const {fn,ms,args} of [...intervals.values()])if(ms<=maxMs){fn(...args);ran++;}return ran;}};})()`,
+      source: timerProbeSource,
     });
     await loadWorkbenchPage(win, new URL('shell-hardening.html', url).href);
     await wait("document.querySelectorAll('.activity-task').length===2");
@@ -88,7 +85,8 @@ window.__intervalProbe={run(maxMs){let ran=0;for(const {fn,ms,args} of [...inter
     await wait('window.reads===1');
     // Every interval due within the old 2.2 s window runs now, the activity poll's among them. A poll that did not
     // join the pending read would call listActivity synchronously.
-    assert.ok((await js<number>('window.__intervalProbe.run(2200)')) > 0, 'The activity poll runs on an interval');
+    const ran = await js<{ kind: string; ms: number }[]>('window.__timerProbe.run(2200)');
+    assert.ok(ran.some((r) => r.kind === 'interval' && r.ms === 2000), `The activity poll (ActivityDrawer's 2 s interval) ran: ${JSON.stringify(ran)}`);
     assert.equal(await js('window.reads'), 1, 'Slow activity polls are coalesced');
     await js(
       "(()=>{const buttons=[...document.querySelectorAll('.activity-actions button')].filter(b=>b.textContent==='Retry');buttons[0].click();buttons[0].click();buttons[1].click()})()"

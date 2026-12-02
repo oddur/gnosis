@@ -1,5 +1,5 @@
 import { normalizeSetup } from '../lib/onboarding';
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource } from './workbench-ready';
 import { contrastRatio } from '../lib/code-contrast';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -932,15 +932,13 @@ void app.whenReady().then(async () => {
     // Scripts for new documents run only while the Page domain is enabled.
     await window.webContents.debugger.sendCommand('Page.enable');
     await window.webContents.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', {
-      source: `(()=>{const intervals=new Map();const set=window.setInterval.bind(window);const clear=window.clearInterval.bind(window);
-window.setInterval=(fn,ms,...args)=>{const id=set(fn,ms,...args);if(typeof fn==='function')intervals.set(id,{fn,ms:Number(ms)||0,args});return id;};
-window.clearInterval=(id)=>{intervals.delete(id);clear(id);};
-window.__intervalProbe={run(maxMs){let ran=0;for(const {fn,ms,args} of [...intervals.values()])if(ms<=maxMs){fn(...args);ran++;}return ran;}};})()`,
+      source: timerProbeSource,
     });
     /** Runs every interval due within 2.2 s (the drawer's poll among them), and waits until its read was applied. */
     const pollActivity = async () => {
       const before = await js<number>('window.activityReads');
-      assert.ok((await js<number>('window.__intervalProbe.run(2200)')) > 0, 'The activity poll runs on an interval');
+      const ran = await js<{ kind: string; ms: number }[]>('window.__timerProbe.run(2200)');
+      assert.ok(ran.some((r) => r.kind === 'interval' && r.ms === 2000), `The activity poll (ActivityDrawer's 2 s interval) ran: ${JSON.stringify(ran)}`);
       await wait(`window.activityReads>${before}`);
       await afterQueuedTasks();
     };

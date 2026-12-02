@@ -94,9 +94,9 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('#watched-repos').closest('.relative').querySelector('li button')");
     win.focus();
     win.webContents.focus();
-    // Add repository focuses the input on the next frame. A frame requested now runs after that one, so the focus
-    // below is the last move, and the check is whether leaving the input dismisses the suggestions.
-    await js('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))');
+    // Add repository focuses the input on the next frame. Once the input has focus, the move below is the last one,
+    // and the check is whether leaving the input dismisses the suggestions.
+    await wait("document.activeElement===document.querySelector('#watched-repos')");
     await js("document.querySelector('#watched-repos').closest('.relative').querySelector('li button').focus()");
     assert.equal(
       await js(

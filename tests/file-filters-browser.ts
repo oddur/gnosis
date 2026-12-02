@@ -176,13 +176,14 @@ void app.whenReady().then(async () => {
     await capture('persisted');
     await js("document.documentElement.classList.add('dark')");
     await capture('dark');
-    window.setContentSize(900, 740);
+    // The viewport is emulated since the first layout check (setViewport), so the window's size does not reach the page.
+    await setViewport(window, 900, 740);
     await capture('laptop');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    window.setContentSize(640, 800);
+    await setViewport(window, 640, 800);
     await capture('narrow');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    window.setContentSize(1280, 800);
+    await setViewport(window, 1280, 800);
     await close();
     await js("document.documentElement.classList.remove('dark')");
     // Entirely hidden stack members retain identity and a reveal action.
@@ -249,12 +250,12 @@ void app.whenReady().then(async () => {
     await expectValue("document.querySelector('[data-value=\".snap\"]')?.getAttribute('aria-selected')", 'true');
     await js("document.documentElement.classList.add('dark')");
     await capture('extensions-dark');
-    window.setContentSize(900, 740);
+    await setViewport(window, 900, 740);
     await capture('extensions-laptop');
-    window.setContentSize(640, 800);
+    await setViewport(window, 640, 800);
     await capture('extensions-narrow');
     assert.equal(await js('document.documentElement.scrollWidth>innerWidth'), false);
-    window.setContentSize(1280, 800);
+    await setViewport(window, 1280, 800);
     await click('Done');
     await click('Clear');
     await wait('window.electronAPI.loadFileFilters().then(s=>!s.hiddenExtensions.length)');

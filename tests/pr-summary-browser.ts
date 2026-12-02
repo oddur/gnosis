@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWindowSize, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -167,11 +167,11 @@ void app.whenReady().then(async () => {
     if (beside) assert.ok(JSON.parse(descriptionAt).top < 500, `The author description should be in the first laptop viewport: ${descriptionAt}`);
     await capture('pr-summary-dark');
     window.setSize(980, 700);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     await capture('pr-summary-laptop');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     window.setSize(540, 760);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     await wait("!!document.querySelector('.review-evidence-summary button')");
     assert.equal(
       await js(
@@ -184,7 +184,7 @@ void app.whenReady().then(async () => {
 
     assert.equal(await js("document.querySelector('.pr-summary-page').scrollWidth <= innerWidth"), true);
     window.setSize(1280, 800);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     await js(`(async()=>{
       const q=await window.electronAPI.workbenchQueue();
       const member=q.items.find(i=>i.subject.title.includes('Fix reconnect')).subject.members[0];
@@ -271,13 +271,11 @@ void app.whenReady().then(async () => {
     await capture('explanation-empty-form-dark');
     await js("document.documentElement.classList.remove('dark')");
     window.setSize(760, 800);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     await wait(`document.querySelector('${form}').scrollWidth<=document.querySelector('${form}').clientWidth`);
     await capture('explanation-empty-form-narrow');
     window.setSize(1280, 800);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     // A start that fails keeps the form, its choices and the error, as the dialog did.
     await js(`(()=>{const start=window.electronAPI.startReview;window.electronAPI.startReview=async request=>{window.electronAPI.startReview=start;throw new Error('Synthetic start failure')}})()`);
     await js(`${generateButton}.click()`);
@@ -321,12 +319,12 @@ void app.whenReady().then(async () => {
     if (besideNow) assert.equal(await js(`document.querySelector('.pr-description').getBoundingClientRect().top`), descriptionTop, 'Expanding stack context must not push down the description');
     await capture('pr-summary-stack-context');
     window.setSize(980, 700);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     await js("window.selectOption('[aria-label=\"Review scope\"]', 'https://github.com/klang/engine/pull/121')");
     await wait("document.querySelector('.pr-overview-heading h1')?.textContent.includes('Route worker')");
     await capture('pr-summary-stack-laptop');
     window.setSize(1280, 800);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     assert.equal(await js('window.generationCalls.length'), 1, 'Opening a stack or member does not generate a review');
     await click('Explanation');
     await wait("!!document.querySelector('.explanation-empty')");
@@ -381,12 +379,12 @@ void app.whenReady().then(async () => {
     await js("window.selectOption('[aria-label=\"Review scope\"]', 'https://github.com/klang/engine/pull/128')");
     await wait(`document.querySelector('.pr-summary-content').scrollTop>=${left - 20}`);
     window.setSize(540, 760);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     await js("document.querySelector('.pr-summary-content').scrollTop=0");
     await capture('pr-summary-nine-pr-stack-narrow');
     assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
     window.setSize(1280, 800);
-    await wait(`innerWidth===${window.getContentSize()[0]}`);
+    await waitForWindowSize(window);
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait("!!document.querySelector('.stack-overview')");
     await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");

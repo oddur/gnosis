@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled, waitForWindowSize } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -154,10 +154,11 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.agent-brief-location').textContent"), /src\/worker\.ts new line 36/);
     await capture('brief');
     win.setSize(640, 800);
-    await wait('innerWidth<=640');
+    await waitForWindowSize(win);
     await capture('brief-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setSize(1280, 800);
+    await waitForWindowSize(win);
     await click('Preview');
     await click('Copy for agent');
     await wait('window.copied.length===1');
@@ -245,6 +246,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.agent-brief-scope-link').textContent"), /View 3 notes saved for the stack/);
     for (const width of [1280, 980]) {
       win.setContentSize(width, 800);
+      await waitForWindowSize(win);
       await click('Explanation');
       await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent==='Explanation'");
       const top = await js<number>("document.querySelector('.pr-workspace-navigation').getBoundingClientRect().top");
@@ -254,6 +256,7 @@ void app.whenReady().then(async () => {
       await capture(`stable-notes-header-${width}`);
     }
     win.setContentSize(1280, 800);
+    await waitForWindowSize(win);
     await click('Open Changes');
     await wait("!!document.querySelector('.commit-stream-row[data-active=true]')");
     await js('window.openFile("worker.ts")');
@@ -319,14 +322,16 @@ void app.whenReady().then(async () => {
     await capture('brief-dark');
     await js("document.documentElement.classList.remove('dark')");
     win.setSize(640, 800);
-    await wait('innerWidth<=640');
+    await waitForWindowSize(win);
     await capture('brief-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setSize(1280, 800);
     win.webContents.setZoomFactor(2);
+    await waitForWindowSize(win);
     await capture('brief-zoom');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.webContents.setZoomFactor(1);
+    await waitForWindowSize(win);
     // Long paths, multiline code and non-ASCII notes must wrap without expanding the workspace.
     await js(`(async()=>{
       const {readAgentBrief,updateAgentBrief}=await import('/lib/agent-brief.ts');
@@ -339,9 +344,11 @@ void app.whenReady().then(async () => {
     })()`);
     await wait("!!document.querySelector('.agent-brief-code')");
     win.setSize(920, 800);
+    await waitForWindowSize(win);
     await js("document.querySelector('.agent-brief').scrollTop=0");
     await capture('brief-long');
     win.setSize(640, 800);
+    await waitForWindowSize(win);
     await js("document.querySelector('.agent-brief-code summary').click()");
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     assert.equal(await js("document.querySelector('.agent-brief').scrollWidth<=document.querySelector('.agent-brief').clientWidth"), true);
