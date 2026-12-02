@@ -92,6 +92,28 @@ export function diffLineAnchorTop(scroller: HTMLElement, block: HTMLElement, anc
 }
 
 /**
+ * How far to scroll so the reader's line keeps its place after the row it is in changed size: how far the line moved
+ * inside its row (`before` and `after` are its offsets from the row's top). Something that grew above the line inside
+ * the row, such as a slice drawing at its real height or a hunk's diff filling in, moves it; growth below it does not.
+ * Nothing while the reader scrolls, or while something else keeps the position (a jump's hold, a layout switch's
+ * follow), or for a move under a pixel.
+ */
+export function readerLineCorrection(before: number | undefined, after: number | undefined, held: boolean): number {
+  if (held || before === undefined || after === undefined) return 0;
+  const shift = after - before;
+  return Math.abs(shift) >= 1 ? shift : 0;
+}
+
+/** The top of the line `anchor` names inside `row`, from the row's top, or undefined while it is not rendered. */
+export function diffLineOffsetInRow(row: HTMLElement, anchor: DiffLineAnchor) {
+  if (anchor.line === undefined) return undefined;
+  const host = row.querySelectorAll<HTMLElement>('diffs-container')[anchor.host] as HTMLElement | undefined;
+  const rect = host?.shadowRoot?.querySelector<HTMLElement>(lineSelector(anchor.line))?.getBoundingClientRect();
+  if (!rect?.height) return undefined;
+  return rect.top - row.getBoundingClientRect().top;
+}
+
+/**
  * Whether a slice of a large diff near the view (within a viewport above or below it) still waits to mount or to draw:
  * it shows its estimated height until then, and takes its real height when it draws (components/ChangesDiff.tsx). A
  * slice that is not rendered (a collapsed file, a hidden tab) has no layout to wait for.

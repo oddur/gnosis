@@ -291,3 +291,19 @@ void test("heightsUnsettled: settled once the parts near the view are drawn, uns
   // A change under half a pixel is rounding, not a resize.
   assert.equal(heightsUnsettled(view, [part('a', 0, 400.3, { delivered: 400 })]), undefined);
 });
+
+void test('readerLineCorrection scrolls by how far the reader’s line moved inside its row, unless the position is held', async () => {
+  const { readerLineCorrection } = await import('../lib/diff-layout');
+  // A slice above the line drew 180px taller than its estimate: the line moved down in its row, so the view follows it.
+  assert.equal(readerLineCorrection(400, 580, false), 180);
+  // A slice above it drew shorter.
+  assert.equal(readerLineCorrection(400, 340, false), -60);
+  // Growth below the line leaves it where it was in its row.
+  assert.equal(readerLineCorrection(400, 400, false), 0);
+  assert.equal(readerLineCorrection(400, 400.6, false), 0, 'under a pixel is rounding');
+  // The reader scrolling, a jump's hold or a layout switch's follow keeps the position: nothing to correct.
+  assert.equal(readerLineCorrection(400, 580, true), 0);
+  // A line no longer rendered, or none noted, gives no correction.
+  assert.equal(readerLineCorrection(400, undefined, false), 0);
+  assert.equal(readerLineCorrection(undefined, 580, false), 0);
+});
