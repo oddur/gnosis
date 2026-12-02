@@ -13,8 +13,8 @@ import { useCheckHistory } from '../lib/use-check-history';
 
 /**
  * A GitHub Actions job's estimate after its status: "· ~6 min left" with a thin bar under it, "· taking longer than
- * usual (usually 8 min)", or "· waiting for runner" while queued. A leaf of its own: only it renders again when the
- * status clock ticks, never the list or the detail it sits in.
+ * usual (usually 8 min)", or nothing (a queued job keeps its "Queued" label). A leaf of its own: only it renders again
+ * when the status clock ticks, never the list or the detail it sits in.
  */
 export function CheckEstimate({
   check,
@@ -51,21 +51,31 @@ export function CheckEstimate({
  */
 export function ChecksRemaining({
   subject,
-  checks,
+  checks: allChecks,
+  active,
   onChecks,
 }: {
   subject: Pick<ReviewSubject, 'kind' | 'members'>;
   checks: Partial<Record<string, PrChecks>>;
+  /** Whether the header shows check results now (Summary or Checks); history is read only then. */
+  active: boolean;
   onChecks: () => void;
 }) {
   countRender('ChecksRemaining');
-  const history = useCheckHistory(subject, checks);
+  // Only an open PR's checks for its current head count, as the header's readiness rollup does.
+  const checks: Partial<Record<string, PrChecks>> = {};
+  for (const member of subject.members) {
+    const snapshot = allChecks[member.url];
+    if (snapshot?.headSha === member.headSha && member.state === 'open' && !member.merged)
+      checks[member.url] = snapshot;
+  }
+  const history = useCheckHistory(subject, checks, active);
   const items = subject.members.flatMap((member) =>
     (checks[member.url]?.checks ?? []).map((check) => ({ check, estimate: checkEstimate(check, history[member.url]) }))
   );
-  const now = useStatusNow(items.some((item) => item.estimate && item.check.status === 'in_progress'));
+  const now = useStatusNow(active && items.some((item) => item.estimate && item.check.status === 'in_progress'));
   const summary = checksRemaining(items, now);
-  if (!summary) return null;
+  if (!summary || !active) return null;
   return (
     <button type="button" className="checks-remaining" onClick={onChecks} title="Open Checks">
       Checks: {summary}

@@ -3,16 +3,17 @@ import type { PrCheck } from './pr-checks';
 /**
  * How long a running GitHub Actions job will take, from how long the same job took before.
  *
- * The history of one workflow holds, for each job, the durations of its last successful runs, newest first. A job is
- * keyed by its name with a matrix shard normalized, so "Browser (windows-latest 3/5)" and "… 4/5" share one history.
- * Durations run from the job's start, never from when it was queued.
+ * The history of one workflow holds, for each job, its durations in the last successful runs, one per run, newest
+ * first. A matrix shard keeps its own history under its full name ("Browser (windows-latest 3/5)"), and the shards of a
+ * run also count together under a pooled key ("Browser (windows-latest N/5)", their mean in that run), which a shard
+ * with too few runs of its own falls back to. Durations run from the job's start, never from when it was queued.
  */
 export interface WorkflowHistory {
   /** When the history was read from GitHub. */
   checkedAt: number;
-  /** Runs on the PR's head branch. */
+  /** Runs on the PR's head branch, in the PR's head repository. */
   branch: Record<string, number[]>;
-  /** Runs on the repository's default branch, read only when the head branch has too few. */
+  /** Runs on the repository's default branch, read only when a requested job has too few runs on the head branch. */
   defaultBranch?: Record<string, number[]>;
 }
 /** Each workflow's history, by workflow ID. */
@@ -20,28 +21,38 @@ export type CheckHistory = Partial<Record<string, WorkflowHistory>>;
 export interface CheckHistoryRequest {
   url: string;
   headSha: string;
-  /** The PR's head branch. */
+  /** The PR's head branch, and the repository it is in (`owner/name`): a fork's, for a PR from a fork. */
   branch: string;
-  workflowIds: number[];
+  headRepo: string;
+  /** Each workflow with the names of its unfinished jobs: the ones that need an estimate. */
+  workflows: { id: number; jobs: string[] }[];
 }
 /** The most workflows one request reads. */
 export const MAX_HISTORY_WORKFLOWS = 20;
-/** Fewer samples than this give no estimate. */
+/** The most job names one request asks about per workflow. */
+export const MAX_HISTORY_JOBS = 200;
+/** Fewer runs than this give no estimate. */
 export const MIN_SAMPLES = 3;
-/** The most recent samples that count. */
+/** The most recent runs that count. */
 export const MAX_SAMPLES = 10;
-/** Each older sample weighs this much of the one after it. */
+/** Each older run weighs this much of the one after it. */
 const DECAY = 0.7;
 /** A job running this many times its estimate is taking longer than usual. */
 export const OVERDUE_FACTOR = 1.5;
 
-/** A job's history key: its name with a matrix shard such as `3/5` written as `N/5`. */
+/** A job's pooled history key: its name with a matrix shard such as `3/5` written as `N/5`. */
 export function historyJobKey(name: string): string {
   return name
     .trim()
     .replace(/\b(\d+)\s*\/\s*(\d+)\b/g, (whole, index: string, total: string) =>
       Number(index) <= Number(total) ? `N/${total}` : whole
     );
+}
+/** The keys a job's estimate can come from, best first: its own name, then the pooled key of its shards. */
+export function historyKeys(name: string): string[] {
+  const own = name.trim(),
+    pooled = historyJobKey(own);
+  return pooled === own ? [own] : [own, pooled];
 }
 
 export interface HistoryJob {
@@ -52,23 +63,37 @@ export interface HistoryJob {
   completedAt: string | null;
 }
 /**
- * Durations by job key from runs listed newest first. Only successful jobs count: a failed, cancelled or timed-out job
- * stopped early or ran into a limit, so its time says nothing about a normal run.
+ * Durations by key from runs listed newest first, one sample per run and key: a job's own name, and the mean of a
+ * run's shards under their pooled key. Only successful jobs count: a failed, cancelled or timed-out job stopped early
+ * or ran into a limit, so its time says nothing about a normal run.
  */
 export function jobDurations(runs: readonly (readonly HistoryJob[])[]): Record<string, number[]> {
   const durations: Record<string, number[]> = {};
-  for (const jobs of runs)
+  for (const jobs of runs) {
+    const samples = new Map<string, number>(),
+      shards = new Map<string, number[]>();
     for (const job of jobs) {
       if (job.conclusion !== 'success' || (job.status && job.status !== 'completed')) continue;
       const start = Date.parse(job.startedAt ?? ''),
         end = Date.parse(job.completedAt ?? '');
       if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
-      const key = historyJobKey(job.name);
-      const list = (durations[key] ??= []);
-      if (list.length < MAX_SAMPLES) list.push(end - start);
+      const [own, pooled] = historyKeys(job.name);
+      if (!samples.has(own)) samples.set(own, end - start);
+      if (pooled) shards.set(pooled, [...(shards.get(pooled) ?? []), end - start]);
     }
+    for (const [key, values] of shards)
+      if (!samples.has(key)) samples.set(key, Math.round(values.reduce((a, b) => a + b, 0) / values.length));
+    for (const [key, value] of samples) {
+      const list = (durations[key] ??= []);
+      if (list.length < MAX_SAMPLES) list.push(value);
+    }
+  }
   return durations;
 }
+
+/** Whether a branch's history has enough runs to estimate a job by this name. */
+export const hasEnoughRuns = (durations: Record<string, number[]> | undefined, name: string) =>
+  historyKeys(name).some((key) => (durations?.[key]?.length ?? 0) >= MIN_SAMPLES);
 
 /**
  * The expected duration from samples, newest first: an exponentially weighted average of the last ten, where each
@@ -102,8 +127,11 @@ export interface CheckEstimate {
 export const isActionsJob = (check: Pick<PrCheck, 'kind' | 'workflowRun'>) =>
   check.kind === 'check' && !!check.workflowRun;
 
-/** The check's estimate from its workflow's history: the head branch's runs, or the default branch's when the head
- * branch has fewer than three. */
+/**
+ * The check's estimate from its workflow's history. The head branch comes first, then the default branch when the head
+ * branch has fewer than three runs of the job. On each, the job's own runs come first, and the pooled runs of its
+ * shards only when the shard itself has fewer than three, so a shard that always runs long keeps its own estimate.
+ */
 export function checkEstimate(
   check: Pick<PrCheck, 'kind' | 'name' | 'workflowRun'>,
   history: CheckHistory | undefined
@@ -111,31 +139,33 @@ export function checkEstimate(
   if (!isActionsJob(check) || !history) return;
   const workflow = history[String(check.workflowRun?.workflowId)];
   if (!workflow) return;
-  const key = historyJobKey(check.name);
-  const branch = workflow.branch[key] ?? [];
-  const fallback = workflow.defaultBranch?.[key] ?? [];
-  const [samples, source] = branch.length >= MIN_SAMPLES ? [branch, 'branch' as const] : [fallback, 'default' as const];
-  const expectedMs = estimateDuration(samples);
-  return expectedMs === undefined ? undefined : { expectedMs, samples: Math.min(samples.length, MAX_SAMPLES), source };
+  const sources = [
+    [workflow.branch, 'branch'],
+    [workflow.defaultBranch, 'default'],
+  ] as const;
+  for (const [durations, source] of sources)
+    for (const key of historyKeys(check.name)) {
+      const samples = durations?.[key] ?? [];
+      const expectedMs = samples.length >= MIN_SAMPLES ? estimateDuration(samples) : undefined;
+      if (expectedMs !== undefined) return { expectedMs, samples: Math.min(samples.length, MAX_SAMPLES), source };
+    }
 }
 
 export type CheckProgress =
-  | { kind: 'waiting' }
   | { kind: 'running'; remainingMs: number; fraction: number; expectedMs: number }
   | { kind: 'overdue'; expectedMs: number };
 /**
- * Where a GitHub Actions job is against its estimate at `now`. A queued job waits for a runner and gets no countdown.
- * A running job past 1.5 times its estimate is overdue. External checks, and running jobs without an estimate or a
- * start time, have no progress.
+ * Where a running GitHub Actions job is against its estimate at `now`. A running job past 1.5 times its estimate is
+ * overdue. A queued job gets no countdown and keeps its "Queued" label: GitHub doesn't say why it waits (a runner, an
+ * environment approval, a concurrency group). External checks, and jobs without an estimate or a start time, have no
+ * progress.
  */
 export function checkProgress(
   check: Pick<PrCheck, 'kind' | 'status' | 'startedAt' | 'workflowRun'>,
   estimate: CheckEstimate | undefined,
   now: number
 ): CheckProgress | undefined {
-  if (!isActionsJob(check)) return;
-  if (check.status === 'queued') return { kind: 'waiting' };
-  if (check.status !== 'in_progress' || !estimate) return;
+  if (!isActionsJob(check) || check.status !== 'in_progress' || !estimate) return;
   const start = Date.parse(check.startedAt ?? '');
   if (!Number.isFinite(start)) return;
   const elapsed = Math.max(0, now - start);
@@ -158,7 +188,6 @@ export function formatMinutes(ms: number, round: (value: number) => number = Mat
 }
 /** The text for a progress state, lower case to follow a "·". */
 export function progressText(progress: CheckProgress): string {
-  if (progress.kind === 'waiting') return 'waiting for runner';
   if (progress.kind === 'overdue') return `taking longer than usual (usually ${formatMinutes(progress.expectedMs)})`;
   // Past its estimate but not yet overdue: no countdown below a minute that keeps saying "1 min".
   if (progress.remainingMs === 0) return `almost done (usually ${formatMinutes(progress.expectedMs)})`;

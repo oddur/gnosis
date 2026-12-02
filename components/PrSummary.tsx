@@ -774,7 +774,7 @@ function PrSummaryContent({
                 )}
               </span>
               {revalidating && <PrFreshness className="pr-freshness" refreshing />}
-              <PrStatusLine subject={item.subject} signals={signals} statusSignals={statuses[first.url]?.signals} checking={!signalsLoaded && !!account} checks={checks.values} checkErrors={checks.errors}
+              <PrStatusLine subject={item.subject} estimates={tab === 'summary' || tab === 'checks'} signals={signals} statusSignals={statuses[first.url]?.signals} checking={!signalsLoaded && !!account} checks={checks.values} checkErrors={checks.errors}
                 updating={item.subject.members.some(member => statuses[member.url]?.stale && !statusErrors[member.url])}
                 freshness={<PrFreshness className="pr-freshness" checkedAt={checkedAt} />} onChecks={() => onTabChange('checks')} />
             </div>
@@ -860,7 +860,7 @@ function PrSummaryContent({
           <AgentBriefView key={item.subject.id} subject={item.subject} parentStack={parentStack} onOpenScope={onScopeChange ? changeScope : undefined} onOpenComment={openBriefComment} onOpenChanges={() => onTabChange('changes')} />
         </KeptTab>
         <KeptTab value="checks" tab={tab} visited={visited} arrival={arrival('checks')} className="pr-changes-tab">
-          <PrChecksView key={`${account}:${item.subject.id}`} stateKey={`${account}:${item.subject.id}`} subject={item.subject} {...checks} focus={checkFocus}
+          <PrChecksView active={tab === 'checks'} key={`${account}:${item.subject.id}`} stateKey={`${account}:${item.subject.id}`} subject={item.subject} {...checks} focus={checkFocus}
             onSource={(url, path, line, headSha) => {
               setInitialFile({ url, path, line, headSha }); onTabChange('changes');
             }} />
@@ -982,7 +982,7 @@ function PrTabLabel({ children }: { children: string }) {
 }
 
 /** Review status and merge readiness in the page header, on every tab. It re-renders on each status clock tick. */
-function PrStatusLine({ subject, signals, statusSignals, checking, checks, checkErrors, updating, freshness, onChecks }: {
+function PrStatusLine({ subject, signals, statusSignals, checking, checks, checkErrors, updating, freshness, onChecks, estimates }: {
   subject: ReviewSubject;
   signals: QueueSignals[];
   /** The PR's signals from its status read, which Summary's readiness also reads. */
@@ -994,6 +994,8 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
   /** "Checked just now": when Gnosis last read the PR from GitHub. */
   freshness: ReactNode;
   onChecks: () => void;
+  /** Whether Summary or Checks is open, so the header shows check estimates. */
+  estimates: boolean;
 }) {
   countRender('PrStatusLine');
   const now = useStatusNow();
@@ -1049,7 +1051,7 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
       </p>
       {!stacked && <a className="readiness-popover-link" href={member.url} target="_blank" rel="noopener noreferrer">Merge requirements on GitHub</a>}
     </ReadinessChip>}
-    <ChecksRemaining subject={subject} checks={checks} onChecks={onChecks} />
+    <ChecksRemaining subject={subject} checks={checks} active={estimates} onChecks={onChecks} />
   </>;
 }
 

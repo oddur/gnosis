@@ -52,9 +52,12 @@ export function PrChecksView({
   focus,
   onSource,
   stateKey,
+  active = true,
 }: {
   subject: ReviewSubject;
   stateKey?: string;
+  /** Whether Checks is the open tab. Estimates read run history only then. */
+  active?: boolean;
   values: Partial<Record<string, PrChecks>>;
   errors: Partial<Record<string, string>>;
   busy: boolean;
@@ -297,7 +300,7 @@ export function PrChecksView({
     selected.snapshot.headSha === snapshot.headSha &&
     selected.check.id === check.id;
   const counts = checkCounts(subject.members.flatMap((m) => values[m.url]?.checks ?? []));
-  const history = useCheckHistory(subject, values);
+  const history = useCheckHistory(subject, values, active);
   async function loadLog() {
     if (!selected) return;
     const token = operation.current;

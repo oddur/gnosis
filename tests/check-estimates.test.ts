@@ -52,13 +52,35 @@ void test('shard suffixes share one history key; other numbers stay', () => {
   assert.equal(historyJobKey('Ratio 7/3'), 'Ratio 7/3');
 });
 
-void test('only successful, completed jobs with times give samples, newest run first', () => {
+void test('only successful, completed jobs with times give samples, one per run and key, newest run first', () => {
   const durations = jobDurations([
     [job('Build', 5), job('Test 1/2', 9), job('Test 2/2', 11)],
     [job('Build', 6, 'failure'), job('Test 1/2', 8, 'cancelled'), job('Test 2/2', 30, 'timed_out')],
     [job('Build', 7), { ...job('Test 1/2', 10), startedAt: null }, { ...job('Lint', 2), status: 'in_progress' }],
   ]);
-  assert.deepEqual(durations, { Build: [5 * MIN, 7 * MIN], 'Test N/2': [9 * MIN, 11 * MIN] });
+  assert.deepEqual(durations, {
+    Build: [5 * MIN, 7 * MIN],
+    'Test 1/2': [9 * MIN],
+    'Test 2/2': [11 * MIN],
+    // The pooled key has one sample per run: the mean of that run's shards, not one per shard.
+    'Test N/2': [10 * MIN],
+  });
+});
+
+void test('a shard is estimated from its own runs, and from its pooled shards only when it has too few', () => {
+  const runs = [1, 2, 3].map(() => [job('Test 1/2', 4), job('Test 2/2', 12)]);
+  const history: CheckHistory = { '77': { checkedAt: T0, branch: jobDurations(runs) } };
+  const long = check({ name: 'Test 2/2' });
+  assert.deepEqual(checkEstimate(long, history), { expectedMs: 12 * MIN, samples: 3, source: 'branch' });
+  assert.equal(checkProgress(long, checkEstimate(long, history), T0 + 13 * MIN)?.kind, 'running', 'not overdue');
+  // A new shard 3/3 with no runs of its own uses the pooled runs of every 3-way shard.
+  const pooled = jobDurations([1, 2, 3].map(() => [job('Test 1/3', 6), job('Test 2/3', 6)]));
+  history['77'] = { checkedAt: T0, branch: pooled };
+  assert.deepEqual(checkEstimate(check({ name: 'Test 3/3' }), history), {
+    expectedMs: 6 * MIN,
+    samples: 3,
+    source: 'branch',
+  });
 });
 
 void test('the estimate weighs recent runs more and needs three samples', () => {
@@ -112,11 +134,10 @@ void test('progress counts down from the job start, then turns overdue past 1.5 
   const running = checkProgress(check(), estimate, T0 + 2 * MIN);
   assert.deepEqual(running, { kind: 'running', remainingMs: 6 * MIN, fraction: 0.25, expectedMs: 8 * MIN });
   assert.equal(progressText(running), '~6 min left');
-  assert.equal(
-    progressText(checkProgress(check(), estimate, T0 + 2 * MIN + 1000) ?? { kind: 'waiting' }),
-    '~6 min left',
-    'rounds up'
-  );
+  const later = checkProgress(check(), estimate, T0 + 2 * MIN + 1000);
+  assert.equal(later?.kind, 'running');
+  assert.ok(later);
+  assert.equal(progressText(later), '~6 min left', 'rounds up');
   const late = checkProgress(check(), estimate, T0 + 10 * MIN);
   assert.deepEqual(late, { kind: 'running', remainingMs: 0, fraction: 1, expectedMs: 8 * MIN });
   assert.equal(progressText(late), 'almost done (usually 8 min)');
@@ -126,12 +147,10 @@ void test('progress counts down from the job start, then turns overdue past 1.5 
   assert.equal(progressText(overdue), 'taking longer than usual (usually 8 min)');
 });
 
-void test('a queued job waits for a runner without a countdown; other checks show nothing', () => {
+void test('a queued job gets no countdown, and neither do other checks without an estimate', () => {
   const estimate = { expectedMs: 8 * MIN, samples: 5, source: 'branch' as const };
-  const queued = checkProgress(check({ status: 'queued', startedAt: null }), estimate, T0);
-  assert.deepEqual(queued, { kind: 'waiting' });
-  assert.equal(progressText(queued), 'waiting for runner');
-  assert.equal(checkProgress(check({ status: 'queued' }), undefined, T0)?.kind, 'waiting');
+  assert.equal(checkProgress(check({ status: 'queued', startedAt: null }), estimate, T0), undefined);
+  assert.equal(checkProgress(check({ status: 'queued' }), estimate, T0), undefined);
   assert.equal(checkProgress(check(), undefined, T0), undefined, 'no estimate, no progress');
   assert.equal(checkProgress(check({ startedAt: null }), estimate, T0), undefined);
   assert.equal(checkProgress(check({ status: 'completed', conclusion: 'success' }), estimate, T0), undefined);
@@ -164,45 +183,66 @@ void test('the header shows the longest time left, or that every estimated job r
   assert.equal(formatMinutes(10_000), '1 min');
 });
 
-void test('history is requested for unfinished Actions jobs only, per PR head branch', () => {
+void test('history is requested for the unfinished Actions jobs of each workflow, per PR head branch and repo', () => {
   const snapshot = (checks: PrCheck[]): PrChecks => ({
     url: 'https://github.com/o/r/pull/1',
     headSha: 'a',
     checkedAt: T0,
     checks,
   });
-  const member = { url: 'https://github.com/o/r/pull/1', headBranch: 'feature' } as never;
+  const member = { url: 'https://github.com/o/r/pull/1', headBranch: 'feature', headRepo: 'fork/r' } as never;
   const values = {
     'https://github.com/o/r/pull/1': snapshot([
       check(),
-      check({ id: 'check:2', workflowRun: { id: 10, workflowId: 5, event: 'push' }, status: 'queued' }),
+      check({ id: 'check:2', name: 'Lint', workflowRun: { id: 10, workflowId: 5, event: 'push' }, status: 'queued' }),
       check({ id: 'check:3', workflowRun: { id: 11, workflowId: 6, event: 'push' }, status: 'completed' }),
       check({ id: 'status:4', kind: 'status', workflowRun: undefined }),
     ]),
   };
   assert.deepEqual(checkHistoryRequests({ kind: 'pr', members: [member] }, values), [
-    { url: 'https://github.com/o/r/pull/1', headSha: 'a', branch: 'feature', workflowIds: [5, 77] },
+    {
+      url: 'https://github.com/o/r/pull/1',
+      headSha: 'a',
+      branch: 'feature',
+      headRepo: 'fork/r',
+      workflows: [
+        { id: 5, jobs: ['Lint'] },
+        { id: 77, jobs: ['Browser (windows-latest 3/5)'] },
+      ],
+    },
   ]);
   assert.deepEqual(checkHistoryRequests({ kind: 'local', members: [member] }, values), []);
 });
 
+type FakeRun = number | { id: number; repo?: string; conclusion?: string };
 /** A fake GitHub client: answers the runs, jobs and repository reads from tables, and records each request. */
-function fakeGitHub(options: { runs: Record<string, number[]>; jobs: Record<number, HistoryJob[]>; fail?: boolean }) {
+function fakeGitHub(options: {
+  runs: Record<string, FakeRun[]>;
+  jobs: Record<number, HistoryJob[]>;
+  fail?: boolean;
+  failDefault?: boolean;
+  defaultBranch?: string;
+}) {
   const calls: string[] = [];
   const client = {
     actions: {
       listWorkflowRuns: (params: { workflow_id: number; branch: string; status: string }) => {
         calls.push(`runs ${params.workflow_id} ${params.branch} ${params.status}`);
         if (options.fail) return Promise.reject(new Error('API rate limit exceeded'));
-        const ids = options.runs[`${params.workflow_id}:${params.branch}`] ?? [];
+        const runs = options.runs[`${params.workflow_id}:${params.branch}`] ?? [];
         return Promise.resolve({
           data: {
-            total_count: ids.length,
-            workflow_runs: ids.map((id, index) => ({
-              id,
-              head_branch: params.branch,
-              created_at: iso(T0 - index * MIN),
-            })),
+            total_count: runs.length,
+            workflow_runs: runs.map((run, index) => {
+              const spec = typeof run === 'number' ? { id: run } : run;
+              return {
+                id: spec.id,
+                head_branch: params.branch,
+                head_repository: { full_name: spec.repo ?? 'o/r' },
+                conclusion: spec.conclusion ?? 'success',
+                created_at: iso(T0 - index * MIN),
+              };
+            }),
           },
         });
       },
@@ -226,7 +266,8 @@ function fakeGitHub(options: { runs: Record<string, number[]>; jobs: Record<numb
     repos: {
       get: () => {
         calls.push('repo');
-        return Promise.resolve({ data: { default_branch: 'main' } });
+        if (options.failDefault) return Promise.reject(new Error('Server error'));
+        return Promise.resolve({ data: { default_branch: options.defaultBranch ?? 'main' } });
       },
     },
   };
@@ -236,15 +277,21 @@ const memoryStore = (): HistoryStore & { entries: Map<string, unknown> } => {
   const entries = new Map<string, unknown>();
   return { entries, get: (key) => entries.get(key), set: (key, value) => entries.set(key, value) };
 };
-const request = { url: 'https://github.com/o/r/pull/1', headSha: 'a'.repeat(40), branch: 'feature', workflowIds: [77] };
+const request = {
+  url: 'https://github.com/o/r/pull/1',
+  headSha: 'a'.repeat(40),
+  branch: 'feature',
+  headRepo: 'o/r',
+  workflows: [{ id: 77, jobs: ['Build', 'Test 1/2'] }],
+};
 
 void test('history reads the head branch once an hour and makes no request in between', async () => {
   const { client, calls } = fakeGitHub({
     runs: { '77:feature': [3, 2, 1] },
     jobs: {
       3: [job('Build', 5), job('Test 1/2', 9)],
-      2: [job('Build', 6), job('Test 2/2', 10)],
-      1: [job('Build', 7), job('Test 1/2', 11, 'failure'), job('Test 2/2', 9)],
+      2: [job('Build', 6), job('Test 1/2', 10)],
+      1: [job('Build', 7), job('Test 1/2', 11), job('Test 2/2', 9, 'failure')],
     },
   });
   const store = memoryStore();
@@ -253,7 +300,11 @@ void test('history reads the head branch once an hour and makes no request in be
   const first = await read();
   assert.deepEqual(first['77'], {
     checkedAt: T0,
-    branch: { Build: [5 * MIN, 6 * MIN, 7 * MIN], 'Test N/2': [9 * MIN, 10 * MIN, 9 * MIN] },
+    branch: {
+      Build: [5 * MIN, 6 * MIN, 7 * MIN],
+      'Test 1/2': [9 * MIN, 10 * MIN, 11 * MIN],
+      'Test N/2': [9 * MIN, 10 * MIN, 11 * MIN],
+    },
   });
   assert.deepEqual(calls, ['runs 77 feature completed', 'jobs 3 latest', 'jobs 2 latest', 'jobs 1 latest']);
   calls.length = 0;
@@ -263,6 +314,31 @@ void test('history reads the head branch once an hour and makes no request in be
   now = T0 + HISTORY_TTL;
   await read();
   assert.equal(calls[0], 'runs 77 feature completed', 'after an hour it reads again');
+});
+
+void test('cancelled runs and runs from another head repository are left out before their jobs are read', async () => {
+  const { client, calls } = fakeGitHub({
+    runs: {
+      '77:feature': [
+        5,
+        { id: 4, conclusion: 'cancelled' },
+        { id: 3, repo: 'someone/r' },
+        { id: 2, conclusion: 'failure' },
+        { id: 1, conclusion: 'skipped' },
+      ],
+    },
+    jobs: { 5: [job('Build', 5)], 2: [job('Build', 6), job('Test 1/2', 3, 'failure')] },
+  });
+  const history = await readCheckHistory(
+    client,
+    { ...request, workflows: [{ id: 77, jobs: ['Build'] }] },
+    { now: () => T0, store: memoryStore() }
+  );
+  assert.deepEqual(history['77']?.branch, { Build: [5 * MIN, 6 * MIN] });
+  assert.deepEqual(
+    calls.filter((call) => call.startsWith('jobs')),
+    ['jobs 5 latest', 'jobs 2 latest']
+  );
 });
 
 void test('reads at the same time share one request', async () => {
@@ -275,41 +351,71 @@ void test('reads at the same time share one request', async () => {
   assert.equal(calls.filter((call) => call.startsWith('runs 77 feature')).length, 1);
 });
 
-void test('a head branch with too few runs falls back to the default branch, read once for the repository', async () => {
+void test('a requested job with too few runs on the head branch falls back to the default branch', async () => {
   const { client, calls } = fakeGitHub({
-    runs: { '77:feature': [9], '77:main': [3, 2, 1], '78:feature': [], '78:main': [4] },
+    runs: { '77:feature': [9, 8, 7], '77:main': [3, 2, 1], '78:feature': [], '78:main': [4] },
     jobs: {
-      9: [job('Build', 4)],
-      3: [job('Build', 8)],
-      2: [job('Build', 8)],
-      1: [job('Build', 8)],
+      // Build has three runs on the branch; Test 1/2 only ever failed there.
+      9: [job('Build', 4), job('Test 1/2', 2, 'failure')],
+      8: [job('Build', 4), job('Test 1/2', 2, 'failure')],
+      7: [job('Build', 4)],
+      3: [job('Build', 8), job('Test 1/2', 9)],
+      2: [job('Build', 8), job('Test 1/2', 9)],
+      1: [job('Build', 8), job('Test 1/2', 9)],
       4: [job('Lint', 1)],
     },
   });
   const store = memoryStore();
-  const history = await readCheckHistory(client, { ...request, workflowIds: [77, 78] }, { now: () => T0, store });
-  assert.deepEqual(history['77'], {
-    checkedAt: T0,
-    branch: { Build: [4 * MIN] },
-    defaultBranch: { Build: [8 * MIN, 8 * MIN, 8 * MIN] },
-  });
+  const history = await readCheckHistory(
+    client,
+    { ...request, workflows: [...request.workflows, { id: 78, jobs: ['Lint'] }] },
+    { now: () => T0, store }
+  );
+  assert.deepEqual(history['77']?.branch, { Build: [4 * MIN, 4 * MIN, 4 * MIN] });
+  assert.deepEqual(history['77'].defaultBranch?.['Test 1/2'], [9 * MIN, 9 * MIN, 9 * MIN]);
   assert.deepEqual(history['78'], { checkedAt: T0, branch: {}, defaultBranch: { Lint: [1 * MIN] } });
   assert.equal(calls.filter((call) => call === 'repo').length, 1, 'the default branch name is read once');
-  assert.deepEqual(checkEstimate(check({ name: 'Build' }), history), {
-    expectedMs: 8 * MIN,
+  assert.equal(checkEstimate(check({ name: 'Build' }), history)?.source, 'branch');
+  assert.deepEqual(checkEstimate(check({ name: 'Test 1/2' }), history), {
+    expectedMs: 9 * MIN,
     samples: 3,
     source: 'default',
   });
 });
 
-void test('a head branch with enough samples does not read the default branch', async () => {
+void test('a head branch with enough runs of every requested job does not read the default branch', async () => {
   const { client, calls } = fakeGitHub({
     runs: { '77:feature': [3, 2, 1] },
-    jobs: { 3: [job('Build', 5)], 2: [job('Build', 5)], 1: [job('Build', 5)] },
+    // Lint has one run, but nobody asked about it.
+    jobs: { 3: [job('Build', 5), job('Lint', 1)], 2: [job('Build', 5)], 1: [job('Build', 5)] },
   });
-  const history = await readCheckHistory(client, request, { now: () => T0, store: memoryStore() });
+  const history = await readCheckHistory(
+    client,
+    { ...request, workflows: [{ id: 77, jobs: ['Build'] }] },
+    { now: () => T0, store: memoryStore() }
+  );
   assert.equal(history['77']?.defaultBranch, undefined);
   assert.ok(!calls.includes('repo'));
+});
+
+void test('a fork branch named like the default branch still falls back to the base repository', async () => {
+  const { client } = fakeGitHub({
+    runs: { '77:main': [{ id: 9, repo: 'fork/r' }, 3, 2, 1] },
+    jobs: { 9: [job('Build', 2)], 3: [job('Build', 8)], 2: [job('Build', 8)], 1: [job('Build', 8)] },
+  });
+  const history = await readCheckHistory(
+    client,
+    { ...request, branch: 'main', headRepo: 'fork/r', workflows: [{ id: 77, jobs: ['Build'] }] },
+    { now: () => T0, store: memoryStore() }
+  );
+  assert.deepEqual(history['77']?.branch, { Build: [2 * MIN] }, "the fork's own runs only");
+  assert.deepEqual(history['77'].defaultBranch, { Build: [8 * MIN, 8 * MIN, 8 * MIN] }, "the base repository's runs");
+});
+
+void test('a failed default-branch read keeps the head branch history', async () => {
+  const { client } = fakeGitHub({ runs: { '77:feature': [1] }, jobs: { 1: [job('Build', 5)] }, failDefault: true });
+  const history = await readCheckHistory(client, request, { now: () => T0, store: memoryStore() });
+  assert.deepEqual(history['77'], { checkedAt: T0, branch: { Build: [5 * MIN] } });
 });
 
 void test('a failed read gives no estimate and saves nothing, so the next read tries again', async () => {

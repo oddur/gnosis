@@ -1,9 +1,10 @@
 import type { Octokit } from '@octokit/rest';
 import { githubCacheFor } from '../lib/github-client';
 import {
+  hasEnoughRuns,
   jobDurations,
+  MAX_HISTORY_JOBS,
   MAX_HISTORY_WORKFLOWS,
-  MIN_SAMPLES,
   type CheckHistory,
   type CheckHistoryRequest,
   type WorkflowHistory,
@@ -13,7 +14,7 @@ import {
 export const HISTORY_TTL = 60 * 60_000;
 /** The default branch's name changes rarely. */
 const DEFAULT_BRANCH_TTL = 24 * 60 * 60_000;
-/** Completed runs read per branch: one runs request and one jobs request each. */
+/** Finished runs whose jobs are read per branch: one jobs request each. */
 export const HISTORY_RUNS = 8;
 
 /** Where history is kept between reads. The app's GitHub cache, which is saved on disk. */
@@ -79,8 +80,22 @@ function repository(url: string) {
   return { owner: match[1], repo: match[2] };
 }
 
-/** The durations of each job in a workflow's last completed runs on one branch, newest run first. */
-async function branchDurations(client: Octokit, owner: string, repo: string, workflowId: number, branch: string) {
+/** Completed runs listed per branch, so that enough remain once cancelled and other runs are left out. */
+const LISTED_RUNS = 30;
+/**
+ * The durations of each job in a workflow's last finished runs on one branch of one repository, newest run first. A
+ * fork's branch can share its name with a branch in the base repository, so runs from other head repositories are
+ * left out. Cancelled, skipped and other runs are left out before their jobs are read: only a run that succeeded or
+ * failed ran its jobs to the end.
+ */
+async function branchDurations(
+  client: Octokit,
+  owner: string,
+  repo: string,
+  workflowId: number,
+  branch: string,
+  headRepo: string
+) {
   const { data } = await client.actions.listWorkflowRuns({
     owner,
     repo,
@@ -88,10 +103,17 @@ async function branchDurations(client: Octokit, owner: string, repo: string, wor
     branch,
     status: 'completed',
     exclude_pull_requests: true,
-    per_page: HISTORY_RUNS,
+    per_page: LISTED_RUNS,
   });
   const runs = data.workflow_runs
-    .filter((run) => run.head_branch === branch)
+    .filter(
+      (run) =>
+        run.head_branch === branch &&
+        // A deleted fork has no head repository, whatever the type says.
+        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+        run.head_repository?.full_name.toLowerCase() === headRepo.toLowerCase() &&
+        (run.conclusion === 'success' || run.conclusion === 'failure')
+    )
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id)
     .slice(0, HISTORY_RUNS);
   const jobs = await Promise.all(
@@ -115,17 +137,11 @@ async function branchDurations(client: Octokit, owner: string, repo: string, wor
   return jobDurations(jobs);
 }
 
-/** Whether a branch's history gives every job it ran enough samples, so the default branch is not needed. */
-const enough = (durations: Record<string, number[]>) => {
-  const lists = Object.values(durations);
-  return lists.length > 0 && lists.every((list) => list.length >= MIN_SAMPLES);
-};
-
 /**
  * The run history of each requested workflow: its jobs' durations on the PR's head branch, and on the repository's
- * default branch when the head branch has fewer than three samples of a job. Each branch is read from GitHub at most
- * once an hour and saved in the GitHub cache, so a running check never makes another request. A workflow whose
- * history cannot be read is left out: it gets no estimate.
+ * default branch when the head branch has fewer than three runs of a requested job (also a job that never succeeded
+ * there). Each branch is read from GitHub at most once an hour and saved in the GitHub cache, so a running check never
+ * makes another request. A workflow whose head-branch history cannot be read is left out: it gets no estimate.
  */
 export async function readCheckHistory(
   client: Octokit,
@@ -135,20 +151,24 @@ export async function readCheckHistory(
   const { owner, repo } = repository(input.url);
   const now = options.now ?? Date.now;
   const store = 'store' in options ? options.store : cacheStore(client);
-  const branch = input.branch;
-  const ids = [...new Set(input.workflowIds.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(
-    0,
-    MAX_HISTORY_WORKFLOWS
-  );
-  const history = (name: string, workflowId: number) =>
+  const { branch, headRepo } = input;
+  const baseRepo = `${owner}/${repo}`;
+  const workflows = [
+    ...new Map(
+      input.workflows
+        .filter((workflow) => Number.isSafeInteger(workflow.id) && workflow.id > 0)
+        .map((workflow) => [workflow.id, workflow.jobs.slice(0, MAX_HISTORY_JOBS)] as const)
+    ),
+  ].slice(0, MAX_HISTORY_WORKFLOWS);
+  const history = (name: string, inRepo: string, workflowId: number) =>
     cached(
       client,
       store,
-      `workflow-history:v1:${owner}/${repo}:${workflowId}:${name}`,
+      `workflow-history:v2:${baseRepo}:${workflowId}:${inRepo.toLowerCase()}:${name}`,
       HISTORY_TTL,
       now,
       isDurations,
-      () => branchDurations(client, owner, repo, workflowId, name)
+      () => branchDurations(client, owner, repo, workflowId, name, inRepo)
     );
   const defaultBranch = () =>
     cached(
@@ -162,17 +182,23 @@ export async function readCheckHistory(
     ).then((saved) => saved.value);
   const result: CheckHistory = {};
   await Promise.all(
-    ids.map(async (workflowId) => {
+    workflows.map(async ([workflowId, jobs]) => {
+      let entry: WorkflowHistory;
       try {
-        const own = await history(branch, workflowId);
-        const entry: WorkflowHistory = { checkedAt: own.at, branch: own.value };
-        if (!enough(own.value)) {
-          const name = await defaultBranch();
-          if (name !== branch) entry.defaultBranch = (await history(name, workflowId)).value;
-        }
-        result[String(workflowId)] = entry;
+        const own = await history(branch, headRepo, workflowId);
+        entry = { checkedAt: own.at, branch: own.value };
       } catch {
-        /* No history: this workflow's checks show no estimate. */
+        return; // No history: this workflow's checks show no estimate.
+      }
+      result[String(workflowId)] = entry;
+      if (jobs.every((name) => hasEnoughRuns(entry.branch, name))) return;
+      try {
+        const name = await defaultBranch();
+        // A fork's branch can be named like the default branch; only the base repository's own default is the same.
+        if (name !== branch || headRepo.toLowerCase() !== baseRepo.toLowerCase())
+          entry.defaultBranch = (await history(name, baseRepo, workflowId)).value;
+      } catch {
+        /* The head branch's history still holds. */
       }
     })
   );

@@ -376,7 +376,7 @@ void app.whenReady().then(async () => {
     await click('Done');
     // Estimates from past runs (lib/check-estimates.ts). Start times are set from the page's clock when the checks
     // arrive, so no time has to pass: 2 of 8 minutes in reads "~6 min left" for the next minute, 13 minutes in is past
-    // 1.5 × 8, and a queued job waits for a runner.
+    // 1.5 × 8, and a queued job only says Queued.
     await js(`(()=>{
       const snapshot=[...window.checksFixture.snapshots.values()][0];
       const repo=new URL(snapshot.url).pathname.split('/').slice(0,3).join('/');
@@ -411,7 +411,7 @@ void app.whenReady().then(async () => {
       'A job past 1.5 times its estimate says it is taking longer than usual'
     );
     assert.ok(await js(`!${row('Unit tests')}.querySelector('.check-estimate-bar')`));
-    assert.ok(await js(`${row('Package')}?.textContent.includes('waiting for runner')`), 'A queued job waits for a runner');
+    assert.ok(await js(`${row('Package')}?.textContent.includes('Queued') && !${row('Package')}.querySelector('.check-estimate')`), 'A queued job says Queued, with no estimate');
     assert.ok(!(await js<boolean>(`${row('Package')}.textContent.includes('left')`)), 'A queued job has no countdown');
     assert.ok(await js(`!${row('Buildkite / e2e')}.querySelector('.check-estimate')`), 'An external status has no estimate');
     // The detail shows the same estimate.
