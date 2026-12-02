@@ -14,8 +14,12 @@ export function createClaudeEventHandler({
 }: Pick<GenerateOptions, 'onChunk' | 'onToolUse' | 'onToolCall' | 'onToolResult'>) {
   let fullText = '';
   let streamError = '';
-  /** The answer of a `--json-schema` run: the result's `structured_output`, else the StructuredOutput tool's input. */
+  /**
+   * The answer of a `--json-schema` run, set only by a final result that is not an error: its `structured_output`,
+   * else the last StructuredOutput call's input. A failed run has none, so callers fall back to plain JSON.
+   */
   let structured: unknown;
+  let lastStructuredCall: unknown;
   const calls = new Set<string>();
   return {
     processLine: (line: string): void => {
@@ -29,8 +33,12 @@ export function createClaudeEventHandler({
           } else if (typeof outer.result === 'string') {
             fullText = outer.result;
           }
-          if (outer.is_error !== true && outer.structured_output !== undefined && outer.structured_output !== null)
-            structured = outer.structured_output;
+          structured =
+            outer.is_error === true
+              ? undefined
+              : outer.structured_output !== undefined && outer.structured_output !== null
+                ? outer.structured_output
+                : lastStructuredCall;
           return;
         }
         // Tool results come back as `user` messages, each block naming the call it answers.
@@ -63,7 +71,7 @@ export function createClaudeEventHandler({
             if (b?.type !== 'tool_use' || typeof b.name !== 'string') continue;
             // Structured output arrives as a call of this tool; it is the answer, not a tool the trace shows.
             if (b.name === 'StructuredOutput') {
-              if (b.input && typeof b.input === 'object') structured ??= b.input;
+              if (b.input && typeof b.input === 'object') lastStructuredCall = b.input;
               continue;
             }
             const id = typeof b.id === 'string' ? b.id : undefined;

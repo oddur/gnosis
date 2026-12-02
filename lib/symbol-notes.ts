@@ -1,7 +1,7 @@
 import { createPatch } from 'diff';
 import { parseDiffLines } from './diff-lines';
 import type { GapPart } from './diff-gaps';
-import { moveNoteLines, type MoveNoteAt } from './moved-symbols-view';
+import type { MoveNoteAt } from './moved-symbols-view';
 import type { DefinitionKind, SyntaxDefinition } from './syntax-scope';
 import { contentHash } from './workbench-revision';
 
@@ -141,20 +141,88 @@ const count = (lines: ReadonlySet<number>, start: number, end: number) => {
 };
 
 /**
+ * Where an old line sits among the new lines: through the nearest unchanged line at or above it in the hunks, else
+ * the hunks' running offset. Close enough to tell which old definition of a name became which new one.
+ */
+function oldToNew(hunks: SymbolNoteFile['hunks']): (line: number) => number {
+  const anchors: [number, number][] = [];
+  for (const hunk of hunks) {
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.hunkHeader);
+    if (header) anchors.push([Number(header[1]), Number(header[2])]);
+    for (const line of parseDiffLines(hunk.hunkHeader, hunk.content))
+      if (line.type === 'context' && line.baseLineNumber != null && line.headLineNumber != null)
+        anchors.push([line.baseLineNumber, line.headLineNumber]);
+  }
+  anchors.sort((x, y) => x[0] - y[0]);
+  return (line) => {
+    let at: [number, number] = [0, 0];
+    for (const anchor of anchors) {
+      if (anchor[0] > line) break;
+      at = anchor;
+    }
+    return at[1] + (line - at[0]);
+  };
+}
+
+/**
+ * Old and new definitions of the same kind and qualified name, paired by where they sit: a getter and its setter, a
+ * property and its setter, or overloads share a name, so each new one takes the old one its lines overlap most
+ * (through `oldToNew`). A lone pair that does not overlap is one symbol that moved. The rest are added or deleted.
+ */
+function pairDefinitions(
+  before: readonly Located[],
+  after: readonly Located[],
+  map: (line: number) => number
+): Map<Located, Located> {
+  const pairs = new Map<Located, Located>();
+  const id = (item: Located) => `${item.definition.kind}:${item.name}`;
+  const groups = new Map<string, { before: Located[]; after: Located[] }>();
+  for (const item of before) {
+    const group = groups.get(id(item)) ?? { before: [], after: [] };
+    group.before.push(item);
+    groups.set(id(item), group);
+  }
+  for (const item of after) groups.get(id(item))?.after.push(item);
+  for (const group of groups.values()) {
+    const scored: { old: Located; now: Located; overlap: number }[] = [];
+    for (const old of group.before)
+      for (const now of group.after) {
+        const overlap =
+          Math.min(map(old.definition.end), now.definition.end) -
+          Math.max(map(old.definition.start), now.definition.start) +
+          1;
+        if (overlap > 0) scored.push({ old, now, overlap });
+      }
+    scored.sort((x, y) => y.overlap - x.overlap);
+    const used = new Set<Located>();
+    for (const { old, now } of scored) {
+      if (used.has(old) || pairs.has(now)) continue;
+      pairs.set(now, old);
+      used.add(old);
+    }
+    const [old] = group.before;
+    const [now] = group.after;
+    if (group.before.length === 1 && group.after.length === 1 && !used.has(old) && !pairs.has(now)) pairs.set(now, old);
+  }
+  return pairs;
+}
+
+/**
  * The changed symbols of a file that may get a note. A function or method counts when a changed line falls inside it
- * (an added line on the new side, a removed one on the old); one with the same kind and name on both sides is one
- * modified symbol. A class, struct, trait or interface counts only for changed lines outside its changed callables.
- * Generated files, test cases, tiny definitions and short test helpers are left out.
+ * (an added line on the new side, a removed one on the old); an old and a new definition paired by name and place
+ * (`pairDefinitions`) are one modified symbol. A class, struct, trait or interface counts only for changed lines
+ * outside its callables, on either side. Generated files, test cases, tiny definitions and short test helpers are
+ * left out.
  */
 export function fileSymbolCandidates(file: SymbolNoteFile): SymbolCandidate[] {
   if (file.generated) return [];
   const { added, removed } = changedLinesOf(file.hunks);
   const after = file.after ? located(file.after.definitions) : [];
   const before = file.before ? located(file.before.definitions) : [];
-  const id = (item: Located) => `${item.definition.kind}:${item.name}`;
-  const beforeById = new Map(before.map((item) => [id(item), item]));
-  const afterIds = new Set(after.map(id));
-  const raw: (SymbolCandidate & { container: boolean })[] = [];
+  const pairs =
+    file.status === 'added' ? new Map<Located, Located>() : pairDefinitions(before, after, oldToNew(file.hunks));
+  const paired = new Set(pairs.values());
+  const raw: (SymbolCandidate & { container: boolean; old?: { start: number; end: number } })[] = [];
   const wanted = (definition: SyntaxDefinition) => {
     const lines = definition.end - definition.start + 1;
     if (lines < SYMBOL_NOTE_MIN_LINES) return false;
@@ -163,16 +231,13 @@ export function fileSymbolCandidates(file: SymbolNoteFile): SymbolCandidate[] {
   for (const item of after) {
     const { definition } = item;
     if (!wanted(definition)) continue;
-    const old = beforeById.get(id(item));
+    const old = pairs.get(item);
     const addedHere = count(added, definition.start, definition.end);
     const removedHere = old ? count(removed, old.definition.start, old.definition.end) : 0;
     if (!addedHere && !removedHere) continue;
-    const change: SymbolChange = old && file.status !== 'added' ? 'modified' : 'added';
+    const change: SymbolChange = old ? 'modified' : 'added';
     const afterText = lineSpan(file.after?.text ?? '', definition.start, definition.end);
-    const beforeText =
-      change === 'modified' && old
-        ? lineSpan(file.before?.text ?? '', old.definition.start, old.definition.end)
-        : undefined;
+    const beforeText = old ? lineSpan(file.before?.text ?? '', old.definition.start, old.definition.end) : undefined;
     if (change === 'modified' && beforeText === afterText) continue;
     raw.push({
       key: '',
@@ -187,11 +252,13 @@ export function fileSymbolCandidates(file: SymbolNoteFile): SymbolCandidate[] {
       after: afterText,
       changedLines: addedHere + removedHere,
       container: CONTAINER_KINDS.has(definition.kind),
+      ...(old ? { old: { start: old.definition.start, end: old.definition.end } } : {}),
     });
   }
   for (const item of before) {
     const { definition } = item;
-    if (afterIds.has(id(item)) || !wanted(definition)) continue;
+    // A deleted overload is a symbol of its own, even when another of its name stays.
+    if (paired.has(item) || !wanted(definition)) continue;
     const removedHere = count(removed, definition.start, definition.end);
     if (!removedHere) continue;
     raw.push({
@@ -208,24 +275,28 @@ export function fileSymbolCandidates(file: SymbolNoteFile): SymbolCandidate[] {
       container: CONTAINER_KINDS.has(definition.kind),
     });
   }
-  // A container's own changes: its changed lines less those inside the callables on the same side, asked about or not.
+  // A container's own changes: its changed lines less those inside the callables on the same side, asked about or
+  // not. A modified container's old range counts too: a field it lost is its change.
   const callables = {
     after: after.filter((item) => CALLABLE_KINDS.has(item.definition.kind)),
     before: before.filter((item) => CALLABLE_KINDS.has(item.definition.kind)),
   };
-  const kept = raw.filter((item) => {
-    if (!item.container) return true;
-    const lines = item.side === 'after' ? added : removed;
+  const own = (lines: ReadonlySet<number>, side: 'before' | 'after', start: number, end: number) => {
     for (const line of lines) {
-      if (line < item.start || line > item.end) continue;
-      if (!callables[item.side].some(({ definition }) => line >= definition.start && line <= definition.end))
-        return true;
+      if (line < start || line > end) continue;
+      if (!callables[side].some(({ definition }) => line >= definition.start && line <= definition.end)) return true;
     }
     return false;
+  };
+  const kept = raw.filter((item) => {
+    if (!item.container) return true;
+    if (own(item.side === 'after' ? added : removed, item.side, item.start, item.end)) return true;
+    return !!item.old && own(removed, 'before', item.old.start, item.old.end);
   });
   return kept.map((entry) => {
-    const { container, ...item } = entry;
+    const { container, old, ...item } = entry;
     void container;
+    void old;
     return { ...item, key: symbolNoteKey(item) };
   });
 }
@@ -341,21 +412,30 @@ function capped(text: string): string {
 /** A modified symbol as one diff of its whole source: every line, with + and - marking what changed. */
 function symbolDiff(before: string, after: string): string {
   const patch = createPatch('symbol', `${before}\n`, `${after}\n`, '', '', { context: 100_000 });
+  // The patch's fixed header (Index, ===, ---, +++) goes; of the rest, only rows of code (a +, - or space first):
+  // hunk headers and "\ No newline" markers never start so, and a code row always does, whatever its text.
   return patch
     .split('\n')
-    .filter((line) => !/^(Index:|===|--- |\+\+\+ |@@ |\\ No newline)/.test(line))
+    .slice(4)
+    .filter((line) => /^[ +-]/.test(line))
     .join('\n')
     .trimEnd();
 }
 
+/** An attribute value: no quote or bracket of it can end the tag. */
+const attribute = (value: string) =>
+  value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** Source text: a tag of the prompt's own in the code (`</symbol>`) cannot close or open a symbol; the rest stays. */
+const sourceText = (text: string) => text.replace(/<(\/?)(symbol|source|diff)\b/gi, '&lt;$1$2');
+
 /** The model's input for a batch: each symbol by its id (`s1`, `s2`…), its place and its source. */
 export function symbolNotesPrompt(batch: readonly SymbolCandidate[]): string {
   const parts = batch.map((symbol, index) => {
-    const head = `<symbol id="s${index + 1}" path="${symbol.filePath}" kind="${symbol.kind}" name="${symbol.name}" change="${symbol.change}">`;
+    const head = `<symbol id="s${index + 1}" path="${attribute(symbol.filePath)}" kind="${symbol.kind}" name="${attribute(symbol.name)}" change="${symbol.change}">`;
     const body =
       symbol.change === 'modified' && symbol.before !== undefined && symbol.after !== undefined
-        ? `<diff>\n${capped(symbolDiff(symbol.before, symbol.after))}\n</diff>`
-        : `<source>\n${capped((symbol.change === 'deleted' ? symbol.before : symbol.after) ?? '')}\n</source>`;
+        ? `<diff>\n${sourceText(capped(symbolDiff(symbol.before, symbol.after)))}\n</diff>`
+        : `<source>\n${sourceText(capped((symbol.change === 'deleted' ? symbol.before : symbol.after) ?? ''))}\n</source>`;
     return `${head}\n${body}\n</symbol>`;
   });
   return `${parts.join('\n\n')}\n\nReturn JSON matching this schema: {"notes":[{"id":string,"skip":boolean,"does":string|null,"changed":string|null}]}. Return only the JSON.`;
@@ -472,12 +552,74 @@ export function symbolNoteLines<N extends Pick<SymbolNote, 'side' | 'start' | 'e
     if (!changed || !first) continue;
     const { key, shows } = first;
     const part = shows ? parts.find((one) => one.kind === 'hunk' && one.key === key) : undefined;
-    const at =
-      part &&
-      moveNoteLines([part], [{ side: note.side, start: note.start }], split)
-        .values()
-        .next().value;
+    const at = part?.kind === 'hunk' ? noteAt(key, part.hunk, note, split) : undefined;
     result.set(note, at ?? { hunk: key });
   }
   return result;
+}
+
+/**
+ * Where a note goes in a hunk that shows its symbol's first line: under the row right before it, as a move's note
+ * (lib/moved-symbols-view.ts). In a unified diff, a new first line right after a run of removed rows (an edited
+ * signature) takes the run with it: the note goes above the old lines it replaced, never between them and the new.
+ */
+function noteAt(
+  key: string,
+  hunk: Extract<GapPart, { kind: 'hunk' }>['hunk'],
+  note: Pick<SymbolNote, 'side' | 'start'>,
+  split: boolean
+): MoveNoteAt | undefined {
+  const after = note.side === 'after';
+  const rows: { type: ' ' | '+' | '-'; old: number; new: number }[] = [];
+  let oldLine = hunk.oldStart,
+    newLine = hunk.newStart;
+  for (const row of hunk.rows) {
+    rows.push({ type: row.type, old: oldLine, new: newLine });
+    if (row.type !== '+') oldLine++;
+    if (row.type !== '-') newLine++;
+  }
+  const own = (row: (typeof rows)[number]) => (after ? row.type !== '-' : row.type !== '+');
+  const at = rows.findIndex((row) => own(row) && (after ? row.new : row.old) === note.start);
+  if (at < 0) return undefined;
+  if (split) return rows.slice(0, at).some(own) ? { side: note.side, line: note.start - 1 } : { hunk: key };
+  let first = at;
+  if (after && rows[at].type === '+') while (first > 0 && rows[first - 1].type === '-') first--;
+  if (first === 0) return { hunk: key };
+  const previous = rows[first - 1];
+  if (previous.type === ' ') return { side: note.side, line: after ? previous.new : previous.old };
+  return previous.type === '-' ? { side: 'before', line: previous.old } : { side: 'after', line: previous.new };
+}
+
+/**
+ * The notes a section's saved hunks place (`symbolNoteLines`): those of symbols with a change among them. The
+ * section offers the Inline explanations checkbox only when one shows.
+ */
+export function placedSymbolNotes<N extends Pick<SymbolNote, 'filePath' | 'side' | 'start' | 'end'>>(
+  notes: readonly N[],
+  hunks: readonly { filePath: string; hunkHeader: string; content: string }[]
+): N[] {
+  const placed: N[] = [];
+  for (const filePath of new Set(notes.map((note) => note.filePath))) {
+    const parts: GapPart[] = [];
+    hunks.forEach((hunk, index) => {
+      if (hunk.filePath !== filePath) return;
+      const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(hunk.hunkHeader);
+      if (!header) return;
+      const rows = hunk.content
+        .split('\n')
+        .filter((line) => /^[ +-]/.test(line))
+        .map((line) => ({ type: line[0] as ' ' | '+' | '-', text: line.slice(1) }));
+      parts.push({
+        kind: 'hunk',
+        key: String(index),
+        hunk: { oldStart: Number(header[1]), newStart: Number(header[2]), rows, noEofOld: false, noEofNew: false },
+      });
+    });
+    const shown = symbolNoteLines(
+      parts,
+      notes.filter((note) => note.filePath === filePath)
+    );
+    placed.push(...shown.keys());
+  }
+  return placed;
 }

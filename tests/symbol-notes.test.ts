@@ -10,6 +10,7 @@ import { setBinaryOverride } from '../lib/providers/shared';
 import {
   fileSymbolCandidates,
   parseSymbolNotes,
+  placedSymbolNotes,
   reuseSymbolNotes,
   shownSymbolNotes,
   SYMBOL_NOTES_SCHEMA,
@@ -511,5 +512,163 @@ void test('Claude: a structured answer reported only as the StructuredOutput cal
   assert.deepEqual(
     parseSymbolNotes(JSON.parse(text), candidates).map((n) => n.does),
     ['Does s1 (schema).', undefined, 'Does s3 (schema).']
+  );
+});
+
+void test('definitions that share a name pair by place: a getter and setter, overloads, a deleted overload', () => {
+  // Two accessors named `value`: only the setter changes. The getter is no candidate, and nothing is called deleted.
+  const accessors = (setter: string) =>
+    `class Box {\n  get value() {\n    return this.v;\n  }\n  set value(next) {\n${setter}\n  }\n}\n`;
+  const before = accessors('    this.v = next;');
+  const afterText = accessors('    this.v = next;\n    this.changed = true;');
+  const defs = (setterEnd: number) => [
+    def('class', 'Box', 1, setterEnd + 1),
+    def('method', 'value', 2, 4),
+    def('method', 'value', 5, setterEnd),
+  ];
+  const pairs = fileSymbolCandidates({
+    filePath: 'src/box.ts',
+    status: 'modified',
+    before: { text: before, definitions: defs(7) },
+    after: { text: afterText, definitions: defs(8) },
+    hunks: hunksOf(before, afterText),
+  });
+  assert.deepEqual(
+    pairs.map(({ name, change, start, end }) => ({ name, change, start, end })),
+    [{ name: 'Box.value', change: 'modified', start: 5, end: 8 }]
+  );
+  assert.ok(
+    pairs[0].before?.includes('set value') && pairs[0].after?.includes('set value'),
+    'the setter pairs with the setter'
+  );
+
+  // Overloads `run`: the second is removed, the first stays as it was.
+  const overloads = 'function run(a: string) {\n  return a;\n}\n\nfunction run(a: number) {\n  return a * 2;\n}\n';
+  const kept = 'function run(a: string) {\n  return a;\n}\n';
+  const deleted = fileSymbolCandidates({
+    filePath: 'src/run.ts',
+    status: 'modified',
+    before: { text: overloads, definitions: [def('function', 'run', 1, 3), def('function', 'run', 5, 7)] },
+    after: { text: kept, definitions: [def('function', 'run', 1, 3)] },
+    hunks: hunksOf(overloads, kept),
+  });
+  assert.deepEqual(
+    deleted.map(({ name, change, side, start }) => ({ name, change, side, start })),
+    [{ name: 'run', change: 'deleted', side: 'before', start: 5 }],
+    'the deleted overload is not hidden by the one that stays'
+  );
+});
+
+void test('a class whose only change is a removed field outside its methods is a candidate', () => {
+  const before = 'class Store {\n  items = [];\n  limit = 10;\n  save() {\n    return 1;\n  }\n}\n';
+  const afterText = 'class Store {\n  items = [];\n  save() {\n    return 1;\n  }\n}\n';
+  const candidates = fileSymbolCandidates({
+    filePath: 'src/store.ts',
+    status: 'modified',
+    before: { text: before, definitions: [def('class', 'Store', 1, 7), def('method', 'save', 4, 6)] },
+    after: { text: afterText, definitions: [def('class', 'Store', 1, 6), def('method', 'save', 3, 5)] },
+    hunks: hunksOf(before, afterText),
+  });
+  assert.deepEqual(
+    candidates.map(({ name, change }) => ({ name, change })),
+    [{ name: 'Store', change: 'modified' }]
+  );
+});
+
+void test('when a symbol’s signature changed, its note goes above the old signature, not between old and new', () => {
+  const note = { side: 'after' as const, start: 7, end: 11 };
+  const signature = hunk('h0', 5, 5, [
+    [' ', 'items'],
+    [' ', ''],
+    ['-', 'save(item) {'],
+    ['+', 'save(item, force) {'],
+    [' ', 'push'],
+  ]);
+  assert.deepEqual([...symbolNoteLines([signature], [note]).values()], [{ side: 'after', line: 6 }]);
+  // The old signature heads the hunk: so does the note.
+  const top = hunk('h1', 7, 7, [
+    ['-', 'save(item) {'],
+    ['+', 'save(item, force) {'],
+    [' ', 'push'],
+  ]);
+  assert.deepEqual([...symbolNoteLines([top], [note]).values()], [{ hunk: 'h1' }]);
+  // Split: the note sits under the new side's row before the symbol.
+  assert.deepEqual([...symbolNoteLines([signature], [note], true).values()], [{ side: 'after', line: 6 }]);
+});
+
+void test('the prompt keeps code rows that look like patch headers and escapes what could end a tag', () => {
+  const symbol: SymbolCandidate = {
+    key: 'k',
+    filePath: 'src/"odd".ts',
+    kind: 'function',
+    name: 'a<b>',
+    change: 'modified',
+    side: 'after',
+    start: 1,
+    end: 4,
+    before: 'function f() {\n-- old comment\n++ counter\n}',
+    after: 'function f() {\n  return "</symbol>";\n}',
+    changedLines: 3,
+  };
+  const prompt = symbolNotesPrompt([symbol]);
+  assert.match(prompt, /path="src\/&quot;odd&quot;\.ts" kind="function" name="a&lt;b&gt;"/);
+  assert.match(prompt, /\n--- old comment\n-\+\+ counter\n/, 'removed rows that start with -- or ++ stay');
+  assert.match(prompt, /return "&lt;\/symbol>";/);
+  assert.equal(prompt.match(/<\/symbol>/g)?.length, 1, 'the code cannot close the symbol');
+});
+
+void test('a section offers the checkbox only for notes its hunks place', () => {
+  const notes = [
+    { filePath: 'a.ts', side: 'after' as const, start: 7, end: 11 },
+    { filePath: 'a.ts', side: 'after' as const, start: 40, end: 50 },
+  ];
+  const hunks = [{ filePath: 'a.ts', hunkHeader: '@@ -7,2 +7,3 @@', content: ' save() {\n+  check();\n   push();' }];
+  assert.deepEqual(placedSymbolNotes(notes, hunks), [notes[0]]);
+  assert.deepEqual(placedSymbolNotes(notes, [{ ...hunks[0], filePath: 'b.ts' }]), []);
+});
+
+void test('Claude: a structured run that ends in an error falls back to plain JSON, whatever it called before', async () => {
+  const candidates = fileSymbolCandidates({ ...storeFile(), filePath: 'src/schema-error.ts' });
+  const notes = await generateSymbolNotes({ ...request((options) => claudeProvider.generate(options)), candidates });
+  assert.deepEqual(
+    notes.map((n) => n.does),
+    ['Does s1 (plain).', undefined, 'Does s3 (plain).']
+  );
+});
+
+void test('stopping early keeps the finished batches and cancels the rest, without failing', async () => {
+  const stop = new AbortController();
+  const many: SymbolCandidate[] = Array.from({ length: 40 }, (_, i) => ({
+    key: `k${i}`,
+    filePath: `f${i}.ts`,
+    kind: 'function',
+    name: `f${i}`,
+    change: 'added',
+    side: 'after',
+    start: 1,
+    end: 5,
+    after: 'x',
+    changedLines: 1,
+  }));
+  let calls = 0;
+  const notes = await generateSymbolNotes({
+    candidates: many,
+    model: 'claude-opus-5-5',
+    stop: stop.signal,
+    generate: (options) => {
+      calls++;
+      if (calls === 1)
+        return Promise.resolve(JSON.stringify({ notes: [{ id: 's1', skip: false, does: 'First.', changed: null }] }));
+      // The rest wait until stopped, as a slow model would.
+      stop.abort();
+      return new Promise((_, reject) => {
+        if (options.signal?.aborted) reject(Error('GNOSIS_CANCELLED'));
+        else options.signal?.addEventListener('abort', () => reject(Error('GNOSIS_CANCELLED')));
+      });
+    },
+  });
+  assert.deepEqual(
+    notes.map((n) => n.does),
+    ['First.']
   );
 });

@@ -12,6 +12,12 @@ if (stdin.includes('<symbol id=')) {
     process.stderr.write("error: unknown option '--json-schema'\n");
     process.exit(1);
   }
+  // A structured run that fails after a StructuredOutput call: the error result, not the call, is the answer.
+  if (schema && stdin.includes('schema-error')) {
+    process.stdout.write(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'partial', name: 'StructuredOutput', input: { notes: [] } }] } }) + '\n');
+    process.stdout.write(JSON.stringify({ type: 'result', is_error: true, result: 'Structured output failed validation' }) + '\n');
+    process.exit(1);
+  }
   const how = schema ? 'schema' : 'plain';
   const notes = [...stdin.matchAll(/<symbol id="(s\d+)"[^>]*change="(\w+)"/g)].map(([, id, change], index) =>
     index === 1
