@@ -30,6 +30,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 240; i++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 50));
     }
     throw Error('Timed out: ' + code + '\n' + (await js<string>('document.body.innerText.slice(-3500)')));
@@ -67,6 +68,7 @@ void app.whenReady().then(async () => {
       const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
       if (done) return;
       if (i >= 400) throw Error(`The page did not settle at ${w}×${h}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 40));
     }
   };

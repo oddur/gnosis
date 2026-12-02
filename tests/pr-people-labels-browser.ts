@@ -37,6 +37,7 @@ void app.whenReady().then(async () => {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(25);
     }
     throw Error(`Timed out: ${code}\n${await state()}`);

@@ -42,6 +42,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 300) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
@@ -232,6 +233,7 @@ void app.whenReady().then(async () => {
         if (now && now === last)
           return JSON.parse(now) as { lines: number; gap: number; bottom: number; left: number; right: number; row: number };
         last = now;
+        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
         await sleep(40);
       }
       throw Error(`${path}: "${note}" never settled above "${line}"`);
@@ -434,6 +436,7 @@ void app.whenReady().then(async () => {
     for (let i = 0; i < 240; i++) {
       large = (await stats()).prs.find((pr) => pr.families.some((f) => f.files >= 50));
       if (large?.families.every((f) => f.state === 'matched' || f.state === 'incomplete')) break;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(250);
     }
     const matchedAfter = Date.now() - started;

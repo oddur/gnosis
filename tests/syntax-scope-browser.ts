@@ -56,6 +56,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 250) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
@@ -130,6 +131,7 @@ void app.whenReady().then(async () => {
       const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
       if (done) break;
       if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 40));
     }
     await settle();
@@ -367,6 +369,7 @@ void app.whenReady().then(async () => {
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];
       window.blockPrepare=true;window.latency=${latency};
       const large=p=>p.startsWith('src/large/');
+      // timing-ok: latency (simulated read latency that no check waits on)
       const slow=async read=>{await new Promise(r=>setTimeout(r,window.latency*(0.5+Math.random())));return read()};
       for(const name of ['getPrChangeFile','getPrChangeFileAfter']){const read=window.electronAPI[name];window.electronAPI[name]=async(r,...rest)=>{
         if(!large(r.path))return read(r,...rest);
@@ -374,6 +377,7 @@ void app.whenReady().then(async () => {
         return slow(()=>read(r,...rest))}}
       window.treeClick=async name=>{const item=()=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name);
         const first=window.deepAll('[role=treeitem]')[0];let box=first?.parentElement;while(box&&box.scrollHeight<=box.clientHeight)box=box.parentElement;
+        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
         if(box)box.scrollTop=0;for(let i=0;i<80&&!item()&&box;i++){box.scrollTop+=200;await new Promise(r=>requestAnimationFrame(r))}
         const target=item();if(!target)throw Error('Missing tree item '+name);window.clickAt=performance.now();target.click()};
       // Each large file's first frame with parsed breadcrumbs, and whether it ever showed Loading structure….
@@ -903,6 +907,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{const s=window.stream();const row=window.stickyRow('src/sticky.ts');
       window.__flips=0;window.__flipWatch=new MutationObserver(l=>window.__flips+=l.length);window.__flipWatch.observe(row,{subtree:true,attributeFilter:['data-stuck']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
+      // timing-ok: measure (frames a performance measurement counts)
       for(let i=0;i<150;i++){s.scrollTop+=40;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
       deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
     // The pins and lets-go the scroll's last frames make count too.
@@ -963,6 +968,7 @@ void app.whenReady().then(async () => {
       window.releaseReads=()=>{window.holdReads=false;for(const go of window.heldReads.splice(0))go()};
       const slow=async(read,entry,mode)=>{window.readModes.push({path:entry.path,mode});
         window.inflight++;window.maxInflight=Math.max(window.maxInflight,window.inflight);
+        // timing-ok: latency (simulated read latency that no check waits on)
         try{if(window.holdReads===entry.path)await new Promise(r=>window.heldReads.push(r));await new Promise(r=>setTimeout(r,120));
           if((window.failNext[entry.path]??0)>0){window.failNext[entry.path]--;window.lazyReads.splice(window.lazyReads.indexOf(entry),1);
             window.failedReads.push({...entry,at:performance.now()});throw Error('Request timed out')}
@@ -979,6 +985,7 @@ void app.whenReady().then(async () => {
       // The file tree is virtualized: scroll it until the file shows, then select it.
       window.treeClick=async name=>{const item=()=>window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===name);
         const first=window.deepAll('[role=treeitem]')[0];let box=first?.parentElement;while(box&&box.scrollHeight<=box.clientHeight)box=box.parentElement;
+        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
         if(box)box.scrollTop=0;for(let i=0;i<60&&!item()&&box;i++){box.scrollTop+=200;await new Promise(r=>requestAnimationFrame(r))}
         const target=item();if(!target)throw Error('Missing tree item '+name);target.click()};
       void 0;`);
@@ -1313,6 +1320,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{const s=window.stream();const section=window.stickyRow('src/span.ts').querySelector('.diff-hunk');
       const h=section.querySelector('[data-hunk-header]');window.__places=0;window.__placeWatch=new MutationObserver(l=>window.__places+=l.length);window.__placeWatch.observe(h,{attributeFilter:['data-live-key']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
+      // timing-ok: measure (frames a performance measurement counts)
       for(let i=0;i<120;i++){s.scrollTop+=20;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
       deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
     // The place the header names after the last frame counts too.

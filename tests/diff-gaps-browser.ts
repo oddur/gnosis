@@ -69,6 +69,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 250) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
@@ -104,6 +105,7 @@ void app.whenReady().then(async () => {
       throw Error(`The page never had the click on ${expression} at ${x},${y}: ${String(error)}`);
     });
   };
+  // timing-ok: measure (frames a performance measurement counts)
   const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   /**
    * No stale-diff refresh waits for its debounce or runs, and the stream has drawn what the last one read: a refresh
@@ -266,6 +268,7 @@ void app.whenReady().then(async () => {
     for (;;) {
       const tree = await accessibleTree();
       if (ready(tree) || Date.now() > deadline) return tree;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(100);
     }
   };
@@ -373,6 +376,7 @@ void app.whenReady().then(async () => {
       // Queue preparation reads both sides in the background, which would leave nothing for a reveal to read. It is
       // refused for the gap file, so every read of it below is one the reader causes.
       {const read=window.electronAPI.getPrChangeFile;window.electronAPI.getPrChangeFile=async(r,...rest)=>{if(rest[0]&&r.path==='src/gaps.ts')throw Error('Not prepared in this suite');if(!rest[0])window.reads.push(r.path);return read(r,...rest)};}
+      // timing-ok: latency (simulated read latency that no check waits on)
       if(window.electronAPI.getPrChangeFileAfter){const read=window.electronAPI.getPrChangeFileAfter;window.electronAPI.getPrChangeFileAfter=async(r,...rest)=>{window.afterReads.push(r.path);await new Promise(x=>setTimeout(x,150));return read(r,...rest)};}
       void 0;`);
     // This suite checks that reveals read the after side. Code structure would load it as soon as a file shows (#393,
@@ -613,6 +617,7 @@ void app.whenReady().then(async () => {
       {const read=window.electronAPI.getPrChangeFileAfter;window.electronAPI.getPrChangeFileAfter=async(r,...rest)=>{
         const side=await read(r,...rest);if(!stale(r.path))return side;
         const n=window.staleReads.filter(x=>x.path===r.path).length;window.staleReads.push({path:r.path,mode:rest[0]??false});
+        // timing-ok: latency (simulated read latency that no check waits on)
         await new Promise(x=>setTimeout(x,150));
         return r.path==='src/stale-b.ts'||n===0?{...side,content:side.content.replace('export const g48 = 48;','export const g48 = 4800;')}:side}}
       {const read=window.electronAPI.getPrChanges;window.electronAPI.getPrChanges=(url,refresh,options)=>{if(refresh)window.changeReads.push({view:!!options?.view,recheck:options?.recheck?.paths??null});return read(url,refresh,options)};}

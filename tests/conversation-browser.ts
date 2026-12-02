@@ -24,6 +24,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let n = 0; n < 300; n++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timeout: ${code}\n${errors.join('\n')}\n${await js<string>('document.body.innerText.slice(-3000)')}`);

@@ -27,6 +27,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 200) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(50);
     }
     throw Error(`Timed out: ${expression}`);

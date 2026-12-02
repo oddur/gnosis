@@ -12,6 +12,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let i = 0; i < 160; i++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 25));
     }
     throw Error(`Timed out: ${code}`);
@@ -45,6 +46,7 @@ void app.whenReady().then(async () => {
       window.adjacentSelection={url:list.url,prBaseSha:list.metadata.baseSha,prHeadSha:list.metadata.headSha,firstSha:'d'.repeat(40),lastSha:'d'.repeat(40)};
     })()`);
     await js(
+      // timing-ok: latency (simulated read latency that no check waits on)
       `window.compareReads=[];window.fileReads=[];window.readsDone=0;const compare=window.electronAPI.getCommitComparison,file=window.electronAPI.getPrChangeFile;window.electronAPI.getCommitComparison=async(...args)=>{window.compareReads.push(args);try{await new Promise(r=>setTimeout(r,250));return await compare(...args)}finally{window.readsDone++}};window.electronAPI.getPrChangeFile=async(...args)=>{window.fileReads.push(args);try{await new Promise(r=>setTimeout(r,250));return await file(...args)}finally{window.readsDone++}};
       window.loadingShown=false;new MutationObserver(()=>{if(document.querySelector('.commit-stream-row[data-active=true] .changes-loading'))window.loadingShown=true}).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-active']});window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];void 0;`
     );

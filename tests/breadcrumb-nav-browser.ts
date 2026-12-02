@@ -49,6 +49,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 250) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timed out: ${expression}\n${errors.join('\n')}`);
@@ -92,6 +93,7 @@ void app.whenReady().then(async () => {
       const done = await js<boolean>(`import('/lib/resize-activity.ts').then(m=>{const r=m.lastResize();return innerWidth===${w}&&innerHeight===${h}&&(${!moved}||(!!r&&r.width===${w}&&r.height===${h}))&&!m.isResizing()})`);
       if (done) break;
       if (i >= 400) throw Error(`The page did not settle at ${w}×${h}: ${await js<string>('JSON.stringify([innerWidth,innerHeight])')}`);
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((r) => setTimeout(r, 40));
     }
     await settle();
@@ -964,6 +966,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{const s=window.q('${STREAM}');const section=window.q(${JSON.stringify(far)}).querySelector('.diff-hunk');
       const h=section.querySelector('[data-hunk-header]');window.__places=0;window.__placeWatch=new MutationObserver(l=>window.__places+=l.length);window.__placeWatch.observe(h,{attributeFilter:['data-live-key']});
       window.__longTasks=[];const deltas=[];let last=performance.now();
+      // timing-ok: measure (frames a performance measurement counts)
       for(let i=0;i<120;i++){s.scrollTop+=20;await new Promise(r=>requestAnimationFrame(r));const now=performance.now();deltas.push(now-last);last=now}
       deltas.sort((a,b)=>a-b);window.__scrollRun={frames:deltas.length,p50:Math.round(deltas[deltas.length>>1]*10)/10,max:Math.round(deltas.at(-1)*10)/10}})()`);
     // The place the header names after the last frame counts too.

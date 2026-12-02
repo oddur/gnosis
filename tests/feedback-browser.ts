@@ -27,6 +27,7 @@ void app.whenReady().then(async () => {
   const wait = async (code: string) => {
     for (let n = 0; n < 300; n++) {
       if (await js(code)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     throw Error(`Timeout: ${code}\n${errors.join('\n')}\n${await js<string>('document.body.innerText.slice(-6000)')}`);
@@ -108,6 +109,7 @@ void app.whenReady().then(async () => {
     );
     // Opening the tab reads nothing by itself: only what stays on screen for a moment becomes read.
     assert.match(await js<string>("document.querySelector('.feedback-filters').textContent"), /Unread 9/, 'Opening the tab must not read all conversations');
+    // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
     await js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');for(let i=0;i<60&&!document.querySelector('.feedback-entry[data-feedback-id]');i++){t.scrollTop+=300;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))}document.querySelector('.feedback-entry[data-feedback-id]')?.scrollIntoView({block:'start'})})()`);
     // What stays on screen for READ_DWELL_MS (components/PrFeedbackView.tsx) becomes read; a busy runner runs that timer
     // late, so the count is waited for rather than read after a fixed sleep.

@@ -17,6 +17,7 @@ void app.whenReady().then(async () => {
   const wait = async (condition: string) => {
     for (let i = 0; i < 200; i++) {
       if (await js(condition)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await new Promise((resolve) => setTimeout(resolve, 75));
     }
     throw new Error(`Timed out: ${condition}`);

@@ -71,6 +71,7 @@ void app.whenReady().then(async () => {
   const wait = async (expression: string, tries = 400) => {
     for (let i = 0; i < tries; i++) {
       if (await js(expression)) return;
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(40);
     }
     const page = await js<string>("JSON.stringify({tabs:[...document.querySelectorAll('[role=tab]')].map(t=>t.textContent.trim()+':'+t.getAttribute('aria-selected')+':'+!!t.closest('[data-workspace-active=true]')),text:(document.querySelector('[data-workspace-active=true]')??document.body).innerText.slice(0,400)})");
@@ -132,6 +133,7 @@ void app.whenReady().then(async () => {
       };
       let heap = { usedSize: await used() };
       for (let pass = 0; pass < 8; pass++) {
+        // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
         await sleep(400);
         const next = await used();
         const settled = heap.usedSize - next < 1e6;
@@ -323,6 +325,7 @@ void app.whenReady().then(async () => {
       (closedTries.length < CLOSED_MIN_TRIES || closed.heapMB - baseline.heapMB >= CLOSED_OVER_BASELINE_MB) &&
       closedTries.length < CLOSED_TRIES
     ) {
+      // timing-ok: poll (the interval of a loop that re-checks a condition until it holds)
       await sleep(3000);
       const again = await measure();
       closedTries.push(again.heapMB);
