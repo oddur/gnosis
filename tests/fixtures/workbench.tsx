@@ -1416,7 +1416,12 @@ if (new URLSearchParams(location.search).has('symbol-links')) {
   const listReviews = mocks.listReviews;
   const loadReview = mocks.loadReview;
   const getReviewThreads = mocks.getReviewThreads;
+  const getPrChanges = mocks.getPrChanges;
   Object.assign(mocks, {
+    // src/new.ts and src/old.ts come without a patch, as GitHub sends a diff too large to show: their symbols are never
+    // known, so no bare name would link (fail closed). This scenario leaves them out.
+    getPrChanges: (prUrl: string) =>
+      getPrChanges(prUrl).then((changes) => ({ ...changes, files: changes.files.filter((file) => file.path !== 'src/new.ts' && file.path !== 'src/old.ts') })),
     listReviews: async () => [...(await listReviews()), entry],
     loadReview: (id: string) => (id === entry.id ? Promise.resolve(explained) : loadReview(id)),
     getReviewThreads: (prUrl: string) =>

@@ -15,6 +15,7 @@ import {
 } from './ui/dropdown-menu';
 import { LoadingState } from './LoadingState';
 import { SymbolLinkProvider } from './SymbolLink';
+import type { SymbolLinkTarget } from '../lib/symbol-links';
 import { PrChangesView } from './PrChangesView';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { worktreeLabel, worktreeStates, worktreeSummary, type LocalWorkSnapshot } from '../lib/local-work';
@@ -338,7 +339,8 @@ export function LocalWorkspace({
   useEffect(() => {
     if (symbolJump) setSymbolJump(undefined);
   }, [symbolJump]);
-  const initialFile = symbolJump && symbolJump.snapshot === shown ? symbolJump.file : explanationFile;
+  const symbolFile = symbolJump && symbolJump.snapshot === shown ? symbolJump.file : undefined;
+  const initialFile = symbolFile ?? explanationFile;
   useEffect(() => {
     if (!explainedLocal) {
       setChangedFiles(0);
@@ -609,7 +611,7 @@ export function LocalWorkspace({
           preferences={preferences}
           local={{ snapshot: shown }}
           toolbar={toolbar}
-          initialFile={embedded ? undefined : initialFile}
+          initialFile={embedded ? symbolFile : initialFile}
         />
       ) : error ? (
         <div className="changes-empty" role="alert">
@@ -624,24 +626,26 @@ export function LocalWorkspace({
       ) : null}
     </div>
   );
+  // Symbol links in this worktree's Changes, embedded in a PR view too: the worktree's own scope owns what its Changes
+  // publishes (components/SymbolLink.tsx).
+  const openSymbol = (link: SymbolLinkTarget) => {
+    // The explanation's file, if one is waiting, gives way: it would apply again once this is cleared.
+    setJump(undefined);
+    setSymbolJump({ snapshot: shown, file: { url: link.url, path: link.path, item: link.id } });
+    openTab('changes');
+  };
   if (embedded)
     return (
-      <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
-        {notices}
-        {body}
-      </div>
+      <SymbolLinkProvider scope={subject?.id ?? url} open={openSymbol}>
+        <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
+          {notices}
+          {body}
+        </div>
+      </SymbolLinkProvider>
     );
 
   return (
-    <SymbolLinkProvider
-      scope={subject?.id ?? url}
-      open={(link) => {
-        // The explanation's file, if one is waiting, gives way: it would apply again once this is cleared.
-        setJump(undefined);
-        setSymbolJump({ snapshot: shown, file: { url: link.url, path: link.path, item: link.id } });
-        openTab('changes');
-      }}
-    >
+    <SymbolLinkProvider scope={subject?.id ?? url} open={openSymbol}>
     <main className="pr-summary-page showing-changes local-workspace" data-local-workspace={target.path}>
       <div className="pr-summary-toolbar">
         <div className="pr-summary-toolbar-inner">

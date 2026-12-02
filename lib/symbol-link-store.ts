@@ -7,19 +7,30 @@ import type { SymbolLinkFile } from './symbol-links';
  * Markdown renderers import it.
  *
  * A source outlives the Changes view that published it: hidden in an <Activity> (another tab), Changes runs its effect
- * cleanups, but its files stay right and the other tabs keep linking. The subject's scope withdraws it when the PR view
- * itself goes (components/SymbolLink.tsx `SymbolLinkProvider`); a Changes shown again publishes anew.
+ * cleanups, but its files stay right and the other tabs keep linking. The subject's scope (components/SymbolLink.tsx
+ * `SymbolLinkProvider`) withdraws it when the PR view's effects clean up, and revives it when they run again: an outer
+ * <Activity> (an app tab) that hides and shows the PR view brings its links back, though Changes, hidden in its own tab,
+ * publishes nothing then. A withdrawn source waits, without its watch, among the last few (`DORMANT`).
  */
 export interface SymbolLinkSnapshot {
   files: readonly SymbolLinkFile[];
   /** Every changed file of the subject is in `files`, or known to list no symbols. */
   complete: boolean;
+  /**
+   * Every changed file of the subject, read or not, by path: a name with its file links before the rest are read only
+   * when exactly one of them has that path (lib/symbol-links.ts). Without it, such a name waits for `complete`.
+   */
+  paths?: readonly string[];
 }
 interface Source {
   read: () => SymbolLinkSnapshot;
+  watch: (changed: () => void) => () => void;
   stopWatch: () => void;
 }
 const sources = new Map<string, Source>();
+/** Withdrawn sources a scope can revive, oldest first. */
+const dormant = new Map<string, Source>();
+const DORMANT = 16;
 const versions = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 const EMPTY: SymbolLinkSnapshot = { files: [], complete: false };
@@ -28,6 +39,14 @@ const notify = (scope: string) => {
   versions.set(scope, (versions.get(scope) ?? 0) + 1);
   for (const listener of listeners.get(scope) ?? []) listener();
 };
+
+function start(scope: string, source: Source) {
+  sources.set(scope, source);
+  source.stopWatch = source.watch(() => {
+    if (sources.get(scope) === source) notify(scope);
+  });
+  notify(scope);
+}
 
 /**
  * Publishes a subject's files, replacing what was there. `watch` calls its argument when more symbols are known, and
@@ -39,21 +58,32 @@ export function publishSymbolLinks(
   watch: (changed: () => void) => () => void
 ) {
   sources.get(scope)?.stopWatch();
-  const source: Source = { read, stopWatch: () => {} };
-  sources.set(scope, source);
-  source.stopWatch = watch(() => {
-    if (sources.get(scope) === source) notify(scope);
-  });
-  notify(scope);
+  dormant.delete(scope);
+  start(scope, { read, watch, stopWatch: () => {} });
 }
 
-/** The subject's view is gone: its links go with it. */
+/** The subject's view is hidden or gone: its links go with it, and its source waits to be revived. */
 export function withdrawSymbolLinks(scope: string) {
   const source = sources.get(scope);
   if (!source) return;
   source.stopWatch();
   sources.delete(scope);
+  dormant.delete(scope);
+  dormant.set(scope, source);
+  for (const key of dormant.keys()) {
+    if (dormant.size <= DORMANT) break;
+    dormant.delete(key);
+  }
   notify(scope);
+  if (!listeners.has(scope)) versions.delete(scope);
+}
+
+/** The subject's view shows again: what it last published links again, unless something newer is published. */
+export function reviveSymbolLinks(scope: string) {
+  const source = dormant.get(scope);
+  if (!source || sources.has(scope)) return;
+  dormant.delete(scope);
+  start(scope, source);
 }
 
 /** What a source reads changed (new entries, settings): its links are worked out again. */
@@ -67,7 +97,9 @@ export function subscribeSymbolLinks(scope: string, listener: () => void): () =>
   set.add(listener);
   return () => {
     set.delete(listener);
-    if (!set.size) listeners.delete(scope);
+    if (set.size) return;
+    listeners.delete(scope);
+    if (!sources.has(scope)) versions.delete(scope);
   };
 }
 
