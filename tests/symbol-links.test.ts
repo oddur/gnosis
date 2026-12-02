@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { withChatSymbols } from '../lib/chat-citations';
 import { explanationSection } from '../lib/symbol-link-sections';
-import { publishSymbolLinks, symbolLinkFiles, withdrawSymbolLinks } from '../lib/symbol-link-store';
+import { publishSymbolLinks, reviveSymbolLinks, symbolLinkFiles, symbolLinksVersion, withdrawSymbolLinks } from '../lib/symbol-link-store';
 import type { ReviewGuide } from '../lib/types';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
@@ -127,22 +127,34 @@ void test('chat answers: inline code that reads as a name becomes a symbol islan
   assert.equal(withChatSymbols('No code here.'), 'No code here.');
 });
 
-void test('fail closed while some changed files are not read: only a name with its file links', () => {
-  const partial = createSymbolResolver([store, queue], false);
+void test('fail closed while some changed files are not read: only a name with its one file links', () => {
+  const paths = ['src/store.ts', 'src/queue.ts', 'src/unread.ts'];
+  const partial = createSymbolResolver([store, queue], false, paths);
   assert.equal(partial.resolve('added'), undefined, 'A file not read yet could define added too');
   assert.equal(partial.resolve('Store.flush'), undefined, 'An owner does not say which file');
   assert.equal(partial.resolve('store.ts:added')?.id, 'function:added', 'A file and name are unique within that file');
   assert.equal(partial.resolve('store.ts:load')?.path, 'src/store.ts');
+  assert.equal(partial.resolve('unread.ts:load'), undefined, 'The file it names is not read yet');
   assert.notEqual(partial.signature, links.signature, 'Becoming complete changes what resolves');
+  // The path must name exactly one changed file of the PR, read or not.
+  const twice = createSymbolResolver([store, queue], false, [...paths, 'lib/store.ts']);
+  assert.equal(twice.resolve('store.ts:added'), undefined, 'store.ts names two changed files');
+  assert.equal(twice.resolve('src/store.ts:added')?.id, 'function:added');
+  assert.equal(createSymbolResolver([store, queue], false).resolve('store.ts:added'), undefined, 'Without the list of changed files');
 });
 
-void test('a hunk side with no lines covers nothing on that side', () => {
-  const slides = [{ slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -5,0 +6,2 @@' }] }];
+void test('a side with no lines: nothing for an added or deleted file, its one line inside a file', () => {
   const same = (path: string) => path === 'src/store.ts';
-  assert.equal(coveringSection(slides, { side: 'before', start: 5, end: 5 }, same), undefined, 'An insertion shows no old line');
-  assert.deepEqual(coveringSection(slides, { side: 'after', start: 6, end: 9 }, same), { section: 1, filePath: 'src/store.ts', line: 6 });
   const added = [{ slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -0,0 +1,3 @@' }] }];
-  assert.equal(coveringSection(added, { side: 'before', start: 1, end: 1 }, same), undefined);
+  assert.equal(coveringSection(added, { side: 'before', start: 1, end: 1 }, same), undefined, 'An added file has no old side');
+  const deleted = [{ slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -1,3 +0,0 @@' }] }];
+  assert.equal(coveringSection(deleted, { side: 'after', start: 1, end: 1 }, same), undefined, 'A deleted file has no new side');
+  // A zero-context deletion inside a function that runs from line 5 to 12 on the new side: the hunk sits at line 9.
+  const deletion = [{ slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -10,2 +9,0 @@' }] }];
+  assert.deepEqual(coveringSection(deletion, { side: 'after', start: 5, end: 12 }, same), { section: 1, filePath: 'src/store.ts', line: 9 });
+  assert.equal(coveringSection(deletion, { side: 'after', start: 20, end: 30 }, same), undefined, 'A function further on');
+  const insertion = [{ slideNumber: 1, diffHunks: [{ filePath: 'src/store.ts', hunkHeader: '@@ -5,0 +6,2 @@' }] }];
+  assert.deepEqual(coveringSection(insertion, { side: 'before', start: 3, end: 8 }, same), { section: 1, filePath: 'src/store.ts', line: 5 });
 });
 
 void test('an explanation of another head shows no section for a symbol: the link opens Changes', () => {
@@ -171,6 +183,14 @@ void test("published files outlive the view's own cleanup until the scope withdr
   });
   assert.equal(watching, 1);
   assert.equal(symbolLinkFiles('scope-a').files.length, 2);
+  // Hidden (an app tab) and shown again: the scope revives what was published, with its watch.
+  withdrawSymbolLinks('scope-a');
+  assert.equal(symbolLinkFiles('scope-a').files.length, 0);
+  assert.equal(watching, 0);
+  reviveSymbolLinks('scope-a');
+  assert.equal(symbolLinkFiles('scope-a').files.length, 2);
+  assert.equal(watching, 1);
+  assert.ok(symbolLinksVersion('scope-a') > 0);
   withdrawSymbolLinks('scope-a');
   assert.equal(watching, 0);
   assert.deepEqual(symbolLinkFiles('scope-a'), { files: [], complete: false });
@@ -183,4 +203,16 @@ void test('chat: spans are read by backtick runs; double-backtick, escaped and l
   assert.equal(withChatSymbols('See [`flush`](https://example.com).'), 'See [`flush`](https://example.com).');
   assert.equal(withChatSymbols('`a` and `b`'), ':sym[a]{text="a"} and :sym[b]{text="b"}');
   assert.equal(withChatSymbols('Open `flush'), 'Open `flush', 'An unclosed span stays as written');
+  assert.equal(withChatSymbols('See [`flush`].\n\n[`flush`]: https://example.com'), 'See [`flush`].\n\n[`flush`]: https://example.com', 'A shortcut reference link');
+  assert.equal(withChatSymbols('See [`flush`] here.'), 'See [:sym[flush]{text="flush"}] here.', 'Brackets with no definition are text');
+  // A span that opens on one line of a paragraph and closes on the next: its text holds the line break, so it stays code.
+  assert.equal(withChatSymbols('A `long\nspan` then `flush`.'), 'A `long\nspan` then :sym[flush]{text="flush"}.');
+  assert.equal(withChatSymbols('Open ` here\n\n`flush` next'), 'Open ` here\n\n:sym[flush]{text="flush"} next', 'A paragraph ends an open run');
+});
+
+void test('a withdrawn scope with no listeners keeps no version', () => {
+  publishSymbolLinks('scope-b', () => ({ files: [], complete: true }), () => () => {});
+  assert.ok(symbolLinksVersion('scope-b') > 0);
+  withdrawSymbolLinks('scope-b');
+  assert.equal(symbolLinksVersion('scope-b'), 0);
 });

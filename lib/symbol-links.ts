@@ -142,10 +142,15 @@ const targetOf = ({ file, node }: Definition): SymbolLinkTarget => ({
 
 /**
  * A resolver over the changed definitions of `files`, by the unique-name rule. `complete`: every changed file of the
- * PR is among them, or known to list no symbols. Until then a name is unique only within a file a span names
- * (`store.ts:flush`); a bare or owner-qualified name could be defined again in a file not read yet, so it stays text.
+ * PR is among them, or known to list no symbols. Until then a bare or owner-qualified name could be defined again in a
+ * file not read yet, so it stays text; a name with its file (`store.ts:flush`) links only when that path matches
+ * exactly one of the PR's changed files, read or not (`paths`, every changed file's path), and that one is read.
  */
-export function createSymbolResolver(files: readonly SymbolLinkFile[], complete: boolean): SymbolResolver {
+export function createSymbolResolver(
+  files: readonly SymbolLinkFile[],
+  complete: boolean,
+  paths?: readonly string[]
+): SymbolResolver {
   const byName = new Map<string, Definition[]>();
   for (const file of files)
     for (const node of walk(file.nodes)) {
@@ -163,7 +168,7 @@ export function createSymbolResolver(files: readonly SymbolLinkFile[], complete:
         `${name}=${list.map((d) => `${d.file.key}\u0000${d.node.id}\u0000${d.node.definition.start}`).join('|')}`
     )
     .sort()
-    .concat(complete ? '@complete' : '@partial')
+    .concat(complete ? '@complete' : `@partial\u0000${paths?.join('\u0000') ?? ''}`)
     .join('\n');
   const cache = new Map<string, SymbolLinkTarget | undefined>();
   const resolveOne = (reference: SymbolReference): SymbolLinkTarget | undefined | null => {
@@ -171,7 +176,10 @@ export function createSymbolResolver(files: readonly SymbolLinkFile[], complete:
     if (reference.file) {
       const written = reference.file;
       // A file part no PR file has: this reading does not apply (`Store.flush#x` reads as a name instead).
-      if (!files.some((file) => pathMatches(file.path, written))) return null;
+      const matching = (paths ?? files.map((file) => file.path)).filter((path) => pathMatches(path, written));
+      if (!matching.length) return null;
+      // Not every file is read: the path must name one changed file, and the PR's list must say so.
+      if (!complete && (!paths || matching.length !== 1)) return undefined;
       found = found.filter((definition) => pathMatches(definition.file.path, written));
     } else if (!complete) return undefined;
     if (reference.owner) found = found.filter((definition) => definition.owner === reference.owner);
@@ -205,9 +213,10 @@ function hunkRange(header: string, side: 'after' | 'before'): { start: number; e
   const start = Number(side === 'after' ? match[3] : match[1]);
   const written = (side === 'after' ? match[4] : match[2]) as string | undefined;
   const count = written === undefined ? 1 : Number(written);
-  // A side with no lines (`-0,0` for an added file) shows nothing of it.
-  if (count === 0) return undefined;
-  return { start, end: start + count - 1 };
+  // A side with no lines: an added or deleted file (`-0,0`) shows nothing of it; inside a file (a pure insertion or a
+  // zero-context deletion) the hunk sits at its line, which counts as one.
+  if (count === 0 && start === 0) return undefined;
+  return { start, end: start + Math.max(count, 1) - 1 };
 }
 
 /**

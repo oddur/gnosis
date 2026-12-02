@@ -26,6 +26,8 @@ import { onMoves } from '../lib/moved-symbols-store';
 import { publishSymbolLinks, symbolLinksChanged } from '../lib/symbol-link-store';
 import type { SymbolLinkFile } from '../lib/symbol-links';
 import type { SymbolLinkSnapshot } from '../lib/symbol-link-store';
+import { treeSymbolLanguage } from '../lib/tree-symbols';
+import { syntaxLanguage } from '../lib/syntax-scope';
 import { MoveNavigation, type MoveTarget } from '../lib/use-moved-symbols';
 import type { QuietToggles } from '../lib/review-diff';
 import { useNoiseFilter, useQuietSummary } from '../lib/use-semantic-noise';
@@ -1231,17 +1233,23 @@ export function PrChangesView({
   // hides in another tab (its effects clean up then); the PR view's scope withdraws it (lib/symbol-link-store.ts).
   const linkFiles = useRef<() => SymbolLinkSnapshot>(() => ({ files: [], complete: false }));
   linkFiles.current = () => {
+    // Fail closed: a changed file in a language with symbols that is not read, or not readable (skipped as generated or
+    // turned off, too large, in LFS, a failed read), could define any name, so the list is not complete.
     let complete = !incomplete && entries.length > 0;
     const files = entries.flatMap((e): SymbolLinkFile[] => {
       const source = { fileKey: viewKey(e), snapshot: e.snapshot, file: e.file };
-      if (!treeSymbolsSupported(source, codeSettings)) return [];
+      const path = e.file.status === 'deleted' ? (e.file.previousPath ?? e.file.path) : e.file.path;
+      if (!treeSymbolsSupported(source, codeSettings)) {
+        if (treeSymbolLanguage(syntaxLanguage(path))) complete = false;
+        return [];
+      }
       const symbols = peekTreeSymbols(source, codeSettings, noiseFilter);
-      if (symbols.state === 'loading') complete = false;
+      if (symbols.state === 'loading' || (symbols.state === 'none' && symbols.reason !== 'No changed lines')) complete = false;
       return symbols.state === 'ready'
         ? [{ key: e.key, url: e.snapshot.url, path: e.file.path, headSha: e.snapshot.metadata.headSha, nodes: symbols.nodes }]
         : [];
     });
-    return { files, complete };
+    return { files, complete, paths: entries.map((e) => e.file.path) };
   };
   const linkScope = commit || combined ? undefined : subject.id;
   useEffect(() => {

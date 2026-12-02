@@ -638,6 +638,15 @@ void app.whenReady().then(async () => {
     await waitLinks(prose, 5);
     const proseCodes = await js<{ text: string; link: string | null }[]>(`window.symbolLinks(${JSON.stringify(prose)})`);
     assert.equal(proseCodes.find((c) => c.text === 'start')?.link, null, 'An ambiguous name stays code in the explanation too');
+    // Another app tab hides this PR view in its <Activity>, and its effects clean up; back on it, the links come back,
+    // though Changes is still hidden in its own tab and publishes nothing.
+    const tabs = await js<number>('document.querySelectorAll(".workspace-tab").length');
+    const own = await js<number>(`[...document.querySelectorAll('.workspace-tab-select')].findIndex(t=>t.getAttribute('aria-selected')==='true')`);
+    await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'t',metaKey:true,bubbles:true}))");
+    await wait(`document.querySelectorAll('.workspace-tab').length===${tabs + 1}`);
+    await js(`document.querySelectorAll('.workspace-tab-select')[${own}].click()`);
+    await wait(`document.querySelectorAll('.workspace-tab-select')[${own}].getAttribute('aria-selected')==='true'&&!!document.querySelector('.slide-prose')?.checkVisibility()`);
+    await waitLinks(prose, 5);
     await js(`window.clickSymbol(${JSON.stringify(prose)},'added')`);
     await wait("window.deepActiveLine().includes('export function added()')").catch(async (error: unknown) => {
       throw new Error(`${(error as Error).message}\nActive line: ${JSON.stringify(await js('window.deepActiveLine()').catch(() => 'unreadable'))}`);

@@ -12,6 +12,7 @@ import { NO_SYMBOLS, createSymbolResolver, type SymbolLinkTarget, type SymbolRes
 import {
   subscribeSymbolLinks,
   symbolLinkFiles,
+  reviveSymbolLinks,
   symbolLinksVersion,
   withdrawSymbolLinks,
 } from '../lib/symbol-link-store';
@@ -37,7 +38,7 @@ export const InLinkText = ({ children }: { children: ReactNode }) => (
 
 /**
  * The links of one review subject: what Changes published for `scope`, and `open` for a click. The scope owns what was
- * published: it lasts while the PR view does, whichever tab shows (lib/symbol-link-store.ts).
+ * published: it lasts while the PR view shows, whichever of its tabs does (lib/symbol-link-store.ts).
  */
 export function SymbolLinkProvider({
   scope,
@@ -52,12 +53,17 @@ export function SymbolLinkProvider({
     (listener) => subscribeSymbolLinks(scope, listener),
     () => symbolLinksVersion(scope)
   );
-  useEffect(() => () => withdrawSymbolLinks(scope), [scope]);
+  // Hidden (an app tab's <Activity>) or gone, the PR view's links go; shown again, they come back, though Changes may
+  // still be hidden in its own tab and publish nothing (lib/symbol-link-store.ts).
+  useEffect(() => {
+    reviveSymbolLinks(scope);
+    return () => withdrawSymbolLinks(scope);
+  }, [scope]);
   // A parse that lands without changing what resolves keeps the resolver, so no span renders again for it.
   const last = useRef<SymbolResolver>(NO_SYMBOLS);
   const resolver = useMemo(() => {
     const known = symbolLinkFiles(scope);
-    const next = createSymbolResolver(known.files, known.complete);
+    const next = createSymbolResolver(known.files, known.complete, known.paths);
     if (next.signature === last.current.signature) return last.current;
     last.current = next;
     return next;

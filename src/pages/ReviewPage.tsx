@@ -83,6 +83,11 @@ interface Props {
   onOpenChanges?: () => void;
   /** Opens one file, optionally at a line range, in the PR's Changes view. */
   onOpenChangesFile?: (target: ChangesFileTarget) => void;
+  /**
+   * A local explanation: whether the worktree's files changed since it was written (or it is not the newest). Its
+   * head stays the same through edits, so only `false` lets a symbol link find its section by lines.
+   */
+  localCodeChanged?: boolean;
   onBack: () => void;
   /** Opens a queue destination in this workspace; the title bar uses it for home, setup and account actions. */
   onNavigateHome?: (target: Extract<SearchDestination, { kind: 'home' }>) => void;
@@ -138,6 +143,7 @@ function ReviewPageContent({
   initialPreferences,
   onOpenChanges,
   onOpenChangesFile,
+  localCodeChanged,
   origin,
   onSelectReview,
 }: Props) {
@@ -546,6 +552,7 @@ function ReviewPageContent({
   // head, the outer scope opens it in Changes. Its comments and chat keep the outer scope: they open Changes.
   const outerSymbolLinks = useContext(SymbolLinkContext);
   const openSymbolHere = (target: SymbolLinkTarget) => {
+    if (isLocal && localCodeChanged !== false) return false;
     const found = explanationSection(review, target, readingSection.current || undefined);
     if (!found) return false;
     inspectCode(found.section, found.filePath, found.line, target.side === 'before' ? 'LEFT' : 'RIGHT');
