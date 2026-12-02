@@ -102,8 +102,11 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('#preload-amount-description').textContent"), /six files, failing job logs/);
     await saved("p.preloadAmount === 'eager'");
     await js("document.querySelector('#preload-budget').focus()");
+    // The first digit opens the list and moves focus to its search field; the next digit must go there.
     await press('1');
+    await wait("document.activeElement?.getAttribute('data-slot')==='combobox-input' && document.activeElement.value==='1'");
     await press('0');
+    await wait("document.activeElement?.value==='10'");
     await wait("[...document.querySelectorAll('[role=option]')].some(o=>o.textContent.startsWith('10%'))");
     await press('Enter');
     await wait("document.querySelector('#preload-budget').textContent.includes('10% of the hourly limit')");

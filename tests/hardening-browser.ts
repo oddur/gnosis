@@ -52,7 +52,7 @@ void app.whenReady().then(async () => {
       `(()=>{const el=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(el.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
   };
-  /** Counts mouse releases that reached the page; the app's pointerup and click handlers run in the same task. */
+  /** Counts pointer releases that reached the page (a prevented pointerdown suppresses mouseup); the app's handlers run in the same task. */
   const releases = () => js<number>('window.mouseReleases');
   const release = async (handle: { x: number; y: number }) => {
     const before = await releases();
@@ -191,7 +191,7 @@ void app.whenReady().then(async () => {
     // Electron's real mouse input exercises pointer capture; synthesized cancellation
     // and window blur verify that the following gesture still works.
     await js(
-      "document.body.style.cursor='crosshair';document.body.style.userSelect='text';document.addEventListener('pointerdown',e=>{if(e.isPrimary)window.lastPointer=e.pointerId});window.mouseReleases=0;window.addEventListener('mouseup',()=>{window.mouseReleases++},true)"
+      "document.body.style.cursor='crosshair';document.body.style.userSelect='text';document.addEventListener('pointerdown',e=>{if(e.isPrimary)window.lastPointer=e.pointerId});window.mouseReleases=0;window.addEventListener('pointerup',()=>{window.mouseReleases++},true)"
     );
     const handle = await js<{ x: number; y: number }>(
       `(()=>{const r=document.querySelector('[aria-label="Collapse chat panel"]').getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+30)}})()`

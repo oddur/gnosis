@@ -236,14 +236,30 @@ void app.whenReady().then(async () => {
       'the second scenario starts at 460'
     );
 
+    // The illustration frame runs in its own process, which the page's emulation does not reach (CI showed its
+    // matchMedia still false). Attach to the frame's target and emulate there too.
+    const frameSessions: string[] = [];
+    win.webContents.debugger.on('message', (_event, method: string, params: { sessionId?: string; targetInfo?: { type?: string } }) => {
+      if (method === 'Target.attachedToTarget' && params.targetInfo?.type === 'iframe' && params.sessionId)
+        frameSessions.push(params.sessionId);
+    });
     await within(
-      'Emulation.setEmulatedMedia reduce',
-      win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+      'Target.setAutoAttach',
+      win.webContents.debugger.sendCommand('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
       })
     );
+    const reduce = { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] };
+    await within('Emulation.setEmulatedMedia reduce', win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', reduce));
+    for (const session of frameSessions)
+      await within(
+        'Emulation.setEmulatedMedia reduce in the frame',
+        win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', reduce, session)
+      );
     // The frame reads the preference when it draws the next step.
-    await waitInner("matchMedia('(prefers-reduced-motion: reduce)').matches", (v) => v === true, 'the frame prefers reduced motion');
+    await waitInner("matchMedia('(prefers-reduced-motion: reduce)').matches", (v) => v === true, `the frame prefers reduced motion (frame sessions: ${frameSessions.length})`);
     const beforeReduced = await innerJs("document.querySelector('svg').outerHTML");
     await click('Next illustration step');
     // The step has drawn (it arrives by message), and drew without animating.

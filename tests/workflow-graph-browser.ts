@@ -43,7 +43,10 @@ void app
           "[...document.querySelectorAll('.workflow-canvas,.react-flow,.react-flow__viewport,.react-flow__node')].map(n=>({class:n.className,bounds:n.getBoundingClientRect().toJSON(),style:n.getAttribute('style')}))"
         )
       );
-      throw Error('Timed out: ' + code + '\n' + (await js('document.body.innerText')) + '\n' + errors.join('\n'));
+      const counts = await js<string>(
+        "JSON.stringify({renders:window.__renderCounts,counting:window.__countRenders,durations:[...document.querySelectorAll('[data-id] .workflow-job-duration')].map(e=>e.closest('[data-id]').dataset.id+'='+e.textContent)})"
+      );
+      throw Error('Timed out: ' + code + '\n' + counts + '\n' + (await js('document.body.innerText')) + '\n' + errors.join('\n'));
     };
     const click = (text: string) =>
       js(
@@ -495,10 +498,10 @@ void app
       await graphSettled();
       const durationBefore = await js<string>(runningDuration);
       await js('window.__renderCounts={};window.__countRenders=true');
-      // Counted over two ticks of the clock: the label changes twice.
-      await wait(`${runningDuration}!==${JSON.stringify(durationBefore)}`);
-      const durationAfterOne = await js<string>(runningDuration);
-      await wait(`${runningDuration}!==${JSON.stringify(durationAfterOne)}`);
+      // Counted over two ticks of the clock: the duration label has rendered twice and shows a new time.
+      await wait(
+        `(window.__renderCounts.WorkflowDuration??0)>=2 && /\\d+s$/.test(${runningDuration}) && ${runningDuration}!==${JSON.stringify(durationBefore)}`
+      );
       const tickRenders = await js<Partial<Record<string, number>>>(
         'window.__countRenders=false;window.__renderCounts'
       );

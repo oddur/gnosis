@@ -14,7 +14,11 @@ void app.whenReady().then(async () => {
     show: true,
     webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
   });
-  const js = <T = unknown>(code: string): Promise<T> => win.webContents.executeJavaScript(code) as Promise<T>;
+  // A script that throws only says "Script failed to execute"; name it.
+  const js = <T = unknown>(code: string): Promise<T> =>
+    (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => {
+      throw new Error(`${error instanceof Error ? error.message : String(error)}\nScript: ${code.slice(0, 400)}`);
+    });
   const wait = async (condition: string) => {
     for (let i = 0; i < 180; i++) {
       if (await js(condition)) return;
@@ -69,7 +73,8 @@ void app.whenReady().then(async () => {
     const cache = `document.querySelector('[data-entity-id="cache"]')?.dispatchEvent(new MouseEvent('click',{bubbles:true}))`;
     for (let i = 0; ; i++) {
       const inner = win.webContents.mainFrame.frames.find((f) => f.url === 'about:srcdoc');
-      if (inner) await inner.executeJavaScript(cache);
+      // A frame that is still loading may refuse the script; the loop tries again.
+      if (inner) await inner.executeJavaScript(cache).catch(() => undefined);
       if (await js("document.querySelector('.diagram-inspector h3')?.textContent==='Revision cache'")) break;
       if (i >= 180) await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Revision cache'");
       await new Promise((r) => setTimeout(r, 50));
