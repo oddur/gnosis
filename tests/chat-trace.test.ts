@@ -17,7 +17,9 @@ import {
   toolCallStep,
   traceCountText,
   traceLabel,
+  traceRows,
   type AgentToolCall,
+  type ChatTraceStep,
 } from '../lib/chat-trace';
 import { createClaudeEventHandler } from '../lib/providers/claude';
 import { createCodexEventHandler } from '../lib/providers/codex';
@@ -275,4 +277,45 @@ void test('Claude and Codex streams report tool results for the trace', () => {
     })
   );
   assert.deepEqual(codexResults, [{ id: 'c1', output: 'a.ts', isError: true }]);
+});
+
+void test('repeated context folds into one row with a count, in order of first appearance', () => {
+  const diff = (id: string, path: string, startLine: number, endLine: number): ChatTraceStep => ({
+    id,
+    source: 'context',
+    kind: 'diff',
+    label: path.slice(path.lastIndexOf('/') + 1),
+    path,
+    startLine,
+    endLine,
+    side: 'after',
+  });
+  const steps: ChatTraceStep[] = [
+    diff('a', 'src/domains.rs', 1, 129),
+    diff('b', 'src/catalog.rs', 1, 251),
+    diff('c', 'src/domains.rs', 1, 129),
+    // Same file, other lines: its own row.
+    diff('d', 'src/domains.rs', 130, 140),
+    diff('e', 'src/catalog.rs', 1, 251),
+    diff('f', 'src/domains.rs', 1, 129),
+    // The same file sent whole is another kind of source.
+    { id: 'g', source: 'context', kind: 'file', label: 'domains.rs', path: 'src/domains.rs' },
+    // Agent calls stay one row each, even for the same file and lines.
+    { id: 'agent:1', source: 'agent', kind: 'read', label: 'domains.rs', path: 'src/domains.rs', status: 'done' },
+    { id: 'agent:2', source: 'agent', kind: 'read', label: 'domains.rs', path: 'src/domains.rs', status: 'done' },
+  ];
+  assert.deepEqual(
+    traceRows(steps).map((r) => [r.step.id, r.count]),
+    [
+      ['a', 3],
+      ['b', 2],
+      ['d', 1],
+      ['g', 1],
+      ['agent:1', 1],
+      ['agent:2', 1],
+    ]
+  );
+  // The header counts what the list shows: distinct sources, not every repeat.
+  assert.equal(traceCountText({ steps }), '2 tool calls, 4 sources');
+  assert.deepEqual(traceRows([]), []);
 });
