@@ -5,7 +5,8 @@ import { MarkdownCommentEditor } from '../../components/MarkdownCommentEditor';
 import { CommentMarkdown } from '../../components/CommentMarkdown';
 import '../../src/globals.css';
 import { applyFixtureTheme } from './fixture-theme';
-Object.assign(window, { electronAPI: { openExternal: async () => {}, loadPrImage: () => Promise.resolve('') } });
+// The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+Object.assign(window, { electronAPI: { platform: 'darwin', openExternal: async () => {}, loadPrImage: () => Promise.resolve('') } });
 function Fixture() {
   const [saved, setSaved] = useState('');
   const [other, setOther] = useState('Separate draft');

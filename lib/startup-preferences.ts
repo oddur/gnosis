@@ -6,19 +6,25 @@ interface PreferencesApi {
 }
 
 /** Read preferences once at startup and share them, instead of one IPC read per consumer. */
-export function createStartupPreferences(api: PreferencesApi) {
+export function createStartupPreferences(api: Partial<PreferencesApi> | undefined) {
   let current: Preferences | undefined;
   let changed = false;
-  // A failed read resolves to undefined: settings recovery must stay available. That includes a read that throws
-  // before it returns a promise, such as a page whose API has no loadPreferences.
-  const ready = new Promise<Preferences>((resolve) => resolve(api.loadPreferences())).then(
+  // Every read is a promise: a page with no API or no loadPreferences (a fixture), or a read that throws before it
+  // returns, rejects instead of throwing an uncaught error.
+  const read = () =>
+    new Promise<Preferences>((resolve) => {
+      if (!api?.loadPreferences) throw new Error('This page cannot read preferences.');
+      resolve(api.loadPreferences());
+    });
+  // A failed read resolves to undefined: settings recovery must stay available.
+  const ready = read().then(
     (prefs) => {
       if (!changed) current = prefs;
       return prefs;
     },
     () => undefined
   );
-  api.onPreferencesChanged?.((prefs) => {
+  api?.onPreferencesChanged?.((prefs) => {
     changed = true;
     current = prefs;
   });
@@ -30,16 +36,17 @@ export function createStartupPreferences(api: PreferencesApi) {
     current: () => current,
     /** The first caller receives the startup read; later callers read again, so they never see stale values. */
     initial(): Promise<Preferences> {
-      if (taken) return api.loadPreferences();
+      if (taken) return read();
       taken = true;
-      return ready.then((prefs) => (changed ? current : prefs) ?? api.loadPreferences());
+      return ready.then((prefs) => (changed ? current : prefs) ?? read());
     },
   };
 }
 
 // Created on first use, so test fixtures can install electronAPI after importing the app.
 let shared: ReturnType<typeof createStartupPreferences> | undefined;
-const startup = () => (shared ??= createStartupPreferences(window.electronAPI));
+const startup = () =>
+  (shared ??= createStartupPreferences((window as { electronAPI?: Partial<PreferencesApi> }).electronAPI));
 
 /** Resolves once the startup read finishes, with undefined if it failed. The renderer calls this first. */
 export const preferencesReady = (): Promise<Preferences | undefined> => startup().ready;

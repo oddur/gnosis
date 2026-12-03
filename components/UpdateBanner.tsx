@@ -4,7 +4,9 @@ import type { UpdateInfo } from '../lib/types';
 import { updateBannerView, type AppUpdateStatus } from '../src/update-state';
 import { rendererPlatform } from '../lib/platform';
 
-const supportsAutoUpdate = rendererPlatform() !== 'linux' && window.electronAPI.isPackaged;
+/** Read on use: a page without the preload API (a fixture) must still import this module. */
+const supportsAutoUpdate = () =>
+  rendererPlatform() !== 'linux' && !!(window as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI?.isPackaged;
 
 export function UpdateBanner() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -67,7 +69,7 @@ export function UpdateBanner() {
   }
 
   // Linux: show banner when a new version is available for manual download
-  if (!update || supportsAutoUpdate) return null;
+  if (!update || supportsAutoUpdate()) return null;
 
   const { version, releaseUrl, prerelease } = update;
 

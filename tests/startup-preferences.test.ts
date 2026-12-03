@@ -50,6 +50,11 @@ void test('updates on preferences-changed', async () => {
 
   const failing = createStartupPreferences({ loadPreferences: () => Promise.reject(new Error('Unreadable')) });
   assert.equal(await failing.ready, undefined, 'A failed read leaves settings recovery available');
-  const missing = createStartupPreferences({} as Parameters<typeof createStartupPreferences>[0]);
-  assert.equal(await missing.ready, undefined, 'So does an API without loadPreferences, instead of an uncaught error');
+  // A page whose API lacks loadPreferences, or that has no API at all (a fixture), gets failed reads, not uncaught errors.
+  for (const source of [{}, undefined]) {
+    const missing = createStartupPreferences(source);
+    assert.equal(await missing.ready, undefined, 'Settings recovery stays available');
+    await assert.rejects(missing.initial(), /cannot read preferences/, 'The first page read fails as a promise');
+    await assert.rejects(missing.initial(), /cannot read preferences/, 'So does a later one');
+  }
 });

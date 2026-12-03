@@ -59,12 +59,38 @@ function failOnUncaught(code: number) {
   );
   return 1;
 }
+/**
+ * Page console messages and crash events reach this process after the page sent them, so an error a page reported just
+ * before the suite ended may not have arrived yet. One round trip to each live page lets what it sent before arrive
+ * first. A page that does not answer (busy or closing) does not hold the exit: the backstop ends the wait.
+ */
+const flushPagesBackstopMs = 2_000;
+async function flushPages() {
+  const pages = electron.webContents
+    .getAllWebContents()
+    .filter((contents) => !contents.isDestroyed() && !contents.isCrashed());
+  let backstop: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.all(pages.map((contents) => contents.executeJavaScript('0').catch(() => undefined))),
+    // timing-ok: backstop (a hang backstop for a page that never answers; the round trips above are what it waits on)
+    new Promise((resolve) => (backstop = setTimeout(resolve, flushPagesBackstopMs))),
+  ]);
+  clearTimeout(backstop);
+}
 // How long app.exit may take to close the windows before the process ends without them.
 const exitGraceMs = 10_000;
 let exiting = false;
 let exitCode = 0;
+let passing: Promise<void> | undefined;
 app.exit = (code = 0) => {
-  code = failOnUncaught(code);
+  // A pass is decided once the pages' last messages are in; a failure, or an exit after the result, ends at once.
+  if (code === 0 && recorded === undefined && !exiting) {
+    passing ??= flushPages().then(() => endWith(failOnUncaught(0)));
+    return;
+  }
+  endWith(code);
+};
+function endWith(code: number) {
   report(code);
   exitCode = recorded ?? code;
   if (!exiting) {
@@ -88,15 +114,22 @@ app.exit = (code = 0) => {
     }, exitGraceMs);
   }
   exit(exitCode);
-};
+}
 const quit = app.quit.bind(app);
 app.quit = () => {
-  const code = failOnUncaught(Number(process.exitCode ?? 0));
-  if (code) app.exit(code);
-  else {
-    report(0);
-    quit();
+  const code = Number(process.exitCode ?? 0);
+  if (code) {
+    app.exit(code);
+    return;
   }
+  void flushPages().then(() => {
+    const checked = failOnUncaught(0);
+    if (checked) app.exit(checked);
+    else {
+      report(0);
+      quit();
+    }
+  });
 };
 // Suites end by calling app.exit() or app.quit(); one that forgets times out instead of passing.
 app.on('window-all-closed', () => {});

@@ -1,7 +1,7 @@
 import { QUIET_CHANGES_KEY } from '../lib/quiet-changes';
 import { useRef } from 'react';
 import { DIFF_LAYOUT_KEYS } from '../lib/diff-layout';
-import { CONFLICT_SHORTCUTS, hasGlyph, spokenKeys } from '../lib/conflict-shortcuts';
+import { conflictShortcuts, hasGlyph, spokenKeys } from '../lib/conflict-shortcuts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
 import { isMac } from '../lib/platform';
 
@@ -20,7 +20,8 @@ interface ShortcutGroup {
   shortcuts: Shortcut[];
 }
 
-const groups: ShortcutGroup[] = [
+/** Built on use, so the platform's modifier is read when the overlay shows, not at import. */
+const shortcutGroups = (): ShortcutGroup[] => [
   {
     heading: 'Reading',
     shortcuts: [
@@ -50,7 +51,7 @@ const groups: ShortcutGroup[] = [
       { keys: isMac() ? '⌘ ⇧ V' : 'Ctrl Shift V', label: 'Review PR, reply to feedback, or request review' },
     ],
   },
-  { heading: 'Resolving conflicts', shortcuts: CONFLICT_SHORTCUTS },
+  { heading: 'Resolving conflicts', shortcuts: conflictShortcuts() },
   {
     heading: 'Review controls',
     shortcuts: [
@@ -89,7 +90,7 @@ export function ShortcutOverlay({ open, onClose }: Props) {
           </DialogDescription>
         </DialogHeader>
         <div className="shortcut-groups">
-          {groups.map((group) => (
+          {shortcutGroups().map((group) => (
             <section key={group.heading}>
               <h3>{group.heading}</h3>
               <dl>

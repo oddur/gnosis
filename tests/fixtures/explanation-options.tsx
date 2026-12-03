@@ -38,6 +38,8 @@ Object.assign(window, {
     }),
 });
 window.electronAPI = {
+  // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+  platform: 'darwin',
   // The app preload always has it: shared modules read the startup preferences (lib/startup-preferences.ts).
   loadPreferences: () => Promise.resolve({}),
   onExplanationSetupUpdate: (callback) => {
