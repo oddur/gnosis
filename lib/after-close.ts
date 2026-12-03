@@ -1,34 +1,46 @@
 /**
- * A command the palette runs once it has closed and handed focus back (`AppCommand.afterClose`). Each command belongs
- * to the dialog element it was chosen in. Radix hands focus back in a timer after that element unmounts, so the palette
- * can open again (a new element) before the timer fires: the late timer then runs its own command, and a later close
- * runs only the command chosen in its own opening. Opening again while the old element is still on its way out (the
- * same element) drops the command left from that opening, so it never runs on a later close. A failure is reported,
- * since the palette's own error line is gone by then.
+ * A command the palette runs once it has closed and handed focus back (`AppCommand.afterClose`). Radix hands focus
+ * back in a timer after the dialog element unmounts, so the timer can be late:
+ * - the command belongs to the dialog element it was chosen in, and a hand-back for another element never runs it;
+ * - opening the palette again before the command ran drops it (the reader changed their mind), so a late timer runs
+ *   nothing, and nothing runs behind an open palette.
+ * A failure is reported, since the palette's own error line is gone by then.
  */
 export function createAfterClose(report: (message: string) => void) {
-  const pending = new WeakMap<object, () => void | Promise<void>>();
+  let generation = 0;
+  let isOpen = false;
+  let pending: { owner: object; generation: number; perform: () => void | Promise<void> } | null = null;
+  const attempt = async (perform: () => void | Promise<void>) => {
+    try {
+      await perform();
+    } catch (error) {
+      report(error instanceof Error ? error.message : String(error));
+    }
+  };
   return {
-    /** A command chosen in the dialog `owner`, to run once it has closed. */
+    /** The palette opened: a command from an earlier opening never runs. */
+    opened() {
+      generation++;
+      isOpen = true;
+      pending = null;
+    },
+    closed() {
+      isOpen = false;
+    },
+    /** A command chosen in the dialog element `owner`, to run once that element has closed. */
     set(owner: object, perform: () => void | Promise<void>) {
-      pending.set(owner, perform);
+      pending = { owner, generation, perform };
     },
-    /** The palette opened in `owner`: a command chosen in an earlier opening of the same element is dropped. */
-    clear(owner: object) {
-      pending.delete(owner);
-    },
-    /** `owner` closed and focus is back. Runs its command only. Resolves once that has finished or failed. */
+    /** `owner` closed and focus is back. Runs its own command, if it is still current. Resolves once it has finished or failed. */
     async run(owner: object | null) {
-      if (!owner) return;
-      const next = pending.get(owner);
-      pending.delete(owner);
-      if (!next) return;
-      try {
-        await next();
-      } catch (error) {
-        report(error instanceof Error ? error.message : String(error));
-      }
+      const next = pending;
+      if (!next || next.owner !== owner) return;
+      pending = null;
+      if (next.generation !== generation || isOpen) return;
+      await attempt(next.perform);
     },
+    /** Runs a command now (there is no dialog element to wait for), reporting a failure the same way. */
+    now: attempt,
   };
 }
 

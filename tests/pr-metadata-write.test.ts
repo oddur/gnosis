@@ -783,44 +783,48 @@ void test('a palette command runs once after close, never after a later opening,
   const after = createAfterClose((message) => reports.push(message));
   const dialog = {};
   let runs = 0;
+  after.opened();
   after.set(dialog, () => void runs++);
-  after.clear(dialog);
+  after.closed();
+  after.opened();
+  after.closed();
   await after.run(dialog);
-  assert.equal(runs, 0, 'Opening the same dialog again drops the stale command');
+  assert.equal(runs, 0, 'Opening again drops the stale command');
+  after.opened();
   after.set(dialog, () => void runs++);
+  after.closed();
   await after.run(dialog);
   await after.run(dialog);
-  assert.equal(runs, 1);
+  assert.equal(runs, 1, 'A normal close, then the hand-back, runs it once');
+  after.opened();
   after.set(dialog, () => Promise.reject(new Error('Picker unavailable')));
+  after.closed();
   await after.run(dialog);
-  assert.deepEqual(reports, ['Picker unavailable']);
+  await after.now(() => Promise.reject(new Error('No dialog')));
+  assert.deepEqual(reports, ['Picker unavailable', 'No dialog']);
   await after.run(null);
 });
 
-void test('a late focus hand-back runs its own command, never one from a later opening', async () => {
+void test('a late focus hand-back never runs a dropped command or another opening’s command', async () => {
   const after = createAfterClose(() => undefined);
   const ran: string[] = [];
   // Opening 1 picks "edit labels" and closes; its element unmounts, and Radix's timer for it has not fired yet.
   const first = {};
-  after.clear(first);
+  after.opened();
   after.set(first, () => void ran.push('labels'));
-  // The palette opens again in a new element before that timer: opening must not drop the closed command.
+  after.closed();
+  // The palette opens again in a new element before that timer: the reader changed their mind.
   const second = {};
-  after.clear(second);
+  after.opened();
   await after.run(first);
-  assert.deepEqual(ran, ['labels'], 'The late timer runs its own command');
+  assert.equal(ran.join(), '', 'The late timer runs nothing, and nothing runs behind the open palette');
   // Opening 2 picks "edit assignees"; a late or repeated hand-back for opening 1 never runs it.
   after.set(second, () => void ran.push('assignees'));
+  after.closed();
   await after.run(first);
-  assert.deepEqual(ran, ['labels']);
+  assert.equal(ran.join(), '', 'Another element’s hand-back never runs this command');
   await after.run(second);
-  assert.deepEqual(ran, ['labels', 'assignees']);
-  // Both timers late, in close order: each runs its own.
-  after.set(first, () => void ran.push('one'));
-  after.set(second, () => void ran.push('two'));
-  await after.run(first);
-  await after.run(second);
-  assert.deepEqual(ran.slice(2), ['one', 'two']);
+  assert.equal(ran.join(), 'assignees', 'Its own hand-back does');
 });
 
 void test('a closed palette hands focus back only while nothing holds it, never from a picker opened since', () => {

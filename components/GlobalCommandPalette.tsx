@@ -94,13 +94,16 @@ export function GlobalCommandPalette({
     afterClose: {
       set: (perform) => {
         if (content.current) afterClose.set(content.current, perform);
+        // No dialog element to wait for: run it once the close has rendered, rather than lose it.
+        else setTimeout(() => void afterClose.now(perform), 0);
       },
     },
     close: onClose,
   });
-  // A command left from an earlier opening of this element never runs on a later close.
+  // Opening again drops a command that has not run yet: it never runs on a later close or behind this opening.
   useEffect(() => {
-    if (open && content.current) afterClose.clear(content.current);
+    if (open) afterClose.opened();
+    else afterClose.closed();
   }, [open, afterClose]);
   const remoteInFlight = useRef(false);
   const sequence = useRef(0),
@@ -112,7 +115,9 @@ export function GlobalCommandPalette({
     term = commandOnly ? query.trimStart().slice(1).trim() : query.trim();
   useEffect(() => {
     if (open) {
-      opener.current = document.activeElement as HTMLElement;
+      // A quick reopen finds focus on the page or in the closing palette: keep the opener from before.
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && !active.closest('.global-command-dialog')) opener.current = active;
       requestAnimationFrame(() => input.current?.focus());
       selectionTouched.current = false;
       setQuery('');
