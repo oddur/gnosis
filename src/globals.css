@@ -3025,7 +3025,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .chat-trace-toggle:hover { background:var(--secondary); }
 .chat-trace-toggle:focus-visible,.chat-trace-step-toggle:focus-visible,.chat-trace-link:focus-visible,.chat-trace-open:focus-visible { outline:2px solid var(--ring);outline-offset:1px;box-shadow:none; }
 .chat-trace-heading { color:var(--foreground);font-weight:500; }
-.chat-trace-count,.chat-trace-time,.chat-trace-range { font-variant-numeric:tabular-nums;color:var(--muted-foreground); }
+.chat-trace-count,.chat-trace-time,.chat-trace-range,.chat-trace-repeat { font-variant-numeric:tabular-nums;color:var(--muted-foreground); }
 .chat-trace-range { font-family:var(--font-mono);font-size:11px; }
 .chat-trace-body.chat-trace-body { margin:4px 0 2px 6px;padding:0 0 0 12px;border-left:1px solid var(--border);display:flex;flex-direction:column;gap:2px;color:var(--muted-foreground); }
 .chat-trace-group + .chat-trace-group,.chat-trace-thinking + .chat-trace-group { margin-top:4px; }

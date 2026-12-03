@@ -162,10 +162,13 @@ void app.whenReady().then(async () => {
       ['claude', 'claude-haiku-5-5'],
       'The next question goes to the chosen model'
     );
-    // Before the first words the trace is live: open, with Thinking running.
+    // Before the first words the trace is live but folded to its summary line, so the answer streams into view.
+    const toggle = "document.querySelector('.chat-trace-toggle')";
     await wait(
-      "!!document.querySelector('.chat-trace[data-streaming][data-expanded] .chat-trace-thinking [data-status=running]')"
+      "!!document.querySelector('.chat-trace[data-streaming]:not([data-expanded]) .chat-trace-thinking [data-status=running]')"
     );
+    assert.equal(await js(`${toggle}.getAttribute('aria-expanded')`), 'false', 'The trace starts collapsed');
+    assert.equal(await js("document.querySelector('.chat-trace-heading').textContent"), 'Thinking');
     await capture('trace-thinking-light');
     assert.equal(
       await js("document.querySelector('.chat-transcript .chat-quote').open"),
@@ -196,8 +199,8 @@ void app.whenReady().then(async () => {
       await js("document.documentElement.classList.remove('dark')");
     }
     await emit(answer.slice(cut));
-    // The trace shows the context Gnosis assembled, live, before the answer settles.
-    await wait("!!document.querySelector('.chat-trace[data-streaming][data-expanded]')");
+    // The folded trace gathers the context Gnosis assembled, live, before the answer settles.
+    await wait("!!document.querySelector('.chat-trace[data-streaming]:not([data-expanded])')");
     const rows = (trace = 0) =>
       js<string[]>(
         `[...document.querySelectorAll('.chat-trace')[${trace}].querySelectorAll('.chat-trace-steps .chat-trace-step')].map(r=>r.querySelector('.chat-trace-title').textContent+(r.querySelector('.chat-trace-range')?.textContent??''))`
@@ -226,6 +229,11 @@ void app.whenReady().then(async () => {
       startTop,
       'The first answer line stays where it was after the first chunk'
     );
+    // New rows never open the trace; a click does, and it stays open for this answer once it ends.
+    assert.equal(await js(`${toggle}.getAttribute('aria-expanded')`), 'false', 'Still collapsed while streaming');
+    await click('Context used, 4 sources');
+    await wait(`${toggle}.getAttribute('aria-expanded')==='true'`);
+    await wait("!!document.querySelector('.chat-trace[data-streaming][data-expanded]')");
     await finish(answer);
     await wait('!!document.querySelector(\'[aria-label="Copy answer"]\')');
     await wait("!document.querySelector('.chat-trace[data-streaming]')");
@@ -255,15 +263,20 @@ void app.whenReady().then(async () => {
       0,
       'The diff is not also shown as code'
     );
-    const toggle = "document.querySelector('.chat-trace-toggle')";
-    await wait(`${toggle}.getAttribute('aria-expanded')==='false'`);
+    assert.equal(
+      await js(`${toggle}.getAttribute('aria-expanded')`),
+      'true',
+      'A trace the reader opened stays open when the answer ends'
+    );
     assert.equal(await js(`${toggle}.getAttribute('aria-label')`), 'Context used, 4 sources');
     assert.match(
       await js<string>("document.querySelector('.chat-trace-count').textContent"),
       /^4 sources · \d+(\.\d)?s$/,
       'The summary counts the steps and times the answer'
     );
-    // The rows fold away (a short height transition); the summary stays one line.
+    // A click folds the rows away (a short height transition); the summary stays one line.
+    await click('Context used, 4 sources');
+    await wait(`${toggle}.getAttribute('aria-expanded')==='false'`);
     await wait("document.querySelector('.chat-trace').getBoundingClientRect().height<30");
     await capture('topic-trace-collapsed-light');
     await click('Context used, 4 sources');
@@ -393,6 +406,14 @@ void app.whenReady().then(async () => {
       'What the AI looked at, 3 tool calls, 5 sources',
       'Context and the three reported tool calls appear while streaming'
     );
+    const secondToggle = "document.querySelectorAll('.chat-trace')[1].querySelector('.chat-trace-toggle')";
+    assert.equal(
+      await js(`${secondToggle}.getAttribute('aria-expanded')`),
+      'false',
+      'Tool calls do not open the trace'
+    );
+    await js(`${secondToggle}.click()`);
+    await wait(`${secondToggle}.getAttribute('aria-expanded')==='true'`);
     const readStep = "document.querySelectorAll('.chat-trace')[1].querySelector('[data-step=\"agent:toolu_01Read\"]')";
     await wait(`${readStep}.querySelector('[data-slot=trace-line]').dataset.status===undefined`);
     await js(`${readStep}.querySelector('.chat-trace-step-toggle').click()`);
@@ -836,6 +857,10 @@ void app.whenReady().then(async () => {
         await js(
           `[...shotChat.trace].forEach(cb=>cb({requestId:shotChat.id,steps:[{id:'agent:t1',output:'src/new.ts:1:const value0 = 0;',status:'done'}]}))`
         );
+        const liveToggle =
+          "[...document.querySelectorAll('.changes-chat .chat-trace')].at(-1)?.querySelector('.chat-trace-toggle')";
+        await wait(`${liveToggle}?.getAttribute('aria-expanded')==='false'`);
+        await js(`${liveToggle}.click()`);
         await wait("!!document.querySelector('.changes-chat .chat-trace[data-streaming][data-expanded]')");
         await js("document.querySelector('.changes-chat [data-step=\\'agent:t1\\'] .chat-trace-step-toggle')?.click()");
         await both(`chat-trace-live-${w}`);
@@ -849,6 +874,8 @@ void app.whenReady().then(async () => {
         await wait(
           '!!document.querySelector(\'.changes-chat .inline-citation-trigger[data-citation-path="src/new.ts"]\')'
         );
+        await js(`${liveToggle}.click()`);
+        await wait(`${liveToggle}.getAttribute('aria-expanded')==='false'`);
         await wait(
           "[...document.querySelectorAll('.changes-chat .chat-trace')].at(-1).getBoundingClientRect().height<30"
         );
