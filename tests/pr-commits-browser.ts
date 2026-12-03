@@ -339,7 +339,8 @@ void app.whenReady().then(async () => {
     await summaryAndBack();
     await wait("document.querySelector('.commit-stream-row[data-active=true]')?.dataset.file==='src/new.ts'");
     await waitSettled(window.webContents, 'diff-stream');
-    await wait(`Math.abs((${readingOffset})-${savedScroll})<5`).catch(() => {});
+    // Parenthesised: a negative offset would otherwise read as `)--N`, a syntax error a `.catch` here once hid.
+    await wait(`Math.abs((${readingOffset})-(${savedScroll}))<5`);
     assert.ok(
       Math.abs((await js<number>(readingOffset)) - savedScroll) < 5,
       'Restore reading offset in the comparison'
