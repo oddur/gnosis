@@ -713,26 +713,52 @@ void app.whenReady().then(async () => {
       // focused checkbox too, which keeps focus after a click.
       const sectionValue = `document.querySelector('[aria-label="Explanation section"]').value`;
       const boxes2 = `[...document.querySelectorAll('[data-explanation-section="2"] .review-file-viewed input')]`;
+      const sectionBox2 = '[data-explanation-section="2"] .explanation-section-viewed';
+      const sectionState2 = `document.querySelector('${sectionBox2}')?.dataset.state`;
+      // Every section's files and their Viewed boxes, for a failure message.
+      const sectionsDump = () =>
+        js<string>(
+          "JSON.stringify([...document.querySelectorAll('.explanation-section')].map(s=>({section:s.dataset.explanationSection,state:s.querySelector('.explanation-section-viewed')?.dataset.state,files:[...s.querySelectorAll('.review-file-viewed input')].map(i=>[i.closest('.review-file-group')?.dataset.filePath,i.checked])})))"
+        );
+      const waitSections = (expression: string) =>
+        wait(expression).catch(async (error: unknown) => {
+          throw Error(`${error instanceof Error ? error.message : String(error)}\nSections: ${await sectionsDump()}`);
+        });
+      // Start from section 2 unviewed: an earlier step viewed one of its files. Its Section viewed box goes some → all
+      // → none, through the files' own marks.
+      await waitSections(`${boxes2}.length>0&&!!${sectionState2}`);
+      if ((await js<string>(sectionState2)) === 'some') {
+        await js(`document.querySelector('${sectionBox2} input').click()`);
+        await waitSections(`${sectionState2}==='all'`);
+      }
+      if ((await js<string>(sectionState2)) === 'all') {
+        await js(`document.querySelector('${sectionBox2} input').click()`);
+        await waitSections(`${sectionState2}==='none'&&${boxes2}.every(i=>!i.checked)`);
+      }
       const countBeforeKey = await js<number>(viewedCount);
       const unviewed2 = await js<number>(
         `new Set(${boxes2}.filter(i=>!i.checked).map(i=>i.closest('.review-file-group').dataset.filePath)).size`
       );
-      assert.ok(unviewed2 > 0, 'Section 2 has unviewed files');
+      assert.ok(unviewed2 > 0, `Section 2 has unviewed files: ${await sectionsDump()}`);
       await js(`document.querySelector('${sectionBox} input').focus({preventScroll:true})`);
       await js(
         `(()=>{const doc=document.querySelector('.explanation-document');const s=document.querySelector('[data-explanation-section="2"]');doc.scrollTop+=s.getBoundingClientRect().top-doc.getBoundingClientRect().top})()`
       );
-      await wait(`${sectionValue}==='2'`);
+      await waitSections(`${sectionValue}==='2'`);
       assert.equal(await js(`document.activeElement===document.querySelector('${sectionBox} input')`), true);
       await js(
         "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'v',bubbles:true,cancelable:true}))"
       );
-      await wait(
-        `${boxes2}.every(i=>i.checked)&&${boxes}.every(i=>!i.checked)&&${viewedCount}===${countBeforeKey + unviewed2}&&${sectionValue}==='3'`
+      // Section 2 marked, and on to 3: marking section 1, where focus is, would have gone to 2. (Sections may share
+      // files, so section 1's boxes can follow.)
+      await waitSections(
+        `${sectionState2}==='all'&&${boxes2}.every(i=>i.checked)&&${viewedCount}===${countBeforeKey + unviewed2}&&${sectionValue}==='3'`
       );
       await waitSettled(win.webContents, 'explanation-navigation');
       await pressDocument('V', true);
-      await wait(`${viewedCount}===${countBeforeKey}&&${sectionValue}==='2'&&${boxes}.every(i=>!i.checked)`);
+      await waitSections(
+        `${viewedCount}===${countBeforeKey}&&${sectionValue}==='2'&&${sectionState2}==='none'&&${boxes2}.every(i=>!i.checked)`
+      );
       await waitSettled(win.webContents, 'explanation-navigation');
     }
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
