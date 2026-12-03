@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { DIFF_LAYOUT_KEYS } from '../lib/diff-layout';
 import { CONFLICT_SHORTCUTS, hasGlyph, spokenKeys } from '../lib/conflict-shortcuts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
+import { isMac } from '../lib/platform';
 
 interface Props {
   open: boolean;
@@ -44,17 +45,17 @@ const groups: ShortcutGroup[] = [
     // The PR header's actions (#542). Each opens its confirmation or menu; nothing merges or updates without a click or Enter.
     heading: 'PR actions',
     shortcuts: [
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ⇧ M' : 'Ctrl Shift M', label: 'Open the merge confirmation' },
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ⇧ U' : 'Ctrl Shift U', label: 'Open the Update menu' },
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ⇧ V' : 'Ctrl Shift V', label: 'Review PR, reply to feedback, or request review' },
+      { keys: isMac() ? '⌘ ⇧ M' : 'Ctrl Shift M', label: 'Open the merge confirmation' },
+      { keys: isMac() ? '⌘ ⇧ U' : 'Ctrl Shift U', label: 'Open the Update menu' },
+      { keys: isMac() ? '⌘ ⇧ V' : 'Ctrl Shift V', label: 'Review PR, reply to feedback, or request review' },
     ],
   },
   { heading: 'Resolving conflicts', shortcuts: CONFLICT_SHORTCUTS },
   {
     heading: 'Review controls',
     shortcuts: [
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ K' : 'Ctrl K', label: 'Open command palette' },
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ,' : 'Ctrl ,', label: 'Open Settings' },
+      { keys: isMac() ? '⌘ K' : 'Ctrl K', label: 'Open command palette' },
+      { keys: isMac() ? '⌘ ,' : 'Ctrl ,', label: 'Open Settings' },
       { keys: '?', label: 'Show this cheatsheet' },
       { keys: 'Esc', label: 'Dismiss dialog or overlay' },
     ],

@@ -1,7 +1,8 @@
 import type { CompareWith } from './conflict-diff';
+import { isMac } from './platform';
 
 /** True on macOS, where Cmd is the push modifier; false in Node tests. */
-export const mac = typeof window !== 'undefined' && window.electronAPI.platform === 'darwin';
+export const mac = isMac();
 
 /**
  * The conflict workspace's keys: its keyboard help and the keyboard shortcut overlay list the same ones. The Keep and

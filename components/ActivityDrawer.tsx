@@ -12,6 +12,7 @@ import { explanationRows, taskRowStatus, useElapsed } from './ExplanationBuild';
 import { PROVIDERS } from '../lib/models';
 import { createActivityCompletionTracker } from '../lib/activity-notifications';
 import { toast } from './ui/toast';
+import { isMac } from '../lib/platform';
 
 const kindLabels = {
   review: 'Explanation',
@@ -74,7 +75,7 @@ function readSeen() {
     return new Set<string>();
   }
 }
-const mac = () => window.electronAPI.platform === 'darwin';
+const mac = isMac;
 export const ACTIVITY_SHORTCUT = { keys: () => (mac() ? '⌘⇧A' : 'Ctrl+Shift+A'), aria: () => (mac() ? 'Meta+Shift+A' : 'Control+Shift+A') };
 const isActivityShortcut = (event: KeyboardEvent) =>
   event.shiftKey && !event.altKey && (mac() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.key.toLowerCase() === 'a';

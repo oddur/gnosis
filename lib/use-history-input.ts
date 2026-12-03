@@ -1,6 +1,7 @@
 import { hasVisibleModal } from './workspace-navigation';
 import { useEffect, useRef } from 'react';
 import { historyKeyDirection, type HistoryDirection } from './navigation-history';
+import { isMac, rendererPlatform } from './platform';
 
 /** Extra mouse buttons on macOS; native app commands on Windows/Linux; driver keyboard mappings. */
 export function useHistoryInput(navigate: (direction: HistoryDirection) => void) {
@@ -18,10 +19,10 @@ export function useHistoryInput(navigate: (direction: HistoryDirection) => void)
       event.stopPropagation();
       // Consume the entire gesture; navigate only on release, once.
       // Windows/Linux route these through app-command. Do not handle both paths.
-      if (event.type === 'mouseup' && window.electronAPI.platform === 'darwin') move(event.button === 3 ? -1 : 1);
+      if (event.type === 'mouseup' && isMac()) move(event.button === 3 ? -1 : 1);
     };
     const key = (event: KeyboardEvent) => {
-      const direction = historyKeyDirection(event, window.electronAPI.platform);
+      const direction = historyKeyDirection(event, rendererPlatform());
       if (!direction || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();

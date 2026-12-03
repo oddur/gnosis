@@ -1,3 +1,4 @@
+import { isMac } from './platform';
 /**
  * Holding ⌘ (Ctrl off macOS) shows every symbol link on screen at once: links in review text underline
  * (`data-symbol-links-reveal` on the root, globals.css), and each diff underlines the names in view that go to a
@@ -12,7 +13,7 @@ let held = false;
 const listeners = new Set<() => void>();
 let stop: (() => void) | undefined;
 
-const mac = () => typeof window !== 'undefined' && window.electronAPI.platform === 'darwin';
+const mac = isMac;
 /** The key whose press reveals links: ⌘ on macOS, Ctrl elsewhere. */
 export const isRevealKey = (key: string) => key === (mac() ? 'Meta' : 'Control');
 

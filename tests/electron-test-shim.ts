@@ -33,11 +33,38 @@ const report = (code: number) => {
   if (resultFile) fs.writeFileSync(resultFile, String(code));
 };
 const exit = app.exit.bind(app);
+// An uncaught error in a page, including a syntax error in a suite's own injected script, used to show only in suites
+// that forward renderer console messages, and never failed one (#654). Every suite logs it with a fixed prefix, and a
+// suite that would pass fails instead, listing them, as it does for an uncaught error in its own process.
+const uncaughtPrefix = 'UNCAUGHT-RENDERER:';
+/**
+ * Uncaught page errors a suite causes on purpose, by message, each with the reason. They are still logged. Empty: the
+ * explainer's fail-closed checks feed it bad JavaScript, but its frame reports those errors to the app itself
+ * (lib/explainer-document.ts), so they are not uncaught.
+ */
+const expectedUncaught: { message: RegExp; reason: string }[] = [];
+const uncaught: string[] = [];
+function noteUncaught(line: string) {
+  console.log(`${uncaughtPrefix} ${line}`);
+  if (!expectedUncaught.some(({ message }) => message.test(line))) uncaught.push(line);
+}
+/** A passing exit fails when a page had an uncaught error. */
+function failOnUncaught(code: number) {
+  if (code !== 0 || recorded !== undefined || !uncaught.length) return code;
+  // Written synchronously: the process ends soon after, and a Windows pipe could drop a buffered line.
+  fs.writeSync(
+    2,
+    `The suite passed, but its pages had ${uncaught.length} uncaught error(s) (${uncaughtPrefix} lines); failing it:\n` +
+      uncaught.map((line) => `  ${line}\n`).join('')
+  );
+  return 1;
+}
 // How long app.exit may take to close the windows before the process ends without them.
 const exitGraceMs = 10_000;
 let exiting = false;
 let exitCode = 0;
 app.exit = (code = 0) => {
+  code = failOnUncaught(code);
   report(code);
   exitCode = recorded ?? code;
   if (!exiting) {
@@ -64,7 +91,7 @@ app.exit = (code = 0) => {
 };
 const quit = app.quit.bind(app);
 app.quit = () => {
-  const code = Number(process.exitCode ?? 0);
+  const code = failOnUncaught(Number(process.exitCode ?? 0));
   if (code) app.exit(code);
   else {
     report(0);
@@ -87,19 +114,15 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
   });
 }
 
-// An uncaught error in a page, including a syntax error in a suite's own injected script, used to show only in suites
-// that forward renderer console messages, and never failed one (#654). Every suite now logs it with a fixed
-// prefix, so CI logs show which suites have one. Log-only for now; failing on them comes once the logs are clean.
-const uncaughtPrefix = 'UNCAUGHT-RENDERER:';
+// Uncaught page errors and renderer crashes fail a passing suite (failOnUncaught above).
 app.on('web-contents-created', (_event, contents) => {
   contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
     if (level === 'error' && message.startsWith('Uncaught'))
-      console.log(`${uncaughtPrefix} ${message} (${sourceId || 'injected script'}:${lineNumber})`);
+      noteUncaught(`${message} (${sourceId || 'injected script'}:${lineNumber})`);
   });
   contents.on('render-process-gone', (_gone, { reason, exitCode }) => {
     // A window the suite closes ends its renderer cleanly; only a crash or kill is worth reporting.
-    if (reason !== 'clean-exit')
-      console.log(`${uncaughtPrefix} renderer process gone (${reason}, exit code ${exitCode})`);
+    if (reason !== 'clean-exit') noteUncaught(`renderer process gone (${reason}, exit code ${exitCode})`);
   });
 });
 

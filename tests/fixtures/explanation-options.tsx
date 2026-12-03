@@ -38,6 +38,8 @@ Object.assign(window, {
     }),
 });
 window.electronAPI = {
+  // The app preload always has it: shared modules read the startup preferences (lib/startup-preferences.ts).
+  loadPreferences: () => Promise.resolve({}),
   onExplanationSetupUpdate: (callback) => {
     updateListener = callback;
     return () => {

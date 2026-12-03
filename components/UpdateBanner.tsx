@@ -2,8 +2,9 @@ import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { UpdateInfo } from '../lib/types';
 import { updateBannerView, type AppUpdateStatus } from '../src/update-state';
+import { rendererPlatform } from '../lib/platform';
 
-const supportsAutoUpdate = window.electronAPI.platform !== 'linux' && window.electronAPI.isPackaged;
+const supportsAutoUpdate = rendererPlatform() !== 'linux' && window.electronAPI.isPackaged;
 
 export function UpdateBanner() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -24,7 +25,7 @@ export function UpdateBanner() {
   }, []);
 
   // macOS and Windows: only after the update has downloaded, or when it failed.
-  const view = hidden === status ? null : updateBannerView(status, window.electronAPI.platform);
+  const view = hidden === status ? null : updateBannerView(status, rendererPlatform());
   if (view) {
     const dismiss = (
       <button onClick={() => setHidden(status)} className="shrink-0 transition-opacity hover:opacity-80" aria-label="Dismiss">

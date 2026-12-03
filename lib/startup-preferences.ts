@@ -9,8 +9,9 @@ interface PreferencesApi {
 export function createStartupPreferences(api: PreferencesApi) {
   let current: Preferences | undefined;
   let changed = false;
-  // A failed read resolves to undefined: settings recovery must stay available.
-  const ready = api.loadPreferences().then(
+  // A failed read resolves to undefined: settings recovery must stay available. That includes a read that throws
+  // before it returns a promise, such as a page whose API has no loadPreferences.
+  const ready = new Promise<Preferences>((resolve) => resolve(api.loadPreferences())).then(
     (prefs) => {
       if (!changed) current = prefs;
       return prefs;

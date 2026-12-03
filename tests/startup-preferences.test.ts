@@ -50,4 +50,6 @@ void test('updates on preferences-changed', async () => {
 
   const failing = createStartupPreferences({ loadPreferences: () => Promise.reject(new Error('Unreadable')) });
   assert.equal(await failing.ready, undefined, 'A failed read leaves settings recovery available');
+  const missing = createStartupPreferences({} as Parameters<typeof createStartupPreferences>[0]);
+  assert.equal(await missing.ready, undefined, 'So does an API without loadPreferences, instead of an uncaught error');
 });

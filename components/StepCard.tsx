@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/button';
 import type { ActionStep, ActionStepStatus } from '../lib/action-steps';
+import { isMac } from '../lib/platform';
 
 const icons: Record<ActionStepStatus, typeof Circle> = {
   upcoming: Circle,
@@ -209,7 +210,7 @@ export function StepCard({
     onContinue();
   }
   const optional = !!step?.optional && !!onSkip;
-  const mac = window.electronAPI.platform === 'darwin';
+  const mac = isMac();
   function onContinueKey(event: KeyboardEvent<HTMLButtonElement>) {
     // No implicit click from Enter or Space, and the card's Enter never sees the key either.
     pushButtonKey(event, mac, () => {

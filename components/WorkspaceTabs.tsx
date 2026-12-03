@@ -21,6 +21,7 @@ import { useWorkspaceTabDrag } from '../lib/use-workspace-tab-drag';
 import { useIntent } from '../lib/use-predictions';
 import { destinationIntent, openIntent, reviewIntent } from '../lib/navigation-graph';
 import type { Prediction } from '../lib/navigation-predictor';
+import { isMac } from '../lib/platform';
 
 /** Resting on another workspace tab prepares the PR or saved review it shows. */
 function tabPrediction(tab: WorkspaceTabsState['tabs'][number]): Prediction | null {
@@ -75,7 +76,7 @@ export const WorkspaceTabs = memo(
     const list = useRef<HTMLDivElement>(null);
     const drag = useWorkspaceTabDrag(list, state.tabs, move);
     const intent = useIntent('workspace-tabs');
-    const modifier = window.electronAPI.platform === 'darwin' ? '⌘' : 'Ctrl+';
+    const modifier = isMac() ? '⌘' : 'Ctrl+';
     useEffect(() => {
       list.current
         ?.querySelector('[aria-selected=true]')
@@ -201,7 +202,7 @@ export const WorkspaceTabs = memo(
                       aria-label={`${tabNumber(tab)}${workspaceTabTitle(tab, listings[tab.id])}${listings[tab.id]?.unread ? ' · Unread PRs' : ''} · ${workspaceTabDescription(tab)}${tab.status === 'error' ? ' · Could not open' : ''}`}
                       aria-keyshortcuts={
                         index < 8
-                          ? `${window.electronAPI.platform === 'darwin' ? 'Meta' : 'Control'}+${index + 1}`
+                          ? `${isMac() ? 'Meta' : 'Control'}+${index + 1}`
                           : undefined
                       }
                       tabIndex={state.active === tab.id ? 0 : -1}
