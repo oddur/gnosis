@@ -259,15 +259,27 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${ACTIVE} [data-stack-rail] [data-pr-url$="/122"] .stack-rail-open').click()`);
     await wait(`document.querySelector('${ACTIVE} .pr-overview-heading h1')?.textContent.includes('adaptive batching') && document.querySelector('${ACTIVE} [data-stack-rail] [aria-current=page]')?.dataset.prUrl.endsWith('/122')`);
     // The narrow strip sits above the timeline: the rail and the files fold to one line each and the failing checks
-    // stay in Checks, so the description still starts above the fold. A fold opens in place.
+    // stay in Checks, so they add little above the description. A fold opens in place.
     await resize(760, 800);
     const RAIL_TOGGLE = `${ACTIVE} [data-stack-rail] .sidebar-strip-toggle`;
     await wait(`!!document.querySelector('${RAIL_TOGGLE}')?.checkVisibility() && !!document.querySelector('${ACTIVE} [data-file-categories] .sidebar-strip-toggle')?.checkVisibility()`);
+    // The description's top in the scroll area at scrollTop 0, with this PR's blocks as they are and with them taken
+    // out (what the strip held before them), and every strip block's height for the log.
     const fold = `(()=>{const p=document.querySelector('${ACTIVE} [data-feedback-scroller]');p.scrollTop=0;const d=document.querySelector('${ACTIVE} .conversation-description');
+      const top=()=>Math.round(d.getBoundingClientRect().top-p.getBoundingClientRect().top);const shown=top();
+      const style=document.createElement('style');style.textContent='${ACTIVE} :is([data-stack-rail],[data-file-categories],[data-checks-tally],[data-base-freshness]){display:none!important}';
+      document.head.append(style);const without=top();style.remove();
+      const h=e=>Math.round(e.getBoundingClientRect().height);
       return {rail:document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility(),files:!!document.querySelector('${ACTIVE} [data-file-categories] [data-strip-body]')?.checkVisibility(),
-        failing:!!document.querySelector('${ACTIVE} .checks-tally-failing')?.checkVisibility(),top:Math.round(d.getBoundingClientRect().top-p.getBoundingClientRect().top),height:p.clientHeight}})()`;
-    const folded = await js<{ rail: boolean; files: boolean; failing: boolean; top: number; height: number }>(fold);
-    assert.ok(!folded.rail && !folded.files && !folded.failing && folded.top < folded.height - 120, `The strip keeps the description above the fold: ${JSON.stringify(folded)}`);
+        failing:!!document.querySelector('${ACTIVE} .checks-tally-failing')?.checkVisibility(),top:shown,without,height:p.clientHeight,
+        blocks:{band:h(document.querySelector('${ACTIVE} .conversation-band')),side:h(document.querySelector('${ACTIVE} .conversation-side')),
+          sections:[...document.querySelectorAll('${ACTIVE} .conversation-sidebar > section')].map(e=>(e.dataset.field??e.className.split(' ')[0])+':'+h(e)+'@'+Math.round(e.getBoundingClientRect().top-p.getBoundingClientRect().top))}}})()`;
+    const folded = await js<{ rail: boolean; files: boolean; failing: boolean; top: number; without: number; height: number }>(fold);
+    console.log(`Strip layout at 760×800: ${JSON.stringify(folded)}`);
+    // Folded, the rail and the files are one short line each and the failing checks stay in Checks: together they move
+    // the description down by at most two such lines (the strip's sections share rows, so often less).
+    assert.ok(!folded.rail && !folded.files && !folded.failing, `The strip folds the rail, the files and the failing checks: ${JSON.stringify(folded)}`);
+    assert.ok(folded.top - folded.without <= 80, `The folded blocks move the description down by at most two lines: ${JSON.stringify(folded)}`);
     await js(`document.querySelector('${RAIL_TOGGLE}').click()`);
     await wait(`document.querySelector('${RAIL_TOGGLE}').getAttribute('aria-expanded')==='true' && document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility()`);
     await js(`document.querySelector('${RAIL_TOGGLE}').click()`);

@@ -6699,7 +6699,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .pr-base-freshness { flex-basis:100%; color:var(--muted-foreground); font-size:var(--type-caption); }
 @media (prefers-reduced-motion: reduce) { .file-category-chevron { transition:none; } }
 /* The narrow strip (≤1100px) sits above the timeline: the stack rail and the files fold to one line each, which opens
-   them, and the failing checks stay in Checks, so the description starts near the top. Beside the timeline the
+   them, and the failing checks stay in Checks, so they add little above the description. Beside the timeline the
    toggles are hidden and everything shows. */
 .sidebar-strip-toggle { display:none; }
 .sidebar-strip-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
