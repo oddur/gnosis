@@ -44,7 +44,7 @@ import { blockKey, changeBlocks, hunkNoise, noiseLabel, quietKind, type HunkNois
 import type { DiffMoves, DiffNoise } from './useDiffFileModel';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
-import { READER_SCROLLS, jumpPhase, readerScrolls } from '../lib/jump-retry';
+import { READER_SCROLLS, jumpPhase, readerScrolls, waitsForReveal } from '../lib/jump-retry';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
 import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
 import { registerSinceTarget } from '../lib/since-viewed-nav';
@@ -2541,7 +2541,9 @@ export function ChangesDiff<A>({
           return;
         }
         // The revealed lines render first; scroll anchoring keeps the reader's lines in place meanwhile.
-        if (revealing && latestParts.current === revealing && (reading?.() || waited++ < REVEAL_WAIT_FRAMES)) {
+        const readGoing = !!reading?.();
+        if (waitsForReveal({ pending: !!revealing && latestParts.current === revealing, reading: readGoing, framesWaited: waited, maxFrames: REVEAL_WAIT_FRAMES, elapsed: now - asked })) {
+          if (!readGoing) waited++;
           jumpFrame = requestAnimationFrame(step);
           return;
         }

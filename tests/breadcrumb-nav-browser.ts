@@ -161,8 +161,12 @@ void app.whenReady().then(async () => {
       // just shows at the bottom of the view, so its hunk header is partly in view there, as when a reader's jump starts.
       window.arriveStart=(root,scroller)=>{const s=window.q(scroller);s.scrollTop+=window.q(root).getBoundingClientRect().top-(s.getBoundingClientRect().bottom-120)};
       // Its hunk header only partly in view at the bottom, the hardest start: from there to pinned, it is never wholly in view.
+      // window.__aimDetail says what the aim saw: the header's place and height, and the scroller before and after.
       window.arriveEdge=(root,scroller)=>{const s=window.q(scroller);const h=window.q(root).querySelectorAll('[data-hunk-header]');const head=h[h.length-1];
-        const off=head.getBoundingClientRect().top-(s.getBoundingClientRect().bottom-head.offsetHeight/2);if(Math.abs(off)>1)s.scrollTop+=off;return off};
+        const r=head.getBoundingClientRect(),v=s.getBoundingClientRect(),from=s.scrollTop;
+        const off=r.top-(v.bottom-head.offsetHeight/2);if(Math.abs(off)>1)s.scrollTop+=off;
+        window.__aimDetail={head:[Math.round(r.top),Math.round(r.bottom),head.offsetHeight],stuck:head.hasAttribute('data-stuck'),view:[Math.round(v.top),Math.round(v.bottom)],
+          scrollTop:[Math.round(from),Math.round(s.scrollTop)],scrollHeight:s.scrollHeight,client:[s.clientWidth,s.clientHeight],headers:h.length};return off};
       window.arriveFrom=root=>{const r=window.q(root);window.__arriveBefore=[...r.querySelectorAll('[data-hunk-header]')].at(-1)?.getBoundingClientRect().top};
       window.arriveUnder=(root,scroller)=>{const s=window.q(scroller);const r=window.q(root);return s.getBoundingClientRect().top+r.querySelector('.changes-file-header').offsetHeight-1+r.querySelector('[data-hunk-header]').offsetHeight};
       window.arriveStep=(root,scroller,text)=>{const s=window.q(scroller);const l=window.lineRow(root,text,false);const off=l.getBoundingClientRect().top-window.arriveUnder(root,scroller);
@@ -231,7 +235,7 @@ void app.whenReady().then(async () => {
     aimDiffLine(
       win.webContents,
       step,
-      () => js<{ off: number; atEnd: boolean }>(`(()=>{const off=${step};const s=window.q(${JSON.stringify(scroller)});return {off,atEnd:s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1}})()`),
+      () => js<{ off: number; atEnd: boolean; detail?: unknown }>(`(()=>{window.__aimDetail=undefined;const off=${step};const s=window.q(${JSON.stringify(scroller)});return {off,atEnd:s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1,detail:window.__aimDetail}})()`),
       settle
     );
   /** Scrolls the line with `text` to right under the pinned headers, until it holds still. */

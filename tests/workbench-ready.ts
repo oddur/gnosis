@@ -625,7 +625,8 @@ export async function captureStill(window: BrowserWindow): Promise<Electron.Nati
  * Aims at a diff line until it is in place, as a reader's jump lands. `aim` moves toward the target and returns how far
  * off it was before moving (within a pixel: in place), whether the scroller is at either end, and what to print on a
  * failure. Before each aim, `settle` and waitDiffLayout wait for the diffs near the view to take their real heights.
- * Another aim is allowed only when that wait found the layout still moving after the last one: once the layout has
+ * Another aim is allowed only when the layout was still moving after the last one, read right after it and again after
+ * `settle`: once the layout has
  * settled, a line that is still off its place moved without anything changing height, a layout shift to fix in the
  * app, and this fails with each aim's offset. At an end of the scroller, it settles and aims once more, then accepts
  * the place: a line the scroller cannot reach is as close as it gets.
@@ -645,9 +646,15 @@ export async function aimDiffLine(
     const { off, atEnd, detail } = await aim();
     aims.push({ off: Math.round(off), moving, detail });
     if (Math.abs(off) <= 1) return;
-    if (!moving) throw new Error(`${label} moved ${Math.round(off)}px off its place after the layout had settled (a layout shift). Aims: ${JSON.stringify(aims)}`);
+    if (!moving)
+      throw new Error(
+        `${label} moved ${Math.round(off)}px off its place after the layout had settled (a layout shift). Aims: ${JSON.stringify(aims)}\nLayout history: ${JSON.stringify(await timedJs(contents, diffLayoutHistoryExpression(), pollLimitMs).catch((error: unknown) => String(error)))}`
+      );
+    // Moving if the layout was not at rest right after the aim, or after `settle`: read first, as movement that ends
+    // while `settle` waits would otherwise read as rest, and fail the next aim as a shift.
+    const movedFirst = await waitDiffLayout(contents);
     await settle();
-    moving = await waitDiffLayout(contents);
+    moving = (await waitDiffLayout(contents)) || movedFirst;
     if (atEnd) {
       if (atEndAims++) {
         await settle();

@@ -104,11 +104,22 @@ export function readerLineCorrection(before: number | undefined, after: number |
   return Math.abs(shift) >= 1 ? shift : 0;
 }
 
-/** The top of the line `anchor` names inside `row`, from the row's top, or undefined while it is not rendered. */
-export function diffLineOffsetInRow(row: HTMLElement, anchor: DiffLineAnchor) {
+/**
+ * The diff host the line `anchor` names in `row`, as an element: kept by the caller, it still names the same host when
+ * a slice mounts above it and the hosts' order changes. Undefined when the anchor names no line.
+ */
+export function diffLineHost(row: HTMLElement, anchor: DiffLineAnchor): HTMLElement | undefined {
   if (anchor.line === undefined) return undefined;
-  const host = row.querySelectorAll<HTMLElement>('diffs-container')[anchor.host] as HTMLElement | undefined;
-  const rect = host?.shadowRoot?.querySelector<HTMLElement>(lineSelector(anchor.line))?.getBoundingClientRect();
+  return row.querySelectorAll<HTMLElement>('diffs-container')[anchor.host] as HTMLElement | undefined;
+}
+
+/**
+ * The top of line `line` in diff host `host`, from the top of `row`, or undefined while it is not rendered there, or
+ * the host has left the row.
+ */
+export function diffLineOffsetInRow(row: HTMLElement, host: Element | undefined, line: number | undefined) {
+  if (line === undefined || !host?.isConnected || !row.contains(host)) return undefined;
+  const rect = host.shadowRoot?.querySelector<HTMLElement>(lineSelector(line))?.getBoundingClientRect();
   if (!rect?.height) return undefined;
   return rect.top - row.getBoundingClientRect().top;
 }

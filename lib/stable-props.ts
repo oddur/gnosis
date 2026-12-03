@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useInsertionEffect, useRef } from 'react';
 
 type Callback = (...args: never[]) => unknown;
 
@@ -36,10 +36,16 @@ export function changedProps(previous: object | undefined, next: object): string
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => !Object.is(before[key], after[key]));
 }
 
-/** withStableCallbacks for a component's props, across its renders. Callbacks run after render, from events and effects. */
+/**
+ * withStableCallbacks for a component's props, across its renders. Only for event callbacks: a proxy calls the props
+ * committed last (updated before any layout effect runs), so a function the component calls while it renders would see
+ * the last commit's. Data a render reads must come as values, which the memo compares.
+ */
 export function useStableCallbacks<P extends object>(props: P): P {
   const latest = useRef(props);
-  latest.current = props;
+  useInsertionEffect(() => {
+    latest.current = props;
+  });
   const proxies = useRef(new Map<string, Callback>());
   return withStableCallbacks(props, latest, proxies.current);
 }
