@@ -10,10 +10,10 @@
  *    and prompt files for agents.
  * 3. **Tests**: the shared test signal.
  * 4. **Build & dependencies**: package manifests, CI config, Dockerfiles, build files and tool configuration.
- * 5. **Documentation**: Markdown and other prose files, and anything under `docs/`.
+ * 5. **Documentation**: Markdown and other prose files, README and LICENSE-style names, and pictures under `docs/`.
  * 6. **Implementation**: everything else.
  */
-import { pathFileKinds, type FileKinds } from './file-kinds';
+import { OVERRIDE_REASON, pathFileKinds, type FileKinds } from './file-kinds';
 
 export type FileCategory = 'generated' | 'agent' | 'tests' | 'build' | 'docs' | 'implementation';
 
@@ -114,7 +114,9 @@ const MANIFEST_NAMES = new Set([
 ]);
 const CI_DIRECTORIES = ['.github/workflows/', '.github/actions/', '.circleci/', '.buildkite/', '.gitlab/ci/'];
 const DOC_EXTENSIONS = /\.(?:md|mdx|markdown|rst|adoc|asciidoc|txt|org)$/i;
-const DOC_NAMES = /^(?:readme|changelog|changes|history|license|licence|copying|notice|contributing|code_of_conduct|security|authors|maintainers)(?:\.[^/]*)?$/i;
+const DOC_NAMES = /^(?:readme|changelog|changes|history|license|licence|copying|notice|contributing|code_of_conduct|security|authors|maintainers)(?:\.(?:md|mdx|markdown|txt|rst|adoc))?$/i;
+/** What a docs folder holds besides prose: its pictures and diagrams. Code there stays code. */
+const DOC_ASSETS = /\.(?:png|jpe?g|gif|svg|webp|avif|pdf|drawio|excalidraw|mmd|d2|puml)$/i;
 const VENDORED = /(?:^|\/)(?:vendor|vendored|third[_-]party|node_modules|bower_components)\//i;
 
 function isAgentGuidance(path: string, lower: string, name: string) {
@@ -141,11 +143,13 @@ function isBuild(lower: string, name: string) {
 export function fileCategory(path: string, kinds: FileKinds = pathFileKinds(path)): FileCategory {
   const lower = path.toLowerCase();
   const name = lower.split('/').at(-1) ?? '';
-  if (kinds.generated.value || name.endsWith('.lock') || name.endsWith('.lockb') || VENDORED.test(path)) return 'generated';
+  // The reader's "not generated" wins over the lockfile and vendored rules too.
+  const notGenerated = kinds.generated.reason === OVERRIDE_REASON && !kinds.generated.value;
+  if (kinds.generated.value || (!notGenerated && (name.endsWith('.lock') || name.endsWith('.lockb') || VENDORED.test(path)))) return 'generated';
   if (isAgentGuidance(path, lower, name)) return 'agent';
   if (kinds.test.value) return 'tests';
   if (isBuild(lower, name)) return 'build';
-  if (DOC_EXTENSIONS.test(name) || DOC_NAMES.test(name) || /(?:^|\/)docs?\//.test(lower)) return 'docs';
+  if (DOC_EXTENSIONS.test(name) || DOC_NAMES.test(name) || (/(?:^|\/)docs?\//.test(lower) && DOC_ASSETS.test(name))) return 'docs';
   return 'implementation';
 }
 

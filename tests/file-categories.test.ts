@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { categorizeFiles, categoryLine, fileCategory, FILE_CATEGORIES } from '../lib/file-categories';
-import { pathFileKinds } from '../lib/file-kinds';
+import { effectiveFileKinds, pathFileKinds } from '../lib/file-kinds';
 
 void test('sorts each path into one category', () => {
   const cases: Record<string, string[]> = {
@@ -64,4 +64,21 @@ void test('the triage line counts each category and is empty without files', () 
   const build = [{ path: 'package.json', additions: 1, deletions: 0 }, { path: 'Dockerfile', additions: 1, deletions: 0 }];
   assert.equal(categoryLine(categorizeFiles([...many, ...tests, ...build])), '44 impl · 7 tests · 2 build');
   assert.equal(categoryLine(categorizeFiles([])), '');
+});
+
+void test('doc-like names are Documentation only as prose; code with those names stays code', () => {
+  for (const path of ['src/history.ts', 'Changes.tsx', 'app/security.py', 'license.go', 'notice.tsx', 'src/docs/DocsPage.tsx', 'docs/build.py'])
+    assert.equal(fileCategory(path), 'implementation', path);
+  for (const path of ['HISTORY.md', 'SECURITY.md', 'LICENSE.txt', 'NOTICE', 'docs/flow.svg', 'doc/overview.png', 'docs/guide.rst'])
+    assert.equal(fileCategory(path), 'docs', path);
+});
+
+void test('the reader saying a lockfile or vendored file is not generated wins', () => {
+  const notGenerated = (path: string) => effectiveFileKinds(pathFileKinds(path), { generated: false });
+  assert.equal(fileCategory('flake.lock', notGenerated('flake.lock')), 'implementation');
+  assert.equal(fileCategory('vendor/lib/a.go', notGenerated('vendor/lib/a.go')), 'implementation');
+  assert.equal(fileCategory('pnpm-lock.yaml', notGenerated('pnpm-lock.yaml')), 'implementation');
+  // Without an override they stay generated.
+  assert.equal(fileCategory('flake.lock'), 'generated');
+  assert.equal(fileCategory('vendor/lib/a.go'), 'generated');
 });

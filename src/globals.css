@@ -6695,6 +6695,20 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .checks-tally-failing button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 .pr-base-freshness { flex-basis:100%; color:var(--muted-foreground); font-size:var(--type-caption); }
 @media (prefers-reduced-motion: reduce) { .file-category-chevron { transition:none; } }
+/* The narrow strip (≤1100px) sits above the timeline: the stack rail and the files fold to one line each, which opens
+   them, and the failing checks stay in Checks, so the description starts near the top. Beside the timeline the
+   toggles are hidden and everything shows. */
+.sidebar-strip-toggle { display:none; }
+.sidebar-strip-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
+.sidebar-strip-detail { color:var(--muted-foreground); font-weight:400; font-variant-numeric:tabular-nums; }
+.file-categories-retry { color:var(--primary); text-decoration:underline; text-underline-offset:3px; }
+@container (max-width:1100px) {
+  .conversation-sidebar .sidebar-strip-toggle { display:flex; align-items:center; gap:6px; min-height:28px; color:var(--foreground); font-weight:600; text-align:left; }
+  .conversation-sidebar .sidebar-strip-toggle:focus-visible { outline:2px solid var(--ring); outline-offset:2px; border-radius:3px; }
+  .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) > :not(.sidebar-strip-toggle) { display:none; }
+  .conversation-sidebar .file-categories > h2, .conversation-sidebar .stack-rail-heading > :is(h2, .stack-rail-count) { display:none; }
+  .conversation-sidebar .checks-tally-failing { display:none; }
+}
 /* The description reads at prose size, always whole. */
 .feedback-description-card .pr-markdown { font-size:var(--type-prose); }
 .feedback-description-card { position:relative; }

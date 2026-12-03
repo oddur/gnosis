@@ -108,6 +108,9 @@ import { categorizeFiles, categoryLine } from '../lib/file-categories';
 import { currentChanges } from '../lib/moved-symbols-plan';
 import { inspectionData } from '../lib/inspection-cache';
 import type { ChangedFile } from '../lib/types';
+import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters';
+/** What Triage keeps of a PR's changed file: its paths for the depth rules, its lines for the mix. */
+type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additions' | 'deletions'>;
 import { openedFromTriage, publishSession } from '../lib/session-store';
 import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
 import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
@@ -424,7 +427,8 @@ export function OverviewPage(props: OverviewPageProps) {
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
   // association from the status read.
   // The files themselves stay, for the card's mix of work ("44 impl · 7 tests"); the depth rules read their paths.
-  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, readonly ChangedFile[] | null>>>({});
+  // Only what those need: no patches are kept.
+  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, readonly SessionFile[] | null>>>({});
   const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? `${currentStep.member.url}@${currentStep.member.headSha}` : undefined;
   useEffect(() => {
     if (!pathsKey || !currentStep || sessionFiles[pathsKey] !== undefined) return;
@@ -434,6 +438,7 @@ export function OverviewPage(props: OverviewPageProps) {
     void window.electronAPI
       .getPrFiles(currentStep.member.url)
       // Unread paths make no rule fire; the next step that needs them tries again.
+      .then((files): SessionFile[] => files.map(({ filename, previous_filename, additions, deletions }) => ({ filename, ...(previous_filename ? { previous_filename } : {}), additions, deletions })))
       .catch(() => null)
       .then((files) => {
         if (!cancelled) setSessionFiles((value) => ({ ...value, [pathsKey]: files }));
@@ -449,12 +454,14 @@ export function OverviewPage(props: OverviewPageProps) {
   };
   // The card's mix of work: from the file list read above, else the list Changes or a prefetch already holds for the
   // PR's head. Steps with neither (merges, fixes and replies not opened yet) show none; nothing is read for it.
+  useFileKindsVersion();
   const sessionChangeMix = (step: SessionStep): string | undefined => {
     const read = sessionFiles[`${step.member.url}@${step.member.headSha}`];
-    const files = read
-      ? read.map((file) => ({ path: file.filename, additions: file.additions, deletions: file.deletions }))
-      : currentChanges(step.member, inspectionData.peekChanges)?.files;
-    return files?.length ? categoryLine(categorizeFiles(files)) : undefined;
+    const held = currentChanges(step.member, inspectionData.peekChanges);
+    const files = read ? read.map((file) => ({ path: file.filename, additions: file.additions, deletions: file.deletions })) : held?.files;
+    // The kinds Summary reads: Changes' classifications and the reader's overrides (lib/use-raw-file-filters.ts).
+    const kindOf = heldFileKinds(held, step.member.baseRepo || step.member.repo);
+    return files?.length ? categoryLine(categorizeFiles(files, kindOf)) : undefined;
   };
   // Which PRs are starred, for the row menus' Star and Unstar: one string, so a sync tick that changes no star keeps
   // the row actions, and with them every memoized row, as they were.

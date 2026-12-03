@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { DiffStats } from './DiffStats';
 import { FileTypeIcon } from './FileTypeIcon';
-import { categorizeFiles } from '../lib/file-categories';
+import { categorizeFiles, categoryLine } from '../lib/file-categories';
 import { useHeldFileKinds } from '../lib/use-raw-file-filters';
 import { usePrChangeFiles } from '../lib/use-pr-change-files';
 import type { PrChangeFile } from '../lib/pr-changes';
@@ -14,21 +14,37 @@ import type { ReviewMember } from '../lib/workbench';
  * not needing a read. The list is the one the PR's other tabs already read; nothing here reads GitHub.
  */
 export function FileCategories({ member, onOpenFile }: { member: ReviewMember; onOpenFile: (path: string) => void }) {
-  const snapshot = usePrChangeFiles(member, true);
+  const { snapshot, error, retry } = usePrChangeFiles(member, true);
   const kindOf = useHeldFileKinds(snapshot);
   const summary = useMemo(() => (snapshot ? categorizeFiles(snapshot.files, kindOf) : undefined), [snapshot, kindOf]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  // In the narrow strip above the timeline the list folds to one line, so the description stays near the top.
+  const [stripOpen, setStripOpen] = useState(false);
   const id = useId();
-  const count = summary?.files ?? member.changedFileCount;
+  // A capped list counts fewer files than the PR has: the heading keeps GitHub's count.
+  const count = summary ? (snapshot?.filesTruncated ? Math.max(summary.files, member.changedFileCount ?? 0) : summary.files) : member.changedFileCount;
+  const heading = count === undefined ? 'Files changed' : `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'} changed`;
+  const mix = summary ? categoryLine(summary) : '';
   return (
-    <section className="file-categories" aria-labelledby={`${id}-title`} data-file-categories>
-      <h2 id={`${id}-title`}>
-        {count === undefined ? 'Files changed' : `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'} changed`}
-      </h2>
+    <section className="file-categories" aria-labelledby={`${id}-title`} data-file-categories data-open={stripOpen || undefined}>
+      <button type="button" className="sidebar-strip-toggle" aria-expanded={stripOpen} onClick={() => setStripOpen(!stripOpen)}>
+        <ChevronRight size={14} aria-hidden="true" className="file-category-chevron" />
+        <span>{heading}{mix && <span className="sidebar-strip-detail"> · {mix}</span>}</span>
+      </button>
+      <h2 id={`${id}-title`}>{heading}</h2>
       {!summary ? (
-        <p>Loading the file list…</p>
+        error ? (
+          <p className="file-categories-error" role="alert">
+            Could not read the file list: {error}{' '}
+            <button type="button" className="file-categories-retry" onClick={retry}>
+              Retry
+            </button>
+          </p>
+        ) : (
+          <p>Loading the file list…</p>
+        )
       ) : (
-        <ul className="file-categories-list">
+        <ul className="file-categories-list" data-strip-body>
           {summary.groups.map((group) => {
             const expanded = open.has(group.key);
             const list = `${id}-${group.key}`;

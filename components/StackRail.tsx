@@ -1,5 +1,5 @@
-import { useId } from 'react';
-import { CircleAlert, CircleCheck, Clock3, Hourglass, UserCheck, UserX, type LucideIcon } from 'lucide-react';
+import { useId, useState } from 'react';
+import { ChevronRight, CircleAlert, CircleCheck, Clock3, Hourglass, UserCheck, UserX, type LucideIcon } from 'lucide-react';
 import { PrStateIcon } from './PrStateIcon';
 import { conflictIcon } from '../lib/interface-icons';
 import { useCachedQueueSignals } from '../lib/use-queue-signals';
@@ -46,8 +46,19 @@ export function StackRail({
   const now = useStatusNow();
   const rail = stackRail(subject, currentUrl, [...cached, ...signals], account, now);
   const id = useId();
+  // In the narrow strip above the timeline the rail folds to one line, so the description stays near the top.
+  const [stripOpen, setStripOpen] = useState(false);
+  const at = rail.nodes.findIndex((node) => node.current);
+  const current = at >= 0 ? rail.nodes.at(at) : undefined;
   return (
-    <section className="stack-rail" aria-labelledby={`${id}-title`} data-stack-rail>
+    <section className="stack-rail" aria-labelledby={`${id}-title`} data-stack-rail data-open={stripOpen || undefined}>
+      <button type="button" className="sidebar-strip-toggle" aria-expanded={stripOpen} onClick={() => setStripOpen(!stripOpen)}>
+        <ChevronRight size={14} aria-hidden="true" className="file-category-chevron" />
+        <span>
+          Stack · {subject.members.length} PRs
+          {current && <span className="sidebar-strip-detail"> · #{current.member.number} is {rail.nodes.length - at} of {rail.nodes.length} from the base</span>}
+        </span>
+      </button>
       <div className="stack-rail-heading">
         <h2 id={`${id}-title`}>Stack</h2>
         <span className="stack-rail-count">{subject.members.length} PRs</span>
@@ -56,7 +67,7 @@ export function StackRail({
         </button>
       </div>
       {!rail.linear && <p className="stack-rail-note">Not a single chain: each PR is listed above the PRs it builds on.</p>}
-      <ol className="stack-rail-list" aria-label={`Stack from top to base, ${subject.members.length} PRs`}>
+      <ol className="stack-rail-list" data-strip-body aria-label={`Stack from top to base, ${subject.members.length} PRs`}>
         {rail.nodes.map((node) => {
           const { member } = node;
           const name = `#${member.number} ${member.title}${node.current ? ', current PR' : ''}${node.statusText ? `. ${node.statusText}` : ''}`;

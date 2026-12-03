@@ -981,7 +981,7 @@ function PrSummaryContent({
                 <ConversationSidebar evidence={evidence} context={parentStack && <StackRail subject={parentStack} currentUrl={first.url} account={account} signals={signals} onOpen={changeScope} onStack={() => changeScope(parentStack.id)} />}
                   files={<FileCategories member={activeMember} onOpenFile={(path) => { setInitialFile({ url: activeMember.url, path }); onTabChange('changes'); }} />}
                   member={activeMember} status={statuses[activeMember.url]} snapshot={values[activeMember.url]} checks={checks.values[activeMember.url]}
-                  signal={signals.filter((value) => value.url === activeMember.url && value.headSha === activeMember.headSha).sort((a, b) => b.checkedAt - a.checkedAt)[0]}
+                  signal={[...signals, statuses[activeMember.url]?.signals].filter((value): value is QueueSignals => !!value && value.url === activeMember.url && value.headSha === activeMember.headSha).sort((a, b) => b.checkedAt - a.checkedAt)[0]}
                   onChecks={() => openChecks(activeMember.url)} onCheck={(id) => openChecks(activeMember.url, id)} />
               )}
             />

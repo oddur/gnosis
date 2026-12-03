@@ -258,6 +258,22 @@ void app.whenReady().then(async () => {
     await capture('stack-rail', [[1280, 800]]);
     await js(`document.querySelector('${ACTIVE} [data-stack-rail] [data-pr-url$="/122"] .stack-rail-open').click()`);
     await wait(`document.querySelector('${ACTIVE} .pr-overview-heading h1')?.textContent.includes('adaptive batching') && document.querySelector('${ACTIVE} [data-stack-rail] [aria-current=page]')?.dataset.prUrl.endsWith('/122')`);
+    // The narrow strip sits above the timeline: the rail and the files fold to one line each and the failing checks
+    // stay in Checks, so the description still starts above the fold. A fold opens in place.
+    await resize(760, 800);
+    const RAIL_TOGGLE = `${ACTIVE} [data-stack-rail] .sidebar-strip-toggle`;
+    await wait(`!!document.querySelector('${RAIL_TOGGLE}')?.checkVisibility() && !!document.querySelector('${ACTIVE} [data-file-categories] .sidebar-strip-toggle')?.checkVisibility()`);
+    const fold = `(()=>{const p=document.querySelector('${ACTIVE} [data-feedback-scroller]');p.scrollTop=0;const d=document.querySelector('${ACTIVE} .conversation-description');
+      return {rail:document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility(),files:!!document.querySelector('${ACTIVE} [data-file-categories] [data-strip-body]')?.checkVisibility(),
+        failing:!!document.querySelector('${ACTIVE} .checks-tally-failing')?.checkVisibility(),top:Math.round(d.getBoundingClientRect().top-p.getBoundingClientRect().top),height:p.clientHeight}})()`;
+    const folded = await js<{ rail: boolean; files: boolean; failing: boolean; top: number; height: number }>(fold);
+    assert.ok(!folded.rail && !folded.files && !folded.failing && folded.top < folded.height - 120, `The strip keeps the description above the fold: ${JSON.stringify(folded)}`);
+    await js(`document.querySelector('${RAIL_TOGGLE}').click()`);
+    await wait(`document.querySelector('${RAIL_TOGGLE}').getAttribute('aria-expanded')==='true' && document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility()`);
+    await js(`document.querySelector('${RAIL_TOGGLE}').click()`);
+    await wait(`!document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility()`);
+    assert.equal((await js<{ top: number }>(fold)).top, folded.top, 'Folding the rail again puts the description back where it was');
+    await resize(1280, 800);
     assert.equal(errors.filter((e) => !e.includes('favicon')).length, 0, errors.join('\n'));
     console.log('Summary page passed: tab list, description first above the fold, pinned bar and details, files by category, checks tally, narrow strip, Feedback link redirect, stack band, stack rail.');
     app.exit(0);
