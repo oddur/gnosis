@@ -580,6 +580,47 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.explanation-ending').textContent"), /files still unviewed/);
     assert.deepEqual(await js('window.reviewWrites'), []);
     assert.equal(await js('window.starts'), 0);
+    // A whole section at once: Section viewed marks every file the section shows, through the files' own marks, so
+    // their checkboxes and the toolbar count follow; checking it again takes them back. V does the same and goes on.
+    await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
+    await wait('!!document.querySelector(\'[data-explanation-section="1"] .review-code .review-file-viewed input\')');
+    await waitSettled(win.webContents, 'explanation-navigation');
+    const viewedCount = "Number(document.querySelector('.explanation-file-progress').textContent.split('/')[0])";
+    const boxes = `[...document.querySelectorAll('[data-explanation-section="1"] .review-file-viewed input')]`;
+    const pathsOf = (filter: string) =>
+      `new Set(${boxes}.filter(i=>${filter}).map(i=>i.closest('.review-file-group').dataset.filePath)).size`;
+    const sectionBox = '[data-explanation-section="1"] .explanation-section-viewed';
+    const countBefore = await js<number>(viewedCount);
+    const unviewedInSection = await js<number>(pathsOf('!i.checked'));
+    const viewedInSection = await js<number>(pathsOf('i.checked'));
+    assert.ok(unviewedInSection > 0, 'Section 1 starts with unviewed files');
+    assert.equal(await js(`document.querySelector('${sectionBox}').dataset.state`), viewedInSection ? 'some' : 'none');
+    await js(`document.querySelector('${sectionBox} input').click()`);
+    await wait(
+      `${boxes}.every(i=>i.checked)&&${viewedCount}===${countBefore + unviewedInSection}&&document.querySelector('${sectionBox}').dataset.state==='all'&&document.querySelector('${sectionBox} input').checked`
+    );
+    await capture('section-viewed');
+    await js(`document.querySelector('${sectionBox} input').click()`);
+    await wait(
+      `${boxes}.every(i=>!i.checked)&&${viewedCount}===${countBefore - viewedInSection}&&document.querySelector('${sectionBox}').dataset.state==='none'`
+    );
+    const countUnmarked = countBefore - viewedInSection;
+    const sectionFileCount = unviewedInSection + viewedInSection;
+    // V marks the section being read and goes to the next one; Shift+V takes it back and returns, as in Changes.
+    const press = (key: string, shiftKey = false) =>
+      js(
+        `document.querySelector('.explanation-document').focus();document.querySelector('.explanation-document').dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},shiftKey:${shiftKey},bubbles:true,cancelable:true}))`
+      );
+    await press('v');
+    await wait(
+      `${boxes}.every(i=>i.checked)&&${viewedCount}===${countUnmarked + sectionFileCount}&&document.querySelector('[aria-label="Explanation section"]').value==='2'`
+    );
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await press('V', true);
+    await wait(
+      `${boxes}.every(i=>!i.checked)&&${viewedCount}===${countUnmarked}&&document.querySelector('[aria-label="Explanation section"]').value==='1'`
+    );
+    await waitSettled(win.webContents, 'explanation-navigation');
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
     // A focused picker owns typing and navigation; underlying review shortcuts stay idle.
     for (const key of ['j', 'k', 'ArrowLeft', 'ArrowRight']) {

@@ -34,6 +34,8 @@ const groups: ShortcutGroup[] = [
     heading: 'Reviewing',
     shortcuts: [
       { keys: 'c', label: 'Open or focus chat for current section or file' },
+      { keys: 'v', label: 'Mark the section viewed and go to the next one' },
+      { keys: '⇧ V', label: 'Undo the last v and go back to its section' },
       { keys: DIFF_LAYOUT_KEYS.toggle, label: 'Switch between split and unified diff' },
       { keys: DIFF_LAYOUT_KEYS.unified, label: 'Switch to unified diff' },
       { keys: DIFF_LAYOUT_KEYS.split, label: 'Switch to split diff' },

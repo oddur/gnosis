@@ -46,6 +46,7 @@ import { ShortcutOverlay } from '../../components/ShortcutOverlay';
 import { CommandPalette, type Command } from '../../components/CommandPalette';
 import { useViewedFiles } from '../../lib/use-viewed-files';
 import { useViewedParts } from '../../lib/use-viewed-parts';
+import { sectionChanged, sectionFiles, type SectionChange } from '../../lib/section-viewed';
 import { useSlideChat } from '../../lib/use-slide-chat';
 import { useKeyboardShortcuts, type ShortcutMap } from '../../lib/use-keyboard-shortcuts';
 import { buildFileUrlBase } from '../../lib/github-url';
@@ -539,6 +540,35 @@ function ReviewPageContent({
   );
   const handlePrev = useCallback(() => handleJumpTo(readingSection.current - 1), [handleJumpTo]);
   const handleNext = useCallback(() => handleJumpTo(readingSection.current + 1), [handleJumpTo]);
+  // A whole section marked viewed (lib/section-viewed.ts): its Section viewed checkbox, Viewed & next section, and V.
+  // Each goes through the files' own Viewed marks (and parts), so the count, Changes and GitHub follow.
+  const sectionFileLists = useMemo(() => review.slides.map(sectionFiles), [review.slides]);
+  const latestViewedParts = useRef(viewedParts);
+  latestViewedParts.current = viewedParts;
+  // What each V or Viewed & next section did, newest last, for Shift+V to take back. A new revision starts over.
+  const sectionTicks = useRef<SectionChange[]>([]);
+  useEffect(() => {
+    sectionTicks.current = [];
+  }, [positionId]);
+  const changeSectionViewed = useCallback(
+    (section: number, next: boolean) => {
+      const files = sectionFileLists.at(section - 1);
+      if (files?.length) latestViewedParts.current.changeSection(files, section, next);
+    },
+    [sectionFileLists]
+  );
+  const sectionViewedNext = useCallback(
+    (section: number) => {
+      const files = sectionFileLists.at(section - 1);
+      if (!files) return;
+      if (files.length) {
+        const change = latestViewedParts.current.changeSection(files, section, true);
+        if (sectionChanged(change)) sectionTicks.current.push(change);
+      }
+      if (section < review.slides.length) handleJumpTo(section + 1);
+    },
+    [sectionFileLists, review.slides.length, handleJumpTo]
+  );
   useReviewBreadcrumbs('explanation', []);
   function inspectCode(section: number, filePath?: string, line?: number, side?: DiffSide) {
     setCurrentSlide(section);
@@ -738,6 +768,29 @@ function ReviewPageContent({
       enabled: active && !exploreOpen && review.slides.length > 0,
       capture: true,
     }
+  );
+
+  // V marks the section being read viewed and goes to the next; Shift+V takes the last one back, as in Changes.
+  const markReadSection = () => {
+    const focused = document.activeElement?.closest<HTMLElement>('[data-explanation-section]');
+    const section = Number(focused?.dataset.explanationSection) || readingSection.current;
+    if (section < 1) return false;
+    sectionViewedNext(section);
+  };
+  useKeyboardShortcuts(
+    {
+      v: (event) => (event.repeat ? undefined : markReadSection()),
+      V: (event) => {
+        if (event.repeat) return;
+        // Caps Lock's V without Shift is V.
+        if (!event.shiftKey) return markReadSection();
+        const change = sectionTicks.current.pop();
+        if (!change) return false;
+        latestViewedParts.current.revertSection(change);
+        handleJumpTo(change.section);
+      },
+    },
+    { enabled: active && !exploreOpen && review.slides.length > 0 }
   );
 
   const appliedSlide = useRef<string | undefined>(undefined);
@@ -1192,6 +1245,9 @@ function ReviewPageContent({
                 presentation="narrative"
                 slide={slide}
                 slideNumber={index}
+                sectionViewed={viewedParts.sectionState(sectionFileLists.at(index - 1) ?? [], index)}
+                onSectionViewedChange={changeSectionViewed}
+                onSectionViewedNext={sectionViewedNext}
                 onInspectCode={(path, line, side) => inspectCode(index, path, line, side)}
                 onExplore={review.reviewId && !review.draft ? () => openExplainer(index) : undefined}
               />

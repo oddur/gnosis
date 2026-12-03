@@ -5875,6 +5875,11 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-next-section { white-space:nowrap; }
 .explanation-reading-toolbar .explanation-file-progress { margin-left:0; }
 
+/* A section's Section viewed checkbox and Viewed & next section: one quiet row under its file list. */
+.explanation-section-viewed { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:var(--type-control);color:var(--muted-foreground); }
+.explanation-section-viewed label { display:inline-flex;align-items:center;gap:6px;cursor:pointer; }
+.explanation-section-viewed input { accent-color:var(--primary); }
+.explanation-section-viewed[data-state=all] label { color:var(--foreground); }
 .explanation-viewed-code { display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font-size:var(--type-control);color:var(--muted-foreground); }
 .explanation-viewed-code span { display:inline-flex;align-items:center;gap:6px; }
 .explanation-viewed-code button { color:var(--ring);text-decoration:underline;text-underline-offset:3px; }
