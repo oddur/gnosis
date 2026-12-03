@@ -55,19 +55,24 @@ export function StackRail({
       <button type="button" className="sidebar-strip-toggle" aria-expanded={stripOpen} onClick={() => setStripOpen(!stripOpen)}>
         <ChevronRight size={14} aria-hidden="true" className="file-category-chevron" />
         <span>
-          Stack · {subject.members.length} PRs
-          {current && <span className="sidebar-strip-detail"> · #{current.member.number} is {rail.nodes.length - at} of {rail.nodes.length} from the base</span>}
+          Stack · {rail.nodes.length} PRs
+          {/* A place in the stack means something only in one chain. */}
+          {current && rail.linear && <span className="sidebar-strip-detail"> · #{current.member.number} is {rail.nodes.length - at} of {rail.nodes.length} from the base</span>}
         </span>
       </button>
       <div className="stack-rail-heading">
         <h2 id={`${id}-title`}>Stack</h2>
-        <span className="stack-rail-count">{subject.members.length} PRs</span>
+        <span className="stack-rail-count">{rail.nodes.length} PRs</span>
         <button type="button" className="stack-rail-overview" onClick={onStack}>
           Stack overview
         </button>
       </div>
-      {!rail.linear && <p className="stack-rail-note">Not a single chain: each PR is listed above the PRs it builds on.</p>}
-      <ol className="stack-rail-list" data-strip-body aria-label={`Stack from top to base, ${subject.members.length} PRs`}>
+      {!rail.ordered ? (
+        <p className="stack-rail-note">The order of these PRs is not clear, so they are listed as grouped.</p>
+      ) : (
+        !rail.linear && <p className="stack-rail-note">Not a single chain: each PR is listed above the PRs it builds on.</p>
+      )}
+      <ol className="stack-rail-list" data-strip-body aria-label={rail.ordered ? `Stack from top to base, ${rail.nodes.length} PRs` : `Stack, ${rail.nodes.length} PRs`}>
         {rail.nodes.map((node) => {
           const { member } = node;
           const name = `#${member.number} ${member.title}${node.current ? ', current PR' : ''}${node.statusText ? `. ${node.statusText}` : ''}`;

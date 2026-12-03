@@ -26,10 +26,12 @@ export interface StackRailNode {
 }
 export interface StackRail {
   nodes: StackRailNode[];
-  /** The branch the bottom PR merges into; the rail's last, hollow node. */
+  /** The branch the stack merges into; the rail's last, hollow node. '' when the PRs at the bottom target different branches. */
   base: string;
   /** False when the PRs are not one chain: the rail still lists them, dependents above what they build on. */
   linear: boolean;
+  /** False when the dependencies could not be put in order (an edge to a PR outside the group, a cycle): PRs as grouped. */
+  ordered: boolean;
 }
 
 export const RAIL_CHECKS_LABEL: Readonly<Record<RailChecks, string>> = { failing: 'Checks failing', running: 'Checks running', passed: 'Checks passed' };
@@ -74,8 +76,14 @@ export function railNode(member: ReviewMember, signal: QueueSignals | undefined,
 /** The rail for `subject` with `currentUrl` marked: the top of the stack first, the base branch last. */
 export function stackRail(subject: ReviewSubject, currentUrl: string, signals: readonly QueueSignals[], login: string | null, now = Date.now()): StackRail {
   const order = stackDependencyOrder(subject);
-  const bottom = order.members.at(0);
-  const nodes = [...order.members].reverse().map((member) => railNode(member, signalFor(member, signals), member.url === currentUrl, login));
-  const base = bottom ? stackMergeTarget(subject, bottom, signalFor(bottom, signals), now).branch : '';
-  return { nodes, base, linear: order.linear };
+  // stackDependencyOrder hands back the group's own list when it could not order it.
+  const ordered = order.members !== subject.members || subject.members.length < 2;
+  const listed = ordered ? [...order.members].reverse() : order.members;
+  const nodes = listed.map((member) => railNode(member, signalFor(member, signals), member.url === currentUrl, login));
+  // The base is where the PRs with no parent in the group merge: shown only when they all agree on one branch.
+  const urls = new Set(subject.members.map((member) => member.url));
+  const roots = subject.members.filter((member) => !subject.edges.some((edge) => edge.child === member.url && urls.has(edge.parent)));
+  const bases = new Set(roots.map((member) => stackMergeTarget(subject, member, signalFor(member, signals), now).branch));
+  const base = bases.size === 1 ? [...bases][0] : '';
+  return { nodes, base, linear: order.linear, ordered };
 }

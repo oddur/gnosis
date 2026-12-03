@@ -37,7 +37,7 @@
  * show, so a sync tick that changes nothing renders nothing, and a moved row gets its focus back without scrolling.
  */
 import { LocalPrBadge } from './LocalPrBadge';
-import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, ChevronRight, ListChecks, MessageSquare, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
@@ -454,14 +454,22 @@ export function OverviewPage(props: OverviewPageProps) {
   };
   // The card's mix of work: from the file list read above, else the list Changes or a prefetch already holds for the
   // PR's head. Steps with neither (merges, fixes and replies not opened yet) show none; nothing is read for it.
-  useFileKindsVersion();
+  // Only the selected step's card shows a mix: follow the cache's list for its head alone, so a prefetch of another PR
+  // renders nothing here, and work the mix out once per head, file list and file-kinds version.
+  const kindsVersion = useFileKindsVersion();
+  const heldForStep = useSyncExternalStore(inspectionData.subscribe, () => (currentStep ? currentChanges(currentStep.member, inspectionData.peekChanges) : undefined));
+  const mixes = useMemo(() => new Map<string, string | undefined>(), [sessionFiles, heldForStep, kindsVersion]);
   const sessionChangeMix = (step: SessionStep): string | undefined => {
-    const read = sessionFiles[`${step.member.url}@${step.member.headSha}`];
+    const key = `${step.member.url}@${step.member.headSha}`;
+    if (mixes.has(key)) return mixes.get(key);
+    const read = sessionFiles[key];
     const held = currentChanges(step.member, inspectionData.peekChanges);
     const files = read ? read.map((file) => ({ path: file.filename, additions: file.additions, deletions: file.deletions })) : held?.files;
     // The kinds Summary reads: Changes' classifications and the reader's overrides (lib/use-raw-file-filters.ts).
     const kindOf = heldFileKinds(held, step.member.baseRepo || step.member.repo);
-    return files?.length ? categoryLine(categorizeFiles(files, kindOf)) : undefined;
+    const mix = files?.length ? categoryLine(categorizeFiles(files, kindOf)) : undefined;
+    mixes.set(key, mix);
+    return mix;
   };
   // Which PRs are starred, for the row menus' Star and Unstar: one string, so a sync tick that changes no star keeps
   // the row actions, and with them every memoized row, as they were.

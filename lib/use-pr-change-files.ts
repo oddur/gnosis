@@ -25,8 +25,12 @@ export function usePrChangeFiles(member: InspectionRevision, active: boolean): P
   const key = memberRevisionKey(member);
   const [read, setRead] = useState<{ key: string; snapshot?: PrChanges; error?: string }>();
   const [attempt, setAttempt] = useState(0);
+  const held = useSyncExternalStore(inspectionData.subscribe, () => currentChanges(member, inspectionData.peekChanges));
+  // The cache can drop the list later (an idle PR, a reset): keep showing the last one it held, and read again.
+  const [kept, setKept] = useState<{ key: string; snapshot: PrChanges }>();
+  if (held && (kept?.key !== key || kept.snapshot !== held)) setKept({ key, snapshot: held });
   useEffect(() => {
-    if (!active || currentChanges(member, inspectionData.peekChanges)) return;
+    if (!active || held) return;
     let cancelled = false;
     void inspectionData.readChanges(member, false, true).then(
       (snapshot) => {
@@ -39,12 +43,13 @@ export function usePrChangeFiles(member: InspectionRevision, active: boolean): P
     return () => {
       cancelled = true;
     };
-  }, [key, active, attempt]);
-  const held = useSyncExternalStore(inspectionData.subscribe, () => currentChanges(member, inspectionData.peekChanges));
+  }, [key, active, attempt, !!held]);
   const mine = read?.key === key ? read : undefined;
+  const last = kept?.key === key ? kept.snapshot : undefined;
+  const snapshot = held ?? mine?.snapshot ?? last;
   return {
-    snapshot: held ?? mine?.snapshot,
-    error: held ? undefined : mine?.error,
+    snapshot,
+    error: snapshot ? undefined : mine?.error,
     retry: () => {
       setRead(undefined);
       setAttempt((n) => n + 1);

@@ -6687,6 +6687,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .checks-tally-lead[data-tone=success] > svg { color:var(--color-success); }
 .checks-tally-lead[data-tone=warning] > svg { color:var(--color-warning); }
 .checks-tally-lead[data-tone=danger] > svg { color:var(--color-danger); }
+.checks-tally-lead[data-tone=neutral] > svg { color:var(--muted-foreground); }
+/* With the tally shown, the evidence line below it leaves out its own checks summary: failures show once. */
+.conversation-sidebar .checks-tally ~ .review-evidence .review-evidence-summary > :first-child { display:none; }
 .checks-tally-extra { color:var(--muted-foreground); font-weight:400; }
 .checks-tally-failing { display:flex; flex-direction:column; margin:0; padding:0; list-style:none; }
 .checks-tally-failing button { display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:2px 4px; border-radius:var(--radius-sm); color:var(--color-danger); font-size:var(--type-caption); text-align:left; }

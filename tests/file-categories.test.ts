@@ -82,3 +82,21 @@ void test('the reader saying a lockfile or vendored file is not generated wins',
   assert.equal(fileCategory('flake.lock'), 'generated');
   assert.equal(fileCategory('vendor/lib/a.go'), 'generated');
 });
+
+void test('repository configuration is Build & dependencies', () => {
+  for (const path of ['.gitignore', 'web/.gitignore', '.gitattributes', '.editorconfig', '.eslintignore', '.prettierignore', '.env.example', '.github/CODEOWNERS', 'CODEOWNERS', '.github/FUNDING.yml', '.gitmodules'])
+    assert.equal(fileCategory(path), 'build', path);
+});
+
+void test('the reader saying a file is a test wins over the agent rules', () => {
+  const marked = effectiveFileKinds(pathFileKinds('.claude/skills/review/SKILL.md'), { test: true });
+  assert.equal(fileCategory('.claude/skills/review/SKILL.md', marked), 'tests');
+  assert.equal(fileCategory('.claude/skills/review/SKILL.md'), 'agent');
+});
+
+void test('groups a large list in one pass, keeping list order', () => {
+  const files = Array.from({ length: 20_000 }, (_, i) => ({ path: i % 2 ? `src/f${i}.ts` : `tests/f${i}.test.ts`, additions: 1, deletions: 0 }));
+  const summary = categorizeFiles(files);
+  assert.deepEqual(summary.groups.map((group) => [group.key, group.files.length]), [['implementation', 10_000], ['tests', 10_000]]);
+  assert.equal(summary.groups[0].files[0].path, 'src/f1.ts');
+});

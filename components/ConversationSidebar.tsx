@@ -56,8 +56,9 @@ function ChecksTally({ member, checks, onCheck }: { member: ReviewMember; checks
   const extra = [counts.running && `${counts.running} running`, counts.skipped && `${counts.skipped} skipped`].filter(Boolean).join(' · ');
   return (
     <div className="checks-tally" data-checks-tally>
-      <p className="checks-tally-lead" data-tone={counts.attention ? 'danger' : counts.running ? 'warning' : 'success'}>
-        {counts.attention ? <CircleAlert size={13} aria-hidden="true" /> : counts.running ? <Clock3 size={13} aria-hidden="true" /> : <CircleCheck size={13} aria-hidden="true" />}
+      {/* Only skipped or neutral checks: nothing passed, so neither green nor a check mark. */}
+      <p className="checks-tally-lead" data-tone={counts.attention ? 'danger' : counts.running ? 'warning' : counted ? 'success' : 'neutral'}>
+        {counts.attention ? <CircleAlert size={13} aria-hidden="true" /> : counts.running ? <Clock3 size={13} aria-hidden="true" /> : counted ? <CircleCheck size={13} aria-hidden="true" /> : <MinusCircle size={13} aria-hidden="true" />}
         <span>
           {counted ? `${counts.passed} of ${counted} passed` : 'No checks counted'}
           {extra && <span className="checks-tally-extra"> · {extra}</span>}

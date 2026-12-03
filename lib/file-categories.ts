@@ -9,7 +9,8 @@
  * 2. **Agent guidance**: AGENTS.md, CLAUDE.md and their kin, `.claude/`, `.cursor/` and other agent folders, skills
  *    and prompt files for agents.
  * 3. **Tests**: the shared test signal.
- * 4. **Build & dependencies**: package manifests, CI config, Dockerfiles, build files and tool configuration.
+ * 4. **Build & dependencies**: package manifests, CI config, Dockerfiles, build files, tool configuration and repository
+ *    configuration (.gitignore, .editorconfig, CODEOWNERS and the like).
  * 5. **Documentation**: Markdown and other prose files, README and LICENSE-style names, and pictures under `docs/`.
  * 6. **Implementation**: everything else.
  */
@@ -111,6 +112,20 @@ const MANIFEST_NAMES = new Set([
   'electron-builder.json',
   'forge.config.js',
   'forge.config.ts',
+  // Repository configuration: kept with the build files rather than a bucket of its own.
+  '.gitignore',
+  '.gitattributes',
+  '.gitmodules',
+  '.mailmap',
+  '.editorconfig',
+  '.eslintignore',
+  '.prettierignore',
+  '.stylelintignore',
+  '.npmignore',
+  '.env.example',
+  '.env.sample',
+  '.env.template',
+  'codeowners',
 ]);
 const CI_DIRECTORIES = ['.github/workflows/', '.github/actions/', '.circleci/', '.buildkite/', '.gitlab/ci/'];
 const DOC_EXTENSIONS = /\.(?:md|mdx|markdown|rst|adoc|asciidoc|txt|org)$/i;
@@ -130,7 +145,7 @@ function isAgentGuidance(path: string, lower: string, name: string) {
 function isBuild(lower: string, name: string) {
   if (MANIFEST_NAMES.has(name)) return true;
   if (CI_DIRECTORIES.some((directory) => lower.startsWith(directory))) return true;
-  if (lower.startsWith('.github/') && /^(?:dependabot|labeler|release-drafter)\.ya?ml$/.test(name)) return true;
+  if (lower.startsWith('.github/') && /^(?:dependabot|labeler|release-drafter|funding|stale|codecov)\.ya?ml$/.test(name)) return true;
   if (/^(?:dockerfile|containerfile)\..+$/.test(name) || name.endsWith('.dockerfile')) return true;
   if (/^requirements(?:[-_.][^/]*)?\.(?:txt|in)$/.test(name) || /\.(?:gemspec|csproj|fsproj|vbproj|sln|cmake|mk|bzl)$/.test(name)) return true;
   // tsconfig.json, tsconfig.build.json; vite.config.ts, eslint.config.mjs and other tool configuration.
@@ -146,7 +161,9 @@ export function fileCategory(path: string, kinds: FileKinds = pathFileKinds(path
   // The reader's "not generated" wins over the lockfile and vendored rules too.
   const notGenerated = kinds.generated.reason === OVERRIDE_REASON && !kinds.generated.value;
   if (kinds.generated.value || (!notGenerated && (name.endsWith('.lock') || name.endsWith('.lockb') || VENDORED.test(path)))) return 'generated';
-  if (isAgentGuidance(path, lower, name)) return 'agent';
+  // The reader's "this is a test" wins over the agent rules in the same way.
+  const markedTest = kinds.test.reason === OVERRIDE_REASON && kinds.test.value;
+  if (!markedTest && isAgentGuidance(path, lower, name)) return 'agent';
   if (kinds.test.value) return 'tests';
   if (isBuild(lower, name)) return 'build';
   if (DOC_EXTENSIONS.test(name) || DOC_NAMES.test(name) || (/(?:^|\/)docs?\//.test(lower) && DOC_ASSETS.test(name))) return 'docs';
@@ -178,7 +195,9 @@ export function categorizeFiles<F extends CategorizedFile>(files: readonly F[], 
   const by = new Map<FileCategory, F[]>();
   for (const file of files) {
     const key = fileCategory(file.path, kindsOf?.(file) ?? pathFileKinds(file.path));
-    by.set(key, [...(by.get(key) ?? []), file]);
+    const list = by.get(key);
+    if (list) list.push(file);
+    else by.set(key, [file]);
   }
   const sum = (list: readonly F[], field: 'additions' | 'deletions') => list.reduce((total, file) => total + (file[field] || 0), 0);
   return {

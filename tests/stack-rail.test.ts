@@ -120,3 +120,23 @@ void test('a group that is not one chain still lists dependents above what they 
   assert.equal(rail.nodes.at(-1)?.member.number, 10);
   assert.equal(rail.base, 'develop');
 });
+
+void test('a group that cannot be ordered keeps its listed order, and the base only when its roots agree', () => {
+  // #10 and #12 form a cycle, so there is no order; #11 has no edges.
+  const cycle: ReviewSubject = {
+    ...subject,
+    members: [b, c, a],
+    edges: [
+      { parent: a.url, child: c.url, evidence: 'manual' },
+      { parent: c.url, child: a.url, evidence: 'manual' },
+    ],
+  };
+  const rail = stackRail(cycle, b.url, [], null, 1);
+  assert.equal(rail.ordered, false);
+  assert.deepEqual(rail.nodes.map((node) => node.member.number), [11, 12, 10]);
+  // Only #11 has no parent in the group, and it merges into branch a.
+  assert.equal(rail.base, 'a');
+  const apart: ReviewSubject = { ...subject, members: [a, member(20, 'main', 'z')], edges: [] };
+  assert.equal(stackRail(apart, a.url, [], null, 1).base, '', 'Two roots on different branches name no base');
+  assert.equal(stackRail(subject, b.url, [], null, 1).ordered, true);
+});
