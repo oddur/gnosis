@@ -176,7 +176,10 @@ const SVG_PLAYER_RUNTIME = String.raw`
     });
     addEventListener('pagehide',()=>motion.pause());
     let resizeTimer=0;
-    addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>motion.sync(),120);});
+    // A frame can report before it has a size (it was just moved into the explorer), and then its bounds are not
+    // usable; the parent keeps the last usable ones. Report again whenever the size changes, so the explorer gets
+    // usable bounds once the frame is laid out.
+    addEventListener('resize',()=>{notify('layout',{bounds:bounds()});clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>motion.sync(),120);});
     // The parent asks again with 'announce' when this frame loads, in case it missed the first one.
     function announce(){document.fonts.ready.then(()=>notify('ready',{width:extent[2],height:extent[3],bounds:bounds()}));}
     announce();
