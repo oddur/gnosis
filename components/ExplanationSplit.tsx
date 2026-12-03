@@ -1,0 +1,100 @@
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { PanelResizeHandle } from './PanelResizeHandle';
+import { noteResizing } from '../lib/resize-activity';
+import {
+  DEFAULT_TEXT_SHARE,
+  SPLIT_STEP,
+  availableWidth,
+  readTextShare,
+  shareFromWidth,
+  textWidth,
+  textWidthBounds,
+  writeTextShare,
+} from '../lib/explanation-split';
+
+/**
+ * The Explanation document with the separator between its prose and code columns (lib/explanation-split.ts). The
+ * stylesheet lays out every section from `--explanation-text-share`. A drag writes that property straight to this
+ * frame, so it moves without a React render, and keeps the share once it ends. The document is the same element on
+ * every render here, so React never renders it again for the separator.
+ */
+export function ExplanationSplit({ children }: { children: ReactNode }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const [share, setShare] = useState(() => readTextShare());
+  // Only the separator's pixel range follows the width; the layout itself needs no script.
+  const [available, setAvailable] = useState(0);
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[entries.length - 1].contentRect.width;
+      setAvailable(availableWidth(width));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // Arrow keys repeat: keep the share 300 ms after the last press. A drag keeps it when it ends; leaving flushes.
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; value: number } | undefined>(undefined);
+  const cancelPending = () => {
+    if (pending.current) clearTimeout(pending.current.timer);
+    pending.current = undefined;
+  };
+  useEffect(
+    () => () => {
+      const waiting = pending.current;
+      if (!waiting) return;
+      clearTimeout(waiting.timer);
+      writeTextShare(waiting.value);
+    },
+    []
+  );
+  const bounds = textWidthBounds(available);
+  const show = (value: number) => frame.current?.style.setProperty('--explanation-text-share', String(value));
+  return (
+    <div
+      ref={frame}
+      className="explanation-split"
+      style={{ '--explanation-text-share': String(share) } as CSSProperties}
+    >
+      {/* Before the document, so Tab reaches it from the toolbar. */}
+      {available > 0 && (
+        <PanelResizeHandle
+          className="explanation-split-handle"
+          edge="end"
+          label="Resize explanation text"
+          width={textWidth(share, available)}
+          min={bounds.min}
+          max={bounds.max}
+          step={SPLIT_STEP}
+          onChange={(width) => {
+            // A drag moves the columns here, without a render; diagrams fit again once it rests.
+            noteResizing();
+            show(shareFromWidth(width, available));
+          }}
+          onCommit={(width, via) => {
+            const value = shareFromWidth(width, available);
+            show(value);
+            setShare(value);
+            cancelPending();
+            if (via === 'pointer') writeTextShare(value);
+            else
+              pending.current = {
+                value,
+                timer: setTimeout(() => {
+                  pending.current = undefined;
+                  writeTextShare(value);
+                }, 300),
+              };
+          }}
+          onReset={() => {
+            cancelPending();
+            show(DEFAULT_TEXT_SHARE);
+            setShare(DEFAULT_TEXT_SHARE);
+            writeTextShare(undefined);
+          }}
+        />
+      )}
+      {children}
+    </div>
+  );
+}

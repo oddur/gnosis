@@ -564,11 +564,52 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.explanation-file-progress')?.textContent.startsWith('1/')");
     assert.equal(await js("document.querySelectorAll('.explanation-section').length"), 3);
     await capture('files-viewed');
+    // The separator between the prose and the code (components/ExplanationSplit.tsx). The prose fills its column: a
+    // share of the reader's width less 88px of gutter, padding and gap (lib/explanation-split.ts), with no 72ch cap.
+    const handle = "document.querySelector('.explanation-split-handle')";
+    const proseFits = (share: string) =>
+      `(()=>{const row=document.querySelector('[data-explanation-section="2"]');const text=row.querySelector('.explanation-section-text').getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader').getBoundingClientRect().width;return Math.abs(text-${share}*(reader-88))<=1})()`;
+    const savedShare = "localStorage.getItem('gnosis-explanation-split:v1')";
+    const press = (key: string, shiftKey = false) =>
+      js(
+        `(()=>{const h=${handle};h.focus();h.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},shiftKey:${shiftKey},bubbles:true,cancelable:true}))})()`
+      );
+    await wait(`${handle}?.checkVisibility()===true`);
+    assert.deepEqual(
+      await js(
+        `(()=>{const h=${handle};const n=a=>Number(h.getAttribute(a));return [h.getAttribute('role'),h.getAttribute('aria-orientation'),h.tabIndex,n('aria-valuemin')<n('aria-valuenow'),n('aria-valuenow')<n('aria-valuemax')]})()`
+      ),
+      ['separator', 'vertical', 0, true, true]
+    );
+    assert.equal(await js(proseFits('0.4')), true, 'The prose fills the default 40% column');
+    const section = `document.querySelector('[aria-label="Explanation section"]').value`;
+    const before = await js<string>(section);
+    await press('ArrowRight', true);
+    // Saved 300 ms after the last key; the columns follow at once.
+    await wait(`Number(${savedShare})>0.4`);
+    const widened = Number(await js<string>(savedShare));
+    await wait(proseFits(String(widened)));
+    assert.equal(await js<string>(section), before, 'Arrow keys on the separator do not change section');
+    assert.equal(
+      await js(
+        `(()=>{const row=document.querySelector('[data-explanation-section="2"]');const text=row.querySelector('.explanation-section-text').getBoundingClientRect();const code=row.querySelector('.explanation-section-code').getBoundingClientRect();const h=${handle}.getBoundingClientRect();return text.right<=h.left&&h.right<=code.left&&Number(${handle}.getAttribute('aria-valuenow'))===Math.round(text.width)})()`
+      ),
+      true,
+      'The separator sits in the gap and reports the prose width'
+    );
+    // Enter, like a double-click, resets the split and forgets the saved share.
+    await press('Enter');
+    await wait(`${savedShare}===null&&${proseFits('0.4')}`);
+    await press('ArrowRight', true);
+    await wait(`Number(${savedShare})===${widened}`);
+    await capture('split-widened');
     win.setContentSize(640, 800);
     await js(`window.selectOption('[aria-label="Explanation section"]','2')`);
     await wait(
       `(()=>{const row=document.querySelector('[data-explanation-section="2"]');return row.querySelector('.explanation-section-code').getBoundingClientRect().top>=row.querySelector('.explanation-section-text').getBoundingClientRect().bottom})()`
     );
+    // Where the columns stack, the separator goes away.
+    assert.equal(await js(`${handle}?.checkVisibility()??false`), false);
     await capture('files-viewed-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setContentSize(1280, 800);
@@ -772,6 +813,16 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await click('Open Changes');
     await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
+    // The split is kept on this computer for every PR: after a reload, another PR's explanation opens with it.
+    win.setContentSize(1280, 800);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    await waitForWorkbenchQueue(win.webContents);
+    assert.equal(Number(await js<string>(savedShare)), widened);
+    await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
+    await click('Open AI explanation');
+    await wait(
+      `(()=>{const text=document.querySelector('.explanation-section[data-has-code] .explanation-section-text')?.getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader')?.getBoundingClientRect().width;return !!text&&Math.abs(text-${widened}*(reader-88))<=1})()`
+    );
     console.log('Explanation tab browser checks passed');
   } catch (e) {
     console.error(e);

@@ -5737,11 +5737,29 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 
 /* A section's explanation and evidence share one vertical reading path. */
 .explanation-reader { display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;container:explanation-reader / inline-size; }
+/* The prose column's width (lib/explanation-split.ts): a share of what a section's grid divides, which is the reader's
+   width less the 8px scrollbar gutter, 2 × 24px padding and the 32px gap. At least 280px and a quarter; at most 70%,
+   leaving the code 360px. The separator (components/ExplanationSplit.tsx) sets the share on .explanation-split, so the
+   width is declared there too: a custom property substitutes var() where it is declared. Container units stay
+   unresolved until a section uses the width, against this reader, so a window resize runs no script. */
+.explanation-split {
+  --explanation-text-share:0.4;
+  --explanation-text-available:calc(100cqw - 88px);
+  --explanation-text-width:clamp(max(280px, var(--explanation-text-available) * 0.25), var(--explanation-text-available) * var(--explanation-text-share), min(var(--explanation-text-available) * 0.7, var(--explanation-text-available) - 360px));
+}
+.explanation-split { position:relative;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0; }
+/* The separator sits in the middle of the 32px gap and spans the document's visible height. Like the chat panel's,
+   it shows only on hover, drag or focus. */
+.explanation-split-handle { position:absolute;top:0;bottom:0;left:calc(24px + var(--explanation-text-width) + 16px - 6px);width:12px;z-index:3; }
+.explanation-split-handle::after { content:'';position:absolute;inset:0 auto 0 50%;width:2px;translate:-50% 0;background:transparent;transition:background-color 120ms ease; }
+.explanation-split-handle:hover::after,.explanation-split-handle:active::after { background:var(--ring); }
+.explanation-split-handle:focus-visible::after { background:var(--ring);width:3px; }
+@media (prefers-reduced-motion: reduce) { .explanation-split-handle::after { transition:none; } }
 .explanation-reading-toolbar { display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid var(--border);flex-shrink:0; }
 .explanation-reading-toolbar > svg { flex-shrink:0;color:var(--muted-foreground); }
 .explanation-reading-toolbar .selection-trigger { max-width:360px;min-width:0; }
 .explanation-file-progress { margin-left:auto;white-space:nowrap;color:var(--muted-foreground);font-size:var(--type-caption);font-variant-numeric:tabular-nums; }
-.explanation-document { flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:20px; }
+.explanation-document { flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:20px;scrollbar-gutter:stable; }
 .explanation-document > section { padding:28px 24px 0; }
 /* The space and the divider between sections belong to the section below, never to the one above. Browser scroll
    anchoring picks the box at the top of the view: in a section's own bottom padding that was the whole section, whose
@@ -5752,9 +5770,11 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document > .explanation-section:last-child { border-bottom:1px solid var(--border); }
 .explanation-document > section:focus { outline:none; }
 .explanation-document > section:focus-visible { outline:2px solid var(--ring);outline-offset:-3px; }
-.explanation-introduction-text > * { max-width:72ch; }
+/* Prose spans the prose column, whatever the separator's width; on its own (no outline beside it) it keeps that width,
+   so it lines up with the sections below. */
+.explanation-introduction-text > * { max-width:var(--explanation-text-width); }
 /* The overview shares the sections' prose/code grid, so its summary lines up with every section's prose below. */
-.explanation-introduction[data-has-outline] { display:grid;grid-template-columns:minmax(0, 2fr) minmax(0, 3fr);gap:32px;align-items:start; }
+.explanation-introduction[data-has-outline] { display:grid;grid-template-columns:var(--explanation-text-width) minmax(0, 1fr);gap:32px;align-items:start; }
 .explanation-overview-aside { min-width:0; }
 .explanation-overview-aside .reading-prose { max-width:72ch; }
 .explanation-outline { font-size:var(--type-control); }
@@ -5772,7 +5792,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-context { margin-top:16px;font-size:var(--type-control); }
 .explanation-context summary { cursor:pointer;color:var(--muted-foreground); }
 .explanation-context .reading-prose { margin-top:12px; }
-.explanation-section { display:grid;grid-template-columns:minmax(0, 2fr) minmax(0, 3fr);gap:32px;align-items:start; }
+.explanation-section { display:grid;grid-template-columns:var(--explanation-text-width) minmax(0, 1fr);gap:32px;align-items:start; }
 /* lib/explanation-column-layout.ts marks a column shorter than its row's tallest as sticky, and gives it an inline
    top when it is taller than the viewport. The tallest column stays in normal flow: browser scroll anchoring skips
    sticky boxes, so a section needs one column to anchor in, or content that grows inside it pushes the page (#288). */
@@ -5783,8 +5803,6 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
    real height. The clip margin keeps focus rings and edge controls visible under paint containment. */
 .explanation-document > :is(.explanation-introduction,.explanation-section,.explanation-ending) { content-visibility:auto;contain-intrinsic-block-size:auto 900px; }
 .explanation-document .review-file-group { content-visibility:auto;contain-intrinsic-block-size:auto 480px;overflow-clip-margin:8px; }
-.explanation-section:not([data-has-code]) { grid-template-columns:minmax(0,1fr); }
-.explanation-section-text { max-width:72ch; }
 .explanation-document .review-narrative { padding:0;gap:16px; }
 .explanation-document .review-code { padding:0; }
 /* Drafts use the app surface even when the saved code theme is dark. */
@@ -5828,7 +5846,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-section-code .review-tool-slot { height:560px;max-height:none; }
 .explanation-code-reserve { min-height:400px; }
 .explanation-ending { display:flex;flex-direction:column;gap:12px;font-size:var(--type-body); }
-.explanation-ending > * { max-width:72ch; }
+.explanation-ending > * { max-width:var(--explanation-text-width); }
 .explanation-ending h2 { margin:0; }
 .explanation-ending details { font-size:var(--type-control); }
 .explanation-ending summary { cursor:pointer; }
@@ -5842,7 +5860,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
   .explanation-introduction[data-has-outline]:not(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
   .explanation-outline:not(.workbench-stage *) { max-width:72ch; }
   .explanation-column[data-sticky]:not(.workbench-stage *) { position:static; }
-  .explanation-section-text:not(.workbench-stage *) { max-width:72ch; }
+  .explanation-section-text:not(.workbench-stage *),.explanation-introduction-text > *:not(.workbench-stage *),.explanation-ending > *:not(.workbench-stage *) { max-width:72ch; }
+  .explanation-split-handle:not(.workbench-stage *) { display:none; }
   .explanation-document > section:not(.workbench-stage *) { padding:24px 20px 0; }
   .explanation-document > section ~ section:not(.workbench-stage *) { padding-top:49px;background-position:0 24px; }
   .explanation-document > section:last-child:not(.workbench-stage *) { padding-bottom:24px; }
@@ -5852,7 +5871,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
   .explanation-introduction[data-has-outline]:is(.workbench-stage *) { grid-template-columns:minmax(0,1fr);gap:24px; }
   .explanation-outline:is(.workbench-stage *) { max-width:72ch; }
   .explanation-column[data-sticky]:is(.workbench-stage *) { position:static; }
-  .explanation-section-text:is(.workbench-stage *) { max-width:72ch; }
+  .explanation-section-text:is(.workbench-stage *),.explanation-introduction-text > *:is(.workbench-stage *),.explanation-ending > *:is(.workbench-stage *) { max-width:72ch; }
+  .explanation-split-handle:is(.workbench-stage *) { display:none; }
   .explanation-document > section:is(.workbench-stage *) { padding:24px 20px 0; }
   .explanation-document > section ~ section:is(.workbench-stage *) { padding-top:49px;background-position:0 24px; }
   .explanation-document > section:last-child:is(.workbench-stage *) { padding-bottom:24px; }
