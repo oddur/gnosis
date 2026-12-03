@@ -206,18 +206,24 @@ export function useDiffFileModel({
   // A worktree topic whose pinned bytes are gone reads nothing more (lib/local-explanation.ts `pinnedTopicLost`).
   const [lostKey, setLostKey] = useState<string>();
   const lost = lostKey === fileKey;
+  // The side read this view started last, and whether it has ended: a jump waits on it to reveal a topic's lines.
+  const reading = useRef<{ key: string; ended: boolean }>(undefined);
   function readAfter(retry = false) {
     if (!request || lost || ready || attempt === 'refreshing' || (currentAfter && !currentAfter.error && !retry)) return;
     const key = fileKey;
+    const thisRead = { key, ended: false };
+    reading.current = thisRead;
     setAfterRead({ key });
     const read: Promise<{ key: string; side?: PrFileSide; before?: PrFileSide }> = partial
       ? inspectionFiles.read(request).then((value) => ({ key, side: value.after, before: value.before }))
       : inspectionFiles.readAfter(request).then((side) => ({ key, side }));
     read.then(
       (value) => {
+        thisRead.ended = true;
         if (alive.current && currentFile.current === key) setAfterRead(value);
       },
       (error: unknown) => {
+        thisRead.ended = true;
         if (!alive.current || currentFile.current !== key) return;
         if (pinnedTopicLost(request, partial, { read: true })) setLostKey(key);
         else setAfterRead({ key, error: error instanceof Error ? error.message : String(error) });
@@ -586,13 +592,19 @@ export function useDiffFileModel({
       <LoadingIndicator announce={false}>Loading structure…</LoadingIndicator>
     </span>
   ) : undefined;
-  const showDefinition = (plan: DefinitionReveal) => {
+  /**
+   * Reveals a definition's lines. Returns whether a read the reveal waits on is still going: a topic shows lines
+   * outside what it saved only once that read is in (ChangesDiff's jump waits for it before it scrolls).
+   */
+  const showDefinition = (plan: DefinitionReveal): (() => boolean) | undefined => {
     if (!gaps || !hunks) return;
     // A topic shows lines outside what it saved once both sides say they are unchanged.
     if (partial) readAfter();
+    const key = fileKey;
+    const waiting = () => reading.current?.key === key && !reading.current.ended;
     if (plan.kind === 'whole') {
       setReveals(revealSpan(userReveals, gaps, plan.start, plan.end));
-      return;
+      return waiting;
     }
     const next = pinLines(hunks, gaps, userReveals, plan.start, plan.end);
     if (next.pin) {
@@ -601,6 +613,7 @@ export function useDiffFileModel({
       setPinned({ key: revealKey, value });
     }
     setReveals(next.reveals);
+    return waiting;
   };
   const lineCount = useMemo(
     () =>

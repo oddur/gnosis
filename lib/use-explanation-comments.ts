@@ -10,6 +10,7 @@ import {
 import { memberPrefix, sourceForPath, subjectForReview } from './workbench';
 import type { PendingReviewComment, ReviewGuide } from './types';
 import { isLocalUrl } from './local-url';
+import { sameItems, useHeld } from './stable-props';
 
 export function useExplanationComments(review: ReviewGuide, account: string) {
   useSyncExternalStore(subscribeReviewDrafts, reviewDraftVersion);
@@ -86,7 +87,8 @@ export function useExplanationComments(review: ReviewGuide, account: string) {
     };
     void migrate();
   }, [account, review]);
-  const comments: ChangesReviewDraft[] = members.flatMap((member) =>
+  // The same list while the drafts are the same: the Explanation's sections are memoized.
+  const comments: ChangesReviewDraft[] = useHeld(members.flatMap((member) =>
     readReviewDrafts(account, member.url)
       .filter((d) => d.headSha === member.headSha && d.baseSha === member.baseSha && d.baseBranch === member.baseBranch)
       .map((d) => ({
@@ -94,6 +96,6 @@ export function useExplanationComments(review: ReviewGuide, account: string) {
         filePath:
           members.length > 1 ? memberPrefix(member as import('./workbench').ReviewMember) + d.filePath : d.filePath,
       }))
-  );
+  ), sameItems);
   return { comments, addComment, removeComment, editComment };
 }

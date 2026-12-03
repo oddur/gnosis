@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readReviewDrafts, updateReviewDrafts, type ChangesReviewDraft } from '../lib/changes-review-drafts';
 import {
@@ -254,11 +254,28 @@ void test('review submission waits for draft removal and recovers after a failed
     await update(() => { button('Submit review').click(); });
     assert.deepEqual(submitted, [['retained']], 'the removed draft must not be posted');
   } finally {
-    await act(async () => {
-      root.unmount();
-      // Radix restores focus in a timer; keep the DOM globals until it finishes.
-      await new Promise(resolve => setTimeout(resolve, 0));
-    });
+    // Radix restores focus in a timer when it unmounts. The unmount runs on a fake clock, which then runs the timers it
+    // set, so the DOM globals stay until they have run. A timer set before the fake clock is real: clearing it clears it
+    // on the real clock too.
+    const realClearTimeout = globalThis.clearTimeout;
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const fakeClearTimeout = globalThis.clearTimeout;
+    globalThis.clearTimeout = ((id?: Parameters<typeof clearTimeout>[0]) => {
+      fakeClearTimeout(id);
+      realClearTimeout(id);
+    }) as typeof clearTimeout;
+    try {
+      act(() => {
+        root.unmount();
+      });
+      act(() => {
+        mock.timers.runAll();
+      });
+    } finally {
+      // Puts back the real setTimeout and clearTimeout.
+      mock.timers.reset();
+      globalThis.clearTimeout = realClearTimeout;
+    }
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);
       else Reflect.deleteProperty(globalThis, key);

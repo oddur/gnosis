@@ -19,7 +19,11 @@ before(async () => {
   ({ createRoot } = await import('react-dom/client'));
   ({ CloseWhenHidden } = await import('../components/PrActionControls'));
 });
-const microtasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/**
+ * Resolves after every microtask queued so far. The watcher queues its close check as a microtask during the commit;
+ * microtasks run in order, so one queued after the commit runs after it. A deterministic order, not a delay.
+ */
+const afterQueuedMicrotasks = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
 /** A popover's content and its watcher, inside an Activity, as a PR workspace has them. */
 function setup() {
@@ -37,7 +41,7 @@ function setup() {
         </React.Activity>
       );
     });
-    await microtasks();
+    await afterQueuedMicrotasks();
   };
   return {
     render,

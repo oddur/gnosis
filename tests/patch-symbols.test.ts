@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { definitionOn, patchDefinitionId, patchDefinitions } from '../lib/patch-symbols';
-import { symbolLinkIndex } from '../lib/symbol-link-index';
+import { symbolLinkChangesOf, symbolLinkIndex } from '../lib/symbol-link-index';
 import { compactInventory } from '../lib/inspection-limits';
-import type { PrChanges } from '../lib/pr-changes';
+import type { InspectionRevision, PrChanges } from '../lib/pr-changes';
 
 /** The changed definitions a patch shows (lib/patch-symbols.ts): what symbol links resolve against, for every file. */
 
@@ -299,4 +299,28 @@ void test('the index a PR view builds from its file lists, before Changes ever o
   const outline = { after: { definitions: [], text: '' } };
   const published = { files: [{ key: 'src/a.ts', url, path: 'src/a.ts', headSha: 'h1', outline }], complete: true };
   assert.equal(symbolLinkIndex(changes([patched]), published).files[0].outline, outline, 'Changes adds the outline');
+});
+
+void test('symbolLinkChangesOf keeps the same object while the lists hold, so a read of another PR renders nothing', () => {
+  const a = { url: 'https://github.com/o/r/pull/1', baseSha: 'b1', headSha: 'h1' } as InspectionRevision;
+  const b = { url: 'https://github.com/o/r/pull/2', baseSha: 'b2', headSha: 'h2' } as InspectionRevision;
+  const listA = { url: a.url } as PrChanges;
+  const listB = { url: b.url } as PrChanges;
+  const lists = new Map<string, PrChanges>([[a.url, listA]]);
+  const of = (member: InspectionRevision) => lists.get(member.url);
+  const first = symbolLinkChangesOf(undefined, [a, b], true, of);
+  assert.deepEqual(first, { snapshots: [listA], missing: true, stack: true, urls: [a.url, b.url] });
+  // The cache moved for another PR: same lists, same object.
+  assert.equal(symbolLinkChangesOf(first, [a, b], true, of), first);
+  // A member's list landed, the stack flag or the members changed: a new object.
+  lists.set(b.url, listB);
+  const second = symbolLinkChangesOf(first, [a, b], true, of);
+  assert.notEqual(second, first);
+  assert.deepEqual(second, { snapshots: [listA, listB], missing: false, stack: true, urls: [a.url, b.url] });
+  assert.equal(symbolLinkChangesOf(second, [a, b], true, of), second);
+  assert.notEqual(symbolLinkChangesOf(second, [a, b], false, of), second);
+  assert.notEqual(symbolLinkChangesOf(second, [b, a], true, of), second);
+  // A list replaced by a newer read of the same PR is a new object too.
+  lists.set(a.url, { url: a.url } as PrChanges);
+  assert.notEqual(symbolLinkChangesOf(second, [a, b], true, of), second);
 });

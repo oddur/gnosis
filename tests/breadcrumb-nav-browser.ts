@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { aimDiffLine, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { assertPerf, perfBudget } from './perf-budget';
@@ -161,8 +161,12 @@ void app.whenReady().then(async () => {
       // just shows at the bottom of the view, so its hunk header is partly in view there, as when a reader's jump starts.
       window.arriveStart=(root,scroller)=>{const s=window.q(scroller);s.scrollTop+=window.q(root).getBoundingClientRect().top-(s.getBoundingClientRect().bottom-120)};
       // Its hunk header only partly in view at the bottom, the hardest start: from there to pinned, it is never wholly in view.
+      // window.__aimDetail says what the aim saw: the header's place and height, and the scroller before and after.
       window.arriveEdge=(root,scroller)=>{const s=window.q(scroller);const h=window.q(root).querySelectorAll('[data-hunk-header]');const head=h[h.length-1];
-        const off=head.getBoundingClientRect().top-(s.getBoundingClientRect().bottom-head.offsetHeight/2);if(Math.abs(off)>1)s.scrollTop+=off;return off};
+        const r=head.getBoundingClientRect(),v=s.getBoundingClientRect(),from=s.scrollTop;
+        const off=r.top-(v.bottom-head.offsetHeight/2);if(Math.abs(off)>1)s.scrollTop+=off;
+        window.__aimDetail={head:[Math.round(r.top),Math.round(r.bottom),head.offsetHeight],stuck:head.hasAttribute('data-stuck'),view:[Math.round(v.top),Math.round(v.bottom)],
+          scrollTop:[Math.round(from),Math.round(s.scrollTop)],scrollHeight:s.scrollHeight,client:[s.clientWidth,s.clientHeight],headers:h.length};return off};
       window.arriveFrom=root=>{const r=window.q(root);window.__arriveBefore=[...r.querySelectorAll('[data-hunk-header]')].at(-1)?.getBoundingClientRect().top};
       window.arriveUnder=(root,scroller)=>{const s=window.q(scroller);const r=window.q(root);return s.getBoundingClientRect().top+r.querySelector('.changes-file-header').offsetHeight-1+r.querySelector('[data-hunk-header]').offsetHeight};
       window.arriveStep=(root,scroller,text)=>{const s=window.q(scroller);const l=window.lineRow(root,text,false);const off=l.getBoundingClientRect().top-window.arriveUnder(root,scroller);
@@ -221,19 +225,19 @@ void app.whenReady().then(async () => {
     await js(`window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')===${JSON.stringify(name)}).click()`);
     await released();
   };
-  /** Aims `step` (a page function returning how far off its target is, after moving there) again, once the view has
-   * settled each time, until it is on target three times running: files above mount and settle their heights as they
-   * come near. */
-  const aim = async (step: string, tries = 80) => {
-    for (let i = 0, still = 0; i < tries && still < 3; i++) {
-      const off = await js<number>(step);
-      await settle();
-      // A topic's file groups are content-visibility: auto, and one that comes near takes its real height at the next
-      // rendering update, moving what is below it: a still read comes after one.
-      if (onTopic) await js('new Promise(r=>requestAnimationFrame(()=>r(true)))');
-      still = Math.abs(off) > 1 ? 0 : still + 1;
-    }
-  };
+  /**
+   * Aims `step` (a page function that moves to its target and returns how far off it was) until the target is in place,
+   * each time once the diffs near the view have taken their real heights (aimDiffLine). Files above mount and take their
+   * heights as they come near (a topic's file groups are content-visibility: auto), so an aim can land short while the
+   * layout still moves; once it has settled, a target that still moves fails as a layout shift.
+   */
+  const aim = (step: string, scroller: string) =>
+    aimDiffLine(
+      win.webContents,
+      step,
+      () => js<{ off: number; atEnd: boolean; detail?: unknown }>(`(()=>{window.__aimDetail=undefined;const off=${step};const s=window.q(${JSON.stringify(scroller)});return {off,atEnd:s.scrollTop<=0||s.scrollTop>=s.scrollHeight-s.clientHeight-1,detail:window.__aimDetail}})()`),
+      settle
+    );
   /** Scrolls the line with `text` to right under the pinned headers, until it holds still. */
   const pinAt = async (root: string, scroller: string, text: string, deleted = false) => {
     const args = `${JSON.stringify(root)},${JSON.stringify(scroller)},${JSON.stringify(text)},${deleted}`;
@@ -241,7 +245,7 @@ void app.whenReady().then(async () => {
     await wait(`!!window.lineRow(${JSON.stringify(root)},${JSON.stringify(text)},${deleted})`);
     await js(`window.pinNear(${args})`);
     await settle();
-    await aim(`window.pinStep(${args})`);
+    await aim(`window.pinStep(${args})`, scroller);
   };
   /** One scroll from a file's top at the bottom of the view straight to `text` under the pinned headers (arriveStart). */
   const arrive = async (root: string, scroller: string, text: string) => {
@@ -250,15 +254,15 @@ void app.whenReady().then(async () => {
     if (!onTopic) await released();
     await js(`window.arriveStart(${at})`);
     await settle();
-    await aim(`window.arriveEdge(${at})`, 20);
+    await aim(`window.arriveEdge(${at})`, scroller);
     await js(`window.arriveFrom(${JSON.stringify(root)})`);
-    // Files above may change height as they come near: aim again, in single moves, until the line holds still.
-    await aim(`window.arriveStep(${at},${JSON.stringify(text)})`, 20);
+    // Files above may change height as they come near: aim once they have.
+    await aim(`window.arriveStep(${at},${JSON.stringify(text)})`, scroller);
     return js<{ before: number; line: number; under: number }>(`window.arrived(${at},${JSON.stringify(text)})`);
   };
   /** The centre of `selector` in a file's outline, with the file's top at the top of its scroller. */
   const center = async (root: string, selector: string, scroller: string) => {
-    await aim(`window.topStep(${JSON.stringify(root)},${JSON.stringify(scroller)})`, 40);
+    await aim(`window.topStep(${JSON.stringify(root)},${JSON.stringify(scroller)})`, scroller);
     return js<{ x: number; y: number }>(`window.centerOf(${JSON.stringify(root)},${JSON.stringify(selector)})`);
   };
   const STREAM = '.commit-diff-stream';
@@ -335,6 +339,18 @@ void app.whenReady().then(async () => {
     return state(root);
   };
   /**
+   * Focuses the pinned crumb `label` of `root`, once its pinned header shows it. A crumb that never shows fails with the
+   * header's state: which crumbs it shows, whether a bar is pinned, and the 'pinned-headers' answer.
+   */
+  const focusCrumb = async (root: string, label: string) => {
+    const button = `[...window.q(${JSON.stringify(root)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)})`;
+    await waitFor(win.webContents, `!!${button}`, {
+      label: `the pinned crumb ${label}`,
+      dump: `{state:window.jumpState(${JSON.stringify(root)}),pinned:window.__gnosisSettled?.settled('pinned-headers'),bars:[...window.q(${JSON.stringify(root)}).querySelectorAll('[data-hunk-header]')].map(h=>({stuck:h.hasAttribute('data-stuck'),live:h.dataset.live,key:h.getAttribute('data-live-key'),top:Math.round(h.getBoundingClientRect().top),crumbs:[...h.querySelectorAll('.diff-gap-live button[data-jump]')].map(b=>b.getAttribute('aria-label'))}))}`,
+    });
+    await js(`${button}.focus()`);
+  };
+  /**
    * A pinned crumb's jump, checked: the definition's first line (`text`) lands right under the pinned header, marked
    * "here" with its gutter; `above` stays hidden; the header keeps its height. Returns the state after.
    */
@@ -347,7 +363,7 @@ void app.whenReady().then(async () => {
   ) => {
     const before = await state(root);
     if (keyboard) {
-      await js(`[...window.q(${JSON.stringify(root)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)}).focus()`);
+      await focusCrumb(root, label);
       await press('Enter', '\r');
     } else await clickCrumb(root, label);
     await landed(root);
@@ -611,7 +627,7 @@ void app.whenReady().then(async () => {
     console.log('Pinned crumbs that show:', JSON.stringify(walk.shown));
     const order = [...walk.shown];
     assert.equal(order.at(-1), 'Go to function step', 'The innermost crumb shows');
-    await js(`[...window.q(${JSON.stringify(deep)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(order[0])}).focus()`);
+    await focusCrumb(deep, order[0]);
     assert.equal((await state(deep)).active, order[0], 'A pinned crumb takes focus');
     for (const next of order.slice(1)) {
       await press('Tab');
@@ -638,7 +654,7 @@ void app.whenReady().then(async () => {
     // Rapid repeated jumps: Enter five times, each as soon as the page has begun the last one's jump (its number,
     // lib/tree-symbol-sync.ts), while that jump still runs. The last one lands; one place is marked; nothing breaks.
     await pin(deep, STREAM, 'next += 50 * 2;');
-    await js(`[...window.q(${JSON.stringify(deep)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')==='Go to function step').focus()`);
+    await focusCrumb(deep, 'Go to function step');
     await js('window.__longTasks=[]');
     const latestJump = "(async()=>(await import('/lib/tree-symbol-sync.ts')).latestJump())()";
     for (let i = 0; i < 5; i++) {

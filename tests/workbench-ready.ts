@@ -40,6 +40,63 @@ export async function waitSettled(contents: WebContents, key: string, timeoutMs 
   throw new Error(`'${key}' did not settle within ${timeoutMs / 1000}s: ${String(reason)}\n${await pageDump(contents)}`);
 }
 
+/** The settled keys of what moves a diff's layout: heights near the view, stream rows, pinned headers, jumps, holds. */
+export const DIFF_LAYOUT_KEYS = ['diff-heights', 'diff-stream', 'diff-stream-anchor', 'pinned-headers', 'changes-jump', 'explanation-navigation', 'explanation-scroll'];
+
+/**
+ * A page expression: true when every key in `keys` the page has registered is settled in the same read, else the keys
+ * that are not, with their reasons. A key in `required` must be registered: so must 'diff-heights' and 'diff-stream'
+ * while the Changes stream shows, and 'diff-heights' while the Explanation document shows. A key nothing registered
+ * never passes for one of them.
+ */
+export function diffLayoutExpression(keys: readonly string[] = DIFF_LAYOUT_KEYS, required: readonly string[] = []): string {
+  return `(()=>{const r=window.__gnosisSettled;if(!r)return 'the page did not install the settled registry';
+    const shown=s=>[...document.querySelectorAll(s)].some(e=>e.checkVisibility()&&e.clientHeight>0);
+    const need=new Set(${JSON.stringify(required)});if(shown('.commit-diff-stream')){need.add('diff-heights');need.add('diff-stream')}if(shown('.explanation-document'))need.add('diff-heights');
+    const open=[...new Set([...${JSON.stringify(keys)},...need])].filter(k=>r.checks.get(k)?.size||need.has(k)).map(k=>[k,r.checks.get(k)?.size?r.settled(k):'nothing registered']).filter(([,v])=>v!==true);
+    return open.length?JSON.stringify(open):true})()`;
+}
+
+/**
+ * Waits until the diff layout is settled (diffLayoutExpression): the diffs near the view have their real heights
+ * (lib/diff-heights.ts) and nothing is moving them. Waiting on the keys one by one could pass a key that a later one
+ * unsettles again. On the hang backstop it prints each key's reason. Returns whether the layout was still moving when
+ * it was called: an aim made before it may have landed short through no fault of its own.
+ */
+export async function waitDiffLayout(
+  contents: WebContents,
+  keys: readonly string[] = DIFF_LAYOUT_KEYS,
+  timeoutMs = 15_000,
+  required: readonly string[] = []
+): Promise<boolean> {
+  const reasons = diffLayoutExpression(keys, required);
+  if ((await timedJs(contents, reasons, pollLimitMs)) === true) return false;
+  await waitFor(contents, `${reasons}===true`, {
+    timeoutMs,
+    label: `the diff layout to settle (${keys.join(', ')})`,
+    dump: `{reasons:${reasons},history:${diffLayoutHistoryExpression(keys)}}`,
+  });
+  return true;
+}
+
+/**
+ * A page expression for a timeout dump: for each key, whether it is settled now, since how long its answer has been
+ * the same, how often the answer changed and its last few answers (lib/test-settled.ts records them as the checks
+ * read them); the diff scrollers' places; and the last scroll positions and reader-line corrections, newest last.
+ * Times are milliseconds before the dump. Read it to tell a key that never settled from one that keeps flipping, and
+ * a scroll that keeps moving from one at rest.
+ */
+export function diffLayoutHistoryExpression(keys: readonly string[] = DIFF_LAYOUT_KEYS): string {
+  return `(()=>{const r=window.__gnosisSettled;if(!r)return 'no settled registry';const now=performance.now();
+    const ago=t=>Math.round(now-t)+'ms ago';const short=v=>v===true?'settled':String(v).slice(0,600);
+    const keys=Object.fromEntries(${JSON.stringify(keys)}.map(k=>{const s=r.states?.get(k);
+      return [k,s?{now:short(s.value),since:ago(s.since),changes:s.changes,recent:s.recent.map(e=>[ago(e.at),short(e.value)])}:(r.checks.get(k)?.size?'never read':'nothing registered')]}));
+    const scrollers=[...document.querySelectorAll('.commit-diff-stream, .explanation-document, [data-diff-scroller]')].filter(e=>e.checkVisibility()&&e.clientHeight>0)
+      .map(e=>{const b=e.getBoundingClientRect();return {name:e.className.split(' ').slice(0,2).join('.'),scrollTop:Math.round(e.scrollTop),scrollHeight:e.scrollHeight,clientHeight:e.clientHeight,box:[Math.round(b.top),Math.round(b.bottom)],innerHeight}});
+    const log=(r.log??[]).slice(-30).map(n=>({ago:ago(n.at),...n,at:undefined}));
+    return {keys,scrollers,log,visibility:document.visibilityState,focused:document.hasFocus()}})()`;
+}
+
 const loadTimeoutMs = 60_000;
 
 /** loadURL did not settle or could not connect, or the fixture never rendered after it did. */
@@ -562,4 +619,49 @@ export async function captureStill(window: BrowserWindow): Promise<Electron.Nati
     console.warn(`Capturing a page that did not go still: ${(error as Error).message.split('\n').slice(0, 3).join(' ')}`)
   );
   return contents.capturePage();
+}
+
+/**
+ * Aims at a diff line until it is in place, as a reader's jump lands. `aim` moves toward the target and returns how far
+ * off it was before moving (within a pixel: in place), whether the scroller is at either end, and what to print on a
+ * failure. Before each aim, `settle` and waitDiffLayout wait for the diffs near the view to take their real heights.
+ * Another aim is allowed only when the layout was still moving after the last one, read right after it and again after
+ * `settle`: once the layout has
+ * settled, a line that is still off its place moved without anything changing height, a layout shift to fix in the
+ * app, and this fails with each aim's offset. At an end of the scroller, it settles and aims once more, then accepts
+ * the place: a line the scroller cannot reach is as close as it gets.
+ */
+export async function aimDiffLine(
+  contents: WebContents,
+  label: string,
+  aim: () => Promise<{ off: number; atEnd: boolean; detail?: unknown }>,
+  settle: () => Promise<void> = async () => {}
+): Promise<void> {
+  const aims: { off: number; moving: boolean; detail?: unknown }[] = [];
+  let moving = true;
+  let atEndAims = 0;
+  await settle();
+  await waitDiffLayout(contents);
+  for (;;) {
+    const { off, atEnd, detail } = await aim();
+    aims.push({ off: Math.round(off), moving, detail });
+    if (Math.abs(off) <= 1) return;
+    if (!moving)
+      throw new Error(
+        `${label} moved ${Math.round(off)}px off its place after the layout had settled (a layout shift). Aims: ${JSON.stringify(aims)}\nLayout history: ${JSON.stringify(await timedJs(contents, diffLayoutHistoryExpression(), pollLimitMs).catch((error: unknown) => String(error)))}`
+      );
+    // Moving if the layout was not at rest right after the aim, or after `settle`: read first, as movement that ends
+    // while `settle` waits would otherwise read as rest, and fail the next aim as a shift.
+    const movedFirst = await waitDiffLayout(contents);
+    await settle();
+    moving = (await waitDiffLayout(contents)) || movedFirst;
+    if (atEnd) {
+      if (atEndAims++) {
+        await settle();
+        return;
+      }
+      moving = true;
+    }
+    if (aims.length >= 10) throw new Error(`${label} never reached its place in ${aims.length} aims. Aims: ${JSON.stringify(aims)}`);
+  }
 }

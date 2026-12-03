@@ -19,6 +19,7 @@ import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
 import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
+import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -69,10 +70,14 @@ export function ExplanationReader({
   // Ref cleanups unobserve each element, so a hidden or closed tab leaves nothing observed.
   const [columnLayout] = useState(() => createColumnLayout());
   const readingRef = reading.ref;
+  // For the browser checks: the sections and diffs near the view have taken their real heights (lib/diff-heights.ts).
+  const releaseHeights = useRef<() => void>(undefined);
   const documentRef = useCallback(
     (element: HTMLDivElement | null) => {
       readingRef(element);
       columnLayout.viewport(element);
+      releaseHeights.current?.();
+      releaseHeights.current = element ? registerDiffHeights(element) : undefined;
     },
     [readingRef, columnLayout]
   );

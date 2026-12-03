@@ -1,5 +1,6 @@
 import { readReviewState, writeReviewState } from './renderer-review-state';
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
+import { sameSet, useHeld } from './stable-props';
 import { sourceForPath, subjectForReview } from './workbench';
 import type { ReviewGuide } from './types';
 import { fileRevisionKey } from './pr-changes';
@@ -56,8 +57,11 @@ export function useViewedFiles(review: ReviewGuide) {
           .catch(() => {});
       }
   }, [oldKey]);
-  return {
-    viewedFiles: new Set([...paths].filter((path) => progress.isFileViewed(keyFor(path)))),
-    setFileViewed: (path: string, viewed: boolean) => progress.markFileViewed(keyFor(path), viewed),
-  };
+  // The same set while the same files are viewed, and one function per review: the Explanation's sections are memoized.
+  const viewedFiles = useHeld(new Set([...paths].filter((path) => progress.isFileViewed(keyFor(path)))), sameSet);
+  const setFileViewed = useCallback(
+    (path: string, viewed: boolean) => progress.markFileViewed(keyFor(path), viewed),
+    [review]
+  );
+  return { viewedFiles, setFileViewed };
 }

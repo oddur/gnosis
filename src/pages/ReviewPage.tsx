@@ -979,14 +979,27 @@ function ReviewPageContent({
 
   const inspected = Math.min(review.slides.length, Math.max(1, currentSlide));
   const inspectedSlide = review.slides[inspected - 1];
+  // Values each section takes keep their identity between renders, so the sections (memoized) render only when they change.
+  const slideViewedParts = useMemo(
+    () =>
+      viewedParts.parts
+        ? { checkbox: viewedParts.checkbox, partSeen: viewedParts.partSeen, onChange: viewedParts.change }
+        : undefined,
+    [viewedParts.parts, viewedParts.checkbox, viewedParts.partSeen, viewedParts.change]
+  );
+  const suggestionChat = useMemo(
+    () =>
+      isLocal
+        ? undefined
+        : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens },
+    [isLocal, chatModel.provider, chatModel.model, prefs?.effort, chatContextTokens]
+  );
   const sharedSlideProps = {
     review,
     showDiffControls: false,
     viewedFiles,
     onFileViewedChange: setFileViewed,
-    viewedParts: viewedParts.parts
-      ? { checkbox: viewedParts.checkbox, partSeen: viewedParts.partSeen, onChange: viewedParts.change }
-      : undefined,
+    viewedParts: slideViewedParts,
     showReviewSuggestions: prefs?.reviewSuggestions !== false,
     showInlineExplanations: prefs?.showInlineExplanations !== false,
     onShowInlineExplanationsChange: handleShowInlineExplanationsChange,
@@ -1200,11 +1213,7 @@ function ReviewPageContent({
                   openChat();
                 }}
                 // Suggest a change… drafts with the topic chat's model (#405); a local review has no PR to suggest on.
-                suggestionChat={
-                  isLocal
-                    ? undefined
-                    : { provider: chatModel.provider, model: chatModel.model, effort: prefs?.effort, contextTokens: chatContextTokens }
-                }
+                suggestionChat={suggestionChat}
               />
               </DiffSymbolLinkContext.Provider>
               </SymbolLinkContext.Provider>

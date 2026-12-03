@@ -235,8 +235,16 @@ void app.whenReady().then(async () => {
         ...h, filePath: h.filePath.replace('-121/', '-122/')
       }));
     })()`);
-    const selectTopic = (number: number) =>
-      js(`window.selectOption('[aria-label="Explanation section"]', '${number}')`);
+    // The changed topics show once the explanation opens again: the open view keeps the review it was given, and a
+    // section renders only when what it is given changes.
+    await click('Review queue');
+    await wait("!!document.querySelector('.queue-list')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.review-file-viewed input')");
+    const selectTopic = async (number: number) => {
+      await js(`window.selectOption('[aria-label="Explanation section"]', '${number}')`);
+      await wait(`!!document.querySelector('[data-explanation-section="${number}"] .review-file-viewed input')`);
+    };
     await selectTopic(2);
     assert.equal(
       await js("document.querySelector('[data-explanation-section=\"2\"] .review-file-viewed input').checked"),

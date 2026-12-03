@@ -14,6 +14,59 @@ export type SettledCheck = () => true | string;
 export interface SettledRegistry {
   checks: Map<string, Set<SettledCheck>>;
   settled(key: string): true | string;
+  /** For timeout dumps: each key's last answer, when it took it (performance.now()), and how often the answer changed. */
+  states?: Map<string, SettledState>;
+  /** For timeout dumps: the diff scrollers' recent scroll positions and the layout corrections the app made, newest last. */
+  log?: LayoutNote[];
+}
+
+/** A key's answer as the checks last read it. `recent` holds its last few answers, newest last. */
+export interface SettledState {
+  value: true | string;
+  since: number;
+  changes: number;
+  recent: { value: true | string; at: number }[];
+}
+
+/** A scroll of a diff scroller (once a frame at most), or a correction the app made to keep the reader's place. */
+export interface LayoutNote {
+  at: number;
+  kind: string;
+  where: string;
+  scrollTop: number;
+  shift?: number;
+  detail?: string;
+}
+
+const LOG_SIZE = 40;
+/** The scrollers whose scroll positions the log keeps. */
+const LOGGED_SCROLLERS = '.commit-diff-stream, .explanation-document, [data-diff-scroller]';
+
+function scrollerName(element: Element) {
+  return `${element.localName}${element.classList.length ? '.' + [...element.classList].slice(0, 2).join('.') : ''}`;
+}
+
+/** Notes a layout event for the timeout dumps. Does nothing without the registry (outside the test fixtures). */
+export function noteLayout(note: Omit<LayoutNote, 'at'>) {
+  const log = typeof window === 'undefined' ? undefined : window.__gnosisSettled?.log;
+  if (!log) return;
+  log.push({ at: Math.round(performance.now()), ...note });
+  if (log.length > LOG_SIZE) log.splice(0, log.length - LOG_SIZE);
+}
+
+function recordState(states: Map<string, SettledState>, key: string, value: true | string) {
+  const now = Math.round(performance.now());
+  const state = states.get(key);
+  if (!state) {
+    states.set(key, { value, since: now, changes: 0, recent: [{ value, at: now }] });
+    return;
+  }
+  if (state.value === value) return;
+  state.value = value;
+  state.since = now;
+  state.changes++;
+  state.recent.push({ value, at: now });
+  if (state.recent.length > 6) state.recent.shift();
 }
 
 declare global {
@@ -23,19 +76,34 @@ declare global {
 }
 
 export function installSettledRegistry() {
-  window.__gnosisSettled ??= {
+  if (window.__gnosisSettled) return;
+  window.__gnosisSettled = {
     checks: new Map(),
     // No check under the key means nothing has mounted yet: not settled.
     settled(key) {
       const checks = this.checks.get(key);
       if (!checks?.size) return `nothing registered under '${key}'`;
+      let result: true | string = true;
       for (const check of checks) {
-        const result = check();
-        if (result !== true) return result;
+        result = check();
+        if (result !== true) break;
       }
-      return true;
+      if (this.states) recordState(this.states, key, result);
+      return result;
     },
+    states: new Map(),
+    log: [],
   };
+  // The diff scrollers' scroll positions, for the timeout dumps. Scroll events come at most once a frame.
+  document.addEventListener(
+    'scroll',
+    (event) => {
+      const target = event.target;
+      if (target instanceof Element && target.matches(LOGGED_SCROLLERS))
+        noteLayout({ kind: 'scroll', where: scrollerName(target), scrollTop: Math.round(target.scrollTop) });
+    },
+    { capture: true, passive: true }
+  );
 }
 
 /** Adds a check under `key` while a part is mounted. Returns the function that removes it. */
