@@ -5750,7 +5750,11 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-split { position:relative;display:flex;flex-direction:column;flex:1;min-height:0;min-width:0; }
 /* The separator sits in the middle of the 32px gap and spans the document's visible height. Like the chat panel's,
    it shows only on hover, drag or focus. */
-.explanation-split-handle { position:absolute;top:0;bottom:0;left:calc(24px + var(--explanation-text-width) + 16px - 6px);width:12px;z-index:3; }
+.explanation-split-handle { position:absolute;top:0;bottom:0;left:calc(24px + var(--explanation-text-width) + 16px - 6px);width:12px;z-index:3;pointer-events:none; }
+/* Only a 6px strip in the middle of the gap takes the pointer, so the rest of the gap scrolls the document and an
+   in-section popover or composer that crosses it stays reachable. A wheel on the strip scrolls the document too
+   (components/ExplanationSplit.tsx). */
+.explanation-split-handle::before { content:'';position:absolute;inset:0 3px;pointer-events:auto; }
 .explanation-split-handle::after { content:'';position:absolute;inset:0 auto 0 50%;width:2px;translate:-50% 0;background:transparent;transition:background-color 120ms ease; }
 .explanation-split-handle:hover::after,.explanation-split-handle:active::after { background:var(--ring); }
 .explanation-split-handle:focus-visible::after { background:var(--ring);width:3px; }
@@ -5770,9 +5774,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document > .explanation-section:last-child { border-bottom:1px solid var(--border); }
 .explanation-document > section:focus { outline:none; }
 .explanation-document > section:focus-visible { outline:2px solid var(--ring);outline-offset:-3px; }
-/* Prose spans the prose column, whatever the separator's width; on its own (no outline beside it) it keeps that width,
-   so it lines up with the sections below. */
-.explanation-introduction-text > * { max-width:var(--explanation-text-width); }
+/* No code sits beside the overview or the ending, so their prose keeps the 72ch reading column (DESIGN.md's Reading
+   Rule); narrower, it keeps the prose column's width, so it lines up with the sections below. */
+.explanation-introduction-text > * { max-width:min(72ch, var(--explanation-text-width)); }
 /* The overview shares the sections' prose/code grid, so its summary lines up with every section's prose below. */
 .explanation-introduction[data-has-outline] { display:grid;grid-template-columns:var(--explanation-text-width) minmax(0, 1fr);gap:32px;align-items:start; }
 .explanation-overview-aside { min-width:0; }
@@ -5851,7 +5855,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-section-code .review-tool-slot { height:560px;max-height:none; }
 .explanation-code-reserve { min-height:400px; }
 .explanation-ending { display:flex;flex-direction:column;gap:12px;font-size:var(--type-body); }
-.explanation-ending > * { max-width:var(--explanation-text-width); }
+.explanation-ending > * { max-width:min(72ch, var(--explanation-text-width)); }
 .explanation-ending h2 { margin:0; }
 .explanation-ending details { font-size:var(--type-control); }
 .explanation-ending summary { cursor:pointer; }

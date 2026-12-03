@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   appendTraceSteps,
+  chatContextTrace,
   durationText,
   fileChatTrace,
   formatToolInput,
@@ -350,4 +351,29 @@ void test('only fully identical context steps fold: distinct items on one path k
     [['context:definition:0:src/foo.ts', 3]]
   );
   assert.equal(traceCountText({ steps: same }), '1 source');
+});
+
+void test('definitions of one file with the same reason and size keep their own rows by their lines', () => {
+  const definition = (start: number, end: number) => ({
+    kind: 'source' as const,
+    path: 'src/foo.ts',
+    reason: 'the source of `parse`, which the change touches',
+    tokens: 300,
+    lines: { start, end },
+  });
+  const trace = chatContextTrace({ items: [definition(10, 20), definition(40, 50)], leftOut: [], budget: 64000 }, 0);
+  assert.deepEqual(
+    traceRows(trace.steps).map((r) => [r.step.startLine, r.step.endLine, r.count]),
+    [
+      [10, 20, 1],
+      [40, 50, 1],
+    ]
+  );
+  assert.equal(traceCountText(trace), '2 sources');
+  // The same definition sent twice still folds.
+  const twice = chatContextTrace({ items: [definition(10, 20), definition(10, 20)], leftOut: [], budget: 64000 }, 0);
+  assert.deepEqual(
+    traceRows(twice.steps).map((r) => r.count),
+    [2]
+  );
 });

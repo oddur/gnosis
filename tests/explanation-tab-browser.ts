@@ -613,10 +613,22 @@ void app.whenReady().then(async () => {
       );
       const to = { x: from.x - 120, y: from.y };
       assert.equal(await js(`document.elementFromPoint(${from.x},${from.y})===${handle}`), true);
+      // A wheel over the gap scrolls the document: on the separator's grab strip, and beside it.
+      const documentTop = "document.querySelector('.explanation-document').scrollTop";
+      for (const dx of [0, 5]) {
+        const start = await js<number>(documentTop);
+        const down = await js<boolean>(
+          "(()=>{const d=document.querySelector('.explanation-document');return d.scrollTop+d.clientHeight<d.scrollHeight-200})()"
+        );
+        await mouse('mouseWheel', { x: from.x + dx, y: from.y }, { button: 'none', deltaX: 0, deltaY: down ? 120 : -120 });
+        await wait(`${documentTop}${down ? '>' : '<'}${start}`);
+      }
       await mouse('mouseMoved', from, { button: 'none' });
       await mouse('mousePressed', from, { clickCount: 1, buttons: 1 });
       await mouse('mouseMoved', to, { buttons: 1 });
       await wait("document.documentElement.hasAttribute('data-panel-resizing')");
+      // The separator reports the width being dragged, before the drag ends.
+      await wait(`Number(${handle}.getAttribute('aria-valuenow'))===${from.width - 120}`);
       await js(
         "window.dispatchEvent(new StorageEvent('storage',{key:'gnosis-explanation-split:v1',newValue:'0.65'}))"
       );

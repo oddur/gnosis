@@ -200,6 +200,8 @@ export function chatContextTrace(
         label: baseName(item.path),
         detail: `${item.path}: ${detail}`,
         path: item.path,
+        // A definition sent alone keeps its lines, so two of one file never fold into one row.
+        ...(item.lines ? { startLine: item.lines.start, endLine: item.lines.end, side: 'after' as const } : {}),
       });
   }
   if (context.leftOut.length)

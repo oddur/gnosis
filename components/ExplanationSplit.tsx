@@ -34,6 +34,21 @@ export function ExplanationSplit({ children }: { children: ReactNode }) {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  // The separator is not inside the scrolling document, so a wheel over its strip would not scroll it: pass it on.
+  useEffect(() => {
+    const element = frame.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent) => {
+      const target = event.target as Element | null;
+      if (!target?.classList.contains('explanation-split-handle') || event.ctrlKey) return;
+      const scroller = element.querySelector<HTMLElement>(':scope > .explanation-document');
+      if (!scroller) return;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scroller.clientHeight : 1;
+      scroller.scrollBy({ left: event.deltaX * unit, top: event.deltaY * unit });
+    };
+    element.addEventListener('wheel', onWheel, { passive: true });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, []);
   // Arrow keys repeat: keep the share 300 ms after the last press. A drag keeps it when it ends; leaving flushes.
   const pending = useRef<{ timer: ReturnType<typeof setTimeout>; value: number } | undefined>(undefined);
   const cancelPending = () => {
@@ -78,9 +93,13 @@ export function ExplanationSplit({ children }: { children: ReactNode }) {
           max={bounds.max}
           step={SPLIT_STEP}
           onChange={(width) => {
-            // A drag moves the columns here, without a render; diagrams fit again once it rests.
+            // A drag moves the columns here, without a render; diagrams fit again once it rests. The separator's value
+            // follows on the element too, so assistive technology reads the width being dragged.
             noteResizing();
             show(shareFromWidth(width, available));
+            const handle = frame.current?.querySelector(':scope > .explanation-split-handle');
+            handle?.setAttribute('aria-valuenow', String(width));
+            handle?.setAttribute('aria-valuetext', `${width} pixels`);
           }}
           onCommit={(width, via) => {
             const value = shareFromWidth(width, available);
