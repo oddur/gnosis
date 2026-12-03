@@ -43,7 +43,56 @@ void app.whenReady().then(async () => {
     // Modified title clicks open tabs; row-body clicks retain additive selection.
     await js(`${row(name)}.closest('.queue-row-content').dispatchEvent(new MouseEvent('click',{bubbles:true,...${JSON.stringify(modifiers)}}))`);
   };
+  /**
+   * Records, from before the row is revealed until the menu shows, what could keep a right-click from opening it: the
+   * tree's scrolling (Pierre ignores a right-click while `data-is-scrolling` is set, and closes an open menu on a later
+   * scroll), the menu and trigger state, focus, the row being replaced, and the diff's gap statuses. Windows CI once
+   * timed out here with no menu (job 143876791214); `dump()` goes into that timeout's report.
+   */
+  const traceMenu = (expression: string) => `(()=>{
+    window.__menuTrace?.stop();
+    const t0=performance.now(),log=[],offs=[],at=()=>Math.round(performance.now()-t0);
+    let gapNotes=0;
+    const note=(kind,extra)=>{if(kind.startsWith('gap')&&++gapNotes>40)return;if(log.length<300)log.push({t:at(),kind,...extra})};
+    const row=()=>${expression};
+    const host=row()?.getRootNode()?.host,root=host?.shadowRoot;
+    const trace={note,target:undefined,stop:()=>offs.forEach(off=>off())};
+    const listen=(target,type,fn)=>{target.addEventListener(type,fn,true);offs.push(()=>target.removeEventListener(type,fn,true))};
+    if(root){
+      listen(root,'scroll',e=>note('scroll',{top:Math.round(e.target.scrollTop)}));
+      const tree=new MutationObserver(records=>{for(const r of records){
+        if(r.type==='attributes')note(r.attributeName,{on:r.target.dataset?.type||r.target.tagName,value:r.target.getAttribute(r.attributeName)});
+        else for(const n of r.removedNodes)if(trace.target&&(n===trace.target||n.contains?.(trace.target)))note('target row removed')}});
+      tree.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['data-is-scrolling','aria-expanded']});
+      offs.push(()=>tree.disconnect());
+    }
+    const page=new MutationObserver(records=>{for(const r of records)for(const [nodes,kind] of [[r.addedNodes,'added'],[r.removedNodes,'removed']])for(const n of nodes){
+      if(!(n instanceof Element))continue;
+      if(n.matches('[role=menu]')||n.querySelector('[role=menu]'))note('menu '+kind);
+      const gap=n.matches('.diff-gap-message,.diff-gap-loading')?n:n.querySelector('.diff-gap-message,.diff-gap-loading');
+      if(gap)note('gap '+kind,{text:gap.textContent.slice(0,40)})}});
+    page.observe(document.body,{subtree:true,childList:true});
+    offs.push(()=>page.disconnect());
+    listen(document,'focusin',()=>{const a=document.activeElement;note('focus',{on:a?.tagName,path:a?.shadowRoot?.activeElement?.dataset?.itemPath})});
+    trace.dump=()=>{
+      const b=row(),r=b?.getBoundingClientRect(),scroller=root?.querySelector('[data-file-tree-virtualized-scroll]');
+      const tab=document.querySelector('.pr-changes-tab[data-state=active]');
+      const gaps={};for(const g of document.querySelectorAll('.diff-gap-message,.diff-gap-loading')){const k=g.textContent.slice(0,40);gaps[k]=(gaps[k]??0)+1}
+      return {
+        target:{found:!!b,sameAsRightClicked:!!b&&b===trace.target,rightClickedStillConnected:trace.target?.isConnected,rect:r&&[r.x,r.y,r.width,r.height].map(Math.round),selected:b?.getAttribute('aria-selected')},
+        treeHosts:document.querySelectorAll('file-tree-container').length,hostConnected:host?.isConnected,
+        scroller:scroller&&{top:scroller.scrollTop,client:scroller.clientHeight,full:scroller.scrollHeight},
+        scrolling:!!root?.querySelector('[data-is-scrolling]'),
+        trigger:root?.querySelector('[data-type=context-menu-trigger]')?.getAttribute('aria-expanded'),
+        rows:[...(root?.querySelectorAll('[role=treeitem]')??[])].map(e=>{const q=e.getBoundingClientRect();return e.dataset.itemPath+'@'+Math.round(q.y)+'+'+Math.round(q.height)+(e.getAttribute('aria-selected')==='true'?' selected':'')+(e.dataset.fileTreeStickyRow?' sticky':'')}),
+        selection:document.querySelector('.file-tree-selection-status')?.textContent,
+        filters:{toggles:[...(tab?.querySelectorAll('.changes-tree-toggles input')??[])].map(i=>i.parentElement.textContent.trim()+'='+i.checked),query:tab?.querySelector('.changes-tree-controls input')?.value,statuses:[...(tab?.querySelectorAll('aside [role=status]')??[])].map(s=>s.textContent.trim().slice(0,80))},
+        gaps,log};
+    };
+    window.__menuTrace=trace;
+  })()`;
   const context = async (expression: string) => {
+    await js(traceMenu(expression));
     // The tree closes its menu while it scrolls, and focusing a clipped row scrolls it into view.
     // CI displays can be smaller than the window, so reveal the row and let scrolling settle first.
     await js(`${expression}.scrollIntoView({block:'nearest'})`);
@@ -52,9 +101,10 @@ void app.whenReady().then(async () => {
       `(()=>{const e=${expression};if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&!window.deepAll?.('[data-is-scrolling]').length})()`
     );
     await js(
-      `(()=>{const b=${expression};b.focus();const r=b.getBoundingClientRect();b.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,button:2,clientX:r.x+25,clientY:r.y+10}))})()`
+      `(()=>{const b=${expression},t=window.__menuTrace;t.target=b;b.focus();const r=b.getBoundingClientRect();t.note('right-click',{path:b.dataset.itemPath,connected:b.isConnected,scrolling:!!b.closest('[data-is-scrolling]'),rect:[r.x,r.y,r.width,r.height].map(Math.round)});const sent=b.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,button:2,clientX:r.x+25,clientY:r.y+10}));t.note('right-click handled',{prevented:!sent,scrolling:!!b.closest('[data-is-scrolling]')})})()`
     );
-    await wait("!!document.querySelector('[role=menu]')");
+    await waitFor(win.webContents, "!!document.querySelector('[role=menu]')", { dump: 'window.__menuTrace?.dump()' });
+    await js('window.__menuTrace.stop()');
   };
   const closeMenu = async () => {
     await js(
