@@ -2,7 +2,7 @@
 // The check walks the queue destinations, a briefing, multi-selection, every PR section, Settings and
 // a delayed load, records getBoundingClientRect for the shared chrome, and compares the positions that
 // must not move. GNOSIS_LAYOUT_AUDIT=1 records every measurement without failing, for audits.
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { DIFF_LAYOUT_KEYS, diffLayoutExpression, loadWorkbenchPage, stillExpression, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -32,25 +32,24 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${expression}`);
   };
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   /**
-   * Waits until `expression` gives the same value (as JSON) over three frames in a row, and returns it: the layout it
-   * reads has stopped moving. In place of a fixed sleep before measuring, which a slow runner can outlast (#447).
+   * Reads `expression` once the page has come to rest after the last input (#447), instead of reading until the value
+   * holds still over three frames, which guesses how long the layout takes:
+   * - the page has rendered since: a new ResizeObserver delivers once, in the first rendering after it is created, after
+   *   that rendering's frame callbacks. So a focus or layout change the input queued for the next frame has happened;
+   * - in the same read: fonts are in, no open or close animation or transition runs (stillExpression), and every
+   *   settled key the page registered for its lists and diffs is settled (diffLayoutExpression).
    */
-  const steady = async <T = unknown>(expression: string, tries = 250): Promise<T> => {
-    let last: string | undefined;
-    let same = 0;
-    for (let i = 0; i < tries; i++) {
-      const value = await js<T>(`(async()=>{await ${frames};return ${expression}})()`);
-      const now = JSON.stringify(value);
-      if (now === last) {
-        if (++same >= 2) return value;
-      } else {
-        last = now;
-        same = 0;
-      }
-    }
-    throw Error(`Never steady: ${expression}\nlast: ${last}`);
+  const layoutSettled = diffLayoutExpression([...DIFF_LAYOUT_KEYS, 'queue-list', 'feedback-timeline', 'crumbs-fit']);
+  const steady = async <T = unknown>(expression: string): Promise<T> => {
+    // A page that never renders again (a hidden or frozen window) fails here, with what it showed, instead of hanging.
+    await js(`new Promise((resolve,reject)=>{const o=new ResizeObserver(()=>{o.disconnect();clearTimeout(t);resolve(true)});o.observe(document.documentElement);
+      const t=setTimeout(()=>{o.disconnect();reject(Error('The page did not render within 15s: '+JSON.stringify({visibility:document.visibilityState,focus:document.activeElement?.outerHTML.slice(0,120)})))},15000)})`);
+    await waitFor(win.webContents, `(${stillExpression})&&${layoutSettled}===true`, {
+      label: 'the page to be still and the diff layout settled',
+      dump: `JSON.stringify({still:${stillExpression},layout:${layoutSettled},running:document.getAnimations().filter(a=>a.playState==='running'||a.pending).slice(0,10).map(a=>(a.animationName||a.transitionProperty||a.constructor.name)+' on '+String(a.effect?.target?.className||a.effect?.target?.tagName))})`,
+    });
+    return js<T>(expression);
   };
   // Inputs sent, and (window.__inputs: their pointerup or keyup) handled: input and scripts reach the page on separate channels, and input can
   // come later on a busy runner, so a check made after input waits until the page has handled it.

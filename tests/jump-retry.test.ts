@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { JUMP_CEILING_MS, STREAM_HOLD_MS, firstShownLine, jumpOutOfTime, jumpPhase, lineInView, lookForLine, streamHolds, type LineLook, type LineRead } from '../lib/jump-retry';
+import { JUMP_CEILING_MS, STREAM_HOLD_MS, firstShownLine, jumpOutOfTime, jumpPhase, lineInView, lookForLine, streamHolds, waitsForReveal, type LineLook, type LineRead } from '../lib/jump-retry';
 
 /** A jump to a line retries until the line is rendered and still in view (#447): a slow render never ends it early. */
 
@@ -106,4 +106,16 @@ void test('a jump to a range goes to its first line that shows, not a hidden one
   // None shows: the first, as not shown, so the jump waits for a render instead of scrolling to it.
   assert.deepEqual(firstShownLine(lines, () => false), { number: 35, box: false, shown: false });
   assert.equal(firstShownLine([] as { number: number }[], () => true), undefined);
+});
+
+void test('a jump waits for its reveal while the read it needs goes on, then a few frames, and never past the ceiling', () => {
+  const base = { pending: true, reading: false, framesWaited: 0, maxFrames: 10, elapsed: 0 };
+  // Nothing asked, or the lines already rendered: no wait.
+  assert.equal(waitsForReveal({ ...base, pending: false, reading: true }), false);
+  // A read going on: waited for, however many frames, until the ceiling.
+  assert.equal(waitsForReveal({ ...base, reading: true, framesWaited: 500, elapsed: JUMP_CEILING_MS - 1 }), true);
+  assert.equal(waitsForReveal({ ...base, reading: true, elapsed: JUMP_CEILING_MS }), false);
+  // The read ended (with lines or an error): a few frames for the lines to render, then the jump goes on.
+  assert.equal(waitsForReveal({ ...base, framesWaited: 9 }), true);
+  assert.equal(waitsForReveal({ ...base, framesWaited: 10 }), false);
 });

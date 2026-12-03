@@ -44,7 +44,7 @@ import { blockKey, changeBlocks, hunkNoise, noiseLabel, quietKind, type HunkNois
 import type { DiffMoves, DiffNoise } from './useDiffFileModel';
 import type { MoveMark } from '../lib/moved-symbols-store';
 import { MoveNavigation } from '../lib/use-moved-symbols';
-import { READER_SCROLLS, jumpPhase, readerScrolls } from '../lib/jump-retry';
+import { READER_SCROLLS, jumpPhase, readerScrolls, waitsForReveal } from '../lib/jump-retry';
 import { moveEditsLabel, moveNoteLines, moveWords, movedLineKeys } from '../lib/moved-symbols-view';
 import { SINCE_CSS, markSince } from '../lib/since-viewed-marks';
 import { registerSinceTarget } from '../lib/since-viewed-nav';
@@ -1200,8 +1200,8 @@ function liveCrumbs(chain: readonly SyntaxDefinition[], side: LinePoint['side'])
   return [more, ...groups];
 }
 
-/** Frames a pinned crumb's jump waits at most for its reveal to render before it scrolls: a reveal the view cannot
- * make (a topic without those lines) changes nothing. */
+/** Frames a pinned crumb's jump waits at most for its reveal to render before it scrolls, once no read it waits on is
+ * still going: a reveal the view cannot make (a topic without those lines) changes nothing. */
 const REVEAL_WAIT_FRAMES = 10;
 /** A jump's scroll: 250 ms for a short way, up to 450 ms for a screen or more (it never animates more than a screen). */
 const jumpDuration = (distance: number, screen: number) => 250 + 200 * Math.min(1, distance / Math.max(1, screen));
@@ -1671,7 +1671,8 @@ export function ChangesDiff<A>({
   scopes?: ReadonlyMap<string, HunkScope>;
   /** Shown beside each hunk's location: the structure is loading, or failed to load. */
   scopeNote?: ReactNode;
-  onShowDefinition?: (reveal: DefinitionReveal) => void;
+  /** Reveals a definition's lines; returns whether a read the reveal waits on is still going (useDiffFileModel). */
+  onShowDefinition?: (reveal: DefinitionReveal) => (() => boolean) | undefined;
   /** The file's sticky header: each hunk's header pins right below it (#395). */
   stickyUnder?: RefObject<HTMLElement | null>;
   /**
@@ -2303,6 +2304,9 @@ export function ChangesDiff<A>({
     // found by one hit test a frame at most, and only while scrolling with a header pinned (followReader).
     const pinned = new Set<HTMLElement>();
     let frame = 0;
+    // The scroller's scrollTop when the pinned breadcrumb last named the reader's place, for 'pinned-headers': a scroll
+    // since then has its scroll event, and the probe it schedules, still to come.
+    let namedAt: number | undefined;
     let listening = false;
     const treeKey = latestSymbolKey.current;
     const place = treeKey ? (chain: readonly SyntaxDefinition[], line?: string) => setReadingPlace(treeKey, chain, line) : undefined;
@@ -2315,6 +2319,7 @@ export function ChangesDiff<A>({
         if (!bar.isConnected) pinned.delete(bar);
         else if (!followReader(bar, latestScopeAt.current, latestName.current, place)) missed = true;
       if (missed && retries-- > 0) frame = requestAnimationFrame(probe);
+      else namedAt = scroller.scrollTop;
     };
     const schedule = () => {
       retries = MISSED_PROBES;
@@ -2418,6 +2423,9 @@ export function ChangesDiff<A>({
       if ((readAt === undefined || Math.abs(scroller.scrollTop - readAt) >= 1) && misread()?.length)
         return 'a bar is not marked as its box says yet';
       if (frame) return 'the pinned breadcrumb has not named the reader’s place yet';
+      // A header pinned and the view moved since its breadcrumb named the place: the scroll's event is on its way.
+      if ([...pinned].some((bar) => bar.isConnected) && (namedAt === undefined || Math.abs(scroller.scrollTop - namedAt) >= 1))
+        return 'the pinned breadcrumb has not named the reader’s place since the view moved';
       return true;
     });
 
@@ -2465,7 +2473,8 @@ export function ChangesDiff<A>({
       const barHeight = bar ? bar.offsetHeight - air : 0;
       const parts = latestParts.current;
       const revealing = reveal && reveal[0] <= reveal[1] && hiddenBetween(parts, reveal[0], reveal[1]) ? parts : undefined;
-      if (revealing && reveal) latestShow.current?.({ kind: 'whole', start: reveal[0], end: reveal[1] });
+      // A topic's reveal waits on a read of the file's sides: the jump waits for it, however long it takes.
+      const reading = revealing && reveal ? latestShow.current?.({ kind: 'whole', start: reveal[0], end: reveal[1] }) : undefined;
       // What the jump lands on, for the "here" mark.
       let landed: HTMLElement | undefined;
       // The quiet hunks this jump has asked to open.
@@ -2532,7 +2541,9 @@ export function ChangesDiff<A>({
           return;
         }
         // The revealed lines render first; scroll anchoring keeps the reader's lines in place meanwhile.
-        if (revealing && latestParts.current === revealing && waited++ < REVEAL_WAIT_FRAMES) {
+        const readGoing = !!reading?.();
+        if (waitsForReveal({ pending: !!revealing && latestParts.current === revealing, reading: readGoing, framesWaited: waited, maxFrames: REVEAL_WAIT_FRAMES, elapsed: now - asked })) {
+          if (!readGoing) waited++;
           jumpFrame = requestAnimationFrame(step);
           return;
         }

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { inspectionData, onInspectionForget, onInspectionUses } from './inspection-cache';
 import { diffOutlineUrls, forgetDiffOutlines } from './diff-outlines';
 import { forgetPatchDefinitions, patchDefinitionUrls } from './patch-symbols';
 import { currentChanges, keptRead, memberRevisionKey } from './moved-symbols-plan';
 import type { InspectionRevision, PrChanges } from './pr-changes';
-import type { SymbolLinkChanges } from './symbol-link-index';
+import { symbolLinkChangesOf, type SymbolLinkChanges } from './symbol-link-index';
 
 // What symbol links keep per PR, whole-file text and patches, leaves with the PR's inspection data (a closed tab, an
 // idle PR, a cache reset), and a PR only these still hold is swept when idle.
@@ -22,7 +22,6 @@ onInspectionUses((into) => {
  * shares the read. Each patch is in that list: no file is read for links.
  */
 export function useSymbolLinkChanges(members: readonly InspectionRevision[], stack: boolean, active: boolean): SymbolLinkChanges {
-  const version = useSyncExternalStore(inspectionData.subscribe, inspectionData.getVersion);
   const revisions = members.map((member) => `${member.url}\u0000${member.baseSha}\u0000${member.headSha}`).join('\n');
   const [read, setRead] = useState<ReadonlyMap<string, PrChanges>>(new Map());
   useEffect(() => {
@@ -41,25 +40,11 @@ export function useSymbolLinkChanges(members: readonly InspectionRevision[], sta
       cancelled = true;
     };
   }, [revisions, active]);
-  // The cache's version moves with every read of every PR: the same lists give the same object, so links stay put.
+  // The cache moves with every read of every PR, the queue's prefetch included. The view renders again only when the
+  // lists it links against change: the snapshot is the same object while they hold, so a read of another PR does not
+  // render the whole PR view, an open Explanation's every section with it.
   const last = useRef<SymbolLinkChanges>(undefined);
-  return useMemo(() => {
-    const snapshots: PrChanges[] = [];
-    let missing = false;
-    for (const member of members) {
-      const snapshot = currentChanges(member, inspectionData.peekChanges) ?? read.get(memberRevisionKey(member));
-      if (snapshot) snapshots.push(snapshot);
-      else missing = true;
-    }
-    const previous = last.current;
-    if (
-      previous &&
-      previous.missing === missing &&
-      previous.stack === stack &&
-      previous.snapshots.length === snapshots.length &&
-      previous.snapshots.every((one, index) => one === snapshots[index])
-    )
-      return previous;
-    return (last.current = { snapshots, missing, stack, urls: members.map((member) => member.url) });
-  }, [revisions, version, read, stack]);
+  return useSyncExternalStore(inspectionData.subscribe, () =>
+    (last.current = symbolLinkChangesOf(last.current, members, stack, (member) => currentChanges(member, inspectionData.peekChanges) ?? read.get(memberRevisionKey(member))))
+  );
 }

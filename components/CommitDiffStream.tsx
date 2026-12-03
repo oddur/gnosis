@@ -1,8 +1,9 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
 import type { PrChangeFile } from '../lib/pr-changes';
-import { registerSettled, useVirtualizerSettled } from '../lib/test-settled';
-import { captureDiffLineAnchor, diffLineAnchorTop, followScrollAnchor } from '../lib/diff-layout';
+import { noteLayout, registerSettled, useVirtualizerSettled } from '../lib/test-settled';
+import { registerDiffHeights } from '../lib/diff-heights';
+import { captureDiffLineAnchor, diffLineAnchorTop, diffLineHost, diffLineOffsetInRow, followScrollAnchor, readerLineCorrection } from '../lib/diff-layout';
 import { streamHolds } from '../lib/jump-retry';
 
 export interface CommitDiffStreamHandle {
@@ -146,6 +147,123 @@ export function CommitDiffStream({
     following.current = undefined;
   }
   useLayoutEffect(() => () => stopFollow(), []);
+  // The reader's line keeps its place while the file row it is in changes size above it: a slice drawing at its real
+  // height, a hunk's diff filling in. The stream turns off the browser's scroll anchoring (it fights the virtualizer),
+  // and the virtualizer only keeps the place for rows wholly above the view. The line at the top of the view is noted
+  // whenever the stream stops scrolling, or the app scrolls it; when its row resizes and the line moved inside it, the
+  // stream scrolls by as much, in the observer's callback, before the frame paints. The reader's own scrolling, a jump's
+  // hold and a layout switch's follow keep the position themselves, so it does nothing then.
+  const rowObserver = useRef<{ observe: () => void }>(undefined);
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!el) return;
+    // The line by its diff host element and line, not the host's index: a slice mounting above it in the row inserts a
+    // host before it.
+    let reader: { key: string; host: HTMLElement; line: number; offset: number } | undefined;
+    let readerScrolling = false;
+    // Whether the stream scrolled since the reader's last input (`input`, below).
+    let scrolledSinceInput = false;
+    let inputFrame = 0;
+    let corrected: number | undefined;
+    const held = () =>
+      readerScrolling || !!stopFollowing.current?.active() || (!!pending.current && streamHolds(pending.current, Date.now()));
+    const rowOf = (key: string) => el.querySelector<HTMLElement>(`.commit-stream-row[data-file="${CSS.escape(key)}"]`);
+    const note = () => {
+      reader = undefined;
+      if (!el.clientHeight) return;
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll<HTMLElement>('.commit-stream-row:not([hidden])')].find((row) => {
+        const bounds = row.getBoundingClientRect();
+        return bounds.top <= top + 1 && bounds.bottom > top + 1;
+      });
+      const key = row?.dataset.file;
+      if (!row || !key) return;
+      const anchor = captureDiffLineAnchor(row, top);
+      const host = diffLineHost(row, anchor);
+      const offset = diffLineOffsetInRow(row, host, anchor.line);
+      if (host && anchor.line !== undefined && offset !== undefined) reader = { key, host, line: anchor.line, offset };
+    };
+    const observed = new Set<Element>();
+    const observer = new ResizeObserver(() => {
+      if (!reader) return;
+      const row = rowOf(reader.key);
+      if (!row) {
+        reader = undefined;
+        return;
+      }
+      const offset = diffLineOffsetInRow(row, reader.host, reader.line);
+      const shift = readerLineCorrection(reader.offset, offset, held());
+      if (offset !== undefined) reader.offset = offset;
+      if (!shift) return;
+      el.scrollTop += shift;
+      corrected = el.scrollTop;
+      noteLayout({ kind: 'reader-line', where: 'changes', scrollTop: Math.round(el.scrollTop), shift: Math.round(shift), detail: reader.key });
+    });
+    rowObserver.current = {
+      observe() {
+        for (const row of observed)
+          if (!row.isConnected) {
+            observer.unobserve(row);
+            observed.delete(row);
+          }
+        for (const row of el.querySelectorAll('.commit-stream-row'))
+          if (!observed.has(row)) {
+            observed.add(row);
+            observer.observe(row);
+          }
+      },
+    };
+    rowObserver.current.observe();
+    const scrolled = () => {
+      scrolledSinceInput = true;
+      // This stream's own correction keeps the line it noted.
+      if (corrected !== undefined && Math.abs(el.scrollTop - corrected) <= 1) return;
+      corrected = undefined;
+      // The reader's scrolling is noted where it ends; the app's scrolls (jumps, aims) at once.
+      if (readerScrolling) reader = undefined;
+      else note();
+    };
+    const ended = () => {
+      readerScrolling = false;
+      corrected = undefined;
+      note();
+    };
+    const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+    const input = (event: Event) => {
+      if (!event.isTrusted) return;
+      if (event instanceof KeyboardEvent) {
+        const target = event.target as HTMLElement | null;
+        if (!SCROLL_KEYS.has(event.key) || target?.isContentEditable || target?.matches('input, textarea, select')) return;
+      }
+      // A press on the scroller itself is its scrollbar.
+      if (event.type === 'pointerdown' && event.target !== el) return;
+      readerScrolling = true;
+      // Input that does not scroll the stream (a sideways scroll in a wide diff, a wheel at an end, a key a control
+      // takes) has no scrollend to end it: unless the stream scrolls within two frames, it was not the reader scrolling.
+      scrolledSinceInput = false;
+      cancelAnimationFrame(inputFrame);
+      inputFrame = requestAnimationFrame(() => {
+        inputFrame = requestAnimationFrame(() => {
+          inputFrame = 0;
+          if (!scrolledSinceInput) readerScrolling = false;
+        });
+      });
+    };
+    const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+    el.addEventListener('scroll', scrolled, { passive: true });
+    el.addEventListener('scrollend', ended, { passive: true });
+    for (const type of inputs) el.addEventListener(type, input, { passive: true, capture: true });
+    return () => {
+      cancelAnimationFrame(inputFrame);
+      observer.disconnect();
+      rowObserver.current = undefined;
+      el.removeEventListener('scroll', scrolled);
+      el.removeEventListener('scrollend', ended);
+      for (const type of inputs) el.removeEventListener(type, input, { capture: true });
+    };
+  }, []);
+  // Rows mount and unmount as the reader scrolls: watch the ones on screen now.
+  useLayoutEffect(() => rowObserver.current?.observe());
   function keepAnchor() {
     const el = viewport.current;
     if (!el || !el.clientHeight) return;
@@ -251,6 +369,8 @@ export function CommitDiffStream({
   useLayoutEffect(() => {
     remember();
   }, [virtual.scrollOffset, files, headerHeight]);
+  // For the browser checks: the diffs near the view have taken their real heights (lib/diff-heights.ts).
+  useLayoutEffect(() => registerDiffHeights(viewport.current), []);
   return (
     <div
       className="changes-code-scroll commit-diff-stream"

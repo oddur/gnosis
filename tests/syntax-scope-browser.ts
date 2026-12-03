@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { aimDiffLine, loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { assertPerf, perfBudget } from './perf-budget';
@@ -641,21 +641,11 @@ void app.whenReady().then(async () => {
     // The scroll below is measured from the second gap's bar, so the first two hunks must have laid out their lines
     // first: lines that come after the scroll push the bar down by their height. On Windows the first hunk then filled
     // the place read below, its fourth line (resolvePaths' result.push) the first in view (#447).
-    // Laid out: both hunks have lines with a height, and their heights and the bar's place in the file read the same
-    // over three frames running.
-    {
-      const layout = `(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-        const row=${scope};const hunks=[...(row?.querySelectorAll('.diff-hunk > diffs-container')??[])].slice(0,2);const bar=row?.querySelector('.diff-gap[data-gap="1"]');
-        if(hunks.length<2||!bar||!hunks.every(h=>[...(h.shadowRoot?.querySelectorAll('[data-line]')??[])].some(l=>l.getBoundingClientRect().height>0)))return null;
-        const top=row.getBoundingClientRect().top;return [...hunks.map(h=>Math.round(h.getBoundingClientRect().height)),Math.round(bar.getBoundingClientRect().top-top)]})()`;
-      let last: string | undefined;
-      for (let same = 0, i = 0; same < 2; i++) {
-        if (i >= 250) throw Error(`The first two hunks of scope.ts never held still: ${last}\n${errors.join('\n')}`);
-        const now = JSON.stringify(await js<number[] | null>(layout));
-        same = now !== 'null' && now === last ? same + 1 : 0;
-        last = now;
-      }
-    }
+    // Laid out: both hunks have lines with a height, and the diffs near the view have taken their real heights
+    // (lib/diff-heights.ts), so no line still to come pushes the bar down.
+    await wait(`(()=>{const row=${scope};const hunks=[...(row?.querySelectorAll('.diff-hunk > diffs-container')??[])].slice(0,2);
+      return hunks.length===2&&!!row.querySelector('.diff-gap[data-gap="1"]')&&hunks.every(h=>[...(h.shadowRoot?.querySelectorAll('[data-line]')??[])].some(l=>l.getBoundingClientRect().height>0))})()`);
+    await waitDiffLayout(win.webContents);
     await settle();
     await js(`(()=>{const s=document.querySelector('.commit-diff-stream');const bar=${scope}.querySelector('.diff-gap[data-gap="1"]');
       s.scrollTop+=bar.getBoundingClientRect().top-s.getBoundingClientRect().top-10})()`);
@@ -1412,21 +1402,25 @@ void app.whenReady().then(async () => {
     };
     type Flash = { kind: string; text: string; anim: string; band: string; gutter: boolean | null; edge: string | null; top: number; height: number };
     const jumpState = (path: string) => js<Jump>(`window.jumpState(${JSON.stringify(path)})`);
-    // Scrolls the line with `text` to right under the pinned headers. Files above mount and settle their heights as they
-    // come near: it aims again, once the view has settled each time, until the line is in place three times running.
+    // Scrolls the line with `text` to right under the pinned headers, each aim once the diffs near the view have taken
+    // their real heights (aimDiffLine). Files above mount and take their heights as they come near, so an aim can land
+    // short while the layout still moves; once it has settled, a line that still moves fails as a layout shift.
     const pinAt = async (path: string, text: string, deleted = false) => {
       type Step = { off: number; line: number; scrollTop: number; max: number };
-      let step: Step | undefined;
       // A long hunk mounts its rows over a few tasks after the file shows (ROWS_PER_TASK, components/ChangesDiff.tsx):
       // the line is aimed at once it is drawn.
       await wait(`window.deepAll('[data-line]',window.stickyRow(${JSON.stringify(path)})).some(e=>e.textContent.includes(${JSON.stringify(text)})&&(e.dataset.lineType==='change-deletion')===${deleted}&&e.getBoundingClientRect().height>0)`);
-      for (let i = 0, still = 0; i < 80 && still < 3; i++) {
-        const next = await js<Step>(`window.pinStep(${JSON.stringify(path)},${JSON.stringify(text)},${deleted})`);
-        await settle();
-        still = Math.abs(next.off) > 1 ? 0 : still + 1;
-        step = next;
-      }
-      return step;
+      let step: Step | undefined;
+      await aimDiffLine(
+        win.webContents,
+        `${path}: "${text}"`,
+        async () => {
+          step = await js<Step>(`window.pinStep(${JSON.stringify(path)},${JSON.stringify(text)},${deleted})`);
+          return { off: step.off, atEnd: step.scrollTop <= 0 || step.scrollTop >= step.max - 1, detail: step };
+        },
+        settle
+      );
+      return step as Step;
     };
     // A jump ends with its flash, once it has landed (lib/tree-symbol-sync.ts).
     const afterJump = async () => {

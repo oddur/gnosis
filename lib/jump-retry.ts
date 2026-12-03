@@ -122,3 +122,14 @@ export function streamHolds(hold: StreamHold, now: number): boolean {
   if (hold.placedAt === undefined) return true;
   return now - hold.asked < STREAM_HOLD_MS || now - hold.placedAt < STREAM_HOLD_MS;
 }
+
+/**
+ * Whether a pinned crumb's jump still waits for its reveal before it scrolls. `pending`: it asked for lines that have
+ * not rendered yet. While a read the reveal needs is going (a topic's sides), it waits for that read, which ends in
+ * lines or an error; after that, `maxFrames` frames at most for the lines to render, as a reveal the view cannot make
+ * changes nothing. A read that never ends gives up at JUMP_CEILING_MS, as a jump's search for its line does.
+ */
+export function waitsForReveal({ pending, reading, framesWaited, maxFrames, elapsed }: { pending: boolean; reading: boolean; framesWaited: number; maxFrames: number; elapsed: number }): boolean {
+  if (!pending || jumpOutOfTime(elapsed)) return false;
+  return reading || framesWaited < maxFrames;
+}

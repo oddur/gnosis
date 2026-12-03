@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -95,25 +95,14 @@ void app.whenReady().then(async () => {
       `(()=>{const e=${find};if(!e)throw Error('Missing '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
     );
   };
-  const frames = 'new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))';
   /**
-   * Waits until `expression` gives the same value (as JSON) over three frames in a row, and returns it: what is read
-   * next has stopped changing. In place of a fixed sleep before a read, which a slow runner can outlast (#447).
+   * Reads `expression` once the diffs it reads have come to rest: the diffs near the view have their real heights, no
+   * stream, pinned header, jump or Explanation scroll still moves them (waitDiffLayout), the files' structure reads have
+   * named their scopes, and the breadcrumbs are fitted to the diff's width.
    */
-  const steady = async <T = unknown>(expression: string, tries = 250): Promise<T> => {
-    let last: string | undefined;
-    let same = 0;
-    for (let i = 0; i < tries; i++) {
-      const value = await js<T>(`(async()=>{await ${frames};return ${expression}})()`);
-      const now = JSON.stringify(value);
-      if (now === last) {
-        if (++same >= 2) return value;
-      } else {
-        last = now;
-        same = 0;
-      }
-    }
-    throw Error(`Never steady: ${expression}\nlast: ${last}\n${errors.join('\n')}`);
+  const steady = async <T = unknown>(expression: string): Promise<T> => {
+    await waitDiffLayout(win.webContents, [...DIFF_LAYOUT_KEYS, 'structure-reads', 'crumbs-fit'], 30_000);
+    return js<T>(expression);
   };
   // Inputs sent, and (window.__inputs: their pointerup or keyup) handled: input and scripts reach the page on separate channels, and input can
   // come later on a busy runner, so a check made after input waits until the page has handled it.

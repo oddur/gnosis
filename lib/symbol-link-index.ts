@@ -1,4 +1,4 @@
-import type { PrChanges } from './pr-changes';
+import type { InspectionRevision, PrChanges } from './pr-changes';
 import { cachedPatchDefinitions, removedLines } from './patch-symbols';
 import type { SymbolLinkSnapshot } from './symbol-link-store';
 import type { SymbolLinkFile } from './symbol-links';
@@ -20,6 +20,37 @@ export interface SymbolLinkChanges {
   stack: boolean;
   /** The members' urls in order, for those keys. */
   urls: readonly string[];
+}
+
+/**
+ * The members' changes lists as symbol links take them: `previous` itself while every list, the stack flag and the
+ * members are the same, so a subscriber renders only when they change.
+ */
+export function symbolLinkChangesOf(
+  previous: SymbolLinkChanges | undefined,
+  members: readonly InspectionRevision[],
+  stack: boolean,
+  changesOf: (member: InspectionRevision) => PrChanges | undefined
+): SymbolLinkChanges {
+  const snapshots: PrChanges[] = [];
+  let missing = false;
+  for (const member of members) {
+    const snapshot = changesOf(member);
+    if (snapshot) snapshots.push(snapshot);
+    else missing = true;
+  }
+  const urls = members.map((member) => member.url);
+  if (
+    previous &&
+    previous.missing === missing &&
+    previous.stack === stack &&
+    previous.snapshots.length === snapshots.length &&
+    previous.snapshots.every((one, index) => one === snapshots[index]) &&
+    previous.urls.length === urls.length &&
+    previous.urls.every((url, index) => url === urls[index])
+  )
+    return previous;
+  return { snapshots, missing, stack, urls };
 }
 
 /** Changes' key for a file of a member: a stack's members prefix their files (components/PrChangesView.tsx `entries`). */

@@ -92,6 +92,39 @@ export function diffLineAnchorTop(scroller: HTMLElement, block: HTMLElement, anc
 }
 
 /**
+ * How far to scroll so the reader's line keeps its place after the row it is in changed size: how far the line moved
+ * inside its row (`before` and `after` are its offsets from the row's top). Something that grew above the line inside
+ * the row, such as a slice drawing at its real height or a hunk's diff filling in, moves it; growth below it does not.
+ * Nothing while the reader scrolls, or while something else keeps the position (a jump's hold, a layout switch's
+ * follow), or for a move under a pixel.
+ */
+export function readerLineCorrection(before: number | undefined, after: number | undefined, held: boolean): number {
+  if (held || before === undefined || after === undefined) return 0;
+  const shift = after - before;
+  return Math.abs(shift) >= 1 ? shift : 0;
+}
+
+/**
+ * The diff host the line `anchor` names in `row`, as an element: kept by the caller, it still names the same host when
+ * a slice mounts above it and the hosts' order changes. Undefined when the anchor names no line.
+ */
+export function diffLineHost(row: HTMLElement, anchor: DiffLineAnchor): HTMLElement | undefined {
+  if (anchor.line === undefined) return undefined;
+  return row.querySelectorAll<HTMLElement>('diffs-container')[anchor.host] as HTMLElement | undefined;
+}
+
+/**
+ * The top of line `line` in diff host `host`, from the top of `row`, or undefined while it is not rendered there, or
+ * the host has left the row.
+ */
+export function diffLineOffsetInRow(row: HTMLElement, host: Element | undefined, line: number | undefined) {
+  if (line === undefined || !host?.isConnected || !row.contains(host)) return undefined;
+  const rect = host.shadowRoot?.querySelector<HTMLElement>(lineSelector(line))?.getBoundingClientRect();
+  if (!rect?.height) return undefined;
+  return rect.top - row.getBoundingClientRect().top;
+}
+
+/**
  * Whether a slice of a large diff near the view (within a viewport above or below it) still waits to mount or to draw:
  * it shows its estimated height until then, and takes its real height when it draws (components/ChangesDiff.tsx). A
  * slice that is not rendered (a collapsed file, a hidden tab) has no layout to wait for.
