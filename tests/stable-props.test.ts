@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { changedProps, withStableCallbacks } from '../lib/stable-props';
+import { changedProps, sameItems, sameSet, withStableCallbacks } from '../lib/stable-props';
 
 /** Memoized sections keep their function props' identity across the page's renders (lib/stable-props.ts). */
 
@@ -30,4 +30,18 @@ void test('withStableCallbacks keeps one proxy per key that calls the latest fun
   latest.current = { title: 'b', onOpen: () => {}, items: third.items };
   assert.equal(withStableCallbacks(latest.current, latest, proxies).onOpen, first.onOpen);
   assert.deepEqual(changedProps(undefined, fourth), ['(first render)']);
+});
+
+void test('sameSet and sameItems tell a rebuilt value with the same contents from a changed one', () => {
+  assert.equal(sameSet(new Set(['a', 'b']), new Set(['b', 'a'])), true);
+  assert.equal(sameSet(new Set(['a']), new Set(['a', 'b'])), false);
+  assert.equal(sameSet(new Set(['a', 'c']), new Set(['a', 'b'])), false);
+  // Drafts are copied every render: equal field by field is the same list.
+  const lines = [3, 4];
+  const draft = { id: '1', body: 'Fix', filePath: 'a.ts', lines };
+  assert.equal(sameItems([draft], [{ ...draft }]), true);
+  assert.equal(sameItems([draft], [{ ...draft, body: 'Fix it' }]), false);
+  assert.equal(sameItems([draft], [{ ...draft, lines: [3, 4] }]), false, 'one level deep: a new nested value is a change');
+  assert.equal(sameItems([draft], [draft, draft]), false);
+  assert.equal(sameItems([draft, { ...draft, id: '2' }], [{ ...draft, id: '2' }, draft]), false, 'order counts');
 });

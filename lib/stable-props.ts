@@ -49,3 +49,27 @@ export function useStableCallbacks<P extends object>(props: P): P {
   const proxies = useRef(new Map<string, Callback>());
   return withStableCallbacks(props, latest, proxies.current);
 }
+
+/** Whether two sets hold the same members. */
+export function sameSet<T>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean {
+  if (a.size !== b.size) return false;
+  for (const value of a) if (!b.has(value)) return false;
+  return true;
+}
+
+/** Whether two lists hold, in order, items whose own fields are the same values (one level deep). */
+export function sameItems<T extends object>(a: readonly T[], b: readonly T[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((item, index) => item === b[index] || changedProps(item, b[index]).length === 0);
+}
+
+/**
+ * `value`, or the one this hook returned last while `same` says they are equal: a value rebuilt every render (a set of
+ * viewed files, a list of drafts) keeps its identity until its contents change, so a memoized view renders only then.
+ */
+export function useHeld<T>(value: T, same: (a: T, b: T) => boolean): T {
+  const held = useRef<{ value: T }>(undefined);
+  if (held.current && same(held.current.value, value)) return held.current.value;
+  held.current = { value };
+  return value;
+}
