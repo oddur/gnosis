@@ -23,6 +23,9 @@ A PR opens on its Summary tab. Summary shows:
 - the timeline of comments and reviews;
 - the people and labels, which you can change;
 - the readiness: whether the PR can merge, and what blocks it;
+- the checks: how many passed, for example "52 of 54 passed", and the names of the checks that failed;
+- the files that changed, by kind of work;
+- if the PR is in a stack, the PRs of the stack (see [Stacks](/docs/stacks/));
 - the time that Gnosis last checked GitHub, for example "Checked 2m ago".
 
 <DocShot
@@ -32,6 +35,21 @@ A PR opens on its Summary tab. Summary shows:
 />
 
 To work through the review threads on Summary, see [Comments & reviews](/docs/comments-and-reviews/).
+
+### Files changed
+
+The column on the right shows how many files the PR changes, by kind of work:
+
+- **Implementation**: the code of the app.
+- **Tests**: test files, fixtures and test helpers.
+- **Agent guidance**: files for coding agents, for example `AGENTS.md`, `CLAUDE.md`, the `.claude` and `.cursor` folders, skills and prompt files.
+- **Documentation**: Markdown and other text files, and the files in a `docs` folder.
+- **Build & dependencies**: package manifests, CI configuration, Dockerfiles, build scripts and tool configuration.
+- **Generated & lockfiles**: lockfiles, generated code and vendored code. These show **Skip reading**, because you do not need to read them.
+
+Each kind shows its number of files and the lines added and removed. Select a kind to show its files. Select a file to open it in Changes. When you mark a file as generated or as a test in Changes, the list uses your choice.
+
+The branch line under **Details** shows "Up to date with main", or how many commits the branch is behind its base.
 
 ## Changes
 

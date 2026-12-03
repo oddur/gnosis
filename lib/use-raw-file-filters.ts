@@ -141,3 +141,28 @@ export function useRawFileFilters(snapshots: PrChanges[]) {
     apply: () => setFrozen({ key, kinds: latest }),
   };
 }
+
+/**
+ * A file's kinds as Changes' filters would read them, from what this window already holds: the path's signals, the
+ * snapshot's, any classification Changes received, and the reader's overrides. Reads nothing: Summary's file
+ * categories use it, and a file whose header was never classified keeps its path's kinds.
+ */
+export function useHeldFileKinds(snapshot: PrChanges | undefined): (file: PrChangeFile) => FileKinds {
+  const at = useSyncExternalStore(
+    (callback) => {
+      listeners.add(callback);
+      return () => {
+        listeners.delete(callback);
+      };
+    },
+    () => version
+  );
+  return useMemo(() => {
+    const held = snapshot ? classifications.get(classificationKey(snapshot)) : undefined;
+    return (file: PrChangeFile) =>
+      effectiveFileKinds(
+        held?.[file.path] ?? snapshot?.fileKinds?.[file.path] ?? pathFileKinds(file.path),
+        snapshot ? state.overrides[fileOverrideKey(snapshot.metadata.baseRepo ?? fileSource(snapshot, file).repo, file.path)] : undefined
+      );
+  }, [snapshot, at]);
+}

@@ -1507,6 +1507,33 @@ if (new URLSearchParams(location.search).has('checks')) {
     readiness: value.readiness ? { ...value.readiness, mergeState: 'BLOCKED' } : undefined,
   }));
 }
+// ?summary-sidebar: the Summary sidebar's stack rail and files by category (tests/conversation-browser.ts). Each PR of the
+// three-PR stack has its own status: #120 failing with conflicts and waiting on your review, #121 running with changes
+// requested, #122 passed and approved. Every PR also changes files of each kind.
+if (new URLSearchParams(location.search).has('summary-sidebar')) {
+  const readSignals = mocks.getQueueSignals;
+  const looks: Partial<Record<string, [import('../../lib/queue-signals').QueueSignals['checks'], Partial<NonNullable<import('../../lib/queue-signals').QueueSignals['readiness']>>]>> = {
+    '120': [{ state: 'failure', passed: 4, failed: 1, running: 0, skipped: 0, total: 5 }, { mergeable: 'CONFLICTING', mergeState: 'DIRTY', reviewDecision: 'REVIEW_REQUIRED' }],
+    '121': [{ state: 'pending', passed: 3, failed: 0, running: 2, skipped: 0, total: 5 }, { reviewDecision: 'CHANGES_REQUESTED', mergeState: 'BLOCKED' }],
+    '122': [{ state: 'success', passed: 5, failed: 0, running: 0, skipped: 0, total: 5 }, { reviewDecision: 'APPROVED' }],
+  };
+  mocks.getQueueSignals = async (requests, ...rest) => (await (readSignals as (...args: unknown[]) => ReturnType<typeof readSignals>)(requests, ...rest)).map(value => {
+    const look = looks[value.url.split('/').pop() ?? ''];
+    return look && value.readiness ? { ...value, checks: look[0], readiness: { ...value.readiness, ...look[1] } } : value;
+  });
+  const readChanges = mocks.getPrChanges;
+  mocks.getPrChanges = async (url: string) => {
+    const changes = await readChanges(url);
+    return { ...changes, files: [...changes.files,
+      { path: 'tests/transport.test.ts', status: 'added' as const, additions: 40, deletions: 0, changeId: 'cat-test-v1' },
+      { path: 'AGENTS.md', status: 'modified' as const, additions: 3, deletions: 1, changeId: 'cat-agents-v1' },
+      { path: '.claude/skills/review/SKILL.md', status: 'added' as const, additions: 12, deletions: 0, changeId: 'cat-skill-v1' },
+      { path: 'docs/reconnect.md', status: 'modified' as const, additions: 6, deletions: 2, changeId: 'cat-docs-v1' },
+      { path: 'package.json', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'cat-package-v1' },
+      { path: '.github/workflows/ci.yml', status: 'modified' as const, additions: 4, deletions: 0, changeId: 'cat-ci-v1' },
+    ] };
+  };
+}
 if (new URLSearchParams(location.search).has('saved-signals')) {
   // Saved status ten minutes old arrives with the first snapshot only, as main sends it. GitHub never
   // answers here, so every badge on screen came from the snapshot.

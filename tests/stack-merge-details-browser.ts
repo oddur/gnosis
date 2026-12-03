@@ -64,9 +64,9 @@ void app.whenReady().then(async () => {
     assert.ok(await js(`!document.querySelector('.stack-merge-plan').textContent.includes('cancelled')`), 'Optional cancellation is not an action required to merge');
     assert.match(await js<string>("document.querySelector('.stack-merge-plan [data-step=draft] a[href$=\"/122\"]').textContent"), /#122.*Enable adaptive/);
     await js("document.querySelector('.stack-merge-plan [data-step=draft] a[href$=\"/122\"]').click()");
-    await wait("!!document.querySelector('.stack-context') && !document.querySelector('.stack-overview')");
+    await wait("!!document.querySelector('[data-stack-rail]') && !document.querySelector('.stack-overview')");
     assert.ok(await js("document.querySelector('.pr-overview-heading').textContent.includes('Enable adaptive')"));
-    await js("document.querySelector('.stack-context').open=true;document.querySelector('.stack-context-heading button').click()");
+    await js("document.querySelector('[data-stack-rail] .stack-rail-overview').click()");
     await wait("!!document.querySelector('.stack-overview')");
     await js('window.actionReads=0');
     await js("document.querySelectorAll('*').forEach(element=>{if(element.scrollTop)element.scrollTop=0});document.activeElement?.blur()");
@@ -128,8 +128,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.includes('Checks') || document.querySelector('[role=tab]:not(.workspace-tab-select)[data-active]')?.textContent.includes('Checks')");
     assert.ok(await js("document.querySelector('.pr-overview-heading').textContent.includes('Enable adaptive')"));
     await js("(()=>{const b=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent==='Summary');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()");
-    await wait("!!document.querySelector('.stack-context')");
-    await js("document.querySelector('.stack-context').open=true;document.querySelector('.stack-context-heading button').click()");
+    await wait("!!document.querySelector('[data-stack-rail]')");
+    await js("document.querySelector('[data-stack-rail] .stack-rail-overview').click()");
     await wait("!!document.querySelector('.stack-overview')");
     await js(`(()=>{
       window.optionalMode=false;

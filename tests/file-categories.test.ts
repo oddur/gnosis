@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { categorizeFiles, categoryLine, fileCategory, FILE_CATEGORIES } from '../lib/file-categories';
+import { pathFileKinds } from '../lib/file-kinds';
+
+void test('sorts each path into one category', () => {
+  const cases: Record<string, string[]> = {
+    generated: ['pnpm-lock.yaml', 'package-lock.json', 'devbox.lock', 'flake.lock', 'go.sum', 'dist/app.min.js', 'src/__generated__/schema.ts', 'api.pb.go', 'vendor/github.com/x/y.go', 'third_party/zlib/inflate.c', 'tests/__snapshots__/a.test.ts.snap'],
+    agent: ['AGENTS.md', 'CLAUDE.md', 'packages/web/CLAUDE.md', '.claude/settings.json', '.claude/skills/review/SKILL.md', '.cursor/rules/style.mdc', '.cursorrules', '.github/copilot-instructions.md', '.github/prompts/release.prompt.md', 'skills/deploy/SKILL.md', 'prompts/briefing.md'],
+    tests: ['tests/transport.test.ts', 'src/a.spec.tsx', 'pkg/x_test.go', '__tests__/helpers.ts', 'tests/fixtures/data.json'],
+    build: ['package.json', 'packages/web/package.json', 'Cargo.toml', 'go.mod', 'pyproject.toml', 'requirements-dev.txt', '.github/workflows/ci.yml', '.github/dependabot.yml', '.gitlab-ci.yml', 'Dockerfile', 'docker/Dockerfile.dev', 'docker-compose.yml', 'Makefile', 'tsconfig.json', 'tsconfig.build.json', 'vite.config.ts', 'eslint.config.mjs', 'scripts/build-dmg.mjs', 'build.sh', 'electron-builder.yml', '.nvmrc', 'devbox.json'],
+    docs: ['README.md', 'docs/architecture.md', 'docs/diagram.png', 'site/src/content/docs/stacks.mdx', 'CHANGELOG', 'LICENSE', 'notes.txt'],
+    implementation: ['src/transport.ts', 'src/build/log-stream.ts', 'src/build.ts', 'components/StackRail.tsx', 'lib/scripts.ts', 'assets/flow.svg', 'src/globals.css', 'main.go'],
+  };
+  for (const [category, paths] of Object.entries(cases))
+    for (const path of paths) assert.equal(fileCategory(path), category, path);
+});
+
+void test('the shared file kinds and the reader’s overrides decide generated and test files', () => {
+  const kinds = pathFileKinds('src/schema.ts');
+  assert.equal(fileCategory('src/schema.ts', { ...kinds, generated: { value: true, reason: 'Generated header' } }), 'generated');
+  assert.equal(fileCategory('src/harness.ts', { ...kinds, test: { value: true, reason: 'Your override' } }), 'tests');
+  // A Markdown file in a test folder is a test file, unless the reader says it is not.
+  assert.equal(fileCategory('tests/fixtures/readme.md'), 'tests');
+  assert.equal(fileCategory('tests/fixtures/readme.md', { ...pathFileKinds('tests/fixtures/readme.md'), test: { value: false, reason: 'Your override' } }), 'docs');
+});
+
+void test('groups files in the listed order with counts and line totals, leaving out empty categories', () => {
+  const files = [
+    { path: 'src/a.ts', additions: 10, deletions: 2 },
+    { path: 'pnpm-lock.yaml', additions: 300, deletions: 120 },
+    { path: 'tests/a.test.ts', additions: 5, deletions: 0 },
+    { path: 'src/b.ts', additions: 1, deletions: 4 },
+    { path: 'package.json', additions: 1, deletions: 1 },
+  ];
+  const summary = categorizeFiles(files);
+  assert.equal(summary.files, 5);
+  assert.deepEqual([summary.additions, summary.deletions], [317, 127]);
+  assert.deepEqual(
+    summary.groups.map((group) => [group.key, group.files.map((file) => file.path), group.additions, group.deletions]),
+    [
+      ['implementation', ['src/a.ts', 'src/b.ts'], 11, 6],
+      ['tests', ['tests/a.test.ts'], 5, 0],
+      ['build', ['package.json'], 1, 1],
+      ['generated', ['pnpm-lock.yaml'], 300, 120],
+    ]
+  );
+  assert.deepEqual(summary.groups.map((group) => group.label), ['Implementation', 'Tests', 'Build & dependencies', 'Generated & lockfiles']);
+  assert.equal(categoryLine(summary), '2 impl · 1 test · 1 build · 1 generated');
+  assert.equal(FILE_CATEGORIES.length, 6);
+});
+
+void test('uses the kinds the caller holds for each file', () => {
+  const summary = categorizeFiles([{ path: 'src/api.ts', additions: 1, deletions: 0 }], (file) => ({
+    ...pathFileKinds(file.path),
+    generated: { value: true, reason: 'Generated header' },
+  }));
+  assert.deepEqual(summary.groups.map((group) => group.key), ['generated']);
+});
+
+void test('the triage line counts each category and is empty without files', () => {
+  const many = Array.from({ length: 44 }, (_, i) => ({ path: `src/f${i}.ts`, additions: 1, deletions: 0 }));
+  const tests = Array.from({ length: 7 }, (_, i) => ({ path: `tests/f${i}.test.ts`, additions: 1, deletions: 0 }));
+  const build = [{ path: 'package.json', additions: 1, deletions: 0 }, { path: 'Dockerfile', additions: 1, deletions: 0 }];
+  assert.equal(categoryLine(categorizeFiles([...many, ...tests, ...build])), '44 impl · 7 tests · 2 build');
+  assert.equal(categoryLine(categorizeFiles([])), '');
+});
