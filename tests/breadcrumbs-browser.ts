@@ -22,15 +22,25 @@ void app.whenReady().then(async () => {
       `(()=>{const b=[...document.querySelectorAll('.commit-stream-row[data-active=true] button'),...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
   };
+  /** Where the trail stands, for a failure: its crumbs, whether it is collapsed, and whether its menu is open. */
+  const trail = `({crumbs:[...document.querySelectorAll('.review-breadcrumbs .breadcrumb-measure li')].map(l=>l.textContent),shown:document.querySelector('.review-breadcrumbs [data-slot=breadcrumb-list]')?.textContent,menu:document.querySelector('[aria-label="Show full review hierarchy"]')?.getAttribute('aria-expanded')??'no menu',settled:window.__gnosisSettled?.settled('review-breadcrumbs'),focus:document.activeElement?.outerHTML.slice(0,160)})`;
   // The control can render a moment after the previous choice. Opens the hierarchy only while it is closed, so a
-  // control that is still on its way does not make the next poll close it again.
+  // control that is still on its way does not make the next poll close it again. The trail decides whether it
+  // collapses a frame after its crumbs change, so the control is looked for once that decision matches them: before
+  // it, a crumb on the full trail can move into the closed menu just after the poll found it.
   const reveal = (label: string) =>
-    wait(
-      `!!document.querySelector('[aria-label=${JSON.stringify(label)}]')||(()=>{const t=document.querySelector('[aria-label="Show full review hierarchy"]');if(t&&t.getAttribute('aria-expanded')!=='true'){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})()`
+    waitFor(
+      win.webContents,
+      `window.__gnosisSettled.settled('review-breadcrumbs')===true&&(!!document.querySelector('[aria-label=${JSON.stringify(label)}]')||(()=>{const t=document.querySelector('[aria-label="Show full review hierarchy"]');if(t&&t.getAttribute('aria-expanded')!=='true'){t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()}return false})())`,
+      { label: `the ${label} control on the trail`, dump: trail }
     );
   const choose = async (label: string, value: string) => {
     await reveal(label);
-    await js(`window.selectOption('[aria-label=${JSON.stringify(label)}]',${JSON.stringify(value)})`);
+    await js(`window.selectOption('[aria-label=${JSON.stringify(label)}]',${JSON.stringify(value)})`).catch(
+      async (error: unknown) => {
+        throw Error(`Choosing ${value} in ${label}: ${String(error)}\n${JSON.stringify(await js(trail))}`);
+      }
+    );
   };
   const shots = path.resolve('.impeccable/review/breadcrumbs');
   fs.mkdirSync(shots, { recursive: true });
@@ -89,6 +99,9 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark')");
     await choose('Review tab', 'commits');
     await wait("document.querySelectorAll('.commit-row').length===3");
+    // The trail gains the commit's file once its comparison has loaded, after the Commit crumb, and that can collapse
+    // it: the Commit choice waits for the file so its control does not move into the menu while it is used.
+    await wait("!!document.querySelector('.pr-commits .commit-stream-row[data-active=true] .changes-file-header h2')");
     await choose('Commit', 'a'.repeat(40));
     await wait("document.querySelector('.commit-row[aria-pressed=true]')?.textContent.includes('aaaaaaa')");
     await capture('commits-1280');

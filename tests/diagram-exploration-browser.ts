@@ -20,16 +20,27 @@ void app.whenReady().then(async () => {
     (win.webContents.executeJavaScript(code) as Promise<T>).catch((error: unknown) => {
       throw new Error(`${error instanceof Error ? error.message : String(error)}\nScript: ${code.slice(0, 400)}`);
     });
+  // The explorer draws a target for each entity the drawing reported bounds for. Each page keeps the drawing's last
+  // reports (event, how many bounds, how many of them usable), so a dump shows where the targets came from.
+  win.webContents.on('dom-ready', () => {
+    win.webContents
+      .executeJavaScript(
+        "window.__drawingReports=[];addEventListener('message',e=>{const d=e.data;if(d?.type!=='gnosis-illustration')return;const b=Array.isArray(d.bounds)?d.bounds:null;window.__drawingReports.push([Math.round(performance.now()),d.event,b?b.length:'-',b?b.filter(x=>[x.x,x.y,x.width,x.height].every(Number.isFinite)&&x.width>0&&x.height>0).length:'-']);window.__drawingReports=window.__drawingReports.slice(-12)});void 0"
+      )
+      .catch((error: unknown) => console.log(`The drawing reports are not recorded on this page: ${String(error)}`));
+  });
+  /** The explorer's state, for a failure. */
+  const state = () =>
+    js(
+      "({inspector:document.querySelector('.diagram-inspector h3')?.textContent,targets:[...document.querySelectorAll('.diagram-entity-target')].map(b=>b.getAttribute('aria-label')+' '+Math.round(b.getBoundingClientRect().width)),nodes:document.querySelectorAll('.react-flow__node-entity').length,frames:[...document.querySelectorAll('.svg-illustration iframe')].map(f=>{const r=f.getBoundingClientRect();return Math.round(r.width)+'x'+Math.round(r.height)}),reports:window.__drawingReports,settled:window.__gnosisSettled?.settled('diagram-explorer'),now:Math.round(performance.now()),dialog:!!document.querySelector('[role=dialog]'),focus:document.activeElement?.outerHTML.slice(0,200),hasFocus:document.hasFocus(),size:[innerWidth,innerHeight],running:document.getAnimations().filter(a=>a.playState==='running').length,body:document.body.innerText.slice(0,1500)})"
+    ).catch((error: unknown) => String(error));
   const wait = async (condition: string) => {
     for (let i = 0; i < 180; i++) {
       if (await js(condition)) return;
       // timing-ok: poll
       await new Promise((r) => setTimeout(r, 50));
     }
-    const state = await js(
-      "({inspector:document.querySelector('.diagram-inspector h3')?.textContent,targets:document.querySelectorAll('.diagram-entity-target').length,dialog:!!document.querySelector('[role=dialog]'),focus:document.activeElement?.outerHTML.slice(0,200),hasFocus:document.hasFocus(),size:[innerWidth,innerHeight],running:document.getAnimations().filter(a=>a.playState==='running').length,body:document.body.innerText.slice(0,1500)})"
-    ).catch((error: unknown) => String(error));
-    throw Error(`Timed out: ${condition}\n${JSON.stringify(state)}`);
+    throw Error(`Timed out: ${condition}\n${JSON.stringify(await state())}`);
   };
   /** Fonts loaded and no transition still running (an endless spinner does not count). */
   const painted = () =>
@@ -41,7 +52,9 @@ void app.whenReady().then(async () => {
   const click = (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click();})()`
-    );
+    ).catch(async (error: unknown) => {
+      throw Error(`${String(error)}\n${JSON.stringify(await state())}`);
+    });
   const dir = path.resolve('.impeccable/review/diagram-exploration');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
@@ -134,7 +147,8 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Backspace' });
     // Backspace has been handled (its keydown ran first) and left the diagram as it was.
     await wait(`(window.__keyups??0)>${beforeBackspace}`);
-    assert.equal(await js("document.querySelectorAll('.diagram-entity-target').length"), 3);
+    const kept = await js<number>("document.querySelectorAll('.diagram-entity-target').length");
+    if (kept !== 3) assert.fail(`Backspace left ${kept} of 3 entity targets\n${JSON.stringify(await state())}`);
     await click('Zoom in');
     await click('Fit diagram');
     await click('Clear diagram selection');
