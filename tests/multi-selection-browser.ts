@@ -46,7 +46,8 @@ void app.whenReady().then(async () => {
   /**
    * Records, from before the row is revealed until the menu shows, what could keep a right-click from opening it: the
    * tree's scrolling (Pierre ignores a right-click while `data-is-scrolling` is set, and closes an open menu on a later
-   * scroll), the menu and trigger state, focus, the row being replaced, and the diff's gap statuses. Windows CI once
+   * scroll; Gnosis sends such a right-click again once the scroll ends, lib/tree-context-menu-replay.ts, so a second
+   * `contextmenu` in the log is that replay), the menu and trigger state, focus, the row being replaced, and the diff's gap statuses. Windows CI once
    * timed out here with no menu (job 143876791214); `dump()` goes into that timeout's report.
    */
   const traceMenu = (expression: string) => `(()=>{
@@ -60,6 +61,7 @@ void app.whenReady().then(async () => {
     const listen=(target,type,fn)=>{target.addEventListener(type,fn,true);offs.push(()=>target.removeEventListener(type,fn,true))};
     if(root){
       listen(root,'scroll',e=>note('scroll',{top:Math.round(e.target.scrollTop)}));
+      listen(root,'contextmenu',e=>note('contextmenu',{path:e.composedPath().find(n=>n.dataset?.itemPath)?.dataset.itemPath}));
       const tree=new MutationObserver(records=>{for(const r of records){
         if(r.type==='attributes')note(r.attributeName,{on:r.target.dataset?.type||r.target.tagName,value:r.target.getAttribute(r.attributeName)});
         else for(const n of r.removedNodes)if(trace.target&&(n===trace.target||n.contains?.(trace.target)))note('target row removed')}});

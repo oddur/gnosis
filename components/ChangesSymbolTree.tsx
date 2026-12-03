@@ -6,6 +6,7 @@ import { CHANGED_COLOR, TREE_WORDS, commentDecorationCSS, decorationCSS, fileRow
 import { DIFF_STAT_COLORS } from './DiffStats';
 import { treeSymbolLook } from './tree-symbol-icons';
 import { selectedTreeFiles } from '../lib/tree-viewed-files';
+import { createContextMenuReplay } from '../lib/tree-context-menu-replay';
 import { isSymbolViewed, progressVersion, useFileProgress } from '../lib/file-view-progress';
 import type { CodeIntelligenceSettings } from '../lib/code-intelligence';
 import type { NoiseFilter } from '../lib/semantic-noise';
@@ -229,6 +230,8 @@ export function ChangesSymbolTree({
   };
   const entryOf = (key: string) => current.current.entries.find((e) => e.key === key);
   const look = treeSymbolLook();
+  const [contextMenuReplay] = useState(createContextMenuReplay);
+  useEffect(() => () => contextMenuReplay.dispose(), [contextMenuReplay]);
   const { model } = useFileTree({
     preparedInput: prepared,
     // Pierre's flattening would fold a file into a folder that holds only it (lib/tree-symbol-paths.ts).
@@ -901,6 +904,8 @@ export function ChangesSymbolTree({
           if (row?.type === 'file') activate(row);
         }}
         onContextMenuCapture={(event) => {
+          // Pierre drops a right-click while the tree scrolls; this one opens the menu once the scroll ends.
+          contextMenuReplay.capture(event.nativeEvent);
           const path = rowPath(event.nativeEvent);
           if (path && !model.getSelectedPaths().includes(path)) selectOnly(path);
         }}
