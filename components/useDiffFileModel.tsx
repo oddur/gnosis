@@ -28,6 +28,8 @@ import {
 import { chainAt, hunkScopes, provisionalScopes, type HunkScope, type LinePoint } from '../lib/hunk-scopes';
 import type { DefinitionReveal, SyntaxDefinition } from '../lib/syntax-scope';
 import type { SyntaxPriority } from '../lib/syntax-parse-queue';
+import { publishDiffOutline } from '../lib/diff-outlines';
+import { isWorktreeUrl } from '../lib/local-url';
 import { useSyntaxDefinitions } from '../lib/use-syntax-definitions';
 import { raiseDefinitions, raiseNoise } from '../lib/syntax-scope-client';
 import { useSyntaxContents, useViewTier, type SyntaxFile } from '../lib/use-syntax-contents';
@@ -393,6 +395,27 @@ export function useDiffFileModel({
           : { after: definitions.after, before: definitions.before },
     [whole, wholeSide, definitions.after, definitions.before]
   );
+  // What the file defines, for names in any diff of it to read (lib/diff-outlines.ts): the PR's own file at its head,
+  // not a commit's or a stack's combined view.
+  // A worktree's file is keyed by the bytes its request pins (lib/diff-outlines.ts): with none, its freshness is not
+  // known, so it publishes nothing.
+  useEffect(() => {
+    if (!request || request.comparison || request.stackComparison) return;
+    const worktree = isWorktreeUrl(request.url);
+    if (worktree && !request.expectedBlobSha) return;
+    publishDiffOutline(
+      request.url,
+      path,
+      request.headSha,
+      {
+        after: fileDefinitions.after,
+        afterText: afterParsed,
+        before: beforeText === undefined ? undefined : fileDefinitions.before,
+        beforeText,
+      },
+      worktree ? request.expectedBlobSha : undefined
+    );
+  }, [request?.url, request?.headSha, request?.comparison, request?.stackComparison, request?.expectedBlobSha, path, fileDefinitions, afterParsed, beforeText]);
   const [gapReveals, setGapReveals] = useState<{ key: string; value: GapReveals }>();
   // What the reader revealed: chevrons, Show all, Show whole function, crumbs.
   const userReveals = gapReveals?.key === revealKey ? gapReveals.value : (seed?.reveals ?? NO_REVEALS);

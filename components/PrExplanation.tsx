@@ -536,6 +536,7 @@ export function PrExplanation({
             onShowActivity={onShowActivity}
             onOpenChanges={onOpenChanges}
             onOpenChangesFile={onOpenChangesFile}
+            localCodeChanged={local ? shownReview.reviewId !== local.reviewId || local.changedFiles > 0 : undefined}
             initialSlideId={readingDraft ? reading.slideId : initialSlideId}
             commandDestination={
               readingDraft && draft.reviewId

@@ -152,9 +152,16 @@ export type CallersResult =
 /** The kinds that are called: functions and methods. Types are named by `new X(` too, but are not callables here. */
 const CALLABLE = new Set(['function', 'method', 'test', 'macro']);
 const callable = (node: TreeSymbolNode) => CALLABLE.has(node.definition.kind);
-/** A changed function or method: what a call names, once. Old copies of moves and Bodies are no definitions. */
-const definesCall = (node: TreeSymbolNode) => !!node.symbol && !node.moveAway && !node.id.endsWith('>@body') && callable(node);
-function* walk(nodes: readonly TreeSymbolNode[]): Generator<TreeSymbolNode> {
+/**
+ * A changed definition of the PR: a symbol with changes of its own, once. Old copies of moves and Bodies are no
+ * definitions, and a context row (an unchanged class around a changed method) is none either. Symbol links in review
+ * text resolve names against these (lib/symbol-links.ts).
+ */
+export const definesSymbol = (node: TreeSymbolNode) => !!node.symbol && !node.moveAway && !node.id.endsWith('>@body');
+/** A changed function or method: what a call names, once. */
+const definesCall = (node: TreeSymbolNode) => definesSymbol(node) && callable(node);
+export const isCallable = callable;
+export function* walk(nodes: readonly TreeSymbolNode[]): Generator<TreeSymbolNode> {
   for (const node of nodes) {
     yield node;
     yield* walk(node.children);

@@ -10,6 +10,16 @@ export interface PrChangeFile {
   changeId: string;
   patch?: string;
   /**
+   * Each hunk's header context as a language-aware diff names it, when the patch came from a local clone whose plain
+   * headers name less (lib/local-clone.ts). For symbol links only; not part of `changeId`.
+   */
+  hunkHeaders?: string[];
+  /**
+   * The changed definitions of a patch dropped to bound memory (lib/inspection-limits.ts `compactInventory`), read
+   * before it went: symbol links count them as they would the patch's.
+   */
+  symbols?: readonly import('./patch-symbols').PatchDefinition[];
+  /**
    * The after side's blob SHA, when GitHub gave one. Full from the JSON file lists; abbreviated (7 or more digits) from
    * a whole diff. Absent for deleted files and older snapshots.
    */

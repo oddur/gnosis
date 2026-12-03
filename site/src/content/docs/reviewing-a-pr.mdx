@@ -52,6 +52,26 @@ Changes shows the diff of the PR. A file tree is on the left.
 - For a Markdown file, choose **Preview** to read the rendered page, or **Source** to read the text.
 - For an image, Gnosis compares the old image with the new image.
 
+### Go to a changed symbol from the diff
+
+To go from a call to the function, method or class that it names, press <Kbd keys="⌘ Click" /> on the name in the diff. On Windows and Linux, use Ctrl-click. A name that has a target shows a dotted underline when the pointer is on it. While you hold ⌘ (or Ctrl), the underline is solid. Without the key, a click and a drag select text as usual.
+
+To see every name you can go to, hold <Kbd keys="⌘" /> by itself. Every name with a target in the code on the screen shows an underline, and so does every symbol link in explanations, comments and chat. Release the key to hide the underlines. If you press another key with ⌘, such as for a shortcut, the underlines go away.
+
+- Changes goes to the symbol, as when you select its row in the file tree.
+- A name goes to a symbol only if the PR changes that symbol. Other names have no underline.
+- A member call, such as `store.flush()`, goes to a changed method. If the code names the class, such as `Store.load()`, the method must be in that class. Gnosis does not know the type of `store`, so a common name such as `get` or `load` has no target when the PR changes more than one method with it.
+- If the PR changes a method whose name its diff does not show (a change deep inside a long method), Gnosis cannot tell which name that method has. Then a member call such as `store.flush()` to a method in that same file has no target, unless the code names the class (`Store.flush()`) or the call is `self.` or `this.` inside that class. In C# and Java, the class name can also be the file name: `SeedlingAnimationUtils.PlaysClipOf` goes to `PlaysClipOf` in `SeedlingAnimationUtils.cs`.
+- A plain name, such as `flush()`, goes to its definition in the same file if that file has exactly one definition with that name and the PR changes it. A plain name never goes to a method, except in Java and C#.
+- A plain name that the file imports by name from another changed file, such as `import { flush } from './store'`, `from .store import flush` or `use super::store::{flush}`, goes to the definition in that file. A plain name that the file does not define or import needs exactly one changed function or type with that name in the PR.
+- A parameter, a variable or an alias with the same name can hide the symbol, so a name that the file also uses that way has no target.
+- A name in a string or a comment, and the name of a definition at its own definition, have no target.
+- Gnosis finds the changed symbols in the diff of every changed file, so a name has the same target whichever files you opened. A plain name gets its target when the symbols of its own file are known, which happens as that file shows. An explanation written for an older version of the PR has no targets in its code.
+
+You can also select exactly one name with the mouse or the keyboard. The selection menu then shows **Go to** and the name.
+
+The diffs in an explanation work the same way. If a section shows the symbol, the explanation goes to that section. If not, Changes opens. A commit, a range of commits or the combined diff of a stack has no targets.
+
 ### Find the changed functions and classes
 
 <Beta /> A TypeScript, JavaScript, Python, Go, Rust, Java or C# file in the file tree has a chevron. Select the chevron to see the functions, classes and methods that the file's changes touch. The file you read opens by itself.

@@ -14,6 +14,8 @@ import {
   DropdownMenuTrigger,
 } from './ui/dropdown-menu';
 import { LoadingState } from './LoadingState';
+import { SymbolLinkProvider } from './SymbolLink';
+import { symbolLinkFile, type SymbolLinkTarget } from '../lib/symbol-links';
 import { PrChangesView } from './PrChangesView';
 import { WorkspaceIcon } from './WorkspaceIcon';
 import { worktreeLabel, worktreeStates, worktreeSummary, type LocalWorkSnapshot } from '../lib/local-work';
@@ -329,7 +331,16 @@ export function LocalWorkspace({
       file: current ? { ...jump.target, headSha: jump.headSha } : { url: jump.target.url, path: jump.target.path },
     });
   }, [jump, shown, changedFiles]);
-  const initialFile = jump?.snapshot && jump.snapshot === shown ? jump.file : undefined;
+  const explanationFile = jump?.snapshot && jump.snapshot === shown ? jump.file : undefined;
+  // A symbol link (components/SymbolLink.tsx) names an item of the listing shown, which published it: it applies to that
+  // listing only, and once. Changes takes it in the commit that passes it (a child's effects run first), and it is
+  // cleared right after, so a refresh or another scope does not go there again.
+  const [symbolJump, setSymbolJump] = useState<{ snapshot: typeof shown; file: ChangesInitialFile }>();
+  useEffect(() => {
+    if (symbolJump) setSymbolJump(undefined);
+  }, [symbolJump]);
+  const symbolFile = symbolJump && symbolJump.snapshot === shown ? symbolJump.file : undefined;
+  const initialFile = symbolFile ?? explanationFile;
   useEffect(() => {
     if (!explainedLocal) {
       setChangedFiles(0);
@@ -600,7 +611,7 @@ export function LocalWorkspace({
           preferences={preferences}
           local={{ snapshot: shown }}
           toolbar={toolbar}
-          initialFile={embedded ? undefined : initialFile}
+          initialFile={embedded ? symbolFile : initialFile}
         />
       ) : error ? (
         <div className="changes-empty" role="alert">
@@ -615,15 +626,26 @@ export function LocalWorkspace({
       ) : null}
     </div>
   );
+  // Symbol links in this worktree's Changes, embedded in a PR view too: the worktree's own scope owns what its Changes
+  // publishes (components/SymbolLink.tsx).
+  const openSymbol = (link: SymbolLinkTarget) => {
+    // The explanation's file, if one is waiting, gives way: it would apply again once this is cleared.
+    setJump(undefined);
+    setSymbolJump({ snapshot: shown, file: symbolLinkFile(link) });
+    openTab('changes');
+  };
   if (embedded)
     return (
-      <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
-        {notices}
-        {body}
-      </div>
+      <SymbolLinkProvider scope={subject?.id ?? url} open={openSymbol}>
+        <div className="pr-local-scope" data-pr-local-scope={scope} data-pr-worktree={target.path}>
+          {notices}
+          {body}
+        </div>
+      </SymbolLinkProvider>
     );
 
   return (
+    <SymbolLinkProvider scope={subject?.id ?? url} open={openSymbol}>
     <main className="pr-summary-page showing-changes local-workspace" data-local-workspace={target.path}>
       <div className="pr-summary-toolbar">
         <div className="pr-summary-toolbar-inner">
@@ -785,5 +807,6 @@ export function LocalWorkspace({
       )}
       {body}
     </main>
+    </SymbolLinkProvider>
   );
 }
