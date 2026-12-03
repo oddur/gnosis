@@ -263,11 +263,9 @@ void app.whenReady().then(async () => {
     } finally {
       await debug.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => {});
     }
-    assert.equal(
-      await js('window.__renderCounts.SlideView??0'),
-      0,
-      'Explanation sections ignore the 1000px media query'
-    );
+    // The other counted components name a render that came from above, such as the PR view rendering again.
+    const renders = await js<Partial<Record<string, number>>>('window.__renderCounts');
+    assert.equal(renders.SlideView ?? 0, 0, `Explanation sections ignore the 1000px media query: ${JSON.stringify(renders)}`);
     await js('window.__countRenders=false');
 
     // Mask icons keep the controls' names and focus.

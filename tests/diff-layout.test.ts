@@ -279,9 +279,14 @@ void test("heightsUnsettled: settled once the parts near the view are drawn, uns
   assert.match(heightsUnsettled(view, [part('a', 0, 900, { delivered: 480 })]) ?? '', /a is 900px tall, and the resize from 480px/);
   // A slice or diff host that has not drawn yet, within a viewport of the view.
   assert.match(heightsUnsettled(view, [part('slice', 1200, 300, { drawing: true })]) ?? '', /slice has not drawn its diff yet/);
-  // Content-visibility placeholders count on screen only: the browser decides how far beyond it to draw.
-  assert.match(heightsUnsettled(view, [part('group', 650, 480, { skipped: true })]) ?? '', /group is on screen with its contents still skipped/);
-  assert.equal(heightsUnsettled(view, [part('group', 750, 480, { skipped: true })]), undefined);
+  // A content-visibility placeholder waits while the browser has said it draws the part's contents, or has said
+  // nothing yet; one the browser says it skips is done, wherever its box is (a thin band at the view's edge, say).
+  assert.match(heightsUnsettled(view, [part('group', 650, 480, { skipped: true, reported: false })]) ?? '', /group shows its placeholder height, and the browser has said it draws/);
+  assert.match(heightsUnsettled(view, [part('group', 750, 480, { skipped: true })]) ?? '', /group shows its placeholder height, and the browser has not said/);
+  assert.equal(heightsUnsettled(view, [part('group', -380, 480.4, { skipped: true, reported: true })]), undefined);
+  assert.equal(heightsUnsettled(view, [part('group', 300, 480, { skipped: true, reported: true })]), undefined);
+  // Drawn: what the browser said no longer matters.
+  assert.equal(heightsUnsettled(view, [part('group', 300, 480, { reported: false })]), undefined);
   // Far from the view, hidden, or inside skipped content: nothing to wait for.
   assert.equal(heightsUnsettled(view, [part('far', 1400, 300, { drawing: true, delivered: undefined })]), undefined);
   assert.equal(heightsUnsettled(view, [part('above', -900, 300, { drawing: true })]), undefined);
@@ -295,6 +300,13 @@ void test("heightsUnsettled: settled once the parts near the view are drawn, uns
     heightsUnsettled(view, [part('a', 0, 400, { delivered: undefined, detail: () => 'at 0..400' }), part('b', 400, 400, { drawing: true }), part('c', 800, 400, { drawing: true })]),
     'a has not had its first resize delivered yet [at 0..400] (and 2 more parts not settled)'
   );
+});
+
+void test('placeholderUnsettled: a skipped part waits on what the browser said of it, not on where its box is', async () => {
+  const { placeholderUnsettled } = await import('../lib/diff-heights');
+  assert.equal(placeholderUnsettled('group', true), undefined, 'skipped by the browser: not drawn, nothing to wait for');
+  assert.match(placeholderUnsettled('group', false) ?? '', /the browser has said it draws its contents/);
+  assert.match(placeholderUnsettled('group', undefined) ?? '', /the browser has not said whether it draws its contents/);
 });
 
 void test('readerLineCorrection scrolls by how far the reader’s line moved inside its row, unless the position is held', async () => {

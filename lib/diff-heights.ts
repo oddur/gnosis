@@ -15,8 +15,11 @@ import { registerSettled } from './test-settled';
  * - a part has a ResizeObserver delivery still to come: its height now is not the height last delivered for it, or it
  *   was never delivered (the check starts observing a part when it first sees it near the view);
  * - a slice of a large diff, or a hunk's diff host, has not drawn yet;
- * - a part on screen still has its contents skipped by content-visibility, so it shows its placeholder height.
- * Parts inside skipped or hidden content, and parts with no box (0×0), have no layout to wait for.
+ * - a part shows its placeholder height, its contents skipped by content-visibility, while the browser has said it
+ *   draws them (its last contentvisibilityautostatechange said not skipped), or has not said yet.
+ * Parts inside skipped or hidden content, and parts with no box (0×0), have no layout to wait for. Whether a skipped part
+ * is to be drawn is the browser's call, not a rect test: its relevance takes in the clips of the scrollers around the
+ * part and subpixel edges, and a part the browser leaves skipped keeps its placeholder for as long as it stays there.
  */
 export const DIFF_HEIGHTS_KEY = 'diff-heights';
 
@@ -45,6 +48,11 @@ export interface HeightPart {
   rendered: boolean;
   /** Its own contents are skipped by content-visibility: it shows its placeholder height. */
   skipped: boolean;
+  /**
+   * What the browser last said of its contents (contentvisibilityautostatechange): true skipped, false drawn, undefined
+   * nothing yet.
+   */
+  reported?: boolean;
   /** A slice or hunk host that has not drawn its diff yet. */
   drawing: boolean;
   /** Its height now, and the height a ResizeObserver last delivered for it (undefined: none delivered yet). */
@@ -80,9 +88,19 @@ function partUnsettled(view: { top: number; bottom: number }, part: HeightPart):
   if (Math.abs(part.height - part.delivered) >= 0.5)
     return `${part.name} is ${Math.round(part.height)}px tall, and the resize from ${Math.round(part.delivered)}px is not delivered yet`;
   if (part.drawing) return `${part.name} has not drawn its diff yet`;
-  if (part.skipped && part.bottom > view.top && part.top < view.bottom)
-    return `${part.name} is on screen with its contents still skipped (its placeholder height)`;
-  return undefined;
+  return part.skipped ? placeholderUnsettled(part.name, part.reported) : undefined;
+}
+
+/**
+ * Why a part whose contents content-visibility skips (it shows its placeholder height) still waits, from what the
+ * browser last said of it: drawing them, so its real height is a rendering away; or nothing yet, as for a part the
+ * browser has not reached. A part the browser says it skips is done: it is not drawn, near the view or not.
+ */
+export function placeholderUnsettled(name: string, reported: boolean | undefined): string | undefined {
+  if (reported === true) return undefined;
+  return reported === false
+    ? `${name} shows its placeholder height, and the browser has said it draws its contents`
+    : `${name} shows its placeholder height, and the browser has not said whether it draws its contents`;
 }
 
 const span = (rect: { top: number; bottom: number }) => `${Math.round(rect.top)}..${Math.round(rect.bottom)}`;
@@ -94,6 +112,8 @@ const span = (rect: { top: number; bottom: number }) => `${Math.round(rect.top)}
  */
 function describePart(element: Element, scroller: Element, view: { top: number; bottom: number }) {
   const out = [`at ${span(element.getBoundingClientRect())} in view ${span(view)}`, `content-visibility ${getComputedStyle(element).contentVisibility}`];
+  const reported = reportedSkipped.get(element);
+  if (reported !== undefined) out.push(`the browser last said its contents are ${reported ? 'skipped' : 'drawn'}`);
   const skipped = [...element.children].filter((child) => child.checkVisibility() && !child.checkVisibility({ contentVisibilityAuto: true }));
   if (skipped.length) out.push(`skipped children ${skipped.slice(0, 3).map(partName).join(', ')}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}`);
   const ancestors: string[] = [];
@@ -134,6 +154,16 @@ function drawing(element: Element) {
   if (element.matches('.changes-slice')) return !element.hasAttribute('data-drawn') && !contentsSkipped(element);
   if (element.localName === 'diffs-container') return !element.shadowRoot?.querySelector('[data-line]');
   return false;
+}
+
+/**
+ * What the browser last said of each content-visibility: auto part: whether its contents are skipped. A listener on
+ * each registered scroller hears it (the event does not bubble, so the listener captures it).
+ */
+const reportedSkipped = new WeakMap<Element, boolean>();
+const STATE_EVENT = 'contentvisibilityautostatechange';
+function heardState(event: Event) {
+  if (event.target instanceof Element) reportedSkipped.set(event.target, (event as Event & { skipped: boolean }).skipped);
 }
 
 // The heights ResizeObserver last delivered, for the parts near a view. Only the checks use it.
@@ -182,6 +212,7 @@ export function diffHeightsSettled(): true | string {
         width: rect.width,
         rendered,
         skipped: contentsSkipped(element),
+        reported: reportedSkipped.get(element),
         drawing: drawing(element),
         height: rect.height,
         delivered: deliveredHeight(element),
@@ -208,7 +239,10 @@ let unregister: (() => void) | undefined;
  */
 export function registerDiffHeights(scroller: HTMLElement | null | undefined): () => void {
   if (!scroller || typeof window === 'undefined' || !window.__gnosisSettled) return () => {};
-  scrollers.set(scroller, (scrollers.get(scroller) ?? 0) + 1);
+  const count = scrollers.get(scroller) ?? 0;
+  // Registered as it mounts, before its parts' first rendering: it hears every part's first state.
+  if (!count) scroller.addEventListener(STATE_EVENT, heardState, { capture: true });
+  scrollers.set(scroller, count + 1);
   unregister ??= registerSettled(DIFF_HEIGHTS_KEY, diffHeightsSettled);
   let released = false;
   return () => {
@@ -216,7 +250,10 @@ export function registerDiffHeights(scroller: HTMLElement | null | undefined): (
     released = true;
     const count = (scrollers.get(scroller) ?? 1) - 1;
     if (count > 0) scrollers.set(scroller, count);
-    else scrollers.delete(scroller);
+    else {
+      scrollers.delete(scroller);
+      scroller.removeEventListener(STATE_EVENT, heardState, { capture: true });
+    }
     if (scrollers.size) return;
     unregister?.();
     unregister = undefined;

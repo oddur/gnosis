@@ -575,8 +575,10 @@ export function useSyntaxContents(
         if (!file || !target?.isConnected || !syntaxContentsPlan(file.snapshot, file.file, allowed)) return true;
         const root = target.closest(DIFF_SCROLLER);
         if (!root) return true;
-        // A hidden tab or row has no layout to be near: the observer says nothing about it.
-        if (!target.checkVisibility() || !root.checkVisibility()) return true;
+        // A hidden tab or row has no layout to be near: the observer says nothing about it. Nor does a file inside
+        // content that content-visibility skips (an Explanation section the browser has not drawn): its box is only
+        // laid out when a read like the one below forces it, and the observer reports it once the browser draws it.
+        if (!target.checkVisibility({ contentVisibilityAuto: true }) || !root.checkVisibility()) return true;
         // NEAR, from the layout as it is now: a viewport above and below the scroller's padding box, as the observer
         // measures its root. Within a pixel of either edge both answers are right.
         const box = root.getBoundingClientRect();
@@ -586,7 +588,8 @@ export function useSyntaxContents(
         const edge = Math.min(Math.abs(own.bottom - (top - height)), Math.abs(own.top - (top + 2 * height)));
         if (edge <= 1) return true;
         const near = own.bottom >= top - height && own.top <= top + 2 * height;
-        if (near !== seenNear.current) return `${file.file.path} has not heard that it is ${near ? 'near' : 'away from'} the view`;
+        if (near !== seenNear.current)
+          return `${file.file.path} has not heard that it is ${near ? 'near' : 'away from'} the view (at ${Math.round(own.top)}..${Math.round(own.bottom)}, near is ${Math.round(top - height)}..${Math.round(top + 2 * height)})`;
         if (near && asked.current !== file.key) return `${file.file.path} waits for a still view to ask for its read`;
         return true;
       }),
