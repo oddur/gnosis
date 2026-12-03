@@ -29,6 +29,7 @@ permissions:
 
 jobs:
   # A release ships the tested commit only: its Checks run on main must have passed. The release itself runs no tests.
+  # A passing push run counts, and so does a passing nightly run that ran the full matrix (scripts/full-checks-run.mjs).
   # A manual run with skip_checks releases anyway, for a failure known to be a flaky test.
   checks-passed:
     name: Commit passed Checks
@@ -37,6 +38,11 @@ jobs:
       actions: read
       contents: read
     steps:
+      # Only for scripts/full-checks-run.mjs, which tells whether a nightly run ran the full matrix.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/full-checks-run.mjs
+          sparse-checkout-cone-mode: false
       - name: Find the tagged commit's Checks run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,6 +61,10 @@ jobs:
           echo "$runs"
           if echo "$runs" | jq -e 'any(.[]; .event == "push" and .conclusion == "success")' >/dev/null; then
             echo "$TAG ($sha) passed Checks on main."
+            exit 0
+          fi
+          if [ -f scripts/full-checks-run.mjs ] && node scripts/full-checks-run.mjs release "$REPO" "$sha"; then
+            echo "$TAG ($sha) passed the nightly Checks run on main."
             exit 0
           fi
           echo "::error::$TAG ($sha) has no passing Checks run on main. If its Checks run was cancelled or is still running, re-run or wait for it. For a failure known to be a flaky test only, re-run this workflow by hand with skip_checks."

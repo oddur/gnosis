@@ -7,9 +7,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  # Nightly, on main: every suite on every platform, as on a push to main. Pull requests run only the OS-sensitive
-  # browser suites on macOS and Windows, so this also covers a day without merges. It skips when main's head already
-  # has a passing push run (see `changes`). 06:17 UTC: the quietest hour in the run history (2026-12-01 to 12-03).
+  # Nightly, on main: fills in a full run (every suite on every platform) only when main's head lacks one. Pull requests
+  # run only the OS-sensitive browser suites on macOS and Windows, and a docs-only push skips the heavy jobs, so main's
+  # head can be left without a full run. It is not an every-night re-run: it skips when a push or nightly run on the
+  # head passed the full matrix or is still running (see `changes`). 06:17 UTC: the quietest hour in the run history
+  # (2026-12-01 to 12-03).
   schedule:
     - cron: '17 6 * * *'
 
@@ -98,6 +100,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
           LISTED: ${{ steps.filter.outcome }}
           SHARED: ${{ steps.filter.outputs.shared }}
           APP: ${{ steps.filter.outputs.app }}
@@ -118,11 +121,10 @@ jobs:
             printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The nightly run covers main's head when no push run has passed on it. If that can't be read, it runs.
-          if [ "$EVENT" = schedule ] &&
-            passed=$(gh api "repos/$REPO/actions/workflows/checks.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count) &&
-            [ "${passed:-0}" -gt 0 ] 2>/dev/null; then
-            echo "main's head ($SHA) already has a passing push run: the nightly run runs nothing."
+          # The nightly run fills in only when main's head has no push or nightly run that passed the full matrix or is
+          # still running (scripts/full-checks-run.mjs). If that can't be read, it runs.
+          if [ "$EVENT" = schedule ] && [ "$(node scripts/full-checks-run.mjs nightly "$REPO" "$SHA" "$RUN_ID")" = skip ]; then
+            echo "main's head ($SHA) already has a full run: the nightly run runs nothing."
             printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 import { osSensitiveSuites } from '../scripts/browser-suite-platforms.mjs';
+import { nightlyVerdict, ranFullMatrix } from '../scripts/full-checks-run.mjs';
 import {
   DURATION_FILES,
   LINUX_SHARDS,
@@ -217,10 +218,41 @@ void test('the changes job runs the light set on a PR, and the full set on main,
   assert.deepEqual(decide({ EVENT: 'push', PR: '' }, 'fail'), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
   assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', native: 'false' });
   assert.deepEqual(decide({ EVENT: 'workflow_dispatch', PR: '', LISTED: 'skipped' }, 'fail'), { heavy: 'true', ...all, native: 'true' });
-  const nightly = { EVENT: 'schedule', PR: '', LISTED: 'skipped', APP: '', SHA: 'abc' };
-  assert.deepEqual(decide(nightly, 'fail'), { heavy: 'true', ...all, native: 'true' }, 'runs when the push runs cannot be read');
-  assert.deepEqual(decide(nightly, ['0']), { heavy: 'true', ...all, native: 'true' }, "runs when main's head has no passing push run");
-  assert.deepEqual(decide(nightly, ['1']), none, "skips when main's head already passed");
+  const nightly = { EVENT: 'schedule', PR: '', LISTED: 'skipped', APP: '', SHA: 'abc', RUN_ID: '9' };
+  assert.deepEqual(decide(nightly, 'fail'), { heavy: 'true', ...all, native: 'true' }, 'runs when the runs cannot be read');
+  assert.deepEqual(decide(nightly, ['not json']), { heavy: 'true', ...all, native: 'true' }, 'runs on an unreadable answer');
+});
+
+// The nightly run fills in a full run only when main's head lacks one (scripts/full-checks-run.mjs).
+void test("the nightly run skips only when main's head has a full passing or running push or nightly run", () => {
+  const browser = (conclusion: string | null, extra = '') => [
+    { name: 'Browser (shard 1/8)', conclusion },
+    { name: `Browser (macos-latest 1/4${extra})`, conclusion },
+    { name: `Browser (windows-latest 1/5${extra})`, conclusion },
+    { name: 'Check (ubuntu-latest)', conclusion: 'success' },
+  ];
+  const jobs: Record<number, { name: string; conclusion: string | null }[]> = {
+    1: browser('skipped'),
+    2: browser('success'),
+    3: browser('success', ', OS-sensitive'),
+    4: [...browser('success'), { name: 'Browser (shard 2/8)', conclusion: 'failure' }],
+  };
+  const verdict = (...runs: { id: number; event: string; status: string; conclusion: string | null }[]) =>
+    nightlyVerdict(runs, (id) => jobs[id] ?? [], 9).verdict;
+  const done = (id: number, event = 'push', conclusion = 'success') => ({ id, event, status: 'completed', conclusion });
+  assert.equal(verdict(), 'run', 'no run on the head');
+  assert.equal(verdict(done(1)), 'run', 'a docs-only push run skipped the browser jobs');
+  assert.equal(verdict(done(2)), 'skip', 'a push run passed the full matrix');
+  assert.equal(verdict(done(2, 'schedule')), 'skip', 'last night passed on the same head');
+  assert.equal(verdict(done(2, 'pull_request')), 'run', 'only push and nightly runs count');
+  assert.equal(verdict(done(2, 'push', 'failure')), 'run', 'a failed run');
+  assert.equal(verdict(done(3)), 'run', 'the OS-sensitive subset is not the full matrix');
+  assert.equal(verdict(done(4)), 'run', 'a failed shard');
+  assert.equal(verdict({ id: 5, event: 'push', status: 'in_progress', conclusion: null }), 'skip', 'a push run is running');
+  assert.equal(verdict({ id: 5, event: 'push', status: 'queued', conclusion: null }), 'skip', 'a push run is queued');
+  assert.equal(verdict({ id: 9, event: 'schedule', status: 'in_progress', conclusion: null }), 'run', 'this run itself');
+  assert.equal(ranFullMatrix(jobs[2]), true);
+  assert.equal(ranFullMatrix([{ name: 'Check (ubuntu-latest)', conclusion: 'success' }]), false);
 });
 
 /** Runs `tsx --test` on files with an environment, and returns how many tests passed and failed. */
