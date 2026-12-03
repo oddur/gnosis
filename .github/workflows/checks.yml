@@ -8,9 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
   # Nightly, on main: every suite on every platform, as on a push to main. Pull requests run only the OS-sensitive
-  # browser suites on macOS and Windows, so this also covers a day without merges.
+  # browser suites on macOS and Windows, so this also covers a day without merges. It skips when main's head already
+  # has a passing push run (see `changes`). 06:17 UTC: the quietest hour in the run history (2026-12-01 to 12-03).
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '17 6 * * *'
 
 permissions:
   contents: read
@@ -47,6 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -95,6 +97,7 @@ jobs:
           STATE: ${{ github.event.pull_request.state }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.sha }}
           LISTED: ${{ steps.filter.outcome }}
           SHARED: ${{ steps.filter.outputs.shared }}
           APP: ${{ steps.filter.outputs.app }}
@@ -112,6 +115,14 @@ jobs:
           if [ "$EVENT" = pull_request ] && { [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; } &&
             { [ "$STATE" = closed ] || { [ "$LABEL" != full-ci ] && [ "$LABEL" != native-ci ]; }; }; then
             echo "The $LABEL label on a $STATE PR doesn't change what runs: nothing runs."
+            printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The nightly run covers main's head when no push run has passed on it. If that can't be read, it runs.
+          if [ "$EVENT" = schedule ] &&
+            passed=$(gh api "repos/$REPO/actions/workflows/checks.yml/runs?head_sha=$SHA&event=push&status=success" --jq .total_count) &&
+            [ "${passed:-0}" -gt 0 ] 2>/dev/null; then
+            echo "main's head ($SHA) already has a passing push run: the nightly run runs nothing."
             printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -219,7 +230,8 @@ jobs:
           node scripts/run-browser-suites.mjs --verify 2 --os-sensitive --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
           node scripts/run-browser-suites.mjs --verify 3 --os-sensitive --weights scripts/browser-suite-durations-windows.json
-      # Only when `native-browser` doesn't run the full suites in this run.
+      # Only when `native-browser` doesn't run in this run. On a PR it runs the OS-sensitive suites, which include every
+      # smoke suite (explainer, navigation-history, commands) and navigation-swipe; tests/unit-shards.test.ts checks that.
       - name: Browser smoke (PR, macOS / Windows)
         if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
         run: npm run test:browser-smoke

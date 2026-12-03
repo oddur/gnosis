@@ -63,7 +63,8 @@ jobs:
   # The account runs at most 5 macOS jobs at once, and a push to main uses all of them. Cancel Checks runs
   # still in flight so the release's macOS build is not starved; a release is tagged only on a green main. The tagged
   # commit's run has already passed (checks-passed), and is never cancelled here. A cancelled push run on main is a
-  # later commit's only full run: re-run it after the release (the warning lists them).
+  # later commit's only full run, and a cancelled nightly run is main's only full run that night: re-run them after the
+  # release (the warnings list them).
   free-macos-runners:
     name: Free macOS runners
     needs: checks-passed
@@ -85,6 +86,8 @@ jobs:
                 gh run cancel "$id" || continue
                 if [ "$event" = push ]; then
                   echo "::warning::Cancelled the Checks run on main at $url. Re-run it after the release."
+                elif [ "$event" = schedule ]; then
+                  echo "::warning::Cancelled the nightly Checks run at $url. Re-run it after the release."
                 fi
               done
           done

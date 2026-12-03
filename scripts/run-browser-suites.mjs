@@ -501,7 +501,9 @@ async function main() {
   if (process.argv.includes('--perf')) {
     // Timing assertions fail the run here, also in a container or on a runner (tests/perf-budget.ts).
     process.env.GNOSIS_PERF = '1';
-    all = perfSuites(scripts);
+    // Within the suites picked so far, so --os-sensitive --perf runs the timed OS-sensitive suites.
+    const timed = new Set(perfSuites(scripts).map((suite) => suite.key));
+    all = all.filter((suite) => timed.has(suite.key));
   }
   const shard = argument('--shard');
   let selected = all;

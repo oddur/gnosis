@@ -17,8 +17,8 @@ The table is for a change to the app; see [What each change runs](#what-each-cha
 
 ### Labels
 
-- **`full-ci`** runs the full set on the PR, as on `main`. Add it to a PR that changes platform code, packaging, the browser suites or CI itself, or when you want the heavy results before the merge.
-- **`native-ci`** adds only the macOS and Windows browser suites to the light set, and runs every part, also for a docs-only PR. It is kept for older PRs and scripts; prefer `full-ci`.
+- **`full-ci`** runs the full set on the PR. Linux runs every browser suite, as on `main`; macOS and Windows run only the OS-sensitive suites ([Browser suites per platform](#browser-suites-per-platform)). Add it to a PR that changes platform code, packaging, the browser suites or CI itself, or when you want the heavy results before the merge.
+- **`native-ci`** adds only the macOS and Windows browser suites (the OS-sensitive ones) to the light set, and runs every part, also for a docs-only PR. It is kept for older PRs and scripts; prefer `full-ci`.
 
 Adding or removing either label on an open PR starts a new run that replaces the one in progress. Any other label, and any label change on a closed PR, starts a run in which every job skips; it does not cancel the run in progress. The `changes` job reads the labels when it runs, so re-running all jobs after a label change also works. If it can't read them, everything runs.
 
@@ -40,7 +40,7 @@ The `Which checks run` job (`changes`) decides two things. Its `heavy` output pi
 
 Documentation runs nothing: `docs/`, `.github/ISSUE_TEMPLATE/`, license files (`LICENSE`, `COPYING`, `NOTICE`, with or without an extension), and Markdown files, except under `tests/`, `src/`, `lib/`, `components/`, `scripts/`, `resources/` and `extensions/` (there Markdown can be test data, as in `tests/fixtures/conflicts`). A docs-only PR or push shows every job as skipped, and its Checks run still counts as passed, also for the release guard.
 
-Every part runs when a change touches `package.json`, `package-lock.json`, `tsconfig.json` or `.github/workflows/checks.yml`, when the PR has the `native-ci` label, for a manual run, or when the files can't be listed. On a PR, that is still the light set unless the PR has `full-ci`. The `app` filter is every path except the documentation and website ones, so a new kind of file runs the app's checks without a change here.
+Every part runs when a change touches `package.json`, `package-lock.json`, `tsconfig.json` or `.github/workflows/checks.yml`, when the PR has the `native-ci` label, for a manual or nightly run, or when the files can't be listed. The nightly run runs nothing when `main`'s head already has a passing push run. On a PR, that is still the light set unless the PR has `full-ci`. The `app` filter is every path except the documentation and website ones, so a new kind of file runs the app's checks without a change here.
 
 `main` has no required status checks (the `protect-main` ruleset requires a pull request, and blocks deletion and force pushes), so a skipped job does not block a merge. If a job becomes required, a skipped job counts as passed.
 
@@ -49,6 +49,7 @@ CI runs these suites, so you don't need to run them locally. These runs take ove
 ```sh
 npm run test:native-local -- --list --shard 1/4   # the suites of Browser (macos-latest 1/4)
 npm run test:native-local -- --shard 1/4          # run them, natively
+npm run test:native-local -- --os-sensitive --shard 1/2   # a PR's Browser (macos-latest 1/2, OS-sensitive)
 ```
 
 It uses the CI shards for this platform, opens the test windows no larger than the runner's work area on macOS (1024x677, `GNOSIS_TEST_WORK_AREA`), keeps timing budgets report-only as on CI, and ends with a summary of every suite. The windows take focus. A suite that also fails on an untouched `main` checkout here is a host difference: say so in the PR.
@@ -71,11 +72,11 @@ In the full set, eight `Browser (shard n/8)` jobs on Linux run the full explaine
 
 The macOS and Windows jobs balance with their own measurements, `scripts/browser-suite-durations-macos.json` and `scripts/browser-suite-durations-windows.json` (`--weights`). A suite's share of the time differs a lot between the platforms. All three files hold the median of each suite's `✔ name (Ns)` lines in the browser job logs of the Checks runs from 2026-12-02 to 2026-12-03 (30 to 49 runs a suite on each platform).
 
-`Check (ubuntu-latest)` runs `--verify` for the Linux, macOS and Windows shards, which fails if a suite is missing from the shards or appears in more than one. Each Linux and native shard uploads its measured durations as an artifact (`browser-suite-durations-<n>`, `browser-suite-durations-<platform>-<n>`). Copy them into the matching file when shards drift out of balance. If you change the number of shards, change `LINUX_SHARDS`, `NATIVE_SHARDS` or `NATIVE_PR_SHARDS` in `scripts/run-browser-suites.mjs` too; `tests/unit-shards.test.ts` checks that they match.
+`Check (ubuntu-latest)` runs `--verify` for the Linux, macOS and Windows shards, which fails if a suite is missing from the shards or appears in more than one. Each Linux and native shard uploads its measured durations as an artifact (`browser-suite-durations-<n>`, `browser-suite-durations-<platform>-<n>`). When shards drift out of balance, update the matching file from them. Take the macOS and Windows numbers only from runs that ran every suite (`main`, manual or nightly runs): a PR's native jobs run only the OS-sensitive suites. Merge the new numbers into the file rather than replacing it, so every suite keeps a measurement (`tests/unit-shards.test.ts` fails for an unmeasured one). If you change the number of shards, change `LINUX_SHARDS`, `NATIVE_SHARDS` or `NATIVE_PR_SHARDS` in `scripts/run-browser-suites.mjs` too; `tests/unit-shards.test.ts` checks that they match.
 
 ### Browser suites per platform
 
-On a pull request (`full-ci` or `native-ci`), the macOS and Windows browser jobs run only the OS-sensitive suites, `--os-sensitive`: 37 of the 122, about 38 minutes on macOS, in 2 macOS and 3 Windows shards (`NATIVE_PR_SHARDS`). Linux still runs every suite, so `full-ci` gives a full Linux run. A push to `main`, a manual run and the nightly run (03:17 UTC) run every suite on every platform. The macOS runners are the bottleneck: the account runs at most 5 macOS jobs at once, so the shorter PR jobs leave runners free for `main` and other PRs.
+On a pull request (`full-ci` or `native-ci`), the macOS and Windows browser jobs run only the OS-sensitive suites, `--os-sensitive`: 44 of the 122, about 42 minutes on macOS, in 2 macOS and 3 Windows shards (`NATIVE_PR_SHARDS`). Linux still runs every suite, so `full-ci` gives a full Linux run. A push to `main`, a manual run and the nightly run (06:17 UTC, the quietest hour in the run history) run every suite on every platform. The nightly run skips when `main`'s head already has a passing push run. The macOS runners are the bottleneck: the account runs at most 5 macOS jobs at once, so the shorter PR jobs leave runners free for `main` and other PRs.
 
 `scripts/browser-suite-platforms.mjs` classifies every suite. `OS_SENSITIVE_SUITES` names each OS-sensitive suite with a one-line reason; `OS_AGNOSTIC_SUITES` lists the rest. A new suite must go in one of them, or `tests/browser-suite-registration.test.ts` fails; until then it runs on every platform. The renderer always sees the fixture's platform, `darwin`, and main is mocked, so the app's own platform branches run the same everywhere. A suite is OS-sensitive when it depends on what the host changes: the window size the screen allows (the macOS and Windows runners clamp a 1280px window to about 1024px), font metrics, scrollbars, window focus, native input (modifier keys, mouse buttons, wheel and swipe), child processes or workers, or when it failed on one platform only in recent runs. When a suite fails on `main` on macOS or Windows only, move it to `OS_SENSITIVE_SUITES`.
 

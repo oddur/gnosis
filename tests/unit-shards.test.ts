@@ -128,6 +128,13 @@ void test('the browser jobs run every suite on Linux, the OS-sensitive ones on a
     `--verify ${NATIVE_PR_SHARDS.win32} --os-sensitive --weights scripts/browser-suite-durations-windows.json`,
   ];
   for (const layout of layouts) assert.ok(verify.split('\n').some((line) => line.trim().endsWith(layout)), layout);
+  // Check's browser smoke and native swipe steps skip when the native jobs run, which on a PR run the subset: it must
+  // hold every smoke suite.
+  const smokeScript = scripts['test:browser-smoke'].replace('npm run test:explainer', scripts['test:explainer']);
+  const smoke = browserSuites({ smoke: smokeScript }, ['smoke']).map((suite) => suite.key);
+  const subset = osSensitiveSuites(browserSuites(scripts)).map((suite) => suite.key);
+  assert.ok(smoke.length >= 3);
+  for (const key of [...smoke, 'navigation-swipe']) assert.ok(subset.includes(key), `${key} is a smoke suite`);
 });
 
 // Pull requests run the light set; main, manual runs and the full-ci label run the full set. One output, `heavy`,
@@ -210,7 +217,10 @@ void test('the changes job runs the light set on a PR, and the full set on main,
   assert.deepEqual(decide({ EVENT: 'push', PR: '' }, 'fail'), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
   assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', native: 'false' });
   assert.deepEqual(decide({ EVENT: 'workflow_dispatch', PR: '', LISTED: 'skipped' }, 'fail'), { heavy: 'true', ...all, native: 'true' });
-  assert.deepEqual(decide({ EVENT: 'schedule', PR: '', LISTED: 'skipped', APP: '' }, 'fail'), { heavy: 'true', ...all, native: 'true' });
+  const nightly = { EVENT: 'schedule', PR: '', LISTED: 'skipped', APP: '', SHA: 'abc' };
+  assert.deepEqual(decide(nightly, 'fail'), { heavy: 'true', ...all, native: 'true' }, 'runs when the push runs cannot be read');
+  assert.deepEqual(decide(nightly, ['0']), { heavy: 'true', ...all, native: 'true' }, "runs when main's head has no passing push run");
+  assert.deepEqual(decide(nightly, ['1']), none, "skips when main's head already passed");
 });
 
 /** Runs `tsx --test` on files with an environment, and returns how many tests passed and failed. */
