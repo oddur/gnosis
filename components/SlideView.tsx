@@ -9,7 +9,7 @@ import { sourceForPath } from '../lib/workbench';
 import { buildFileUrlBase } from '../lib/github-url';
 import type { ReviewGuide } from '../lib/types';
 import type { ReactNode, RefObject } from 'react';
-import { useEffect, useId, useMemo, useRef, useState, useCallback } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState, useCallback } from 'react';
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from 'react-resizable-panels';
 import { ArrowRight, Check, Copy, CopyX } from 'lucide-react';
 import { WorkbenchIcon } from './WorkbenchIcon';
@@ -56,7 +56,8 @@ import {
   splitIntoProseChecks,
 } from '@/lib/review-checks';
 import { useCopyToClipboard } from '@/lib/use-copy';
-import { countRender } from '@/lib/render-count';
+import { countRender, countRenderCause } from '@/lib/render-count';
+import { changedProps, useStableCallbacks } from '@/lib/stable-props';
 import { SectionSymbols } from '@/components/SectionSymbols';
 import { outlineSignature } from '@/lib/section-symbols';
 import { useNoiseFilter } from '@/lib/use-semantic-noise';
@@ -447,7 +448,22 @@ function renderReviewChecks(
   );
 }
 
-export function SlideView({
+/**
+ * A section of the Explanation, narrative or code. It renders again only when what it shows changes: its function props
+ * keep their identity across the page's renders (lib/stable-props.ts), so a render of the PR view above it, for the
+ * queue's polling or a status tick, does not render every section and its diffs again.
+ */
+export function SlideView(props: SlideViewProps) {
+  const stable = useStableCallbacks(props);
+  const previous = useRef<SlideViewProps>(undefined);
+  if (typeof window !== 'undefined' && window.__countRenders) countRenderCause('SlideView', changedProps(previous.current, stable).filter((key) => key !== '(first render)'));
+  previous.current = stable;
+  return <SlideViewMemo {...stable} />;
+}
+
+const SlideViewMemo = memo(SlideViewContent);
+
+function SlideViewContent({
   presentation,
   showDiffControls = true,
   onInspectCode,

@@ -253,7 +253,7 @@ void app.whenReady().then(async () => {
     // reached 182 ms (61 ms of that in GC) with the same counts. A timing cap that fails on load is noise, not a signal.
 
     // Crossing the 1000px media query must not re-render the Explanation's sections and their diffs.
-    await js('window.__countRenders=true;window.__renderCounts={}');
+    await js('window.__countRenders=true;window.__renderCounts={};window.__renderCauses={}');
     try {
       for (const width of [1040, 960, 1040]) {
         await emulate(width);
@@ -263,9 +263,10 @@ void app.whenReady().then(async () => {
     } finally {
       await debug.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => {});
     }
-    // The other counted components name a render that came from above, such as the PR view rendering again.
-    const renders = await js<Partial<Record<string, number>>>('window.__renderCounts');
-    assert.equal(renders.SlideView ?? 0, 0, `Explanation sections ignore the 1000px media query: ${JSON.stringify(renders)}`);
+    // The other counted components name a render that came from above, such as the PR view rendering again, and the
+    // causes name the section props that changed (none: its own state or a context).
+    const renders = await js<{ counts: Partial<Record<string, number>>; causes: unknown }>('({counts:window.__renderCounts,causes:window.__renderCauses})');
+    assert.equal(renders.counts.SlideView ?? 0, 0, `Explanation sections ignore the 1000px media query: ${JSON.stringify(renders)}`);
     await js('window.__countRenders=false');
 
     // Mask icons keep the controls' names and focus.

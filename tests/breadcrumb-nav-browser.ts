@@ -1,4 +1,4 @@
-import { aimDiffLine, loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { aimDiffLine, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { assertPerf, perfBudget } from './perf-budget';
@@ -335,6 +335,18 @@ void app.whenReady().then(async () => {
     return state(root);
   };
   /**
+   * Focuses the pinned crumb `label` of `root`, once its pinned header shows it. A crumb that never shows fails with the
+   * header's state: which crumbs it shows, whether a bar is pinned, and the 'pinned-headers' answer.
+   */
+  const focusCrumb = async (root: string, label: string) => {
+    const button = `[...window.q(${JSON.stringify(root)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)})`;
+    await waitFor(win.webContents, `!!${button}`, {
+      label: `the pinned crumb ${label}`,
+      dump: `{state:window.jumpState(${JSON.stringify(root)}),pinned:window.__gnosisSettled?.settled('pinned-headers'),bars:[...window.q(${JSON.stringify(root)}).querySelectorAll('[data-hunk-header]')].map(h=>({stuck:h.hasAttribute('data-stuck'),live:h.dataset.live,key:h.getAttribute('data-live-key'),top:Math.round(h.getBoundingClientRect().top),crumbs:[...h.querySelectorAll('.diff-gap-live button[data-jump]')].map(b=>b.getAttribute('aria-label'))}))}`,
+    });
+    await js(`${button}.focus()`);
+  };
+  /**
    * A pinned crumb's jump, checked: the definition's first line (`text`) lands right under the pinned header, marked
    * "here" with its gutter; `above` stays hidden; the header keeps its height. Returns the state after.
    */
@@ -347,7 +359,7 @@ void app.whenReady().then(async () => {
   ) => {
     const before = await state(root);
     if (keyboard) {
-      await js(`[...window.q(${JSON.stringify(root)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(label)}).focus()`);
+      await focusCrumb(root, label);
       await press('Enter', '\r');
     } else await clickCrumb(root, label);
     await landed(root);
@@ -611,7 +623,7 @@ void app.whenReady().then(async () => {
     console.log('Pinned crumbs that show:', JSON.stringify(walk.shown));
     const order = [...walk.shown];
     assert.equal(order.at(-1), 'Go to function step', 'The innermost crumb shows');
-    await js(`[...window.q(${JSON.stringify(deep)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')===${JSON.stringify(order[0])}).focus()`);
+    await focusCrumb(deep, order[0]);
     assert.equal((await state(deep)).active, order[0], 'A pinned crumb takes focus');
     for (const next of order.slice(1)) {
       await press('Tab');
@@ -638,7 +650,7 @@ void app.whenReady().then(async () => {
     // Rapid repeated jumps: Enter five times, each as soon as the page has begun the last one's jump (its number,
     // lib/tree-symbol-sync.ts), while that jump still runs. The last one lands; one place is marked; nothing breaks.
     await pin(deep, STREAM, 'next += 50 * 2;');
-    await js(`[...window.q(${JSON.stringify(deep)}).querySelectorAll('[data-stuck] .diff-gap-live button[data-jump]')].find(b=>b.getAttribute('aria-label')==='Go to function step').focus()`);
+    await focusCrumb(deep, 'Go to function step');
     await js('window.__longTasks=[]');
     const latestJump = "(async()=>(await import('/lib/tree-symbol-sync.ts')).latestJump())()";
     for (let i = 0; i < 5; i++) {
