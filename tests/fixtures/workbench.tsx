@@ -1079,7 +1079,11 @@ const mocks = {
     fixtureNotifications.fixtureNotificationCalls.push('menubar-show');
     return Promise.resolve(prefs.trayEnabled ? 'shown' as const : 'off' as const);
   },
-  renderMarkdownReview: (request: import('../../lib/markdown-review').MarkdownReviewRequest) => (window as unknown as { markdownFixture: (request: import('../../lib/markdown-review').MarkdownReviewRequest) => Promise<import('../../lib/markdown-review').MarkdownReview> }).markdownFixture(request),
+  // Only the Markdown suite installs `window.markdownFixture`; elsewhere a Markdown file's read fails as a read, never a throw.
+  renderMarkdownReview: (request: import('../../lib/markdown-review').MarkdownReviewRequest) => {
+    const render = (window as unknown as { markdownFixture?: (request: import('../../lib/markdown-review').MarkdownReviewRequest) => Promise<import('../../lib/markdown-review').MarkdownReview> }).markdownFixture;
+    return render ? render(request) : Promise.reject(new Error('This fixture renders no Markdown.'));
+  },
   getPreparedInventories: () => Promise.resolve({ changes: [], commits: [] }),
   getPrChanges: (url: string) => {
     const member=items.flatMap(i=>i.subject.members).find(m=>m.url===url)??members[0];
@@ -1509,7 +1513,8 @@ if (new URLSearchParams(location.search).has('checks')) {
 }
 // ?summary-sidebar: the Summary sidebar's stack rail and files by category (tests/conversation-browser.ts). Each PR of the
 // three-PR stack has its own status: #120 failing with conflicts and waiting on your review, #121 running with changes
-// requested, #122 passed and approved. Every PR also changes files of each kind.
+// requested, #122 passed and approved. Every PR also changes files of each kind, none of them Markdown: Changes renders
+// Markdown through `window.markdownFixture`, which only the Markdown suite installs.
 if (new URLSearchParams(location.search).has('summary-sidebar')) {
   const readSignals = mocks.getQueueSignals;
   const looks: Partial<Record<string, [import('../../lib/queue-signals').QueueSignals['checks'], Partial<NonNullable<import('../../lib/queue-signals').QueueSignals['readiness']>>]>> = {
@@ -1526,9 +1531,9 @@ if (new URLSearchParams(location.search).has('summary-sidebar')) {
     const changes = await readChanges(url);
     return { ...changes, files: [...changes.files,
       { path: 'tests/transport.test.ts', status: 'added' as const, additions: 40, deletions: 0, changeId: 'cat-test-v1' },
-      { path: 'AGENTS.md', status: 'modified' as const, additions: 3, deletions: 1, changeId: 'cat-agents-v1' },
-      { path: '.claude/skills/review/SKILL.md', status: 'added' as const, additions: 12, deletions: 0, changeId: 'cat-skill-v1' },
-      { path: 'docs/reconnect.md', status: 'modified' as const, additions: 6, deletions: 2, changeId: 'cat-docs-v1' },
+      { path: '.cursorrules', status: 'modified' as const, additions: 3, deletions: 1, changeId: 'cat-agents-v1' },
+      { path: '.claude/settings.json', status: 'added' as const, additions: 12, deletions: 0, changeId: 'cat-skill-v1' },
+      { path: 'docs/reconnect.svg', status: 'modified' as const, additions: 6, deletions: 2, changeId: 'cat-docs-v1' },
       { path: 'package.json', status: 'modified' as const, additions: 1, deletions: 1, changeId: 'cat-package-v1' },
       { path: '.github/workflows/ci.yml', status: 'modified' as const, additions: 4, deletions: 0, changeId: 'cat-ci-v1' },
     ] };

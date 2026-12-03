@@ -206,9 +206,9 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`document.querySelectorAll('${CATEGORIES} .file-category-files').length`), 0, 'Categories start closed');
     await js(`document.querySelector('${CATEGORIES} [data-category=agent] .file-category-toggle').click()`);
     await wait(`document.querySelector('${CATEGORIES} [data-category=agent] .file-category-toggle').getAttribute('aria-expanded')==='true'`);
-    assert.deepEqual(await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-path')].map(e=>e.textContent)`), ['AGENTS.md', '.claude/skills/review/SKILL.md']);
-    await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-file')].find(b=>b.textContent==='AGENTS.md').click()`);
-    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Changes' && (()=>{const s=document.querySelector('${ACTIVE} .commit-diff-stream'),r=document.querySelector('${ACTIVE} .commit-stream-row[data-file="AGENTS.md"]');if(!s||!r)return false;const a=s.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top<a.bottom&&b.bottom>a.top})()`);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-path')].map(e=>e.textContent)`), ['.cursorrules', '.claude/settings.json']);
+    await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-file')].find(b=>b.textContent==='.cursorrules').click()`);
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Changes' && (()=>{const s=document.querySelector('${ACTIVE} .commit-diff-stream'),r=document.querySelector('${ACTIVE} .commit-stream-row[data-file=".cursorrules"]');if(!s||!r)return false;const a=s.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top<a.bottom&&b.bottom>a.top})()`);
     await click('Summary');
     await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Summary' && !!document.querySelector('${CATEGORIES}')`);
     // The checks block leads with the tally and names only the failing checks; the branch says how far behind its base it is.
