@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import {
   revertSectionChange,
   sectionChange,
+  sectionChangeIntact,
   sectionChanged,
   sectionFiles,
+  sectionForViewedKey,
   sectionViewedState,
   toggleSection,
 } from '../lib/section-viewed';
@@ -88,4 +90,36 @@ void test('a section change taken back restores the seen parts and marks from be
   // A section already viewed changes nothing, so there is nothing to take back.
   const again = toggleSection(parts, ['a.ts', 'b.ts'], 1, true, result.seen, only('a.ts', 'b.ts'));
   assert.equal(sectionChanged(sectionChange(1, result.seen, again.seen, again.viewed)), false);
+});
+
+void test('Shift+V takes a change back only while its marks are still what it set', () => {
+  const parts = focused(SLIDES);
+  const before = new Set(['a:2']);
+  const result = toggleSection(parts, ['a.ts', 'b.ts'], 1, true, before, none);
+  const change = sectionChange(1, before, result.seen, result.viewed);
+  assert.equal(sectionChangeIntact(change, result.seen, only('a.ts', 'b.ts')), true);
+  // b.ts un-viewed by hand since: the change is no longer intact.
+  assert.equal(sectionChangeIntact(change, result.seen, only('a.ts')), false);
+  // A part it saw, unseen by hand since.
+  const unseen = new Set([...result.seen].filter((unit) => unit !== 'b:1'));
+  assert.equal(sectionChangeIntact(change, unseen, only('a.ts', 'b.ts')), false);
+  // A part it unsaw, seen again by hand.
+  const off = toggleSection(parts, ['a.ts'], 2, false, new Set(['a:1', 'a:2']), only('a.ts'));
+  const offChange = sectionChange(2, new Set(['a:1', 'a:2']), off.seen, off.viewed);
+  assert.equal(sectionChangeIntact(offChange, off.seen, none), true);
+  assert.equal(sectionChangeIntact(offChange, new Set([...off.seen, 'a:2']), none), false);
+});
+
+void test('V marks the section being read, not one that kept focus after a scroll', () => {
+  // Clicked in section 2, scrolled to 5: section 5.
+  assert.equal(sectionForViewedKey(5, { section: 2, visible: false }, false), 5);
+  assert.equal(sectionForViewedKey(5, { section: 2, visible: true }, false), 5);
+  // Focus in the section being read.
+  assert.equal(sectionForViewedKey(5, { section: 5, visible: true }, false), 5);
+  assert.equal(sectionForViewedKey(5, undefined, false), 5);
+  // A short last section never reaches the reading line: at the end, a focused one on screen below counts.
+  assert.equal(sectionForViewedKey(5, { section: 6, visible: true }, true), 6);
+  assert.equal(sectionForViewedKey(5, { section: 6, visible: true }, false), 5);
+  assert.equal(sectionForViewedKey(5, { section: 6, visible: false }, true), 5);
+  assert.equal(sectionForViewedKey(0, undefined, false), 0);
 });

@@ -319,3 +319,35 @@ void test('repeated context folds into one row with a count, in order of first a
   assert.equal(traceCountText({ steps }), '2 tool calls, 4 sources');
   assert.deepEqual(traceRows([]), []);
 });
+
+void test('only fully identical context steps fold: distinct items on one path keep their own rows', () => {
+  const definition = (index: number, detail: string): ChatTraceStep => ({
+    id: `context:definition:${index}:src/foo.ts`,
+    source: 'context',
+    kind: 'file',
+    label: 'foo.ts',
+    path: 'src/foo.ts',
+    detail,
+  });
+  const distinct = [
+    definition(0, 'Defines parseFoo · 1.2k tokens'),
+    definition(1, 'Defines FooOptions · 300 tokens'),
+    definition(2, 'Defines renderFoo · 2k tokens'),
+  ];
+  assert.deepEqual(
+    traceRows(distinct).map((r) => [r.step.detail, r.count]),
+    [
+      ['Defines parseFoo · 1.2k tokens', 1],
+      ['Defines FooOptions · 300 tokens', 1],
+      ['Defines renderFoo · 2k tokens', 1],
+    ]
+  );
+  assert.equal(traceCountText({ steps: distinct }), '3 sources');
+  // The same item sent three times (ids and times differ) folds into one row ×3.
+  const same = [0, 1, 2].map((index) => ({ ...definition(index, 'Defines parseFoo · 1.2k tokens'), at: index * 10 }));
+  assert.deepEqual(
+    traceRows(same).map((r) => [r.step.id, r.count]),
+    [['context:definition:0:src/foo.ts', 3]]
+  );
+  assert.equal(traceCountText({ steps: same }), '1 source');
+});

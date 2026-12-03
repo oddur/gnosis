@@ -16,6 +16,7 @@ import {
 import {
   revertSectionChange,
   sectionChange,
+  sectionChangeIntact,
   sectionViewedState,
   toggleSection,
   type SectionChange,
@@ -108,12 +109,16 @@ export function useViewedParts(
     },
     [parts, seen, viewedFiles, apply]
   );
+  // Takes a section change back, unless its files changed by hand since; returns whether it did.
   const revertSection = useCallback(
-    (change: SectionChange) => {
+    (change: SectionChange): boolean => {
+      const viewedNow = (path: string) => own.current.get(path) ?? viewedFiles.has(path);
+      if (!sectionChangeIntact(change, seen, viewedNow)) return false;
       const result = revertSectionChange(change, seen);
       apply(result, new Set([...result.viewed].filter(([, value]) => !value).map(([path]) => path)));
+      return true;
     },
-    [seen, apply]
+    [seen, viewedFiles, apply]
   );
   // On load, and whenever Viewed changes: a file un-viewed elsewhere since the parts were saved loses them (#564).
   useEffect(() => {

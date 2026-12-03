@@ -5805,6 +5805,11 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-document .review-file-group { content-visibility:auto;contain-intrinsic-block-size:auto 480px;overflow-clip-margin:8px; }
 .explanation-document .review-narrative { padding:0;gap:16px; }
 .explanation-document .review-code { padding:0; }
+/* A section without code is one full-width column of prose, kept to a readable 72ch. The document's one separator
+   spans every section; such a section sits above it, so the separator never splits prose it does not divide. */
+.explanation-section:not([data-has-code]) { grid-template-columns:minmax(0,1fr); }
+.explanation-section:not([data-has-code]) > .explanation-section-text { max-width:72ch; }
+.explanation-document > .explanation-section:not([data-has-code]) { position:relative;z-index:4; }
 /* Drafts use the app surface even when the saved code theme is dark. */
 .explanation-document .pending-comment-block { background:var(--card);border-color:var(--border); }
 .explanation-document .pending-comment-block-text { color:var(--card-foreground); }

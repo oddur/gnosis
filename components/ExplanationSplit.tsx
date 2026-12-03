@@ -6,10 +6,11 @@ import {
   SPLIT_STEP,
   availableWidth,
   readTextShare,
+  saveTextShare,
   shareFromWidth,
+  subscribeTextShare,
   textWidth,
   textWidthBounds,
-  writeTextShare,
 } from '../lib/explanation-split';
 
 /**
@@ -39,12 +40,22 @@ export function ExplanationSplit({ children }: { children: ReactNode }) {
     if (pending.current) clearTimeout(pending.current.timer);
     pending.current = undefined;
   };
+  // Follow a share saved by another Explanation, in this window or another, so a nudge here starts from it. A newer
+  // share also drops a key nudge still waiting to be saved here, so it cannot overwrite it.
+  useEffect(
+    () =>
+      subscribeTextShare((value) => {
+        cancelPending();
+        setShare(value);
+      }),
+    []
+  );
   useEffect(
     () => () => {
       const waiting = pending.current;
       if (!waiting) return;
       clearTimeout(waiting.timer);
-      writeTextShare(waiting.value);
+      saveTextShare(waiting.value);
     },
     []
   );
@@ -76,13 +87,13 @@ export function ExplanationSplit({ children }: { children: ReactNode }) {
             show(value);
             setShare(value);
             cancelPending();
-            if (via === 'pointer') writeTextShare(value);
+            if (via === 'pointer') saveTextShare(value);
             else
               pending.current = {
                 value,
                 timer: setTimeout(() => {
                   pending.current = undefined;
-                  writeTextShare(value);
+                  saveTextShare(value);
                 }, 300),
               };
           }}
@@ -90,7 +101,7 @@ export function ExplanationSplit({ children }: { children: ReactNode }) {
             cancelPending();
             show(DEFAULT_TEXT_SHARE);
             setShare(DEFAULT_TEXT_SHARE);
-            writeTextShare(undefined);
+            saveTextShare(undefined);
           }}
         />
       )}

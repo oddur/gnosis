@@ -471,8 +471,8 @@ export interface ChatTraceRow {
 }
 
 /**
- * The trace as rows. Context steps that repeat one already listed (same kind, file and lines; a topic can send the
- * same hunk more than once) fold into the first, which counts them; rows keep the order of first appearance. Agent
+ * The trace as rows. Context steps that repeat one already listed exactly (same kind, file, lines, detail and the
+ * rest; a topic can send the same hunk more than once) fold into the first, which counts them; rows keep the order of first appearance. Agent
  * steps stay one row per call: each has its own input, output and time.
  */
 export function traceRows(steps: readonly ChatTraceStep[]): ChatTraceRow[] {
@@ -483,7 +483,13 @@ export function traceRows(steps: readonly ChatTraceStep[]): ChatTraceRow[] {
       rows.push({ step, count: 1 });
       continue;
     }
-    const key = JSON.stringify([step.kind, step.path ?? null, step.label, step.startLine, step.endLine, step.side]);
+    // Only a step identical in every field but its id and time folds: two items on one path with their own reason or
+    // size (a too-large file's definitions, focused slices under one hunk header) stay their own rows.
+    const key = JSON.stringify(
+      Object.entries(step)
+        .filter(([field]) => field !== 'id' && field !== 'at')
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    );
     const row = seen.get(key);
     if (row) row.count += 1;
     else {

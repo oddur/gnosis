@@ -46,7 +46,12 @@ import { ShortcutOverlay } from '../../components/ShortcutOverlay';
 import { CommandPalette, type Command } from '../../components/CommandPalette';
 import { useViewedFiles } from '../../lib/use-viewed-files';
 import { useViewedParts } from '../../lib/use-viewed-parts';
-import { sectionChanged, sectionFiles, type SectionChange } from '../../lib/section-viewed';
+import {
+  sectionChanged,
+  sectionFiles,
+  sectionForViewedKey,
+  type SectionChange,
+} from '../../lib/section-viewed';
 import { useSlideChat } from '../../lib/use-slide-chat';
 import { useKeyboardShortcuts, type ShortcutMap } from '../../lib/use-keyboard-shortcuts';
 import { buildFileUrlBase } from '../../lib/github-url';
@@ -772,8 +777,20 @@ function ReviewPageContent({
 
   // V marks the section being read viewed and goes to the next; Shift+V takes the last one back, as in Changes.
   const markReadSection = () => {
+    // The section being read, not one that kept focus after a scroll (lib/section-viewed.ts).
     const focused = document.activeElement?.closest<HTMLElement>('[data-explanation-section]');
-    const section = Number(focused?.dataset.explanationSection) || readingSection.current;
+    const container = focused?.closest<HTMLElement>('.explanation-document');
+    let focusedSection: { section: number; visible: boolean } | undefined;
+    if (focused && container) {
+      const box = focused.getBoundingClientRect();
+      const view = container.getBoundingClientRect();
+      focusedSection = {
+        section: Number(focused.dataset.explanationSection) || 0,
+        visible: box.bottom > view.top && box.top < view.bottom,
+      };
+    }
+    const atEnd = !!container && container.scrollTop + container.clientHeight >= container.scrollHeight - 2;
+    const section = sectionForViewedKey(readingSection.current, focusedSection, atEnd);
     if (section < 1) return false;
     sectionViewedNext(section);
   };
@@ -786,11 +803,13 @@ function ReviewPageContent({
         if (!event.shiftKey) return markReadSection();
         const change = sectionTicks.current.pop();
         if (!change) return false;
-        latestViewedParts.current.revertSection(change);
+        // Its files changed by hand since: taking it back would undo that too, so it is dropped instead.
+        if (!latestViewedParts.current.revertSection(change)) return;
         handleJumpTo(change.section);
       },
     },
-    { enabled: active && !exploreOpen && review.slides.length > 0 }
+    // A Viewed or Section viewed checkbox keeps focus after a click; V still works there (never in text fields).
+    { enabled: active && !exploreOpen && review.slides.length > 0, checkboxes: true }
   );
 
   const appliedSlide = useRef<string | undefined>(undefined);

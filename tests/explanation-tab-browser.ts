@@ -602,6 +602,40 @@ void app.whenReady().then(async () => {
     await wait(`${savedShare}===null&&${proseFits('0.4')}`);
     await pressSplit('ArrowRight', true);
     await wait(`Number(${savedShare})===${widened}`);
+    {
+      // A drag keeps the width it reached even when the split renders again before the release: here a share saved
+      // in another window arrives mid-drag. The release still saves the dragged share.
+      if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+      const mouse = (type: string, { x, y }: { x: number; y: number }, extra = {}) =>
+        win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
+      const from = await js<{ x: number; y: number; width: number }>(
+        `(()=>{const h=${handle};const r=h.getBoundingClientRect();return {x:r.left+r.width/2,y:Math.min(r.bottom,innerHeight)-40,width:Number(h.getAttribute('aria-valuenow'))}})()`
+      );
+      const to = { x: from.x - 120, y: from.y };
+      assert.equal(await js(`document.elementFromPoint(${from.x},${from.y})===${handle}`), true);
+      await mouse('mouseMoved', from, { button: 'none' });
+      await mouse('mousePressed', from, { clickCount: 1, buttons: 1 });
+      await mouse('mouseMoved', to, { buttons: 1 });
+      await wait("document.documentElement.hasAttribute('data-panel-resizing')");
+      await js(
+        "window.dispatchEvent(new StorageEvent('storage',{key:'gnosis-explanation-split:v1',newValue:'0.65'}))"
+      );
+      await wait("document.querySelector('.explanation-split').style.getPropertyValue('--explanation-text-share')==='0.65'");
+      await mouse('mouseReleased', to, { clickCount: 1 });
+      await wait("!document.documentElement.hasAttribute('data-panel-resizing')");
+      await wait(`${savedShare}!==null&&Number(${savedShare})<${widened}`);
+      const dragged = Number(await js<string>(savedShare));
+      await wait(proseFits(String(dragged)));
+      assert.ok(
+        Math.abs(Number(await js<string>(`${handle}.getAttribute('aria-valuenow')`)) - (from.width - 120)) <= 2,
+        'The release saves the dragged width, not the share that arrived mid-drag'
+      );
+      // Back to the widened split for the checks below.
+      await pressSplit('Enter');
+      await wait(`${savedShare}===null`);
+      await pressSplit('ArrowRight', true);
+      await wait(`Number(${savedShare})===${widened}`);
+    }
     await capture('split-widened');
     win.setContentSize(640, 800);
     await js(`window.selectOption('[aria-label="Explanation section"]','2')`);
@@ -662,6 +696,33 @@ void app.whenReady().then(async () => {
       `${boxes}.every(i=>!i.checked)&&${viewedCount}===${countUnmarked}&&document.querySelector('[aria-label="Explanation section"]').value==='1'`
     );
     await waitSettled(win.webContents, 'explanation-navigation');
+    {
+      // V marks the section being read, not the one focus stayed in: focus does not follow a scroll. It works from a
+      // focused checkbox too, which keeps focus after a click.
+      const sectionValue = `document.querySelector('[aria-label="Explanation section"]').value`;
+      const boxes2 = `[...document.querySelectorAll('[data-explanation-section="2"] .review-file-viewed input')]`;
+      const countBeforeKey = await js<number>(viewedCount);
+      const unviewed2 = await js<number>(
+        `new Set(${boxes2}.filter(i=>!i.checked).map(i=>i.closest('.review-file-group').dataset.filePath)).size`
+      );
+      assert.ok(unviewed2 > 0, 'Section 2 has unviewed files');
+      await js(`document.querySelector('${sectionBox} input').focus({preventScroll:true})`);
+      await js(
+        `(()=>{const doc=document.querySelector('.explanation-document');const s=document.querySelector('[data-explanation-section="2"]');doc.scrollTop+=s.getBoundingClientRect().top-doc.getBoundingClientRect().top})()`
+      );
+      await wait(`${sectionValue}==='2'`);
+      assert.equal(await js(`document.activeElement===document.querySelector('${sectionBox} input')`), true);
+      await js(
+        "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'v',bubbles:true,cancelable:true}))"
+      );
+      await wait(
+        `${boxes2}.every(i=>i.checked)&&${boxes}.every(i=>!i.checked)&&${viewedCount}===${countBeforeKey + unviewed2}&&${sectionValue}==='3'`
+      );
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await pressDocument('V', true);
+      await wait(`${viewedCount}===${countBeforeKey}&&${sectionValue}==='2'&&${boxes}.every(i=>!i.checked)`);
+      await waitSettled(win.webContents, 'explanation-navigation');
+    }
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
     // A focused picker owns typing and navigation; underlying review shortcuts stay idle.
     for (const key of ['j', 'k', 'ArrowLeft', 'ArrowRight']) {

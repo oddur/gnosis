@@ -11,7 +11,9 @@ import {
   clampShare,
   parseTextShare,
   readTextShare,
+  saveTextShare,
   shareFromWidth,
+  subscribeTextShare,
   textWidth,
   textWidthBounds,
   writeTextShare,
@@ -88,4 +90,41 @@ void test('the saved share reads back clamped, and a reset forgets it', () => {
   };
   assert.equal(readTextShare(broken), DEFAULT_TEXT_SHARE);
   assert.doesNotThrow(() => writeTextShare(0.5, broken));
+});
+
+void test('every split follows a saved share: from this window, and from another through the storage event', () => {
+  const store = new Map<string, string>();
+  const storage = {
+    setItem: (key: string, value: string) => void store.set(key, value),
+    removeItem: (key: string) => void store.delete(key),
+  };
+  const globals = globalThis as { window?: EventTarget };
+  const hadWindow = 'window' in globals;
+  const previous = globals.window;
+  globals.window = new EventTarget();
+  try {
+    const heard: number[][] = [[], []];
+    const stop = heard.map((list) => subscribeTextShare((share) => list.push(share)));
+    saveTextShare(0.55, storage);
+    assert.equal(store.get(EXPLANATION_SPLIT_KEY), '0.55');
+    saveTextShare(undefined, storage);
+    assert.equal(store.has(EXPLANATION_SPLIT_KEY), false);
+    const storageEvent = (key: string | null, newValue: string | null) =>
+      Object.assign(new Event('storage'), { key, newValue });
+    globals.window.dispatchEvent(storageEvent(EXPLANATION_SPLIT_KEY, '0.6'));
+    globals.window.dispatchEvent(storageEvent('another-key', '0.3'));
+    // Storage cleared in another window: back to the default.
+    globals.window.dispatchEvent(storageEvent(null, null));
+    for (const list of heard) assert.deepEqual(list, [0.55, DEFAULT_TEXT_SHARE, 0.6, DEFAULT_TEXT_SHARE]);
+    // A split that left hears nothing more; the last one to leave stops listening to storage.
+    stop[0]();
+    saveTextShare(0.3, storage);
+    stop[1]();
+    globals.window.dispatchEvent(storageEvent(EXPLANATION_SPLIT_KEY, '0.65'));
+    assert.deepEqual(heard[0], [0.55, DEFAULT_TEXT_SHARE, 0.6, DEFAULT_TEXT_SHARE]);
+    assert.deepEqual(heard[1], [0.55, DEFAULT_TEXT_SHARE, 0.6, DEFAULT_TEXT_SHARE, 0.3]);
+  } finally {
+    if (hadWindow) globals.window = previous;
+    else delete globals.window;
+  }
 });

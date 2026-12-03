@@ -90,3 +90,34 @@ export function revertSectionChange(change: SectionChange, seen: ReadonlySet<str
 /** Whether a change did anything. */
 export const sectionChanged = (change: SectionChange) =>
   change.added.length > 0 || change.removed.length > 0 || change.viewed.size > 0;
+
+/**
+ * Whether the marks are still what a change set: every unit it saw still seen, every unit it unsaw still unseen, and
+ * every file it marked still marked so. A file changed by hand since then fails it, and Shift+V leaves it alone rather
+ * than undo the hand change too.
+ */
+export function sectionChangeIntact(
+  change: SectionChange,
+  seen: ReadonlySet<string>,
+  viewed: (filePath: string) => boolean
+): boolean {
+  return (
+    change.added.every((unit) => seen.has(unit)) &&
+    change.removed.every((unit) => !seen.has(unit)) &&
+    [...change.viewed].every(([path, value]) => viewed(path) === value)
+  );
+}
+
+/**
+ * The section V marks: the one being read. Focus does not follow the scroll, so a section that holds focus counts only
+ * when it is the one being read, or when it is on screen below it with the document scrolled to its end (a short last
+ * section never reaches the reading line).
+ */
+export function sectionForViewedKey(
+  reading: number,
+  focused: { section: number; visible: boolean } | undefined,
+  atEnd: boolean
+): number {
+  if (focused && focused.visible && focused.section > reading && atEnd) return focused.section;
+  return reading;
+}

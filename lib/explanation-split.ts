@@ -85,3 +85,35 @@ export function writeTextShare(share: number | undefined, storage?: Pick<Storage
     /* Optional: the default split still works. */
   }
 }
+
+/**
+ * Every open Explanation follows the saved share: a split in this window hears a save here at once, and one in
+ * another window hears it through the `storage` event. A split that follows the latest share never writes a stale one.
+ */
+type ShareListener = (share: number) => void;
+const shareListeners = new Set<ShareListener>();
+
+function emitTextShare(share: number) {
+  for (const listener of [...shareListeners]) listener(share);
+}
+
+function onShareStorage(event: StorageEvent) {
+  // A null key is storage cleared.
+  if (event.key === EXPLANATION_SPLIT_KEY || event.key === null) emitTextShare(parseTextShare(event.newValue));
+}
+
+export function subscribeTextShare(listener: ShareListener): () => void {
+  shareListeners.add(listener);
+  const target = typeof window === 'undefined' ? undefined : window;
+  if (shareListeners.size === 1) target?.addEventListener('storage', onShareStorage);
+  return () => {
+    if (!shareListeners.delete(listener)) return;
+    if (shareListeners.size === 0) target?.removeEventListener('storage', onShareStorage);
+  };
+}
+
+/** Keeps a share (or forgets it on reset) and tells every split in this window. */
+export function saveTextShare(share: number | undefined, storage?: Pick<Storage, 'setItem' | 'removeItem'>) {
+  writeTextShare(share, storage);
+  emitTextShare(share === undefined ? DEFAULT_TEXT_SHARE : clampShare(share));
+}
