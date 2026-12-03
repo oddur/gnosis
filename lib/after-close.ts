@@ -47,3 +47,13 @@ export function commandRunner(input: {
     input.close();
   };
 }
+
+/**
+ * Whether a closed palette may hand focus back to its opener. Radix calls the close hand-back in a timer after the
+ * dialog has unmounted, so the reader may already have moved on: clicked another control, or opened a picker that
+ * focused its search field. Focus is handed back only while nothing holds it (it fell to the page with the dialog),
+ * never taken from where it went since.
+ */
+export function focusUnclaimed(doc: { activeElement: Element | null; body: Element | null }) {
+  return !doc.activeElement || doc.activeElement === doc.body;
+}

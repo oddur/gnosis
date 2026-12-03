@@ -25,7 +25,7 @@ import {
   type PrPeopleEdit,
 } from '../lib/pr-people';
 import type { PrMetadata } from '../lib/types';
-import { commandRunner, createAfterClose } from '../lib/after-close';
+import { commandRunner, createAfterClose, focusUnclaimed } from '../lib/after-close';
 import { waitUntil } from './wait-until';
 
 const url = 'https://github.com/klang/engine/pull/7';
@@ -793,6 +793,14 @@ void test('a palette command runs once after close, never after a later opening,
   after.set(() => Promise.reject(new Error('Picker unavailable')));
   await after.run();
   assert.deepEqual(reports, ['Picker unavailable']);
+});
+
+void test('a closed palette hands focus back only while nothing holds it, never from a picker opened since', () => {
+  const body = { id: 'body' } as unknown as Element;
+  const pickerInput = { id: 'assignees-search' } as unknown as Element;
+  assert.equal(focusUnclaimed({ activeElement: body, body }), true, 'Focus fell to the page with the dialog');
+  assert.equal(focusUnclaimed({ activeElement: null, body }), true);
+  assert.equal(focusUnclaimed({ activeElement: pickerInput, body }), false, 'Another picker took focus after the close');
 });
 
 void test('both detail views show a milestone due date through the date-only formatter', async () => {

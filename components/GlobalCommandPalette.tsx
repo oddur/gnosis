@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { Command, CommandInput, CommandList, CommandGroup, CommandItem } from './ui/command';
 import { toast } from './ui/toast';
-import { commandRunner, createAfterClose } from '../lib/after-close';
+import { commandRunner, createAfterClose, focusUnclaimed } from '../lib/after-close';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
 import type { AppCommand } from '../lib/command-center';
@@ -275,7 +275,10 @@ export function GlobalCommandPalette({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          // Radix calls this in a timer after the dialog unmounts: by then the reader may have opened something else
+          // (a people picker focuses its search field). Focus goes back only while nothing holds it.
           if (
+            focusUnclaimed(document) &&
             !document.querySelector('[role=dialog][data-state=open]') &&
             opener.current?.isConnected &&
             !opener.current.closest('[hidden]')
