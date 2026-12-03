@@ -781,18 +781,46 @@ void test('forgetting access sends the next read to GitHub, as after a merge or 
 void test('a palette command runs once after close, never after a later opening, and reports failures', async () => {
   const reports: string[] = [];
   const after = createAfterClose((message) => reports.push(message));
+  const dialog = {};
   let runs = 0;
-  after.set(() => void runs++);
-  after.clear();
-  await after.run();
-  assert.equal(runs, 0, 'Opening again drops the stale command');
-  after.set(() => void runs++);
-  await after.run();
-  await after.run();
+  after.set(dialog, () => void runs++);
+  after.clear(dialog);
+  await after.run(dialog);
+  assert.equal(runs, 0, 'Opening the same dialog again drops the stale command');
+  after.set(dialog, () => void runs++);
+  await after.run(dialog);
+  await after.run(dialog);
   assert.equal(runs, 1);
-  after.set(() => Promise.reject(new Error('Picker unavailable')));
-  await after.run();
+  after.set(dialog, () => Promise.reject(new Error('Picker unavailable')));
+  await after.run(dialog);
   assert.deepEqual(reports, ['Picker unavailable']);
+  await after.run(null);
+});
+
+void test('a late focus hand-back runs its own command, never one from a later opening', async () => {
+  const after = createAfterClose(() => undefined);
+  const ran: string[] = [];
+  // Opening 1 picks "edit labels" and closes; its element unmounts, and Radix's timer for it has not fired yet.
+  const first = {};
+  after.clear(first);
+  after.set(first, () => void ran.push('labels'));
+  // The palette opens again in a new element before that timer: opening must not drop the closed command.
+  const second = {};
+  after.clear(second);
+  await after.run(first);
+  assert.deepEqual(ran, ['labels'], 'The late timer runs its own command');
+  // Opening 2 picks "edit assignees"; a late or repeated hand-back for opening 1 never runs it.
+  after.set(second, () => void ran.push('assignees'));
+  await after.run(first);
+  assert.deepEqual(ran, ['labels']);
+  await after.run(second);
+  assert.deepEqual(ran, ['labels', 'assignees']);
+  // Both timers late, in close order: each runs its own.
+  after.set(first, () => void ran.push('one'));
+  after.set(second, () => void ran.push('two'));
+  await after.run(first);
+  await after.run(second);
+  assert.deepEqual(ran.slice(2), ['one', 'two']);
 });
 
 void test('a closed palette hands focus back only while nothing holds it, never from a picker opened since', () => {

@@ -86,15 +86,21 @@ export function GlobalCommandPalette({
     () => createAfterClose((message) => toast.add({ title: 'Command failed', description: message, type: 'error' })),
     []
   );
+  /** The open dialog element: the after-close command belongs to it, so a late close of an earlier one never runs it. */
+  const content = useRef<HTMLDivElement>(null);
   const runCommand = commandRunner({
     busy: () => actionPending.current,
     run: (perform) => void run(perform),
-    afterClose,
+    afterClose: {
+      set: (perform) => {
+        if (content.current) afterClose.set(content.current, perform);
+      },
+    },
     close: onClose,
   });
-  // A command left from an earlier opening never runs on a later close.
+  // A command left from an earlier opening of this element never runs on a later close.
   useEffect(() => {
-    if (open) afterClose.clear();
+    if (open && content.current) afterClose.clear(content.current);
   }, [open, afterClose]);
   const remoteInFlight = useRef(false);
   const sequence = useRef(0),
@@ -267,6 +273,7 @@ export function GlobalCommandPalette({
       }}
     >
       <DialogContent
+        ref={content}
         className="global-command-dialog command-palette"
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
@@ -284,7 +291,8 @@ export function GlobalCommandPalette({
             !opener.current.closest('[hidden]')
           )
             opener.current.focus();
-          void afterClose.run();
+          // The element that closed: its own command runs, never one chosen in a later opening.
+          void afterClose.run(event.currentTarget);
         }}
       >
         <DialogTitle className="sr-only">Search and navigate Gnosis</DialogTitle>

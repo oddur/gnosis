@@ -1,22 +1,27 @@
 /**
- * A command the palette runs once it has closed and handed focus back (`AppCommand.afterClose`). Opening the palette
- * again drops a command left from an earlier opening, so it never runs on a later close; a failure is reported, since
- * the palette's own error line is gone by then.
+ * A command the palette runs once it has closed and handed focus back (`AppCommand.afterClose`). Each command belongs
+ * to the dialog element it was chosen in. Radix hands focus back in a timer after that element unmounts, so the palette
+ * can open again (a new element) before the timer fires: the late timer then runs its own command, and a later close
+ * runs only the command chosen in its own opening. Opening again while the old element is still on its way out (the
+ * same element) drops the command left from that opening, so it never runs on a later close. A failure is reported,
+ * since the palette's own error line is gone by then.
  */
 export function createAfterClose(report: (message: string) => void) {
-  let pending: (() => void | Promise<void>) | null = null;
+  const pending = new WeakMap<object, () => void | Promise<void>>();
   return {
-    set(perform: () => void | Promise<void>) {
-      pending = perform;
+    /** A command chosen in the dialog `owner`, to run once it has closed. */
+    set(owner: object, perform: () => void | Promise<void>) {
+      pending.set(owner, perform);
     },
-    /** The palette opened. */
-    clear() {
-      pending = null;
+    /** The palette opened in `owner`: a command chosen in an earlier opening of the same element is dropped. */
+    clear(owner: object) {
+      pending.delete(owner);
     },
-    /** The palette closed and focus is back. Resolves once the command has finished or failed. */
-    async run() {
-      const next = pending;
-      pending = null;
+    /** `owner` closed and focus is back. Runs its command only. Resolves once that has finished or failed. */
+    async run(owner: object | null) {
+      if (!owner) return;
+      const next = pending.get(owner);
+      pending.delete(owner);
       if (!next) return;
       try {
         await next();
@@ -34,7 +39,8 @@ export function createAfterClose(report: (message: string) => void) {
 export function commandRunner(input: {
   busy: () => boolean;
   run: (perform: () => void | Promise<void>) => void;
-  afterClose: Pick<ReturnType<typeof createAfterClose>, 'set'>;
+  /** Keeps a command for after the close (`createAfterClose().set`, bound to the open dialog). */
+  afterClose: { set: (perform: () => void | Promise<void>) => void };
   close: () => void;
 }) {
   return (command: { perform: () => void | Promise<void>; afterClose?: boolean }) => {
