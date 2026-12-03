@@ -1,7 +1,7 @@
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { memo, useImperativeHandle, useLayoutEffect, useRef, useState, useCallback, type ReactNode, type Ref } from 'react';
 import type { PrChangeFile } from '../lib/pr-changes';
-import { registerSettled, useVirtualizerSettled } from '../lib/test-settled';
+import { noteLayout, registerSettled, useVirtualizerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import { captureDiffLineAnchor, diffLineAnchorTop, diffLineOffsetInRow, followScrollAnchor, readerLineCorrection, type DiffLineAnchor } from '../lib/diff-layout';
 import { streamHolds } from '../lib/jump-retry';
@@ -191,6 +191,7 @@ export function CommitDiffStream({
       if (!shift) return;
       el.scrollTop += shift;
       corrected = el.scrollTop;
+      noteLayout({ kind: 'reader-line', where: 'changes', scrollTop: Math.round(el.scrollTop), shift: Math.round(shift), detail: reader.key });
     });
     rowObserver.current = {
       observe() {

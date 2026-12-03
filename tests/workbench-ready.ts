@@ -71,8 +71,30 @@ export async function waitDiffLayout(
 ): Promise<boolean> {
   const reasons = diffLayoutExpression(keys, required);
   if ((await timedJs(contents, reasons, pollLimitMs)) === true) return false;
-  await waitFor(contents, `${reasons}===true`, { timeoutMs, label: `the diff layout to settle (${keys.join(', ')})`, dump: reasons });
+  await waitFor(contents, `${reasons}===true`, {
+    timeoutMs,
+    label: `the diff layout to settle (${keys.join(', ')})`,
+    dump: `{reasons:${reasons},history:${diffLayoutHistoryExpression(keys)}}`,
+  });
   return true;
+}
+
+/**
+ * A page expression for a timeout dump: for each key, whether it is settled now, since how long its answer has been
+ * the same, how often the answer changed and its last few answers (lib/test-settled.ts records them as the checks
+ * read them); the diff scrollers' places; and the last scroll positions and reader-line corrections, newest last.
+ * Times are milliseconds before the dump. Read it to tell a key that never settled from one that keeps flipping, and
+ * a scroll that keeps moving from one at rest.
+ */
+export function diffLayoutHistoryExpression(keys: readonly string[] = DIFF_LAYOUT_KEYS): string {
+  return `(()=>{const r=window.__gnosisSettled;if(!r)return 'no settled registry';const now=performance.now();
+    const ago=t=>Math.round(now-t)+'ms ago';const short=v=>v===true?'settled':String(v).slice(0,600);
+    const keys=Object.fromEntries(${JSON.stringify(keys)}.map(k=>{const s=r.states?.get(k);
+      return [k,s?{now:short(s.value),since:ago(s.since),changes:s.changes,recent:s.recent.map(e=>[ago(e.at),short(e.value)])}:(r.checks.get(k)?.size?'never read':'nothing registered')]}));
+    const scrollers=[...document.querySelectorAll('.commit-diff-stream, .explanation-document, [data-diff-scroller]')].filter(e=>e.checkVisibility()&&e.clientHeight>0)
+      .map(e=>{const b=e.getBoundingClientRect();return {name:e.className.split(' ').slice(0,2).join('.'),scrollTop:Math.round(e.scrollTop),scrollHeight:e.scrollHeight,clientHeight:e.clientHeight,box:[Math.round(b.top),Math.round(b.bottom)],innerHeight}});
+    const log=(r.log??[]).slice(-30).map(n=>({ago:ago(n.at),...n,at:undefined}));
+    return {keys,scrollers,log,visibility:document.visibilityState,focused:document.hasFocus()}})()`;
 }
 
 const loadTimeoutMs = 60_000;

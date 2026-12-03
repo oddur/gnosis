@@ -290,6 +290,11 @@ void test("heightsUnsettled: settled once the parts near the view are drawn, uns
   assert.equal(heightsUnsettled(view, [part('empty', 200, 0, { width: 0, delivered: undefined })]), undefined);
   // A change under half a pixel is rounding, not a resize.
   assert.equal(heightsUnsettled(view, [part('a', 0, 400.3, { delivered: 400 })]), undefined);
+  // The reason names the first part with its detail, and counts the others.
+  assert.equal(
+    heightsUnsettled(view, [part('a', 0, 400, { delivered: undefined, detail: () => 'at 0..400' }), part('b', 400, 400, { drawing: true }), part('c', 800, 400, { drawing: true })]),
+    'a has not had its first resize delivered yet [at 0..400] (and 2 more parts not settled)'
+  );
 });
 
 void test('readerLineCorrection scrolls by how far the reader’s line moved inside its row, unless the position is held', async () => {

@@ -50,6 +50,8 @@ export interface HeightPart {
   /** Its height now, and the height a ResizeObserver last delivered for it (undefined: none delivered yet). */
   height: number;
   delivered: number | undefined;
+  /** Where it is and what clips it, for the reason. Read only for the part the reason names. */
+  detail?: () => string;
 }
 
 /** Whether `part` is within a viewport above or below `view`: the parts the key waits for. */
@@ -60,17 +62,54 @@ export function nearView(view: { top: number; bottom: number }, part: { top: num
 
 /** Why the parts near `view` have not taken their real heights, or undefined when they have. */
 export function heightsUnsettled(view: { top: number; bottom: number }, parts: Iterable<HeightPart>): string | undefined {
+  let first: string | undefined;
+  let more = 0;
   for (const part of parts) {
-    // No box: nothing to lay out, and ResizeObserver says nothing about it.
-    if (!part.rendered || (part.width === 0 && part.height === 0) || !nearView(view, part)) continue;
-    if (part.delivered === undefined) return `${part.name} has not had its first resize delivered yet`;
-    if (Math.abs(part.height - part.delivered) >= 0.5)
-      return `${part.name} is ${Math.round(part.height)}px tall, and the resize from ${Math.round(part.delivered)}px is not delivered yet`;
-    if (part.drawing) return `${part.name} has not drawn its diff yet`;
-    if (part.skipped && part.bottom > view.top && part.top < view.bottom)
-      return `${part.name} is on screen with its contents still skipped (its placeholder height)`;
+    const reason = partUnsettled(view, part);
+    if (!reason) continue;
+    if (first === undefined) first = part.detail ? `${reason} [${part.detail()}]` : reason;
+    else more++;
   }
+  return first === undefined || !more ? first : `${first} (and ${more} more part${more === 1 ? '' : 's'} not settled)`;
+}
+
+function partUnsettled(view: { top: number; bottom: number }, part: HeightPart): string | undefined {
+  // No box: nothing to lay out, and ResizeObserver says nothing about it.
+  if (!part.rendered || (part.width === 0 && part.height === 0) || !nearView(view, part)) return undefined;
+  if (part.delivered === undefined) return `${part.name} has not had its first resize delivered yet`;
+  if (Math.abs(part.height - part.delivered) >= 0.5)
+    return `${part.name} is ${Math.round(part.height)}px tall, and the resize from ${Math.round(part.delivered)}px is not delivered yet`;
+  if (part.drawing) return `${part.name} has not drawn its diff yet`;
+  if (part.skipped && part.bottom > view.top && part.top < view.bottom)
+    return `${part.name} is on screen with its contents still skipped (its placeholder height)`;
   return undefined;
+}
+
+const span = (rect: { top: number; bottom: number }) => `${Math.round(rect.top)}..${Math.round(rect.bottom)}`;
+
+/**
+ * For a reason: the part's place against the view, which of its children content-visibility skips, and the ancestors
+ * up to the scroller that clip it, stick, or skip their contents, with their places. Content-visibility decides what is
+ * on screen from what those clip, not from the scroller's box alone.
+ */
+function describePart(element: Element, scroller: Element, view: { top: number; bottom: number }) {
+  const out = [`at ${span(element.getBoundingClientRect())} in view ${span(view)}`, `content-visibility ${getComputedStyle(element).contentVisibility}`];
+  const skipped = [...element.children].filter((child) => child.checkVisibility() && !child.checkVisibility({ contentVisibilityAuto: true }));
+  if (skipped.length) out.push(`skipped children ${skipped.slice(0, 3).map(partName).join(', ')}${skipped.length > 3 ? ` and ${skipped.length - 3} more` : ''}`);
+  const ancestors: string[] = [];
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    const marks = [
+      style.overflowX !== 'visible' || style.overflowY !== 'visible' ? `overflow ${style.overflowX}/${style.overflowY}` : '',
+      /paint|strict|content/.test(style.contain) ? `contain ${style.contain}` : '',
+      style.contentVisibility !== 'visible' ? `content-visibility ${style.contentVisibility}` : '',
+      style.position === 'sticky' || style.position === 'fixed' ? style.position : '',
+    ].filter(Boolean);
+    if (marks.length) ancestors.push(`${partName(parent)} ${span(parent.getBoundingClientRect())} ${marks.join(' ')}`);
+    if (parent === scroller) break;
+  }
+  if (ancestors.length) out.push(`ancestors: ${ancestors.join('; ')}`);
+  return out.join(', ');
 }
 
 function partName(element: Element) {
@@ -146,10 +185,11 @@ export function diffHeightsSettled(): true | string {
         drawing: drawing(element),
         height: rect.height,
         delivered: deliveredHeight(element),
+        detail: () => describePart(element, scroller, view),
       });
     }
     const unsettled = heightsUnsettled(view, parts);
-    if (unsettled && !reason) reason = `${partName(scroller)}: ${unsettled}`;
+    if (unsettled && !reason) reason = `${partName(scroller)} (scrollTop ${Math.round(scroller.scrollTop)} of ${scroller.scrollHeight}): ${unsettled}`;
   }
   // Parts that left the views are observed again, from their first delivery, when they come back.
   for (const element of observed)
