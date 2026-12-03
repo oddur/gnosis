@@ -367,8 +367,23 @@ void app.whenReady().then(async () => {
     await js(`${select}.focus()`);
     key('H');
     await wait(`${select}.value === 'conflicts'`);
-    await wait("/Checking merge state for \\d+ PRs?…/.test(document.querySelector('.queue-merge-status')?.textContent ?? '')");
+    // GitHub's answers are held (window.mergeGate, tests/fixtures/workbench.tsx): the loading line shows until they come.
+    const mergeState =
+      "JSON.stringify({status: document.querySelector('.queue-merge-status')?.textContent ?? null, held: window.mergeGate.held(), heldUrls: window.mergeGate.heldUrls(), calls: window.mergeCalls.map(call => ({urls: call.urls, options: Object.keys(call.options ?? {})}))})";
+    try {
+      await wait(`/Checking merge state for \\d+ PRs?…/.test(document.querySelector('.queue-merge-status')?.textContent ?? '') && window.mergeGate.held() > 0`);
+    } catch (error) {
+      throw new Error(`${(error as Error).message}\nmerge state: ${await js<string>(mergeState)}`);
+    }
     await capture('merge-loading');
+    await js('window.mergeGate.release()');
+    // The filter reads the merge state of a stack member (#121), which has no row of its own: the read may have been
+    // asked for before H and joined by the filter, so any read counts, once the answers are let through.
+    try {
+      await wait("window.mergeCalls.some(call => call.urls.some(url => url.endsWith('/121')))");
+    } catch (error) {
+      throw new Error(`${(error as Error).message}\nmerge state: ${await js<string>(mergeState)}`);
+    }
     key('Escape');
     await slowWait("document.querySelectorAll('.queue-item').length === 2");
     assert.deepEqual(
@@ -395,7 +410,11 @@ void app.whenReady().then(async () => {
     await js("(()=>{const e=document.querySelector('.view-name-form input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Conflicts');e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));})()");
     await js("document.querySelector('.view-name-form').requestSubmit()");
     await wait("document.querySelector('.queue-toolbar h1')?.textContent === 'Conflicts'");
+    await js('window.__beforeReload = true');
     win.reload();
+    // The fresh page holds GitHub's answers again: let them through.
+    await slowWait('!window.__beforeReload && !!window.mergeGate');
+    await js('window.mergeGate.release()');
     await slowWait("document.querySelector('.queue-toolbar h1')?.textContent === 'Conflicts' && !!document.querySelector('[aria-label=\"Remove Merge conflicts filter\"]')");
     await slowWait("document.querySelectorAll('.queue-item').length === 2");
     // Keyboard removal of the chip restores the whole queue and hides the status line.

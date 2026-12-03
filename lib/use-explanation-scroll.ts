@@ -195,10 +195,17 @@ export function useExplanationScroll(key: string, active = true) {
     const file = anchor.filePath ? anchorElement(element, anchor) : undefined;
     const line = file ? captureDiffLineAnchor(file, element.getBoundingClientRect().top) : undefined;
     stopRestore.current?.();
-    const stop = followScrollAnchor(element, () => {
-      const target = line && anchorElement(element, anchor);
-      return (target && diffLineAnchorTop(element, target, line)) ?? explanationAnchorTop(element, anchor);
-    });
+    // It ends once the layout has come to rest (followScrollAnchor's untilSettled), so the 'explanation-scroll'
+    // settled key follows the layout, not a fixed window.
+    const stop = followScrollAnchor(
+      element,
+      () => {
+        const target = line && anchorElement(element, anchor);
+        return (target && diffLineAnchorTop(element, target, line)) ?? explanationAnchorTop(element, anchor);
+      },
+      undefined,
+      { untilSettled: true }
+    );
     const cancel = () => {
       stop();
       if (stopRestore.current === cancel) stopRestore.current = undefined;

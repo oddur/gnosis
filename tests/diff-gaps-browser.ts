@@ -457,6 +457,7 @@ void app.whenReady().then(async () => {
       await startTrace();
       await js(`(async()=>{const s=document.querySelector('.commit-diff-stream');
         const end=()=>${huge}.getBoundingClientRect().bottom-s.getBoundingClientRect().top+s.scrollTop-s.clientHeight;
+        // timing-ok: measure (a timed scroll through the file, a step a frame; it ends where the scroller can go no further)
         while(s.scrollTop<end()-1){const before=s.scrollTop;s.scrollTop=Math.min(end(),s.scrollTop+600);await ${frames};if(s.scrollTop===before)break}})()`);
       const duration = await js<number>('performance.now()-window.__t0');
       await quiet();

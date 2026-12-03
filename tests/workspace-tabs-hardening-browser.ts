@@ -113,6 +113,7 @@ void app.whenReady().then(async () => {
       window.tabProfile.commits=0;window.tabProfile.duration=0;
       const list=${root}.querySelector('.queue-list');
       const start=performance.now();
+      // timing-ok: measure (a scroll benchmark, one scroll a frame)
       for(let i=0;i<50;i++){list.scrollTop=i%2?20:80;list.dispatchEvent(new Event('scroll',{bubbles:true}));await new Promise(requestAnimationFrame);}
       return {...window.tabProfile,elapsed:performance.now()-start};
     })()`);

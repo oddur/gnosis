@@ -18,9 +18,40 @@ const CLASSIC_HEADER = `<div class="gh-header"><div class="gh-header-actions"><b
 
 type Win = OpenInGnosisOptions['win'];
 
+/**
+ * The page's timers on a test clock: `advance(ms)` delivers pending DOM mutations and promise callbacks, then runs
+ * every timer due within `ms`, in order, with the same deliveries after each. No real time passes.
+ */
+function fakeTimers(win: Win) {
+  let now = 0;
+  let next = 0;
+  const timers = new Map<number, { at: number; run: () => void }>();
+  win.setTimeout = ((run: () => void, ms = 0) => {
+    timers.set(++next, { at: now + ms, run });
+    return next;
+  }) as unknown as Win['setTimeout'];
+  win.clearTimeout = ((id: number) => void timers.delete(id)) as unknown as Win['clearTimeout'];
+  // Mutation records and promise callbacks are microtasks: a turn of the event loop has delivered them.
+  const deliver = () => new Promise((resolve) => setImmediate(resolve));
+  return async (ms = 0) => {
+    await deliver();
+    const until = now + ms;
+    for (;;) {
+      const due = [...timers].filter(([, timer]) => timer.at <= until).sort(([, a], [, b]) => a.at - b.at)[0];
+      if (!due) break;
+      timers.delete(due[0]);
+      now = due[1].at;
+      due[1].run();
+      await deliver();
+    }
+    now = until;
+  };
+}
+
 function setup(url: string, body: string) {
   const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, { url, pretendToBeVisual: true });
   const win = dom.window as unknown as Win;
+  const advance = fakeTimers(win);
   const opened: string[] = [];
   let dismissed = false;
   const dismissals: boolean[] = [];
@@ -42,7 +73,16 @@ function setup(url: string, body: string) {
     isVisible: (element) => !element.closest('[hidden]'),
     onSupportChange: (supported) => support.push(supported),
   };
-  return { dom, win, opened, options, support, dismissals, setDismissed: (value: boolean) => (dismissed = value) };
+  return {
+    dom,
+    win,
+    opened,
+    options,
+    support,
+    dismissals,
+    advance,
+    setDismissed: (value: boolean) => (dismissed = value),
+  };
 }
 
 function hosts(win: Win): HTMLElement[] {
@@ -60,8 +100,6 @@ function hint(win: Win): HTMLElement {
   assert.ok(found, 'hint element is present');
   return found;
 }
-
-const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
 
 void test('injects one accessible button into the React page header actions', () => {
   const { win, options, support } = setup(PR, REACT_HEADER);
@@ -134,7 +172,10 @@ void test('a click opens gnosis://open with the URL as it is at click time', () 
 });
 
 void test('follows client-side navigation: Turbo, history and DOM replacement', async () => {
-  const { win, options, opened, support } = setup('https://github.com/oddur/gnosis/pulls', '<main>list</main>');
+  const { win, options, opened, support, advance } = setup(
+    'https://github.com/oddur/gnosis/pulls',
+    '<main>list</main>'
+  );
   const running = startOpenInGnosis(options);
   assert.equal(hosts(win).length, 0);
 
@@ -142,14 +183,13 @@ void test('follows client-side navigation: Turbo, history and DOM replacement', 
   win.history.pushState({}, '', '/oddur/gnosis/pull/160');
   win.document.body.innerHTML = REACT_HEADER;
   win.document.dispatchEvent(new win.Event('turbo:load'));
-  await tick();
+  await advance();
   assert.equal(hosts(win).length, 1);
   assert.equal(hosts(win)[0].parentElement?.getAttribute('data-component'), 'PH_Actions');
 
   // React re-renders the header and drops the button: the observer puts it back, once.
   win.document.body.innerHTML = `<section>${REACT_HEADER}</section>`;
-  await tick();
-  await tick();
+  await advance();
   assert.equal(hosts(win).length, 1);
   assert.ok(hosts(win)[0].isConnected);
 
@@ -157,38 +197,37 @@ void test('follows client-side navigation: Turbo, history and DOM replacement', 
   win.history.pushState({}, '', '/oddur/gnosis/commit/e49f59e');
   win.document.body.innerHTML = '<main>loading</main>';
   win.dispatchEvent(new win.PopStateEvent('popstate'));
-  await tick();
+  await advance();
   assert.equal(hosts(win)[0].getAttribute('data-placement'), 'floating');
   win.document.querySelector('main')?.insertAdjacentHTML('beforeend', REACT_HEADER);
-  await tick();
-  await tick();
+  await advance();
   assert.equal(hosts(win).length, 1);
   assert.equal(hosts(win)[0].getAttribute('data-placement'), 'inline');
 
   // Leaving for an unsupported page removes it.
   win.history.pushState({}, '', '/oddur/gnosis/issues/310');
   win.document.dispatchEvent(new win.Event('turbo:load'));
-  await tick();
+  await advance();
   assert.equal(hosts(win).length, 0);
   assert.deepEqual(support, [false, true, false]);
 
   running.disconnect();
   win.history.pushState({}, '', '/oddur/gnosis/pull/161');
   win.document.dispatchEvent(new win.Event('turbo:load'));
-  await tick();
+  await advance();
   assert.equal(hosts(win).length, 0);
   assert.deepEqual(opened, []);
 });
 
 void test('shows a dismissible hint when the page keeps focus after a click', async () => {
-  const { win, options, dismissals } = setup(PR, REACT_HEADER);
+  const { win, options, dismissals, advance } = setup(PR, REACT_HEADER);
   const controller = createOpenInGnosis(options);
   controller.sync();
   const open = button(win);
   open.focus();
   open.click();
   assert.ok(hint(win).hasAttribute('hidden'));
-  await tick(40);
+  await advance(20);
   const shown = hint(win);
   assert.ok(!shown.hasAttribute('hidden'));
   assert.equal(shown.getAttribute('role'), 'status');
@@ -206,7 +245,7 @@ void test('shows a dismissible hint when the page keeps focus after a click', as
   // Remembered: the next failed click shows nothing.
   open.focus();
   open.click();
-  await tick(40);
+  await advance(20);
   assert.ok(hint(win).hasAttribute('hidden'));
 });
 
@@ -217,7 +256,7 @@ void test('no hint when the app takes focus or the user navigates away', async (
   button(blurred.win).focus();
   button(blurred.win).click();
   blurred.win.dispatchEvent(new blurred.win.Event('blur'));
-  await tick(40);
+  await blurred.advance(20);
   assert.ok(hint(blurred.win).hasAttribute('hidden'));
 
   const moved = setup(PR, REACT_HEADER);
@@ -227,6 +266,6 @@ void test('no hint when the app takes focus or the user navigates away', async (
   button(moved.win).click();
   moved.win.history.pushState({}, '', '/oddur/gnosis/pull/160/files');
   other.sync();
-  await tick(40);
+  await moved.advance(20);
   assert.ok(hint(moved.win).hasAttribute('hidden'));
 });

@@ -37,6 +37,7 @@ void app.whenReady().then(async () => {
   const openOverview = () => js<number>(`new Promise(resolve => {
     const started = performance.now();
     [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR overview').click();
+    // timing-ok: measure (the first frame that shows the PR page)
     const check = () => document.querySelector('.pr-summary-page') ? resolve(Math.round(performance.now() - started)) : requestAnimationFrame(check);
     check();
   })`);
@@ -133,6 +134,7 @@ void app.whenReady().then(async () => {
       const stalled = [];
       methods.forEach((name, index) => { window.electronAPI[name] = (...args) => new Promise(resolve => stalled.push(() => resolve(originals[index](...args)))); });
       document.querySelector('.pr-summary-page button').click();
+      // timing-ok: measure (samples what each of 12 frames shows)
       function sample() {
         const queue = document.querySelector('.queue-list');
         if (queue) {

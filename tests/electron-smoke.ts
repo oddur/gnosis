@@ -49,12 +49,20 @@ function lockProbe(profileDirectory: string, ...args: string[]) {
     while (Date.now() < deadline) {
       const event = events.find(match);
       if (event) return event;
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await new Promise((resolve) => setTimeout(resolve, 50)); // timing-ok: poll
     }
     throw new Error(`Lock probe timed out: ${label}`);
   };
   const exit = () => Promise.race([exited, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Lock probe did not exit')), 20_000))]);
   return { events, until, exit };
+}
+
+/** Re-checks `ready` until it holds; a hang fails after `timeoutMs` with `label` and what `state` says. */
+async function pollFor(ready: () => boolean, label: string, state: () => unknown = () => undefined, timeoutMs = 20_000) {
+  for (const deadline = Date.now() + timeoutMs; !ready(); ) {
+    if (Date.now() > deadline) throw new Error(`Timed out: ${label}: ${JSON.stringify(state())}`);
+    await new Promise((resolve) => setTimeout(resolve, 20)); // timing-ok: poll
+  }
 }
 
 /**
@@ -115,7 +123,7 @@ async function checkAppWindows(main: BrowserWindow) {
   assert.equal(await bridge('typeof window.electronAPI === "undefined" && typeof window.require === "undefined"'), true, 'None of the main API');
   assert.deepEqual(await bridge('window.gnosisMenubar.get()'), state, 'menubar:get answers the panel');
   await bridge('window.gnosisMenubar.open("row-1")');
-  await new Promise((resolve) => setTimeout(resolve, 100));
+  await pollFor(() => opened.length > 0, 'the row id from the panel', () => opened);
   assert.deepEqual(opened, ['row-1'], 'A row id from the panel reaches main');
   const reached: string[] = [];
   const send = panel.webContents.send.bind(panel.webContents);
@@ -144,14 +152,15 @@ async function checkAppWindows(main: BrowserWindow) {
   const closed = new Promise<void>((resolve) => main.once('closed', () => resolve()));
   main.close();
   await closed;
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // The report is the positive signal: once it came, window-all-closed (emitted with the same close) would have too.
+  await pollFor(() => lastClosed > 0, 'the last app window to be reported closed', () => ({ lastClosed, allClosed }));
   assert.equal(lastClosed, 1, 'Closing the last app window is reported while the panel exists');
   assert.equal(allClosed, 0, "Electron's window-all-closed waits for the panel");
   const reopened = showOrCreate();
   assert.deepEqual(created, [reopened], 'Activate with only the panel present creates a main window');
   assert.deepEqual(windows.list(), [reopened]);
   menubar.toggle({ x: 100, y: 0, width: 30, height: 24 });
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  await pollFor(() => visibleChanges >= 1, 'a click to show the panel', () => ({ visibleChanges, visible: menubar.window()?.isVisible() }));
   assert.ok(visibleChanges >= 1, 'A click shows the panel');
   assert.deepEqual(windows.list(), [reopened], 'A visible panel is still not an app window');
   menubar.destroy();
@@ -244,11 +253,15 @@ void app.whenReady().then(async () => {
     // Titles lead with the event, then the subject (#385).
     assert.deepEqual(desktop.map((options) => options.title), ['Explanation ready · Smoke PR'], 'Unfocused: a desktop notification');
     assert.deepEqual(toasts, []);
+    // A virtual display may not grant focus: poll until the window has it, and check the focused route then. A display
+    // that has not granted it after 10 s never will; the log says the route went unchecked.
     window.show();
     window.focus();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    // A virtual display may not grant focus; check the focused route only when the window really has it.
-    const focused = !!BrowserWindow.getFocusedWindow();
+    const focused = await pollFor(() => !!BrowserWindow.getFocusedWindow(), 'window focus', () => null, 10_000).then(
+      () => true,
+      () => false
+    );
+    if (!focused) console.warn('electron-smoke: this display never gave the window focus; the focused notification route was not checked.');
     notifications.local({ ...ready, key: 'explanation|smoke-2' });
     if (focused) {
       assert.equal(desktop.length, 1, 'Focused: no desktop notification');

@@ -51,6 +51,224 @@ void test('sleeps, timer promises, frame waits and waitForTimeout count; helper 
   ]);
 });
 
+void test('a single frame that resolves counts, in an arrow body or through a timer, and so does Promise(requestAnimationFrame)', () => {
+  const source = [
+    "await js('new Promise(r=>requestAnimationFrame(()=>r(true)))');",
+    'await new Promise((resolve) => requestAnimationFrame(() => resolve()));',
+    "const frame = () => js('new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)))');",
+    'await new Promise(r=>requestAnimationFrame(()=>{first=performance.now();requestAnimationFrame(r)}));',
+    'await new Promise(requestAnimationFrame);',
+    'await new Promise(window.requestAnimationFrame);',
+    'requestAnimationFrame(() => { for (const x of xs) draw(x); });',
+    'new Promise((resolve) => { const id = requestAnimationFrame(() => paint()); resolve(id); });',
+  ].join('\n');
+  assert.deepEqual(kinds(source), [
+    '1 animation frames',
+    '2 animation frames',
+    '3 animation frames',
+    '4 animation frames',
+    '5 animation frames',
+    '6 animation frames',
+  ]);
+});
+
+void test('a function that reschedules itself with requestAnimationFrame counts once, where it is defined', () => {
+  const source = [
+    'const tick = () => {',
+    '  frame++;',
+    '  requestAnimationFrame(tick);',
+    '};',
+    'requestAnimationFrame(tick);',
+    "const check = () => document.querySelector('.page') ? resolve() : requestAnimationFrame(check); check();",
+    'function sample() {',
+    '  frames.push(read());',
+    '  if (frames.length < 12) requestAnimationFrame(sample);',
+    '} requestAnimationFrame(sample);',
+    "await js('(()=>{let n=0;const t=()=>{if(++n===3)fire();else requestAnimationFrame(t)};requestAnimationFrame(t)})()');",
+    'const typed = (): void => { requestAnimationFrame(typed); };',
+    'setTimeout(typed, 0);',
+    'const expression = async function () { await work(); requestAnimationFrame(expression); };',
+    'expression();',
+    'const nested = () => requestAnimationFrame(() => requestAnimationFrame(nested));',
+    'nested();',
+  ].join('\n');
+  assert.deepEqual(kinds(source), [
+    '1 frame loop',
+    '6 frame loop',
+    '7 frame loop',
+    '11 frame loop',
+    '12 frame loop',
+    '14 frame loop',
+    '16 frame loop',
+  ]);
+});
+
+void test('a frame callback is not a loop unless it reschedules itself in its own body and is started', () => {
+  const source = [
+    'const draw = () => paint();',
+    'requestAnimationFrame(draw);',
+    'const later = () => { paint(); };',
+    'requestAnimationFrame(later);',
+    'const never = () => { requestAnimationFrame(never); };',
+  ].join('\n');
+  assert.deepEqual(kinds(source), [], 'a one-shot callback, a callback scheduled from outside, a loop never started');
+});
+
+void test('timing-ok above a frame loop that is started allows it', () => {
+  const source = [
+    '// timing-ok: measure',
+    'const count = () => { n++; requestAnimationFrame(count); };',
+    'requestAnimationFrame(count);',
+    'const counted = () => { n++; requestAnimationFrame(counted); };',
+    'requestAnimationFrame(counted);',
+  ].join('\n');
+  assert.deepEqual(kinds(source), ['4 frame loop']);
+});
+
+void test('a loop that waits until a value reads the same several times running counts', () => {
+  const stable = (lines: string[]) => kinds(lines.join('\n'));
+  assert.deepEqual(
+    stable([
+      'for (let same = 0, n = 0; same < 3 && n < 200; n++) {',
+      '  const next = await js(layout);',
+      '  same = next === last ? same + 1 : 0;',
+      '  last = next;',
+      '}',
+    ]),
+    ['3 stable polls']
+  );
+  assert.deepEqual(
+    stable([
+      'for (let i = 0, still = 0; i < 80 && still < 3; i++) {',
+      '  const off = await js(step);',
+      '  still = Math.abs(off) > 1 ? 0 : still + 1;',
+      '}',
+    ]),
+    ['3 stable polls'],
+    'a threshold on an offset read again each time'
+  );
+  assert.deepEqual(
+    stable([
+      'const now = read();',
+      'if (now === last) {',
+      '  if (++same >= 2) return value;',
+      '} else {',
+      '  last = now;',
+      '}',
+    ]),
+    ['2 stable polls']
+  );
+  assert.deepEqual(
+    stable(['const now = await read();', 'if (now && now === last) return JSON.parse(now);', 'last = now;']),
+    ['2 stable polls']
+  );
+  assert.deepEqual(
+    stable(['// timing-ok: poll (a fixed point, not a wait)', 'same = next === last ? same + 1 : 0;', 'last = next;']),
+    []
+  );
+});
+
+void test('near misses of a stable-polls loop do not count', () => {
+  const none = (lines: string[], why: string) => assert.deepEqual(kinds(lines.join('\n')), [], why);
+  none(['const now = await read();', 'if (now !== last) return;', 'last = now;'], 'a change ends it, not sameness');
+  none(['if (key === last) break;'], 'no read assigned to the compared value: not a poll of a value');
+  none(['index = index >= count - 1 ? 0 : index + 1;'], 'a counter that wraps around');
+  none(['fails = ok ? 0 : fails + 1;'], 'a failure counter');
+  none(['count = ok ? count + 1 : count;'], 'no restart');
+  none(
+    ['if (row.status !== before.at(i)?.status) changed++;', 'const moved = w !== before[0] || h !== before[1];'],
+    'changes'
+  );
+});
+
+void test('stable polls: optional chains, roots of member reads, and thresholds on values read any way', () => {
+  const kindsOf = (lines: string[]) => kinds(lines.join('\n'));
+  // An optional chain in the condition.
+  assert.deepEqual(kindsOf(['const now = read();', 'same = now?.top === last?.top ? same + 1 : 0;', 'last = now;']), [
+    '2 stable polls',
+  ]);
+  assert.deepEqual(kindsOf(['shown = row?.open ? shown + 1 : 0;']), [], 'an optional chain with no comparison');
+  // Member reads compared by their roots: `last = now`.
+  assert.deepEqual(kindsOf(['const now = read();', 'if (now.top === last.top) return;', 'last = now;']), [
+    '2 stable polls',
+  ]);
+  assert.deepEqual(kindsOf(['if (box.top === box.bottom) return;', 'box = next;']), [], 'one root on both sides');
+  assert.deepEqual(
+    kindsOf(["const e = document.querySelector(':focus');", 'if (!e || e === document.body) return null;']),
+    [],
+    'assigned from a member of the other side, not the other side itself'
+  );
+  // A threshold on a value read without await, or destructured.
+  assert.deepEqual(kindsOf(['const { off } = step();', 'still = Math.abs(off) > 1 ? 0 : still + 1;']), [
+    '2 stable polls',
+  ]);
+  assert.deepEqual(kindsOf(['off = window.pinStep();', 'still = Math.abs(off) > 1 ? 0 : still + 1;']), [
+    '2 stable polls',
+  ]);
+  assert.deepEqual(kindsOf(['still = Math.abs(limit) > 1 ? 0 : still + 1;']), [], 'a threshold on a value never read');
+  assert.deepEqual(kindsOf(['i = i >= 5 ? 0 : i + 1;']), [], 'the counter itself, wrapping around');
+});
+
+void test('frame loops: wrapper reschedules, starts with arguments, and only starts after this definition', () => {
+  const kindsOf = (lines: string[]) => kinds(lines.join('\n'));
+  assert.deepEqual(kindsOf(['const tick = () => { n++; requestAnimationFrame(() => tick()); };', 'tick();']), [
+    '1 frame loop',
+  ]);
+  assert.deepEqual(
+    kindsOf([
+      'const step = (t) => { draw(t); requestAnimationFrame((now) => step(now)); };',
+      'step(performance.now());',
+    ]),
+    ['1 frame loop']
+  );
+  assert.deepEqual(
+    kindsOf(['const draw = () => paint();', 'requestAnimationFrame(() => draw());']),
+    [],
+    'a wrapper around a one-shot callback'
+  );
+  assert.deepEqual(
+    kindsOf(['const t = () => { requestAnimationFrame(t); };', 'const t = () => paint();', 't();']),
+    [],
+    'started only after the name was defined again'
+  );
+});
+
+void test('a frame helper keeps its calls when a loop elsewhere has its name; a loop skips only its own reschedule', () => {
+  assert.deepEqual(
+    kinds(
+      [
+        'const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));',
+        'await frames();',
+        'const frames = () => { n++; requestAnimationFrame(frames); };',
+        'requestAnimationFrame(frames);',
+      ].join('\n')
+    ),
+    ['1 animation frames', '2 animation frames', '3 frame loop']
+  );
+  assert.deepEqual(
+    kinds(
+      [
+        'const spin = async () => {',
+        '  await new Promise((r) => requestAnimationFrame(r));',
+        '  requestAnimationFrame(spin);',
+        '};',
+        'spin();',
+      ].join('\n')
+    ),
+    ['1 frame loop', '2 animation frames'],
+    'another frame wait in the body still counts'
+  );
+});
+
+void test('a frame wait a loop reschedules with counts as the loop, once', () => {
+  const source = [
+    'const step = () => new Promise((r) => requestAnimationFrame(r));',
+    'const spin = () => { work(); requestAnimationFrame(() => requestAnimationFrame(spin)); };',
+    'spin();',
+  ].join('\n');
+  assert.deepEqual(kinds(source), ['1 animation frames', '2 frame loop']);
+});
+
 void test('a multi-line helper definition is a helper, and its calls count', () => {
   const source = [
     'function pause(ms: number): Promise<void> {',

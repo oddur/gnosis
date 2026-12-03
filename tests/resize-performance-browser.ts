@@ -337,16 +337,12 @@ void app.whenReady().then(async () => {
       // Each topic's height, the document's, and the large file's, so a move says which part changed.
       const sizes = `JSON.stringify({top:${place},scroll:Math.round(document.querySelector('.explanation-document').scrollTop),height:document.querySelector('.explanation-document').scrollHeight,
         topics:[...document.querySelectorAll('[data-explanation-section]')].map(e=>Math.round(e.getBoundingClientRect().height)),huge:Math.round(${huge}.getBoundingClientRect().height)})`;
-      // Only the skipped block may change during the check: on a slow runner, work that finds left (structure, quiet
-      // changes, stale-diff refreshes of the topics' files) can still be changing heights after the second above.
-      let last = '';
-      for (let i = 0, still = 0; i < 100 && still < 5; i++) {
-        const now = await js<string>(`JSON.stringify([...document.querySelectorAll('[data-explanation-section]')].map(e=>Math.round(e.getBoundingClientRect().height)))`);
-        still = now === last ? still + 1 : 0;
-        last = now;
-        // timing-ok: poll
-        await new Promise((r) => setTimeout(r, 100));
-      }
+      // Only the skipped block may change during the check: on a slow runner, work that finds left (structure reads,
+      // stale-diff refreshes of the topics' files) can still be changing heights after the steady() above. The app
+      // says when that work is done; the layout it leaves then comes to rest.
+      for (const key of ['structure-reads', 'stale-diffs'])
+        if (await js<boolean>(`!!window.__gnosisSettled?.checks.get(${JSON.stringify(key)})?.size`)) await waitSettled(win.webContents, key, 60_000);
+      await steady('once structure and stale diffs are done');
       const sizesBefore = await js<string>(sizes);
       const before = await js<number>(place);
       await js(`(()=>{const b=${huge};const copy=b.cloneNode(false);

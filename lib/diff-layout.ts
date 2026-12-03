@@ -91,22 +91,69 @@ export function diffLineAnchorTop(scroller: HTMLElement, block: HTMLElement, anc
   return scroller.scrollTop + bounds.top - top + anchor.fraction * bounds.height;
 }
 
+/**
+ * Whether a slice of a large diff near the view (within a viewport above or below it) still waits to mount or to draw:
+ * it shows its estimated height until then, and takes its real height when it draws (components/ChangesDiff.tsx). A
+ * slice that is not rendered (a collapsed file, a hidden tab) has no layout to wait for.
+ */
+export function diffsDrawingNear(scroller: HTMLElement) {
+  const view = scroller.getBoundingClientRect();
+  for (const slice of scroller.querySelectorAll('.changes-slice:not([data-drawn])')) {
+    if (!slice.getClientRects().length || !slice.checkVisibility()) continue;
+    const rect = slice.getBoundingClientRect();
+    if (rect.bottom > view.top - view.height && rect.top < view.bottom + view.height) return true;
+  }
+  return false;
+}
+
 /** Keep `scroller` at the position `resolve` returns while diffs re-render and virtualized rows re-measure.
  * The reader's next wheel, pointer or key press hands scrolling back to them. Returns a function that stops; its
- * `active()` says whether it still follows. */
+ * `active()` says whether it still follows.
+ *
+ * It follows for `duration` ms. With `untilSettled` it ends sooner, once the layout has come to rest: the height of
+ * something in the scroller has changed since it began (a ResizeObserver delivery says so, or the layout read in a
+ * frame), and then `SETTLED_FRAMES` frames running brought no other change (no delivery, the same heights), found the
+ * position where `resolve` puts it, and no slice of a large diff near the view still waiting to draw. The reader is
+ * followed until then, so a late change still has their place kept; when no height changes, for `duration`. */
+/** Frames running at rest after which a follow `untilSettled` ends. */
+const SETTLED_FRAMES = 3;
+
 export function followScrollAnchor(
   scroller: HTMLElement,
   resolve: () => number | undefined,
-  duration = 1000
+  duration = 1000,
+  { untilSettled = false }: { untilSettled?: boolean } = {}
 ): (() => void) & { active: () => boolean } {
   const until = performance.now() + duration;
   const inputs = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const;
   let frame = 0;
   let stopped = false;
+  // With untilSettled: each child's height as the follow began and as last seen, whether any changed, and whether one
+  // changed since the last frame.
+  const heights = new Map<Element, number>();
+  let changed = false;
+  let delivered = false;
+  /** Frames running that found the layout at rest. */
+  let quiet = 0;
+  let observer: ResizeObserver | undefined;
+  if (untilSettled) {
+    for (const child of scroller.children) heights.set(child, child.getBoundingClientRect().height);
+    observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const height = entry.borderBoxSize[0]?.blockSize ?? entry.contentRect.height;
+        const before = heights.get(entry.target);
+        if (before !== undefined && Math.abs(height - before) >= 0.5) changed = delivered = true;
+        heights.set(entry.target, height);
+      }
+    });
+    // Any change of height inside the scroller changes the height of one of its children.
+    for (const child of scroller.children) observer.observe(child, { box: 'border-box' });
+  }
   const stop = () => {
     stopped = true;
     cancelAnimationFrame(frame);
     clearTimeout(listen);
+    observer?.disconnect();
     for (const type of inputs) scroller.removeEventListener(type, stop);
   };
   const step = () => {
@@ -115,9 +162,26 @@ export function followScrollAnchor(
       return;
     }
     const top = resolve();
+    let inPlace = false;
     if (top !== undefined) {
       const target = Math.max(0, Math.min(top, scroller.scrollHeight - scroller.clientHeight));
       if (Math.abs(target - scroller.scrollTop) > 1) scroller.scrollTop = target;
+      else inPlace = true;
+    }
+    if (untilSettled) {
+      // A change made since the last rendering shows in the layout `resolve` just read, before any delivery.
+      for (const child of scroller.children) {
+        const height = child.getBoundingClientRect().height;
+        const before = heights.get(child);
+        if (before !== undefined && Math.abs(height - before) >= 0.5) changed = delivered = true;
+        heights.set(child, height);
+      }
+      quiet = changed && !delivered && inPlace && !diffsDrawingNear(scroller) ? quiet + 1 : 0;
+      if (quiet >= SETTLED_FRAMES) {
+        stop();
+        return;
+      }
+      delivered = false;
     }
     frame = requestAnimationFrame(step);
   };

@@ -74,6 +74,7 @@ void app.whenReady().then(async () => {
     return events;
   };
   // Typing cadence, not a wait before a read: each key waits for its own frame, as a reader's keys meet the screen.
+  // timing-ok: input (typing cadence)
   const frame = () => js('new Promise(r=>requestAnimationFrame(()=>setTimeout(r,0)))');
   const typeKeys = async (text: string) => {
     for (const ch of text) {

@@ -41,6 +41,7 @@ import { PrFreshness } from '../../components/PrFreshness';
 import { useFocusRefresh } from '../../lib/use-focus-refresh';
 import { inspectionData } from '../../lib/inspection-cache';
 import { createRowIntent, type RowIntent } from '../../lib/row-intent';
+import { flushPendingFilters } from '../../lib/filter-flush';
 import { useViewSync } from '../../lib/use-view-sync';
 import { sectionPatch, type SidebarSection } from '../../lib/saved-view-sync';
 import { setPredictionAccount, currentPreloadSettings, onPreloadSettings, predictor } from '../../lib/predictions';
@@ -904,15 +905,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       if (!fired) filterSaves.current--;
     };
   }, [filters, auth?.authenticated]);
+  // Unmounted or hidden by <Activity> (which cancels the debounced save above): write the edits now, and release their
+  // hold once written. This page's settled check is gone; the store's own check covers the read the release starts.
   useEffect(
-    () => () => {
-      if (pendingFilters.current) {
-        const pending = pendingFilters.current;
-        pendingFilters.current = null;
-        // Unmounted, this page's settled check is gone; the store's own check covers the read the release starts.
-        void enqueueWrite(() => window.electronAPI.workbenchSetFilters(pending)).catch(() => {}).finally(releaseFilters);
-      } else releaseFilters();
-    },
+    () => () => flushPendingFilters(pendingFilters, filterHold, (pending) => enqueueWrite(() => window.electronAPI.workbenchSetFilters(pending))),
     []
   );
   // Holding an arrow key must not write storage on every row; write once the selection settles.
@@ -1391,10 +1387,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const openIntent = useRef<{ rows: Map<string, { url: string; headSha: string; baseSha: string; updatedAt: string }[]>; intent: RowIntent } | null>(null);
   // Stable, so the memoized queue list does not re-render for hover wiring.
   const onQueueIntent = useCallback((id: string | null) => { if (id) openIntent.current?.intent.enter(id); else openIntent.current?.intent.leave(); }, []);
-  // The browser checks hover a row once a hover would count: the list has been still long enough after a scroll.
+  // The browser checks hover a row once a hover would count (the list has been still long enough after a scroll), and
+  // wait for a rest on a row to fire or be dropped rather than sleeping past its 150 ms: no rest is being timed.
   useEffect(() => registerSettled('queue-row-intent', () => openIntent.current?.intent.settled() ?? 'no row intent yet'), []);
-  // The browser checks wait for a rest on a row to fire or be dropped, rather than sleeping past its 150 ms.
-  useEffect(() => registerSettled('queue-intent', () => (openIntent.current?.intent.pending() ? 'a rest on a queue row is being timed' : true)), []);
   // Settings › Preloading › "Prepare the top of the queue". Off: only the open PR is prepared in the background.
   const prepareQueue = useSyncExternalStore(onPreloadSettings, () => currentPreloadSettings().prepareQueue);
   useEffect(() => {

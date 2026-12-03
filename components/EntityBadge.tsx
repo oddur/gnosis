@@ -17,6 +17,7 @@ import {
   ContextMenuTrigger,
 } from './ui/context-menu';
 import { toast } from './ui/toast';
+import { registerSettled } from '../lib/test-settled';
 
 type Kind = 'pr' | 'repository' | 'branch' | 'commit' | 'user';
 const names: Record<Kind, string> = {
@@ -263,13 +264,18 @@ export const PR_PREVIEW_DELAY = 350;
  * The PR badge's preview on another trigger, such as a row's title button: the same content, loading and delay as
  * `PrBadge`. Keyboard focus waits the same delay, so moving through rows does not flash previews. Closes on Escape,
  * on scroll, on click and while a row menu is open.
+ *
+ * The delay is this component's own timer for hover and focus alike (Radix opens at once and asks it), so the browser
+ * checks can wait until no preview is waiting for its delay (the 'pr-preview' settled key) instead of sleeping past it.
  */
 export function PrPreviewTooltip({ url, number, title, children }: { url: string; number?: number | string; title?: string; children: ReactElement }) {
   const preview = usePrBadgePreview(url, number, title);
   const menus = useEntryMenusOpen();
   const [open, setOpen] = useState(false);
+  /** The delay before a preview opens, while it runs. */
   const timer = useRef<number | undefined>(undefined);
-  const viaFocus = useRef(false);
+  /** The pointer is over the trigger and has moved there. */
+  const entered = useRef(false);
   /** Set by a press on the trigger: the focus a click brings is not keyboard focus, and opens no preview. */
   const pressed = useRef(false);
   const trigger = useRef<HTMLElement | null>(null);
@@ -278,8 +284,13 @@ export function PrPreviewTooltip({ url, number, title, children }: { url: string
   useEffect(
     () => () => {
       window.clearTimeout(timer.current);
+      timer.current = undefined;
       setOpen(false);
     },
+    []
+  );
+  useEffect(
+    () => registerSettled('pr-preview', () => (timer.current === undefined ? true : 'a PR preview waits for its delay')),
     []
   );
   // While open: a press anywhere outside the preview closes it (pressing a row's action opens the PR, often in another
@@ -310,36 +321,41 @@ export function PrPreviewTooltip({ url, number, title, children }: { url: string
     const element = trigger.current;
     return !!element && element.isConnected && element.getClientRects().length > 0 && document.visibilityState === 'visible';
   };
-  const close = () => {
+  const cancel = () => {
     window.clearTimeout(timer.current);
+    timer.current = undefined;
+  };
+  const close = () => {
+    cancel();
     setOpen(false);
   };
   const change = (next: boolean) => {
-    window.clearTimeout(timer.current);
+    cancel();
     if (next && pressed.current) return;
-    if (next && viaFocus.current) {
-      // Radix opens at once on focus; keyboard focus waits like hover does.
+    if (next) {
+      // Radix asks at once, on hover and on focus: both wait PR_PREVIEW_DELAY, and open only if the trigger is still on
+      // screen then.
       timer.current = window.setTimeout(() => {
+        timer.current = undefined;
         if (!shown()) return;
         setOpen(true);
         preview.onOpenChange(true);
       }, PR_PREVIEW_DELAY);
       return;
     }
-    if (next && !shown()) return;
-    setOpen(next);
-    preview.onOpenChange(next);
+    setOpen(false);
+    preview.onOpenChange(false);
   };
   return (
-    <TooltipProvider delayDuration={PR_PREVIEW_DELAY}>
+    <TooltipProvider delayDuration={0}>
       <Tooltip open={open && !menus} onOpenChange={change} disableHoverableContent={!preview.ready}>
         <TooltipTrigger
           asChild
           ref={(element: HTMLElement | null) => { trigger.current = element; }}
-          onFocusCapture={() => { viaFocus.current = true; }}
-          // Focus that leaves before the delay cancels it: Radix reports no change for a tooltip that never opened.
+          // Focus or a pointer that leaves before the delay cancels it: Radix reports no change for a tooltip that never
+          // opened.
           onBlurCapture={() => {
-            window.clearTimeout(timer.current);
+            cancel();
             pressed.current = false;
           }}
           onPointerDownCapture={() => {
@@ -347,8 +363,19 @@ export function PrPreviewTooltip({ url, number, title, children }: { url: string
             pressed.current = true;
             close();
           }}
-          onPointerMove={() => { viaFocus.current = false; }}
-          onPointerLeave={() => { pressed.current = false; }}
+          // The first move over the trigger starts the delay at once, as Radix asks only in a task after it: from that
+          // move on, the 'pr-preview' settled key knows a preview may be coming. Later moves leave it alone, as Radix
+          // does, until the pointer leaves.
+          onPointerMove={(event) => {
+            if (event.pointerType === 'touch' || entered.current) return;
+            entered.current = true;
+            if (!open) change(true);
+          }}
+          onPointerLeave={() => {
+            cancel();
+            entered.current = false;
+            pressed.current = false;
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') change(false);
             // Enter or Space opens the row: drop the preview with it.

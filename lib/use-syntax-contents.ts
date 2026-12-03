@@ -48,8 +48,19 @@ const MOVES_READS = MOVES_MAX_FILES;
  */
 const MOVES_WHOLE_LINES = 10_000;
 
+/**
+ * The clock the read queue's timers and prefetch's input pause run on. The browser checks put their own in its place
+ * to step through a pause instead of waiting it out (tests/syntax-scope-browser.ts), then put this one back.
+ */
+export const syntaxClock = {
+  now: (): number => Date.now(),
+  setTimer: (run: () => void, ms: number): unknown => setTimeout(run, ms),
+};
 /** The page's one queue of contents reads for hunk scopes (#393): view reads first, then prefetch. */
-export const syntaxContents = createSyntaxContentsScheduler();
+export const syntaxContents = createSyntaxContentsScheduler({
+  now: () => syntaxClock.now(),
+  setTimer: (run, ms) => syntaxClock.setTimer(run, ms),
+});
 // Caps and failures leave with their PR's inspection data, as the contents and definitions do, and a PR they alone
 // still hold is swept when idle.
 onInspectionForget((urls) => syntaxContents.forget(urls));
@@ -184,7 +195,7 @@ const DIFF_SCROLLER = '.commit-diff-stream, [data-diff-scroller]';
 /** Files read as view reads as soon as a PR's Changes opens, before any of them is near the view. */
 export const SYNTAX_OPEN_FILES = 3;
 /** Prefetch waits this long after the last scroll or key press. */
-const INPUT_PAUSE_MS = 700;
+export const INPUT_PAUSE_MS = 700;
 /** A window hidden this long stops prefetching; it starts again when the window shows. */
 const HIDDEN_STOP_MS = 60_000;
 
@@ -273,7 +284,7 @@ const bump = () => {
   for (const listener of epochListeners) listener();
 };
 if (typeof window !== 'undefined') {
-  const pause = () => syntaxContents.pausePrefetch(Date.now() + INPUT_PAUSE_MS);
+  const pause = () => syntaxContents.pausePrefetch(syntaxClock.now() + INPUT_PAUSE_MS);
   for (const type of ['wheel', 'keydown', 'input', 'touchmove'] as const)
     window.addEventListener(type, pause, { capture: true, passive: true });
   document.addEventListener('scroll', pause, { capture: true, passive: true });

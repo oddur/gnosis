@@ -58,6 +58,7 @@ void app.whenReady().then(async () => {
     const seen=()=>{for(const e of document.querySelectorAll('.loading-state,.changes-loading,.commits-loading'))if(e.offsetParent!==null&&!e.closest('.commit-stream-row:not([data-active=true])')){const t=e.textContent.trim().slice(0,60);if(!loading.includes(t))loading.push(t)}};
     const observer=new MutationObserver(seen);observer.observe(document.body,{subtree:true,childList:true,attributes:true});
     ${action};
+    // timing-ok: measure (the first frame the view is ready in, with a 15 s backstop)
     const tick=()=>{seen();if(${ready}){observer.disconnect();resolve({ms:Math.round(performance.now()-start),loading})}else if(performance.now()-start>15000){observer.disconnect();resolve({ms:-1,loading})}else requestAnimationFrame(tick)};
     tick();
   })`);
