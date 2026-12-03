@@ -49,11 +49,22 @@ void app.whenReady().then(async () => {
     );
   /** Sent keys count as handled once the page has seen their keyup. */
   const keyups = () => js<number>('window.__keyups??0');
-  const click = (label: string) =>
-    js(
-      `(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click();})()`
+  /** A page expression for the visible button with this text or label. */
+  const button = (label: string) =>
+    `[...document.querySelectorAll('button')].find(b=>b.getBoundingClientRect().width&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`;
+  /** Waits for the button (an explorer target shows once the drawing has reported usable bounds), then clicks it. */
+  const click = async (label: string) => {
+    await wait(`!!${button(label)}`);
+    await js(
+      `(()=>{const b=${button(label)};if(!b)throw Error('Missing '+${JSON.stringify(label)});b.click();})()`
     ).catch(async (error: unknown) => {
       throw Error(`${String(error)}\n${JSON.stringify(await state())}`);
+    });
+  };
+  /** The explorer is fitted and its drawing (the frame on screen now) has reported usable entity bounds. */
+  const explorerSettled = () =>
+    waitSettled(win.webContents, 'diagram-explorer').catch(async (error: unknown) => {
+      throw Error(`${error instanceof Error ? error.message : String(error)}\n${JSON.stringify(await state())}`);
     });
   const dir = path.resolve('.impeccable/review/diagram-exploration');
   fs.mkdirSync(dir, { recursive: true });
@@ -99,7 +110,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.diagram-entity-target').length===3");
     // The view fits the canvas in a frame after the canvas is measured (and after a window resize settles); where the
     // test clicks below is only right once that fit has run.
-    await waitSettled(win.webContents, 'diagram-explorer');
+    await explorerSettled();
     await capture('fixture-expanded');
     const before = await js(
       "[...document.querySelectorAll('.react-flow__node-entity')].map(n=>[n.style.transform,n.style.width,n.style.height])"
@@ -135,6 +146,9 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('[data-source-line=\"3\"]')?.getAttribute('data-selected')==='true'");
     await click('Explore diagram');
     await wait("document.querySelectorAll('.diagram-entity-target').length===3");
+    // The targets show at once from the bounds the inline drawing reported; the explorer's own drawing reports after
+    // it loads. Once it has, no report may take a target away: Backspace below must leave all three.
+    await explorerSettled();
     win.focus();
     await wait('document.hasFocus()');
     await js(`document.querySelector('[aria-label="Inspect Preloader"]').focus()`);
@@ -178,10 +192,12 @@ void app.whenReady().then(async () => {
       await click(scene.exploration ? 'Explore diagram' : 'Expand illustration');
       await wait("!!document.querySelector('[role=dialog] iframe')");
       // The explorer shows its entities once the drawing reported where they are; then the dialog stops moving.
-      if (scene.exploration)
+      if (scene.exploration) {
         await wait(
           "(n=>n.length>0&&n.every(e=>e.style.visibility==='visible'))([...document.querySelectorAll('.react-flow__node-entity')])"
         );
+        await explorerSettled();
+      }
       await painted();
       const drawingSize = await js<{ drawing: number; frame: number }>(
         `(()=>{const drawing=document.querySelector('.react-flow__node-drawing'),frame=document.querySelector('[role=dialog] iframe');return {drawing:drawing?.getBoundingClientRect().height??0,frame:frame.getBoundingClientRect().height};})()`
