@@ -16,7 +16,7 @@
   - `npm run test:perf`;
   - the conflict lab or resolver audit;
   - any repeated or looped run.
-- **PR CI runs the light set:** `Check (ubuntu-latest)` (TypeScript, unit tests, startup bundle, Electron smoke), and the website and extension builds when they change. The browser suites, the Windows unit tests, Check on macOS and Windows, and Package on every platform run on `main` after the merge. Add the `full-ci` label to run them on the PR too, for a change to platform code, packaging, the browser suites or CI ([details](docs/continuous-integration.md#labels)).
+- **PR CI runs the light set:** `Check (ubuntu-latest)` (TypeScript, unit tests, startup bundle, Electron smoke), and the website and extension builds when they change. The browser suites, the Windows unit tests, Check on macOS and Windows, and Package on every platform run on `main` after the merge. Add the `full-ci` label to run them on the PR too, for a change to platform code, packaging, the browser suites or CI. On a PR, Linux then runs every browser suite, and macOS and Windows run only the OS-sensitive ones; `main` and the nightly run keep every suite on every platform ([details](docs/continuous-integration.md#labels)).
 - **A red `main` comes first:** fix it, or revert the PR that broke it, before you merge anything else.
 - **Push once per round:** batch the fixes from one review into a single push, and don't update a PR from `main` while its CI is running. Each push cancels the run in progress, and its runner time is lost.
 - **Push the branch and let CI run them:** the PR's run with `full-ci`, or `main`'s run after the merge ([list](docs/continuous-integration.md)). To reproduce a flaky failure, rerun the job or add diagnostics. Don't loop it locally.
@@ -28,6 +28,7 @@ The commands below stay available for a developer who chooses to run a suite loc
 ```bash
 npm run test:browser:docker -- --review-evidence        # one workbench check, in Docker
 npm run test:native-local -- --shard 1/4                # the suites of Browser (macos-latest 1/4), natively
+npm run test:native-local -- --os-sensitive --shard 1/2 # a PR's Browser (macos-latest 1/2, OS-sensitive)
 ```
 
 ## Tests wait for a state, never for time
