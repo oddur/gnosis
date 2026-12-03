@@ -152,6 +152,8 @@ void app.whenReady().then(async () => {
     firstPaint: number; settled: number; longest: number; total: number; tasks: number[]; event: number; shift: number | null;
     /** The file of the line the shift is read from. */
     anchor: string | null;
+    /** When no line was found to read the shift from: what the probe saw. */
+    missed?: unknown;
     /** With accessibility on: the longest renderer task less its accessibility work, that work at most in one task,
      * and in all tasks. */
     withoutAccessibility?: number; accessibility?: number; accessibilityTotal?: number;
@@ -306,10 +308,20 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'diff-stream-hold');
     // The first line in view must stay where it is while the rest of the file fills in.
     // By its number, type and text too: a re-render can replace the line's element while the line stays put.
-    await js(`(()=>{const top=document.querySelector('.commit-diff-stream').getBoundingClientRect().top;
+    // When no line is found, what the probe saw: the stream, the rows on screen, and each box it looked in.
+    const missed = await js(`(()=>{const stream=document.querySelector('.commit-diff-stream'),view=stream.getBoundingClientRect(),top=view.top;
       const a=window.__anchor=window.firstLineInView(top+60);
       window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent,file:a.getRootNode().host?.closest('[data-file]')?.dataset.file};
-      window.__anchorTop=a?.getBoundingClientRect().top})()`);
+      window.__anchorTop=a?.getBoundingClientRect().top;
+      if(a)return null;
+      const r=b=>[Math.round(b.top),Math.round(b.bottom)];
+      return {from:Math.round(top+60),view:r(view),scrollTop:stream.scrollTop,scrollHeight:stream.scrollHeight,
+        hold:window.__gnosisSettled?.settled('diff-stream-hold'),settled:window.__gnosisSettled?.settled('diff-stream'),
+        rows:[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,...r(e.getBoundingClientRect())]),
+        boxes:[...document.querySelectorAll('.commit-stream-row .changes-slice, .commit-stream-row .changes-code > diffs-container, .commit-stream-row .changes-diff .diff-hunk > diffs-container')]
+          .map(box=>{const b=box.getBoundingClientRect();if(b.bottom<top||b.top>view.bottom)return null;const host=box.matches('diffs-container')?box:box.querySelector('diffs-container');
+            const lines=[...(host?.shadowRoot?.querySelectorAll('[data-line]')??[])];const first=lines.find(e=>e.getBoundingClientRect().height>0);
+            return {file:box.closest('[data-file]')?.dataset.file,box:r(b),host:!!host,lines:lines.length,firstLine:first?r(first.getBoundingClientRect()):null}}).filter(Boolean).slice(0,6)}})()`);
     await wait(settled, 500);
     // Perf only: the time to the frame that shows the whole file.
     await js(frames);
@@ -340,6 +352,7 @@ void app.whenReady().then(async () => {
       event,
       shift,
       anchor,
+      ...(missed ? { missed } : {}),
       ...cost,
       ...(traced() ? { pageRestyles: restyles().filter((count) => count > SLICE_ELEMENTS).length, largestRestyle: Math.max(0, ...restyles()) } : {}),
     };
@@ -494,7 +507,7 @@ void app.whenReady().then(async () => {
       // Opening the file from the tree puts it in view, so its line is the one read. Collapsed and expanded again, the
       // file can sit at the stream's end with a file above it in view: there the line read may be in that file.
       const elsewhere = name === 'open large file' ? samples.find((s) => s.anchor !== 'zz/huge.ts') : undefined;
-      assert.ok(!elsewhere, `${name}: the first line in view is in the large file, not ${elsewhere?.anchor ?? 'no file'}: the anchor was read before the file was in view`);
+      assert.ok(!elsewhere, `${name}: the first line in view is in the large file, not ${elsewhere?.anchor ?? 'no file'}: the anchor was read before the file was in view${elsewhere?.missed ? `; the probe saw ${JSON.stringify(elsewhere.missed)}` : ''}`);
       assert.ok(samples.every((s) => s.shift === 0), `${name}: the first line in view moved (null: it left the DOM): ${samples.map((s) => `${String(s.shift)} (in ${s.anchor ?? 'no file'})`).join(', ')}`);
       const restyled = Math.max(...samples.map((s) => s.pageRestyles ?? 0));
       assert.ok(restyled <= PAGE_RESTYLE_LIMIT, `${name}: ${restyled} style recalculations of more than one slice (at most ${PAGE_RESTYLE_LIMIT}, #366)`);

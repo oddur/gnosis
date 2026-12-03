@@ -15,6 +15,7 @@ import {
 } from './ui/breadcrumb';
 import { SearchableSelect } from './SearchableSelect';
 import { useReviewTrail, type ReviewCrumb } from '../lib/review-breadcrumbs';
+import { registerSettled } from '../lib/test-settled';
 
 function Segment({ crumb, current = false }: { crumb: ReviewCrumb; current?: boolean }) {
   const picker = !!crumb.select && !!crumb.options?.length;
@@ -58,9 +59,30 @@ export function ReviewBreadcrumbs({ base, scope }: { base: ReviewCrumb[]; scope:
   const [collapsed, setCollapsed] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const count = useRef(crumbs.length);
+  const shown = useRef(collapsed);
   useLayoutEffect(() => {
     count.current = crumbs.length;
+    shown.current = collapsed;
   });
+  // For the browser checks: the trail's collapse matches the crumbs it shows now. The decision waits for a frame after
+  // the crumbs change, so for that frame a crumb can be on the trail that then moves into the hierarchy menu.
+  useLayoutEffect(
+    () =>
+      registerSettled('review-breadcrumbs', () => {
+        const root = container.current,
+          natural = measure.current;
+        if (!root?.isConnected || !natural || !root.checkVisibility()) return true;
+        const available = root.clientWidth,
+          needed = natural.scrollWidth;
+        // Within a pixel, rounding decides either way.
+        if (Math.abs(needed - available) <= 1) return true;
+        const overflows = count.current > 2 && needed > available;
+        return overflows === shown.current
+          ? true
+          : `the trail is ${shown.current ? 'collapsed' : 'in full'}, but its ${count.current} crumbs need ${needed}px of ${available}px`;
+      }),
+    []
+  );
   useLayoutEffect(() => {
     const root = container.current,
       natural = measure.current;

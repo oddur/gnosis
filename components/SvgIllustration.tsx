@@ -7,7 +7,13 @@ import { normalizeSvgIllustration, type SvgIllustration as Illustration } from '
 import { buildSvgIllustrationDocument } from '../lib/svg-illustration-document';
 import { DiagramInspector } from './DiagramInspector';
 import { lazyComponent } from '../lib/lazy-screen';
-import { diagramFocus, type DiagramEntityBounds } from '../lib/diagram-exploration';
+import {
+  diagramFocus,
+  nextEntityBounds,
+  usableEntityBounds,
+  type DiagramEntityBounds,
+} from '../lib/diagram-exploration';
+import { registerSettled } from '../lib/test-settled';
 import './mechanism-diagram.css';
 import './svg-illustration.css';
 
@@ -70,6 +76,8 @@ function IllustrationPlayer({
   const [selection, setSelection] = useState<string | null>(null);
   const [entityBounds, setEntityBounds] = useState<DiagramEntityBounds[]>([]);
   const [extent, setExtent] = useState({ width: 560, height: 300 });
+  /** The drawing that last reported usable entity bounds. */
+  const measured = useRef<{ token: string; source: MessageEventSource | null }>(null);
   const frameRef = useRef<HTMLIFrameElement>(null),
     expandButton = useRef<HTMLButtonElement>(null),
     inline = useRef<HTMLDivElement>(null),
@@ -127,17 +135,14 @@ function IllustrationPlayer({
         setSelection(data.id);
         setPlaying(false);
       }
-      if ((data.event === 'frame' || data.event === 'ready') && Array.isArray(data.bounds)) {
-        setEntityBounds(
-          data.bounds.filter(
-            (b: unknown): b is DiagramEntityBounds =>
-              !!b &&
-              typeof b === 'object' &&
-              'id' in b &&
-              typeof b.id === 'string' &&
-              ['x', 'y', 'width', 'height'].every((key) => Number.isFinite((b as Record<string, unknown>)[key]))
-          )
-        );
+      // The drawing reports where its entities are when it is ready, draws a frame, or is resized. A report made
+      // before the frame has a size has no usable bounds: keep the last usable ones, so the targets never vanish.
+      if (data.event === 'frame' || data.event === 'ready' || data.event === 'layout') {
+        const usable = usableEntityBounds(data.bounds);
+        if (usable) {
+          setEntityBounds((previous) => nextEntityBounds(previous, usable));
+          measured.current = { token: documentState.token, source: event.source };
+        }
       }
       if (data.event === 'ready') {
         clearTimeout(timeout);
@@ -162,6 +167,18 @@ function IllustrationPlayer({
       window.removeEventListener('message', receive);
     };
   }, [documentState, open]);
+  // For the browser checks: the explorer's targets come from the drawing it shows, so it is not settled until that
+  // drawing (this document, in the frame now on screen) has reported usable bounds.
+  useEffect(() => {
+    if (!open || !explorable) return;
+    return registerSettled('diagram-explorer', () =>
+      measured.current?.token === documentState.token &&
+      !!measured.current.source &&
+      measured.current.source === frameRef.current?.contentWindow
+        ? true
+        : 'the drawing in the explorer has not reported usable entity bounds yet'
+    );
+  }, [open, explorable, documentState]);
   useEffect(() => {
     if (illustration.exploration && ready) send('focus', { ids: diagramFocus(illustration.exploration, selection) });
   }, [selection, illustration, ready, documentState, open]);

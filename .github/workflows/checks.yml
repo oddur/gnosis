@@ -7,18 +7,25 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Nightly, on main: fills in a full run (every suite on every platform) only when main's head lacks one. Pull requests
+  # run only the OS-sensitive browser suites on macOS and Windows, and a docs-only push skips the heavy jobs, so main's
+  # head can be left without a full run. It is not an every-night re-run: it skips when a push or nightly run on the
+  # head passed the full matrix or is still running (see `changes`). 06:17 UTC: the quietest hour in the run history
+  # (2026-12-01 to 12-03).
+  schedule:
+    - cron: '17 6 * * *'
 
 permissions:
   contents: read
 
 # A newer push to a PR supersedes the PR's older run. Every push to main finishes its run: the heavy suites run only
 # there, so each merged commit needs its own result (and a release needs the tagged commit's). A push to main, a manual
-# run, and a run for a label other than `full-ci` or `native-ci` (which runs nothing, see `changes`) get a group of
-# their own: they don't cancel another run, and nothing cancels them.
+# run, the nightly run, and a run for a label other than `full-ci` or `native-ci` (which runs nothing, see `changes`)
+# get a group of their own: they don't cancel another run, and nothing cancels them.
 concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{
-    (github.event_name == 'push' || github.event_name == 'workflow_dispatch' ||
+    (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
     ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
     github.event.label.name != 'full-ci' && github.event.label.name != 'native-ci'))
     && format('-{0}', github.run_id) || '' }}
@@ -27,21 +34,23 @@ concurrency:
 jobs:
   changes:
     # What this run needs. `heavy` decides between the light set and the full set: a pull request runs only the light
-    # set (Check on Linux, the website and extension builds) unless it has the `full-ci` label. A push to main and a
-    # manual run run the full set: the Linux browser shards, the Windows unit tests, Check on macOS and Windows, Package
-    # on every platform, and the macOS and Windows browser suites. The `native-ci` label adds only the macOS and
-    # Windows browser suites to the light set. Labels are read from the API when the job runs, so re-running all jobs
-    # after a label change is also enough. If they can't be read, everything runs.
+    # set (Check on Linux, the website and extension builds) unless it has the `full-ci` label. A push to main, a
+    # manual run and the nightly run run the full set: the Linux browser shards, the Windows unit tests, Check on macOS
+    # and Windows, Package on every platform, and the macOS and Windows browser suites. On a pull request the macOS and
+    # Windows browser jobs run only the OS-sensitive suites (see `native-browser`). The `native-ci` label adds only the
+    # macOS and Windows browser suites to the light set. Labels are read from the API when the job runs, so re-running
+    # all jobs after a label change is also enough. If they can't be read, everything runs.
     # The files a run changes decide which parts run: the app's checks, the website build and the browser extension
     # build. dorny/paths-filter lists the files: from the API for a pull request, and against the commit before for a
     # push to main. Documentation alone runs nothing, and the website alone runs only its build. `app` is every path
     # except the ones known not to affect the app, so a new kind of file runs it. Every part runs for a change to
-    # dependencies, the TypeScript config or this workflow, for the `native-ci` label, for a manual run, and when the
-    # files can't be listed.
+    # dependencies, the TypeScript config or this workflow, for the `native-ci` label, for a manual or nightly run, and
+    # when the files can't be listed.
     name: Which checks run
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     outputs:
@@ -53,8 +62,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: filter
-        # A manual run has no change to list. A failure or a skip here runs every part (see `decide`).
-        if: github.event_name != 'workflow_dispatch'
+        # A manual or nightly run has no change to list. A failure or a skip here runs every part (see `decide`).
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         continue-on-error: true
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
@@ -90,6 +99,8 @@ jobs:
           STATE: ${{ github.event.pull_request.state }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
           LISTED: ${{ steps.filter.outcome }}
           SHARED: ${{ steps.filter.outputs.shared }}
           APP: ${{ steps.filter.outputs.app }}
@@ -107,6 +118,13 @@ jobs:
           if [ "$EVENT" = pull_request ] && { [ "$ACTION" = labeled ] || [ "$ACTION" = unlabeled ]; } &&
             { [ "$STATE" = closed ] || { [ "$LABEL" != full-ci ] && [ "$LABEL" != native-ci ]; }; }; then
             echo "The $LABEL label on a $STATE PR doesn't change what runs: nothing runs."
+            printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The nightly run fills in only when main's head has no push or nightly run that passed the full matrix or is
+          # still running (scripts/full-checks-run.mjs). If that can't be read, it runs.
+          if [ "$EVENT" = schedule ] && [ "$(node scripts/full-checks-run.mjs nightly "$REPO" "$SHA" "$RUN_ID")" = skip ]; then
+            echo "main's head ($SHA) already has a full run: the nightly run runs nothing."
             printf 'app=false\nsite=false\nextension=false\nheavy=false\nnative=false\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -138,6 +156,7 @@ jobs:
             exit 0
           }
           [ "$EVENT" = workflow_dispatch ] && every_part "A manual run: every part runs."
+          [ "$EVENT" = schedule ] && every_part "The nightly run: every part runs."
           [ "$LISTED" = success ] || every_part "Could not list the changed files: every part runs."
           [ "$SHARED" = true ] && every_part "Dependencies, the TypeScript config or this workflow changed: every part runs."
           [ "$native_label" = true ] && every_part "The native-ci label: every part runs."
@@ -208,11 +227,13 @@ jobs:
       - name: Browser suite shards cover every suite
         if: runner.os == 'Linux'
         run: |
-          node scripts/run-browser-suites.mjs --verify 6
+          node scripts/run-browser-suites.mjs --verify 8
           node scripts/run-browser-suites.mjs --verify 4 --weights scripts/browser-suite-durations-macos.json
-          node scripts/run-browser-suites.mjs --verify 2 --weights scripts/browser-suite-durations-macos.json
+          node scripts/run-browser-suites.mjs --verify 2 --os-sensitive --weights scripts/browser-suite-durations-macos.json
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
-      # Only when `native-browser` doesn't run the full suites in this run.
+          node scripts/run-browser-suites.mjs --verify 3 --os-sensitive --weights scripts/browser-suite-durations-windows.json
+      # Only when `native-browser` doesn't run in this run. On a PR it runs the OS-sensitive suites, which include every
+      # smoke suite (explainer, navigation-history, commands) and navigation-swipe; tests/unit-shards.test.ts checks that.
       - name: Browser smoke (PR, macOS / Windows)
         if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
         run: npm run test:browser-smoke
@@ -222,8 +243,10 @@ jobs:
 
   browser:
     # The full Linux browser suite, split into shards balanced by measured suite durations
-    # (scripts/browser-suite-durations.json). A failed shard reruns on its own. In the full set only (`heavy`).
-    name: Browser (shard ${{ matrix.shard }}/6)
+    # (scripts/browser-suite-durations.json). A failed shard reruns on its own. In the full set only (`heavy`), and always
+    # every suite: also on a pull request, where macOS and Windows run only the OS-sensitive ones. The shard count must
+    # match LINUX_SHARDS in scripts/run-browser-suites.mjs.
+    name: Browser (shard ${{ matrix.shard }}/8)
     needs: changes
     # Only an explicit `false` skips it: a failed or cancelled gate leaves no output, and it runs.
     if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.heavy != 'false' }}
@@ -232,7 +255,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -261,7 +284,7 @@ jobs:
         # Shared runners are about twice as slow as a quiet machine; see tests/perf-budget.ts.
         env:
           GNOSIS_PERF_BUDGET_SCALE: '2'
-        run: xvfb-run -a node scripts/run-browser-suites.mjs --shard ${{ matrix.shard }}/6 --durations browser-suite-durations-${{ matrix.shard }}.json
+        run: xvfb-run -a node scripts/run-browser-suites.mjs --shard ${{ matrix.shard }}/8 --durations browser-suite-durations-${{ matrix.shard }}.json
       - name: Upload suite durations
         if: always()
         uses: actions/upload-artifact@v4
@@ -309,12 +332,14 @@ jobs:
         run: node scripts/run-unit-tests.mjs --shard ${{ matrix.shard }}/2
 
   native-browser:
-    # The full browser suite on macOS and Windows, for a change to the app: in the full set (pushes to main, manual runs
-    # and pull requests with the full-ci label), and for a pull request with the native-ci label (see `changes`). The shards
-    # are balanced by each platform's measured durations (scripts/browser-suite-durations-<platform>.json); their
-    # counts must match NATIVE_SHARDS (main) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs.
-    # The account runs at most 5 macOS jobs at once, and Check and Package take one each.
-    name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }})
+    # The browser suites on macOS and Windows, for a change to the app: in the full set (pushes to main, manual runs, the
+    # nightly run and pull requests with the full-ci label), and for a pull request with the native-ci label (see
+    # `changes`). A pull request runs only the OS-sensitive suites here (`suites: os-sensitive`,
+    # scripts/browser-suite-platforms.mjs); every other run runs every suite. The shards are balanced by each platform's
+    # measured durations (scripts/browser-suite-durations-<platform>.json); their counts must match NATIVE_SHARDS (every
+    # suite) and NATIVE_PR_SHARDS (pull requests) in scripts/run-browser-suites.mjs. The account runs at most 5 macOS
+    # jobs at once, and Check and Package take one each.
+    name: Browser (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}${{ matrix.suites == 'os-sensitive' && ', OS-sensitive' || '' }})
     needs: changes
     # Only an explicit `false` skips them: a failed or cancelled gate leaves no output, and the suites run.
     if: ${{ !cancelled() && needs.changes.outputs.app != 'false' && needs.changes.outputs.native != 'false' }}
@@ -323,9 +348,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests: 2 longer macOS shards (NATIVE_PR_SHARDS), so a few PRs at once fit the 5 macOS runners and no
-        # job waits in the queue until it is cancelled. Pushes to main: 4 shards (NATIVE_SHARDS).
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":65},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":65},{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35}]' || '[{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35}]') }}
+        # Pull requests: the OS-sensitive suites, in 2 macOS and 3 Windows shards (NATIVE_PR_SHARDS), so a few PRs at once
+        # fit the 5 macOS runners. Every other run: every suite, in 4 macOS and 5 Windows shards (NATIVE_SHARDS).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-latest","platform":"macos","shards":2,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"macos-latest","platform":"macos","shards":2,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":1,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":2,"timeout":35,"suites":"os-sensitive"},{"os":"windows-latest","platform":"windows","shards":3,"shard":3,"timeout":35,"suites":"os-sensitive"}]' || '[{"os":"macos-latest","platform":"macos","shards":4,"shard":1,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":2,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":3,"timeout":35,"suites":"all"},{"os":"macos-latest","platform":"macos","shards":4,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":1,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":2,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":3,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":4,"timeout":35,"suites":"all"},{"os":"windows-latest","platform":"windows","shards":5,"shard":5,"timeout":35,"suites":"all"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -355,6 +380,7 @@ jobs:
           GNOSIS_PERF_BUDGET_SCALE: ${{ matrix.os == 'macos-latest' && '3' || '2' }}
         run: >-
           node scripts/run-browser-suites.mjs --shard ${{ matrix.shard }}/${{ matrix.shards }}
+          ${{ matrix.suites == 'os-sensitive' && '--os-sensitive' || '' }}
           --weights scripts/browser-suite-durations-${{ matrix.platform }}.json
           --durations browser-suite-durations-${{ matrix.platform }}-${{ matrix.shard }}.json
       - name: Upload suite durations

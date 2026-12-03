@@ -117,3 +117,36 @@ export function diagramFocus(exploration: DiagramExploration, selected: string |
     ]),
   ];
 }
+
+/**
+ * The entity bounds in a drawing's report, or null when the report is not usable. A frame measured before it has a
+ * size (for example a drawing that has just moved into the explorer and is not laid out yet) reports NaN boxes, or
+ * only empty ones; such a report says nothing about where the entities are, so it must not replace usable bounds.
+ * A usable report is a list of finite boxes with at least one non-empty box. An empty box in it (an entity group
+ * that draws nothing) gets no target, as before.
+ */
+export function usableEntityBounds(reported: unknown): DiagramEntityBounds[] | null {
+  if (!Array.isArray(reported)) return null;
+  const bounds: DiagramEntityBounds[] = [];
+  for (const b of reported) {
+    if (!object(b) || typeof b.id !== 'string') return null;
+    const { x, y, width, height } = b;
+    if (![x, y, width, height].every(Number.isFinite)) return null;
+    if (Number(width) > 0 && Number(height) > 0)
+      bounds.push({ id: b.id, x: Number(x), y: Number(y), width: Number(width), height: Number(height) });
+  }
+  return bounds.length ? bounds : null;
+}
+
+/**
+ * The entity bounds after a drawing's report: a usable report replaces them; an unusable one keeps the last usable
+ * bounds. The same bounds keep their identity, so a report that changes nothing does not redraw the targets.
+ */
+export function nextEntityBounds(previous: DiagramEntityBounds[], reported: unknown): DiagramEntityBounds[] {
+  const next = usableEntityBounds(reported);
+  if (!next) return previous;
+  const same =
+    next.length === previous.length &&
+    next.every((b, i) => (['id', 'x', 'y', 'width', 'height'] as const).every((key) => b[key] === previous[i][key]));
+  return same ? previous : next;
+}

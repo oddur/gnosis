@@ -6,7 +6,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
-import { DURATION_FILES, NATIVE_PR_SHARDS, NATIVE_SHARDS, browserSuites, shardSuites } from '../scripts/run-browser-suites.mjs';
+import { osSensitiveSuites } from '../scripts/browser-suite-platforms.mjs';
+import { nightlyVerdict, ranFullMatrix } from '../scripts/full-checks-run.mjs';
+import {
+  DURATION_FILES,
+  LINUX_SHARDS,
+  NATIVE_PR_SHARDS,
+  NATIVE_SHARDS,
+  browserSuites,
+  shardSuites,
+} from '../scripts/run-browser-suites.mjs';
 import { shardRuns, unitShard, unitTestFiles, usesTestPart } from '../scripts/run-unit-tests.mjs';
 import { inPart, testPart } from './support/test-part';
 
@@ -52,17 +61,22 @@ void test('the parts of a split file run each of its tests exactly once', () => 
   }
 });
 
-// The native browser jobs in checks.yml must use the shard counts NATIVE_SHARDS (main) and NATIVE_PR_SHARDS (pull
-// requests) name, and balance by a duration file that measures every suite.
+// The native browser jobs in checks.yml must use the shard counts NATIVE_SHARDS (every suite) and NATIVE_PR_SHARDS
+// (pull requests, the OS-sensitive suites) name, and balance by a duration file that measures every suite.
 void test('the native browser jobs match NATIVE_SHARDS and NATIVE_PR_SHARDS and balance every suite by measured durations', () => {
-  const suites = browserSuites(scripts);
+  const all = browserSuites(scripts);
   const include = /include: \$\{\{ fromJSON\(github\.event_name == 'pull_request' && '(\[.*?\])' \|\| '(\[.*?\])'\) \}\}/.exec(workflow);
   assert.ok(include, 'checks.yml picks the native matrix by event');
-  type Row = { os: string; platform: string; shards: number; shard: number; timeout: number };
+  type Row = { os: string; platform: string; shards: number; shard: number; timeout: number; suites: string };
   const [pr, main] = [JSON.parse(include[1]) as Row[], JSON.parse(include[2]) as Row[]];
-  for (const [rows, counts, label] of [
-    [pr, NATIVE_PR_SHARDS, 'pull requests'],
-    [main, NATIVE_SHARDS, 'main'],
+  // A pull request runs the OS-sensitive suites on macOS and Windows; every other run runs every suite there.
+  assert.ok(pr.every((row) => row.suites === 'os-sensitive'), 'pull requests run the OS-sensitive suites');
+  assert.ok(main.every((row) => row.suites === 'all'), 'main, manual and nightly runs run every suite');
+  const sensitive = osSensitiveSuites(all);
+  assert.ok(sensitive.length > 0 && sensitive.length < all.length);
+  for (const [rows, counts, label, suites] of [
+    [pr, NATIVE_PR_SHARDS, 'pull requests', sensitive],
+    [main, NATIVE_SHARDS, 'main', all],
   ] as const) {
     for (const [platform, name] of [
       ['darwin', 'macos'],
@@ -77,7 +91,7 @@ void test('the native browser jobs match NATIVE_SHARDS and NATIVE_PR_SHARDS and 
       assert.ok(rows.filter((row) => row.platform === name).every((row) => row.timeout >= 30), `${name} timeouts`);
       assert.equal(DURATION_FILES[platform], `scripts/browser-suite-durations-${name}.json`);
       const durations = JSON.parse(readFileSync(DURATION_FILES[platform], 'utf8')) as Record<string, number>;
-      const unmeasured = suites.filter((suite) => typeof durations[suite.key] !== 'number').map((suite) => suite.key);
+      const unmeasured = all.filter((suite) => typeof durations[suite.key] !== 'number').map((suite) => suite.key);
       assert.deepEqual(unmeasured, [], `Measure these suites on ${name}: ${unmeasured.join(', ')}`);
       const shards = Array.from({ length: count }, (_, i) => shardSuites(suites, durations, i + 1, count).length);
       assert.equal(
@@ -88,15 +102,49 @@ void test('the native browser jobs match NATIVE_SHARDS and NATIVE_PR_SHARDS and 
   }
 });
 
-type Job = { if?: string; strategy?: { matrix?: { os?: unknown } }; steps?: { id?: string; run?: string }[] };
+type Job = {
+  if?: string;
+  name?: string;
+  strategy?: { matrix?: { os?: unknown; shard?: unknown } };
+  steps?: { id?: string; name?: string; run?: string }[];
+};
 const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
+
+// Linux runs every suite in LINUX_SHARDS shards, also on a pull request; the native jobs pass --os-sensitive only for
+// their pull request rows; and Check verifies each shard layout the workflow uses.
+void test('the browser jobs run every suite on Linux, the OS-sensitive ones on a PR natively, and Check verifies both', () => {
+  assert.deepEqual(jobs.browser.strategy?.matrix?.shard, Array.from({ length: LINUX_SHARDS }, (_, i) => i + 1));
+  assert.equal(jobs.browser.name, `Browser (shard \${{ matrix.shard }}/${LINUX_SHARDS})`);
+  const linuxRun = jobs.browser.steps?.find((step) => step.name === 'Browser suites')?.run ?? '';
+  assert.match(linuxRun, new RegExp(`--shard \\$\\{\\{ matrix\\.shard \\}\\}/${LINUX_SHARDS} `));
+  assert.doesNotMatch(linuxRun, /os-sensitive/, 'Linux always runs every suite');
+  const nativeRun = jobs['native-browser'].steps?.find((step) => step.name === 'Browser suites')?.run ?? '';
+  assert.match(nativeRun, /\$\{\{ matrix\.suites == 'os-sensitive' && '--os-sensitive' \|\| '' \}\}/);
+  const verify = jobs.check.steps?.find((step) => step.name === 'Browser suite shards cover every suite')?.run ?? '';
+  const layouts = [
+    `--verify ${LINUX_SHARDS}`,
+    `--verify ${NATIVE_SHARDS.darwin} --weights scripts/browser-suite-durations-macos.json`,
+    `--verify ${NATIVE_PR_SHARDS.darwin} --os-sensitive --weights scripts/browser-suite-durations-macos.json`,
+    `--verify ${NATIVE_SHARDS.win32} --weights scripts/browser-suite-durations-windows.json`,
+    `--verify ${NATIVE_PR_SHARDS.win32} --os-sensitive --weights scripts/browser-suite-durations-windows.json`,
+  ];
+  for (const layout of layouts) assert.ok(verify.split('\n').some((line) => line.trim().endsWith(layout)), layout);
+  // Check's browser smoke and native swipe steps skip when the native jobs run, which on a PR run the subset: it must
+  // hold every smoke suite.
+  const smokeScript = scripts['test:browser-smoke'].replace('npm run test:explainer', scripts['test:explainer']);
+  const smoke = browserSuites({ smoke: smokeScript }, ['smoke']).map((suite) => suite.key);
+  const subset = osSensitiveSuites(browserSuites(scripts)).map((suite) => suite.key);
+  assert.ok(smoke.length >= 3);
+  for (const key of [...smoke, 'navigation-swipe']) assert.ok(subset.includes(key), `${key} is a smoke suite`);
+});
 
 // Pull requests run the light set; main, manual runs and the full-ci label run the full set. One output, `heavy`,
 // gates every heavy job, and a gate without output (a failed `changes` job) runs them.
 void test('checks.yml gates the heavy jobs on the one `heavy` output, and the native suites on `native`', () => {
-  const on = (parse(workflow) as { on: { pull_request: { types: string[] }; workflow_dispatch?: unknown } }).on;
+  const on = (parse(workflow) as { on: { pull_request: { types: string[] }; workflow_dispatch?: unknown; schedule?: unknown[] } }).on;
   assert.ok(on.pull_request.types.includes('labeled') && on.pull_request.types.includes('unlabeled'));
   assert.ok('workflow_dispatch' in on);
+  assert.equal(on.schedule?.length, 1, 'a nightly full run');
   for (const name of ['browser', 'unit-windows', 'package'])
     assert.match(jobs[name].if ?? '', /needs\.changes\.outputs\.heavy != 'false'/, name);
   assert.match(jobs['native-browser'].if ?? '', /needs\.changes\.outputs\.native != 'false'/);
@@ -170,6 +218,41 @@ void test('the changes job runs the light set on a PR, and the full set on main,
   assert.deepEqual(decide({ EVENT: 'push', PR: '' }, 'fail'), { heavy: 'true', app: 'true', site: 'false', extension: 'false', native: 'true' });
   assert.deepEqual(decide({ EVENT: 'push', PR: '', APP: 'false', SITE: 'true' }, 'fail'), { heavy: 'true', app: 'false', site: 'true', extension: 'false', native: 'false' });
   assert.deepEqual(decide({ EVENT: 'workflow_dispatch', PR: '', LISTED: 'skipped' }, 'fail'), { heavy: 'true', ...all, native: 'true' });
+  const nightly = { EVENT: 'schedule', PR: '', LISTED: 'skipped', APP: '', SHA: 'abc', RUN_ID: '9' };
+  assert.deepEqual(decide(nightly, 'fail'), { heavy: 'true', ...all, native: 'true' }, 'runs when the runs cannot be read');
+  assert.deepEqual(decide(nightly, ['not json']), { heavy: 'true', ...all, native: 'true' }, 'runs on an unreadable answer');
+});
+
+// The nightly run fills in a full run only when main's head lacks one (scripts/full-checks-run.mjs).
+void test("the nightly run skips only when main's head has a full passing or running push or nightly run", () => {
+  const browser = (conclusion: string | null, extra = '') => [
+    { name: 'Browser (shard 1/8)', conclusion },
+    { name: `Browser (macos-latest 1/4${extra})`, conclusion },
+    { name: `Browser (windows-latest 1/5${extra})`, conclusion },
+    { name: 'Check (ubuntu-latest)', conclusion: 'success' },
+  ];
+  const jobs: Record<number, { name: string; conclusion: string | null }[]> = {
+    1: browser('skipped'),
+    2: browser('success'),
+    3: browser('success', ', OS-sensitive'),
+    4: [...browser('success'), { name: 'Browser (shard 2/8)', conclusion: 'failure' }],
+  };
+  const verdict = (...runs: { id: number; event: string; status: string; conclusion: string | null }[]) =>
+    nightlyVerdict(runs, (id) => jobs[id] ?? [], 9).verdict;
+  const done = (id: number, event = 'push', conclusion = 'success') => ({ id, event, status: 'completed', conclusion });
+  assert.equal(verdict(), 'run', 'no run on the head');
+  assert.equal(verdict(done(1)), 'run', 'a docs-only push run skipped the browser jobs');
+  assert.equal(verdict(done(2)), 'skip', 'a push run passed the full matrix');
+  assert.equal(verdict(done(2, 'schedule')), 'skip', 'last night passed on the same head');
+  assert.equal(verdict(done(2, 'pull_request')), 'run', 'only push and nightly runs count');
+  assert.equal(verdict(done(2, 'push', 'failure')), 'run', 'a failed run');
+  assert.equal(verdict(done(3)), 'run', 'the OS-sensitive subset is not the full matrix');
+  assert.equal(verdict(done(4)), 'run', 'a failed shard');
+  assert.equal(verdict({ id: 5, event: 'push', status: 'in_progress', conclusion: null }), 'skip', 'a push run is running');
+  assert.equal(verdict({ id: 5, event: 'push', status: 'queued', conclusion: null }), 'skip', 'a push run is queued');
+  assert.equal(verdict({ id: 9, event: 'schedule', status: 'in_progress', conclusion: null }), 'run', 'this run itself');
+  assert.equal(ranFullMatrix(jobs[2]), true);
+  assert.equal(ranFullMatrix([{ name: 'Check (ubuntu-latest)', conclusion: 'success' }]), false);
 });
 
 /** Runs `tsx --test` on files with an environment, and returns how many tests passed and failed. */
