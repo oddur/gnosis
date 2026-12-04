@@ -137,10 +137,23 @@ void app.whenReady().then(async () => {
       return JSON.stringify({preparation:inspectionData.preparation(),activity:inspectionData.activity(),predictorIdle:predictor.idle(),
         wanted:wanted.length,wantedSample:wanted.slice(0,8).map(r=>JSON.stringify(r).slice(0,200)),summary:predictor.summary?.(),
         syntax:syntaxContents.stats()})})()`;
-    const waitWorkDone = () =>
-      wait(workDone).catch(async (error: unknown) => {
-        throw Error(`${(error as Error).message}\nWork state: ${await js<string>(workState).catch(String)}`);
-      });
+    /** Queue preparation's progress: PRs done, and the PR and stage it is on. */
+    const workProgress = `(async()=>{const {inspectionData}=await import('/lib/inspection-cache.ts');const a=inspectionData.activity();
+      return JSON.stringify([inspectionData.preparation().completed,a?.detail,a?.status])})()`;
+    /**
+     * Waits for workDone, and fails only when the work stops moving for as long as any other wait. Preparing the queue
+     * reads 24 large PRs, about 600 file reads each, one after another, and how long that takes depends on the runner:
+     * a macOS run timed out at 30 of 33 PRs, its activity last changed half a second before. A fixed total raced that.
+     */
+    const waitWorkDone = async () => {
+      for (let seen = ''; ; ) {
+        await wait(`(async()=>await ${workDone}||await ${workProgress}!==${JSON.stringify(seen)})()`).catch(async (error: unknown) => {
+          throw Error(`${(error as Error).message}\nWork state: ${await js<string>(workState).catch(String)}`);
+        });
+        if (await js<boolean>(workDone)) return;
+        seen = await js<string>(workProgress);
+      }
+    };
     /** The JS heap after a full garbage collection, in MB, live fibers, and what the renderer's caches report. */
     const measure = async () => {
       // Collect until the heap settles: just after tabs close, React's passive cleanup and weak callbacks free more on
