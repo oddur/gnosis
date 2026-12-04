@@ -170,7 +170,14 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
 // Uncaught page errors and renderer crashes fail a passing suite (failOnUncaught above).
 app.on('web-contents-created', (_event, contents) => {
   // A main-frame navigation commits a new document (did-navigate is not sent for in-page navigations).
-  contents.on('did-navigate', () => documents.set(contents, (documents.get(contents) ?? 0) + 1));
+  contents.on('did-navigate', (_navigated, url) => {
+    endDocument(contents);
+    documents.set(contents, (documents.get(contents) ?? 0) + 1);
+    const pid = contents.getOSProcessId();
+    processDocuments.set(pid, (processDocuments.get(pid) ?? 0) + 1);
+    documentUrls.set(documentKey(contents), url);
+  });
+  contents.once('destroyed', () => endDocument(contents));
   contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
     if (level === 'error' && message.startsWith('Uncaught'))
       noteUncaught(contents, `${message} (${sourceId || 'injected script'}:${lineNumber})`);
@@ -180,6 +187,107 @@ app.on('web-contents-created', (_event, contents) => {
     if (reason !== 'clean-exit') noteUncaught(contents, `renderer process gone (${reason}, exit code ${exitCode})`);
   });
 });
+
+/*
+ * Request bookkeeping for a stalled fixture load (#663): a page load in explanation-options had its module requests
+ * refused with net::ERR_INSUFFICIENT_RESOURCES, a per-renderer-process limit, so the stall report needs what the
+ * process had in flight, from which page and document, across documents. Logging only. It uses the webRequest events
+ * that only observe (no suite sets them), so a suite's own onBeforeRequest is untouched.
+ */
+interface TrackedRequest {
+  url: string;
+  type: string;
+  at: number;
+  pid: number;
+  document: string;
+}
+const inFlight = new Map<number, TrackedRequest>();
+/** Requests by document (`<webContents id>#<document>`): all, scripts, failed. */
+const documentRequests = new Map<string, { requests: number; scripts: number; failed: number }>();
+const documentUrls = new Map<string, string>();
+/** Main-frame documents each renderer process has loaded. */
+const processDocuments = new Map<number, number>();
+/** net::ERR_INSUFFICIENT_RESOURCES failures by renderer process. */
+const insufficient = new Map<number, number>();
+let logDocumentRequests = false;
+const documentKey = (contents: Electron.WebContents) => `${contents.id}#${documents.get(contents) ?? 0}`;
+function endDocument(contents: Electron.WebContents) {
+  if (!logDocumentRequests) return;
+  const key = documentKey(contents);
+  const counts = documentRequests.get(key);
+  if (!counts) return;
+  const pending = [...inFlight.values()].filter((request) => request.document === key).length;
+  console.log(
+    `requests: document ${key} (${documentUrls.get(key) ?? 'unknown'}) made ${counts.requests} requests, ` +
+      `${counts.scripts} scripts, ${counts.failed} failed, ${pending} still in flight as it ended`
+  );
+}
+function trackRequests(session: Electron.Session) {
+  const owner = (webContentsId: number | undefined) =>
+    webContentsId === undefined ? undefined : electron.webContents.fromId(webContentsId);
+  session.webRequest.onSendHeaders((details) => {
+    const contents = owner(details.webContentsId);
+    if (!contents || contents.isDestroyed()) return;
+    const document = documentKey(contents);
+    const counts = documentRequests.get(document) ?? { requests: 0, scripts: 0, failed: 0 };
+    counts.requests++;
+    if (details.resourceType === 'script') counts.scripts++;
+    documentRequests.set(document, counts);
+    inFlight.set(details.id, {
+      url: details.url,
+      type: details.resourceType,
+      at: Date.now(),
+      pid: contents.getOSProcessId(),
+      document,
+    });
+  });
+  session.webRequest.onCompleted((details) => inFlight.delete(details.id));
+  session.webRequest.onErrorOccurred((details) => {
+    const request = inFlight.get(details.id);
+    inFlight.delete(details.id);
+    const contents = owner(details.webContentsId);
+    const pid = request?.pid ?? (contents && !contents.isDestroyed() ? contents.getOSProcessId() : -1);
+    const document = request?.document ?? (contents && !contents.isDestroyed() ? documentKey(contents) : undefined);
+    const counts = document ? documentRequests.get(document) : undefined;
+    if (counts) counts.failed++;
+    if (details.error === 'net::ERR_INSUFFICIENT_RESOURCES') insufficient.set(pid, (insufficient.get(pid) ?? 0) + 1);
+  });
+}
+app.on('session-created', trackRequests);
+// The default session too, in case it was made before the listener above (one listener per event: a repeat replaces it).
+void app.whenReady().then(() => trackRequests(electron.session.defaultSession));
+/** What a page's renderer process has in flight, for tests/workbench-ready.ts's stall report. */
+function requestReport(contents: Electron.WebContents) {
+  if (contents.isDestroyed()) return 'Request bookkeeping: the page is gone.';
+  const pid = contents.getOSProcessId();
+  const now = Date.now();
+  const mine = [...inFlight.values()].filter((request) => request.pid === pid);
+  const groups = new Map<string, TrackedRequest[]>();
+  for (const request of mine) groups.set(request.document, [...(groups.get(request.document) ?? []), request]);
+  const lines = [
+    `Request bookkeeping for renderer process ${pid} (page ${contents.id}, now document ${documentKey(contents)}):`,
+    `  documents this process has loaded: ${processDocuments.get(pid) ?? 0}`,
+    `  net::ERR_INSUFFICIENT_RESOURCES failures in this process: ${insufficient.get(pid) ?? 0}`,
+    `  in flight: ${mine.length}`,
+  ];
+  for (const [document, requests] of groups) {
+    const counts = documentRequests.get(document);
+    lines.push(
+      `  document ${document} (${documentUrls.get(document) ?? 'unknown'}): ${requests.length} in flight of ` +
+        `${counts?.requests ?? 0} made (${counts?.scripts ?? 0} scripts, ${counts?.failed ?? 0} failed)`
+    );
+    for (const request of requests.slice(0, 10))
+      lines.push(`    ${request.type} ${((now - request.at) / 1000).toFixed(1)}s ${request.url.slice(0, 200)}`);
+    if (requests.length > 10) lines.push(`    … ${requests.length - 10} more`);
+  }
+  return lines.join('\n');
+}
+const shared = globalThis as Record<symbol, unknown>;
+shared[Symbol.for('gnosis.request-report')] = requestReport;
+/** A suite turns on one line per finished document: how many requests and scripts it made (explanation-options). */
+shared[Symbol.for('gnosis.log-document-requests')] = () => {
+  logDocumentRequests = true;
+};
 
 // @ts-expect-error -- Electron's typings use `export =`; esbuild re-exports the CommonJS module at bundle time.
 export * from 'electron';

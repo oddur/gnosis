@@ -3,6 +3,10 @@ import { app, BrowserWindow } from 'electron';
 import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
 import fs from 'node:fs';
 import path from 'node:path';
+// One line per finished page: how many requests and module scripts each load made (tests/electron-test-shim.ts), to
+// explain the stalled workbench load after these pages (#663).
+const logDocumentRequests = (globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.log-document-requests')];
+if (typeof logDocumentRequests === 'function') (logDocumentRequests as () => void)();
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
