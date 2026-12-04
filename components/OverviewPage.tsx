@@ -37,7 +37,7 @@
  * show, so a sync tick that changes nothing renders nothing, and a moved row gets its focus back without scrolling.
  */
 import { LocalPrBadge } from './LocalPrBadge';
-import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { AlertCircle, ArrowDown, ArrowRight, ArrowUp, ChevronRight, ListChecks, MessageSquare, RefreshCw, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { useWorkspaceNavigation } from '../lib/workspace-navigation';
 import { useKeyboardShortcuts } from '../lib/use-keyboard-shortcuts';
@@ -104,6 +104,13 @@ import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } fr
 import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
 import { decideEvidence, heldForkRuns, plainText, sessionSteps, type DepthContext, type Park, type ParkAction, type SessionStep, type StepOutcome } from '../lib/guided-session';
+import { categorizeFiles, categoryLine } from '../lib/file-categories';
+import { currentChanges } from '../lib/moved-symbols-plan';
+import { inspectionData } from '../lib/inspection-cache';
+import type { ChangedFile } from '../lib/types';
+import { heldFileKinds, useFileKindsVersion } from '../lib/use-raw-file-filters';
+/** What Triage keeps of a PR's changed file: its paths for the depth rules, its lines for the mix. */
+type SessionFile = Pick<ChangedFile, 'filename' | 'previous_filename' | 'additions' | 'deletions'>;
 import { openedFromTriage, publishSession } from '../lib/session-store';
 import { DECIDE_SHOWN as TRIAGE_DECIDE_SHOWN, applyParks, doneCount, likelyToLand, liveOpenCount, planParks, markTriage, showDecide, shownEntries, without, mergeTriage, nextOpen, openCount, seeTriage, selectTriage, selectedEntry, triageDayAt, triageDayStart, triageEntries, triageTally, type KeptStep, type TriageAct, type TriageDay, type TriageEntry } from '../lib/triage';
 import { publishTriageCount, updateTriage, useTriageDay } from '../lib/triage-store';
@@ -419,29 +426,50 @@ export function OverviewPage(props: OverviewPageProps) {
   const currentStep = selected ? (liveById.get(selected.id) ?? seenSteps.get(selected.id)) : undefined;
   // What the depth rules read beyond the step: the PR's paths, read once per head for a PR you review, and its author's
   // association from the status read.
-  const [sessionPaths, setSessionPaths] = useState<Partial<Record<string, readonly string[] | null>>>({});
+  // The files themselves stay, for the card's mix of work ("44 impl · 7 tests"); the depth rules read their paths.
+  // Only what those need: no patches are kept.
+  const [sessionFiles, setSessionFiles] = useState<Partial<Record<string, readonly SessionFile[] | null>>>({});
   const pathsKey = triage && currentStep && (currentStep.kind === 'review' || currentStep.kind === 'rereview') ? `${currentStep.member.url}@${currentStep.member.headSha}` : undefined;
   useEffect(() => {
-    if (!pathsKey || !currentStep || sessionPaths[pathsKey] !== undefined) return;
+    if (!pathsKey || !currentStep || sessionFiles[pathsKey] !== undefined) return;
     // Optional in test fixtures that mock no file list: then no path rule fires.
     if (typeof window.electronAPI.getPrFiles !== 'function') return;
     let cancelled = false;
     void window.electronAPI
       .getPrFiles(currentStep.member.url)
-      .then((files) => files.flatMap((file) => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])]))
       // Unread paths make no rule fire; the next step that needs them tries again.
+      .then((files): SessionFile[] => files.map(({ filename, previous_filename, additions, deletions }) => ({ filename, ...(previous_filename ? { previous_filename } : {}), additions, deletions })))
       .catch(() => null)
-      .then((paths) => {
-        if (!cancelled) setSessionPaths((value) => ({ ...value, [pathsKey]: paths }));
+      .then((files) => {
+        if (!cancelled) setSessionFiles((value) => ({ ...value, [pathsKey]: files }));
       });
     return () => {
       cancelled = true;
     };
   }, [pathsKey]);
   const sessionDepthContext = (step: SessionStep): DepthContext => {
-    const paths = sessionPaths[`${step.member.url}@${step.member.headSha}`];
+    const paths = sessionFiles[`${step.member.url}@${step.member.headSha}`]?.flatMap((file) => [file.filename, ...(file.previous_filename ? [file.previous_filename] : [])]);
     const association = view.statusOf(step.member)?.authorAssociation;
     return { ...(paths ? { paths } : {}), ...(association ? { authorAssociation: association } : {}) };
+  };
+  // The card's mix of work: from the file list read above, else the list Changes or a prefetch already holds for the
+  // PR's head. Steps with neither (merges, fixes and replies not opened yet) show none; nothing is read for it.
+  // Only the selected step's card shows a mix: follow the cache's list for its head alone, so a prefetch of another PR
+  // renders nothing here, and work the mix out once per head, file list and file-kinds version.
+  const kindsVersion = useFileKindsVersion();
+  const heldForStep = useSyncExternalStore(inspectionData.subscribe, () => (currentStep ? currentChanges(currentStep.member, inspectionData.peekChanges) : undefined));
+  const mixes = useMemo(() => new Map<string, string | undefined>(), [sessionFiles, heldForStep, kindsVersion]);
+  const sessionChangeMix = (step: SessionStep): string | undefined => {
+    const key = `${step.member.url}@${step.member.headSha}`;
+    if (mixes.has(key)) return mixes.get(key);
+    const read = sessionFiles[key];
+    const held = currentChanges(step.member, inspectionData.peekChanges);
+    const files = read ? read.map((file) => ({ path: file.filename, additions: file.additions, deletions: file.deletions })) : held?.files;
+    // The kinds Summary reads: Changes' classifications and the reader's overrides (lib/use-raw-file-filters.ts).
+    const kindOf = heldFileKinds(held, step.member.baseRepo || step.member.repo);
+    const mix = files?.length ? categoryLine(categorizeFiles(files, kindOf)) : undefined;
+    mixes.set(key, mix);
+    return mix;
   };
   // Which PRs are starred, for the row menus' Star and Unstar: one string, so a sync tick that changes no star keeps
   // the row actions, and with them every memoized row, as they were.
@@ -985,6 +1013,7 @@ export function OverviewPage(props: OverviewPageProps) {
             }
             done={<TriageDone tally={day ? triageTally(day, allEntries) : []} snoozed={snoozedLines} likely={likelyLines} />}
             depthContext={sessionDepthContext}
+            changeMix={sessionChangeMix}
             login={account ?? ''}
             now={now}
             statusOf={view.statusOf}

@@ -4371,7 +4371,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .stack-member-branches .entity-badge { max-width:100%; }
 .stack-member-progress { gap:4px 12px; }
 .stack-github-review { display:inline-flex;align-items:center;gap:6px; }
-.stack-member-progress button,.stack-parent-link,.stack-context-heading button { text-decoration:underline;text-underline-offset:3px; }
+.stack-member-progress button,.stack-parent-link { text-decoration:underline;text-underline-offset:3px; }
 .stack-member-progress .stack-checks-failed { color:var(--color-danger); }
 .stack-personal-progress { font-variant-numeric:tabular-nums; }
 .stack-chain-base { display:flex;align-items:center;gap:10px;padding:12px 0;font-size:var(--type-caption);color:var(--muted-foreground); }
@@ -4380,10 +4380,6 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .stack-next-step { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0 16px;font-size:var(--type-control); }
 .stack-next-step p + p { margin-top:4px;font-size:var(--type-caption);color:var(--muted-foreground);max-width:65ch; }
 .stack-next-step button { flex-shrink:0; }
-.stack-context { margin-bottom:20px;border-bottom:1px solid var(--border);padding-bottom:12px; }
-.stack-context > summary { cursor:pointer;font-size:var(--type-control);font-weight:600; }
-.stack-context > summary span,.stack-context-heading { color:var(--muted-foreground);font-size:var(--type-caption);font-weight:400; }
-.stack-context-heading { display:flex;justify-content:space-between;gap:12px;margin:12px 0; }
 .stack-overview-member[aria-current=page] { background:var(--accent);border-radius:var(--radius-sm); }
 .stack-current-label { font-size:var(--type-caption);color:var(--primary);white-space:nowrap; }
 .stack-member-title { flex-wrap:wrap; }
@@ -5093,15 +5089,6 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .pr-details-overview .pr-briefing { margin:0 0 20px; border-top:0; padding-top:0; max-width:none; }
 .pr-details-overview .pr-branches { flex-wrap:wrap; }
 .pr-details-overview .pr-branches .entity-badge { max-width:100%; }
-.stack-context-compact { margin:0 0 20px; padding-bottom:16px; }
-.stack-context-compact .stack-context-heading { flex-wrap:wrap; gap:6px; }
-.stack-context-compact .stack-overview-member { display:grid; grid-template-columns:20px minmax(0,1fr); gap:4px 8px; padding:10px 4px; }
-.stack-context-compact .stack-member-title { flex-wrap:wrap; gap:4px 8px; }
-.stack-context-compact .stack-member-title > button:not(.entity-badge) { flex-basis:100%; font-size:var(--type-control); }
-.stack-context-compact .stack-member-status { grid-column:2; justify-content:space-between; }
-.stack-context-compact .stack-member-branches { flex-wrap:wrap; }
-.stack-context-compact .stack-member-branches .entity-badge { max-width:100%; }
-.stack-context-compact .stack-chain-base { flex-wrap:wrap; gap:6px; }
 .pr-details-overview :is(button,a,summary):focus-visible { outline:2px solid var(--ring); outline-offset:3px; border-radius:3px; }
 @container (max-width:850px) {
   .pr-summary-decision { flex-wrap:wrap; gap:12px; }
@@ -6182,6 +6169,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .guided-step-ref .morning-icon { display:inline-flex; }
 .guided-step-number { font-variant-numeric:tabular-nums; }
 .guided-step-by { margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.guided-step-mix { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.guided-step-mix::before { content:"·"; margin-right:6px; }
 .guided-step-title { min-width:0; font-size:var(--type-panel-title); font-weight:650; line-height:1.35; letter-spacing:-0.02em; text-wrap:balance; overflow-wrap:anywhere; }
 .guided-step-add { color:var(--color-success); }
 .guided-step-del { color:var(--color-danger); }
@@ -6644,6 +6633,88 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .pr-people-option-description { max-width:100%; }
 .pr-people-option-none { color:var(--muted-foreground); }
 .conversation-sidebar.is-stack { gap:0; }
+/* The stack rail (components/StackRail.tsx): the stacked PR's place in its stack, always shown at the top of the
+   details column. One node per PR, the top of the stack first, on a thin spine down to the hollow base branch. Each
+   node: the PR's state icon, its number, Current on the shown PR, status marks (each an icon in its status colour with
+   its words as the tooltip, all of them in the node's name), and the title on one line. */
+.stack-rail-heading { display:flex; align-items:baseline; gap:8px; }
+.stack-rail-count { color:var(--muted-foreground); font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
+.stack-rail-overview { margin-left:auto; color:var(--primary); font-size:var(--type-caption); }
+.stack-rail-overview:hover { text-decoration:underline; text-underline-offset:3px; }
+.stack-rail-overview:focus-visible { outline:2px solid var(--ring); outline-offset:2px; border-radius:3px; }
+.conversation-sidebar .stack-rail-note { font-size:var(--type-caption); }
+.stack-rail-list { display:flex; flex-direction:column; margin:0; padding:0; list-style:none; }
+.stack-rail-node { position:relative; }
+.stack-rail-node:not(:last-child)::before { content:''; position:absolute; left:15.5px; top:24px; bottom:-4px; width:1px; background:var(--border); pointer-events:none; }
+.stack-rail-open, .stack-rail-base { display:flex; align-items:flex-start; gap:8px; width:100%; min-width:0; padding:4px 6px; border-radius:var(--radius-sm); text-align:left; color:var(--foreground); }
+.stack-rail-open:hover { background:var(--secondary); }
+.stack-rail-open:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.stack-rail-node[aria-current=page] > .stack-rail-open { background:var(--accent); color:var(--accent-foreground); cursor:default; }
+.stack-rail-marker { display:inline-flex; align-items:center; justify-content:center; flex:none; width:20px; height:20px; border-radius:50%; }
+.stack-rail-node[aria-current=page] .stack-rail-marker { box-shadow:0 0 0 1.5px var(--ring); }
+.stack-rail-base .stack-rail-marker::after { content:''; width:10px; height:10px; border:1.5px solid var(--muted-foreground); border-radius:50%; }
+.stack-rail-text { display:flex; flex:1; flex-direction:column; gap:1px; min-width:0; }
+.stack-rail-line { display:flex; align-items:center; gap:6px; min-height:20px; color:var(--muted-foreground); font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
+.stack-rail-node[aria-current=page] .stack-rail-line { color:var(--selection-muted); }
+.stack-rail-number { font-weight:600; }
+.stack-rail-current { color:var(--primary); font-weight:600; }
+.stack-rail-marks { display:inline-flex; align-items:center; gap:5px; margin-left:auto; }
+.stack-rail-mark { display:inline-flex; color:var(--muted-foreground); }
+.stack-rail-mark[data-tone=success] { color:var(--color-success); }
+.stack-rail-mark[data-tone=warning] { color:var(--color-warning); }
+.stack-rail-mark[data-tone=danger] { color:var(--color-danger); }
+.stack-rail-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--type-control); line-height:1.4; }
+.stack-rail-node:is([data-state=merged],[data-state=closed]) .stack-rail-title { color:var(--muted-foreground); }
+.stack-rail-branch { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:20px; line-height:20px; color:var(--muted-foreground); font-family:var(--font-mono); font-size:var(--type-caption); }
+/* Files changed by kind of work (components/FileCategories.tsx): a row per category, its count and lines lined up on
+   the right; a row opens to its files, each a link into Changes. Generated files and lockfiles say Skip reading. */
+.file-categories-list, .file-category-files { display:flex; flex-direction:column; margin:0; padding:0; list-style:none; }
+.file-category-toggle { display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:28px; padding:2px 4px; border-radius:var(--radius-sm); color:var(--foreground); text-align:left; }
+.file-category-toggle:hover, .file-category-file:hover { background:var(--secondary); }
+.file-category-toggle:focus-visible, .file-category-file:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.file-category-chevron { flex:none; color:var(--muted-foreground); transition:transform 120ms ease; }
+.file-category-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
+.file-category-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.file-category-skip { flex:none; padding:0 5px; border-radius:var(--radius-sm); background:var(--secondary); color:var(--muted-foreground); font-size:var(--type-caption); }
+.file-category-count { margin-left:auto; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+.file-category-toggle .diff-stats { flex:none; min-width:6.5em; justify-content:flex-end; font-size:var(--type-caption); }
+.file-category-files { padding:2px 0 4px 20px; }
+.file-category-file { display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:24px; padding:2px 4px; border-radius:var(--radius-sm); color:var(--foreground); font-size:var(--type-caption); text-align:left; }
+.file-category-path { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* The checks block leads with the tally, then only the failing checks. */
+.checks-tally { display:flex; flex-direction:column; gap:4px; }
+.conversation-sidebar .checks-tally-lead { display:flex; align-items:center; gap:6px; color:var(--foreground); font-weight:600; font-variant-numeric:tabular-nums; }
+.checks-tally-lead[data-tone=success] > svg { color:var(--color-success); }
+.checks-tally-lead[data-tone=warning] > svg { color:var(--color-warning); }
+.checks-tally-lead[data-tone=danger] > svg { color:var(--color-danger); }
+.checks-tally-lead[data-tone=neutral] > svg { color:var(--muted-foreground); }
+/* With the tally shown, the evidence line below it leaves out its own checks summary: failures show once. */
+@container (min-width:1101px) { .conversation-sidebar .checks-tally ~ .review-evidence .review-evidence-summary > :first-child { display:none; } }
+.checks-tally-extra { color:var(--muted-foreground); font-weight:400; }
+.checks-tally-failing { display:flex; flex-direction:column; margin:0; padding:0; list-style:none; }
+.checks-tally-failing button { display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:2px 4px; border-radius:var(--radius-sm); color:var(--color-danger); font-size:var(--type-caption); text-align:left; }
+.checks-tally-failing button > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.checks-tally-failing button:hover { background:var(--secondary); text-decoration:underline; text-underline-offset:3px; }
+.checks-tally-failing button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.pr-base-freshness { flex-basis:100%; color:var(--muted-foreground); font-size:var(--type-caption); }
+@media (prefers-reduced-motion: reduce) { .file-category-chevron { transition:none; } }
+/* The narrow strip (≤1100px) sits above the timeline, and the description must still start in view. The stack rail and
+   the files fold to one short line each, which opens them; folded, they go to the end of the strip at their own width,
+   where they share a row (often the last row's spare room). The checks tally and the base line stay beside the
+   timeline only: the strip keeps the evidence line's own checks summary. Beside the timeline the toggles are hidden
+   and everything shows. */
+.sidebar-strip-toggle { display:none; }
+.sidebar-strip-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
+.sidebar-strip-detail { color:var(--muted-foreground); font-weight:400; font-variant-numeric:tabular-nums; }
+.file-categories-retry { color:var(--primary); text-decoration:underline; text-underline-offset:3px; }
+@container (max-width:1100px) {
+  .conversation-sidebar .sidebar-strip-toggle { display:flex; align-items:center; gap:6px; min-height:28px; color:var(--foreground); font-weight:600; text-align:left; }
+  .conversation-sidebar .sidebar-strip-toggle:focus-visible { outline:2px solid var(--ring); outline-offset:2px; border-radius:3px; }
+  .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) > :not(.sidebar-strip-toggle) { display:none; }
+  .conversation-sidebar .file-categories > h2, .conversation-sidebar .stack-rail-heading > :is(h2, .stack-rail-count) { display:none; }
+  .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) { order:1; flex:0 1 auto; }
+  .conversation-sidebar :is(.checks-tally, .pr-base-freshness) { display:none; }
+}
 /* The description reads at prose size, always whole. */
 .feedback-description-card .pr-markdown { font-size:var(--type-prose); }
 .feedback-description-card { position:relative; }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { OS_AGNOSTIC_SUITES, OS_SENSITIVE_SUITES, osSensitiveSuites } from '../scripts/browser-suite-platforms.mjs';
 import {
   LOCAL_SCRIPTS,
   browserSuites,
@@ -41,4 +42,29 @@ void test('a test file uses the perf budgets through any import form, a re-expor
   assert.equal(usesPerfBudget('tests/fixtures/perf-budget-reexport.ts'), true, 'a re-export');
   assert.equal(usesPerfBudget('tests/fixtures/perf-budget-helper.ts'), true, 'through a helper that re-exports it');
   assert.equal(usesPerfBudget('tests/workbench-browser.ts'), false);
+});
+
+// On a pull request, macOS and Windows run only the OS-sensitive suites (scripts/browser-suite-platforms.mjs). Every CI
+// suite must say whether it is: a new suite goes into OS_SENSITIVE_SUITES with its reason, or into OS_AGNOSTIC_SUITES.
+void test('every CI browser suite is classified as OS-sensitive, with a reason, or OS-agnostic', () => {
+  const keys = suites.map((suite) => suite.key);
+  const sensitive = Object.keys(OS_SENSITIVE_SUITES);
+  const unclassified = keys.filter((key) => !sensitive.includes(key) && !OS_AGNOSTIC_SUITES.includes(key));
+  assert.deepEqual(unclassified, [], `Add these suites to OS_SENSITIVE_SUITES or OS_AGNOSTIC_SUITES: ${unclassified.join(', ')}`);
+  const both = sensitive.filter((key) => OS_AGNOSTIC_SUITES.includes(key));
+  assert.deepEqual(both, [], `These suites are in both lists: ${both.join(', ')}`);
+  const stale = [...sensitive, ...OS_AGNOSTIC_SUITES].filter((key) => !keys.includes(key));
+  assert.deepEqual(stale, [], `These suites no longer exist: ${stale.join(', ')}`);
+  assert.equal(new Set(OS_AGNOSTIC_SUITES).size, OS_AGNOSTIC_SUITES.length, 'no suite is listed twice');
+  for (const [key, reason] of Object.entries(OS_SENSITIVE_SUITES))
+    assert.match(reason, /^[^\n]{10,140}$/, `${key} needs a one-line reason`);
+});
+
+void test('the OS-sensitive subset is the sensitive suites, and an unclassified suite runs everywhere', () => {
+  assert.deepEqual(
+    osSensitiveSuites(suites).map((suite) => suite.key),
+    suites.map((suite) => suite.key).filter((key) => key in OS_SENSITIVE_SUITES)
+  );
+  const added = { key: 'brand-new', command: 'node scripts/test-workbench.mjs --brand-new' };
+  assert.deepEqual(osSensitiveSuites([added, { key: 'sidebar', command: '' }]), [added]);
 });
