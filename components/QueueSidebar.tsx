@@ -31,6 +31,7 @@ import {
 } from '../lib/sidebar-layout';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from './ui/tooltip';
 import { TitlebarPortal } from './AppTitlebar';
+import { isMac } from '../lib/platform';
 
 function restore(): SidebarLayout {
   try {
@@ -181,7 +182,7 @@ export function QueueSidebar({
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 850px)').matches);
   const toggle = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
-  const mac = window.electronAPI.platform === 'darwin';
+  const mac = isMac();
   const shortcut = mac ? '⌘\\' : 'Ctrl+\\';
   useKeyboardShortcuts(
     {

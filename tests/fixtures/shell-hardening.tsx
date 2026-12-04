@@ -18,6 +18,10 @@ const tasks: ActivityTask[] = ['first', 'second'].map((id) => ({
   reviewId: id,
 }));
 const mocks = {
+  // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+  platform: 'darwin',
+  // The app preload always has it: shared modules read the startup preferences (lib/startup-preferences.ts).
+  loadPreferences: () => Promise.resolve({}),
   listActivity: () => Promise.resolve(structuredClone(tasks)),
   activityAction: () => Promise.resolve(),
   commandSearch: () => Promise.resolve({ account: 'fixture', hits: [], total: 0, ignoreBots: true, warnings: [] }),

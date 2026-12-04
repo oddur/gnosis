@@ -153,6 +153,7 @@ import {
   type WorkbenchQueue,
 } from '../../lib/workbench';
 import type { Preferences, PrStatus, ReviewGuide, ReviewHistoryEntry } from '../../lib/types';
+import { isMac, rendererPlatform } from '../../lib/platform';
 
 interface Props {
   onAccount?: (account: string, resumeSetup?: boolean) => void;
@@ -2748,7 +2749,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               {onboarding.offerTour && <div className="setup-resume"><span>Your setup is ready. Take a quick look around.</span><Button size="sm" onClick={onboarding.startTour}>Show walkthrough</Button><Button size="sm" variant="ghost" onClick={() => onboarding.setOfferTour(false)}>Not now</Button></div>}
               {onboarding.offerDesktop && (
                 <div className="setup-resume" role="region" aria-label="Notifications setup">
-                  <span>{window.electronAPI.platform === 'darwin' ? 'Get notified when a PR needs you, and see what is waiting from the menu bar.' : 'Get notified when a PR needs you.'}</span>
+                  <span>{isMac() ? 'Get notified when a PR needs you, and see what is waiting from the menu bar.' : 'Get notified when a PR needs you.'}</span>
                   <Button size="sm" onClick={onboarding.startDesktop}>Set up</Button>
                   <Button size="sm" variant="ghost" onClick={onboarding.dismissDesktopOffer}>Not now</Button>
                 </div>
@@ -3119,10 +3120,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
         }); }} onConnect={() => setAuthOpen(true)} login={auth?.authenticated ? auth.login : null}
         items={queue.items} saving={onboarding.saving} saveError={onboarding.error}
         desktop={onboarding.state.desktop} onDesktopOutcome={onboarding.desktopOutcome} />}
-      {onboarding.desktopOpen && <DesktopSetupDialog platform={window.electronAPI.platform} state={onboarding.state.desktop}
+      {onboarding.desktopOpen && <DesktopSetupDialog platform={rendererPlatform()} state={onboarding.state.desktop}
         onOutcome={onboarding.desktopOutcome} onClose={onboarding.closeDesktop} />}
       {onboarding.tourOpen && <GuidedTour step={onboarding.state.tourStep ?? 0} stacked={summaryItem?.subject.kind === 'stack'} local={prefs?.guestMode || !auth?.authenticated}
-        onShowMenubar={offerMenubarTourStop({ platform: window.electronAPI.platform, local: !!prefs?.guestMode || !auth?.authenticated, prefs, desktop: onboarding.state.desktop }) ? () => window.electronAPI.showMenubarPanel() : undefined}
+        onShowMenubar={offerMenubarTourStop({ platform: rendererPlatform(), local: !!prefs?.guestMode || !auth?.authenticated, prefs, desktop: onboarding.state.desktop }) ? () => window.electronAPI.showMenubarPanel() : undefined}
         onStep={onboarding.tourStep} onClose={onboarding.endTour} prepare={step => {
           // The queue steps, and the menu bar stop after them, show the queue.
           if (step === 0 || step === 4) { closeSubject(); setSavedView(false); setMutedOpen(false); return true; }

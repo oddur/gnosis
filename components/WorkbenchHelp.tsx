@@ -1,6 +1,7 @@
 import { useId, useRef, type ReactElement } from 'react';
 import { Popover } from 'radix-ui';
 import { CircleHelp, X } from 'lucide-react';
+import { isMac } from '../lib/platform';
 
 const terms = [
   [
@@ -147,7 +148,7 @@ export function WorkbenchHelp({
           {onDesktopSetup && (
             <Popover.Close asChild>
               <button className="workbench-help-link" onClick={onDesktopSetup}>
-                {window.electronAPI.platform === 'darwin' ? 'Set up notifications and menu bar…' : 'Set up notifications…'}
+                {isMac() ? 'Set up notifications and menu bar…' : 'Set up notifications…'}
               </button>
             </Popover.Close>
           )}
@@ -182,21 +183,21 @@ export function WorkbenchHelp({
           <details className="workbench-help-shortcuts">
             <summary>Keep reviews open in tabs</summary>
             <p>
-              <kbd>{window.electronAPI.platform === 'darwin' ? '⌘' : 'Ctrl'}-click</kbd> a PR title to open it in the
+              <kbd>{isMac() ? '⌘' : 'Ctrl'}-click</kbd> a PR title to open it in the
               background. Add Shift to switch to it immediately.
             </p>
             <p>
               Each tab keeps its reading position and Back/Forward history. Comments and Viewed progress are shared.
             </p>
             <p>
-              <kbd>{window.electronAPI.platform === 'darwin' ? '⌘T' : 'Ctrl+T'}</kbd> opens a tab;{' '}
-              <kbd>{window.electronAPI.platform === 'darwin' ? '⌘W' : 'Ctrl+W'}</kbd> closes it.{' '}
-              <kbd>{window.electronAPI.platform === 'darwin' ? '⌘⇧T' : 'Ctrl+Shift+T'}</kbd> reopens the last closed
+              <kbd>{isMac() ? '⌘T' : 'Ctrl+T'}</kbd> opens a tab;{' '}
+              <kbd>{isMac() ? '⌘W' : 'Ctrl+W'}</kbd> closes it.{' '}
+              <kbd>{isMac() ? '⌘⇧T' : 'Ctrl+Shift+T'}</kbd> reopens the last closed
               tab.
             </p>
             <p>
               <kbd>Ctrl+Tab</kbd> switches tabs. Use{' '}
-              <kbd>{window.electronAPI.platform === 'darwin' ? '⌘1–9' : 'Ctrl+1–9'}</kbd> to jump to a tab. Right-click
+              <kbd>{isMac() ? '⌘1–9' : 'Ctrl+1–9'}</kbd> to jump to a tab. Right-click
               a tab to move it or close other tabs. You can also drag tabs to reorder them.
             </p>
           </details>
@@ -237,7 +238,7 @@ export function WorkbenchHelp({
               <kbd>Esc</kbd> returns to it. Generate an AI explanation for a walkthrough alongside the code.
             </p>
             <p>
-              <kbd>{window.electronAPI.platform === 'darwin' ? '⌘\\' : 'Ctrl+\\'}</kbd> shows or hides the queue sidebar.
+              <kbd>{isMac() ? '⌘\\' : 'Ctrl+\\'}</kbd> shows or hides the queue sidebar.
               In a review, press <kbd>?</kbd> for its keyboard shortcuts.
             </p>
             <p>

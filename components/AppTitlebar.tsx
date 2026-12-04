@@ -20,6 +20,7 @@ import { effortLabels, effortLevels, normalizeEffort, type Effort } from '../lib
 import { githubAvatarUrl, isGitHubLogin } from '../lib/github-profile';
 import { PROVIDERS, type ModelId, type Provider } from '../lib/models';
 import type { HistoryDirection } from '../lib/navigation-history';
+import { isMac, rendererPlatform } from '../lib/platform';
 
 /*
  * The window has one quiet title bar row: window controls, the active workspace's sidebar
@@ -101,7 +102,7 @@ export function TitlebarHistory({
   move: (direction: HistoryDirection) => void;
 }) {
   useSyncExternalStore(history.subscribe, history.version);
-  const mac = window.electronAPI.platform === 'darwin';
+  const mac = isMac();
   const back = mac ? '⌘[' : 'Alt+←';
   const forward = mac ? '⌘]' : 'Alt+→';
   return (
@@ -163,7 +164,7 @@ export function WorkspaceMenu({
   onSettings: () => void;
   account: { login?: string | null; onClick: () => void };
 }) {
-  const mac = window.electronAPI.platform === 'darwin';
+  const mac = isMac();
   const activity = useContext(ActivityMenuContext);
   const [helpOpen, setHelpOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -357,7 +358,7 @@ export function useWindowChrome() {
   const [fullScreen, setFullScreen] = useState(false);
   const update = useCallback((value: boolean) => setFullScreen(value), []);
   useEffect(() => {
-    document.documentElement.dataset.platform = window.electronAPI.platform;
+    document.documentElement.dataset.platform = rendererPlatform();
     let live = true;
     void window.electronAPI
       .isFullScreen?.()

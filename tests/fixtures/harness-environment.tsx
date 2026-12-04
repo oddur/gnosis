@@ -9,6 +9,8 @@ const fixture = { saved: emptyHarnessEnvironment(), failLoad: false, failSave: f
 Object.assign(window, {
   environmentFixture: fixture,
   electronAPI: {
+    // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+    platform: 'darwin',
     loadHarnessEnvironment: () => {
       if (fixture.failLoad) return Promise.reject(Error('locked'));
       return Promise.resolve(structuredClone(fixture.saved));

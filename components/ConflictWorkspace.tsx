@@ -1822,7 +1822,7 @@ export function ConflictWorkspace({
     }
     if (!shortcutsActive) return;
     // Cmd+Enter opens the confirmation, as Review and push… does. It never pushes: Push takes its own click or key.
-    if (isReviewAndPushKey(event, mac)) {
+    if (isReviewAndPushKey(event, mac())) {
       event.preventDefault();
       if (!event.repeat) confirm();
       return;
