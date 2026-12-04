@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -306,9 +306,14 @@ void app.whenReady().then(async () => {
     // A tree click places the file a frame after it paints, and holds it there (#601): the anchor is taken once it is
     // placed, so the check measures the file filling in, not the jump that brings it into view.
     await waitSettled(win.webContents, 'diff-stream-hold');
+    // `painted` counts lines anywhere in the file, so the slice in view can still be an empty diff host Pierre has not
+    // filled (a Windows run read no line from it: host there, 0 lines). 'diff-heights' holds until the slices near the
+    // view have drawn; the rest of the file still fills in after, which is what the shift below measures.
+    await waitDiffLayout(win.webContents, ['diff-heights']);
     // The first line in view must stay where it is while the rest of the file fills in.
     // By its number, type and text too: a re-render can replace the line's element while the line stays put.
-    // When no line is found, what the probe saw: the stream, the rows on screen, and each box it looked in.
+    // When no line is found, what the probe saw: the stream, the rows on screen, each box it looked in, and the file's
+    // first slices (key, mounted, drawn, its host's lines, place), to tell a slice never drawn from one emptied.
     const missed = await js(`(()=>{const stream=document.querySelector('.commit-diff-stream'),view=stream.getBoundingClientRect(),top=view.top;
       const a=window.__anchor=window.firstLineInView(top+60);
       window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent,file:a.getRootNode().host?.closest('[data-file]')?.dataset.file};
@@ -317,6 +322,9 @@ void app.whenReady().then(async () => {
       const r=b=>[Math.round(b.top),Math.round(b.bottom)];
       return {from:Math.round(top+60),view:r(view),scrollTop:stream.scrollTop,scrollHeight:stream.scrollHeight,
         hold:window.__gnosisSettled?.settled('diff-stream-hold'),settled:window.__gnosisSettled?.settled('diff-stream'),
+        heights:window.__gnosisSettled?.settled('diff-heights'),
+        slices:[...(window.row('zz/huge.ts')?.querySelectorAll('.changes-slice')??[])].slice(0,6).map(e=>{const b=e.getBoundingClientRect();const h=e.querySelector('diffs-container');
+          return [e.dataset.slice,e.hasAttribute('data-mounted'),e.hasAttribute('data-drawn'),h?h.shadowRoot?.querySelectorAll('[data-line]').length??-1:null,Math.round(b.top),Math.round(b.bottom)]}),
         rows:[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,...r(e.getBoundingClientRect())]),
         boxes:[...document.querySelectorAll('.commit-stream-row .changes-slice, .commit-stream-row .changes-code > diffs-container, .commit-stream-row .changes-diff .diff-hunk > diffs-container')]
           .map(box=>{const b=box.getBoundingClientRect();if(b.bottom<top||b.top>view.bottom)return null;const host=box.matches('diffs-container')?box:box.querySelector('diffs-container');
