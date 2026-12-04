@@ -966,22 +966,26 @@ void app.whenReady().then(async () => {
         `${error instanceof Error ? error.message : String(error)}\nExpected the saved share ${widened}; split: ${JSON.stringify(share)}`
       );
     });
-    // The steps below start from a clean slate, as after a normal load, but for the split: the rest of the kept
-    // storage reopens this run's tabs.
-    await js(
-      `(()=>{const share=${savedShare};localStorage.clear();localStorage.setItem('gnosis-explanation-split:v1',share)})()`
-    );
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&keep-progress`);
-    await waitForWorkbenchQueue(win.webContents);
-    await wait(`Number(${savedShare})===${widened}`);
-    await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open AI explanation').catch(async (error: unknown) => {
-      const state = await js<string>(
-        "JSON.stringify({tab:document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent,title:document.querySelector('h1')?.textContent,workspaceTabs:[...document.querySelectorAll('[role=tab]')].map(t=>t.textContent.trim()).slice(0,20),buttons:[...document.querySelectorAll('button')].filter(b=>b.checkVisibility()).map(b=>b.textContent.trim()||b.getAttribute('aria-label')).filter(Boolean).slice(0,60),storage:Object.keys(localStorage)})"
+    // Another explanation, opened the same way wherever the reload lands: the fixture's saved review, from Saved
+    // reviews. (The queue's explanations above were mocks of the first page, gone after a reload.)
+    const pageState = () =>
+      js<string>(
+        "JSON.stringify({tab:document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent,title:document.querySelector('h1')?.textContent,sidebar:document.querySelector('.workbench-sidebar [aria-current=page]')?.textContent,savedRows:document.querySelectorAll('.saved-row').length,sections:document.querySelectorAll('.explanation-section').length,buttons:[...document.querySelectorAll('button')].filter(b=>b.checkVisibility()).map(b=>b.textContent.trim()||b.getAttribute('aria-label')).filter(Boolean).slice(0,60)})"
       );
-      throw Error(`${error instanceof Error ? error.message : String(error)}\nAfter the clean reload: ${state}`);
-    });
-    await wait(
+    const waitPage = (expression: string) =>
+      wait(expression).catch(async (error: unknown) => {
+        throw Error(`${error instanceof Error ? error.message : String(error)}\nAfter the reload: ${await pageState()}`);
+      });
+    await waitPage(
+      "[...document.querySelectorAll('.workbench-sidebar button')].some(b=>b.textContent.startsWith('Saved reviews'))"
+    );
+    await js(
+      "[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()"
+    );
+    await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
+    await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await waitPage("!!document.querySelector('.explanation-section[data-has-code] .explanation-section-text')");
+    await waitPage(
       `(()=>{const text=document.querySelector('.explanation-section[data-has-code] .explanation-section-text')?.getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader')?.getBoundingClientRect().width;return !!text&&Math.abs(text-${widened}*(reader-88))<=1})()`
     );
     console.log('Explanation tab browser checks passed');
