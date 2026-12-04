@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, diffLayoutExpression, loadWorkbenchPage, waitDiffLayout, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -74,7 +74,22 @@ void app.whenReady().then(async () => {
     assert.equal((await lastCall()).force, true);
 
     // A diff line's context menu opens at that line.
-    await js(`(()=>{const row=document.querySelector('.commit-stream-row[data-file="src/worker.ts"]');const line=window.deepAll('[data-line-type="change-addition"][data-line="36"]',row)[0];line.scrollIntoView({block:'center'});const r=line.getBoundingClientRect();line.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,cancelable:true,button:2,clientX:r.left+40,clientY:r.top+4}))})()`);
+    // The file's header renders with its row, but Pierre fills the hunk's diff host a moment later (a worker
+    // highlights it), so the line is waited for rather than read. Then it is brought into view and the layout settles
+    // before the right-click reads where it is.
+    const line36 = `(()=>{const row=document.querySelector('.commit-stream-row[data-file="src/worker.ts"]');return row?window.deepAll('[data-line-type="change-addition"][data-line="36"]',row)[0]:undefined})()`;
+    await waitFor(win.webContents, `!!${line36}`, {
+      label: 'line 36 of src/worker.ts to draw',
+      dump: `(()=>{const row=document.querySelector('.commit-stream-row[data-file="src/worker.ts"]');if(!row)return {row:false,rows:[...document.querySelectorAll('.commit-stream-row')].map(r=>r.dataset.file+(r.hidden?' (hidden)':''))};
+        const b=row.getBoundingClientRect();
+        return {row:true,hidden:row.hidden,index:row.dataset.index,box:[Math.round(b.top),Math.round(b.bottom)],
+          slices:[...row.querySelectorAll('.changes-slice')].map(s=>({slice:s.dataset.slice,mounted:s.hasAttribute('data-mounted'),drawn:s.hasAttribute('data-drawn')})),
+          hosts:[...row.querySelectorAll('diffs-container')].map(h=>({shadow:!!h.shadowRoot,height:Math.round(h.getBoundingClientRect().height),lines:h.shadowRoot?[...new Set(window.deepAll('[data-line]',h.shadowRoot).map(e=>(e.dataset.lineType??'')+':'+e.dataset.line))]:[]})),
+          layout:${diffLayoutExpression()}}})()`,
+    });
+    await js(`${line36}.scrollIntoView({block:'center'})`);
+    await waitDiffLayout(win.webContents);
+    await js(`(()=>{const line=${line36};const r=line.getBoundingClientRect();line.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,cancelable:true,button:2,clientX:r.left+40,clientY:r.top+4}))})()`);
     await wait("document.querySelector('.entry-menu')?.textContent==='Open in VS Code at line 36'");
     await js("document.querySelector('.entry-menu .entry-menu-item').click()");
     await wait('window.editorCalls.length===4');

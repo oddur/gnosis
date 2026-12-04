@@ -294,3 +294,25 @@ void test('a split file that uses describe fails with a message instead of runni
   const result = runFixture(['tests/fixtures/test-part/describe.ts'], { ...process.env, GNOSIS_TEST_PART: '1/2' });
   assert.match(result.output, /describe is not supported in a file split by tests\/support\/test-part\.ts/);
 });
+
+// npm drops appdmg (the dmg maker's optional, darwin-only dependency with native modules) without failing when its
+// build fails. Every job that makes a .dmg checks it after npm ci, on macOS only, before building.
+void test('the jobs that make a .dmg check the dmg toolchain after npm ci, on macOS only', () => {
+  type Step = { if?: string; name?: string; run?: string };
+  const release = (parse(readFileSync('.github/workflows/release.yml', 'utf8')) as { jobs: Record<string, Job> }).jobs;
+  const cases: [string, Step[], string][] = [
+    ['checks.yml package', (jobs.package.steps ?? []) as Step[], 'npm run make'],
+    ['release.yml release', (release.release.steps ?? []) as Step[], 'npm run publish'],
+  ];
+  for (const [label, steps, build] of cases) {
+    const install = steps.findIndex((step) => step.run?.trim() === 'npm ci');
+    const check = steps.findIndex((step) => step.name === 'Check the dmg toolchain');
+    const make = steps.findIndex((step) => step.run?.trim() === build);
+    assert.ok(
+      install >= 0 && check > install && make > check,
+      `${label} checks the dmg toolchain between npm ci and ${build}`
+    );
+    assert.equal(steps[check].if, "runner.os == 'macOS'", `${label} checks it on macOS only`);
+    assert.equal(steps[check].run?.trim(), 'bash scripts/verify-dmg-toolchain.sh');
+  }
+});

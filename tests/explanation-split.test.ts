@@ -12,6 +12,7 @@ import {
   parseTextShare,
   readTextShare,
   saveTextShare,
+  separatorWidth,
   shareFromWidth,
   subscribeTextShare,
   textWidth,
@@ -127,4 +128,15 @@ void test('every split follows a saved share: from this window, and from another
     if (hadWindow) globals.window = previous;
     else delete globals.window;
   }
+});
+
+void test('a resize keeps the separator\'s width until it shows, hides or is refreshed', () => {
+  // Shows at once on the first measure.
+  assert.equal(separatorWidth(0, 1200), 1200);
+  // A resize while it shows keeps the width it rendered with: no render, so no ARIA change per step.
+  assert.equal(separatorWidth(1200, 1160), 1200);
+  assert.equal(separatorWidth(1200, 1240), 1200);
+  // Hides at once when the document has no room, and stays hidden while it has none.
+  assert.equal(separatorWidth(1200, 0), 0);
+  assert.equal(separatorWidth(0, 0), 0);
 });

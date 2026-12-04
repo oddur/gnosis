@@ -30,6 +30,16 @@ export function availableWidth(documentWidth: number): number {
   return Math.max(0, documentWidth - SPLIT_CHROME);
 }
 
+/**
+ * The width the separator keeps for its pixel range when the document is measured at `measured`. A resize does not
+ * render it again: its ARIA values changing on every step of a window resize cost a style recalc per step wherever
+ * Chromium keeps an accessibility tree (#661). It shows or hides at once, as the width reaches or leaves 0; it takes
+ * the measured width when the reader reaches for it (components/ExplanationSplit.tsx).
+ */
+export function separatorWidth(shown: number, measured: number): number {
+  return (shown > 0) === (measured > 0) ? shown : measured;
+}
+
 /** A share in range, or the default for anything that is not a number. */
 export function clampShare(share: number): number {
   if (!Number.isFinite(share)) return DEFAULT_TEXT_SHARE;
