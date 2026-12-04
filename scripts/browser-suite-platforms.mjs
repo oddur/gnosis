@@ -31,7 +31,7 @@ export const OS_SENSITIVE_SUITES = {
   // The window size the screen allows (macOS and Windows runners clamp a 1280px window to about 1024px)
   default: 'window sizes and layout at 1280px, which the macOS and Windows screens clamp',
   'layout-consistency': 'toolbar wrapping, which the clamped window and font metrics change (#330)',
-  resize: 'real window resizes',
+  resize: 'real window resizes; style recalcs per step depend on the accessibility tree the macOS and Windows runners keep (#661)',
   'moved-symbols': 'move notes wrap in the clamped window (#460)',
   'entity-badges': 'badge truncation in the clamped window (#460)',
   changes: 'the Changes toolbar wrapped on Windows only (#330); scrollbar widths',

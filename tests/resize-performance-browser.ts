@@ -184,6 +184,14 @@ void app.whenReady().then(async () => {
     await debug.sendCommand('Profiler.enable');
     await debug.sendCommand('Profiler.setSamplingInterval', { interval: 200 });
     await debug.sendCommand('Profiler.start');
+    // What script changed in the light DOM during the sweep, by attribute and element, so an extra style recalc per step
+    // names its writer. An attribute that changes on every step, such as a separator's aria-valuenow, costs a recalc
+    // per step wherever Chromium keeps an accessibility tree (#661).
+    await js(`(()=>{window.__resizeMutations?.observer.disconnect();const counts={};
+      const name=e=>e.tagName.toLowerCase()+(e.classList[0]?'.'+e.classList[0]:'');
+      const observer=new MutationObserver(list=>{for(const m of list){const key=m.type==='attributes'?name(m.target)+'['+m.attributeName+']':name(m.target)+' children';counts[key]=(counts[key]??0)+1}});
+      observer.observe(document.documentElement,{subtree:true,attributes:true,childList:true});
+      window.__resizeMutations={observer,counts}})()`);
     try {
       let previous = await metrics();
       for (const width of widths) {
@@ -226,6 +234,17 @@ void app.whenReady().then(async () => {
         .slice(0, 12)
         .map(([key, ms]) => `${ms.toFixed(1)} ms ${key}`)
         .join('; ')
+    );
+    const mutations = await js<Record<string, number>>(
+      '(()=>{const m=window.__resizeMutations;m.observer.disconnect();delete window.__resizeMutations;return m.counts})()'
+    );
+    console.log(
+      `Resize sweep DOM writes (accessibility ${app.isAccessibilitySupportEnabled() ? 'on' : 'off'}):`,
+      Object.entries(mutations)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+        .map(([key, n]) => `${n} ${key}`)
+        .join('; ') || 'none'
     );
     console.log(
       'Resize sweep steps:',
