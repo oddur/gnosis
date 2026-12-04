@@ -202,8 +202,11 @@ interface TrackedRequest {
   document: string;
 }
 const inFlight = new Map<number, TrackedRequest>();
-/** Requests by document (`<webContents id>#<document>`): all, scripts, failed. */
-const documentRequests = new Map<string, { requests: number; scripts: number; failed: number }>();
+/**
+ * Requests by document (`<webContents id>#<document>`): all, scripts, failed, and answered from the HTTP cache. A cache
+ * hit sends no headers, so it is not in `requests`, yet it still holds one of the process's loaders while it runs.
+ */
+const documentRequests = new Map<string, { requests: number; scripts: number; failed: number; cached: number }>();
 const documentUrls = new Map<string, string>();
 /** Main-frame documents each renderer process has loaded. */
 const processDocuments = new Map<number, number>();
@@ -219,7 +222,8 @@ function endDocument(contents: Electron.WebContents) {
   const pending = [...inFlight.values()].filter((request) => request.document === key).length;
   console.log(
     `requests: document ${key} (${documentUrls.get(key) ?? 'unknown'}) made ${counts.requests} requests, ` +
-      `${counts.scripts} scripts, ${counts.failed} failed, ${pending} still in flight as it ended`
+      `${counts.scripts} scripts, ${counts.failed} failed, ${pending} still in flight as it ended; ` +
+      `${counts.cached} more answered from the cache`
   );
 }
 function trackRequests(session: Electron.Session) {
@@ -229,7 +233,7 @@ function trackRequests(session: Electron.Session) {
     const contents = owner(details.webContentsId);
     if (!contents || contents.isDestroyed()) return;
     const document = documentKey(contents);
-    const counts = documentRequests.get(document) ?? { requests: 0, scripts: 0, failed: 0 };
+    const counts = documentRequests.get(document) ?? { requests: 0, scripts: 0, failed: 0, cached: 0 };
     counts.requests++;
     if (details.resourceType === 'script') counts.scripts++;
     documentRequests.set(document, counts);
@@ -241,7 +245,16 @@ function trackRequests(session: Electron.Session) {
       document,
     });
   });
-  session.webRequest.onCompleted((details) => inFlight.delete(details.id));
+  session.webRequest.onCompleted((details) => {
+    if (!inFlight.delete(details.id) && details.fromCache) {
+      const contents = owner(details.webContentsId);
+      if (!contents || contents.isDestroyed()) return;
+      const document = documentKey(contents);
+      const counts = documentRequests.get(document) ?? { requests: 0, scripts: 0, failed: 0, cached: 0 };
+      counts.cached++;
+      documentRequests.set(document, counts);
+    }
+  });
   session.webRequest.onErrorOccurred((details) => {
     const request = inFlight.get(details.id);
     inFlight.delete(details.id);
@@ -274,7 +287,8 @@ function requestReport(contents: Electron.WebContents) {
     const counts = documentRequests.get(document);
     lines.push(
       `  document ${document} (${documentUrls.get(document) ?? 'unknown'}): ${requests.length} in flight of ` +
-        `${counts?.requests ?? 0} made (${counts?.scripts ?? 0} scripts, ${counts?.failed ?? 0} failed)`
+        `${counts?.requests ?? 0} made (${counts?.scripts ?? 0} scripts, ${counts?.failed ?? 0} failed, ` +
+        `${counts?.cached ?? 0} more from the cache)`
     );
     for (const request of requests.slice(0, 10))
       lines.push(`    ${request.type} ${((now - request.at) / 1000).toFixed(1)}s ${request.url.slice(0, 200)}`);

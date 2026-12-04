@@ -38,6 +38,12 @@ export default defineConfig({
       // The syntax worker's runtime (#393): found late, it would reload the page mid-session.
       'web-tree-sitter',
     ],
+    // Never pre-bundle Lucide's name-to-loader map (components/RepositoryAppearance.tsx). Bundled next to
+    // 'lucide-react', it makes each of Lucide's ~1,700 icons a chunk of its own, and 'lucide-react' then imports every
+    // one of them, so each page load made about 1,700 more module requests. Test fixture loads stalled on them on
+    // Windows CI and ran into Chromium's per-process limit on Linux (net::ERR_INSUFFICIENT_RESOURCES). Left out, the
+    // map loads from the package and fetches only the icons it shows.
+    exclude: ['lucide-react/dynamicIconImports.mjs'],
   },
   build: {
     // The main process reads the tree-sitter wasm files from the package (src/main.ts): never inline them.
