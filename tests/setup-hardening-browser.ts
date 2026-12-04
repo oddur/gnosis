@@ -113,8 +113,13 @@ void app.whenReady().then(async () => {
     win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
     await wait("!!document.querySelector('.repository-editor')");
+    // Watch repository saves, then returns focus to the input in an animation frame. The save can land before that
+    // frame, so wait for the frames requested by the click as well, the same way as for Add repository above.
+    await js(`(()=>{const raf=window.requestAnimationFrame;window.watchFrames={queued:0,ran:0,raf};window.requestAnimationFrame=cb=>{window.watchFrames.queued++;return raf(t=>{try{cb(t)}finally{window.watchFrames.ran++}})}})()`);
     await js("[...document.querySelectorAll('.repository-editor button')].find(b=>b.textContent==='Watch repository').click()");
+    await js('window.requestAnimationFrame=window.watchFrames.raf;window.watchFrames.queued');
     await wait("window.savedPrefs.watchedRepos.some(r=>r.includes('long-repository-'))");
+    await wait('window.watchFrames.queued>0&&window.watchFrames.ran===window.watchFrames.queued');
     assert.equal(
       await js('document.activeElement.id'),
       'watched-repos',
