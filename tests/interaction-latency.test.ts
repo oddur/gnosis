@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RingBuffer, attributeFrames, attributeInputDelay, delayCovered, representative, slowestInteractions, splitDuration, type SlowInteraction } from '../lib/interaction-latency';
+import { RingBuffer, attributeFrames, attributeInputDelay, delayCovered, groupInteractions, representative, slowestInteractions, splitDuration, type SlowInteraction } from '../lib/interaction-latency';
 import { diagnosticsSections, sanitizeRendererDiagnostics } from '../lib/diagnostics';
 
 void test('the ring buffer keeps the newest entries, oldest first', () => {
@@ -119,6 +119,24 @@ void test('an interaction is the event whose handlers did its work, with the slo
   const a = { name: 'a', duration: 232, processingStart: 0, processingEnd: 1 };
   const b = { name: 'b', duration: 236, processingStart: 0, processingEnd: 1 };
   assert.equal(representative([a, b]).entry, b);
+});
+
+void test('a mousedown that paints with the click after it is part of that interaction, not one of its own', () => {
+  // The input waited 43 ms, so mousedown, pointerup and click ran before one paint; the click's handler did the work.
+  const button = {};
+  const pointerdown = { name: 'pointerdown', startTime: 1000, duration: 240, processingStart: 1043, processingEnd: 1043, interactionId: 7, target: button };
+  const mousedown = { name: 'mousedown', startTime: 1000, duration: 240, processingStart: 1043, processingEnd: 1043, target: button };
+  const click = { name: 'click', startTime: 1001, duration: 239, processingStart: 1056, processingEnd: 1236, interactionId: 7, target: button };
+  const groups = groupInteractions([pointerdown, mousedown, click], 16);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(representative(groups[0]), { entry: click, duration: 240 });
+  // A mousedown that painted on its own, or on another target, stays an interaction of its own.
+  const alone = { ...mousedown, startTime: 2000, duration: 40 };
+  const elsewhere = { ...mousedown, target: {} };
+  assert.equal(groupInteractions([pointerdown, click, alone], 16).length, 2);
+  assert.equal(groupInteractions([pointerdown, click, elsewhere], 16).length, 2);
+  // Hover events and entries under the threshold are not interactions.
+  assert.equal(groupInteractions([{ ...mousedown, name: 'pointerover' }, { ...click, duration: 8 }], 16).length, 0);
 });
 
 const interaction = (duration: number, extra: Partial<SlowInteraction> = {}): SlowInteraction => ({
