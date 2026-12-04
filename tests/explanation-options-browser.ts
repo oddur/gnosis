@@ -52,6 +52,8 @@ void app.whenReady().then(async () => {
     await loadWorkbenchPage(win, workbenchUrl.replace('workbench.html', 'explanation-options.html') + query, {
       ready: "document.querySelector('.explanation-setup-dialog')",
     });
+    // Shows in CI that each variant ran in a process of its own.
+    console.log(`explanation-options: ${query || '(no query)'} in renderer process ${win.webContents.getOSProcessId()}`);
     await js('sessionStorage.clear()');
     await wait("!!document.querySelector('.explanation-setup-dialog')");
   };

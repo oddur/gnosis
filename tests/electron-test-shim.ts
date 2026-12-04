@@ -173,10 +173,9 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('did-navigate', (_navigated, url) => {
     endDocument(contents);
     documents.set(contents, (documents.get(contents) ?? 0) + 1);
-    const pid = contents.getProcessId();
+    const pid = contents.getOSProcessId();
     processDocuments.set(pid, (processDocuments.get(pid) ?? 0) + 1);
     documentUrls.set(documentKey(contents), url);
-    documentProcesses.set(documentKey(contents), { os: contents.getOSProcessId(), nth: processDocuments.get(pid) ?? 0 });
   });
   contents.once('destroyed', () => endDocument(contents));
   contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
@@ -199,7 +198,6 @@ interface TrackedRequest {
   url: string;
   type: string;
   at: number;
-  /** Chromium's ID for the renderer process (getProcessId), which, unlike an OS process ID, is never reused. */
   pid: number;
   document: string;
 }
@@ -210,8 +208,6 @@ const inFlight = new Map<number, TrackedRequest>();
  */
 const documentRequests = new Map<string, { requests: number; scripts: number; failed: number; cached: number }>();
 const documentUrls = new Map<string, string>();
-/** Each document's renderer process (its OS process ID), and how many main-frame documents it had committed with it. */
-const documentProcesses = new Map<string, { os: number; nth: number }>();
 /** Main-frame documents each renderer process has loaded. */
 const processDocuments = new Map<number, number>();
 /** net::ERR_INSUFFICIENT_RESOURCES failures by renderer process. */
@@ -224,10 +220,8 @@ function endDocument(contents: Electron.WebContents) {
   const counts = documentRequests.get(key);
   if (!counts) return;
   const pending = [...inFlight.values()].filter((request) => request.document === key).length;
-  const renderer = documentProcesses.get(key);
-  const where = renderer ? ` in renderer process ${renderer.os} (its document ${renderer.nth})` : '';
   console.log(
-    `requests: document ${key} (${documentUrls.get(key) ?? 'unknown'})${where} made ${counts.requests} requests, ` +
+    `requests: document ${key} (${documentUrls.get(key) ?? 'unknown'}) made ${counts.requests} requests, ` +
       `${counts.scripts} scripts, ${counts.failed} failed, ${pending} still in flight as it ended; ` +
       `${counts.cached} more answered from the cache`
   );
@@ -247,7 +241,7 @@ function trackRequests(session: Electron.Session) {
       url: details.url,
       type: details.resourceType,
       at: Date.now(),
-      pid: contents.getProcessId(),
+      pid: contents.getOSProcessId(),
       document,
     });
   });
@@ -265,7 +259,7 @@ function trackRequests(session: Electron.Session) {
     const request = inFlight.get(details.id);
     inFlight.delete(details.id);
     const contents = owner(details.webContentsId);
-    const pid = request?.pid ?? (contents && !contents.isDestroyed() ? contents.getProcessId() : -1);
+    const pid = request?.pid ?? (contents && !contents.isDestroyed() ? contents.getOSProcessId() : -1);
     const document = request?.document ?? (contents && !contents.isDestroyed() ? documentKey(contents) : undefined);
     const counts = document ? documentRequests.get(document) : undefined;
     if (counts) counts.failed++;
@@ -278,13 +272,13 @@ void app.whenReady().then(() => trackRequests(electron.session.defaultSession));
 /** What a page's renderer process has in flight, for tests/workbench-ready.ts's stall report. */
 function requestReport(contents: Electron.WebContents) {
   if (contents.isDestroyed()) return 'Request bookkeeping: the page is gone.';
-  const pid = contents.getProcessId();
+  const pid = contents.getOSProcessId();
   const now = Date.now();
   const mine = [...inFlight.values()].filter((request) => request.pid === pid);
   const groups = new Map<string, TrackedRequest[]>();
   for (const request of mine) groups.set(request.document, [...(groups.get(request.document) ?? []), request]);
   const lines = [
-    `Request bookkeeping for renderer process ${contents.getOSProcessId()} (page ${contents.id}, now document ${documentKey(contents)}):`,
+    `Request bookkeeping for renderer process ${pid} (page ${contents.id}, now document ${documentKey(contents)}):`,
     `  documents this process has loaded: ${processDocuments.get(pid) ?? 0}`,
     `  net::ERR_INSUFFICIENT_RESOURCES failures in this process: ${insufficient.get(pid) ?? 0}`,
     `  in flight: ${mine.length}`,
