@@ -67,8 +67,41 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
       assert.ok(frame);
       await reducedMotion('no-preference');
       await waitUntil(frame, "matchMedia('(prefers-reduced-motion: no-preference)').matches");
+      await fitted(frame);
       return frame;
     }
+    /**
+     * Waits until the explainer has fitted its drawing for the size the iframe has now (lib/explainer-document.ts).
+     * 'ready' can come before the frame has its real size: its first fit then runs again a frame later, and a step
+     * before that captures the drawing at the old geometry (the transformed-exits flakes on macOS).
+     */
+    async function fitted(frame: Electron.WebFrameMain) {
+      let size = '';
+      for (let attempt = 0; attempt < 300; attempt++) {
+        size = (await window.webContents.executeJavaScript(
+          '(f => f.clientWidth + ":" + f.clientHeight)(document.querySelector("iframe"))'
+        )) as string;
+        const expected = JSON.stringify(size + ':true');
+        if (await frame.executeJavaScript(`document.documentElement.dataset.explainerLayout === ${expected}`)) return;
+        await poll(50); // timing-ok: poll
+      }
+      assert.fail(`The drawing was not fitted to the frame (${size}): ${JSON.stringify(await geometry(frame))}`);
+    }
+    /** What a geometry check saw: the fit, the frame and drawing sizes, the item, the ghosts and the animations. */
+    const geometry = (frame: Electron.WebFrameMain) =>
+      frame.executeJavaScript(`(() => {
+        const rect = e => e && JSON.stringify(e.getBoundingClientRect().toJSON());
+        const ctm = e => { const m = e?.getScreenCTM(); return m && [m.a, m.b, m.c, m.d, m.e, m.f].map(n => Math.round(n * 100) / 100).join(','); };
+        const svg = document.querySelector('svg'), drawing = document.getElementById('drawing');
+        return {
+          layout: document.documentElement.dataset.explainerLayout, size: [innerWidth, innerHeight],
+          visibility: document.visibilityState, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+          svg: rect(svg), svgCTM: ctm(svg), drawingCTM: ctm(drawing), drawing: drawing?.innerHTML.slice(0, 200),
+          item: rect(document.querySelector('[data-motion-id]')),
+          ghosts: [...document.querySelectorAll('svg > [aria-hidden=true]')].map(g => ({transform: g.getAttribute('transform'), child: rect(g.firstElementChild)})),
+          animations: document.getAnimations().map(a => [a.playState, a.currentTime])
+        };
+      })()`);
     const command = async (command: string) => {
       await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Motion command was not acknowledged: ' + ${JSON.stringify(command)})), 5000);
@@ -203,15 +236,19 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
       const before = (await transformed.executeJavaScript(
         'document.querySelector("[data-motion-id]").getBoundingClientRect().toJSON()'
       )) as { x: number; y: number; width: number; height: number };
+      // The ghost fades out over 250 ms and then is removed. Animations started from here on start paused, so the
+      // ghost is read at full opacity however long the read takes to arrive.
+      await transformed.executeJavaScript(`(() => { const animate = Element.prototype.animate;
+        Element.prototype.animate = function (...args) { const animation = animate.apply(this, args); animation.pause(); return animation; }; })()`);
       await command('step');
       const ghost = (await transformed.executeJavaScript(
-        'document.querySelector("svg > [aria-hidden=true]").firstElementChild.getBoundingClientRect().toJSON()'
-      )) as typeof before;
+        'document.querySelector("svg > [aria-hidden=true]")?.firstElementChild?.getBoundingClientRect().toJSON() ?? null'
+      )) as typeof before | null;
+      const seen = async () => JSON.stringify({ before, after: await geometry(transformed) });
+      if (!ghost) assert.fail(`exit ghost under ${transform}: the removed item left no ghost: ${await seen()}`);
       for (const dimension of ['x', 'y', 'width', 'height'] as const) {
-        assert.ok(
-          Math.abs(ghost[dimension] - before[dimension]) < 0.1,
-          `exit ghost preserves ${dimension} under ${transform}: expected ${before[dimension]}, got ${ghost[dimension]}`
-        );
+        if (Math.abs(ghost[dimension] - before[dimension]) >= 0.1)
+          assert.fail(`exit ghost preserves ${dimension} under ${transform}: expected ${before[dimension]}, got ${ghost[dimension]}: ${await seen()}`);
       }
     }
   } finally {
