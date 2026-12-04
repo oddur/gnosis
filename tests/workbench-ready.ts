@@ -122,6 +122,7 @@ export async function loadWorkbenchPage(
   } = {}
 ): Promise<void> {
   const ready = options.ready ?? "document.querySelector('#root')?.firstElementChild";
+  await freshRenderer(window.webContents);
   const diagnostics = await watchPage(window);
   try {
     try {
@@ -149,22 +150,72 @@ function requestReport(window: BrowserWindow): string {
 }
 
 /**
+ * Gives the page's next document a renderer process of its own, and reports whether it did.
+ *
+ * Chromium keeps a page's same-site documents in one renderer process, and budgets what one process may hold (for
+ * one, 2,700 network loaders: services/network/network_context.h). In #668's CI run, explanation-options loaded 8
+ * fixture documents into one process within 13 s, ~4,400 module requests, all finished. The 8th then had 84 of its
+ * module requests refused with net::ERR_INSUFFICIENT_RESOURCES while nothing was in flight, and rendered nothing. The
+ * same load 30 s later worked: what earlier documents held is given back over time, not when they are replaced. A
+ * process that only ever has one fixture document cannot build that up, however many pages a suite loads, or how
+ * fast.
+ *
+ * The old document is left the way any navigation leaves it, through about:blank, so its pagehide handlers run (the
+ * saved queue saves on pagehide, lib/saved-queue.ts). Then its process ends, and Chromium starts a new one for the
+ * next load in the same window (the documented use of Electron's forcefullyCrashRenderer). Storage, the HTTP cache
+ * and a suite's debugger session live outside the renderer and stay. The shim does not count this exit as a crash
+ * (tests/electron-test-shim.ts). A process that another page shares is left alone.
+ */
+async function freshRenderer(contents: WebContents): Promise<boolean> {
+  // A window that has not loaded a page, or whose renderer is gone, gets a new process anyway.
+  if (!contents.getURL() || contents.isCrashed()) return false;
+  const { webContents } = await import('electron');
+  const pid = contents.getOSProcessId();
+  const shared = webContents
+    .getAllWebContents()
+    .some((other) => other !== contents && !other.isDestroyed() && other.getOSProcessId() === pid);
+  if (shared) return false;
+  if (contents.getURL() !== 'about:blank') await contents.loadURL('about:blank');
+  const expectExit = (globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.expect-renderer-exit')];
+  if (typeof expectExit === 'function') (expectExit as (contents: WebContents) => void)(contents);
+  const gone = new Promise<void>((resolve) => contents.once('render-process-gone', () => resolve()));
+  contents.forcefullyCrashRenderer();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      gone,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Renderer process ${pid} was still running 10s after it was ended`)), 10_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+  return true;
+}
+
+/**
  * Reloads a fixture page and waits until `ready` is true, with the same stalled-load retry as loadWorkbenchPage.
+ * The page loads again in a renderer process of its own, as loadWorkbenchPage's pages do (freshRenderer).
  *
  * A bare reload followed by a short wait once timed out on Windows CI with no explanation (#357). When the suite
  * already attached the debugger, its session is used to track requests, so a stall lists what was still pending.
  */
 export async function reloadWorkbenchPage(window: BrowserWindow, ready: string): Promise<void> {
+  const url = window.webContents.getURL();
+  // freshRenderer leaves the window on about:blank, so the page is loaded by its URL instead of reloaded.
+  const fresh = (await freshRenderer(window.webContents)) ? url : undefined;
   const diagnostics = await watchPage(window, { shareDebugger: true });
   try {
     try {
-      await reloadUntil(window, ready, 30_000);
+      await reloadUntil(window, ready, 30_000, fresh);
     } catch (error) {
       if (!(error instanceof LoadStalled)) throw error;
       console.warn(`${error.message}; reloading once more.\n${await diagnostics.report()}\n${requestReport(window)}`);
       diagnostics.mark('reloading the page once more');
       await abandon(window.webContents);
-      await reloadUntil(window, ready, 60_000);
+      // A stalled load that never showed the page leaves about:blank, which a reload would only load again.
+      await reloadUntil(window, ready, 60_000, fresh && window.webContents.getURL() !== fresh ? fresh : undefined);
     }
   } catch (error) {
     throw new Error(`${(error as Error).message}\n${await diagnostics.report()}`);
@@ -173,11 +224,17 @@ export async function reloadWorkbenchPage(window: BrowserWindow, ready: string):
   }
 }
 
-async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: number): Promise<void> {
+/** Reloads the page, or loads `freshUrl` when freshRenderer already ended the old document. */
+async function reloadUntil(window: BrowserWindow, ready: string, timeoutMs: number, freshUrl?: string): Promise<void> {
   const contents = window.webContents;
-  // The old document can still answer for a moment after reload(); the marker tells the two apart.
-  await timedJs(contents, 'window.__gnosisBeforeReload = true', pollLimitMs);
-  contents.reload();
+  if (freshUrl) {
+    // Like a stalled load, a load that does not render is retried; its rejection must not go unhandled.
+    contents.loadURL(freshUrl).catch(() => {});
+  } else {
+    // The old document can still answer for a moment after reload(); the marker tells the two apart.
+    await timedJs(contents, 'window.__gnosisBeforeReload = true', pollLimitMs);
+    contents.reload();
+  }
   const check = `!window.__gnosisBeforeReload && Boolean(${ready})`;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
