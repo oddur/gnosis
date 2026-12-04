@@ -12,7 +12,8 @@ import { ReviewEvidence } from './ReviewEvidence';
 import { StackChecksFreshness } from './StackMergePlan';
 import { StackChangesView } from './StackChangesView';
 import { StackBriefing } from './StackBriefing';
-import { StackContext } from './StackContext';
+import { StackRail } from './StackRail';
+import { FileCategories } from './FileCategories';
 import { StackOverview } from './StackOverview';
 import { SearchableSelect } from './SearchableSelect';
 import { stackScopeChoices } from '../lib/stack-workspace';
@@ -977,7 +978,11 @@ function PrSummaryContent({
                 </>}
               </>}
               sidebar={stacked ? undefined : (values) => (
-                <ConversationSidebar evidence={evidence} context={parentStack && <StackContext subject={parentStack} currentUrl={first.url} account={account} onOpen={changeScope} onStack={() => changeScope(parentStack.id)} compact />} member={activeMember} status={statuses[activeMember.url]} snapshot={values[activeMember.url]} checks={checks.values[activeMember.url]} onChecks={() => openChecks(activeMember.url)} />
+                <ConversationSidebar evidence={evidence} context={parentStack && <StackRail subject={parentStack} currentUrl={first.url} account={account} signals={signals} onOpen={changeScope} onStack={() => changeScope(parentStack.id)} />}
+                  files={<FileCategories member={activeMember} onOpenFile={(path) => { setInitialFile({ url: activeMember.url, path }); onTabChange('changes'); }} />}
+                  member={activeMember} status={statuses[activeMember.url]} snapshot={values[activeMember.url]} checks={checks.values[activeMember.url]}
+                  signal={[...signals, statuses[activeMember.url]?.signals].filter((value): value is QueueSignals => !!value && value.url === activeMember.url && value.headSha === activeMember.headSha).sort((a, b) => b.checkedAt - a.checkedAt)[0]}
+                  onChecks={() => openChecks(activeMember.url)} onCheck={(id) => openChecks(activeMember.url, id)} />
               )}
             />
           </div>

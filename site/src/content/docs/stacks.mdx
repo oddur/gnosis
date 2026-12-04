@@ -34,6 +34,10 @@ The scope switcher is in the row of PR tabs. It shows **Whole stack**, or the PR
 
 The tabs, for example Summary, Changes and Checks, then show the scope that you chose.
 
+When you look at one PR of a stack, its Summary tab shows the **Stack** list at the top of the column on the right. The top PR of the stack is first, and the base branch, for example `main`, is last. The PR that you look at is marked **Current**. Each PR shows its number, its title, and small marks for its checks (failing, running or passed), its review (approved, changes requested, or waiting on your review), and merge conflicts. Hover over a mark to read it. Select a PR in the list to open it. Select **Stack overview** to open the whole stack.
+
+Gnosis uses the status that it already has for each PR. If it has not read a status yet, for example the checks of a PR that you did not open, it does not show a mark.
+
 ## Read the changes of a stack
 
 In the whole-stack scope, Changes has two modes:
