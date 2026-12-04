@@ -3,6 +3,7 @@ import { DIFF_STAT_COLORS } from './DiffStats';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileTree, useFileTree, useFileTreeSelection } from '@pierre/trees/react';
 import { selectedTreeFiles } from '../lib/tree-viewed-files';
+import { createContextMenuReplay } from '../lib/tree-context-menu-replay';
 import { rowLabel, type SymbolProgress } from '../lib/tree-symbol-review';
 /** Items that changed since the reader viewed them (lib/symbol-carry.ts): the panel's info ink, apart from the diff's. */
 export const CHANGED_COLOR = 'var(--color-info)';
@@ -128,6 +129,8 @@ export function ChangesFileTree({
     () => prepareFileTreeInput(JSON.parse(paths) as string[], { flattenEmptyDirectories: true }),
     [paths]
   );
+  const [contextMenuReplay] = useState(createContextMenuReplay);
+  useEffect(() => () => contextMenuReplay.dispose(), [contextMenuReplay]);
   const { model } = useFileTree({
     preparedInput: prepared,
     initialExpansion: 'open',
@@ -224,6 +227,8 @@ export function ChangesFileTree({
         if (!event.shiftKey && !event.metaKey && !event.ctrlKey && rowPath(event.nativeEvent)) activate();
       }}
       onContextMenuCapture={event => {
+        // Pierre drops a right-click while the tree scrolls; this one opens the menu once the scroll ends.
+        contextMenuReplay.capture(event.nativeEvent);
         const path = rowPath(event.nativeEvent);
         if (path && !model.getSelectedPaths().includes(path)) selectOnly(path);
       }}
