@@ -164,6 +164,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # npm drops appdmg (optional, darwin-only, native deps) without failing when its build fails. Without it the
+      # release would fail at the dmg maker or publish no .dmg, so check and repair it before building.
+      - name: Check the dmg toolchain
+        if: runner.os == 'macOS'
+        run: bash scripts/verify-dmg-toolchain.sh
+
       # Sync package.json version with the pushed tag (strips leading 'v')
       - name: Set version from tag
         shell: bash
