@@ -920,7 +920,11 @@ void app.whenReady().then(async () => {
     const probe = await measure('probe', () => mouse("document.querySelector('.perf-probe')"), 'window.__probeClicks===1', { slow: true });
     console.log('Probe interaction:', JSON.stringify(probe));
     assert.ok(probe.duration >= 180, `A 180 ms handler is a slow interaction: ${probe.duration}`);
-    assert.ok(probe.processing >= 170, `Its time is in the handlers: ${JSON.stringify(probe)}`);
+    if (probe.processing < 170) {
+      // Every record the click made: which events the monitor kept as interactions, and how it split each.
+      const records = await js<unknown[]>(`window.__perf.slowInteractions().filter(e=>e.at>=${probe.at - 1000})`);
+      assert.fail(`Its time is in the handlers: ${JSON.stringify(probe)}\nAll records: ${JSON.stringify(records)}`);
+    }
     assert.match(probe.target, /button\.perf-probe\[data-perf-probe\]/, 'The target is a stable selector');
     if (monitor.frameTiming)
       assert.ok(
