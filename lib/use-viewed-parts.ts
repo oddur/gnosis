@@ -13,6 +13,14 @@ import {
   viewedPartsValue,
   type SavedParts,
 } from './viewed-parts';
+import {
+  revertSectionChange,
+  sectionChange,
+  sectionChangeIntact,
+  sectionViewedState,
+  toggleSection,
+  type SectionChange,
+} from './section-viewed';
 
 /**
  * Viewed by parts (#564) for an explanation: its files' parts, the parts seen, and a section checkbox's state and
@@ -75,6 +83,43 @@ export function useViewedParts(
     },
     [parts, seen, current.viewed, viewedFiles, setFileViewed, save]
   );
+  // A whole section at once (its Section viewed checkbox, V): each of its files changes as its own box would.
+  const sectionState = useCallback(
+    (files: readonly string[], section: number) =>
+      sectionViewedState(files, parts, section, seen, (path) => viewedFiles.has(path)),
+    [parts, seen, viewedFiles]
+  );
+  const apply = useCallback(
+    (result: { seen: Set<string>; viewed: Map<string, boolean> }, keepSeen: ReadonlySet<string> = new Set()) => {
+      for (const [path, value] of result.viewed) {
+        own.current.set(path, value);
+        void setFileViewed(path, value);
+      }
+      // `keepSeen`: files whose un-view is an undo, not an un-view by hand, keep the parts the undo left seen.
+      const saved = new Set([...current.viewed].filter((path) => !keepSeen.has(path)));
+      if (parts) save(reconcileParts(parts, { seen: result.seen, viewed: saved }, viewedFiles, own.current));
+    },
+    [parts, current.viewed, viewedFiles, setFileViewed, save]
+  );
+  const changeSection = useCallback(
+    (files: readonly string[], section: number, next: boolean): SectionChange => {
+      const result = toggleSection(parts, files, section, next, seen, (path) => viewedFiles.has(path));
+      apply(result);
+      return sectionChange(section, seen, result.seen, result.viewed);
+    },
+    [parts, seen, viewedFiles, apply]
+  );
+  // Takes a section change back, unless its files changed by hand since; returns whether it did.
+  const revertSection = useCallback(
+    (change: SectionChange): boolean => {
+      const viewedNow = (path: string) => own.current.get(path) ?? viewedFiles.has(path);
+      if (!sectionChangeIntact(change, seen, viewedNow)) return false;
+      const result = revertSectionChange(change, seen);
+      apply(result, new Set([...result.viewed].filter(([, value]) => !value).map(([path]) => path)));
+      return true;
+    },
+    [seen, viewedFiles, apply]
+  );
   // On load, and whenever Viewed changes: a file un-viewed elsewhere since the parts were saved loses them (#564).
   useEffect(() => {
     for (const [path, value] of own.current) if (viewedFiles.has(path) === value) own.current.delete(path);
@@ -83,5 +128,5 @@ export function useViewedParts(
     const same = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
     if (!same(next.seen, current.seen) || !same(next.viewed, current.viewed)) save(next);
   });
-  return { parts, checkbox, partSeen, change };
+  return { parts, checkbox, partSeen, change, sectionState, changeSection, revertSection };
 }

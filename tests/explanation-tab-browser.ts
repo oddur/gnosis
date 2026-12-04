@@ -564,11 +564,98 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.explanation-file-progress')?.textContent.startsWith('1/')");
     assert.equal(await js("document.querySelectorAll('.explanation-section').length"), 3);
     await capture('files-viewed');
+    // The separator between the prose and the code (components/ExplanationSplit.tsx). The prose fills its column: a
+    // share of the reader's width less 88px of gutter, padding and gap (lib/explanation-split.ts), with no 72ch cap.
+    const handle = "document.querySelector('.explanation-split-handle')";
+    const proseFits = (share: string) =>
+      `(()=>{const row=document.querySelector('[data-explanation-section="2"]');const text=row.querySelector('.explanation-section-text').getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader').getBoundingClientRect().width;return Math.abs(text-${share}*(reader-88))<=1})()`;
+    const savedShare = "localStorage.getItem('gnosis-explanation-split:v1')";
+    const pressSplit = (key: string, shiftKey = false) =>
+      js(
+        `(()=>{const h=${handle};h.focus();h.dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},shiftKey:${shiftKey},bubbles:true,cancelable:true}))})()`
+      );
+    await wait(`${handle}?.checkVisibility()===true`);
+    assert.deepEqual(
+      await js(
+        `(()=>{const h=${handle};const n=a=>Number(h.getAttribute(a));return [h.getAttribute('role'),h.getAttribute('aria-orientation'),h.tabIndex,n('aria-valuemin')<n('aria-valuenow'),n('aria-valuenow')<n('aria-valuemax')]})()`
+      ),
+      ['separator', 'vertical', 0, true, true]
+    );
+    assert.equal(await js(proseFits('0.4')), true, 'The prose fills the default 40% column');
+    const section = `document.querySelector('[aria-label="Explanation section"]').value`;
+    const before = await js<string>(section);
+    await pressSplit('ArrowRight', true);
+    // Saved 300 ms after the last key; the columns follow at once.
+    await wait(`Number(${savedShare})>0.4`);
+    const widened = Number(await js<string>(savedShare));
+    await wait(proseFits(String(widened)));
+    assert.equal(await js<string>(section), before, 'Arrow keys on the separator do not change section');
+    assert.equal(
+      await js(
+        `(()=>{const row=document.querySelector('[data-explanation-section="2"]');const text=row.querySelector('.explanation-section-text').getBoundingClientRect();const code=row.querySelector('.explanation-section-code').getBoundingClientRect();const h=${handle}.getBoundingClientRect();return text.right<=h.left&&h.right<=code.left&&Number(${handle}.getAttribute('aria-valuenow'))===Math.round(text.width)})()`
+      ),
+      true,
+      'The separator sits in the gap and reports the prose width'
+    );
+    // Enter, like a double-click, resets the split and forgets the saved share.
+    await pressSplit('Enter');
+    await wait(`${savedShare}===null&&${proseFits('0.4')}`);
+    await pressSplit('ArrowRight', true);
+    await wait(`Number(${savedShare})===${widened}`);
+    {
+      // A drag keeps the width it reached even when the split renders again before the release: here a share saved
+      // in another window arrives mid-drag. The release still saves the dragged share.
+      if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+      const mouse = (type: string, { x, y }: { x: number; y: number }, extra = {}) =>
+        win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', ...extra });
+      const from = await js<{ x: number; y: number; width: number }>(
+        `(()=>{const h=${handle};const r=h.getBoundingClientRect();return {x:r.left+r.width/2,y:Math.min(r.bottom,innerHeight)-40,width:Number(h.getAttribute('aria-valuenow'))}})()`
+      );
+      const to = { x: from.x - 120, y: from.y };
+      assert.equal(await js(`document.elementFromPoint(${from.x},${from.y})===${handle}`), true);
+      // A wheel over the gap scrolls the document: on the separator's grab strip, and beside it.
+      const documentTop = "document.querySelector('.explanation-document').scrollTop";
+      for (const dx of [0, 5]) {
+        const start = await js<number>(documentTop);
+        const down = await js<boolean>(
+          "(()=>{const d=document.querySelector('.explanation-document');return d.scrollTop+d.clientHeight<d.scrollHeight-200})()"
+        );
+        await mouse('mouseWheel', { x: from.x + dx, y: from.y }, { button: 'none', deltaX: 0, deltaY: down ? 120 : -120 });
+        await wait(`${documentTop}${down ? '>' : '<'}${start}`);
+      }
+      await mouse('mouseMoved', from, { button: 'none' });
+      await mouse('mousePressed', from, { clickCount: 1, buttons: 1 });
+      await mouse('mouseMoved', to, { buttons: 1 });
+      await wait("document.documentElement.hasAttribute('data-panel-resizing')");
+      // The separator reports the width being dragged, before the drag ends.
+      await wait(`Number(${handle}.getAttribute('aria-valuenow'))===${from.width - 120}`);
+      await js(
+        "window.dispatchEvent(new StorageEvent('storage',{key:'gnosis-explanation-split:v1',newValue:'0.65'}))"
+      );
+      await wait("document.querySelector('.explanation-split').style.getPropertyValue('--explanation-text-share')==='0.65'");
+      await mouse('mouseReleased', to, { clickCount: 1 });
+      await wait("!document.documentElement.hasAttribute('data-panel-resizing')");
+      await wait(`${savedShare}!==null&&Number(${savedShare})<${widened}`);
+      const dragged = Number(await js<string>(savedShare));
+      await wait(proseFits(String(dragged)));
+      assert.ok(
+        Math.abs(Number(await js<string>(`${handle}.getAttribute('aria-valuenow')`)) - (from.width - 120)) <= 2,
+        'The release saves the dragged width, not the share that arrived mid-drag'
+      );
+      // Back to the widened split for the checks below.
+      await pressSplit('Enter');
+      await wait(`${savedShare}===null`);
+      await pressSplit('ArrowRight', true);
+      await wait(`Number(${savedShare})===${widened}`);
+    }
+    await capture('split-widened');
     win.setContentSize(640, 800);
     await js(`window.selectOption('[aria-label="Explanation section"]','2')`);
     await wait(
       `(()=>{const row=document.querySelector('[data-explanation-section="2"]');return row.querySelector('.explanation-section-code').getBoundingClientRect().top>=row.querySelector('.explanation-section-text').getBoundingClientRect().bottom})()`
     );
+    // Where the columns stack, the separator goes away.
+    assert.equal(await js(`${handle}?.checkVisibility()??false`), false);
     await capture('files-viewed-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setContentSize(1280, 800);
@@ -580,6 +667,100 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.explanation-ending').textContent"), /files still unviewed/);
     assert.deepEqual(await js('window.reviewWrites'), []);
     assert.equal(await js('window.starts'), 0);
+    // A whole section at once: Section viewed marks every file the section shows, through the files' own marks, so
+    // their checkboxes and the toolbar count follow; checking it again takes them back. V does the same and goes on.
+    await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
+    await wait('!!document.querySelector(\'[data-explanation-section="1"] .review-code .review-file-viewed input\')');
+    await waitSettled(win.webContents, 'explanation-navigation');
+    const viewedCount = "Number(document.querySelector('.explanation-file-progress').textContent.split('/')[0])";
+    const boxes = `[...document.querySelectorAll('[data-explanation-section="1"] .review-file-viewed input')]`;
+    const pathsOf = (filter: string) =>
+      `new Set(${boxes}.filter(i=>${filter}).map(i=>i.closest('.review-file-group').dataset.filePath)).size`;
+    const sectionBox = '[data-explanation-section="1"] .explanation-section-viewed';
+    const countBefore = await js<number>(viewedCount);
+    const unviewedInSection = await js<number>(pathsOf('!i.checked'));
+    const viewedInSection = await js<number>(pathsOf('i.checked'));
+    assert.ok(unviewedInSection > 0, 'Section 1 starts with unviewed files');
+    assert.equal(await js(`document.querySelector('${sectionBox}').dataset.state`), viewedInSection ? 'some' : 'none');
+    await js(`document.querySelector('${sectionBox} input').click()`);
+    await wait(
+      `${boxes}.every(i=>i.checked)&&${viewedCount}===${countBefore + unviewedInSection}&&document.querySelector('${sectionBox}').dataset.state==='all'&&document.querySelector('${sectionBox} input').checked`
+    );
+    await capture('section-viewed');
+    await js(`document.querySelector('${sectionBox} input').click()`);
+    await wait(
+      `${boxes}.every(i=>!i.checked)&&${viewedCount}===${countBefore - viewedInSection}&&document.querySelector('${sectionBox}').dataset.state==='none'`
+    );
+    const countUnmarked = countBefore - viewedInSection;
+    const sectionFileCount = unviewedInSection + viewedInSection;
+    // V marks the section being read and goes to the next one; Shift+V takes it back and returns, as in Changes.
+    const pressDocument = (key: string, shiftKey = false) =>
+      js(
+        `document.querySelector('.explanation-document').focus();document.querySelector('.explanation-document').dispatchEvent(new KeyboardEvent('keydown',{key:${JSON.stringify(key)},shiftKey:${shiftKey},bubbles:true,cancelable:true}))`
+      );
+    await pressDocument('v');
+    await wait(
+      `${boxes}.every(i=>i.checked)&&${viewedCount}===${countUnmarked + sectionFileCount}&&document.querySelector('[aria-label="Explanation section"]').value==='2'`
+    );
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await pressDocument('V', true);
+    await wait(
+      `${boxes}.every(i=>!i.checked)&&${viewedCount}===${countUnmarked}&&document.querySelector('[aria-label="Explanation section"]').value==='1'`
+    );
+    await waitSettled(win.webContents, 'explanation-navigation');
+    {
+      // V marks the section being read, not the one focus stayed in: focus does not follow a scroll. It works from a
+      // focused checkbox too, which keeps focus after a click.
+      const sectionValue = `document.querySelector('[aria-label="Explanation section"]').value`;
+      const boxes2 = `[...document.querySelectorAll('[data-explanation-section="2"] .review-file-viewed input')]`;
+      const sectionBox2 = '[data-explanation-section="2"] .explanation-section-viewed';
+      const sectionState2 = `document.querySelector('${sectionBox2}')?.dataset.state`;
+      // Every section's files and their Viewed boxes, for a failure message.
+      const sectionsDump = () =>
+        js<string>(
+          "JSON.stringify([...document.querySelectorAll('.explanation-section')].map(s=>({section:s.dataset.explanationSection,state:s.querySelector('.explanation-section-viewed')?.dataset.state,files:[...s.querySelectorAll('.review-file-viewed input')].map(i=>[i.closest('.review-file-group')?.dataset.filePath,i.checked])})))"
+        );
+      const waitSections = (expression: string) =>
+        wait(expression).catch(async (error: unknown) => {
+          throw Error(`${error instanceof Error ? error.message : String(error)}\nSections: ${await sectionsDump()}`);
+        });
+      // Start from section 2 unviewed: an earlier step viewed one of its files. Its Section viewed box goes some → all
+      // → none, through the files' own marks.
+      await waitSections(`${boxes2}.length>0&&!!${sectionState2}`);
+      if ((await js<string>(sectionState2)) === 'some') {
+        await js(`document.querySelector('${sectionBox2} input').click()`);
+        await waitSections(`${sectionState2}==='all'`);
+      }
+      if ((await js<string>(sectionState2)) === 'all') {
+        await js(`document.querySelector('${sectionBox2} input').click()`);
+        await waitSections(`${sectionState2}==='none'&&${boxes2}.every(i=>!i.checked)`);
+      }
+      const countBeforeKey = await js<number>(viewedCount);
+      const unviewed2 = await js<number>(
+        `new Set(${boxes2}.filter(i=>!i.checked).map(i=>i.closest('.review-file-group').dataset.filePath)).size`
+      );
+      assert.ok(unviewed2 > 0, `Section 2 has unviewed files: ${await sectionsDump()}`);
+      await js(`document.querySelector('${sectionBox} input').focus({preventScroll:true})`);
+      await js(
+        `(()=>{const doc=document.querySelector('.explanation-document');const s=document.querySelector('[data-explanation-section="2"]');doc.scrollTop+=s.getBoundingClientRect().top-doc.getBoundingClientRect().top})()`
+      );
+      await waitSections(`${sectionValue}==='2'`);
+      assert.equal(await js(`document.activeElement===document.querySelector('${sectionBox} input')`), true);
+      await js(
+        "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'v',bubbles:true,cancelable:true}))"
+      );
+      // Section 2 marked, and on to 3: marking section 1, where focus is, would have gone to 2. (Sections may share
+      // files, so section 1's boxes can follow.)
+      await waitSections(
+        `${sectionState2}==='all'&&${boxes2}.every(i=>i.checked)&&${viewedCount}===${countBeforeKey + unviewed2}&&${sectionValue}==='3'`
+      );
+      await waitSettled(win.webContents, 'explanation-navigation');
+      await pressDocument('V', true);
+      await waitSections(
+        `${viewedCount}===${countBeforeKey}&&${sectionValue}==='2'&&${sectionState2}==='none'&&${boxes2}.every(i=>!i.checked)`
+      );
+      await waitSettled(win.webContents, 'explanation-navigation');
+    }
     await js(`window.selectOption('[aria-label="Explanation section"]','1')`);
     // A focused picker owns typing and navigation; underlying review shortcuts stay idle.
     for (const key of ['j', 'k', 'ArrowLeft', 'ArrowRight']) {
@@ -772,6 +953,41 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     await click('Open Changes');
     await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
+    // The split is kept on this computer for every PR: after a reload, another PR's explanation opens with it.
+    win.setContentSize(1280, 800);
+    // keep-progress: without it the fixture clears localStorage on load, and with it the saved split.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&keep-progress`);
+    await waitForWorkbenchQueue(win.webContents);
+    await wait(`Number(${savedShare})===${widened}`).catch(async (error: unknown) => {
+      const share = await js(
+        `(()=>{const split=document.querySelector('.explanation-split');const h=document.querySelector('.explanation-split-handle');return {saved:${savedShare},css:split?getComputedStyle(split).getPropertyValue('--explanation-text-share'):null,inline:split?.style.getPropertyValue('--explanation-text-share')??null,valueNow:h?.getAttribute('aria-valuenow')??null}})()`
+      );
+      throw Error(
+        `${error instanceof Error ? error.message : String(error)}\nExpected the saved share ${widened}; split: ${JSON.stringify(share)}`
+      );
+    });
+    // Another explanation, opened the same way wherever the reload lands: the fixture's saved review, from Saved
+    // reviews. (The queue's explanations above were mocks of the first page, gone after a reload.)
+    const pageState = () =>
+      js<string>(
+        "JSON.stringify({tab:document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent,title:document.querySelector('h1')?.textContent,sidebar:document.querySelector('.workbench-sidebar [aria-current=page]')?.textContent,savedRows:document.querySelectorAll('.saved-row').length,sections:document.querySelectorAll('.explanation-section').length,buttons:[...document.querySelectorAll('button')].filter(b=>b.checkVisibility()).map(b=>b.textContent.trim()||b.getAttribute('aria-label')).filter(Boolean).slice(0,60)})"
+      );
+    const waitPage = (expression: string) =>
+      wait(expression).catch(async (error: unknown) => {
+        throw Error(`${error instanceof Error ? error.message : String(error)}\nAfter the reload: ${await pageState()}`);
+      });
+    await waitPage(
+      "[...document.querySelectorAll('.workbench-sidebar button')].some(b=>b.textContent.startsWith('Saved reviews'))"
+    );
+    await js(
+      "[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.startsWith('Saved reviews')).click()"
+    );
+    await waitPage("!!document.querySelector('.saved-row .queue-row-main')");
+    await js("document.querySelector('.saved-row .queue-row-main').click()");
+    await waitPage("!!document.querySelector('.explanation-section[data-has-code] .explanation-section-text')");
+    await waitPage(
+      `(()=>{const text=document.querySelector('.explanation-section[data-has-code] .explanation-section-text')?.getBoundingClientRect().width;const reader=document.querySelector('.explanation-reader')?.getBoundingClientRect().width;return !!text&&Math.abs(text-${widened}*(reader-88))<=1})()`
+    );
     console.log('Explanation tab browser checks passed');
   } catch (e) {
     console.error(e);

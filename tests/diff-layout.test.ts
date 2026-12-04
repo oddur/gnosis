@@ -11,6 +11,7 @@ import { createShortcutListener, isShortcutSuppressed } from '../lib/use-keyboar
 
 interface FakeTarget {
   tagName: string;
+  type?: string;
   isContentEditable?: boolean;
   closest?: (selector: string) => unknown;
 }
@@ -102,6 +103,13 @@ void test('layout keys never fire while typing or inside a dialog', () => {
   }
   assert.deepEqual(chosen, []);
   assert.equal(isShortcutSuppressed(key('d') as unknown as KeyboardEvent), false);
+  // A focused checkbox suppresses keys unless the map lets checkboxes through (V on the Explanation); text never does.
+  const checkbox = { tagName: 'INPUT', type: 'checkbox' };
+  const text = { tagName: 'INPUT', type: 'text' };
+  assert.equal(isShortcutSuppressed(key('v', { path: [checkbox] }) as unknown as KeyboardEvent), true);
+  assert.equal(isShortcutSuppressed(key('v', { path: [checkbox] }) as unknown as KeyboardEvent, { checkboxes: true }), false);
+  for (const path of [[text], [textarea], [editor]])
+    assert.equal(isShortcutSuppressed(key('v', { path }) as unknown as KeyboardEvent, { checkboxes: true }), true);
   const composing = { ...key('d'), isComposing: true };
   assert.equal(isShortcutSuppressed(composing as unknown as KeyboardEvent), true);
 });
