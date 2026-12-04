@@ -45,6 +45,7 @@ import type { CodeTheme, CodeFont } from '@/lib/constants';
 import { applyTheme, type ThemeChoice } from '@/lib/theme';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '@/lib/models';
 import type { ModelId, Preferences, Provider, RepoSearchResult } from '@/lib/types';
+import { isMac } from '../lib/platform';
 
 export type SettingsSection = 'queue' | 'repositories' | 'review' | 'appearance' | 'notifications' | 'integrations' | 'updates' | 'diagnostics';
 
@@ -962,7 +963,7 @@ export function SettingsDialog({
                 Toggle={Toggle}
                 onDesktopSetup={onDesktopSetup}
               />
-              {window.electronAPI.platform === 'darwin' && (
+              {isMac() && (
                 <section className="flex flex-col items-start gap-3" aria-labelledby="menubar-settings-title">
                   <h3 id="menubar-settings-title" className="text-sm font-medium">Menu bar</h3>
                   <p className="settings-description">

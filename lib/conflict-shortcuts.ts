@@ -1,7 +1,8 @@
 import type { CompareWith } from './conflict-diff';
+import { isMac } from './platform';
 
-/** True on macOS, where Cmd is the push modifier; false in Node tests. */
-export const mac = typeof window !== 'undefined' && window.electronAPI.platform === 'darwin';
+/** True on macOS, where Cmd is the push modifier; false in Node tests. Read on use, not at import. */
+export const mac = isMac;
 
 /**
  * The conflict workspace's keys: its keyboard help and the keyboard shortcut overlay list the same ones. The Keep and
@@ -17,10 +18,9 @@ export const conflictShortcuts = (base?: string): { keys: string; label: string 
   { keys: 'g', label: 'Turn on Review Merged-only files myself' },
   { keys: 'm', label: 'Mark file reviewed and open the next file' },
   { keys: 'n  p', label: 'Next / previous file' },
-  { keys: mac ? '⌘ ↵' : 'Ctrl ↵', label: 'Review and push… Opens the confirmation; never pushes' },
+  { keys: mac() ? '⌘ ↵' : 'Ctrl ↵', label: 'Review and push… Opens the confirmation; never pushes' },
   { keys: 'Esc', label: 'Close the Conflicts view' },
 ];
-export const CONFLICT_SHORTCUTS = conflictShortcuts();
 
 /** Cmd+Enter on macOS, Ctrl+Enter elsewhere, and no other modifier: Review and push…, and a focused Push button. */
 export const isReviewAndPushKey = (

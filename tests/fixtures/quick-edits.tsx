@@ -100,6 +100,8 @@ const carry = (head: string) => {
 
 Object.assign(window, {
   electronAPI: {
+    // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+    platform: 'darwin',
     openExternal: async () => {},
     getGitHubProfile: () => Promise.resolve(null),
     getAuthState: () => Promise.resolve({ authenticated: true, login: 'author', scopes: ['repo', 'read:org', 'workflow'], tokenKind: 'oauth' }),

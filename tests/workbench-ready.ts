@@ -130,7 +130,7 @@ export async function loadWorkbenchPage(
       await loadAndRender(window, url, ready, 30_000);
     } catch (error) {
       if (!(error instanceof LoadStalled)) throw error;
-      console.warn(`${error.message}; loading it once more.\n${await diagnostics.report()}`);
+      console.warn(`${error.message}; loading it once more.\n${await diagnostics.report()}\n${requestReport(window)}`);
       diagnostics.mark('loading the page once more');
       await abandon(window.webContents);
       await loadAndRender(window, url, ready, 60_000);
@@ -140,6 +140,12 @@ export async function loadWorkbenchPage(
   } finally {
     diagnostics.stop();
   }
+}
+
+/** The suite shim's record of the renderer process's requests (tests/electron-test-shim.ts), when it runs. */
+function requestReport(window: BrowserWindow): string {
+  const report = (globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.request-report')];
+  return typeof report === 'function' ? (report as (contents: WebContents) => string)(window.webContents) : '';
 }
 
 /**
@@ -155,7 +161,7 @@ export async function reloadWorkbenchPage(window: BrowserWindow, ready: string):
       await reloadUntil(window, ready, 30_000);
     } catch (error) {
       if (!(error instanceof LoadStalled)) throw error;
-      console.warn(`${error.message}; reloading once more.\n${await diagnostics.report()}`);
+      console.warn(`${error.message}; reloading once more.\n${await diagnostics.report()}\n${requestReport(window)}`);
       diagnostics.mark('reloading the page once more');
       await abandon(window.webContents);
       await reloadUntil(window, ready, 60_000);
@@ -260,6 +266,11 @@ async function abandon(contents: WebContents): Promise<void> {
     }),
   ]);
   clearTimeout(timer);
+  // An uncaught error this load reported before it stalled (a module import the dev server's refused request failed)
+  // is not the app's either: the suite shim stops counting it (tests/electron-test-shim.ts). The quiet call above was a
+  // round trip, so the page's earlier errors have arrived.
+  const discard = (globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.discard-abandoned-load')];
+  if (typeof discard === 'function') (discard as (contents: WebContents) => void)(contents);
   await stopLoading(contents);
 }
 

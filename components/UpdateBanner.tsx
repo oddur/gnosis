@@ -2,8 +2,11 @@ import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { UpdateInfo } from '../lib/types';
 import { updateBannerView, type AppUpdateStatus } from '../src/update-state';
+import { rendererPlatform } from '../lib/platform';
 
-const supportsAutoUpdate = window.electronAPI.platform !== 'linux' && window.electronAPI.isPackaged;
+/** Read on use: a page without the preload API (a fixture) must still import this module. */
+const supportsAutoUpdate = () =>
+  rendererPlatform() !== 'linux' && !!(window as { electronAPI?: Partial<Window['electronAPI']> }).electronAPI?.isPackaged;
 
 export function UpdateBanner() {
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -24,7 +27,7 @@ export function UpdateBanner() {
   }, []);
 
   // macOS and Windows: only after the update has downloaded, or when it failed.
-  const view = hidden === status ? null : updateBannerView(status, window.electronAPI.platform);
+  const view = hidden === status ? null : updateBannerView(status, rendererPlatform());
   if (view) {
     const dismiss = (
       <button onClick={() => setHidden(status)} className="shrink-0 transition-opacity hover:opacity-80" aria-label="Dismiss">
@@ -66,7 +69,7 @@ export function UpdateBanner() {
   }
 
   // Linux: show banner when a new version is available for manual download
-  if (!update || supportsAutoUpdate) return null;
+  if (!update || supportsAutoUpdate()) return null;
 
   const { version, releaseUrl, prerelease } = update;
 

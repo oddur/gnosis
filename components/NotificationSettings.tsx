@@ -17,6 +17,7 @@ import { SearchableSelect } from './SearchableSelect';
 import { RepositoryMark } from './RepositoryAppearance';
 import { notificationMissedHint, notificationSettingsLabel } from '../lib/desktop-setup';
 import { useSystemSettingsPanes } from './DesktopSetup';
+import { rendererPlatform } from '../lib/platform';
 
 /** "09:00", or "Mon 08:00" when the pause ends on another day. */
 function pausedUntilText(until: number, now: number): string {
@@ -51,7 +52,7 @@ export function NotificationSettings({
   /** Opens the notifications and menu bar setup steps on their own. */
   onDesktopSetup?: () => void;
 }) {
-  const platform = window.electronAPI.platform;
+  const platform = rendererPlatform();
   const panes = useSystemSettingsPanes();
   const [sentToDesktop, setSentToDesktop] = useState(false);
   const [openError, setOpenError] = useState('');

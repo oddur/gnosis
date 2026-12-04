@@ -142,10 +142,12 @@ void app.whenReady().then(async () => {
     });
     await keyHandled(before);
   };
+  /** Whether the app takes this page for macOS: the app's own reading (lib/platform.ts), so the suite expects its keys. */
+  const appIsMac = () => js<boolean>("import('/lib/platform.ts').then((m) => m.isMac())");
   const publishes = () => js<number>("window.conflictCalls.filter(r=>r.kind==='publish').length");
   /** Cmd+Enter on macOS, Ctrl+Enter elsewhere: the one key that presses a focused Push button. */
   const modEnter = async (modifier?: 'meta' | 'ctrl') => {
-    const mac = await js<boolean>("window.electronAPI.platform==='darwin'");
+    const mac = await appIsMac();
     const modifiers = (modifier ?? (mac ? 'meta' : 'ctrl')) === 'meta' ? 4 : 2;
     const before = await keyUps();
     for (const type of ['keyDown', 'keyUp'] as const)
@@ -470,8 +472,9 @@ void app.whenReady().then(async () => {
       "document.querySelector('.app-toasts').getBoundingClientRect().bottom <= document.querySelector('.conflict-footer').getBoundingClientRect().top + 0.5";
     await wait(toastClearsFooter);
     await capture('notification');
+    const mac = await appIsMac();
     await js(
-      "(document.querySelector('.activity-trigger')?.click() ?? window.dispatchEvent(new KeyboardEvent('keydown',{key:'a',shiftKey:true,metaKey:window.electronAPI.platform==='darwin',ctrlKey:window.electronAPI.platform!=='darwin'})))"
+      `(document.querySelector('.activity-trigger')?.click() ?? window.dispatchEvent(new KeyboardEvent('keydown',{key:'a',shiftKey:true,metaKey:${mac},ctrlKey:${!mac}})))`
     );
     await wait("document.querySelector('.activity-drawer')");
     await capture('notification-activity');
@@ -940,12 +943,12 @@ void app.whenReady().then(async () => {
     await pushButton();
     await key('Enter');
     await key(' ');
-    await modEnter(await js<boolean>("window.electronAPI.platform==='darwin'") ? 'ctrl' : 'meta');
+    await modEnter(await appIsMac() ? 'ctrl' : 'meta');
     await waitSettled(win.webContents, 'conflict-workspace');
     assert.equal(await publishes(), 0, 'Only a click or Cmd+Enter on Push pushes');
     assert.equal(
       await js(`(${visibleButton('Push merge commit')}).getAttribute('aria-keyshortcuts')`),
-      (await js<boolean>("window.electronAPI.platform==='darwin'")) ? 'Meta+Enter' : 'Control+Enter'
+      (await appIsMac()) ? 'Meta+Enter' : 'Control+Enter'
     );
     // Arriving from main opens to the clean file's diff, from the preview's patch.
     await js("document.querySelector('[data-confirm-group=main] .conflict-disclosure').click()");
@@ -2154,14 +2157,14 @@ void app.whenReady().then(async () => {
         'G',
         'M',
         'N P',
-        (await js<boolean>("window.electronAPI.platform==='darwin'")) ? '⌘ ↵' : 'Ctrl ↵',
+        (await appIsMac()) ? '⌘ ↵' : 'Ctrl ↵',
         'Esc',
       ]
     );
     // The glyphs have words for screen readers, and the labels name the controls.
     assert.deepEqual(
       await js("[...document.querySelector('.conflict-keys dl').querySelectorAll('kbd .sr-only')].map(k=>k.textContent)"),
-      (await js<boolean>("window.electronAPI.platform==='darwin'")) ? ['Command', 'Enter'] : ['Enter']
+      (await appIsMac()) ? ['Command', 'Enter'] : ['Enter']
     );
     assert.match(await js<string>("document.querySelector('.conflict-keys dl').textContent"), /Turn on Review Merged-only files myself/);
     assert.match(await js<string>("document.querySelector('.conflict-keys dl').textContent"), /right after A, that choice/);

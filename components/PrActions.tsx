@@ -45,6 +45,7 @@ import { startGitHubSignIn, startGitHubTokenSignIn as requestTokenSignIn, useGit
 import { useWorkflowFiles } from '../lib/use-workflow-files';
 import { githubWriteError, lacksWorkflow, WORKFLOW_WRITE_MESSAGE } from '../lib/github-access';
 import { GitHubScopePrompt } from './GitHubScopePrompt';
+import { isMac } from '../lib/platform';
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const revision = (m: PrActionMember) => ({
@@ -69,7 +70,7 @@ const toggleDone: Partial<Record<PrActionKind, string>> = {
   'enable-auto': 'Auto-merge on',
   'disable-auto': 'Auto-merge off',
 };
-export const mac = () => window.electronAPI.platform === 'darwin';
+export const mac = isMac;
 export const shortcutLabel = (key: string) => (mac() ? `⌘⇧${key}` : `Ctrl+Shift+${key}`);
 /** Cmd+Shift+<key> on macOS, Ctrl+Shift+<key> elsewhere. */
 export const isShortcut = (event: KeyboardEvent, key: string) =>

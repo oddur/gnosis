@@ -5,6 +5,7 @@ import { codeLine, datasetUp, lineOf, rangeIn, textOffsetIn } from '../lib/diff-
 import { identifierAt, resolvableIn, resolveDiffIdentifier, type DiffIdentifier, type DiffPlace } from '../lib/diff-symbol-jump';
 import { revealHeld, subscribeReveal } from '../lib/symbol-reveal';
 import { diffOutlinesVersion, subscribeDiffOutlines } from '../lib/diff-outlines';
+import { isMac } from '../lib/platform';
 
 /**
  * ⌘-click (Ctrl-click off macOS) a name in a diff to go to the symbol it names, when this PR changes it
@@ -61,7 +62,7 @@ const HINT = 'gnosis-symbol-link-hint';
 const ALL = 'gnosis-symbol-link-all';
 /** Set on the diff's host while a name under the pointer links: the diff's stylesheet turns the pointer into a hand. */
 const HOVER = 'data-symbol-link-hover';
-const mac = () => window.electronAPI.platform === 'darwin';
+const mac = isMac;
 const held = (event: MouseEvent | KeyboardEvent) => (mac() ? event.metaKey : event.ctrlKey);
 
 /** Rows looked at per reveal, per diff (each DiffSymbolLinks): the rest wait for the next scroll. */

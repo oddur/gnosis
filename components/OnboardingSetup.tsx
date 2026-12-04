@@ -36,6 +36,7 @@ import { PROVIDERS, PROVIDER_IDS, type Provider } from '../lib/models';
 import type { QueueItem } from '../lib/workbench';
 import { MenubarSetupItem, NotificationsSetupItem, useSystemSettingsPanes } from './DesktopSetup';
 import { DESKTOP_STEPS, type DesktopOutcome, type DesktopSetupState, type DesktopStep } from '../lib/desktop-setup';
+import { rendererPlatform } from '../lib/platform';
 
 export function OnboardingSetup({
   draft,
@@ -62,7 +63,7 @@ export function OnboardingSetup({
   desktop?: DesktopSetupState;
   onDesktopOutcome: (step: DesktopStep, outcome: DesktopOutcome) => void;
 }) {
-  const platform = window.electronAPI.platform;
+  const platform = rendererPlatform();
   const panes = useSystemSettingsPanes();
   const [error, setError] = useState('');
   const [cli, setCli] = useState<Partial<Record<Provider, 'found' | 'missing' | 'error'>> | null>(null);
