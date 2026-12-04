@@ -7,8 +7,9 @@
 // the job summary) and the job passes; failing twice, it fails. See "Hangs and flaky suites" in docs/continuous-integration.md.
 //
 //   node scripts/run-browser-suites.mjs                 # all suites
-//   node scripts/run-browser-suites.mjs --shard 2/6     # one balanced sixth
-//   node scripts/run-browser-suites.mjs --list --shard 2/6
+//   node scripts/run-browser-suites.mjs --shard 2/8     # one balanced eighth
+//   node scripts/run-browser-suites.mjs --list --shard 2/8
+//   node scripts/run-browser-suites.mjs --os-sensitive --shard 1/2 --weights scripts/browser-suite-durations-macos.json
 //   node scripts/run-browser-suites.mjs --durations out.json   # also record measured seconds
 //   node scripts/run-browser-suites.mjs --shard 1/4 --weights scripts/browser-suite-durations-macos.json
 //   node scripts/run-browser-suites.mjs --perf          # suites with timing budgets, enforced (npm run test:perf)
@@ -25,6 +26,7 @@ import process from 'node:process';
 import { performance } from 'node:perf_hooks';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from 'node:timers';
 import { fileURLToPath } from 'node:url';
+import { osSensitiveSuites } from './browser-suite-platforms.mjs';
 
 const self = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(self), '..');
@@ -46,10 +48,15 @@ export const DURATION_FILES = {
   darwin: 'scripts/browser-suite-durations-macos.json',
   win32: 'scripts/browser-suite-durations-windows.json',
 };
-/** How many shards the native browser jobs in .github/workflows/checks.yml use, per platform. */
+/** How many shards the Linux browser job in .github/workflows/checks.yml uses. */
+export const LINUX_SHARDS = 8;
+/** How many shards the native browser jobs in .github/workflows/checks.yml use, per platform, for every suite. */
 export const NATIVE_SHARDS = { darwin: 4, win32: 5 };
-/** The same on pull requests: fewer, longer macOS shards, so several PRs fit the account's 5 macOS runners. */
-export const NATIVE_PR_SHARDS = { darwin: 2, win32: 5 };
+/**
+ * The same on pull requests, which run only the OS-sensitive suites there (--os-sensitive,
+ * scripts/browser-suite-platforms.mjs): two macOS runners for about half the time they used to hold them.
+ */
+export const NATIVE_PR_SHARDS = { darwin: 2, win32: 3 };
 /** A `scripts/test-workbench.mjs --flag` suite flag. */
 export const SUITE_FLAG = /--[a-z0-9-]+/;
 const workbenchCommand = new RegExp(`scripts/test-workbench\\.mjs(?:\\s+(${SUITE_FLAG.source}))?\\s*$`);
@@ -181,10 +188,11 @@ export const TAIL_LINES = 40;
 export const PROGRESS_FILE_VARIABLE = 'GNOSIS_SUITE_PROGRESS_FILE';
 /**
  * Each browser job's `timeout-minutes` in .github/workflows/checks.yml, by platform and shard count. A step cannot
- * read its job's timeout, so this table must follow the workflow: Linux 6 shards 30, Windows 5 shards 35, macOS 4 shards
- * (main) 35 and 2 shards (pull requests) 65. tests/browser-suite-watchdog.test.ts checks it against the workflow.
+ * read its job's timeout, so this table must follow the workflow: Linux 8 shards 30, Windows 5 shards 35, macOS 4 shards
+ * (main) 35, and on pull requests (the OS-sensitive suites) Windows 3 shards 35 and macOS 2 shards 35.
+ * tests/browser-suite-watchdog.test.ts checks it against the workflow.
  */
-export const JOB_TIMEOUT_MINUTES = { 'linux 6': 30, 'win32 5': 35, 'darwin 4': 35, 'darwin 2': 65 };
+export const JOB_TIMEOUT_MINUTES = { 'linux 8': 30, 'win32 3': 35, 'win32 5': 35, 'darwin 2': 35, 'darwin 4': 35 };
 /** Minutes of a job that go to checkout, npm ci and setup before the suites start. */
 export const JOB_SETUP_MINUTES = 6;
 /** Seconds the scripts/test-workbench.mjs ceiling allows a suite from its process start. */
@@ -467,6 +475,12 @@ async function main() {
   const scripts = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts;
   const durations = JSON.parse(fs.readFileSync(path.resolve(root, argument('--weights') ?? DURATION_FILES.linux), 'utf8'));
   let all = browserSuites(scripts);
+  // A pull request's macOS and Windows jobs run only the suites that can behave differently there; Linux runs all.
+  if (process.argv.includes('--os-sensitive')) {
+    all = osSensitiveSuites(all);
+    if (!process.argv.includes('--list') && !argument('--verify'))
+      console.log(`Running the ${all.length} OS-sensitive suites (scripts/browser-suite-platforms.mjs). Linux runs every suite.`);
+  }
   const verify = argument('--verify');
   if (verify) {
     // Every suite must land in exactly one shard, or a CI shard silently skips it.
@@ -487,7 +501,9 @@ async function main() {
   if (process.argv.includes('--perf')) {
     // Timing assertions fail the run here, also in a container or on a runner (tests/perf-budget.ts).
     process.env.GNOSIS_PERF = '1';
-    all = perfSuites(scripts);
+    // Within the suites picked so far, so --os-sensitive --perf runs the timed OS-sensitive suites.
+    const timed = new Set(perfSuites(scripts).map((suite) => suite.key));
+    all = all.filter((suite) => timed.has(suite.key));
   }
   const shard = argument('--shard');
   let selected = all;

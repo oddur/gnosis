@@ -111,12 +111,13 @@ void test('a rerun that might not finish inside the job budget, with the suites 
     true
   );
   const ci = { CI: 'true' };
-  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 6, env: ci }), 24 * 60);
+  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 8, env: ci }), 24 * 60);
   assert.equal(
     jobBudgetSeconds({ platform: 'darwin', shards: 2, env: ci }),
-    59 * 60,
-    'the pull-request macOS shards have 65 minutes'
+    29 * 60,
+    'the pull-request macOS shards (the OS-sensitive suites) have 35 minutes'
   );
+  assert.equal(jobBudgetSeconds({ platform: 'win32', shards: 3, env: ci }), 29 * 60);
   assert.equal(jobBudgetSeconds({ platform: 'darwin', shards: 4, env: { GITHUB_ACTIONS: 'true' } }), 29 * 60);
   assert.equal(
     jobBudgetSeconds({ platform: 'aix', shards: 3, env: ci }),
@@ -127,8 +128,8 @@ void test('a rerun that might not finish inside the job budget, with the suites 
     jobBudgetSeconds({ platform: 'darwin', shards: 2, env: { ...ci, GNOSIS_JOB_BUDGET_SECONDS: '3600' } }),
     3600
   );
-  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 6, env: {} }), Infinity, 'a local run has no budget');
-  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 6, env: { CI: 'false' } }), Infinity);
+  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 8, env: {} }), Infinity, 'a local run has no budget');
+  assert.equal(jobBudgetSeconds({ platform: 'linux', shards: 8, env: { CI: 'false' } }), Infinity);
 });
 
 // A step cannot read its job's timeout-minutes, so the runner keeps a table that must follow the workflow.
