@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { PanelResizeHandle } from './PanelResizeHandle';
-import { noteResizing } from '../lib/resize-activity';
+import { noteResizing, onResizeSettled } from '../lib/resize-activity';
 import {
   DEFAULT_TEXT_SHARE,
   SPLIT_STEP,
   availableWidth,
   readTextShare,
   saveTextShare,
+  separatorWidth,
   shareFromWidth,
   subscribeTextShare,
   textWidth,
@@ -22,17 +24,37 @@ import {
 export function ExplanationSplit({ children }: { children: ReactNode }) {
   const frame = useRef<HTMLDivElement>(null);
   const [share, setShare] = useState(() => readTextShare());
-  // Only the separator's pixel range follows the width; the layout itself needs no script.
+  // Only the separator's pixel range follows the width; the layout itself needs no script. A resize only measures:
+  // the separator renders again with the new range when the reader reaches for it (a pointer over it, focus), or once
+  // a window resize settles while it has focus. Rendering it on every step changed its ARIA values each time, which
+  // cost a style recalc per step wherever Chromium keeps an accessibility tree (lib/explanation-split.ts).
+  const measured = useRef(0);
   const [available, setAvailable] = useState(0);
   useEffect(() => {
     const element = frame.current;
     if (!element) return;
     const observer = new ResizeObserver((entries) => {
-      const width = entries[entries.length - 1].contentRect.width;
-      setAvailable(availableWidth(width));
+      measured.current = availableWidth(entries[entries.length - 1].contentRect.width);
+      setAvailable((shown) => separatorWidth(shown, measured.current));
     });
     observer.observe(element);
-    return () => observer.disconnect();
+    // Before the pointer press or key the event leads to, so a drag starts from the width on screen.
+    const refresh = (event: Event) => {
+      const target = event.target as Element | null;
+      if (!target?.classList.contains('explanation-split-handle')) return;
+      flushSync(() => setAvailable(measured.current));
+    };
+    element.addEventListener('pointerover', refresh);
+    element.addEventListener('focusin', refresh);
+    const stopSettled = onResizeSettled(() => {
+      if (document.activeElement?.classList.contains('explanation-split-handle')) setAvailable(measured.current);
+    });
+    return () => {
+      observer.disconnect();
+      element.removeEventListener('pointerover', refresh);
+      element.removeEventListener('focusin', refresh);
+      stopSettled();
+    };
   }, []);
   // The separator is not inside the scrolling document, so a wheel over its strip would not scroll it: pass it on.
   useEffect(() => {
