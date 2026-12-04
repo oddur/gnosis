@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitDiffLayout, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { LARGE_MOVES, MOVE_FILES } from './fixtures/moved-symbols';
@@ -98,6 +98,23 @@ void app.whenReady().then(async () => {
     );
     await wait(`!!document.querySelector(${JSON.stringify(row(path) + ' .changes-diff')})`, 500);
   };
+  /**
+   * Waits until the row of `path` shows a move note's jump link (one whose note mentions `text`, when given). The row
+   * mounts before Pierre draws its diff and the notes in it, so a click right after opening the file can find none.
+   */
+  const waitMoveJump = (path: string, text = '') =>
+    waitFor(
+      win.webContents,
+      `window.deepAll('[data-move-note]',document.querySelector(${JSON.stringify(row(path))})).some(n=>n.textContent.includes(${JSON.stringify(text)})&&n.querySelector('[data-move-jump]'))`,
+      {
+        timeoutMs: 12_000,
+        label: `a move note's jump link in ${path}${text ? ` (${text})` : ''}`,
+        dump: `(()=>{const r=document.querySelector(${JSON.stringify(row(path))});if(!r)return {row:false,rows:[...document.querySelectorAll('.commit-stream-row')].map(e=>e.dataset.file+(e.hidden?' (hidden)':''))};
+          return {row:true,hidden:r.hidden,diff:!!r.querySelector('.changes-diff'),
+            hosts:[...r.querySelectorAll('diffs-container')].map(h=>({shadow:!!h.shadowRoot,lines:h.shadowRoot?window.deepAll('[data-line]',h.shadowRoot).length:0})),
+            notes:window.deepAll('[data-move-note]',r).map(n=>({text:n.textContent.replace(/\\s+/g,' ').trim().slice(0,120),jump:!!n.querySelector('[data-move-jump]')}))}})()`,
+      }
+    );
   /** A container's move notes, in order, as read: "Moved from src/moves/store.ts:35 · 1 line edited". */
   const notes = (scope: string) =>
     js<string[]>(
@@ -335,6 +352,7 @@ void app.whenReady().then(async () => {
 
     // ── A note's link goes to the other end: another file ──
     await openFile(MOVE_FILES.queue);
+    await waitMoveJump(MOVE_FILES.queue);
     await js(
       `window.deepAll('[data-move-jump]',document.querySelector(${JSON.stringify(row(MOVE_FILES.queue))}))[0].click()`
     );
@@ -345,6 +363,7 @@ void app.whenReady().then(async () => {
     );
     console.log('Jump to another file: landed on store.ts flushQueue');
     // ── And within the file: formatEntry's new copy goes to its old line, marked "here" ──
+    await waitMoveJump(MOVE_FILES.store, 'from line 3');
     await js(
       `window.deepAll('[data-move-note]',document.querySelector(${JSON.stringify(row(MOVE_FILES.store))})).find(n=>n.textContent.includes('from line 3')).querySelector('[data-move-jump]').click()`
     );
