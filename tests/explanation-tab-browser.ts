@@ -955,9 +955,17 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Changes'");
     // The split is kept on this computer for every PR: after a reload, another PR's explanation opens with it.
     win.setContentSize(1280, 800);
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
+    // keep-progress: without it the fixture clears localStorage on load, and with it the saved split.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&keep-progress`);
     await waitForWorkbenchQueue(win.webContents);
-    assert.equal(Number(await js<string>(savedShare)), widened);
+    await wait(`Number(${savedShare})===${widened}`).catch(async (error: unknown) => {
+      const share = await js(
+        `(()=>{const split=document.querySelector('.explanation-split');const h=document.querySelector('.explanation-split-handle');return {saved:${savedShare},css:split?getComputedStyle(split).getPropertyValue('--explanation-text-share'):null,inline:split?.style.getPropertyValue('--explanation-text-share')??null,valueNow:h?.getAttribute('aria-valuenow')??null}})()`
+      );
+      throw Error(
+        `${error instanceof Error ? error.message : String(error)}\nExpected the saved share ${widened}; split: ${JSON.stringify(share)}`
+      );
+    });
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
     await click('Open AI explanation');
     await wait(
