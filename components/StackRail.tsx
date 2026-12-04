@@ -55,9 +55,12 @@ export function StackRail({
       <button type="button" className="sidebar-strip-toggle" aria-expanded={stripOpen} onClick={() => setStripOpen(!stripOpen)}>
         <ChevronRight size={14} aria-hidden="true" className="file-category-chevron" />
         <span>
-          Stack · {rail.nodes.length} PRs
+          Stack
           {/* A place in the stack means something only in one chain. */}
-          {current && rail.linear && <span className="sidebar-strip-detail"> · #{current.member.number} is {rail.nodes.length - at} of {rail.nodes.length} from the base</span>}
+          <span className="sidebar-strip-detail">
+            {' · '}
+            {current && rail.linear ? `#${current.member.number}, ${rail.nodes.length - at} of ${rail.nodes.length} from the base` : `${rail.nodes.length} PRs`}
+          </span>
         </span>
       </button>
       <div className="stack-rail-heading">

@@ -27,9 +27,10 @@ export function FileCategories({ member, onOpenFile }: { member: ReviewMember; o
   const mix = summary ? categoryLine(summary) : '';
   return (
     <section className="file-categories" aria-labelledby={`${id}-title`} data-file-categories data-open={stripOpen || undefined}>
-      <button type="button" className="sidebar-strip-toggle" aria-expanded={stripOpen} onClick={() => setStripOpen(!stripOpen)}>
+      {/* Folded, the line stays short so it shares a row of the strip; the mix is its tooltip. */}
+      <button type="button" className="sidebar-strip-toggle" aria-expanded={stripOpen} title={mix || undefined} onClick={() => setStripOpen(!stripOpen)}>
         <ChevronRight size={14} aria-hidden="true" className="file-category-chevron" />
-        <span>{heading}{mix && <span className="sidebar-strip-detail"> · {mix}</span>}</span>
+        <span>{heading}</span>
       </button>
       <h2 id={`${id}-title`}>{heading}</h2>
       {!summary ? (

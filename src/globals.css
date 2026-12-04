@@ -6689,7 +6689,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .checks-tally-lead[data-tone=danger] > svg { color:var(--color-danger); }
 .checks-tally-lead[data-tone=neutral] > svg { color:var(--muted-foreground); }
 /* With the tally shown, the evidence line below it leaves out its own checks summary: failures show once. */
-.conversation-sidebar .checks-tally ~ .review-evidence .review-evidence-summary > :first-child { display:none; }
+@container (min-width:1101px) { .conversation-sidebar .checks-tally ~ .review-evidence .review-evidence-summary > :first-child { display:none; } }
 .checks-tally-extra { color:var(--muted-foreground); font-weight:400; }
 .checks-tally-failing { display:flex; flex-direction:column; margin:0; padding:0; list-style:none; }
 .checks-tally-failing button { display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:2px 4px; border-radius:var(--radius-sm); color:var(--color-danger); font-size:var(--type-caption); text-align:left; }
@@ -6698,9 +6698,11 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .checks-tally-failing button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 .pr-base-freshness { flex-basis:100%; color:var(--muted-foreground); font-size:var(--type-caption); }
 @media (prefers-reduced-motion: reduce) { .file-category-chevron { transition:none; } }
-/* The narrow strip (≤1100px) sits above the timeline: the stack rail and the files fold to one line each, which opens
-   them, and the failing checks stay in Checks, so they add little above the description. Beside the timeline the
-   toggles are hidden and everything shows. */
+/* The narrow strip (≤1100px) sits above the timeline, and the description must still start in view. The stack rail and
+   the files fold to one short line each, which opens them; folded, they go to the end of the strip at their own width,
+   where they share a row (often the last row's spare room). The checks tally and the base line stay beside the
+   timeline only: the strip keeps the evidence line's own checks summary. Beside the timeline the toggles are hidden
+   and everything shows. */
 .sidebar-strip-toggle { display:none; }
 .sidebar-strip-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
 .sidebar-strip-detail { color:var(--muted-foreground); font-weight:400; font-variant-numeric:tabular-nums; }
@@ -6710,7 +6712,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
   .conversation-sidebar .sidebar-strip-toggle:focus-visible { outline:2px solid var(--ring); outline-offset:2px; border-radius:3px; }
   .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) > :not(.sidebar-strip-toggle) { display:none; }
   .conversation-sidebar .file-categories > h2, .conversation-sidebar .stack-rail-heading > :is(h2, .stack-rail-count) { display:none; }
-  .conversation-sidebar .checks-tally-failing { display:none; }
+  .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) { order:1; flex:0 1 auto; }
+  .conversation-sidebar :is(.checks-tally, .pr-base-freshness) { display:none; }
 }
 /* The description reads at prose size, always whole. */
 .feedback-description-card .pr-markdown { font-size:var(--type-prose); }

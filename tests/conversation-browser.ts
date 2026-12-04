@@ -259,7 +259,7 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${ACTIVE} [data-stack-rail] [data-pr-url$="/122"] .stack-rail-open').click()`);
     await wait(`document.querySelector('${ACTIVE} .pr-overview-heading h1')?.textContent.includes('adaptive batching') && document.querySelector('${ACTIVE} [data-stack-rail] [aria-current=page]')?.dataset.prUrl.endsWith('/122')`);
     // The narrow strip sits above the timeline: the rail and the files fold to one line each and the failing checks
-    // stay in Checks, so they add little above the description. A fold opens in place.
+    // stay beside the timeline, so the description still starts in view. A fold opens in place.
     await resize(760, 800);
     const RAIL_TOGGLE = `${ACTIVE} [data-stack-rail] .sidebar-strip-toggle`;
     await wait(`!!document.querySelector('${RAIL_TOGGLE}')?.checkVisibility() && !!document.querySelector('${ACTIVE} [data-file-categories] .sidebar-strip-toggle')?.checkVisibility()`);
@@ -280,6 +280,7 @@ void app.whenReady().then(async () => {
     // the description down by at most two such lines (the strip's sections share rows, so often less).
     assert.ok(!folded.rail && !folded.files && !folded.failing, `The strip folds the rail, the files and the failing checks: ${JSON.stringify(folded)}`);
     assert.ok(folded.top - folded.without <= 80, `The folded blocks move the description down by at most two lines: ${JSON.stringify(folded)}`);
+    assert.ok(folded.top < folded.height - 24, `The description starts in view in the strip: ${JSON.stringify(folded)}`);
     await js(`document.querySelector('${RAIL_TOGGLE}').click()`);
     await wait(`document.querySelector('${RAIL_TOGGLE}').getAttribute('aria-expanded')==='true' && document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility()`);
     await js(`document.querySelector('${RAIL_TOGGLE}').click()`);
