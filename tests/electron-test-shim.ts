@@ -68,16 +68,6 @@ function discardAbandonedLoad(contents: Electron.WebContents) {
   }
 }
 (globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.discard-abandoned-load')] = discardAbandonedLoad;
-/**
- * Pages whose renderer process tests/workbench-ready.ts is about to end, so their next document starts in a process of
- * its own (freshRenderer). That exit is the harness's, not a crash, so it does not fail the suite.
- */
-const expectedExits = new WeakSet<Electron.WebContents>();
-/** Returns a function that takes the expectation back, for an exit that never came. */
-(globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.expect-renderer-exit')] = (contents: Electron.WebContents) => {
-  expectedExits.add(contents);
-  return () => expectedExits.delete(contents);
-};
 /** A passing exit fails when a page had an uncaught error. */
 function failOnUncaught(code: number) {
   if (code !== 0 || recorded !== undefined || !uncaught.length) return code;
@@ -198,7 +188,6 @@ app.on('web-contents-created', (_event, contents) => {
     // The OS may give the ended process's ID to a new one (Windows does), which must start with no bookkeeping.
     const pid = processPids.get(contents);
     if (pid !== undefined) forgetProcess(pid);
-    if (expectedExits.delete(contents)) return;
     // A window the suite closes ends its renderer cleanly; only a crash or kill is worth reporting.
     if (reason !== 'clean-exit') noteUncaught(contents, `renderer process gone (${reason}, exit code ${exitCode})`);
   });

@@ -8,12 +8,14 @@ import path from 'node:path';
 const logDocumentRequests = (globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.log-document-requests')];
 if (typeof logDocumentRequests === 'function') (logDocumentRequests as () => void)();
 void app.whenReady().then(async () => {
-  const win = new BrowserWindow({
-    width: 1280,
-    height: 850,
-    show: true,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
-  });
+  const newWindow = () =>
+    new BrowserWindow({
+      width: 1280,
+      height: 850,
+      show: true,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    });
+  let win = newWindow();
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   const wait = (code: string) => waitFor(win.webContents, code);
   const click = (text: string) =>
@@ -37,6 +39,14 @@ void app.whenReady().then(async () => {
   };
   const workbenchUrl = process.env.GNOSIS_WORKBENCH_URL ?? '';
   const open = async (query = '') => {
+    // Each variant gets a window, and with it a renderer process, of its own. Eight loads into one process within
+    // 13 s (~4,400 module requests) once had the next load's module requests refused with ERR_INSUFFICIENT_RESOURCES,
+    // though none were in flight (#669). The new window opens before the old one closes, so the app never has none.
+    if (win.webContents.getURL()) {
+      const old = win;
+      win = newWindow();
+      old.destroy();
+    }
     // A stalled load on the Windows runner is loaded once more and explains itself (tests/workbench-ready.ts).
     // The setup dialog renders in a portal, so #root stays empty.
     await loadWorkbenchPage(win, workbenchUrl.replace('workbench.html', 'explanation-options.html') + query, {
