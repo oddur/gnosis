@@ -33,16 +33,19 @@ import {
   lineRangeText,
   traceCountText,
   traceLabel,
+  traceRows,
   type ChatTiming,
   type ChatTrace,
   type ChatTraceKind,
+  type ChatTraceRow,
   type ChatTraceStep,
 } from '../lib/chat-trace';
 
 /**
  * What a prompt did, on shadcn/ui's Trace (https://ui.shadcn.com/docs/components/base/trace, MIT): one summary line
- * that opens to a row per step. While the answer streams the rows are open and grow live, with the step that runs
- * shimmering; once it is done they fold to the summary, whatever the reader opened meanwhile.
+ * that opens to a row per step. The rows start folded, while the answer streams and after, so the answer stays in view;
+ * the summary line names the step that runs. A reader who opens them keeps them open for that answer, and they grow
+ * live, with the running step shimmering. Repeated context folds into one row with a count (traceRows).
  *
  * Rows come only from lib/chat-trace.ts: the context Gnosis sent, and the tool calls (with their input and output)
  * the AI CLI reported. "Thinking" is the time before the first words of the answer, measured here, not reasoning
@@ -73,7 +76,7 @@ const openLabel = (step: ChatTraceStep) => {
   return `Open ${step.path}${lines} in Changes`;
 };
 
-function StepLine({ step }: { step: ChatTraceStep }) {
+function StepLine({ step, count = 1 }: { step: ChatTraceStep; count?: number }) {
   const Icon = KIND[step.kind].icon;
   const range = lineRangeText(step);
   const status = step.status === 'running' ? 'running' : step.status === 'error' ? 'error' : undefined;
@@ -93,19 +96,25 @@ function StepLine({ step }: { step: ChatTraceStep }) {
         )}
       </TraceTitle>
       {range && <TraceDescription className="chat-trace-range">{range}</TraceDescription>}
+      {count > 1 && (
+        <TraceDescription className="chat-trace-repeat">
+          <span aria-hidden="true">×{count}</span>
+          <span className="sr-only">, sent {count} times</span>
+        </TraceDescription>
+      )}
       {step.status === 'error' && <TraceDescription>failed</TraceDescription>}
       {time && <TraceDescription className="chat-trace-time">{time}</TraceDescription>}
     </TraceLine>
   );
 }
 
-function StepRow({ step, onOpen }: { step: ChatTraceStep; onOpen?: (step: ChatTraceStep) => void }) {
+function StepRow({ row: { step, count }, onOpen }: { row: ChatTraceRow; onOpen?: (step: ChatTraceStep) => void }) {
   const open = onOpen && step.path ? () => onOpen(step) : undefined;
   if (step.input || step.output)
     return (
       <TraceCollapsible className="chat-trace-step" data-step={step.id}>
         <TraceCollapsibleTrigger className="chat-trace-step-toggle" title={step.detail}>
-          <StepLine step={step} />
+          <StepLine step={step} count={count} />
         </TraceCollapsibleTrigger>
         <TraceCollapsibleContent className="chat-trace-io">
           {step.input && (
@@ -135,15 +144,15 @@ function StepRow({ step, onOpen }: { step: ChatTraceStep; onOpen?: (step: ChatTr
         className="chat-trace-step chat-trace-link"
         data-step={step.id}
         onClick={open}
-        aria-label={openLabel(step)}
+        aria-label={count > 1 ? `${openLabel(step)}, sent ${count} times` : openLabel(step)}
         title={step.detail}
       >
-        <StepLine step={step} />
+        <StepLine step={step} count={count} />
       </button>
     );
   return (
     <div className="chat-trace-step" data-step={step.id} title={step.detail}>
-      <StepLine step={step} />
+      <StepLine step={step} count={count} />
     </div>
   );
 }
@@ -192,9 +201,8 @@ export function ChatTraceView({
   answered?: boolean;
   onOpen?: (step: ChatTraceStep) => void;
 }) {
-  const [expanded, setExpanded] = useState(streaming);
-  // Streaming opens the rows; completion folds them to the summary, whatever the reader opened meanwhile.
-  useEffect(() => setExpanded(streaming), [streaming]);
+  // Folded until the reader opens it, so the answer is what streams into view; then open for this answer.
+  const [expanded, setExpanded] = useState(false);
   const label = traceLabel(trace);
   const count = traceCountText(trace);
   const elapsed = useElapsed(timing, streaming);
@@ -209,12 +217,13 @@ export function ChatTraceView({
         : 'Answering'
     : label;
   const mixed = trace.steps.some((s) => s.source === 'agent') && trace.steps.some((s) => s.source === 'context');
+  const rows = traceRows(trace.steps);
   const groups = mixed
     ? [
-        { title: 'Sent by Gnosis', steps: trace.steps.filter((s) => s.source === 'context') },
-        { title: 'Reported by the AI', steps: trace.steps.filter((s) => s.source === 'agent') },
+        { title: 'Sent by Gnosis', rows: rows.filter((r) => r.step.source === 'context') },
+        { title: 'Reported by the AI', rows: rows.filter((r) => r.step.source === 'agent') },
       ]
-    : [{ title: '', steps: trace.steps }];
+    : [{ title: '', rows }];
   const summary = [count, failed ? `${failed} failed` : '', time].filter(Boolean).join(' · ');
   return (
     <div className="chat-trace" data-streaming={streaming || undefined} data-expanded={expanded || undefined}>
@@ -233,8 +242,8 @@ export function ChatTraceView({
               <section key={group.title} className="chat-trace-group" aria-label={group.title || label}>
                 {group.title && <h4>{group.title}</h4>}
                 <Trace className="chat-trace-steps">
-                  {group.steps.map((step) => (
-                    <StepRow key={step.id} step={step} onOpen={onOpen} />
+                  {group.rows.map((row) => (
+                    <StepRow key={row.step.id} row={row} onOpen={onOpen} />
                   ))}
                 </Trace>
               </section>

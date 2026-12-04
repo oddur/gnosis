@@ -22,6 +22,7 @@ import { registerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
+import { ExplanationSplit } from './ExplanationSplit';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 
 export interface ExplanationReaderHandle {
@@ -429,7 +430,7 @@ export function ExplanationReader({
         </span>
         {actions}
       </div>
-      {document}
+      <ExplanationSplit>{document}</ExplanationSplit>
     </div>
   );
 }

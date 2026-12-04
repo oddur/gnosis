@@ -37,7 +37,9 @@ export function PanelResizeHandle({
   const current = useRef({ width, onCommit });
   // A second press at the same place within the double-click time resets: pointer capture can swallow dblclick.
   const lastPress = useRef({ time: -Infinity, x: 0 });
-  current.current = { width, onCommit };
+  // While a drag runs, the width it reached stays: a parent render between the last move and the release passes the
+  // old width, and taking it would end the drag with no change to commit while the panel shows the dragged width.
+  current.current = { width: drag.current ? current.current.width : width, onCommit };
   const clamp = (value: number) => Math.round(Math.max(min, Math.min(max, value)));
   function finish() {
     const active = drag.current;
