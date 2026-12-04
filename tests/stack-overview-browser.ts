@@ -22,7 +22,6 @@ void app.whenReady().then(async () => {
     fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
   };
   const theme = (dark: boolean) => js(`document.documentElement.classList.toggle('dark', ${dark})`);
-  win.webContents.on('render-process-gone', (_event, details) => console.error('Renderer exited:', details.reason));
   /** Loads the fixture with the twelve-PR stack open on its Summary tab. */
   const open = async (scenario: 'healthy' | 'mixed') => {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&checks`);

@@ -73,8 +73,11 @@ function discardAbandonedLoad(contents: Electron.WebContents) {
  * its own (freshRenderer). That exit is the harness's, not a crash, so it does not fail the suite.
  */
 const expectedExits = new WeakSet<Electron.WebContents>();
-(globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.expect-renderer-exit')] = (contents: Electron.WebContents) =>
+/** Returns a function that takes the expectation back, for an exit that never came. */
+(globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.expect-renderer-exit')] = (contents: Electron.WebContents) => {
   expectedExits.add(contents);
+  return () => expectedExits.delete(contents);
+};
 /** A passing exit fails when a page had an uncaught error. */
 function failOnUncaught(code: number) {
   if (code !== 0 || recorded !== undefined || !uncaught.length) return code;
@@ -181,6 +184,7 @@ app.on('web-contents-created', (_event, contents) => {
     endDocument(contents);
     documents.set(contents, (documents.get(contents) ?? 0) + 1);
     const pid = contents.getOSProcessId();
+    processPids.set(contents, pid);
     processDocuments.set(pid, (processDocuments.get(pid) ?? 0) + 1);
     documentUrls.set(documentKey(contents), url);
     documentProcesses.set(documentKey(contents), { pid, nth: processDocuments.get(pid) ?? 0 });
@@ -191,6 +195,9 @@ app.on('web-contents-created', (_event, contents) => {
       noteUncaught(contents, `${message} (${sourceId || 'injected script'}:${lineNumber})`);
   });
   contents.on('render-process-gone', (_gone, { reason, exitCode }) => {
+    // The OS may give the ended process's ID to a new one (Windows does), which must start with no bookkeeping.
+    const pid = processPids.get(contents);
+    if (pid !== undefined) forgetProcess(pid);
     if (expectedExits.delete(contents)) return;
     // A window the suite closes ends its renderer cleanly; only a crash or kill is worth reporting.
     if (reason !== 'clean-exit') noteUncaught(contents, `renderer process gone (${reason}, exit code ${exitCode})`);
@@ -219,6 +226,13 @@ const documentRequests = new Map<string, { requests: number; scripts: number; fa
 const documentUrls = new Map<string, string>();
 /** Each document's renderer process, and how many main-frame documents that process had committed with it. */
 const documentProcesses = new Map<string, { pid: number; nth: number }>();
+/** Each page's renderer process, as of its last main-frame document. */
+const processPids = new WeakMap<Electron.WebContents, number>();
+function forgetProcess(pid: number) {
+  processDocuments.delete(pid);
+  insufficient.delete(pid);
+  for (const [id, request] of inFlight) if (request.pid === pid) inFlight.delete(id);
+}
 /** Main-frame documents each renderer process has loaded. */
 const processDocuments = new Map<number, number>();
 /** net::ERR_INSUFFICIENT_RESOURCES failures by renderer process. */

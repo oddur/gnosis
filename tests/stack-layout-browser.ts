@@ -17,7 +17,6 @@ void app.whenReady().then(async () => {
   const capture=async(name:string)=>{fs.writeFileSync(path.join(shots,name+'.png'),(await captureStill(win)).toPNG());};
   const click = async (label:string) => { await wait(`[...document.querySelectorAll('button')].some(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}))`); await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.checkVisibility()&&(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`); };
   win.webContents.on('console-message', (_event, _level, message) => console.log('renderer:', message));
-  win.webContents.on('render-process-gone', (_event, details) => console.error('Renderer exited:', details.reason));
   try {
     // Cold Vite startup on CI is separate from the layout assertions below.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&checks`);
