@@ -380,6 +380,8 @@ void app.whenReady().then(async () => {
       await closed();
       assert.deepEqual(await held(), ['labels']);
     };
+    /** The palette has closed and handed its command to the field: the command waits on the field's save. */
+    const waiting = (field: string) => wait(`!!document.querySelector(${JSON.stringify(edit(field))})?.hasAttribute('data-request-waiting')`);
     const labelsOpened = await opens('labels');
     const accessReads = await js<number>('window.prPeopleFixture.record.access');
     await toTab('Changes');
@@ -400,6 +402,7 @@ void app.whenReady().then(async () => {
     assert.match(await palette('> edit labels'), /Edit labels/);
     await key('Enter');
     await wait("!document.querySelector('.global-command-dialog')");
+    await waiting('labels');
     assert.match(await palette('> edit assignees'), /Edit assignees/);
     await key('Enter');
     await wait("document.querySelector('.pr-people-popup')?.dataset.field==='assignees'");
@@ -417,7 +420,9 @@ void app.whenReady().then(async () => {
     assert.match(await palette('> edit labels'), /Edit labels/);
     await key('Enter');
     await wait("!document.querySelector('.global-command-dialog')");
+    await waiting('labels');
     await open('assignees');
+    assert.ok(await js<boolean>(`!document.querySelector(${JSON.stringify(edit('labels'))})?.hasAttribute('data-request-waiting')`), 'Opening the assignees picker drops the command');
     const beforeClick = await opens('labels');
     await settle();
     await saved();
