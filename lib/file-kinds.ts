@@ -105,16 +105,18 @@ export function generatedHeader(text: string): boolean {
         )
     );
 }
+/** The reason an override gives, so callers can tell the reader's choice from a detected signal. */
+export const OVERRIDE_REASON = 'Your override for this repository and path';
 export function effectiveFileKinds(kinds: FileKinds, override?: FileKindOverride): FileKinds {
   return {
     generated:
       override?.generated === undefined
         ? kinds.generated
-        : { value: override.generated, reason: 'Your override for this repository and path' },
+        : { value: override.generated, reason: OVERRIDE_REASON },
     test:
       override?.test === undefined
         ? kinds.test
-        : { value: override.test, reason: 'Your override for this repository and path' },
+        : { value: override.test, reason: OVERRIDE_REASON },
   };
 }
 export const hiddenByFileFilters = (kinds: FileKinds, filters: Pick<FileFilterState, 'hideGenerated' | 'hideTests'>) =>

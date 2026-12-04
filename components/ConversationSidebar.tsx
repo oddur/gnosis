@@ -4,7 +4,8 @@ import { BranchBadge, CommitBadge, RepositoryBadge } from './EntityBadge';
 import { GitHubAuthor } from './GitHubAuthor';
 import { PrLabels } from './PrLabels';
 import { Button } from './ui/button';
-import { checkSummary, type PrChecks } from '../lib/pr-checks';
+import { checkCounts, checkSummary, orderedChecks, type PrChecks } from '../lib/pr-checks';
+import type { QueueSignals } from '../lib/queue-signals';
 import type { GitHubReviewThreads } from '../lib/review-threads';
 import type { PrStatus } from '../lib/types';
 import type { ReviewMember } from '../lib/workbench';
@@ -42,6 +43,53 @@ export function reviewerVerdicts(snapshot: Pick<GitHubReviewThreads, 'feedback'>
   return [...verdicts.entries()].map(([login, verdict]) => ({ login, verdict }));
 }
 
+/**
+ * The checks block's lead: how many passed out of those that count ("52 of 54 passed"), then only the failing checks,
+ * each opening Checks at it. Skipped and neutral checks are not counted against the PR. Nothing until the shown
+ * head's checks are loaded.
+ */
+function ChecksTally({ member, checks, onCheck }: { member: ReviewMember; checks?: PrChecks; onCheck?: (id: string) => void }) {
+  if (!checks || checks.url !== member.url || checks.headSha !== member.headSha || !checks.checks.length) return null;
+  const counts = checkCounts(checks.checks);
+  const counted = checks.checks.length - counts.skipped;
+  const failing = orderedChecks(checks.checks, 'attention');
+  const extra = [counts.running && `${counts.running} running`, counts.skipped && `${counts.skipped} skipped`].filter(Boolean).join(' · ');
+  return (
+    <div className="checks-tally" data-checks-tally>
+      {/* Only skipped or neutral checks: nothing passed, so neither green nor a check mark. */}
+      <p className="checks-tally-lead" data-tone={counts.attention ? 'danger' : counts.running ? 'warning' : counted ? 'success' : 'neutral'}>
+        {counts.attention ? <CircleAlert size={13} aria-hidden="true" /> : counts.running ? <Clock3 size={13} aria-hidden="true" /> : counted ? <CircleCheck size={13} aria-hidden="true" /> : <MinusCircle size={13} aria-hidden="true" />}
+        <span>
+          {counted ? `${counts.passed} of ${counted} passed` : 'No checks counted'}
+          {extra && <span className="checks-tally-extra"> · {extra}</span>}
+        </span>
+      </p>
+      {failing.length > 0 && (
+        <ul className="checks-tally-failing" aria-label="Failing checks">
+          {failing.map((check) => (
+            <li key={check.id}>
+              <button type="button" title={`Open ${check.name} in Checks`} onClick={() => onCheck?.(check.id)}>
+                <CircleAlert size={12} aria-hidden="true" />
+                <span>{check.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** "Up to date with main" or "3 commits behind main", from the status read for the shown head; null when unread. */
+export function baseFreshness(member: Pick<ReviewMember, 'url' | 'headSha' | 'baseBranch'>, signal: QueueSignals | undefined): string | null {
+  const readiness = signal?.url === member.url && signal.headSha === member.headSha ? signal.readiness : undefined;
+  if (!readiness || readiness.behindBy === null) return null;
+  const base = readiness.baseBranch || member.baseBranch;
+  return readiness.behindBy === 0
+    ? `Up to date with ${base}`
+    : `${readiness.behindBy} ${readiness.behindBy === 1 ? 'commit' : 'commits'} behind ${base}`;
+}
+
 const date = (value: string) => {
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? 'Unknown' : parsed.toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -57,9 +105,18 @@ export function ConversationSidebar({
   snapshot,
   checks,
   onChecks,
+  onCheck,
+  signal,
   context,
+  files,
   evidence,
 }: {
+  /** The shown head's status read, for how far the branch is behind its base. */
+  signal?: QueueSignals;
+  /** Opens Checks at one check. */
+  onCheck?: (id: string) => void;
+  /** The changed files by category (components/FileCategories.tsx), after the checks. */
+  files?: ReactNode;
   /** Review evidence: check failures and what they block, with About these results. */
   evidence?: ReactNode;
   /** A stack member's place in its stack, above its own details. */
@@ -71,6 +128,7 @@ export function ConversationSidebar({
   onChecks: () => void;
 }) {
   const meta = status ?? m;
+  const freshness = baseFreshness(m, signal);
   // Reviewers, assignees, labels and the milestone, with the reader's edits in flight (components/PrPeopleEditor.tsx).
   const people = usePrPeople(m, status);
   const { view } = people;
@@ -225,11 +283,13 @@ export function ConversationSidebar({
       )}
       <section>
         <h2>Checks</h2>
+        <ChecksTally member={m} checks={checks} onCheck={onCheck} />
         {evidence ?? <p>{checks ? checkSummary(checks.checks) : 'Checks not loaded'}</p>}
         <Button variant="link" size="sm" onClick={onChecks}>
           Open Checks
         </Button>
       </section>
+      {files}
       <section>
         <h2>Details</h2>
         <dl>
@@ -239,6 +299,7 @@ export function ConversationSidebar({
             <BranchBadge branch={m.headBranch} repo={m.headRepo} />
             <span aria-label="into">→</span>
             <BranchBadge branch={m.baseBranch} repo={m.baseRepo} />
+            {freshness && <span className="pr-base-freshness" data-base-freshness>{freshness}</span>}
           </dd>
           <dt>Commits</dt>
           <dd>{meta.commitCount}</dd>

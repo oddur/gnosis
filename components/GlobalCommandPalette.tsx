@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { Command, CommandInput, CommandList, CommandGroup, CommandItem } from './ui/command';
 import { toast } from './ui/toast';
-import { commandRunner, createAfterClose } from '../lib/after-close';
+import { commandRunner, createAfterClose, focusUnclaimed } from '../lib/after-close';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog';
 import { Button } from './ui/button';
 import type { AppCommand } from '../lib/command-center';
@@ -86,15 +86,24 @@ export function GlobalCommandPalette({
     () => createAfterClose((message) => toast.add({ title: 'Command failed', description: message, type: 'error' })),
     []
   );
+  /** The open dialog element: the after-close command belongs to it, so a late close of an earlier one never runs it. */
+  const content = useRef<HTMLDivElement>(null);
   const runCommand = commandRunner({
     busy: () => actionPending.current,
     run: (perform) => void run(perform),
-    afterClose,
+    afterClose: {
+      set: (perform) => {
+        if (content.current) afterClose.set(content.current, perform);
+        // No dialog element to wait for: run it once the close has rendered, rather than lose it.
+        else setTimeout(() => void afterClose.now(perform), 0);
+      },
+    },
     close: onClose,
   });
-  // A command left from an earlier opening never runs on a later close.
+  // Opening again drops a command that has not run yet: it never runs on a later close or behind this opening.
   useEffect(() => {
-    if (open) afterClose.clear();
+    if (open) afterClose.opened();
+    else afterClose.closed();
   }, [open, afterClose]);
   const remoteInFlight = useRef(false);
   const sequence = useRef(0),
@@ -106,7 +115,9 @@ export function GlobalCommandPalette({
     term = commandOnly ? query.trimStart().slice(1).trim() : query.trim();
   useEffect(() => {
     if (open) {
-      opener.current = document.activeElement as HTMLElement;
+      // A quick reopen finds focus on the page or in the closing palette: keep the opener from before.
+      const active = document.activeElement as HTMLElement | null;
+      if (active && active !== document.body && !active.closest('.global-command-dialog')) opener.current = active;
       requestAnimationFrame(() => input.current?.focus());
       selectionTouched.current = false;
       setQuery('');
@@ -267,6 +278,7 @@ export function GlobalCommandPalette({
       }}
     >
       <DialogContent
+        ref={content}
         className="global-command-dialog command-palette"
         showCloseButton={false}
         onOpenAutoFocus={(event) => {
@@ -275,13 +287,17 @@ export function GlobalCommandPalette({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          // Radix calls this in a timer after the dialog unmounts: by then the reader may have opened something else
+          // (a people picker focuses its search field). Focus goes back only while nothing holds it.
           if (
+            focusUnclaimed(document) &&
             !document.querySelector('[role=dialog][data-state=open]') &&
             opener.current?.isConnected &&
             !opener.current.closest('[hidden]')
           )
             opener.current.focus();
-          void afterClose.run();
+          // The element that closed: its own command runs, never one chosen in a later opening.
+          void afterClose.run(event.currentTarget);
         }}
       >
         <DialogTitle className="sr-only">Search and navigate Gnosis</DialogTitle>

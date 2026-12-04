@@ -75,7 +75,7 @@ void app.whenReady().then(async () => {
   };
   const all: [number, number][] = [[1280, 800], [1600, 900], [760, 800]];
   try {
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&checks`);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&checks&summary-sidebar`);
     await waitForWorkbenchQueue(win.webContents);
     // A single PR with a short conversation: a review, a code thread and a PR comment.
     await js(String.raw`(async()=>{
@@ -184,6 +184,38 @@ void app.whenReady().then(async () => {
     assert.ok(t.comment === t.description, `Comments read at the description's size: ${JSON.stringify(type)}`);
     assert.ok(t.heading > t.commit && t.control < t.heading && t.sideTitle > t.sideValue && t.verdict > t.reasons, `Headings sit above their bodies, controls below the content: ${JSON.stringify(type)}`);
     await capture('single-pr', all);
+    // Files changed by kind of work: the count, one row per category with its files and lines, Skip reading on
+    // generated files and lockfiles; a row opens to its files, and a file opens in Changes.
+    const ACTIVE = '.workspace-panel[data-workspace-active=true]';
+    const CATEGORIES = `${ACTIVE} [data-file-categories]`;
+    await wait(`document.querySelectorAll('${CATEGORIES} .file-category').length===6`);
+    assert.equal(await js(`document.querySelector('${CATEGORIES} h2').textContent`), '11 files changed');
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('${CATEGORIES} .file-category')].map(li=>[li.dataset.category,li.querySelector('.file-category-name').textContent,li.querySelector('.file-category-count').textContent,li.querySelector('.diff-stats').textContent])`),
+      [
+        ['implementation', 'Implementation', '4', '+4−4'],
+        ['tests', 'Tests', '1', '+40−0'],
+        ['agent', 'Agent guidance', '2', '+15−1'],
+        ['docs', 'Documentation', '1', '+6−2'],
+        ['build', 'Build & dependencies', '2', '+5−1'],
+        ['generated', 'Generated & lockfiles', '1', '+1−1'],
+      ],
+      'Each category counts its files and lines'
+    );
+    assert.equal(await js(`document.querySelector('${CATEGORIES} [data-category=generated] .file-category-skip')?.textContent ?? null`), 'Skip reading');
+    assert.equal(await js(`document.querySelectorAll('${CATEGORIES} .file-category-files').length`), 0, 'Categories start closed');
+    await js(`document.querySelector('${CATEGORIES} [data-category=agent] .file-category-toggle').click()`);
+    await wait(`document.querySelector('${CATEGORIES} [data-category=agent] .file-category-toggle').getAttribute('aria-expanded')==='true'`);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-path')].map(e=>e.textContent)`), ['.cursorrules', '.claude/settings.json']);
+    await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-file')].find(b=>b.textContent==='.cursorrules').click()`);
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Changes' && (()=>{const s=document.querySelector('${ACTIVE} .commit-diff-stream'),r=document.querySelector('${ACTIVE} .commit-stream-row[data-file=".cursorrules"]');if(!s||!r)return false;const a=s.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top<a.bottom&&b.bottom>a.top})()`);
+    await click('Summary');
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Summary' && !!document.querySelector('${CATEGORIES}')`);
+    // The checks block leads with the tally and names only the failing checks; the branch says how far behind its base it is.
+    await wait(`!!document.querySelector('${ACTIVE} [data-checks-tally]')`);
+    assert.match(await js<string>(`document.querySelector('${ACTIVE} .checks-tally-lead').textContent`), /^\d+ of \d+ passed/);
+    assert.ok(await js<number>(`document.querySelectorAll('${ACTIVE} .checks-tally-failing li').length`) > 0, 'The failing checks are listed');
+    await wait(`document.querySelector('${ACTIVE} [data-base-freshness]')?.textContent==='Up to date with main'`);
     // Scrolled mid-timeline: the bar and the details column stay pinned.
     // Into the timeline, past the whole description, so the bar is pinned.
     await js("(()=>{const p=document.querySelector('[data-feedback-scroller]');p.scrollTop=0;p.scrollTop=document.querySelector('.feedback-timeline').getBoundingClientRect().top-p.getBoundingClientRect().top+300})()");
@@ -210,8 +242,53 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.queue-item .queue-disclosure').closest('.queue-item').querySelector('.queue-row-main').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await wait("!!document.querySelector('.workspace-panel[data-workspace-active=true] .conversation-band .stack-overview')");
     await capture('stack', all, () => js("document.querySelector('.workspace-panel[data-workspace-active=true] [data-feedback-scroller]').scrollTop=0"));
+    // A PR of the stack: the rail lists the stack top first with each PR's status, marks the shown PR Current, ends on the
+    // base branch, and a node opens its PR as the stack menu does.
+    await js(`document.querySelector('${ACTIVE} .stack-overview-member[data-pr-url$="/121"] .stack-member-title > button:not(.entity-badge)').click()`);
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-heading h1')?.textContent.includes('Route worker') && !!document.querySelector('${ACTIVE} [data-stack-rail]')`);
+    const rail = `[...document.querySelectorAll('${ACTIVE} [data-stack-rail] .stack-rail-node[data-pr-url]')].map(li=>[li.dataset.prUrl.split('/').pop(),li.getAttribute('aria-current')??'',li.querySelector('[data-stack-rail-status]').dataset.stackRailStatus].join('|')).join(' ; ')`;
+    const expected = '122||Checks passed, Approved ; 121|page|Checks running, Changes requested ; 120||Checks failing, Waiting on your review, Merge conflicts';
+    // Status reads arrive after the PR opens; a timeout prints what the rail showed.
+    await wait(`(${rail})===${JSON.stringify(expected)}`).catch(async (error: unknown) => {
+      throw Error(`The stack rail shows: ${await js<string>(rail)}\n${String(error)}`);
+    });
+    assert.equal(await js(`document.querySelector('${ACTIVE} [data-stack-rail] [aria-current=page] .stack-rail-current')?.textContent`), 'Current');
+    assert.equal(await js(`document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-base .stack-rail-branch').textContent`), 'main');
+    assert.match(await js<string>(`document.querySelector('${ACTIVE} [data-stack-rail] [data-pr-url$="/120"] .stack-rail-open').getAttribute('aria-label')`), /^#120 Introduce a bounded command queue\. Checks failing, Waiting on your review, Merge conflicts$/);
+    await capture('stack-rail', [[1280, 800]]);
+    await js(`document.querySelector('${ACTIVE} [data-stack-rail] [data-pr-url$="/122"] .stack-rail-open').click()`);
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-heading h1')?.textContent.includes('adaptive batching') && document.querySelector('${ACTIVE} [data-stack-rail] [aria-current=page]')?.dataset.prUrl.endsWith('/122')`);
+    // The narrow strip sits above the timeline: the rail and the files fold to one line each and the failing checks
+    // stay beside the timeline, so the description still starts in view. A fold opens in place.
+    await resize(760, 800);
+    const RAIL_TOGGLE = `${ACTIVE} [data-stack-rail] .sidebar-strip-toggle`;
+    await wait(`!!document.querySelector('${RAIL_TOGGLE}')?.checkVisibility() && !!document.querySelector('${ACTIVE} [data-file-categories] .sidebar-strip-toggle')?.checkVisibility()`);
+    // The description's top in the scroll area at scrollTop 0, with this PR's blocks as they are and with them taken
+    // out (what the strip held before them), and every strip block's height for the log.
+    const fold = `(()=>{const p=document.querySelector('${ACTIVE} [data-feedback-scroller]');p.scrollTop=0;const d=document.querySelector('${ACTIVE} .conversation-description');
+      const top=()=>Math.round(d.getBoundingClientRect().top-p.getBoundingClientRect().top);const shown=top();
+      const style=document.createElement('style');style.textContent='${ACTIVE} :is([data-stack-rail],[data-file-categories],[data-checks-tally],[data-base-freshness]){display:none!important}';
+      document.head.append(style);const without=top();style.remove();
+      const h=e=>Math.round(e.getBoundingClientRect().height);
+      return {rail:document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility(),files:!!document.querySelector('${ACTIVE} [data-file-categories] [data-strip-body]')?.checkVisibility(),
+        failing:!!document.querySelector('${ACTIVE} .checks-tally-failing')?.checkVisibility(),top:shown,without,height:p.clientHeight,
+        blocks:{band:h(document.querySelector('${ACTIVE} .conversation-band')),side:h(document.querySelector('${ACTIVE} .conversation-side')),
+          sections:[...document.querySelectorAll('${ACTIVE} .conversation-sidebar > section')].map(e=>(e.dataset.field??e.className.split(' ')[0])+':'+h(e)+'@'+Math.round(e.getBoundingClientRect().top-p.getBoundingClientRect().top))}}})()`;
+    const folded = await js<{ rail: boolean; files: boolean; failing: boolean; top: number; without: number; height: number }>(fold);
+    console.log(`Strip layout at 760×800: ${JSON.stringify(folded)}`);
+    // Folded, the rail and the files are one short line each and the failing checks stay in Checks: together they move
+    // the description down by at most two such lines (the strip's sections share rows, so often less).
+    assert.ok(!folded.rail && !folded.files && !folded.failing, `The strip folds the rail, the files and the failing checks: ${JSON.stringify(folded)}`);
+    assert.ok(folded.top - folded.without <= 80, `The folded blocks move the description down by at most two lines: ${JSON.stringify(folded)}`);
+    assert.ok(folded.top < folded.height - 24, `The description starts in view in the strip: ${JSON.stringify(folded)}`);
+    await js(`document.querySelector('${RAIL_TOGGLE}').click()`);
+    await wait(`document.querySelector('${RAIL_TOGGLE}').getAttribute('aria-expanded')==='true' && document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility()`);
+    await js(`document.querySelector('${RAIL_TOGGLE}').click()`);
+    await wait(`!document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility()`);
+    assert.equal((await js<{ top: number }>(fold)).top, folded.top, 'Folding the rail again puts the description back where it was');
+    await resize(1280, 800);
     assert.equal(errors.filter((e) => !e.includes('favicon')).length, 0, errors.join('\n'));
-    console.log('Summary page passed: tab list, description first above the fold, pinned bar and details, narrow strip, Feedback link redirect, stack band.');
+    console.log('Summary page passed: tab list, description first above the fold, pinned bar and details, files by category, checks tally, narrow strip, Feedback link redirect, stack band, stack rail.');
     app.exit(0);
   } catch (error) {
     console.error(error, errors.join('\n'));

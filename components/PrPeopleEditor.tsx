@@ -522,12 +522,17 @@ export function PrPeopleEditor({
   // A command opens the picker through the same checks as the button. While the field's last change is still saving,
   // it opens once that finishes, so neither change is lost.
   const waiting = useRef(false);
+  /** A command waits for the save, or stops waiting; the button shows it for checks (`data-request-waiting`). */
+  const setWaiting = (next: boolean) => {
+    waiting.current = next;
+    trigger.current?.toggleAttribute('data-request-waiting', next);
+  };
   const handled = useRef(openRequest?.n ?? 0);
   /** Another field's picker is open. A command never closes it: that would skip its `finish` and lose its change. */
   const anotherOpen = editing !== null && editing !== field;
   /** Opens for a command, counted on the button for checks (`data-request-opens`). */
   const requestOpen = () => {
-    waiting.current = false;
+    setWaiting(false);
     if (anotherOpen) return;
     if (disabledReason) {
       toast.add({ title: label.edit, description: disabledReason, type: 'error' });
@@ -541,21 +546,22 @@ export function PrPeopleEditor({
     if (!openRequest || openRequest.n <= handled.current) return;
     handled.current = openRequest.n;
     // A command for another field replaces one still waiting here.
-    waiting.current = false;
-    if (openRequest.field !== field) return;
-    if (saving) waiting.current = true;
+    setWaiting(false);
+    // One that arrives while another field's picker is open is dropped, as it would be had it been waiting already.
+    if (openRequest.field !== field || anotherOpen) return;
+    if (saving) setWaiting(true);
     else requestOpen();
   }, [openRequest]);
-  // The reader opened another field's picker: a command still waiting here is dropped.
+  // The reader opened another field's picker: a command still waiting here is dropped. Only the command: focus stays.
   useEffect(() => {
-    if (anotherOpen) waiting.current = false;
+    if (anotherOpen) setWaiting(false);
   }, [anotherOpen]);
   // Another PR (not a remount of this one): a picker waiting for this PR's save never opens there.
   const shownUrl = useRef(member.url);
   useEffect(() => {
     if (shownUrl.current === member.url) return;
     shownUrl.current = member.url;
-    waiting.current = false;
+    setWaiting(false);
   }, [member.url]);
   useEffect(() => {
     if (saving || !waiting.current) return;
