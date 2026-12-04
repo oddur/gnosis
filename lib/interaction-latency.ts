@@ -341,6 +341,43 @@ export function representative<T extends { duration: number; processingStart: nu
 }
 
 /**
+ * The events of each interaction among one batch of Event Timing entries. An interaction is several events
+ * (pointerdown, pointerup, click); keep one of each with `representative`. Events with no interaction id are kept
+ * only when they are discrete inputs. Of those, a compatibility mouse event (mousedown, mouseup) that ends at the same paint
+ * as an interaction on the same target is part of it, not an interaction of its own: when the input waited, mousedown and the click after it paint together, and mousedown, whose handlers did nothing, read as the
+ * slowest interaction while the click's handlers did the work (interaction-perf, macOS).
+ */
+export function groupInteractions<T extends { name: string; startTime: number; duration: number; interactionId?: number; target?: unknown }>(
+  entries: readonly T[],
+  threshold: number
+): T[][] {
+  const groups = new Map<number | string, T[]>();
+  const loose: T[] = [];
+  for (const entry of entries) {
+    if (entry.duration < threshold) continue;
+    if (entry.interactionId) {
+      const group = groups.get(entry.interactionId);
+      if (group) group.push(entry);
+      else groups.set(entry.interactionId, [entry]);
+    } else if (/^(?:click|keydown|keyup|pointerdown|pointerup|mousedown|mouseup|input|beforeinput|dblclick|contextmenu)$/.test(entry.name)) {
+      // Hover and scroll-like events have no interaction id; only count those that are discrete inputs.
+      loose.push(entry);
+    }
+  }
+  const end = (e: T) => e.startTime + e.duration;
+  const interactions = [...groups.values()];
+  for (const entry of loose) {
+    // Durations are rounded to 8 ms, so events that ended at one paint can read up to 8 ms apart.
+    const owner = /^(?:mousedown|mouseup)$/.test(entry.name)
+      ? interactions.find((group) => group.some((e) => e.target === entry.target && Math.abs(end(e) - end(entry)) <= 8))
+      : undefined;
+    if (owner) owner.push(entry);
+    else groups.set(`${entry.name}:${entry.startTime}`, [entry]);
+  }
+  return [...groups.values()];
+}
+
+/**
  * True when the entries that overlap an input's delay, `[input, handlers]`, together reach from the input to its
  * handlers: the work it waited behind has been reported, so its record can name it.
  */
@@ -446,19 +483,9 @@ class InteractionMonitor {
   }
 
   private onEvents(entries: EventEntry[]): void {
-    // An interaction is several events (pointerdown, pointerup, click). Keep one of each (`representative`).
-    const groups = new Map<number | string, EventEntry[]>();
-    for (const entry of entries) {
-      if (entry.duration < this.threshold) continue;
-      const id = entry.interactionId || `${entry.name}:${entry.startTime}`;
-      // Hover and scroll-like events have no interaction id; only count those that are discrete inputs.
-      if (!entry.interactionId && !/^(?:click|keydown|keyup|pointerdown|pointerup|mousedown|mouseup|input|beforeinput|dblclick|contextmenu)$/.test(entry.name)) continue;
-      const group = groups.get(id);
-      if (group) group.push(entry);
-      else groups.set(id, [entry]);
-    }
-    if (!groups.size) return;
-    const pending = [...groups.values()].map((group) => {
+    const groups = groupInteractions(entries, this.threshold);
+    if (!groups.length) return;
+    const pending = groups.map((group) => {
       const { entry, duration } = representative(group);
       return { entry, duration, target: describeTarget(entry.target), since: performance.now(), taskCovered: undefined as number | undefined };
     });
