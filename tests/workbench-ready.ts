@@ -260,6 +260,11 @@ async function abandon(contents: WebContents): Promise<void> {
     }),
   ]);
   clearTimeout(timer);
+  // An uncaught error this load reported before it stalled (a module import the dev server's refused request failed)
+  // is not the app's either: the suite shim stops counting it (tests/electron-test-shim.ts). The quiet call above was a
+  // round trip, so the page's earlier errors have arrived.
+  const discard = (globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.discard-abandoned-load')];
+  if (typeof discard === 'function') (discard as (contents: WebContents) => void)(contents);
   await stopLoading(contents);
 }
 

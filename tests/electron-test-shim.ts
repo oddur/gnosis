@@ -43,11 +43,31 @@ const uncaughtPrefix = 'UNCAUGHT-RENDERER:';
  * (lib/explainer-document.ts), so they are not uncaught.
  */
 const expectedUncaught: { message: RegExp; reason: string }[] = [];
-const uncaught: string[] = [];
-function noteUncaught(line: string) {
+/** Each page's current document, counted per main-frame navigation, so a document's errors can be told apart. */
+const documents = new WeakMap<Electron.WebContents, number>();
+const uncaught: { line: string; contents: Electron.WebContents; document: number }[] = [];
+function noteUncaught(contents: Electron.WebContents, line: string) {
   console.log(`${uncaughtPrefix} ${line}`);
-  if (!expectedUncaught.some(({ message }) => message.test(line))) uncaught.push(line);
+  if (!expectedUncaught.some(({ message }) => message.test(line)))
+    uncaught.push({ line, contents, document: documents.get(contents) ?? 0 });
 }
+/**
+ * tests/workbench-ready.ts gives up on a fixture load that stalled, throws that document away and loads the page
+ * again; the check runs on the new document. A load that stalls on the dev server's modules (a request refused with
+ * ERR_INSUFFICIENT_RESOURCES, say) fails a module import and reports it as an uncaught error before the stall is
+ * seen. That error belongs to the abandoned load, not to the app, so it does not fail the suite. It stays logged.
+ * Called through a global, so workbench-ready works outside this shim too.
+ */
+function discardAbandonedLoad(contents: Electron.WebContents) {
+  const document = documents.get(contents) ?? 0;
+  for (let index = uncaught.length - 1; index >= 0; index--) {
+    const entry = uncaught[index];
+    if (entry.contents !== contents || entry.document !== document) continue;
+    console.log(`${uncaughtPrefix} (not counted: the load was abandoned and loaded again) ${entry.line}`);
+    uncaught.splice(index, 1);
+  }
+}
+(globalThis as Record<symbol, unknown>)[Symbol.for('gnosis.discard-abandoned-load')] = discardAbandonedLoad;
 /** A passing exit fails when a page had an uncaught error. */
 function failOnUncaught(code: number) {
   if (code !== 0 || recorded !== undefined || !uncaught.length) return code;
@@ -55,7 +75,7 @@ function failOnUncaught(code: number) {
   fs.writeSync(
     2,
     `The suite passed, but its pages had ${uncaught.length} uncaught error(s) (${uncaughtPrefix} lines); failing it:\n` +
-      uncaught.map((line) => `  ${line}\n`).join('')
+      uncaught.map(({ line }) => `  ${line}\n`).join('')
   );
   return 1;
 }
@@ -149,13 +169,15 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const) {
 
 // Uncaught page errors and renderer crashes fail a passing suite (failOnUncaught above).
 app.on('web-contents-created', (_event, contents) => {
+  // A main-frame navigation commits a new document (did-navigate is not sent for in-page navigations).
+  contents.on('did-navigate', () => documents.set(contents, (documents.get(contents) ?? 0) + 1));
   contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
     if (level === 'error' && message.startsWith('Uncaught'))
-      noteUncaught(`${message} (${sourceId || 'injected script'}:${lineNumber})`);
+      noteUncaught(contents, `${message} (${sourceId || 'injected script'}:${lineNumber})`);
   });
   contents.on('render-process-gone', (_gone, { reason, exitCode }) => {
     // A window the suite closes ends its renderer cleanly; only a crash or kill is worth reporting.
-    if (reason !== 'clean-exit') noteUncaught(`renderer process gone (${reason}, exit code ${exitCode})`);
+    if (reason !== 'clean-exit') noteUncaught(contents, `renderer process gone (${reason}, exit code ${exitCode})`);
   });
 });
 
