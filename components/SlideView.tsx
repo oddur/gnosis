@@ -11,7 +11,8 @@ import type { ReviewGuide } from '../lib/types';
 import type { ReactNode, RefObject } from 'react';
 import { memo, useEffect, useId, useMemo, useRef, useState, useCallback } from 'react';
 import { Group as PanelGroup, Panel, Separator as PanelResizeHandle } from 'react-resizable-panels';
-import { ArrowRight, Check, Copy, CopyX } from 'lucide-react';
+import { ArrowRight, Check, CheckCheck, Copy, CopyX } from 'lucide-react';
+import type { SectionViewedState } from '../lib/section-viewed';
 import { WorkbenchIcon } from './WorkbenchIcon';
 import { Button } from '@/components/ui/button';
 import { findReviewLine, openReviewLine, reviewDiffTheme, reviewLinesPending } from './ReviewDiff';
@@ -117,6 +118,15 @@ export interface SlideViewProps {
     partSeen: (filePath: string, section: number) => boolean;
     onChange: (filePath: string, section: number, next: boolean) => void;
   };
+  /**
+   * The whole section's Viewed state, for its Section viewed checkbox (lib/section-viewed.ts): with Focused sections,
+   * whether its parts of its files are seen. Unset or empty: no checkbox.
+   */
+  sectionViewed?: SectionViewedState;
+  /** Marks every file (or this section's part of it) viewed, or takes the marks back, as the files' own boxes do. */
+  onSectionViewedChange?: (section: number, next: boolean) => void;
+  /** Viewed & next section: marks the section viewed and goes to the next one (V). */
+  onSectionViewedNext?: (section: number) => void;
   onContinue?: () => void;
   nextTopicTitle?: string | null;
   showReviewSuggestions?: boolean;
@@ -496,6 +506,9 @@ function SlideViewContent({
   viewedFiles,
   onFileViewedChange,
   viewedParts,
+  sectionViewed,
+  onSectionViewedChange,
+  onSectionViewedNext,
   onContinue,
   nextTopicTitle,
   showReviewSuggestions = true,
@@ -880,6 +893,41 @@ function SlideViewContent({
           gitFileUrlBase={gitFileUrlBase}
           onInspectCode={onInspectCode}
         />
+      )}
+
+      {sectionViewed && sectionViewed !== 'empty' && onSectionViewedChange && (
+        <div className="explanation-section-viewed" data-state={sectionViewed}>
+          <label
+            title={
+              viewedParts
+                ? 'Marks this section’s part of each of its files as seen. A file is Viewed when every part is seen.'
+                : 'Marks every file in this section as viewed'
+            }
+          >
+            <input
+              type="checkbox"
+              ref={(input) => {
+                if (input) input.indeterminate = sectionViewed === 'some';
+              }}
+              checked={sectionViewed === 'all'}
+              aria-checked={sectionViewed === 'some' ? 'mixed' : undefined}
+              onChange={(event) => onSectionViewedChange(sectionNumber, event.target.checked)}
+            />
+            Section viewed
+          </label>
+          {onSectionViewedNext && sectionNumber < totalSlides && (
+            <Button
+              variant="outline"
+              size="sm"
+              data-section-viewed-next=""
+              title="Mark the section viewed and go to the next one (V)"
+              onClick={() => onSectionViewedNext(sectionNumber)}
+            >
+              <CheckCheck size={14} aria-hidden="true" />
+              Viewed & next section
+            </Button>
+          )}
+        </div>
       )}
 
       {showReviewSuggestions && (!!slide.reviewChecks?.length || !!slide.reviewFocus?.trim()) && (

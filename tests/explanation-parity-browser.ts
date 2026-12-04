@@ -706,6 +706,24 @@ void app.whenReady().then(async () => {
     await js(`${partBox(4)}.click()`);
     await wait(`${partBox(4)}.getAttribute('aria-checked')!=='mixed'&&!${partBox(4)}.checked`, 500);
     assert.equal((await partState(4)).label, '0 of 5 parts seen, rest in Changes');
+    // Section viewed marks the section's part of each of its files: scope.ts's part reads seen, and the file stays
+    // unviewed (its other parts, and the code left out, are not seen). A file with one part is viewed, and the toolbar
+    // counts it. Unchecking takes the section's parts back.
+    const sectionBox = '[data-explanation-section="4"] .explanation-section-viewed';
+    const viewedCount = "Number(document.querySelector('.explanation-file-progress').textContent.split('/')[0])";
+    const viewedInSection = `new Set([...document.querySelectorAll('[data-explanation-section="4"] .review-file-viewed input')].filter(i=>i.checked&&!i.indeterminate).map(i=>i.closest('.review-file-group').dataset.filePath)).size`;
+    const before = await js<{ count: number; files: number; state: string }>(
+      `({count:${viewedCount},files:${viewedInSection},state:document.querySelector('${sectionBox}').dataset.state})`
+    );
+    assert.notEqual(before.state, 'all');
+    await js(`document.querySelector('${sectionBox} input').click()`);
+    await wait(`document.querySelector('${sectionBox}').dataset.state==='all'&&${partBox(4)}.getAttribute('aria-checked')==='mixed'`, 500);
+    assert.equal((await partState(4)).label, '1 of 5 parts seen, rest in Changes', 'scope.ts stays unviewed');
+    const marked = await js<{ count: number; files: number }>(`({count:${viewedCount},files:${viewedInSection}})`);
+    assert.equal(marked.count - before.count, marked.files - before.files, 'The toolbar counts the files the section viewed');
+    await js(`document.querySelector('${sectionBox} input').click()`);
+    await wait(`document.querySelector('${sectionBox}').dataset.state==='none'&&${partBox(4)}.getAttribute('aria-checked')!=='mixed'&&${viewedCount}===${before.count - before.files}`, 500);
+    assert.equal((await partState(4)).label, '0 of 5 parts seen, rest in Changes');
 
     // ── Reduce noise: the overview lists the hunk left out as noise, and its entry opens Changes at its lines ──
     await js(`window.selectOption('[aria-label="Explanation section"]', '0')`);

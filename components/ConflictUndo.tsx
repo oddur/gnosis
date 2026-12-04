@@ -9,6 +9,7 @@ import { BranchBadge, CommitBadge } from './EntityBadge';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { toast } from './ui/toast';
+import { isMac } from '../lib/platform';
 
 /**
  * Undo this update (#445 item 25), after a conflict resolution was pushed: in the PR header and the conflict view's
@@ -33,7 +34,7 @@ export function ConflictUndo({
   const [error, setError] = useState<UndoErrorCopy>();
   const cancel = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
-  const mac = window.electronAPI.platform === 'darwin';
+  const mac = isMac();
   if (!undoAllowed(settings[repositoryKey(update.baseRepo)]))
     return (
       <a href={UNDO_DOCS_URL} target="_blank" rel="noreferrer" data-conflict-undo-docs="">

@@ -38,8 +38,11 @@ const RUNTIME = String.raw`
   const reduced = motionPreference.matches;
   const stop = () => { playing = false; cancelAnimationFrame(raf); motion?.pause(); notify('state', {playing: false}); };
   const fail = message => { failed = true; stop(); notify('error', {message: String(message).slice(0, 500)}); };
-  addEventListener('error', e => fail(e.message));
-  addEventListener('unhandledrejection', e => fail(e.reason));
+  // The app hears of every error through notify('error'): the explainer view shows it, and validation rejects the
+  // artifact. Handled here, the error is not also an uncaught page error (a syntax error in the generated JavaScript,
+  // or a control's listener throwing during validation).
+  addEventListener('error', e => { e.preventDefault(); fail(e.message); });
+  addEventListener('unhandledrejection', e => { e.preventDefault(); fail(e.reason); });
   // Parse inert markup, then copy only drawing and control elements. Scripts
   // come exclusively from the separate JS field; links stay inside the SVG.
   const allowed = new Set('div span p section header footer h1 h2 h3 h4 ul ol li dl dt dd strong em b i small code pre br hr label button input select option output details summary table thead tbody tr th td caption fieldset legend svg g path rect circle ellipse line polyline polygon text tspan defs marker clippath mask pattern lineargradient radialgradient stop title desc use'.split(' '));

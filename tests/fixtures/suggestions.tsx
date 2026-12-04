@@ -13,6 +13,8 @@ import { applyFixtureTheme } from './fixture-theme';
  */
 Object.assign(window, {
   electronAPI: {
+    // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+    platform: 'darwin',
     openExternal: async () => {},
     loadPrImage: () => Promise.resolve(''),
     getGitHubProfile: () => Promise.resolve(null),

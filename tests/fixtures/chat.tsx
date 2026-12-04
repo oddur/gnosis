@@ -67,6 +67,8 @@ const prFiles = [
 // Preferences the chat writes (model choices, panel widths), kept as the main process would keep them.
 let stored = {} as Preferences;
 const api: Partial<Window['electronAPI']> = {
+  // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+  platform: 'darwin',
   // Chat's Markdown loads lazily, after this API is installed, and reads the saved preferences: none are saved here.
   loadPreferences: () => Promise.resolve(structuredClone(stored)),
   // Chat writes only its own fields, through main's narrow write.

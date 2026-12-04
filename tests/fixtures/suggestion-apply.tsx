@@ -120,6 +120,8 @@ function preview(req: SuggestionCommitRequest): SuggestionCommitPreview {
 }
 Object.assign(window, {
   electronAPI: {
+    // The fixture platform (tests/fixtures/workbench.tsx), so keys and labels do not follow the runner.
+    platform: 'darwin',
     openExternal: async () => {},
     // Shared startup preferences (lib/startup-preferences.ts), which parts of the dialog read: the defaults.
     loadPreferences: () => Promise.resolve({}),

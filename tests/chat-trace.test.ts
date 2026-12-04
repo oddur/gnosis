@@ -4,6 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import {
   appendTraceSteps,
+  chatContextTrace,
   durationText,
   fileChatTrace,
   formatToolInput,
@@ -17,7 +18,9 @@ import {
   toolCallStep,
   traceCountText,
   traceLabel,
+  traceRows,
   type AgentToolCall,
+  type ChatTraceStep,
 } from '../lib/chat-trace';
 import { createClaudeEventHandler } from '../lib/providers/claude';
 import { createCodexEventHandler } from '../lib/providers/codex';
@@ -275,4 +278,102 @@ void test('Claude and Codex streams report tool results for the trace', () => {
     })
   );
   assert.deepEqual(codexResults, [{ id: 'c1', output: 'a.ts', isError: true }]);
+});
+
+void test('repeated context folds into one row with a count, in order of first appearance', () => {
+  const diff = (id: string, path: string, startLine: number, endLine: number): ChatTraceStep => ({
+    id,
+    source: 'context',
+    kind: 'diff',
+    label: path.slice(path.lastIndexOf('/') + 1),
+    path,
+    startLine,
+    endLine,
+    side: 'after',
+  });
+  const steps: ChatTraceStep[] = [
+    diff('a', 'src/domains.rs', 1, 129),
+    diff('b', 'src/catalog.rs', 1, 251),
+    diff('c', 'src/domains.rs', 1, 129),
+    // Same file, other lines: its own row.
+    diff('d', 'src/domains.rs', 130, 140),
+    diff('e', 'src/catalog.rs', 1, 251),
+    diff('f', 'src/domains.rs', 1, 129),
+    // The same file sent whole is another kind of source.
+    { id: 'g', source: 'context', kind: 'file', label: 'domains.rs', path: 'src/domains.rs' },
+    // Agent calls stay one row each, even for the same file and lines.
+    { id: 'agent:1', source: 'agent', kind: 'read', label: 'domains.rs', path: 'src/domains.rs', status: 'done' },
+    { id: 'agent:2', source: 'agent', kind: 'read', label: 'domains.rs', path: 'src/domains.rs', status: 'done' },
+  ];
+  assert.deepEqual(
+    traceRows(steps).map((r) => [r.step.id, r.count]),
+    [
+      ['a', 3],
+      ['b', 2],
+      ['d', 1],
+      ['g', 1],
+      ['agent:1', 1],
+      ['agent:2', 1],
+    ]
+  );
+  // The header counts what the list shows: distinct sources, not every repeat.
+  assert.equal(traceCountText({ steps }), '2 tool calls, 4 sources');
+  assert.deepEqual(traceRows([]), []);
+});
+
+void test('only fully identical context steps fold: distinct items on one path keep their own rows', () => {
+  const definition = (index: number, detail: string): ChatTraceStep => ({
+    id: `context:definition:${index}:src/foo.ts`,
+    source: 'context',
+    kind: 'file',
+    label: 'foo.ts',
+    path: 'src/foo.ts',
+    detail,
+  });
+  const distinct = [
+    definition(0, 'Defines parseFoo · 1.2k tokens'),
+    definition(1, 'Defines FooOptions · 300 tokens'),
+    definition(2, 'Defines renderFoo · 2k tokens'),
+  ];
+  assert.deepEqual(
+    traceRows(distinct).map((r) => [r.step.detail, r.count]),
+    [
+      ['Defines parseFoo · 1.2k tokens', 1],
+      ['Defines FooOptions · 300 tokens', 1],
+      ['Defines renderFoo · 2k tokens', 1],
+    ]
+  );
+  assert.equal(traceCountText({ steps: distinct }), '3 sources');
+  // The same item sent three times (ids and times differ) folds into one row ×3.
+  const same = [0, 1, 2].map((index) => ({ ...definition(index, 'Defines parseFoo · 1.2k tokens'), at: index * 10 }));
+  assert.deepEqual(
+    traceRows(same).map((r) => [r.step.id, r.count]),
+    [['context:definition:0:src/foo.ts', 3]]
+  );
+  assert.equal(traceCountText({ steps: same }), '1 source');
+});
+
+void test('definitions of one file with the same reason and size keep their own rows by their lines', () => {
+  const definition = (start: number, end: number) => ({
+    kind: 'source' as const,
+    path: 'src/foo.ts',
+    reason: 'the source of `parse`, which the change touches',
+    tokens: 300,
+    lines: { start, end },
+  });
+  const trace = chatContextTrace({ items: [definition(10, 20), definition(40, 50)], leftOut: [], budget: 64000 }, 0);
+  assert.deepEqual(
+    traceRows(trace.steps).map((r) => [r.step.startLine, r.step.endLine, r.count]),
+    [
+      [10, 20, 1],
+      [40, 50, 1],
+    ]
+  );
+  assert.equal(traceCountText(trace), '2 sources');
+  // The same definition sent twice still folds.
+  const twice = chatContextTrace({ items: [definition(10, 20), definition(10, 20)], leftOut: [], budget: 64000 }, 0);
+  assert.deepEqual(
+    traceRows(twice.steps).map((r) => r.count),
+    [2]
+  );
 });

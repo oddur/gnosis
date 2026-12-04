@@ -81,3 +81,22 @@ void test('during a window resize only the latest entry per element arrives, aft
   mock.timers.tick(RESIZE_SETTLE_MS);
   assert.deepEqual(seen, [[820, 410]]);
 });
+
+void test('a pane drag counts as a resize until it has been still for 120 ms', (t) => {
+  const { activity, entry, fire } = setup();
+  t.after(() => mock.timers.reset());
+  const delivered: number[] = [];
+  activity.settledObserver((entries) => delivered.push(entries.length));
+  const element = {} as Element;
+  activity.noteResizing();
+  assert.equal(activity.isResizing(), true);
+  fire(entry(element, 300));
+  mock.timers.tick(RESIZE_SETTLE_MS - 1);
+  activity.noteResizing();
+  fire(entry(element, 310));
+  mock.timers.tick(RESIZE_SETTLE_MS - 1);
+  assert.deepEqual(delivered, []);
+  mock.timers.tick(1);
+  assert.equal(activity.isResizing(), false);
+  assert.deepEqual(delivered, [1]);
+});

@@ -13,24 +13,31 @@ interface Environment {
 
 /** Window-resize activity for work that only needs the final size, such as fitting a diagram. During a drag every
  * step would redo that work; settled observers hold their entries until the window has been still for 120 ms.
- * Size changes outside a window resize, such as opening a pane, pass through at once. */
+ * Size changes outside a window resize, such as opening a pane, pass through at once. A pane drag reports itself with
+ * `noteResizing`, so it waits like a window resize. */
 export function createResizeActivity(environment: Environment) {
   let resizing = false;
   let timer: unknown;
   let listening = false;
   const listeners = new Set<() => void>();
+  const resized = () => {
+    resizing = true;
+    environment.clearTimeout(timer);
+    timer = environment.setTimeout(() => {
+      resizing = false;
+      for (const listener of [...listeners]) listener();
+    }, RESIZE_SETTLE_MS);
+  };
   const listen = () => {
     if (listening) return;
     listening = true;
-    environment.target.addEventListener('resize', () => {
-      resizing = true;
-      environment.clearTimeout(timer);
-      timer = environment.setTimeout(() => {
-        resizing = false;
-        for (const listener of [...listeners]) listener();
-      }, RESIZE_SETTLE_MS);
-    });
+    environment.target.addEventListener('resize', resized);
   };
+  /** A drag that resizes a pane, such as the Explanation's split, counts as a window resize while it moves. */
+  function noteResizing() {
+    listen();
+    resized();
+  }
   function isResizing() {
     listen();
     return resizing;
@@ -80,7 +87,7 @@ export function createResizeActivity(environment: Environment) {
       },
     };
   }
-  return { isResizing, onResizeSettled, settledObserver };
+  return { isResizing, onResizeSettled, settledObserver, noteResizing };
 }
 
 let shared: ReturnType<typeof createResizeActivity> | undefined;
@@ -107,6 +114,7 @@ export const lastResize = () => resizedTo;
 export const isResizing = () => activity().isResizing();
 export const onResizeSettled = (callback: () => void) => activity().onResizeSettled(callback);
 export const settledObserver = (callback: ResizeObserverCallback) => activity().settledObserver(callback);
+export const noteResizing = () => activity().noteResizing();
 
 /** The element's content-box size, updated at once for layout changes and once a window resize settles. */
 export function useSettledSize(ref: RefObject<Element | null>) {

@@ -200,6 +200,8 @@ export function chatContextTrace(
         label: baseName(item.path),
         detail: `${item.path}: ${detail}`,
         path: item.path,
+        // A definition sent alone keeps its lines, so two of one file never fold into one row.
+        ...(item.lines ? { startLine: item.lines.start, endLine: item.lines.end, side: 'after' as const } : {}),
       });
   }
   if (context.leftOut.length)
@@ -464,11 +466,48 @@ export function traceLabel(trace: ChatTrace): string {
   return trace.steps.some((s) => s.source === 'agent') ? 'What the AI looked at' : 'Context used';
 }
 
-/** One-line count, in the spirit of "4 tool calls, 2 messages". */
+/** A row of the trace list: a step, and how many times the same context was sent. */
+export interface ChatTraceRow {
+  step: ChatTraceStep;
+  count: number;
+}
+
+/**
+ * The trace as rows. Context steps that repeat one already listed exactly (same kind, file, lines, detail and the
+ * rest; a topic can send the same hunk more than once) fold into the first, which counts them; rows keep the order of first appearance. Agent
+ * steps stay one row per call: each has its own input, output and time.
+ */
+export function traceRows(steps: readonly ChatTraceStep[]): ChatTraceRow[] {
+  const rows: ChatTraceRow[] = [];
+  const seen = new Map<string, ChatTraceRow>();
+  for (const step of steps) {
+    if (step.source !== 'context') {
+      rows.push({ step, count: 1 });
+      continue;
+    }
+    // Only a step identical in every field but its id and time folds: two items on one path with their own reason or
+    // size (a too-large file's definitions, focused slices under one hunk header) stay their own rows.
+    const key = JSON.stringify(
+      Object.entries(step)
+        .filter(([field]) => field !== 'id' && field !== 'at')
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    );
+    const row = seen.get(key);
+    if (row) row.count += 1;
+    else {
+      const next = { step, count: 1 };
+      seen.set(key, next);
+      rows.push(next);
+    }
+  }
+  return rows;
+}
+
+/** One-line count, in the spirit of "4 tool calls, 2 messages". Sources are distinct rows: a repeat is not counted. */
 export function traceCountText(trace: ChatTrace): string {
   const agent = trace.steps.filter((s) => s.source === 'agent').length;
   const omitted = trace.steps.find((s) => s.kind === 'omitted');
-  const context = trace.steps.length - agent - (omitted ? 1 : 0);
+  const context = traceRows(trace.steps).filter((r) => r.step.source === 'context').length - (omitted ? 1 : 0);
   const left = omitted ? Number(/^\d+/.exec(omitted.label)?.[0] ?? 0) : 0;
   return [
     agent && `${agent} tool ${agent === 1 ? 'call' : 'calls'}`,

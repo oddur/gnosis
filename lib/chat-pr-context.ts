@@ -100,6 +100,8 @@ export interface ChatContextItem {
   tokens: number;
   /** Some of the file's hunks, when the whole diff did not fit. */
   partial?: { hunks: number; of: number };
+  /** The head lines sent, from 1 and inclusive, when a source item is one definition rather than the whole file. */
+  lines?: { start: number; end: number };
 }
 
 export interface ChatContextResult {
@@ -572,7 +574,7 @@ export function buildChatPrContext(input: ChatContextInput): ChatContextResult {
       const reason = `the source of \`${definition.label ?? definition.name}\`, which the change touches`;
       const text = `${sourceTag(reason, ` lines="${definition.start}-${definition.end}"`)}\n${numbered(definition.start, definition.end)}\n</${tag('source')}>`;
       if (fits(text)) {
-        add({ kind: 'source', path, reason }, text);
+        add({ kind: 'source', path, reason, lines: { start: definition.start, end: definition.end } }, text);
         cite(path, [definition.start, definition.end]);
       }
     }

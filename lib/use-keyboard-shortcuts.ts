@@ -26,16 +26,19 @@ export interface ShortcutMap {
 
 interface Options {
   enabled?: boolean;
+  /** Keys still work while a checkbox has focus (it keeps focus after a click); text fields still suppress them. */
+  checkboxes?: boolean;
   capture?: boolean;
   scope?: RefObject<HTMLElement | null>;
 }
 
 const SEQUENCE_TIMEOUT_MS = 700;
 
-function isTypingTarget(target: EventTarget | null): boolean {
+function isTypingTarget(target: EventTarget | null, checkboxes = false): boolean {
   if (!target) return false;
   const el = target as HTMLElement;
   const tag = el.tagName;
+  if (checkboxes && tag === 'INPUT' && (el as HTMLInputElement).type === 'checkbox') return false;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (el.isContentEditable) return true;
   return false;
@@ -46,7 +49,7 @@ type ShortcutEvent = Pick<KeyboardEvent, 'defaultPrevented' | 'isComposing' | 'c
 /** Typing, IME composition and keys handled elsewhere never trigger shortcuts. Neither do keys pressed inside a
  * dialog, menu or combobox, which own their keys. Events from diff editors are retargeted at their shadow host,
  * so the whole composed path is checked. */
-export function isShortcutSuppressed(e: ShortcutEvent): boolean {
+export function isShortcutSuppressed(e: ShortcutEvent, { checkboxes = false } = {}): boolean {
   return (
     e.defaultPrevented ||
     e.isComposing ||
@@ -54,7 +57,7 @@ export function isShortcutSuppressed(e: ShortcutEvent): boolean {
       .composedPath()
       .some(
         (target) =>
-          isTypingTarget(target) ||
+          isTypingTarget(target, checkboxes) ||
           (typeof (target as Element).closest === 'function' &&
             !!(target as Element).closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="combobox"]'))
       )
@@ -74,7 +77,8 @@ function buildSignature(e: KeyboardEvent): string {
  * first key of a two-key sequence. */
 export function createShortcutListener(
   read: () => ShortcutMap,
-  scope?: RefObject<HTMLElement | null>
+  scope?: RefObject<HTMLElement | null>,
+  checkboxes = false
 ): (e: KeyboardEvent) => void {
   let lastKey: string | null = null;
   let lastKeyTime = 0;
@@ -83,7 +87,7 @@ export function createShortcutListener(
     // Dialogs and popovers own their keys. Review shortcuts must not move the
     // underlying topic while a user operates a modal, select, or resize handle.
     if (scope && !scope.current?.checkVisibility()) return;
-    if (isShortcutSuppressed(e)) {
+    if (isShortcutSuppressed(e, { checkboxes })) {
       lastKey = null;
       return;
     }
@@ -129,14 +133,14 @@ export function createShortcutListener(
 }
 
 export function useKeyboardShortcuts(map: ShortcutMap, options: Options = {}) {
-  const { enabled = true, capture = false, scope } = options;
+  const { enabled = true, capture = false, scope, checkboxes = false } = options;
   const mapRef = useRef(map);
   mapRef.current = map;
 
   useEffect(() => {
     if (!enabled) return;
-    const handleKeyDown = createShortcutListener(() => mapRef.current, scope);
+    const handleKeyDown = createShortcutListener(() => mapRef.current, scope, checkboxes);
     window.addEventListener('keydown', handleKeyDown, capture);
     return () => window.removeEventListener('keydown', handleKeyDown, capture);
-  }, [enabled, capture, scope]);
+  }, [enabled, capture, scope, checkboxes]);
 }

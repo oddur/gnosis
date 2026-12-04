@@ -1,8 +1,9 @@
 import { QUIET_CHANGES_KEY } from '../lib/quiet-changes';
 import { useRef } from 'react';
 import { DIFF_LAYOUT_KEYS } from '../lib/diff-layout';
-import { CONFLICT_SHORTCUTS, hasGlyph, spokenKeys } from '../lib/conflict-shortcuts';
+import { conflictShortcuts, hasGlyph, spokenKeys } from '../lib/conflict-shortcuts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
+import { isMac } from '../lib/platform';
 
 interface Props {
   open: boolean;
@@ -19,7 +20,8 @@ interface ShortcutGroup {
   shortcuts: Shortcut[];
 }
 
-const groups: ShortcutGroup[] = [
+/** Built on use, so the platform's modifier is read when the overlay shows, not at import. */
+const shortcutGroups = (): ShortcutGroup[] => [
   {
     heading: 'Reading',
     shortcuts: [
@@ -34,6 +36,8 @@ const groups: ShortcutGroup[] = [
     heading: 'Reviewing',
     shortcuts: [
       { keys: 'c', label: 'Open or focus chat for current section or file' },
+      { keys: 'v', label: 'Mark the section viewed and go to the next one' },
+      { keys: '⇧ V', label: 'Undo the last v and go back to its section' },
       { keys: DIFF_LAYOUT_KEYS.toggle, label: 'Switch between split and unified diff' },
       { keys: DIFF_LAYOUT_KEYS.unified, label: 'Switch to unified diff' },
       { keys: DIFF_LAYOUT_KEYS.split, label: 'Switch to split diff' },
@@ -44,17 +48,17 @@ const groups: ShortcutGroup[] = [
     // The PR header's actions (#542). Each opens its confirmation or menu; nothing merges or updates without a click or Enter.
     heading: 'PR actions',
     shortcuts: [
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ⇧ M' : 'Ctrl Shift M', label: 'Open the merge confirmation' },
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ⇧ U' : 'Ctrl Shift U', label: 'Open the Update menu' },
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ⇧ V' : 'Ctrl Shift V', label: 'Review PR, reply to feedback, or request review' },
+      { keys: isMac() ? '⌘ ⇧ M' : 'Ctrl Shift M', label: 'Open the merge confirmation' },
+      { keys: isMac() ? '⌘ ⇧ U' : 'Ctrl Shift U', label: 'Open the Update menu' },
+      { keys: isMac() ? '⌘ ⇧ V' : 'Ctrl Shift V', label: 'Review PR, reply to feedback, or request review' },
     ],
   },
-  { heading: 'Resolving conflicts', shortcuts: CONFLICT_SHORTCUTS },
+  { heading: 'Resolving conflicts', shortcuts: conflictShortcuts() },
   {
     heading: 'Review controls',
     shortcuts: [
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ K' : 'Ctrl K', label: 'Open command palette' },
-      { keys: window.electronAPI.platform === 'darwin' ? '⌘ ,' : 'Ctrl ,', label: 'Open Settings' },
+      { keys: isMac() ? '⌘ K' : 'Ctrl K', label: 'Open command palette' },
+      { keys: isMac() ? '⌘ ,' : 'Ctrl ,', label: 'Open Settings' },
       { keys: '?', label: 'Show this cheatsheet' },
       { keys: 'Esc', label: 'Dismiss dialog or overlay' },
     ],
@@ -88,7 +92,7 @@ export function ShortcutOverlay({ open, onClose }: Props) {
           </DialogDescription>
         </DialogHeader>
         <div className="shortcut-groups">
-          {groups.map((group) => (
+          {shortcutGroups().map((group) => (
             <section key={group.heading}>
               <h3>{group.heading}</h3>
               <dl>
