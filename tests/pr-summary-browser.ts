@@ -305,13 +305,9 @@ void app.whenReady().then(async () => {
     await capture('pr-summary-stack');
     await js("document.querySelector('.stack-overview-member[data-pr-url$=\"/122\"] .stack-member-title > button:not(.entity-badge)').click()");
     await wait("document.querySelector('.pr-overview-heading h1')?.textContent.includes('adaptive batching')");
-    assert.match(await js<string>("document.querySelector('.stack-context [aria-current=page] .stack-parent-link').textContent"), /#121/);
-    const descriptionTop = await js<number>(`document.querySelector('.pr-description').getBoundingClientRect().top`);
-    await js(`document.querySelector('.stack-context').open=true`);
-    // Beside the timeline the stack context opens in its own column; as a strip above the description (below 1100px,
-    // as on the 1024px Windows runner) it moves the description down, as any strip content does.
-    const besideNow = await js<boolean>("(()=>{const side=document.querySelector('.conversation-sidebar')?.getBoundingClientRect(),main=document.querySelector('.conversation-main')?.getBoundingClientRect();return !!side&&!!main&&side.left>=main.right-1})()");
-    if (besideNow) assert.equal(await js(`document.querySelector('.pr-description').getBoundingClientRect().top`), descriptionTop, 'Expanding stack context must not push down the description');
+    // The details column's stack rail: always shown, top of the stack first, the shown PR current, its parent below it.
+    const railOrder = "[...document.querySelectorAll('.workspace-panel[data-workspace-active=true] [data-stack-rail] .stack-rail-node[data-pr-url]')].map(li=>li.dataset.prUrl.split('/').pop()+(li.getAttribute('aria-current')?'*':'')).join()";
+    await wait(`${railOrder}==='122*,121,120'`);
     await capture('pr-summary-stack-context');
     await resizeWindow(window, { width: 980, height: 700 });
     await js("window.selectOption('[aria-label=\"Review scope\"]', 'https://github.com/klang/engine/pull/121')");
@@ -365,7 +361,7 @@ void app.whenReady().then(async () => {
     await capture('pr-summary-nine-pr-stack');
     await js("document.querySelector('.stack-overview-member[data-pr-url$=\"/128\"] .stack-member-title > button:not(.entity-badge)').click()");
     await wait("document.querySelector('.pr-overview-heading h1')?.textContent==='Stack step 9'");
-    assert.match(await js<string>("document.querySelector('.stack-context [aria-current=page] .stack-parent-link').textContent"), /#127/);
+    await wait(`${railOrder}.startsWith('128*,127,')`);
     await js("document.querySelector('.pr-summary-content').scrollTop=350");
     const left = Math.min(350, await js<number>("document.querySelector('.pr-summary-content').scrollTop"));
     await js("window.selectOption('[aria-label=\"Review scope\"]', 'https://github.com/klang/engine/pull/120')");

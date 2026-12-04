@@ -45,6 +45,8 @@ export interface GuidedSessionProps {
   done: ReactNode;
   /** What the depth rules read beyond the step: its paths, its author's association. */
   depthContext: (step: SessionStep) => DepthContext;
+  /** The PR's changed files by kind of work, "44 impl · 7 tests · 2 build" (lib/file-categories.ts); undefined unread. */
+  changeMix?: (step: SessionStep) => string | undefined;
   login: string;
   now: number;
   statusOf: (member: { url: string }) => QueueSignals | undefined;
@@ -283,7 +285,7 @@ type Busy = 'reply' | 'approve' | 'changes' | undefined;
 type ReviewForm = 'approve' | 'changes';
 
 function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => void; snoozeStep?: (choice?: SnoozeChoice | 'custom') => void; muteStep?: () => void; muting?: boolean; next: () => void }) {
-  const { step, gone, outcome, read, park: parkedNow, result: settled, skip, snoozeStep, muteStep, muting, next, login, now, statusOf, since, rereviewLines, replies, depthContext, about, renderAction, renderSecondary, renderPrAction, renderIdentity, reply, approve, onOpen, onOutcome } = props;
+  const { step, gone, outcome, read, park: parkedNow, result: settled, skip, snoozeStep, muteStep, muting, next, login, now, statusOf, since, rereviewLines, replies, depthContext, changeMix, about, renderAction, renderSecondary, renderPrAction, renderIdentity, reply, approve, onOpen, onOutcome } = props;
   const signals = statusOf(step.member);
   const lines = rereviewLines[step.member.url];
   const waiting = replies[step.member.url];
@@ -295,6 +297,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
   const depth: Depth = suggested.depth;
   const summary = about(step);
   const context = depthContext(step);
+  const mix = changeMix?.(step);
   const facts = stepFacts({ member: step.member, signals, since: step.next?.since ?? step.decide?.since ?? step.row.since, now, login, ...(context.paths ? { paths: context.paths } : {}) });
   const evidence = step.kind === 'decide' ? decideEvidence(step.member, step.decide?.reason, now) : undefined;
   // A parked step's action runs on GitHub: nothing more to do here until it resolves.
@@ -439,6 +442,11 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
           <span className="guided-step-by">
             {own ? 'your PR' : step.member.author} · <span className="guided-step-add">+{step.member.additions ?? 0}</span> <span className="guided-step-del">−{step.member.deletions ?? 0}</span>
           </span>
+          {mix && (
+            <span className="guided-step-mix" data-session-mix title="Changed files by kind of work">
+              {mix}
+            </span>
+          )}
         </p>
         <h3 id={`step-${step.id}-title`} className="guided-step-title">{step.title}</h3>
         {summary && (

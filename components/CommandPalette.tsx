@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog';
+import { focusUnclaimed } from '../lib/after-close';
 
 export interface Command {
   id: string;
@@ -123,7 +124,8 @@ export function CommandPalette({ open, onClose, commands, placeholder = 'Run a c
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (!document.querySelector('[role="dialog"][data-state="open"]')) previouslyFocused.current?.focus();
+          // A stale hand-back (Radix runs it in a timer after unmount) never takes focus from what the reader opened since.
+          if (focusUnclaimed(document) && !document.querySelector('[role="dialog"][data-state="open"]')) previouslyFocused.current?.focus();
         }}
       >
         <DialogHeader className="px-5 pt-5 pb-3 text-left">
