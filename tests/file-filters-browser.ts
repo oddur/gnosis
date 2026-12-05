@@ -164,10 +164,20 @@ void app.whenReady().then(async () => {
     // Recover a failed save without losing previous filters.
     await js("sessionStorage.setItem('fixture-fail-file-filters','yes')");
     await toggle(1);
-    await wait("document.querySelector('[role=alert]')?.textContent.includes('Could not save file filters')");
+    // The shown view's file-filters alert. Commits, visited above, stays mounted in a hidden <Activity>
+    // (components/PrSummary.tsx), whose effects are paused: a render there while the save had failed keeps its copy of
+    // this alert until Commits shows again. That copy is not on screen, so it neither passes nor blocks these waits.
+    const filterAlert =
+      "[...document.querySelectorAll('.changes-notice[role=alert]')].find(e=>e.checkVisibility()&&e.textContent.includes('file filters'))";
+    const alerts =
+      "[...document.querySelectorAll('[role=alert]')].map(e=>({text:e.textContent.slice(0,120),shown:e.checkVisibility(),panel:e.closest('[role=tabpanel]')?.id??null,className:String(e.className).slice(0,60)}))";
+    await waitFor(window.webContents, `${filterAlert}?.textContent.includes('Could not save file filters')`, { dump: alerts });
     await js("sessionStorage.removeItem('fixture-fail-file-filters')");
     await click('Retry file filters');
-    await wait("!document.querySelector('[role=alert]')");
+    await waitFor(window.webContents, `!${filterAlert}`, { dump: alerts });
+    // Evidence for the hidden copy described above, in the CI log.
+    const hiddenAlerts = await js<{ shown: boolean }[]>(alerts).then((list) => list.filter((alert) => !alert.shown));
+    if (hiddenAlerts.length) console.log('Alerts in hidden views after the retry:', JSON.stringify(hiddenAlerts));
     await wait('!window.deepAll(\'[data-item-path="tests/worker.test.ts"]\').length>0');
     // Reload is a fresh renderer/store instance, preserving only durable mock storage.
     await loadWorkbenchPage(window, `${process.env.GNOSIS_WORKBENCH_URL ?? ''}?pr-summary&file-filters`);

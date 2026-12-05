@@ -371,6 +371,20 @@ void app.whenReady().then(async () => {
     const top = await js<number | null>(`window.lineTop(${JSON.stringify(root)},${JSON.stringify(text)},${deleted})`);
     const marks = await here(root);
     console.log(`${surface}: ${label}`, JSON.stringify({ top, bottom: after.bottom, lines: [before.lines, after.lines], hidden: [before.hidden, after.hidden], marks: marks.map((m) => m.text) }));
+    // Diagnostics for a flake on macOS and Windows (Topic: -1561 vs 291): what was still moving when the line was read,
+    // and where the line is once the topic's layout keys settle, to tell a late layout move from a wrong landing.
+    if (top === null || after.bottom === null || Math.abs(top - after.bottom) > 2) {
+      const layout = `(()=>{const r=window.__gnosisSettled;const keys=['changes-jump','pinned-headers','diff-heights','explanation-scroll','explanation-navigation'];
+        const d=document.querySelector(${JSON.stringify(DOC)});const g=window.q(${JSON.stringify(root)});
+        return {settled:Object.fromEntries(keys.map(k=>[k,r?.settled(k)??null])),recent:Object.fromEntries(keys.map(k=>[k,r?.states?.get(k)?.recent??null])),
+          docTop:d?Math.round(d.scrollTop):null,docHeight:d?Math.round(d.scrollHeight):null,groupTop:g?Math.round(g.getBoundingClientRect().top):null,
+          groupHeight:g?Math.round(g.getBoundingClientRect().height):null,line:window.lineTop(${JSON.stringify(root)},${JSON.stringify(text)},${deleted}),
+          sections:[...document.querySelectorAll('[data-explanation-section]')].map(s=>[s.dataset.explanationSection,Math.round(s.getBoundingClientRect().top),Math.round(s.getBoundingClientRect().height)])}})()`;
+      console.log(`${surface}: ${label}, read:`, JSON.stringify(await js(layout)));
+      const settledLayout = `(()=>{const r=window.__gnosisSettled;return !!r&&['changes-jump','pinned-headers','diff-heights','explanation-scroll','explanation-navigation'].every(k=>!r.checks.get(k)?.size||r.settled(k)===true)})()`;
+      await wait(settledLayout).catch((error: unknown) => console.log(`${surface}: ${label}, layout never settled:`, String(error).split('\n')[0]));
+      console.log(`${surface}: ${label}, once settled:`, JSON.stringify(await js(layout)));
+    }
     assert.ok(top !== null && after.bottom !== null && Math.abs(top - after.bottom) <= 2, `${surface}: ${label} lands its first line under the pinned header (${top} vs ${after.bottom})`);
     assert.equal(after.height, before.height, `${surface}: the header keeps its height`);
     assert.ok(marks.length >= 1 && marks[0].kind === 'line' && marks[0].text.startsWith(text.trim().slice(0, 20)) && marks[0].gutter === true, `${surface}: the line is marked here, with its gutter: ${JSON.stringify(marks)}`);
