@@ -22,7 +22,7 @@ import { RENDERER_DISCUSSION_BYTES } from '../lib/inspection-limits';
  * bytes (#388). So two of them are budgets, reported in CI and enforced by `npm run test:perf` (tests/perf-budget.ts):
  * - with six large PRs open, the heap stays under a budget;
  * - dropping every PR from the caches (as 15 idle minutes do) frees less than a budget.
- * One holds everywhere, with a margin wide enough for that variation: once every tab closes, the heap returns within
+ * One holds everywhere, with a wider margin for that variation: once every tab closes, the heap returns within
  * CLOSED_LEAK_MB of where it started. A leak of plain objects, which the structural checks cannot see, fails it.
  * Byte budgets do not depend on the machine's speed, so they are not scaled like timing budgets.
  *
@@ -43,11 +43,11 @@ const PEAK_OVER_BASELINE_MB = 140;
 /** Where the heap returns once the tabs close, over the baseline: a budget, report-only in CI. Runs measured 10-30 MB. */
 const CLOSED_OVER_BASELINE_MB = 30;
 /**
- * The leak gate on the same reading, in CI too. Six large PR tabs open hold 95-142 MB over the baseline, and the
- * caches' prepared PRs tens of MB each, so keeping what the closed tabs held lands far over this. The margin covers the
- * macOS runner's 60 MB of transient garbage (#388), so no retries are needed.
+ * The leak gate on the same reading, in CI too: twice the budget. Six large PR tabs open hold 95-142 MB over the
+ * baseline, so a leak of about 8 MB per PR opened (one closed tab's tree is 15-20 MB) fails it. The reading is the lower
+ * of two, each after garbage collection has settled, for the transient garbage the macOS runner once held (#388).
  */
-const CLOSED_LEAK_MB = 120;
+const CLOSED_LEAK_MB = 60;
 // The renderer's inspection caches hold at most about 24 MB of ASCII text by their bounds (lib/inspection-limits.ts);
 // here they keep about 17 MB. Before #355 they kept about 45 MB.
 const CACHED_AFTER_CLOSE_MB = 30;

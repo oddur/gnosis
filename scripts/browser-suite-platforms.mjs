@@ -52,6 +52,7 @@ export const OS_SENSITIVE_SUITES = {
   // Focus, timing and memory on the native runners
   'instant-views': 'intent prediction waits for a focused window, which the macOS runner lacks (#367)',
   preload: 'row hover and window focus on the macOS runner (#367, #372)',
+  'comment-typing': 'real pointer clicks and key timing (#367)',
   'interaction-perf': 'input delay probes; macOS-only fixes (#370, #372, #576)',
   polish: 'failed on the macOS runner only (#388)',
   feedback: 'a host-platform branch in its window capture; macOS and Windows fixes (#367, #370, #460)',

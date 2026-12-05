@@ -4,7 +4,6 @@ import { test } from 'node:test';
 import { OS_AGNOSTIC_SUITES, OS_SENSITIVE_SUITES, osSensitiveSuites } from '../scripts/browser-suite-platforms.mjs';
 import {
   LOCAL_SCRIPTS,
-  PERF_SCRIPTS,
   browserSuites,
   perfSuites,
   suiteFile,
@@ -18,12 +17,9 @@ const suites = browserSuites(scripts);
 
 // Every browser suite that scripts/test-workbench.mjs knows about must be run by CI, through
 // test:explainer, test:workbench or test:diagrams. A suite left out silently never runs. Long local-only suites, such as
-// the conflict gallery, are listed in LOCAL_SCRIPTS instead, and timing-only suites that npm run test:perf runs in
-// PERF_SCRIPTS.
+// the conflict gallery, are listed in LOCAL_SCRIPTS instead.
 void test('every workbench browser suite is registered in an npm script CI runs', () => {
-  const registered = new Set(
-    [...suites, ...browserSuites(scripts, LOCAL_SCRIPTS), ...browserSuites(scripts, PERF_SCRIPTS)].map((suite) => `--${suite.key}`)
-  );
+  const registered = new Set([...suites, ...browserSuites(scripts, LOCAL_SCRIPTS)].map((suite) => `--${suite.key}`));
   const missing = [...files.keys()].filter((flag) => flag !== 'default' && !registered.has(flag));
   assert.deepEqual(missing, [], `Add these suites to test:workbench: ${missing.join(', ')}`);
 });
@@ -38,10 +34,6 @@ void test('every CI browser suite maps to its test file, so test:perf can find t
   const timed = perfSuites(scripts).map((suite) => suite.key);
   for (const key of ['interaction-perf', 'comment-typing', 'diff-gaps', 'syntax-scope']) assert.ok(timed.includes(key), `${key} has budgets`);
   assert.ok(!timed.includes('default') && !timed.includes('explainer'), 'Suites without budgets are not timed');
-  // A perf-only suite runs in no CI shard.
-  const perfOnly = browserSuites(scripts, PERF_SCRIPTS).map((suite) => suite.key);
-  assert.ok(perfOnly.includes('comment-typing'));
-  for (const key of perfOnly) assert.ok(!suites.some((suite) => suite.key === key), `${key} is not in a CI script`);
 });
 
 void test('a test file uses the perf budgets through any import form, a re-export or a local helper', () => {

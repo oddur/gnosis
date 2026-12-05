@@ -733,6 +733,13 @@ void test('type check: each conflict’s lines in the checked draft (#499)', () 
   assert.equal(conflictLines({ original, proposals, result: 'a\nb\nc\nd\nhand\ng\n' }), undefined);
 });
 
+void test('type check: a changed draft is a new key (#499)', () => {
+  const file = { original: 'a\n', proposals: undefined, result: 'a\n' };
+  const key = typeCheckKey(file);
+  file.result = 'b\n';
+  assert.notEqual(typeCheckKey(file), key, 'A changed draft is a new key');
+});
+
 void test('type check: the root stripper orders the roots once and strips like withoutRoots (#499)', () => {
   const roots: [string, string][] = [['/tmp/w', ''], ['/tmp/w/inner', ''], ['/clone', '<clone>']];
   const strip = rootStripper(roots);

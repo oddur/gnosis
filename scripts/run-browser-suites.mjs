@@ -12,7 +12,7 @@
 //   node scripts/run-browser-suites.mjs --os-sensitive --shard 1/2 --weights scripts/browser-suite-durations-macos.json
 //   node scripts/run-browser-suites.mjs --durations out.json   # also record measured seconds
 //   node scripts/run-browser-suites.mjs --shard 1/4 --weights scripts/browser-suite-durations-macos.json
-//   node scripts/run-browser-suites.mjs --perf          # suites with timing budgets and test:perf:suites, enforced (npm run test:perf)
+//   node scripts/run-browser-suites.mjs --perf          # suites with timing budgets, enforced (npm run test:perf)
 //   node scripts/run-browser-suites.mjs --no-rerun      # a failed suite fails at once
 //
 // Performance tests run locally only; see "Performance tests" in docs/continuous-integration.md. CI runs every suite,
@@ -39,11 +39,6 @@ const argument = (name) => {
 export const CI_SCRIPTS = ['test:explainer', 'test:workbench', 'test:diagrams'];
 /** Long suites that only run on a developer's machine, never in a CI shard (tests/fixtures/conflicts/README.md). */
 export const LOCAL_SCRIPTS = ['test:conflict-gallery'];
-/**
- * Suites that only measure timing, so CI, where budgets only report, does not run them: only `npm run test:perf`
- * (--perf) does, with the timed CI suites.
- */
-export const PERF_SCRIPTS = ['test:perf:suites'];
 /**
  * The measured seconds that balance the shards, per platform. The macOS and Windows jobs (and npm run test:native-local)
  * use their own file: a suite's share of the time differs a lot between the platforms.
@@ -134,17 +129,13 @@ export function usesPerfBudget(file, seen = new Set()) {
   return false;
 }
 
-/**
- * The suites with timing or memory budgets: `npm run test:perf` runs these with the budgets enforced. The CI suites
- * whose file uses tests/perf-budget.ts, and the perf-only suites (PERF_SCRIPTS).
- */
+/** The CI suites with timing or memory budgets: `npm run test:perf` runs these with the budgets enforced. */
 export function perfSuites(scripts) {
   const files = workbenchSuiteFiles();
-  const timed = browserSuites(scripts).filter((suite) => {
+  return browserSuites(scripts).filter((suite) => {
     const file = suiteFile(suite, files);
     return file !== undefined && usesPerfBudget(file);
   });
-  return [...timed, ...browserSuites(scripts, PERF_SCRIPTS)];
 }
 
 /**
@@ -510,9 +501,9 @@ async function main() {
   if (process.argv.includes('--perf')) {
     // Timing assertions fail the run here, also in a container or on a runner (tests/perf-budget.ts).
     process.env.GNOSIS_PERF = '1';
-    // Within the suites picked so far, so --os-sensitive --perf runs the timed OS-sensitive suites, and the perf-only ones.
+    // Within the suites picked so far, so --os-sensitive --perf runs the timed OS-sensitive suites.
     const timed = new Set(perfSuites(scripts).map((suite) => suite.key));
-    all = [...all, ...browserSuites(scripts, PERF_SCRIPTS)].filter((suite) => timed.has(suite.key));
+    all = all.filter((suite) => timed.has(suite.key));
   }
   const shard = argument('--shard');
   let selected = all;
