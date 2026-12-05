@@ -26,6 +26,7 @@ import { KeptFileDiff } from './KeptFileDiff';
 import { FLAT_TOKEN_CSS, FLAT_TOKENS } from '../lib/diff-token-flatten';
 import { diffRenderCacheKey } from '../lib/diff-render-key';
 import { definitionNoun, jumpLabel, revealLabel, spokenChain, type HunkScope, type LinePoint } from '../lib/hunk-scopes';
+import { SCOPE_TINT } from '../lib/code-palette';
 import type { ScopeRail } from '../lib/show-scope';
 import type { ChangedSymbol } from '../lib/symbol-outline';
 import { DiffOutline, type OutlineProps } from './DiffOutline';
@@ -85,19 +86,21 @@ const CHANGES_CSS = `[data-code] {
 [data-line] { scroll-margin-top: var(--diff-sticky-offset, 0px); }
 /* Where a jump or a review check took the reader (lib/diff-here.ts). */
 ${HERE_CSS}
-/* Show scope (lib/show-scope.ts): a definition shown whole because it is short has a quiet rail beside its line
-   numbers, a bracket from its signature to its last line, so its extent reads at a glance while its lines keep their own
-   colours. The rail is a background of the gutter cell, under the numbers, so it costs no element and moves nothing. */
-[data-column-number][data-scope-rail] {
-  --scope-rail: rgb(155 184 255 / 42%);
-  background-repeat: no-repeat;
-  background-image: linear-gradient(var(--scope-rail), var(--scope-rail)), linear-gradient(var(--scope-rail), var(--scope-rail));
-  background-size: 2px 100%, 0 0;
-  background-position: 3px 0, 3px 0;
+/* Show scope (lib/show-scope.ts): a definition shown whole because it is short has its line numbers on a quiet blue
+   block, from its signature to its last line, rounded at both ends, so its extent reads at a glance while its lines
+   keep their own colours. The block is the cell's own ::after, under the number (Pierre lifts the number's content to
+   z-index 1), so it never touches the cell's backgrounds: the change colour, and the since and written marks, stay
+   whole under it, and its corners round only itself. No rail or bar (DESIGN.md, No side-stripe indicators). A cell
+   marked "here" lends its ::after to that band for the 2 s it shows. Forced colours drop the tint: a dotted outline
+   keeps the extent. (\`data-scope-rail\` keeps its name: markRails writes it, and the browser checks read it.) */
+[data-column-number][data-scope-rail]:not([data-here])::after {
+  content: ''; position: absolute; inset: 0 2px; z-index: 0; pointer-events: none;
+  background-color: color-mix(in srgb, var(--code-ring, #9bb8ff) ${Math.round(SCOPE_TINT * 100)}%, transparent);
 }
-[data-column-number][data-scope-rail=start] { background-size: 2px calc(100% - 0.5lh + 1px), 7px 2px; background-position: 3px 100%, 3px calc(0.5lh - 1px); }
-[data-column-number][data-scope-rail=end] { background-size: 2px calc(0.5lh + 1px), 7px 2px; background-position: 3px 0, 3px calc(0.5lh - 1px); }
-[data-column-number][data-scope-rail=only] { background-size: 7px 2px, 0 0; background-position: 3px calc(0.5lh - 1px), 0 0; }
+[data-column-number][data-scope-rail=start]:not([data-here])::after { inset-block-start: 1px; border-start-start-radius: 5px; border-start-end-radius: 5px; }
+[data-column-number][data-scope-rail=end]:not([data-here])::after { inset-block-end: 1px; border-end-start-radius: 5px; border-end-end-radius: 5px; }
+[data-column-number][data-scope-rail=only]:not([data-here])::after { inset-block: 1px; border-radius: 5px; }
+@media (forced-colors: active) { [data-column-number][data-scope-rail] { outline: 1px dotted Highlight; outline-offset: -1px; } }
 /* Quiet changes (#396): in a hunk that also changes code, the lines whose change is only formatting or comments, and
    that the reader hides, keep their text and lose most of their change colour, so the code change reads first. */
 [data-line][data-noise-line], [data-column-number][data-noise-line] {
@@ -1209,9 +1212,9 @@ const jumpDuration = (distance: number, screen: number) => 250 + 200 * Math.min(
 const easeOut = (t: number) => (t >= 1 ? 1 : 1 - 2 ** (-10 * t));
 
 /**
- * Marks the rows of each definition shown whole by show scope (lib/show-scope.ts) for its rail: `start` on its first
+ * Marks the rows of each definition shown whole by show scope (lib/show-scope.ts) for its gutter block: `start` on its first
  * line, `end` on its last, `mid` between, on the new side's rows and their gutter cells. Deleted rows inside it carry
- * the rail through. Attributes change only where they differ, so a pass over a diff that is already marked writes
+ * the block through. Attributes change only where they differ, so a pass over a diff that is already marked writes
  * nothing; a diff with no rails and none marked costs one query.
  */
 function markRails(host: Element, rails: readonly ScopeRail[]) {

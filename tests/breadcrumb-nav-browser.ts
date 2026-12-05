@@ -856,6 +856,26 @@ void app.whenReady().then(async () => {
     assert.ok(rails.includes('2:start') && rails.includes('16:end') && rails.includes('9:mid'), 'The rail runs from the class line to its end');
     assert.ok(rails.includes('37:start') && rails.includes('66:end'), 'and along joined()');
     assert.ok(!rails.some((r) => r.startsWith('68:') || r.startsWith('90:')), 'long() has none');
+    // Marks on one line-number cell keep their own layers (DESIGN.md, No side-stripe indicators): a since line inside the
+    // block keeps the block (the cell's ::after) and its own dot and tint (the cell's backgrounds), and only the block
+    // rounds its corners; a cell also written by a resolver lays both its marks. The marks are set on the cells for the
+    // read and taken off again.
+    const layers = await js<{ start: Record<string, string | number>; mid: Record<string, string | number> }>(`(()=>{
+      const cell=n=>window.deepAll('[data-column-number="'+n+'"][data-scope-rail]',window.q(${JSON.stringify(scoped)})).find(c=>!c.closest('[data-deletions]'));
+      const start=cell(2),mid=cell(9);
+      start.setAttribute('data-since-line','');mid.setAttribute('data-since-line','');mid.setAttribute('data-written-line','');
+      const read=c=>{const s=getComputedStyle(c),a=getComputedStyle(c,'::after');return {image:s.backgroundImage,gradients:s.backgroundImage.split('gradient(').length-1,cellRadius:s.borderTopLeftRadius,block:a.backgroundColor,blockRadius:a.borderTopLeftRadius}};
+      const out={start:read(start),mid:read(mid)};
+      start.removeAttribute('data-since-line');mid.removeAttribute('data-since-line');mid.removeAttribute('data-written-line');
+      return out})()`);
+    console.log('Scope block with since and written marks:', JSON.stringify(layers));
+    for (const [where, l] of Object.entries(layers)) {
+      assert.match(String(l.image), /radial-gradient/, `${where}: the since dot shows inside the block`);
+      assert.notEqual(l.block, 'rgba(0, 0, 0, 0)', `${where}: the scope block stays under the since mark`);
+      assert.equal(l.cellRadius, '0px', `${where}: the cell's own background keeps square corners`);
+    }
+    assert.equal(layers.start.blockRadius, '5px', 'The block rounds its own first corner');
+    assert.equal(layers.mid.gradients, 3, 'A since and written cell lays the dot, the since tint and the written band');
     const actions = await js<string[]>(`window.headerActions(${JSON.stringify(scoped)})`);
     console.log('Header actions:', JSON.stringify(actions));
     assert.deepEqual(actions, ['Collapse class', 'Collapse function', 'Show whole function', 'Collapse function', 'Collapse function'], 'Each hunk offers what fits it');
