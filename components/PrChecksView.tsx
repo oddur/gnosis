@@ -521,11 +521,15 @@ export function PrChecksView({
                       <span className="check-row-content">
                         <strong>{check.name}</strong>
                         <small>
-                          {check.provider} ·{' '}
-                          <span
-                            className={`check-${snapshot && awaitingCheck(snapshot, check) ? 'running' : checkGroup(check)}`}
-                          >
-                            {snapshot && awaitingCheck(snapshot, check) ? 'Rerun requested' : checkLabel(check)}
+                          {check.provider}{' '}
+                          {/* The separator stays with the state, so a wrap never leaves "GitHub Actions ·" alone. */}
+                          <span className="check-row-state">
+                            ·{' '}
+                            <span
+                              className={`check-${snapshot && awaitingCheck(snapshot, check) ? 'running' : checkGroup(check)}`}
+                            >
+                              {snapshot && awaitingCheck(snapshot, check) ? 'Rerun requested' : checkLabel(check)}
+                            </span>
                           </span>
                           {snapshot && estimated[member.url] === snapshot && !awaitingCheck(snapshot, check) && (
                             <CheckEstimate check={check} estimate={checkEstimate(check, history[member.url])} />

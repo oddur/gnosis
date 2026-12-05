@@ -99,7 +99,7 @@ import { LoadingIndicator, LoadingState } from './LoadingState';
 import { ClosePrDialog, NudgeDialog } from './OverviewWrites';
 import { RepositoryIcon } from './RepositoryAppearance';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
-import { Button } from './ui/button';
+import { Button, buttonVariants } from './ui/button';
 import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } from './GuidedSession';
 import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
@@ -1612,7 +1612,7 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
       {status}
       {/* The age (or a header's count) and the actions always hold their columns, so ages line up down the page. */}
       {waited ? <Age waited={waited} /> : <span className="morning-meta">{meta}</span>}
-      <span className="morning-actions">{quick}{trigger}</span>
+      <span className="morning-actions">{ACTION_FIT}{quick}{trigger}</span>
     </div>
   );
   return (
@@ -1640,6 +1640,21 @@ function Words({ text }: { text: string }) {
 /** Out of the tab order: Tab moves between sections, and A runs the focused row's action. */
 const SHORTCUT = { 'data-quick-action': true, 'aria-keyshortcuts': 'A', tabIndex: -1 };
 const NEXT_ACTION: Readonly<Record<NextItem['kind'], string>> = { merge: 'Merge', rereview: 'Review again', reply: 'Reply', changes: 'Open', review: 'Review', fix: 'Open' };
+/**
+ * The action column's width, on every row: hidden copies of the widest actions, under the row's own action. One is the
+ * longest button label, the other a chain line's widest link to another section ("↓ Needs a decision", `AlsoLink`).
+ * Every row then has the same column, so the ages before it line up down the page. The labels are pseudo-elements
+ * (`data-fit`), so a row's text never includes them.
+ */
+const LONGEST_PLACE = Object.values(PLACE_LABEL).reduce((a, b) => (b.length > a.length ? b : a));
+const ACTION_FIT = (
+  <>
+    <span className={`morning-actions-fit ${buttonVariants({ size: 'xs', variant: 'outline' })}`} data-fit={NEXT_ACTION.rereview} aria-hidden="true" />
+    <span className="morning-actions-fit morning-more-quiet morning-also" data-fit={LONGEST_PLACE} aria-hidden="true">
+      <ArrowDown size={12} aria-hidden="true" />
+    </span>
+  </>
+);
 /** The words a row's description adds for its comments and its wait: ", 3 comments, waiting 4 days". */
 const extrasSpoken = (comments: number | undefined, waited: string) => [commentsSpoken(comments), `waiting ${spokenWaiting(waited)}`].filter(Boolean).join(', ');
 /** Buttons that change something carry their icon (`actionIcons`); buttons that only open a PR carry none. */

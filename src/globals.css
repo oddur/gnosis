@@ -65,6 +65,15 @@
     -webkit-text-size-adjust: 100%;
   }
 
+  /* Short UI text never ends on one orphaned word ("behind the / change."). The style longhand only, so it never
+     turns wrapping back on inside a nowrap line; code keeps its own wrapping. */
+  :where(p, small, label, li, dd, figcaption) {
+    text-wrap-style: pretty;
+  }
+  :where(pre, code) :where(p, small, label, li, dd, figcaption) {
+    text-wrap-style: auto;
+  }
+
   /* Tabular numerals for any element that should align numerically
      (commit counts, line counts, time durations, sizes). */
   .tabular,
@@ -2533,7 +2542,9 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 .pr-label-more { color:var(--muted-foreground); font-size:var(--type-caption); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .queue-member-content { display:flex; flex-direction:column; gap:4px; min-width:0; flex:1; }
 .queue-member>.ml-auto { flex-shrink:0; }
-.stack-member .pr-labels { margin-top:6px; }
+/* A stack member's labels get their own line under its title, as its status does; inline they sat below the title's
+   baseline with no gap ("shutdownbug"). */
+.stack-member .pr-labels { display:flex; margin-top:6px; }
 
 /* Revision-pinned image comparisons; the checkerboard communicates transparency. */
 .review-image-diff { padding:12px; min-width:0; --image-stage:#e8ebef; }
@@ -2653,6 +2664,10 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .global-command-search { display:flex;align-items:center;padding:6px 16px 6px 4px;gap:12px;border-bottom:1px solid var(--border); }
 .global-command-search [data-slot=command-input-wrapper] { flex:1;border:0;height:48px; }
 .global-command-search input { font-size:16px;height:48px;color:var(--foreground); }
+/* The focus ring goes round the field with its search icon, as the queue's search does, not round the bare input
+   beside the icon. */
+.global-command-search [data-slot=command-input-wrapper]:has(input:focus-visible) { outline:2px solid var(--ring); outline-offset:-2px; border-radius:var(--radius-md); }
+.global-command-search input:focus-visible { outline:none; }
 .global-command-search input::placeholder { color:var(--muted-foreground);opacity:1; }
 .global-command-search svg { color:var(--muted-foreground);opacity:1; }
 .global-command-scope { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 16px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-foreground); }
@@ -2677,7 +2692,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .global-command-preview h2 { font-size:18px;line-height:1.45;font-weight:600;overflow-wrap:anywhere;letter-spacing:-.015em; }
 .global-command-preview-meta { display:flex;justify-content:space-between;width:100%;font-size:12px;color:var(--muted-foreground);text-transform:capitalize; }
 .global-command-source { font-size:12px;color:var(--muted-foreground);overflow-wrap:anywhere; }
-.global-command-match { font-size:14px;line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap; }
+.global-command-match { font-size:14px;line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap;text-wrap-style:pretty; }
 .global-command-preview-actions { display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;padding-top:12px; }
 .global-command-footer { display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;border-top:1px solid var(--border);font-size:12px;color:var(--muted-foreground);min-height:45px; }
 .global-command-footer>span { display:flex;align-items:center;gap:8px; }
@@ -3939,6 +3954,7 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .check-row-content { min-width:0; flex:1; }
 .check-row strong { display:block; font-size:13px; line-height:1.5; font-weight:600; overflow-wrap:anywhere; }
 .check-row small { display:block; font-size:12px; color:var(--muted-foreground); margin-top:3px; }
+.check-row-state { white-space:nowrap; }
 .check-duration { font-size:12px; color:var(--muted-foreground); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .check-attention, .checks-error { color:var(--color-danger); }
 .check-running { color:var(--color-warning); }
@@ -4193,7 +4209,9 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .setup-heading h2 { font-size:20px; margin-bottom:6px; }
 .setup-questionnaire { display:flex; flex-direction:column; min-height:0; gap:18px; }
 .setup-progress { font-size:12px; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.setup-body { min-height:0; min-width:0; overflow-y:auto; margin:0; border:0; padding:2px; }
+/* 2px of padding keeps focus rings inside the scroll box; the negative margin gives it back, so the questions start on
+   the dialog's left edge, under its title. */
+.setup-body { min-height:0; min-width:0; overflow-y:auto; margin:0 -2px; border:0; padding:2px; }
 .setup-body > fieldset { outline:none; border:0; padding:0; min-width:0; }
 .setup-body > fieldset:not([hidden]) { display:flex; flex-direction:column; align-items:stretch; gap:16px; }
 .setup-body legend { font-size:18px; font-weight:600; line-height:1.45; margin-bottom:8px; }
@@ -5003,7 +5021,8 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 @media(max-width: 760px) {
   .settings-dialog { top: 12px; width: calc(100vw - 24px); max-height: calc(100dvh - 24px); height: calc(100dvh - 24px); padding: 20px; gap: 16px; }
   .settings-tabs { display: flex; flex-direction: column; gap: 16px; }
-  .settings-sections { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 8px; }
+  /* The sections wrap onto a second row rather than scroll: a scrolled strip cut Updates in half and hid Diagnostics. */
+  .settings-sections { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--border); padding: 0 0 8px; }
   .settings-sections button { white-space: nowrap; }
   .settings-panel { flex: 1; }
   .repository-settings-summary { display: none; }
@@ -5657,11 +5676,12 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .local-work-more-toggle > svg { flex-shrink:0;transition:transform .15s cubic-bezier(0.16, 1, 0.3, 1); }
 .local-work-more-toggle[aria-expanded=true] > svg { transform:rotate(-90deg); }
 .local-work-more:not([hidden]) { display:flex;flex-direction:column;gap:2px; }
-/* Rows go by folder. The folder's own name stays readable; its parent path gives way first. The branch is quiet
+/* Rows go by folder. The folder's own name stays readable; its parent path gives way first, all of it, rather than
+   leave a one-letter stub ("e…command-queue", "/.agent-7…"). The branch is quiet
    second text that drops (to a hidden second line) when the row has no room for it. */
 .local-work-worktree > .local-work-names { display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px;height:1lh;overflow:hidden;min-width:0; }
 .local-work-folder { display:flex;min-width:0;max-width:100%; }
-.local-work-folder-parent { flex:0 1000 auto;min-width:1ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground); }
+.local-work-folder-parent { flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted-foreground); }
 .local-work-folder-name { flex:0 0 auto;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .local-work-branch { flex:0 1 auto;min-width:6ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--type-caption);color:var(--muted-foreground);font-weight:400; }
 .local-work-menu-path { max-width:360px;padding:6px 8px 4px;font-family:var(--font-mono);font-size:var(--type-caption);color:var(--muted-foreground);overflow-wrap:anywhere; }
@@ -6249,7 +6269,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .guided-step-check input { accent-color:var(--primary); }
 .guided-step-approve textarea { max-width:72ch; }
 .guided-step-quote::selection, .guided-step-about::selection { background:var(--accent); }
-.guided-step-blockers li { display:grid; grid-template-columns:16px minmax(0, 1fr) auto auto; align-items:start; gap:4px 8px; min-height:28px; font-size:var(--type-body); line-height:1.5; }
+/* The owner and the fix are implicit tracks, so a blocker without a fix has no empty track and gap: its owner ends on
+   the card's right edge, as the header's facts do. */
+.guided-step-blockers li { display:grid; grid-template-columns:16px minmax(0, 1fr); grid-auto-columns:auto; grid-auto-flow:column; align-items:start; gap:4px 8px; min-height:28px; font-size:var(--type-body); line-height:1.5; }
 .guided-step-cause { min-width:0; padding-top:1px; }
 .guided-step-owner { align-self:center; font-size:var(--type-caption); color:var(--muted-foreground); white-space:nowrap; }
 .guided-step-fix { align-self:center; display:inline-flex; }
@@ -6342,9 +6364,15 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .morning-meta, .morning-age { flex:none; width:3.25rem; padding-left:8px; text-align:right; font-size:var(--type-caption); color:var(--muted-foreground); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .morning-age { display:inline-flex; align-items:center; justify-content:flex-end; gap:4px; }
 .morning-age svg { flex:none; opacity:.8; }
-.morning-actions { flex:none; display:flex; align-items:center; justify-content:flex-end; gap:4px; width:7.25rem; padding-left:8px; }
-/* A stack's line has no status cell or age: its pointer ("next step in Next up") may use their room. */
-.morning-stack-head .morning-actions { width:auto; min-width:7.25rem; }
+/* The actions: two tracks, the action then the "…" menu. The action's track fits the widest actions (the hidden
+   .morning-actions-fit copies: the "Review again" button and a chain line's "↓ Needs a decision" link), so the column
+   is the same width on every row, the ages line up and nothing covers them. A label wider still widens its own row's
+   track rather than overlap. A row without a menu keeps the menu's track, so every action ends on one edge. */
+.morning-actions { flex:none; display:grid; grid-template-columns:max-content 24px; align-items:center; justify-items:end; column-gap:4px; padding-left:8px; }
+.morning-actions > * { grid-area:1 / 1; }
+.morning-actions > .entry-menu-trigger { grid-area:1 / 2; }
+.morning-actions-fit { visibility:hidden; pointer-events:none; }
+.morning-actions-fit::before { content:attr(data-fit); }
 .morning-conflicts { display:inline-flex; align-items:center; gap:4px; font-weight:500; color:var(--color-danger); }
 .morning-conflicts svg { flex:none; }
 .morning-actions .pr-actions { margin:0; }
@@ -6414,7 +6442,6 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
   /* The status cell, age and action columns keep their widths, so ages still line up. */
   /* A chain row's repo#number can take the line: the title moves under it rather than shrink to a letter. */
   .morning-row.is-chain .morning-head { flex-wrap:wrap; row-gap:0; }
-  .morning-meta:empty { display:none; }
   .morning-title { flex-direction:column; align-items:stretch; gap:0; }
   .morning-sub { flex:none; max-width:none; }
   /* Narrow: Next up's detail wraps under the title rather than lose its key phrase. */
@@ -6704,7 +6731,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .file-category-toggle:focus-visible, .file-category-file:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
 .file-category-chevron { flex:none; color:var(--muted-foreground); transition:transform 120ms ease; }
 .file-category-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
-.file-category-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* The name and its "Skip reading" chip share one wrapping run: in a narrow column the chip moves under the name
+   rather than cut the name to "Ge…". */
+.file-category-label { flex:1 1 auto; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; }
+.file-category-name { min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .file-category-skip { flex:none; padding:0 5px; border-radius:var(--radius-sm); background:var(--secondary); color:var(--muted-foreground); font-size:var(--type-caption); }
 .file-category-count { margin-left:auto; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 .file-category-toggle .diff-stats { flex:none; min-width:6.5em; justify-content:flex-end; font-size:var(--type-caption); }
@@ -6784,6 +6814,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .band-readiness:not([data-open]) .pr-merge-detail li { display:inline; }
 .band-readiness:not([data-open]) .pr-merge-detail li + li::before { content:' · '; }
 .band-readiness-toggle { flex:none; margin-top:4px; }
+/* The band's rule runs under Details too, the full width of the page, not only under the readiness beside it. */
+.band-readiness { border-bottom:1px solid var(--border); margin-bottom:24px; }
+.band-readiness > .pr-readiness-compact { border-bottom:0; margin-bottom:0; }
 .feedback-timeline-workspace[data-page] .feedback-review-requests-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
 /* The narrow strip: sections share the row and wrap; none widens the page. */
