@@ -3,8 +3,30 @@ import assert from 'node:assert/strict';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createMarkdownReviewService } from '../src/markdown-review-service';
+import { createMarkdownReviewService, type StoppedWorker } from '../src/markdown-review-service';
 import type { MarkdownReviewRequest } from '../lib/markdown-review';
+
+/**
+ * Diagnostics for a Windows abort at exit, "PostQueuedCompletionStatus: (6) The handle is invalid" (libuv posting to an
+ * event loop that is already closed). This suite is the only one that runs a Node worker thread in Electron's main
+ * process. Logs the worker's thread id, exit code and stop time, the process's active resources when the suite
+ * exits, and again at the process 'exit' event, so the next abort shows how far the exit got. Written synchronously:
+ * the process ends right after, and a Windows pipe could drop a buffered line.
+ */
+function exitDiagnostics(stopped: StoppedWorker | undefined, stopping: number) {
+  const exitCalled = performance.now();
+  const note = (line: string) => fs.writeSync(2, `[markdown-review exit] ${line}\n`);
+  const resources = () => process.getActiveResourcesInfo().join(', ') || 'none';
+  note(
+    (stopped
+      ? `worker thread ${stopped.threadId} exited with code ${stopped.exitCode}`
+      : 'no worker was running, or terminate failed') +
+      ` ${Math.round(exitCalled - stopping)} ms after dispose; active resources: ${resources()}`
+  );
+  process.once('exit', (code) =>
+    note(`process 'exit' (code ${code}) ${Math.round(performance.now() - exitCalled)} ms after app.exit; active resources: ${resources()}`)
+  );
+}
 void app.whenReady().then(async () => {
   const service = createMarkdownReviewService(path.join(__dirname, 'markdown-review-worker.cjs'));
   let renders = 0;
@@ -285,14 +307,16 @@ void app.whenReady().then(async () => {
       'Markdown review passed: actual worker, Changes/Commits, explanation previews, inline insights, GitHub threads, deleted-text source focus, cached toggles, Viewed and laptop layouts.'
     );
     // The worker thread must be stopped before the process ends (src/markdown-review-service.ts).
-    await service.dispose();
+    const stopping = performance.now();
+    exitDiagnostics(await service.dispose(), stopping);
     win.destroy();
     app.exit(0);
   } catch (error) {
     console.error(error);
     await capture('failure');
     // The worker thread must be stopped before the process ends (src/markdown-review-service.ts).
-    await service.dispose();
+    const stopping = performance.now();
+    exitDiagnostics(await service.dispose(), stopping);
     win.destroy();
     app.exit(1);
   }
