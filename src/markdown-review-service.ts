@@ -2,6 +2,9 @@ import type { ExplanationMarkdownRequest } from '../lib/explanation-markdown';
 import { Worker } from 'node:worker_threads';
 import type { MarkdownReview, MarkdownReviewRequest } from '../lib/markdown-review';
 
+/** The worker thread a dispose stopped: its id and the code it exited with. */
+export type StoppedWorker = { threadId: number; exitCode: number };
+
 /** One bounded worker, independent of GitHub IO and SQLite writes. */
 export function createMarkdownReviewService(workerPath: string) {
   let worker: Worker | undefined;
@@ -16,13 +19,22 @@ export function createMarkdownReviewService(workerPath: string) {
   const queue: Job[] = [];
   let current: Job | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** Rejects the open jobs and stops the worker; the promise settles once its thread has stopped. */
-  const fail = (error: Error): Promise<void> => {
+  /**
+   * Rejects the open jobs and stops the worker. The promise settles once its thread has stopped, with that thread's id
+   * and exit code (undefined when no worker was running or terminate failed).
+   */
+  const fail = (error: Error): Promise<StoppedWorker | undefined> => {
     clearTimeout(timer);
     const previous = worker;
     worker = undefined;
     previous?.removeAllListeners();
-    const stopped = previous ? previous.terminate().then(() => undefined, () => undefined) : Promise.resolve();
+    const threadId = previous?.threadId ?? -1;
+    const stopped = previous
+      ? previous.terminate().then(
+          (exitCode) => ({ threadId, exitCode }),
+          () => undefined
+        )
+      : Promise.resolve(undefined);
     current?.reject(error);
     current = undefined;
     for (const job of queue.splice(0)) job.reject(error);
@@ -107,9 +119,10 @@ export function createMarkdownReviewService(workerPath: string) {
     },
     /**
      * Stops the service. Wait for the promise before ending the process: a worker thread still stopping when the
-     * process exits can post to a closed event loop, which aborted Electron on Windows (#669).
+     * process exits can post to a closed event loop, which aborted Electron on Windows (#669). Settles with the stopped
+     * thread's id and exit code, for diagnostics.
      */
-    dispose(): Promise<void> {
+    dispose(): Promise<StoppedWorker | undefined> {
       disposed = true;
       return fail(new Error('Markdown preview is closing.'));
     },
