@@ -5,15 +5,12 @@ import {
   CHAT_PANEL_MAX_WIDTH,
   CHAT_PANEL_MIN_WIDTH,
   chatModelChoice,
-  chatModelLabel,
-  chatModelOptions,
   chatPanelWidth,
   clampChatPanelWidth,
   createChatPreferenceWriter,
   normalizeChatModels,
   normalizeChatPanelWidths,
 } from '../lib/chat-preferences';
-import { CLAUDE_MODELS, CODEX_MODELS } from '../lib/models';
 import type { Preferences } from '../lib/types';
 
 function memoryStore(initial: Partial<Preferences>) {
@@ -54,23 +51,6 @@ void test('each surface keeps its own width, written into the latest saved prefe
   assert.equal(store.saved().theme, 'dark', 'Other preferences are kept');
   await writer.width('topic', undefined);
   assert.deepEqual(store.saved().chatPanelWidths, { file: 600 }, 'Reset forgets the surface width');
-});
-
-void test('the model selector lists every model the providers offer', () => {
-  const options = chatModelOptions();
-  assert.deepEqual(
-    options.map((group) => group.label),
-    ['Claude', 'Codex']
-  );
-  assert.deepEqual(
-    options[0].models.map((m) => m.id),
-    CLAUDE_MODELS.map((m) => m.id)
-  );
-  assert.deepEqual(
-    options[1].models.map((m) => m.id),
-    CODEX_MODELS.map((m) => m.id)
-  );
-  assert.equal(chatModelLabel({ provider: 'claude', model: 'claude-opus-5-5' }), 'Opus 5.5');
 });
 
 void test('a surface defaults to the chat model preference until it has its own choice', () => {
@@ -174,11 +154,9 @@ void test('chat values go through the narrow write when the host has it', async 
   ]);
 });
 
-void test('a retired saved chat model moves to its successor', () => {
+void test('a retired saved chat model is kept and moved on, not dropped as unknown', () => {
+  // The successor table itself is tested once, in codex.test.ts.
   assert.deepEqual(normalizeChatModels({ topic: { provider: 'claude', model: 'claude-opus-4-6' } }), {
     topic: { provider: 'claude', model: 'claude-opus-5-5' },
-  });
-  assert.deepEqual(normalizeChatModels({ file: { provider: 'codex', model: 'gpt-6.1-sol' } }), {
-    file: { provider: 'codex', model: 'gpt-6.2-sol' },
   });
 });

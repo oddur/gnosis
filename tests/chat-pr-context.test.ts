@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   buildChatPrContext,
-  CHAT_CONTEXT_BUDGETS,
   chatContextItemDetail,
   chatContextWork,
   contextAttribute,
@@ -59,10 +58,8 @@ void test('tokens are estimated at four characters each, and budgets come from t
   assert.equal(estimateTokens(''), 0);
   assert.equal(estimateTokens('abcd'), 1);
   assert.equal(estimateTokens('abcde'), 2);
-  assert.deepEqual([...CHAT_CONTEXT_BUDGETS], [32_000, 64_000, 128_000]);
-  assert.equal(DEFAULT_CHAT_CONTEXT_BUDGET, 64_000);
   assert.equal(normalizeChatContextBudget(128_000), 128_000);
-  assert.equal(normalizeChatContextBudget(999), 64_000, 'Anything else is the default');
+  assert.equal(normalizeChatContextBudget(999), DEFAULT_CHAT_CONTEXT_BUDGET, 'Anything else is the default');
 });
 
 void test('related files rank by edge: a symbol, then an import, then the same directory', () => {

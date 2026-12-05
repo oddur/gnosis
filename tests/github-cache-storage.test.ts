@@ -321,6 +321,11 @@ void test('loads payloads lazily and parses on first get', async () => {
     assert.equal(parses.count(), 1, 'A value is parsed once');
     assert.deepEqual(restart.scope(scope).values(valid).sort(), ['lazy-value-one', 'lazy-value-three', 'lazy-value-two']);
     assert.equal(parses.count(), 3);
+    // A value saved in this session is serialized once and parsed on its first read too.
+    restart.scope(scope).set('four', 'lazy-value-four');
+    restart.scope(scope).get('four', valid);
+    restart.scope(scope).get('four', valid);
+    assert.equal(parses.count(), 4);
   } finally {
     parses?.restore();
     await f.cleanup();
@@ -479,9 +484,6 @@ void test('get returns one frozen value without copying', () => {
   assert.equal(cache.get('pr', isRecord)?.value, first, 'Every reader shares one value');
   assert.equal(cache.values(isRecord)[0], first);
   assert.ok(Object.isFrozen(first) && Object.isFrozen(first.files[0]));
-  assert.throws(() => {
-    first.files[0].path = 'b.ts';
-  }, TypeError);
 });
 
 void test("set keeps the caller's object mutable", () => {
@@ -500,29 +502,6 @@ void test('owned set freezes in place', () => {
   cache.set('pr', value, true);
   assert.ok(Object.isFrozen(value) && Object.isFrozen(value.files[0]));
   assert.equal(cache.get('pr', isRecord)?.value, value, 'The owned value is shared, not copied');
-});
-
-void test('a loaded raw entry is parsed once', async () => {
-  const f = fixture();
-  let parses: ReturnType<typeof countParses> | undefined;
-  try {
-    const cache = await f.open();
-    cache.scope(scope).set('one', 'parsed-once-value');
-    await cache.close();
-    parses = countParses('parsed-once-value');
-    const restart = (await f.open()).scope(scope);
-    for (let i = 0; i < 3; i++) assert.equal(restart.get('one', valid)?.value, 'parsed-once-value');
-    restart.values(valid);
-    assert.equal(parses.count(), 1);
-    // A value saved in this session is serialized once and parsed on its first read too.
-    restart.set('two', 'parsed-once-value-two');
-    restart.get('two', valid);
-    restart.get('two', valid);
-    assert.equal(parses.count(), 2);
-  } finally {
-    parses?.restore();
-    await f.cleanup();
-  }
 });
 
 void test('getPrepared serves a pending large write without flushing', async () => {

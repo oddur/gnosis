@@ -47,7 +47,6 @@ void test('a background refresh is a quiet note beside the line, with or without
   assert.deepEqual(known.progress, { text: 'Refreshing PR list · 120 of 273', title: REFRESH_NOTE_TITLE });
   const unknown = overviewFreshness({ sync: { status: 'checking', checkedAt: NOW - 14 * MIN, signals: true }, status: fresh, now: NOW });
   assert.equal(unknown.progress?.text, 'Refreshing PR list…');
-  assert.match(REFRESH_NOTE_TITLE, /re-reads every PR in the background, a few at a time, to catch anything the notifications missed/);
   // The saved snapshot from last session, before main says anything: the note, not a spinner.
   assert.equal(overviewFreshness({ status: fresh, now: NOW, saved: true }).progress?.text, 'Refreshing PR list…');
   // The first pass ever: no line to claim, only the note.
@@ -117,7 +116,6 @@ void test('an old PR list is a problem only when it is abnormally old and no pas
   assert.equal(stale?.action, 'refresh');
   assert.equal(line({ sync: { status: 'idle', checkedAt: NOW - LIST_STALE_MS + MIN, signals: true }, status: fresh, now: NOW })?.kind, 'up-to-date', 'under the threshold');
   assert.equal(line({ sync: { status: 'checking', checkedAt: old, signals: true, progress: { done: 40, total: 273 } }, status: fresh, now: NOW })?.kind, 'up-to-date', 'a pass is running');
-  assert.equal(LIST_STALE_MS, 60 * MIN);
 });
 
 void test('statusFreshness counts missing, stale and pending reads, and the oldest status', () => {

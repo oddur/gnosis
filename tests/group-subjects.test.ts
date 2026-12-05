@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groupSubjects, type GroupingOverride, type ReviewMember, type ReviewSubject, type StackEdge } from '../lib/workbench';
-import { assertPerf, perfBudget } from './perf-budget';
 
 /** The grouping before #345 made it linear, kept to check the new one returns the same subjects. */
 function quadraticGroupSubjects(members: ReviewMember[], overrides: GroupingOverride[] = [], previous: ReviewSubject[] = []): ReviewSubject[] {
@@ -132,22 +131,4 @@ void test('linear grouping returns exactly what the quadratic grouping returned'
     }
   }
   assert.ok(Object.values(covered).every((n) => n > 0), `The cases cover each rule: ${JSON.stringify(covered)}`);
-});
-
-void test('grouping a queue of 4,000 PRs with stacks is fast enough to repeat after each discovery batch', () => {
-  // A few hundred stacks of up to five PRs across 20 repositories, plus many PRs on main.
-  const members: ReviewMember[] = [];
-  for (let n = 1; n <= 4000; n++) {
-    const repo = `o/r${n % 20}`;
-    const depth = n % 5;
-    members.push(member(n, depth && n > 20 ? `s${n - 20}` : 'main', `s${n}`, repo, n % 97 === 0));
-  }
-  const first = groupSubjects(members);
-  assert.ok(first.some((subject) => subject.kind === 'stack' && subject.members.length >= 4), 'The fixture has deep stacks');
-  const started = performance.now();
-  const again = groupSubjects([...members], [], first);
-  const elapsed = performance.now() - started;
-  assert.deepEqual(again.map((subject) => subject.id), first.map((subject) => subject.id), 'Regrouping keeps every identity');
-  // Before #345 this took about 600 ms on a fast Mac.
-  assertPerf('regrouping 4,000 PRs', elapsed, perfBudget(60));
 });

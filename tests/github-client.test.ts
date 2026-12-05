@@ -957,8 +957,6 @@ void test('automaticUsage reports spent and limit', async () => {
 
 void test('cache change hook fires on set, delete and clear, not on eviction', async () => {
   const { createGitHubCache } = await import('../lib/github-cache');
-  const pool = createGitHubClientPool();
-  assert.equal(typeof pool.onCacheChange, 'function', 'the client pool exposes the hook');
   const cache = createGitHubCache(() => 1000);
   const changes: { scope: string; id: string; value?: unknown }[] = [];
   const stop = cache.onChange((change) => changes.push(change));

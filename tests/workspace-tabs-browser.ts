@@ -359,7 +359,6 @@ void app.whenReady().then(async () => {
     await wait(
       `document.querySelector('.workspace-tab-count')?.textContent==='(2)' && document.querySelector('.workspace-tab').dataset.unread==='true'`
     );
-    assert.ok(await js(`Number(getComputedStyle(document.querySelector('.workspace-tab-title')).fontWeight)>=650`));
     assert.equal(
       await js(`document.querySelectorAll('.workspace-tab')[1].querySelector('.workspace-tab-count')`),
       null,

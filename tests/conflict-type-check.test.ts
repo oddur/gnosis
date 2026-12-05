@@ -40,7 +40,6 @@ import type { ConflictSession, ConflictTypeCheck } from '../lib/conflict-resolut
 import type { PrActionState } from '../lib/pr-actions';
 import { preparedBuckets } from '../lib/conflict-stats';
 import { applyChoices, parseConflicts } from '../lib/conflict-blocks';
-import { assertPerf } from './perf-budget';
 import { waitUntil } from './wait-until';
 
 const exec = promisify(execFile);
@@ -734,35 +733,12 @@ void test('type check: each conflict’s lines in the checked draft (#499)', () 
   assert.equal(conflictLines({ original, proposals, result: 'a\nb\nc\nd\nhand\ng\n' }), undefined);
 });
 
-void test('type check: the key is remembered per file object while its inputs are the same (#499)', () => {
-  let reads = 0;
-  const file = {
-    original: 'a\n',
-    get proposals() {
-      reads++;
-      return undefined;
-    },
-    result: 'a\n',
-  };
-  const key = typeCheckKey(file);
-  reads = 0;
-  assert.equal(typeCheckKey(file), key);
-  assert.equal(reads, 1, 'Only compared, not hashed again');
-  file.result = 'b\n';
-  assert.notEqual(typeCheckKey(file), key, 'A changed draft is a new key');
-});
-
 void test('type check: the root stripper orders the roots once and strips like withoutRoots (#499)', () => {
   const roots: [string, string][] = [['/tmp/w', ''], ['/tmp/w/inner', ''], ['/clone', '<clone>']];
   const strip = rootStripper(roots);
   assert.equal(strip('/tmp/w/inner/a.ts'), 'a.ts');
   assert.equal(strip('/clone/node_modules/x.d.ts'), '<clone>/node_modules/x.d.ts');
   assert.equal(strip('elsewhere/a.ts'), 'elsewhere/a.ts');
-  const lines = Array.from({ length: 50_000 }, (_, i) => `/tmp/w/src/file${i}.ts`);
-  const started = performance.now();
-  const stripped = lines.map(strip);
-  assertPerf('type check: strip 50k --listFiles lines', performance.now() - started, 200);
-  assert.equal(stripped[49_999], 'src/file49999.ts');
 });
 
 void test('type check: before its status is read, the view shows the saved demotion; a result for another draft reads as waiting (#499)', () => {

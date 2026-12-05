@@ -37,10 +37,6 @@ void app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     await wait("!!document.querySelector('markdown-toolbar')");
     await fill('boundary');
-    await js(
-      "document.querySelector('[data-md-button=bold]').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))"
-    );
-    await expectValue("document.activeElement.getAttribute('data-md-button')", 'italic', 'Toolbar supports arrow navigation');
     await click('Bold');
     await wait("document.querySelector('textarea').value==='**boundary**'");
     assert.equal(

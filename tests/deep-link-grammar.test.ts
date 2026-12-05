@@ -51,7 +51,6 @@ void test('the malicious-input corpus is refused with the stated code', () => {
 });
 
 void test('every GitHub page URL shape maps to its table 3.4 target, through open?url= and directly', () => {
-  assert.equal(pages.urls.length, 59);
   for (const row of pages.urls) {
     const link = `gnosis://open?url=${encodeURIComponent(row.url)}`;
     const direct = parseGitHubUrl(row.url);
@@ -147,6 +146,14 @@ void test('errors name the route word at most and never echo the link', () => {
 void test('targets crossing IPC are re-validated field by field', () => {
   const pr = { host: 'github.com', owner: 'o', repo: 'r', number: 1 };
   for (const bad of [
+    null,
+    { kind: 'pr', pr: { ...pr, host: 'evil.example' } },
+    { kind: 'pr', pr: { ...pr, owner: '../x' } },
+    { kind: 'pr', pr: { ...pr, number: 0 } },
+    { kind: 'pr', pr, tab: 'settings' },
+    { kind: 'review', reviewId: '../../etc/passwd' },
+    { kind: 'queue', section: 'everything' },
+    { kind: 'queue', filters: { read: 'maybe' } },
     { kind: 'pr', pr, file: { path: '../x' } },
     { kind: 'pr', pr, file: { line: 3 } },
     { kind: 'pr', pr, file: { path: 'a', line: 5, endLine: 2 } },

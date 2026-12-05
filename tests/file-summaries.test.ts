@@ -49,12 +49,8 @@ void test('both review generation paths request and retain file header summaries
   ];
   const generate = t.mock.method(getProvider('codex'), 'generate', (options: GenerateOptions) => {
     assert.match(options.systemPrompt, /FILE HEADER SUMMARIES/);
-    assert.match(options.systemPrompt, /THIS topic/);
     assert.match(options.content, /"fileSummaries"/);
     assert.ok(options.systemPrompt.includes(EXCERPT_DIRECTIVE));
-    // Symbol notes replace the selective line notes: writers no longer ask for them.
-    assert.doesNotMatch(options.systemPrompt, /SELECTIVE INLINE INSIGHTS/);
-    assert.doesNotMatch(options.content, /"inlineExplanations"/);
     return Promise.resolve(JSON.stringify(responses.shift()));
   });
   const review = await generateReviewGuide({

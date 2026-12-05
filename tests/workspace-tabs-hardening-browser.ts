@@ -90,10 +90,9 @@ void app.whenReady().then(async () => {
         const plus=document.querySelector('[aria-label="New tab"]').getBoundingClientRect();
         const search=[...row.querySelectorAll('.workspace-menu-search')].find(b=>b.checkVisibility()).getBoundingClientRect();
         const capsule=row.querySelector('.activity-capsule').getBoundingClientRect();
-        return {region:region(row),gap,interactive,width:innerWidth,zone:end-gap+1>=plus.right&&end<=capsule.left,capsule:capsule.width>0&&capsule.right<=search.left};
+        return {region:region(row),gap,interactive,zone:end-gap+1>=plus.right&&end<=capsule.left,capsule:capsule.width>0&&capsule.right<=search.left};
       })()`);
       assert.equal(drag.region, 'drag', 'The title bar row is a drag region');
-      assert.equal(drag.width, 1100);
       assert.equal(drag.interactive, 0, 'Every visible title bar control opts out of dragging');
       assert.ok(drag.gap >= 120, `At least 120px of contiguous drag area with 12 tabs, saw ${drag.gap}`);
       assert.ok(drag.capsule, 'The Activity capsule is visible, just before Search');
@@ -107,19 +106,20 @@ void app.whenReady().then(async () => {
     await win.loadURL(url);
     await wait('document.querySelectorAll(".workspace-tab").length===40');
     await waitForWorkbenchQueue(win.webContents);
-    // The benchmark counts the commits its own scrolling causes: start once the page is still.
-    await waitForStill(win.webContents);
-    const metrics = await js(`(async()=>{
-      window.tabProfile.commits=0;window.tabProfile.duration=0;
-      const list=${root}.querySelector('.queue-list');
-      const start=performance.now();
-      // timing-ok: measure (a scroll benchmark, one scroll a frame)
-      for(let i=0;i<50;i++){list.scrollTop=i%2?20:80;list.dispatchEvent(new Event('scroll',{bubbles:true}));await new Promise(requestAnimationFrame);}
-      return {...window.tabProfile,elapsed:performance.now()-start};
-    })()`);
-    console.log('40-tab scroll benchmark', metrics);
     assert.equal(await js('document.documentElement.scrollWidth > innerWidth'), false);
+    // The 40-tab scroll benchmark only logs, so it runs with GNOSIS_TABS_BENCH=1, not in CI.
     if (process.env.GNOSIS_TABS_BENCH === '1') {
+      // The benchmark counts the commits its own scrolling causes: start once the page is still.
+      await waitForStill(win.webContents);
+      const metrics = await js(`(async()=>{
+        window.tabProfile.commits=0;window.tabProfile.duration=0;
+        const list=${root}.querySelector('.queue-list');
+        const start=performance.now();
+        // timing-ok: measure (a scroll benchmark, one scroll a frame)
+        for(let i=0;i<50;i++){list.scrollTop=i%2?20:80;list.dispatchEvent(new Event('scroll',{bubbles:true}));await new Promise(requestAnimationFrame);}
+        return {...window.tabProfile,elapsed:performance.now()-start};
+      })()`);
+      console.log('40-tab scroll benchmark', metrics);
       app.exit(0);
       return;
     }

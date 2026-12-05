@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { attentionItems, attentionSummary, attentionTarget, badgeCount, ATTENTION_RANK, type AttentionKind } from '../lib/attention';
+import { attentionItems, attentionSummary, attentionTarget, badgeCount, type AttentionKind } from '../lib/attention';
 import type { QueueItem, ReviewMember } from '../lib/workbench';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { ReviewHistoryEntry } from '../lib/types';
 import { LOGIN, T0, member, mine, signals, readySignals } from './notification-fixtures';
-import { GitMergeConflict } from 'lucide-react';
-import { attentionIcons, conflictIcon } from '../lib/interface-icons';
+import { attentionIcons } from '../lib/interface-icons';
 import { NOTIFICATION_ICONS } from '../lib/notification-icons';
 import { KIND_ICON } from '../components/MenubarView';
 
@@ -213,7 +212,6 @@ void test('rows: groups in order, then rank, then new before seen, then most rec
   );
   assert.deepEqual(result.map((row) => row.number), [3, 2, 1, 4, 5]);
   assert.deepEqual(result.map((row) => row.isNew), [true, false, false, false, false]);
-  assert.equal(ATTENTION_RANK.indexOf('review-requested') < ATTENTION_RANK.indexOf('updated-since-review'), true);
 });
 
 void test('the summary line, singular and zero', () => {
@@ -236,13 +234,9 @@ void test('badgeCount counts new rows, or every row', () => {
   assert.equal(badgeCount([], 'new'), 0);
 });
 
-void test('a PR with merge conflicts has one icon everywhere: GitMergeConflict, in the danger tone the readiness line uses', () => {
-  assert.equal(conflictIcon, GitMergeConflict);
-  assert.equal(attentionIcons.conflicts.icon, GitMergeConflict, 'the attention catalog (menu bar, Overview)');
-  assert.equal(attentionIcons.conflicts.tone, 'danger', 'the readiness line words conflicts as danger');
+void test('a PR with merge conflicts has one icon everywhere', () => {
   // The menu bar panel draws its kinds from the attention catalog, so it shows the same icon and tone.
   assert.equal(KIND_ICON, attentionIcons);
-  assert.equal(KIND_ICON.conflicts.icon, GitMergeConflict);
   // Notifications have no conflicts event today; one that names conflicts must use the same glyph.
   const conflictKinds = Object.entries(NOTIFICATION_ICONS).filter(([kind]) => kind.includes('conflict'));
   for (const [kind, value] of conflictKinds) assert.equal(value.icon as string, 'git-merge-conflict', `${kind} uses the conflict icon`);

@@ -36,10 +36,6 @@ void app.whenReady().then(async () => {
     await wait(`window.historyInputs>${before}`);
   };
   const sendHistoryInput = async (button: number) => {
-    if (process.env.GNOSIS_NATIVE_SWIPE === '1') {
-      win.emit('swipe', { preventDefault() {} }, button === 3 ? 'left' : 'right');
-      return;
-    }
     for (const type of ['mousePressed', 'mouseReleased']) {
       await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
         type,

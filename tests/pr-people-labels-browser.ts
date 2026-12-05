@@ -50,8 +50,8 @@ void app.whenReady().then(async () => {
     }
     throw Error(`Timed out: ${code}\n${await state()}`);
   };
-  /** The change shows before GitHub answers. */
-  const instantly = (code: string) => wait(code, 1_000);
+  // The fixture holds every write until settle(), so a change that shows before settle() showed before GitHub answered:
+  // no clock is needed to prove it.
   // A key press returns once the page has had its keydown: input and scripts reach the page on separate channels. A
   // shortcut with a modifier can be taken by the app menu before the page sees it, so its caller waits for what it opens.
   const key = async (keyCode: string, modifiers: Electron.KeyboardInputEvent['modifiers'] = []) => {
@@ -230,7 +230,7 @@ void app.whenReady().then(async () => {
     await key('Escape');
     await closed();
     // Closing applies at once, before GitHub answers.
-    await instantly(`/zelda-ops/.test(${section('reviewers')}.innerText) && /owen/.test(${section('reviewers')}.innerText) && !/\\bsam\\b/.test(${section('reviewers')}.innerText)`);
+    await wait(`/zelda-ops/.test(${section('reviewers')}.innerText) && /owen/.test(${section('reviewers')}.innerText) && !/\\bsam\\b/.test(${section('reviewers')}.innerText)`);
     assert.deepEqual(await held(), ['reviewers']);
     // The save disables the editor for a moment; its button keeps keyboard focus, never dropping it to the page.
     await wait(`document.querySelector(${JSON.stringify(edit('reviewers'))})?.hasAttribute('aria-busy')`);
@@ -252,7 +252,7 @@ void app.whenReady().then(async () => {
     // ── Re-request: maya approved earlier. A double click sends one request. ──
     const before = await js<number>('window.prPeopleFixture.record.edits.length');
     await js(`(()=>{const b=document.querySelector('[aria-label="Request a review from maya again"]');b.click();b.click()})()`);
-    await instantly(`/maya\\s*Requested again/.test(${section('reviewers')}.innerText)`);
+    await wait(`/maya\\s*Requested again/.test(${section('reviewers')}.innerText)`);
     assert.ok(!(await js<boolean>(`!!document.querySelector('[aria-label="Request a review from maya again"]')`)));
     const again = await js<{ add: string[] }>('window.prPeopleFixture.record.edits.at(-1)');
     assert.deepEqual(again.add, ['maya']);
@@ -269,7 +269,7 @@ void app.whenReady().then(async () => {
     await key('Enter');
     await key('Escape');
     await closed();
-    await instantly(`/dev-01/.test(${section('reviewers')}.innerText) && !/zelda-ops/.test(${section('reviewers')}.innerText)`);
+    await wait(`/dev-01/.test(${section('reviewers')}.innerText) && !/zelda-ops/.test(${section('reviewers')}.innerText)`);
     await settle('partial');
     await wait(`/Some reviewer changes weren’t made\\./.test(${section('reviewers')}.innerText)`);
     await wait(`/dev-01/.test(${section('reviewers')}.innerText) && /zelda-ops/.test(${section('reviewers')}.innerText.split('Some reviewer')[0])`);
@@ -288,13 +288,13 @@ void app.whenReady().then(async () => {
     await key('Enter');
     await key('Escape');
     await closed();
-    await instantly(`/oddur/.test(${section('assignees')}.innerText)`);
+    await wait(`/oddur/.test(${section('assignees')}.innerText)`);
     await settle('Validation Failed: oddur could not be assigned');
     await wait(`!/oddur/.test(${section('assignees')}.innerText.split('Assignees weren')[0])`);
     await wait(`/Assignees weren’t changed\\./.test(${section('assignees')}.innerText) && /Validation Failed/.test(${section('assignees')}.innerText)`);
     await shot('rollback-light');
     await press('.pr-people-section[data-field=assignees] .write-failure-actions button');
-    await instantly(`/oddur/.test(${section('assignees')}.innerText) && !${section('assignees')}.querySelector('.write-failure')`);
+    await wait(`/oddur/.test(${section('assignees')}.innerText) && !${section('assignees')}.querySelector('.write-failure')`);
     await settle();
     await refresh();
     await wait(`/lena[\\s\\S]*oddur/.test(${section('assignees')}.innerText)`);
@@ -310,7 +310,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('.pr-people-footer').textContent"), /1 selected/);
     await press('.pr-people-footer button');
     await closed();
-    await instantly(`/performance/.test(${section('labels')}.innerText) && !/\\bbug\\b/.test(${section('labels')}.innerText)`);
+    await wait(`/performance/.test(${section('labels')}.innerText) && !/\\bbug\\b/.test(${section('labels')}.innerText)`);
     assert.equal(
       await js(`getComputedStyle(${section('labels')}.querySelector('.pr-label')).backgroundColor`),
       'rgb(0, 82, 204)',
@@ -325,7 +325,7 @@ void app.whenReady().then(async () => {
     assert.equal((await items())[0], 'milestone:none');
     await press(option('milestone:3'));
     await closed();
-    await instantly(`/v0\\.42/.test(${section('milestone')}.innerText)`);
+    await wait(`/v0\\.42/.test(${section('milestone')}.innerText)`);
     await settle();
     await refresh();
     await wait(`/v0\\.42/.test(${section('milestone')}.innerText)`);

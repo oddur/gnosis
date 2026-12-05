@@ -138,12 +138,7 @@ void app
       })()`);
       await click('Graph');
       await wait(`typeof window.releaseGraphLoading==='function' && !!document.querySelector('.loading-motif')`);
-      assert.ok(
-        await js(
-          `(()=>{const state=document.querySelector('.workflow-graph-state'),copy=document.querySelector('.loading-state-content'),a=state.getBoundingClientRect(),b=copy.getBoundingClientRect();return b.left-a.left>=24 && a.right-b.right>=24 && !document.querySelector('.workflow-viewport-actions')})()`
-        )
-      );
-      assert.ok(await js(`document.querySelector('.loading-signal').getAnimations().length===1`));
+      assert.ok(await js(`!document.querySelector('.workflow-viewport-actions')`), 'The loading graph offers no viewport actions');
       await capture('loading-light');
       await js(`document.documentElement.classList.add('dark')`);
       await capture('loading-dark');

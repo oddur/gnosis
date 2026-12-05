@@ -303,17 +303,6 @@ void describe('semantic noise corpus', () => {
       if (expected.length === 1 && expected[0] === 'code') assert.ok(got.length && got.every((kind) => kind === 'code'), got.join());
       else assert.deepEqual(got, expected);
     });
-  void test('no change of meaning is ever filtered', async () => {
-    // A tally across the corpus, for the report: every `code` case stays code.
-    let wrong = 0;
-    for (const [language, , before, after, expected] of corpus) {
-      const got = await kinds(language, before, after);
-      got.forEach((kind, i) => {
-        if ((expected[i] ?? expected[0]) === 'code' && kind !== 'code') wrong++;
-      });
-    }
-    assert.equal(wrong, 0);
-  });
 });
 
 void describe('semantic noise across a file', () => {

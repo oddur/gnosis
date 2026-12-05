@@ -42,6 +42,7 @@ A fixed wait is too short on a slow CI runner, and the check then fails at rando
 - **Perf is not pass/fail.** Report durations through `assertPerf` or `withinPerf` (below). Where the property is structural, assert the structure: where the work ran, how many renders, the order the worker started its jobs in.
 - **Control concurrency.** A test never races live background work such as sync, polling or prefetch: pause or step it through a test hook, or assert an invariant that holds whatever the timing.
 - **Timeouts only catch hangs,** and print what was waited on and the relevant DOM or model state, so the CI log alone explains the failure.
+- **Assert the directive, not the wording.** For prompts and UI copy, check that a directive or label is present or absent, and keep safety negatives (never "Nothing was pushed" after a push). Don't pin whole sentences, exact pixels, colours or the library's own behaviour.
 - **Fix the cause.** A flake that shows a race or a layout shift in the product is fixed in the product. For a failure seen only in CI, add the state dump first, read it from CI, then fix it.
 
 `npm test` and `npm run check:test-timing` run `scripts/check-test-timing.mjs`, which counts the fixed-time waits in `tests/` (`sleep(…)`, timer promises, frame waits and frame loops, loops that wait until a value reads the same a few times running, `waitForTimeout`). Existing waits are being removed, so each file may have at most its count in `scripts/test-timing-baseline.json`, and a new file none. When you remove waits, lower the baseline with `node scripts/check-test-timing.mjs --update`. Never raise it.
@@ -52,6 +53,7 @@ In CI, `scripts/run-browser-suites.mjs` stops a browser suite only when it makes
 
 - CI does not enforce timing budgets. When `CI` is set, every suite still runs its functional assertions, and timing assertions only log their value against the budget as `[perf]` lines.
 - After you change rendering, scrolling, sync, diff or queue code, copy the `[perf]` lines for the suites you touched into the PR description, and say which budgets went over. Take them from the PR's CI job logs when it ran with `full-ci`; otherwise from `main`'s run after the merge, as a PR comment. Don't run `npm run test:perf` locally unless the user asks.
+- Timing-only suites go in `test:perf:suites` (such as `--comment-typing`), and timing loops in a CI suite run only where budgets are enforced (as in `--interaction-perf`), so their `[perf]` lines come from `npm run test:perf`, not from CI.
 - Use `assertPerf` or `withinPerf` from `tests/perf-budget.ts` for any new timing budget, never a plain `assert`. `npm run test:perf` finds the tests that use it by itself. A check that guards behaviour (order, a leak, a timeout) must not depend on the machine's speed: use mocked timers, or check order instead of milliseconds.
 - See [Performance tests](docs/continuous-integration.md#performance-tests).
 

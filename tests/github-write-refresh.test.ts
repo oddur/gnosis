@@ -113,15 +113,8 @@ void test('every write names what it makes stale and how it is read again', () =
     assert.ok(effect.kinds.length, `${action} invalidates something`);
     assert.equal(effect.probes[0], 'metadata', `${action} reads the PR first`);
   }
-  assert.deepEqual(GITHUB_WRITE_EFFECTS.merge.kinds, ['metadata', 'signals', 'checks', 'discussion']);
   assert.equal(GITHUB_WRITE_EFFECTS.merge.queue, true, 'a merge changes queue membership');
   assert.equal(GITHUB_WRITE_EFFECTS['submit-review'].queue, true, 'a review changes the reviewer’s section');
-  assert.deepEqual(GITHUB_WRITE_EFFECTS['rerun-checks'].kinds, ['checks', 'signals']);
-  assert.deepEqual(GITHUB_WRITE_EFFECTS['rerun-checks'].followUpKinds, ['checks']);
-  assert.deepEqual(GITHUB_WRITE_EFFECTS['update-branch'].followUpKinds, ['signals', 'checks']);
-  assert.deepEqual(GITHUB_WRITE_EFFECTS['comment-edit'].kinds, ['discussion']);
-  for (const action of ['thread-resolve', 'thread-unresolve', 'comment-edit', 'merge-submitted', 'external'] as const)
-    assert.equal(GITHUB_WRITE_EFFECTS[action].seen, undefined, `${action} needs one read only`);
   assert.equal(GITHUB_WRITE_FOLLOW_UP_MS.reduce((a, b) => a + b, 0) <= GITHUB_WRITE_FOLLOW_UP_LIMIT_MS, true);
 });
 

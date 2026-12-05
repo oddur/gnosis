@@ -20,11 +20,10 @@ import {
   writeTextShare,
 } from '../lib/explanation-split';
 
-void test('the default share is the old 2fr / 3fr split', () => {
-  assert.equal(DEFAULT_TEXT_SHARE, 0.4);
+void test('the text column takes its share of the width between the columns', () => {
   // A 2,000px document: 1,912px between the columns' padding and gap.
   assert.equal(availableWidth(2000), 1912);
-  assert.equal(textWidth(DEFAULT_TEXT_SHARE, 1912), Math.round(1912 * 0.4));
+  assert.equal(textWidth(DEFAULT_TEXT_SHARE, 1912), Math.round(1912 * DEFAULT_TEXT_SHARE));
   assert.equal(availableWidth(40), 0);
 });
 

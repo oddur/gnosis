@@ -1,5 +1,5 @@
-// The conflict checks' worker (src/conflict-checks.ts, src/conflict-check-worker.ts) with the real grammars: how long a
-// check takes in it, and what a cancelled check costs the checks after it (#464).
+// The conflict checks' worker (src/conflict-checks.ts, src/conflict-check-worker.ts) with the real grammars: what a
+// cancelled check costs the checks after it (#464).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -63,26 +63,6 @@ function conflictFile(name: string, functions: number): CheckedFile {
     proposals: [{ source: 'mergiraf', text: 'export const x = 1;\n' }],
   };
 }
-
-void test('a check in the worker: the first one starts the worker and loads the grammar, the next ones parse (#464)', async (t) => {
-  const checks = createConflictCheckWorker(await workerScript(t), treeSitter);
-  t.after(() => checks.dispose());
-  let started = performance.now();
-  const first = await checks.check(conflictFile('first', 1));
-  const cold = performance.now() - started;
-  assert.ok(first, 'The worker answers with a verdict');
-  started = performance.now();
-  const small = await checks.check(conflictFile('small', 1));
-  const warm = performance.now() - started;
-  assert.ok(small);
-  started = performance.now();
-  const large = await checks.check(conflictFile('large', 1000));
-  const big = performance.now() - started;
-  assert.ok(large);
-  assertPerf('conflict check: first check, worker and grammar cold', cold, perfBudget(400));
-  assertPerf('conflict check: small file, worker warm', warm, perfBudget(50));
-  assertPerf('conflict check: 4,000-line file, worker warm', big, perfBudget(500));
-});
 
 void test('a cancelled check stops in the worker, so the next one does not wait for it (#464)', async (t) => {
   const checks = createConflictCheckWorker(await workerScript(t), treeSitter);

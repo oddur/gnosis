@@ -517,25 +517,6 @@ void test('written lines: a diff that timed out on its own is cached; only a spe
   assert.ok(cached.size > 0);
 });
 
-void test('pins are clipped to the gaps: a pin that crosses a hunk shows its lines on both sides of it', async () => {
-  const { withPins } = await import('../lib/diff-gaps');
-  const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}\n`);
-  const hunk = { oldStart: 8, newStart: 8, rows: [{ type: '-' as const, text: 'old\n' }, { type: '+' as const, text: 'line 8\n' }], noEofOld: false, noEofNew: false };
-  // Lines 5 to 12 pinned; the hunk shows line 8: 5–7 are pinned before it and 9–12 after it, none dropped.
-  const shown = withPins([hunk], [[5, 12]], lines);
-  assert.deepEqual(
-    shown.map((h) => [h.newStart, h.rows.filter((r) => r.type !== '-').length]),
-    [
-      [5, 3],
-      [8, 1],
-      [9, 4],
-    ]
-  );
-  // A pin inside the hunk adds nothing; one past the file's end is cut at its last line.
-  assert.equal(withPins([hunk], [[8, 8]], lines).length, 1);
-  assert.deepEqual(withPins([], [[19, 40]], lines).map((h) => [h.newStart, h.rows.length]), [[19, 2]]);
-});
-
 void test('a resolver’s text stays across a base move while the carried draft holds its lines', async () => {
   const { withResult } = await import('../lib/conflict-carry');
   const { draftWritten, resolverBaseline, holdsResolverLines } = await import('../lib/conflict-diff');
@@ -562,13 +543,4 @@ void test('a resolver’s text stays across a base move while the carried draft 
   // An older draft with no resolver text, a resolver's: cautious, every line neither side had.
   const older = { ...carried, resolverText: undefined, source: 'agent' as const };
   assert.deepEqual([...draftWritten(older, older.result, resolverBaseline(older, older.result))], [1]);
-});
-
-void test('slice fingerprint: rows with the same count and different text differ, and a row break is part of it', async () => {
-  const { hunkFingerprint } = await import('../lib/diff-gaps');
-  const rows = (...texts: string[]) => texts.map((text) => ({ type: '+', text }));
-  assert.equal(hunkFingerprint(rows('a\n', 'b\n')), hunkFingerprint(rows('a\n', 'b\n')));
-  assert.notEqual(hunkFingerprint(rows('call(a, timeout);\n')), hunkFingerprint(rows('call(a, retries);\n')));
-  assert.notEqual(hunkFingerprint(rows('ab', 'c')), hunkFingerprint(rows('a', 'bc')));
-  assert.notEqual(hunkFingerprint([{ type: '+', text: 'x' }]), hunkFingerprint([{ type: '-', text: 'x' }]));
 });

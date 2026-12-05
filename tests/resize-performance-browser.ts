@@ -288,15 +288,13 @@ void app.whenReady().then(async () => {
     assert.equal(renders.counts.SlideView ?? 0, 0, `Explanation sections ignore the 1000px media query: ${JSON.stringify(renders)}`);
     await js('window.__countRenders=false');
 
-    // Mask icons keep the controls' names and focus.
-    const icons = await js<{ svgs: number; masks: number; unnamed: number; badges: number; badgeSvgs: number }>(`(()=>{
+    // Icon buttons keep their names and focus.
+    const icons = await js<{ controls: number; unnamed: number }>(`(()=>{
       const controls=[...document.querySelectorAll('.diff-context-button,.review-file-expand')];
-      return {svgs:controls.filter(c=>c.querySelector('svg')).length,masks:controls.filter(c=>c.querySelector('.icon-mask')).length,unnamed:controls.filter(c=>!c.getAttribute('aria-label')&&!c.textContent.trim()).length,badges:document.querySelectorAll('.entity-badge[aria-label]').length,badgeSvgs:document.querySelectorAll('.entity-badge:not(.entity-badge-repository) .entity-badge-icon svg').length};
+      return {controls:controls.length,unnamed:controls.filter(c=>!c.getAttribute('aria-label')&&!c.textContent.trim()).length};
     })()`);
-    assert.equal(icons.svgs, 0, 'Context and expand buttons draw no SVG');
-    assert.ok(icons.masks > 0, 'Context and expand buttons draw a mask icon');
+    assert.ok(icons.controls > 0, 'Context and expand buttons are on the page');
     assert.equal(icons.unnamed, 0, 'Icon buttons keep their names');
-    assert.equal(icons.badgeSvgs, 0, 'Entity badges draw their glyphs as masks');
     await js("document.querySelector('.review-file-expand').focus()");
     assert.equal(await js("document.activeElement?.classList.contains('review-file-expand')"), true);
 

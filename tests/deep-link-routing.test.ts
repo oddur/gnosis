@@ -115,6 +115,11 @@ void test('routing: reuse the tab showing the PR, else a new tab; never replace 
 
 void test('routing for the other kinds, for when they are enabled', () => {
   const state = { tabs: [tab('t1')], active: 't1' };
+  assert.deepEqual(routeDeepLink({ kind: 'review', reviewId: 'r' }, state, { items: [] }), { tab: { kind: 'active' }, destination: { kind: 'review', reviewId: 'r', explore: false } });
+  assert.deepEqual(routeDeepLink({ kind: 'queue', filters: { read: 'unread' } }, state, { items: [] }), {
+    tab: { kind: 'active' },
+    destination: { kind: 'home', section: 'all', filters: { read: 'unread' } },
+  }, 'The Unread link opens the home Unread view');
   assert.deepEqual(routeDeepLink({ kind: 'settings', section: 'repositories' }, state, { items: [] }), { tab: { kind: 'active' }, destination: { kind: 'home', settings: 'repositories' } });
   assert.deepEqual(routeDeepLink({ kind: 'activity' }, state, { items: [] }), { tab: { kind: 'active' }, destination: { kind: 'activity' } });
   assert.deepEqual(routeDeepLink({ kind: 'queue', view: 'My reviews' }, state, { items: [] }).destination, { kind: 'home', section: 'all', viewId: 'My reviews' });

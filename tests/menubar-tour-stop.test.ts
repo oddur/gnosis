@@ -36,9 +36,10 @@ void test('Show me and the stop share one reading of the platform and settings',
 
 void test('when Show me cannot open the panel, the stop says why', () => {
   assert.equal(menubarTourFallback('shown'), undefined);
-  assert.match(menubarTourFallback('hidden') ?? '', /macOS is hiding the icon/);
-  assert.match(menubarTourFallback('off') ?? '', /Integrations/);
-  assert.match(menubarTourFallback('menu') ?? '', /summary panel/);
+  // Each reason has its own message, and each points to the setting that fixes it.
+  const reasons = (['hidden', 'off', 'menu'] as const).map((result) => menubarTourFallback(result) ?? '');
+  for (const reason of reasons) assert.match(reason, /Settings/);
+  assert.equal(new Set(reasons).size, 3);
 });
 
 void test('walkthrough progress can rest on the menu bar stop', async () => {
@@ -52,9 +53,8 @@ void test('walkthrough progress can rest on the menu bar stop', async () => {
     views: () => ({ views: [] }) as never,
     replaceViews: () => {},
   });
-  assert.equal(TOUR_LAST_STEP, 4);
-  await service.save({ tourStep: 4 }, 'alice');
-  assert.equal(service.load().tourStep, 4);
-  await service.save({ tourStep: 9 }, 'alice');
-  assert.equal(service.load().tourStep, 4);
+  await service.save({ tourStep: TOUR_LAST_STEP }, 'alice');
+  assert.equal(service.load().tourStep, TOUR_LAST_STEP);
+  await service.save({ tourStep: TOUR_LAST_STEP + 5 }, 'alice');
+  assert.equal(service.load().tourStep, TOUR_LAST_STEP);
 });

@@ -5,7 +5,7 @@ import { morningPage, stackLine, stackStep, waitingOnYouNote, type NextItem } fr
 import { checkView } from '../lib/check-summary';
 import { prTarget } from '../lib/deep-link';
 import type { OverviewVisit } from '../lib/overview';
-import { STARRED_SHOWN, starredSection, starredStatusRequests } from '../lib/overview-starred';
+import { starredSection, starredStatusRequests } from '../lib/overview-starred';
 import { starAction } from '../components/PrEntryActions';
 import type { QueueItem, ReviewMember } from '../lib/workbench';
 import type { QueueSignals } from '../lib/queue-signals';
@@ -250,10 +250,9 @@ void test('No stars: the section is empty, and the page is as it was', () => {
   assert.deepEqual(value.page.starredHolds, { next: false, others: false, decide: false });
 });
 
-void test('Many stars: every entry is built and ordered; the page shows the first eight', () => {
+void test('Many stars: every entry is built and ordered', () => {
   const items = Array.from({ length: 12 }, (_, i) => star(item([pr(100 + i, { updatedAt: iso((i + 1) * HOUR) })])));
   const { section } = page([], {}, items);
-  assert.equal(STARRED_SHOWN, 8);
   assert.equal(section.entries.length, 12);
   // Quiet rows: the latest change first.
   assert.deepEqual(section.entries.slice(0, 3).map((entry) => entry.lead.member.number), [100, 101, 102]);

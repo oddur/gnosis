@@ -134,9 +134,8 @@ void test('the Overview\'s visible status reads do not starve discovery\'s backg
   assert.equal(alone.coreReads, PRS);
   // The automatic REST pace sets the pass: one read per window / allowance.
   const spacing = automaticWindow('core') / automaticLimit('core');
-  assert.equal(spacing, 3600);
-  // Each read waits 3.6 s after the last one answered, plus the 0.3 s it takes.
-  assert.ok(alone.duration >= PRS * spacing && alone.duration <= PRS * (spacing + 300) + 30_000, `about ${PRS} × 3.9 s, was ${alone.duration} ms`);
+  // Each read waits one spacing after the last one answered, plus the 0.3 s it takes.
+  assert.ok(alone.duration >= PRS * spacing && alone.duration <= PRS * (spacing + 300) + 30_000, `about ${PRS} × ${(spacing + 300) / 1000} s, was ${alone.duration} ms`);
   assert.ok(overview.statusReads > 0 && stress.statusReads > overview.statusReads, 'the status reads ran');
   // Within 2%: the status reads do not take discovery's turns.
   assert.ok(overview.duration <= alone.duration * 1.02, `the Overview slowed discovery from ${alone.duration} to ${overview.duration} ms`);

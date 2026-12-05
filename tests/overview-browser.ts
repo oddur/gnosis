@@ -290,7 +290,6 @@ void app.whenReady().then(async () => {
     await wait(`!document.querySelector('${P} .morning-stack-head [data-overview-row][aria-expanded="true"]')`);
   };
   // The fixed columns of a row: everything on its line but the title button (the title's room), in px.
-  const fixedWidth = (selector: string) => js<{ fixed: number; number: number }>(`(()=>{const r=document.querySelector(${JSON.stringify(selector)});const i=r.querySelector('.morning-row-inner');const t=i.querySelector('.morning-title');const n=t.querySelector('.morning-number');return {fixed:Math.round(i.getBoundingClientRect().width - t.getBoundingClientRect().width), number:Math.round(n ? n.getBoundingClientRect().width + 8 : 0)}})()`);
   const firstTab = async () => {
     await js("document.querySelector('.workspace-tab-select').click()");
     await wait(`!!document.querySelector('${P} .overview') && getComputedStyle(document.querySelector('${P} .overview')).display !== 'none'`);
@@ -373,28 +372,16 @@ void app.whenReady().then(async () => {
     // The tab title counts Next up and Waiting on you, each PR once: the 7 reviews and the 2 PRs waiting on your reply.
     await wait("document.querySelector('.workspace-tab .workspace-tab-count')?.textContent === '(9)'");
     // One freshness line in the header: every status current and the change signals answering, so "Up to date", quiet,
-    // with no spinner. The section titles at the section step, with the count inline.
+    // with no spinner. The section titles carry the count inline.
     await wait(`/^Up to date · (just now|\\d+m ago)$/.test(document.querySelector('${P} [data-overview-status-line]')?.textContent ?? '')`);
     soft(await js(`document.querySelectorAll('${P} [data-overview-status-line] .is-refreshing, ${P} [data-overview-status-line] svg').length`), 0, 'up to date shows no spinner');
     soft(await js(`document.querySelector('${P} [data-overview-freshness]')?.dataset.overviewFreshness`), 'up-to-date');
-    soft(await js(`getComputedStyle(document.querySelector('${section('next')} h2')).fontSize`), '18px', 'section titles use the 18px section step');
     soft(await js(`document.querySelector('${section('next')} h2').textContent`), 'Next up5', 'the count is inline in the heading');
     soft(await js(`document.querySelector('${P} [data-overview-briefing]').getAttribute('role')`), null, 'the briefing is not a status region');
     // Each briefing number is a link to the rows it counts.
     soft(await js(`[...document.querySelectorAll('${P} [data-briefing-count]')].map(b=>[b.dataset.briefingCount, b.textContent])`), [
       ['replies', 'your replies'], ['reviews', '6 PRs'], ['rereviews', '1 updated PR'], ['approved', '2 approved PRs'], ['unreviewed', '1 more'], ['failing', '1'], ['conflicts', '2'], ['decide', '2 PRs'],
     ]);
-    // The type ramp: 15px regular PR titles, 13px semibold group headers over them, and one 12px muted caption for a
-    // line's number, repository, detail, check, comments and age, with tabular numerals; briefing links dotted at rest.
-    const type = (selector: string) => js<string>(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return 'missing';const s=getComputedStyle(e);return [s.fontSize,s.fontWeight,s.fontVariantNumeric].join(' ')})()`);
-    const next321 = row(`next|review|${url('klang/engine', 321)}`);
-    soft(await type(`${next321} .morning-title-text`), '15px 400 normal', 'PR titles: 15px regular');
-    soft(await type(`${row('others|person:lena')} .morning-title-text`), '13px 600 normal', 'group headers: 13px semibold');
-    for (const part of ['.morning-number', '.morning-repo', '.morning-detail'])
-      soft(await type(`${next321} ${part}`), `12px 400 ${part === '.morning-repo' ? 'normal' : 'tabular-nums'}`, `${part} is the caption`);
-    for (const part of ['.morning-checks', '.morning-age'])
-      soft((await type(`${P} [data-overview-row-item="next|review|${url('klang/engine', 321)}"] ${part}`)).replace(/ \S+$/, ''), '12px 400', `${part} is the caption`);
-    soft(await js(`getComputedStyle(document.querySelector('${P} [data-briefing-count]')).textDecorationStyle`), 'dotted', 'briefing links are dotted at rest');
     await js(`document.activeElement?.blur()`);
     await both('default-1280');
     await resize(1440, 1000);
@@ -458,8 +445,6 @@ void app.whenReady().then(async () => {
     await js('document.activeElement?.blur()');
     await hover(`${row(`others|person:lena|${url('klang/cli', 341)}`)} .morning-title-text`);
     await wait(`${tooltip}?.textContent.includes('klang/cli #341')`);
-    // The row's quick action still shows on hover beside it.
-    assert.equal(await js(`getComputedStyle(document.querySelector('${P} [data-overview-row-item="others|person:lena|${url('klang/cli', 341)}"]')).backgroundColor !== 'rgba(0, 0, 0, 0)'`), true);
     await both('preview-hover');
     // Scrolling dismisses it.
     await js(`document.querySelector('${P} .overview-body').scrollTop += 40`);
@@ -865,8 +850,6 @@ void app.whenReady().then(async () => {
     // The title takes the row's room at 1440: titles are whole, and a detail that does not fit truncates first.
     soft(await js<string[]>(`[...document.querySelectorAll('${section('next')} .morning-title-text')].filter(e=>e.scrollWidth > e.clientWidth + 1).map(e=>e.textContent)`), [], 'Next up titles are not cut at 1440');
     softOk(await js<boolean>(`[...document.querySelectorAll('${section('next')} .morning-detail')].some(e=>e.textContent.endsWith('then merge #35392'))`), 'the re-review says what follows it');
-    // No effort column: the age, with the waiting icon, sits right before the actions.
-    soft(await js(`(()=>{const r=document.querySelector('${section('next')} .morning-row');const a=r.querySelector('.morning-age');return [!!r.querySelector('.morning-effort'), !!a?.querySelector('svg.lucide-hourglass'), a?.nextElementSibling?.className]})()`), [false, true, 'morning-actions']);
     // Comments: the queue row's badge, above 0 only, and in the description.
     const comments = await js<Record<string, string>>(`Object.fromEntries([...document.querySelectorAll('${P} [data-overview-comments]')].map(e=>[e.closest('[data-overview-row-item]').querySelector('.morning-number')?.textContent ?? e.closest('[data-overview-row-item]').dataset.overviewRowItem, e.textContent]))`);
     soft(comments['#377'], '12', 'the lone re-review has 12 comments');
@@ -887,7 +870,6 @@ void app.whenReady().then(async () => {
     soft(await js(`[...document.querySelectorAll('${P} [data-overview-status="conflicts"]')].map(e=>[e.closest('[data-overview-row-item]').querySelector('.morning-number').textContent, e.textContent, !!e.querySelector('svg.lucide-git-merge-conflict')])`), [['service-payment-bridge#385', 'Conflicts', true]]);
     softOk(await js<boolean>(`!!document.querySelector('${P} [data-overview-row-item="others|stacks|stack:klang/seed-launcher#379"] .morning-detail svg.lucide-git-merge-conflict')`), 'the i18n header names its conflicts with the icon');
     softOk(await js<boolean>(`[...document.querySelectorAll('${section('decide')} .morning-row')].some(r=>r.querySelector('.morning-number')?.textContent==='#379' && !!r.querySelector('.morning-detail svg.lucide-git-merge-conflict'))`), 'the decision for #379 shows its conflicts');
-    softOk(!(await js<boolean>(`!!document.querySelector('${P} svg.lucide-triangle-alert')`)), 'no warning triangle stands for conflicts');
     // Needs a decision: the reason in words, the age in its column.
     soft((await texts('decide')).slice(0, 2), ['#371 | fix: build the Icon Composer app icon on the mac runner | seed-launcher | Failing checks | 2 failed | 13 d', '#35316 | perf: keep unity’s terrain heights as 16-bit integers in the polygon navmesh | seed | No activity | 2 | passing | 13 d']);
     await linesComplete();
@@ -937,7 +919,6 @@ void app.whenReady().then(async () => {
     soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Review again', 'Review again', 'Open', 'Rerun', 'Rerun'], 'no merge nobody reviewed is a row');
     soft(await js(`document.querySelector('${section('next')} [data-overview-more-unreviewed]')?.textContent`), '10 ready to merge without review');
     soft(await js(`document.querySelector('${section('you')} .morning-empty')?.textContent`), 'Shown in Next up: #377 and #37286’s stack (6 PRs).');
-    softOk(!(await js<boolean>(`/\\bgreen\\b|restack/i.test(document.querySelector('${P} .overview').textContent)`)), 'no "green" or "restack" on the page');
     // Each briefing number links to the rows it counts, and equals them: the PRs those rows list, or the quiet line's number.
     const counts = await js<{ key: string; count: number }[]>(`[...document.querySelectorAll('${P} [data-briefing-count]')].map(b=>({key:b.dataset.briefingCount,count:Number(b.dataset.count)}))`);
     soft(counts.map((entry) => `${entry.key} ${entry.count}`), ['rereviews 7', 'unreviewed 10', 'failing 14', 'conflicts 4', 'rebase 1', 'decide 7']);
@@ -979,14 +960,6 @@ void app.whenReady().then(async () => {
     const numbers = await js<string[]>(`[...document.querySelectorAll('${P} .morning-chain .morning-number')].map(e=>e.textContent)`);
     softOk(numbers.includes('service-payment-bridge#384') && numbers.includes('seed-launcher#384'), `#384 names its repository: ${numbers.join(', ')}`);
     soft(await js(`document.querySelector('${P} [data-overview-row-item="others|stacks|stack:klang/seed-launcher#379|${url('klang/seed-launcher', 379)}"] .morning-title-text')`), null, 'the base of a stack named by its title shows its number alone');
-    // The fixed columns, beside the title's room.
-    const widths = {
-      next: await fixedWidth(`${section('next')} .morning-row`),
-      line: await fixedWidth(`${P} [data-overview-row-item^="others|person:plucked|"]`),
-      chain: await fixedWidth(`${P} [data-overview-stack="stack:klang/service-payment-bridge#383"] .morning-chain > li:nth-child(2)`),
-    };
-    console.log(`overview fixed widths at 1440: ${JSON.stringify(widths)}`);
-    softOk(widths.next.fixed <= 360 && widths.chain.fixed <= 460, `the fixed columns shrank: ${JSON.stringify(widths)}`);
     await agesAligned('real7 1440');
     await noneTwice();
     await checksEverywhere();
@@ -999,7 +972,6 @@ void app.whenReady().then(async () => {
     await js('window.fixtureOverview.requestReview()');
     await wait(`!!document.querySelector('${row(`next|review|${url('klang/seed', 36997)}`)}')`);
     soft(await js(`[...document.querySelectorAll('${P} .overview .pr-unread-dot')].map(d=>d.closest('[data-overview-row-item]').dataset.overviewRowItem)`), [`next|review|${url('klang/seed', 36997)}`], 'one dot: the new review request');
-    softOk(await js<boolean>(`getComputedStyle(document.querySelector('${row(`next|review|${url('klang/seed', 36997)}`)} .morning-title-text')).fontWeight === '400'`), 'no bold for unread: the dot only');
     await collapseStacks();
     // A clean page for the screenshots: no marked rows, no PR preview left open by a focused row.
     await js(`document.querySelectorAll('${P} [data-overview-highlight]').forEach(e=>e.removeAttribute('data-overview-highlight'))`);

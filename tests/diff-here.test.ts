@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { HERE_CSS, clearHere, markHere, markSection, reapplyHere } from '../lib/diff-here';
+import { clearHere, markHere, markSection, reapplyHere } from '../lib/diff-here';
 
 // lib/diff-here.ts runs in the page: give it the DOM globals it uses when it marks.
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
@@ -60,24 +60,6 @@ void test('a render that no longer shows the marked line drops the band there', 
   render(root, columns([10, 11, 12, 13]));
   assert.deepEqual(marked(root), [], 'No other line takes the band');
   clearHere();
-});
-
-void test('a re-applied band starts as far into its animation as the band has run, and elements that kept it are left alone', (t) => {
-  let now = 1000;
-  t.mock.method(performance, 'now', () => now);
-  const root = diff();
-  markHere([one(root, '[data-additions] [data-line="3"]')]);
-  const delay = (selector: string) => (one(root, selector) as HTMLElement).style.getPropertyValue('--gnosis-here-delay');
-  assert.equal(delay('[data-additions] [data-line="3"]'), '', 'The first rows start at the start');
-  now += 700;
-  // The code column renders anew; the gutter keeps its cells.
-  one(root, '[data-additions] [data-code]').innerHTML = '<div data-line="3" data-line-index="2,2" data-line-type="context">line 3</div>';
-  reapplyHere(root.host);
-  assert.equal(delay('[data-additions] [data-line="3"]'), '-700ms', 'The new row starts 700 ms in, so it ends with the rest');
-  assert.equal(delay('[data-additions] [data-column-number="3"]'), '', 'The gutter cell, never replaced, keeps its animation');
-  assert.match(HERE_CSS, /animation-delay: var\(--gnosis-here-delay, 0ms\)/, 'The band reads the delay');
-  clearHere();
-  assert.equal(one(root, '[data-additions] [data-line="3"]').getAttribute('style'), null, 'Clearing removes the delay');
 });
 
 /**

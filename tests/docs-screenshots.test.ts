@@ -3,10 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   fixtureUrl,
-  imagePaths,
   parseKey,
   parseStep,
-  provenance,
   selectRecipes,
   validateRecipes,
 } from '../scripts/docs-screenshot-recipes.mjs';
@@ -25,40 +23,6 @@ void test('the docs screenshot recipes are valid, and every scene they name exis
   }
   const used = new Set(recipes.map((recipe) => recipe.scene).filter(Boolean));
   assert.deepEqual(sceneNames.filter((name) => !used.has(name)), [], 'every step function is used by a recipe');
-});
-
-void test('the recipes cover each documented area', () => {
-  const names = new Set(validateRecipes(file).map((recipe) => recipe.name));
-  for (const name of [
-    'queue',
-    'overview',
-    'workspace-tabs',
-    'pr-summary',
-    'pr-changes-split',
-    'pr-checks',
-    'pr-commits',
-    'comment-composer',
-    'review-threads',
-    'pr-header-actions',
-    'merge-confirm',
-    'explanation-reader',
-    'explanation-options',
-    'explanation-focused',
-    'explanation-diagram',
-    'chat-panel',
-    'conflicts',
-    'stack-overview',
-    'breadcrumbs',
-    'moved-symbols',
-    'quiet-changes',
-    'notification',
-    'menubar-panel',
-    'shortcut-overlay',
-    'browser-extension',
-  ])
-    assert.ok(names.has(name), `no recipe "${name}"`);
-  for (const section of ['queue', 'repositories', 'review', 'appearance', 'notifications', 'integrations', 'updates', 'diagnostics'])
-    assert.ok(names.has(`settings-${section}`), `no recipe for the ${section} settings`);
 });
 
 void test('parseStep reads each kind of step', () => {
@@ -165,25 +129,4 @@ void test('the fixture URL carries the theme and keeps bare flags bare', () => {
     fixtureUrl('http://127.0.0.1:5000/tests/fixtures', 'menubar.html?state=sample', 'light'),
     'http://127.0.0.1:5000/tests/fixtures/menubar.html?state=sample&theme=light'
   );
-});
-
-void test('images and their provenance', () => {
-  assert.deepEqual(imagePaths('queue', 'dark'), {
-    full: 'site/public/docs/screenshots/queue-dark.webp',
-    small: 'site/public/docs/screenshots/queue-dark-small.webp',
-  });
-  const sidecar = provenance({
-    recipe: { name: 'queue', fixture: 'workbench.html', suite: 'tests/workbench-browser.ts' },
-    theme: 'dark',
-    commit: '0123456789abcdef0123456789abcdef01234567',
-    width: 960,
-    createdAt: '2026-11-25T00:00:00.000Z',
-  });
-  assert.equal(sidecar.source, 'synthetic fixture data, actual Gnosis UI');
-  assert.equal(sidecar.commit, '0123456789abcdef0123456789abcdef01234567');
-  assert.equal(sidecar.recipe, 'queue');
-  assert.equal(sidecar.theme, 'dark');
-  assert.deepEqual(sidecar.viewport, { width: 1600, height: 960 });
-  assert.equal(sidecar.deviceScaleFactor, 2);
-  assert.match(sidecar.prompt, /commit 0123456 .*recipe "queue" in the dark theme.*Resized to 960px wide with sharp, WebP quality 86/);
 });

@@ -139,8 +139,8 @@ void test('the Markdown explains how each comment was reviewed', () => {
     comment(briefPin(stack, prSnapshot(first), file), { side: 'LEFT', line: 4 }),
   ]);
   assert.match(markdown, /## How I reviewed this/);
-  assert.match(markdown, /\*\*Combined stack\*\* \(1 comment\)\. I read the whole stack as one diff/);
-  assert.match(markdown, /\*\*By PR\*\* \(1 comment\)\. I read this stack one PR at a time/);
+  assert.match(markdown, /\*\*Combined stack\*\* \(1 comment\)/);
+  assert.match(markdown, /\*\*By PR\*\* \(1 comment\)/);
   assert.doesNotMatch(markdown, /\*\*Single PR\*\*/, 'Views that were not used are not explained');
   assert.match(markdown, /1\. #1 Change 1: `branch-1` into `main`\n2\. #2 Change 2: `branch-2` into `branch-1`/);
   assert.match(markdown, /### Combined stack: into `main` through #2/);
@@ -151,13 +151,13 @@ void test('the Markdown explains how each comment was reviewed', () => {
   assert.match(markdown, /> First line\n>\n> Second line/);
   assert.match(markdown, /### By PR: #1 Change 1/);
   assert.match(markdown, /#### 2\. `src\/a\.ts`, old line 4/);
-  assert.match(markdown, /Only the quoted text \(`>`\) is from me/);
+  assert.match(markdown, /Only the quoted text/, 'The brief says which text is the reviewer’s own');
 });
 
 void test('a single PR brief explains that view and has no stack list', () => {
   const markdown = agentBriefMarkdown(single, [comment(briefPin(single, prSnapshot(second), file))]);
   assert.match(markdown, /I reviewed this PR in Gnosis/);
-  assert.match(markdown, /\*\*Single PR\*\* \(1 comment\)\. I read this PR on its own/);
+  assert.match(markdown, /\*\*Single PR\*\* \(1 comment\)/);
   assert.match(markdown, /### Single PR: #2 Change 2/);
   assert.doesNotMatch(markdown, /\*\*Stack:\*\*/);
 });
@@ -173,7 +173,7 @@ void test('repository text cannot break out of its formatting', () => {
 void test('a brief says when the PR has moved since the comments were written', () => {
   const pin = briefPin(single, prSnapshot(second), file);
   const moved: ReviewSubject = { ...single, members: [{ ...second, headSha: 'c'.repeat(40) }] };
-  assert.match(agentBriefMarkdown(moved, [comment(pin)]), /This PR has moved to `ccccccc` since I wrote these comments/);
+  assert.match(agentBriefMarkdown(moved, [comment(pin)]), /moved to `ccccccc`/);
   assert.doesNotMatch(agentBriefMarkdown(single, [comment(pin)]), /has moved to/);
 });
 

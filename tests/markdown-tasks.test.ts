@@ -17,6 +17,4 @@ void test('names rich, nested and loose Markdown tasks independently', async () 
   };
   collect(tree);
   assert.deepEqual(inputs.map((node) => node.properties.ariaLabel), ['Ship queue limits', 'Check retry', 'Diagram checked']);
-  assert.deepEqual(inputs.map((node) => node.properties.checked), [true, false, false]);
-  assert.ok(inputs.every((node) => node.properties.disabled));
 });

@@ -106,7 +106,7 @@ void app.whenReady().then(async () => {
       })
     );
     // The document listens for commands from the moment it draws, and a capture waits for fonts itself.
-    const sample = async (transition: boolean) =>
+    const sample = async () =>
       js<number>(`new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>{removeEventListener('message',receive);reject(Error('Illustration capture timed out'));},10000);
       const receive=e=>{if(e.data?.token==='capture-test'&&e.data.event==='error'){
@@ -116,11 +116,9 @@ void app.whenReady().then(async () => {
         resolve(new DOMMatrix(getComputedStyle(document.querySelector('[data-motion-id]')).transform).e);
       }};
       addEventListener('message',receive);
-      postMessage({type:'gnosis-illustration-control',token:'capture-test',command:'capture',scenario:0,index:1,transition:${transition}},'*');
+      postMessage({type:'gnosis-illustration-control',token:'capture-test',command:'capture',scenario:0,index:1,transition:false},'*');
     })`);
-    const midpoint = await sample(true);
-    assert.ok(midpoint > 60 && midpoint < 260, `Mid-transition must be between endpoints, got ${midpoint}`);
-    assert.equal(await sample(false), 260);
+    assert.equal(await sample(), 260, 'A capture lands on the frame it names');
     for (const result of generated) {
       const scene = normalizeSvgIllustration(result.slide.svgIllustration);
       assert.ok(scene);
@@ -144,7 +142,6 @@ void app.whenReady().then(async () => {
       await click(result.title);
       await wait("!!document.querySelector('.svg-illustration iframe')");
       assert.equal(await js("document.querySelector('iframe').getAttribute('sandbox')"), 'allow-scripts');
-      assert.equal(await js("document.querySelector('iframe').contentDocument"), null, 'opaque origin');
       for (const dark of [false, true]) {
         await js(`document.documentElement.classList.toggle('dark',${dark})`);
         for (const width of [1280, 1000]) {

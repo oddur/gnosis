@@ -1,5 +1,4 @@
 import { DIFF_LAYOUT_KEYS, loadWorkbenchPage, waitDiffLayout, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
-import { assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { scopeAfter, scopeBefore } from './fixtures/syntax-scope';
@@ -209,8 +208,6 @@ void app.whenReady().then(async () => {
     await handled();
     await waitSettled(win.webContents, 'changes-jump');
     await wait(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length>0`, 60);
-    // When the mark was first seen: it shows for HERE_MS (2 s), and the band's end is checked against that below.
-    const markedAt = Date.now();
     const after = await jumpState(root, text);
     console.log(`${surface}: ${label}`, JSON.stringify({ before: { ...before, crumbs: undefined }, after: { ...after, crumbs: undefined } }));
     assert.ok(after.line !== null && after.bottom !== null && Math.abs(after.line - after.bottom) <= 2, `${surface}: the definition's first line sits right under the pinned header`);
@@ -241,11 +238,8 @@ void app.whenReady().then(async () => {
       [['line', still ? 'none' : 'gnosis-here-band', true, ...(still ? ['rgba(47, 85, 212, 0.22)'] : [])]],
       `${surface}: where the jump landed is marked here${still ? ', still under reduced motion' : ''}`
     );
-    // The band lasts 2 s: wait for it to end rather than sleep past it, and check it ended about then.
+    // The band lasts 2 s: wait for it to end rather than sleep past it.
     await wait(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length===0`, 200);
-    const shownFor = Date.now() - markedAt;
-    // It shows for HERE_MS (2 s); how long after it was seen it ended is reported, not asserted on milliseconds.
-    assertPerf(`${surface}: the band ends after it shows`, shownFor, perfBudget(3500));
     const done = await jumpState(root, text);
     assert.equal(await js<number>(`window.deepAll('[data-here]',document.querySelector(${JSON.stringify(root)})).length`), 0, `${surface}: the band ends`);
     assert.equal(done.line, after.line, `${surface}: the flash moved nothing`);

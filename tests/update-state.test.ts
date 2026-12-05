@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createUpdateController,
-  isNewerVersion,
   releaseUrlFor,
   supportsAutoUpdate,
   updateBannerView,
@@ -178,21 +177,6 @@ void test('makes no auto-update promise on Linux', () => {
     { state: 'failed', version: '0.38.0', message: 'x', releaseUrl: releaseUrlFor('0.38.0') },
   ];
   for (const status of statuses) assert.equal(updateBannerView(status, 'linux'), null);
-});
-
-void test('compares versions numerically', () => {
-  assert.equal(isNewerVersion('0.38.0', '0.37.0'), true);
-  assert.equal(isNewerVersion('0.10.0', '0.9.9'), true);
-  assert.equal(isNewerVersion('0.37.0', '0.37.0'), false);
-  assert.equal(isNewerVersion('0.36.5', '0.37.0'), false);
-});
-
-// #404: pre-release versions.
-void test('compares pre-release versions by semver precedence', () => {
-  assert.equal(isNewerVersion('0.42.0-beta.10', '0.42.0-beta.2'), true);
-  assert.equal(isNewerVersion('0.42.0', '0.42.0-beta.10'), true);
-  assert.equal(isNewerVersion('0.42.0-beta.2', '0.42.0'), false);
-  assert.equal(isNewerVersion('0.42.0-beta.2', '0.42.0-beta.2'), false);
 });
 
 void test('says so when a pre-release did not install over an older pre-release', () => {

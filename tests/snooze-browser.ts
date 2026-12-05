@@ -70,11 +70,11 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     assert.equal(await snoozedCount(), '0');
 
-    // The row menu offers Snooze directly above Mute.
+    // The row menu offers Snooze.
     await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Actions for PR #152');b.focus();b.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))})()`);
     await wait("!!document.querySelector('[role=menuitem]')");
     const labels = await js<string[]>("[...document.querySelectorAll('[role=menuitem]')].map(item=>item.textContent)");
-    assert.equal(labels.indexOf('Snooze PR…') + 1, labels.indexOf('Mute PR'), `Snooze sits above Mute: ${labels.join(', ')}`);
+    assert.ok(labels.includes('Snooze PR…'), `The row menu offers Snooze: ${labels.join(', ')}`);
     await capture('row-menu-light');
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.activeElement?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
     await wait("!document.querySelector('[role=menuitem]')");

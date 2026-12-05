@@ -302,7 +302,7 @@ void app.whenReady().then(async () => {
       const [wrapped, height] = await steady<[string[], number]>(`[${wrappedChildren(changesBar)},Math.round(${changesBar}.getBoundingClientRect().height)]`);
       wideText[contentWidth] = { height, wrapped };
       await capture('changes-wider-text');
-      expect('Changes toolbar with wider text', !wrapped.length && height === 49, { height, wrapped });
+      expect('Changes toolbar with wider text', !wrapped.length, { height, wrapped });
     }
     width = 1280;
     record('changes toolbar with wider text', wideText);

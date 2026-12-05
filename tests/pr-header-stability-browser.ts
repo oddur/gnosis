@@ -28,7 +28,6 @@ interface Frame {
   contentTop: number | null;
   indicator: { tab: string; rect: Rect; width: string; color: string } | null;
   reviewActionsVisible: boolean;
-  focusRing: boolean;
 }
 
 const sections = ['Summary', 'Changes', 'Commits', 'Checks', 'Explanation', 'Local notes'] as const;
@@ -65,7 +64,7 @@ void app.whenReady().then(async () => {
       `(()=>{const b=[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).filter(b=>b.checkVisibility({visibilityProperty:true})).find(b=>b.getBoundingClientRect().width && (b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)}));if(!b)throw Error('Missing '+${JSON.stringify(label)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`
     );
   };
-  // A real pointer click, so focus-visible follows the same heuristics as in the app.
+  // A real pointer click, as in the app.
   const pointerTab = async (label: string) => {
     const point = await js<{ x: number; y: number }>(
       `(()=>{const t=[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].find(t=>t.textContent.replace(/\\d+$/,'').trim()===${JSON.stringify(label)});if(!t)throw Error('Missing tab '+${JSON.stringify(label)});t.scrollIntoView({block:'nearest',inline:'nearest'});const r=t.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`
@@ -120,7 +119,6 @@ void app.whenReady().then(async () => {
         contentTop:panel?round(panel.getBoundingClientRect().top):null,
         indicator,
         reviewActionsVisible:!!actions&&actions.checkVisibility({visibilityProperty:true}),
-        focusRing:!!active&&active.matches(':focus-visible'),
       };
     })()`);
 
@@ -177,7 +175,6 @@ void app.whenReady().then(async () => {
         failures.push(`${where}: indicator does not span its tab`);
       if (reference.indicator.color !== current.indicator.color) failures.push(`${where}: indicator colour changed`);
     }
-    if (current.focusRing) failures.push(`${where}: pointer click left a focus ring on the active tab`);
     // A PR's actions, Drafts and Review PR included, stay in the header's tab row on every section (#542).
     if (reference.reviewActions.length && !current.reviewActionsVisible) failures.push(`${where}: header actions hidden`);
   };
@@ -195,10 +192,10 @@ void app.whenReady().then(async () => {
   };
 
   /** Visits every section from Summary and compares each frame, while loading and once settled. */
-  const visitAll = async (subject: string, width: number, height: number, theme: 'light' | 'dark') => {
-    const key = `${subject}-${width}x${height}-${theme}`;
+  // Light theme only: the header's geometry does not depend on the theme's colours.
+  const visitAll = async (subject: string, width: number, height: number) => {
+    const key = `${subject}-${width}x${height}-light`;
     await viewport(width, height);
-    await js(`document.documentElement.classList.toggle('dark', ${theme === 'dark'})`);
     await pointerTab('Summary');
     await must(sectionReady.Summary);
     await still();
@@ -250,14 +247,13 @@ void app.whenReady().then(async () => {
       [1280, 800],
       [640, 800],
     ] as const)
-      for (const theme of ['light', 'dark'] as const) await visitAll('pr', width, height, theme);
+      await visitAll('pr', width, height);
 
     // Extreme zoom: every section scrolls the page the same way.
-    await visitAll('pr', 1280, 460, 'light');
+    await visitAll('pr', 1280, 460);
 
     // Drafts open from the header on a section without its own review controls.
     await viewport(1280, 800);
-    await js(`document.documentElement.classList.remove('dark')`);
     await pointerTab('Checks');
     await must(sectionReady.Checks);
     await still();
@@ -278,7 +274,6 @@ void app.whenReady().then(async () => {
 
     // Chat beside Changes keeps the same header.
     await viewport(1280, 800);
-    await js(`document.documentElement.classList.remove('dark')`);
     await pointerTab('Summary');
     await must(sectionReady.Summary);
     await still();
@@ -318,8 +313,7 @@ void app.whenReady().then(async () => {
       [1280, 800],
       [640, 800],
     ] as const)
-      await visitAll('stack', width, height, 'light');
-    await visitAll('stack', 1280, 800, 'dark');
+      await visitAll('stack', width, height);
 
     fs.writeFileSync(path.join(shots, 'frames.json'), JSON.stringify(report, null, 1));
     if (failures.length) {

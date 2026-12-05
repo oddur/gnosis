@@ -65,15 +65,11 @@ void app.whenReady().then(async () => {
     const toggle = "document.querySelector('[role=switch][aria-label=\"Preload likely next pages\"]')";
     const queueToggle = "document.querySelector('[role=switch][aria-label=\"Prepare the top of the queue\"]')";
     const chip = (label: string) => `[...${section}.querySelectorAll('[role=group] button')].find(b=>b.textContent==='${label}')`;
-    assert.equal(await js(`${toggle}?.closest('section')===${section}`), true, 'The existing switch moved here');
     assert.equal(await js(`${toggle}?.getAttribute('aria-checked')`), 'true');
     assert.equal(await js(`${queueToggle}?.getAttribute('aria-checked')`), 'true');
-    assert.match(await js<string>(`${toggle}.closest('.settings-row').textContent`), /Prepares the tabs of an opened PR and anything you point at/);
-    assert.match(await js<string>(`${queueToggle}.closest('.settings-row').textContent`), /PRs near the top of the queue/);
     assert.deepEqual(await js(`[...${section}.querySelectorAll('[role=group] button')].map(b=>[b.textContent,b.getAttribute('aria-pressed')])`),
       [['Light', 'false'], ['Normal', 'true'], ['Eager', 'false']]);
     assert.equal(await js("document.querySelector('[role=group][aria-labelledby=preload-amount-label]').getAttribute('aria-describedby')"), 'preload-amount-description');
-    assert.match(await js<string>("document.querySelector('#preload-amount-description').textContent"), /three files, the workflow graph and failing check details/);
     assert.match(await js<string>("document.querySelector('#preload-budget').textContent"), /6% of the hourly limit \(default\)/);
     await wait("document.querySelector('[data-testid=preload-spend]').textContent.includes('42 of 300 requests')");
     assert.match(await js<string>("document.querySelector('[data-testid=preload-spend]').textContent"), /^This hour: 42 of 300 requests · 7 of 300 GraphQL points$/);
@@ -100,7 +96,6 @@ void app.whenReady().then(async () => {
     await press('Enter');
     await wait(`${chip('Eager')}.getAttribute('aria-pressed')==='true'`);
     assert.equal(await js(`${chip('Normal')}.getAttribute('aria-pressed')`), 'false');
-    assert.match(await js<string>("document.querySelector('#preload-amount-description').textContent"), /six files, failing job logs/);
     await saved("p.preloadAmount === 'eager'");
     await js("document.querySelector('#preload-budget').focus()");
     // The first digit opens the list and moves focus to its search field; the next digit must go there.

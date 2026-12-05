@@ -27,20 +27,21 @@ void test('the cascade sentence names what the push settles, where it stops, and
     cascadeSentence(preview([pr(102, 'carried'), pr(103, 'clean', { merges: 2, review: true }), pr(104, 'merged')])),
     'Resolving #101 also settles #102, #103 and #104.'
   );
-  assert.equal(cascadePrLine(pr(103, 'merged')), '#103 · Merged and checked · No review needed');
+  // Each PR line names the PR and says whether it needs your review, never the other way round; the wording is free.
+  const needsReview = /Needs your review/;
+  const line = (p: CascadePr) => cascadePrLine(p);
+  assert.match(line(pr(103, 'merged')), /^#103 /);
+  assert.doesNotMatch(line(pr(103, 'merged')), needsReview);
+  assert.match(line(pr(102, 'carried')), needsReview);
+  assert.match(line(pr(104, 'clean', { merges: 1, review: true })), /1 merge commit[\s\S]*Needs your review/);
+  assert.match(line(pr(105, 'conflicts', { conflicts: 2 })), /2 new conflicts[\s\S]*Needs your review/);
+  assert.doesNotMatch(line(pr(106, 'waiting')), needsReview);
   // The decisive counts stay beside the sentence while the per-PR lines wait under a disclosure (#445 distill).
   assert.equal(
     cascadeReviewLine(preview([pr(102, 'carried'), pr(103, 'clean', { merges: 2, review: true }), pr(104, 'merged')])),
     '2 PRs need your review. 1 PR recreates its merge commits.'
   );
   assert.equal(cascadeReviewLine(preview([pr(102, 'merged'), pr(103, 'waiting', { review: true })])), 'No PR needs your review.');
-  assert.equal(cascadePrLine(pr(102, 'carried')), '#102 · Settled by your choices · Needs your review');
-  assert.equal(
-    cascadePrLine(pr(104, 'clean', { merges: 1, review: true })),
-    '#104 · Replays cleanly · Recreates 1 merge commit · Needs your review'
-  );
-  assert.equal(cascadePrLine(pr(105, 'conflicts', { conflicts: 2 })), '#105 · 2 new conflicts to check or decide · Needs your review');
-  assert.equal(cascadePrLine(pr(106, 'waiting')), '#106 · Checked after the PR below it');
 });
 
 const ID = 'a'.repeat(64);

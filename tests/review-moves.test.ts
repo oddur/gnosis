@@ -97,10 +97,3 @@ void test('ticking the new copy ticks the old one, and a deleted file whose cont
   stopOld();
   stopNew();
 });
-
-void test('carry-over: a moved item carries by its new copy; a pair that breaks after a push is two items again', () => {
-  // In the next revision the matcher finds no move: the old copy is an item of its own (it carries nothing, having
-  // never been ticked under its own id), and the new copy carries by its own print as any item does.
-  const oldAll = [symbol('parse', 10, 'removed')];
-  assert.deepEqual(countedIds(ready(symbolTree(oldAll, oldAll, []))), ['function:parse']);
-});

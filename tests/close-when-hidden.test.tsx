@@ -13,10 +13,12 @@ g.IS_REACT_ACT_ENVIRONMENT = true;
 
 let React: typeof ReactModule;
 let createRoot: typeof import('react-dom/client').createRoot;
+let createPortal: typeof import('react-dom').createPortal;
 let CloseWhenHidden: typeof import('../components/PrActionControls').CloseWhenHidden;
 before(async () => {
   React = await import('react');
   ({ createRoot } = await import('react-dom/client'));
+  ({ createPortal } = await import('react-dom'));
   ({ CloseWhenHidden } = await import('../components/PrActionControls'));
 });
 /**
@@ -25,7 +27,12 @@ before(async () => {
  */
 const afterQueuedMicrotasks = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
-/** A popover's content and its watcher, inside an Activity, as a PR workspace has them. */
+/**
+ * A popover's watcher inside an Activity, as a PR workspace has it, and its content in a portal on the body, as the
+ * real menu content is (DropdownMenu.Portal). The portal is rendered outside the Activity here: React 19.2 also hides
+ * host nodes inside a portal of a hidden Activity, so content inside it would read hidden even without the watcher.
+ * Outside it, only CloseWhenHidden hides the content, which is what the display check tests.
+ */
 function setup() {
   const container = document.createElement('div');
   document.body.append(container);
@@ -35,10 +42,12 @@ function setup() {
   const render = async (open: boolean, mode: 'visible' | 'hidden' = 'visible') => {
     React.act(() => {
       root.render(
-        <React.Activity mode={mode}>
-          <CloseWhenHidden open={open} onClose={() => closes.push(1)} content={content} />
-          {open && <div id="popup" ref={(node) => { content.current = node; }} />}
-        </React.Activity>
+        <>
+          <React.Activity mode={mode}>
+            <CloseWhenHidden open={open} onClose={() => closes.push(1)} content={content} />
+          </React.Activity>
+          {open && createPortal(<div id="popup" ref={(node) => { content.current = node; }} />, document.body)}
+        </>
       );
     });
     await afterQueuedMicrotasks();

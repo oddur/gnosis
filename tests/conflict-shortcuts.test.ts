@@ -54,9 +54,7 @@ void test('The legend names its glyphs for screen readers, and U says it undoes 
   assert.equal(hasGlyph('Ctrl ↵'), true);
   assert.equal(hasGlyph('j  k'), false);
   assert.match(conflictShortcuts().find((s) => s.keys === 'u')?.label ?? '', /right after A, that choice/);
-  assert.equal(conflictShortcuts().find((s) => s.keys === 'g')?.label, 'Turn on Review Merged-only files myself');
   // The Keep and Compare labels name the base branch, as the buttons do; the overlay says "the base branch".
-  assert.equal(conflictShortcuts('main').find((s) => s.keys === '1  2  3')?.label, 'Keep PR change / main’s change / both');
-  assert.equal(conflictShortcuts('main').find((s) => s.keys === 'v')?.label, 'Compare with PR, main or both');
+  for (const keys of ['1  2  3', 'v']) assert.match(conflictShortcuts('main').find((s) => s.keys === keys)?.label ?? '', /\bmain\b/);
   assert.match(conflictShortcuts().find((s) => s.keys === '1  2  3')?.label ?? '', /the base branch’s change/);
 });

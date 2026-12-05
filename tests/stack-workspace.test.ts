@@ -21,7 +21,6 @@ test('entering a PR keeps its own identity and retains its parent without inheri
 });
 test('queue filters identify member matches without removing stack context', () => {
   assert.deepEqual(matchingStackMembers(stack, { ...DEFAULT_QUEUE_FILTERS, author: 'bob' }), [members[1].url]);
-  assert.equal(stack.subject.members.length, 2);
 });
 test('exact PR search opens that PR within its stack', () => {
   const docs = queueDocuments({ items: [stack], remaining: 0, warnings: [] });

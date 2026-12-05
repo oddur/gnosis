@@ -27,8 +27,9 @@ void test('errors use plain copy and keep the raw output for Details', () => {
     "Error invoking remote method 'conflict-resolution': Error: Git could not complete this operation. ! [rejected] feature/retry (stale info)",
     ctx
   );
-  assert.equal(lease.title, 'Someone pushed to feature/retry after you started.');
-  assert.match(lease.body, /^Nothing was pushed\. Your resolutions are saved\./);
+  assert.match(lease.title, /feature\/retry/, 'The title names the branch someone pushed to');
+  assert.match(lease.body, /Nothing was pushed/);
+  assert.match(lease.body, /saved/);
   assert.equal(lease.recovery, 'load-latest');
   assert.match(lease.details ?? '', /stale info/);
   assert.equal(
@@ -51,9 +52,9 @@ void test('errors use plain copy and keep the raw output for Details', () => {
   const prepare = describeConflictError('Git could not complete this operation. fatal: bad object', {
     stage: 'prepare',
   });
-  assert.equal(prepare.title, 'Gnosis couldn’t prepare this merge.');
+  assert.match(prepare.title, /prepare/);
   assert.equal(prepare.recovery, 'retry');
-  assert.match(prepare.body, /Nothing was changed\. Try again\. If it fails again, merge on your computer\.$/);
+  assert.match(prepare.body, /Nothing was changed/);
   assert.equal(prepare.commands, undefined, 'No branches known: no commands');
   // With the PR's branches, a failed preparation says what to run instead (what happened, why, the next step).
   const local = describeConflictError('Git could not complete this operation. fatal: bad object', {
@@ -63,7 +64,7 @@ void test('errors use plain copy and keep the raw output for Details', () => {
     headBranch: 'feature/retry',
     baseBranch: 'main',
   });
-  assert.match(local.body, /in a clone of klang\/engine, run these commands\.$/);
+  assert.match(local.body, /klang\/engine/, 'It names the repository to run the commands in');
   assert.equal(local.commands, "git switch -- 'feature/retry'\ngit pull\ngit fetch -- origin 'main'\ngit merge -- 'origin/main'");
   // A busy PR or GitHub still reading the revisions passes on its own: no local merge offered.
   const branches = { headRepo: 'klang/engine', baseRepo: 'klang/engine', headBranch: 'feature/retry', baseBranch: 'main' };
@@ -87,7 +88,7 @@ void test('errors use plain copy and keep the raw output for Details', () => {
     SAVE_REFUSALS.left,
   ]) {
     const copy = describeConflictError(message, { stage: 'other' });
-    assert.equal(copy.title, 'This draft changed in another view.');
+    assert.match(copy.title, /another view/);
     assert.equal(copy.recovery, 'reload');
     assert.doesNotMatch(copy.body, /Reopen/);
   }
@@ -95,7 +96,7 @@ void test('errors use plain copy and keep the raw output for Details', () => {
   const pushed = describeConflictError(`Error invoking remote method 'conflict-resolution': Error: ${SAVE_REFUSALS.pushed}`, {
     stage: 'other',
   });
-  assert.equal(pushed.title, 'This PR’s resolution was pushed from another view.');
+  assert.match(pushed.title, /pushed/);
   assert.doesNotMatch(`${pushed.title} ${pushed.body}`, /[Nn]othing was pushed/);
 });
 
@@ -167,7 +168,7 @@ void test('an unreadable saved draft offers Start over; a failed save of a reada
   const copy = describeConflictError(`Error invoking remote method 'conflict-resolution': Error: ${UNREADABLE_DRAFT}`, {
     stage: 'other',
   });
-  assert.equal(`${copy.title} ${copy.body}`, 'This saved draft couldn’t be read. Start over to prepare the merge again.');
+  assert.match(`${copy.title} ${copy.body}`, /Start over/);
   assert.equal(copy.recovery, 'start-over');
   const saveFailed = describeConflictError(`Invalid saved state: conflict-draft:oddur:${'a'.repeat(64)}`, { stage: 'other' });
   assert.notEqual(saveFailed.recovery, 'start-over');
@@ -179,17 +180,12 @@ void test('saved work that isn’t available says the change wasn’t saved, and
   for (const stage of ['prepare', 'other'] as const) {
     // Closed after a quit that couldn't save: Keep open opens it again, so Try again can work.
     const closed = describe(SAVED_WORK_UNAVAILABLE, stage);
-    assert.equal(
-      `${closed.title} ${closed.body}`,
-      'Saved work isn’t available. Your last change wasn’t saved. Nothing was pushed. Try again, or restart Gnosis.'
-    );
+    assert.match(`${closed.title} ${closed.body}`, /wasn’t saved[\s\S]*Nothing was pushed[\s\S]*Try again/);
     assert.equal(closed.recovery, 'retry');
     // It couldn't open again: only a restart helps.
     const gone = describe(SAVED_WORK_NO_DISK, stage);
-    assert.equal(
-      `${gone.title} ${gone.body}`,
-      'Saved work isn’t available. Your last change wasn’t saved. Nothing was pushed. Free some disk space, then restart Gnosis.'
-    );
+    assert.match(`${gone.title} ${gone.body}`, /wasn’t saved[\s\S]*Nothing was pushed[\s\S]*disk space/);
+    assert.doesNotMatch(`${gone.title} ${gone.body}`, /Try again/, 'Trying again would fail the same way');
     assert.equal(gone.recovery, undefined, 'Trying again would fail the same way');
   }
 });

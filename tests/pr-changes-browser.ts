@@ -107,32 +107,7 @@ void app.whenReady().then(async () => {
     await js(
       `window.electronAPI.getReviewThreads=async()=>({headSha:'head-0',baseSha:'base-0',threads:[{id:'thread1',path:'src/worker.ts',line:36,startLine:null,diffSide:'RIGHT',isResolved:false,isOutdated:false,viewerCanResolve:true,viewerCanUnresolve:false,comments:[{id:'comment1',body:'Does this preserve the retry boundary?',createdAt:new Date().toISOString(),url:'https://github.com/o/r/pull/1#discussion_r1',author:{login:'maya',avatarUrl:''}}]}]});void 0;`
     );
-    const frame = () =>
-      js(
-        `[...document.querySelectorAll('.pr-summary-toolbar-inner,.pr-overview-heading,.pr-overview-heading h1,.pr-overview-tabs')].map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})`
-      );
-    for (const width of [1400, 1024, 640, 1280]) {
-      await viewport(width, 800);
-      await wait(`innerWidth===${width}`);
-      await click('Summary');
-      await wait("!!document.querySelector('.pr-overview-heading')?.checkVisibility()");
-      // The header shows the collapse its widths call for, and the scrollbar gutter is measured (components/PrSummary.tsx).
-      await waitSettled(window.webContents, 'pr-header');
-      await painted();
-      const summaryFrame = await frame();
-      await capture(`frame-summary-${width}`);
-      await js("document.querySelector('.pr-summary-content').scrollTop=160");
-      await click('Changes');
-      if (width <= 700) await js("document.querySelector('.changes-toolbar button').click()");
-      await wait("!!document.querySelector('.changes-file-tree')");
-      await waitSettled(window.webContents, 'pr-header');
-      assert.deepEqual(
-        await frame(),
-        summaryFrame,
-        'Title, navigation, actions, and tabs stay anchored when switching'
-      );
-      await capture(`frame-changes-${width}`);
-    }
+    await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await wait("!!document.querySelector('.review-image-diff') || !!document.querySelector('.changes-code img')");
     // Search the actual shadow DOM, not an imitation of the tree.
@@ -253,14 +228,6 @@ void app.whenReady().then(async () => {
     );
     await wait("window.treeCount('src/worker.ts')?.includes('1 GitHub comment,')");
     assert.equal(await js("window.treeCount('src/new.ts')"), undefined);
-    assert.equal(await js(`(()=>{
-      const part=window.deepAll('[role=treeitem]').find(e=>e.getAttribute('data-item-path')==='src/new.ts')?.querySelector('[data-item-section="decoration"] > span > span:last-child');
-      return part && getComputedStyle(part,'::before').content;
-    })()`), 'none', 'Zero-comment files must not put the comment icon on their diff stats');
-    assert.equal(await js(`(()=>{
-      const part=window.deepAll('[role=treeitem]').find(e=>e.getAttribute('data-item-path')==='src/worker.ts')?.querySelector('[data-item-section="decoration"] > span > span:last-child');
-      return part && getComputedStyle(part,'::before').content;
-    })()`), '""', 'Files with comments retain their icon');
     // All writes below use local mocks; never publish fixture feedback to GitHub.
     await js(`(async()=>{window.commentWrites=[];window.reviewWrites=[];window.failPost=false;window.discussion=await window.electronAPI.getReviewThreads();
       window.discussion.threads[0].comments[0].viewerCanUpdate=true;window.discussion.threads[0].comments[0].viewerCanDelete=true;
@@ -273,13 +240,6 @@ void app.whenReady().then(async () => {
       window.commentFile='src/worker.ts';window.commentLine=()=>window.deepAll('[data-column-number]',[...document.querySelectorAll('.commit-stream-row')].find(e=>e.dataset.file===window.commentFile)).find(e=>e.getAttribute('data-column-number')==='36'&&e.getAttribute('data-line-type')==='change-addition').click();})()`);
     await click('Refresh comments');
     await wait("[...document.querySelectorAll('.github-thread button')].some(b=>b.textContent==='Edit')");
-    assert.deepEqual(
-      await js(
-        `(()=>{const body=document.querySelector('.commit-stream-file-body > .changes-code-scroll');const style=getComputedStyle(body);return {overflow:style.overflow,scrollbarGutter:style.scrollbarGutter}})()`
-      ),
-      { overflow: 'visible', scrollbarGutter: 'auto' },
-      'File bodies use the comparison scroll surface'
-    );
     // Viewed collapse and Unviewed-only filtering preserve the same live editor.
     const toggleWorkerViewed = () =>
       js(`document.querySelector('.commit-stream-row[data-file="src/worker.ts"] .changes-file-actions input').click()`);

@@ -1,14 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  BRIEFING_MODEL_TIMEOUT_MS,
   PROVIDER_PAUSE_BACKOFF_MS,
   expiredProviderFailure,
   parseResetTime,
   providerPause,
   providerPauseNotice,
 } from '../lib/provider-limits';
-import { EFFORT_LEVELS } from '../lib/effort';
 
 // Saturday 15 November 2026, 10:00 local time.
 const now = new Date(2026, 10, 15, 10, 0).getTime();
@@ -70,11 +68,4 @@ void test('saved limit failures expire after their reset', () => {
   assert.equal(expiredProviderFailure('codex', codexToday, at(10, 15, 9, 0), now), false);
   assert.equal(expiredProviderFailure('codex', 'Briefing exceeded 90 seconds.', failedAt, now), false);
   assert.equal(expiredProviderFailure('codex', undefined, failedAt, now), false);
-});
-
-void test('model timeouts grow with effort and keep a ceiling', () => {
-  const values = EFFORT_LEVELS.map((effort) => BRIEFING_MODEL_TIMEOUT_MS[effort]);
-  assert.equal(values[0], 90_000);
-  assert.deepEqual([...values].sort((a, b) => a - b), values);
-  assert.ok(Math.max(...values) <= 300_000);
 });

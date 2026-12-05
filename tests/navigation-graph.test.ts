@@ -11,23 +11,20 @@ const executed = (input: Partial<typeof base>) =>
   prOpenPredictions({ ...base, ...input }).filter((p) => p.weight >= PREDICTION_THRESHOLD).map((p) => destinationKind(p.destination));
 
 void test('a PR with no checks reported predicts Changes only', () => {
-  assert.deepEqual(weights({}), {
-    'pr-tab:changes': 0.6, 'pr-tab:checks': 0.1, 'pr-tab:feedback': 0.1, 'pr-tab:explanation': 0, 'pr-tab:commits': 0.15,
-  });
   assert.deepEqual(executed({}), ['pr-tab:changes'], 'Weights below 0.2 are declared and measured, not run');
 });
 
 void test('failing checks, running checks, open threads, a needed response and a ready explanation raise their tabs', () => {
-  assert.equal(weights({ attention: 2 })['pr-tab:checks'], 0.5);
-  assert.equal(weights({ running: 1, checks: 1 })['pr-tab:checks'], 0.4);
-  assert.equal(weights({ unresolved: 3 })['pr-tab:feedback'], 0.5);
-  assert.equal(weights({ responseNeeded: true })['pr-tab:feedback'], 0.5);
-  assert.equal(weights({ explanationReady: true })['pr-tab:explanation'], 0.5);
+  const quiet = weights({});
+  assert.ok(weights({ attention: 2 })['pr-tab:checks'] > quiet['pr-tab:checks']);
+  assert.ok(weights({ running: 1, checks: 1 })['pr-tab:checks'] > quiet['pr-tab:checks']);
+  assert.ok(weights({ unresolved: 3 })['pr-tab:feedback'] > quiet['pr-tab:feedback']);
+  assert.ok(weights({ responseNeeded: true })['pr-tab:feedback'] > quiet['pr-tab:feedback']);
+  assert.ok(weights({ explanationReady: true })['pr-tab:explanation'] > quiet['pr-tab:explanation']);
   assert.deepEqual(executed({ attention: 1, responseNeeded: true }), ['pr-tab:changes', 'pr-tab:checks', 'pr-tab:feedback']);
 });
 
 void test('Checks is warmed whenever the PR has any checks, even when all passed', () => {
-  assert.equal(weights({ checks: 12 })['pr-tab:checks'], 0.35);
   assert.deepEqual(executed({ checks: 12 }), ['pr-tab:changes', 'pr-tab:checks']);
   assert.ok(weights({ checks: 12 })['pr-tab:checks'] >= PREDICTION_THRESHOLD);
 });

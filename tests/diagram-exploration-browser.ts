@@ -182,12 +182,6 @@ void app.whenReady().then(async () => {
       await wait("!!document.querySelector('.svg-illustration iframe')");
       await click(result.title);
       await wait("document.querySelectorAll('.gallery-source-token').length>10");
-      assert.ok(
-        (await js<number>(
-          "new Set([...document.querySelectorAll('.gallery-source-token')].map(n=>getComputedStyle(n).color)).size"
-        )) >= 3,
-        'Source uses syntax colors'
-      );
       await capture(result.id + '-inline-light');
       await click(scene.exploration ? 'Explore diagram' : 'Expand illustration');
       await wait("!!document.querySelector('[role=dialog] iframe')");

@@ -108,10 +108,6 @@ void app.whenReady().then(async () => {
     await wait(
       "/^Checked (just now|\\d+m ago)$/.test(document.querySelector('.readiness-popover .pr-freshness')?.textContent ?? '')"
     );
-    assert.equal(
-      await js("getComputedStyle(document.querySelector('.pr-freshness')).fontVariantNumeric"),
-      'tabular-nums'
-    );
     await advance(5 * 60_000);
     await wait("document.querySelector('.pr-freshness')?.textContent==='Checked 5m ago'");
     await capture('pr-header-aged');

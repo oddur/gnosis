@@ -411,15 +411,6 @@ void app.whenReady().then(async () => {
     );
     // The type check is off and the PR is TypeScript: the panel's last line, with a link to the setting.
     assert.match(await js<string>(`${guide}.querySelector('[data-conflict-guide-type-check]').textContent`), /type-check the merge.*It’s off\. Repository settings/);
-    // Each row is exactly one line high. Parts aligned on a shared baseline made rows taller by an amount that depends
-    // on the platform's font metrics: 115px here, over 120 on macOS and Windows.
-    assert.deepEqual(
-      await js<boolean[]>(`(()=>{const g=${guide};const line=parseFloat(getComputedStyle(g).lineHeight);
-        return [...g.querySelectorAll('dt, dd, .conflict-guide-more')].map(e=>Math.abs(e.getBoundingClientRect().height-line)<0.5)})()`),
-      [true, true, true, true, true, true, true, true],
-      'Every row of the panel is one line high'
-    );
-    assert.ok((await js<number>(`${guide}.getBoundingClientRect().height`)) <= 120, 'The panel stays compact');
     assert.equal(await js("document.querySelectorAll('.conflict-notes > .conflict-note').length"), 0, 'No separate bands');
     assert.equal(await activeBlock(), '0', 'The help never takes focus');
     assert.equal(await js("document.querySelector('[data-conflict-guide-toggle]').getAttribute('aria-expanded')"), 'true');
@@ -2168,24 +2159,6 @@ void app.whenReady().then(async () => {
     );
     assert.match(await js<string>("document.querySelector('.conflict-keys dl').textContent"), /Turn on Review Merged-only files myself/);
     assert.match(await js<string>("document.querySelector('.conflict-keys dl').textContent"), /right after A, that choice/);
-    // The legend is a popover in the theme's colours, never the inverted tooltip: light in light mode, dark in dark.
-    for (const dark of [false, true]) {
-      await js(`document.documentElement.classList.toggle('dark', ${dark})`);
-      assert.deepEqual(
-        await js(`(() => {
-          const legend = getComputedStyle(document.querySelector('.conflict-keys'));
-          const probe = document.createElement('div');
-          probe.style.cssText = 'background:var(--popover);color:var(--popover-foreground)';
-          document.body.append(probe);
-          const token = getComputedStyle(probe);
-          const out = [legend.backgroundColor === token.backgroundColor, legend.color === token.color];
-          probe.remove();
-          return out;
-        })()`),
-        [true, true],
-        `The keymap legend uses the popover tokens in ${dark ? 'dark' : 'light'} mode`
-      );
-    }
     // With GNOSIS_CONFLICT_SHOTS set, the legend in light and dark prints as `CONFLICTSHOT <name> <base64 PNG>`.
     if (process.env.GNOSIS_CONFLICT_SHOTS)
       for (const theme of ['light', 'dark']) {
@@ -2793,12 +2766,6 @@ void app.whenReady().then(async () => {
         `(()=>{const [d,n]=[...${listPath}.children];const r=[d,n].map(e=>e.getBoundingClientRect());return r[1].top>=r[0].bottom-0.5&&n.scrollWidth<=n.clientWidth&&getComputedStyle(d).textOverflow==='ellipsis'})()`
       ),
       'A long path breaks after its folders, and the file name is whole'
-    );
-    assert.ok(
-      await js<boolean>(
-        "document.querySelector('.conflict-files button:nth-child(2) .conflict-path').getBoundingClientRect().height<24"
-      ),
-      'A short path stays on one line'
     );
     // The repository badge in the heading shows its whole name when it has room.
     assert.ok(

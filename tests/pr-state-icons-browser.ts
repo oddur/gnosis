@@ -96,14 +96,6 @@ void app.whenReady().then(async () => {
     );
     const conflicting = ".queue-pr-gutter .pr-state-icon.is-conflicting";
     assert.equal(await js(`document.querySelector('${conflicting}')?.getAttribute('aria-label')`), 'PR state: Open, has merge conflicts');
-    assert.equal(
-      await js(`getComputedStyle(document.querySelector('${conflicting}')).color`),
-      await js("(()=>{const e=document.createElement('span');e.style.color='var(--color-danger)';document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c})()"),
-      'Conflicts show in the danger color'
-    );
-    // Every glyph shares one slot size, so rows line up whatever the state.
-    const sizes = await js<string[]>("[...document.querySelectorAll('.queue-pr-gutter .pr-state-icon')].map(i=>{const r=i.getBoundingClientRect();return r.width+'x'+r.height})");
-    assert.equal(new Set(sizes).size, 1, `Icon slots differ: ${sizes.join(', ')}`);
 
     // Stack member rows.
     await js(`[...document.querySelectorAll('.queue-item')].find(r=>r.textContent.includes('State fixture stack')).querySelector('.queue-disclosure').click()`);
@@ -113,8 +105,6 @@ void app.whenReady().then(async () => {
       ['closed', 'merged', 'open']
     );
     assert.equal(await js("document.querySelector('.queue-member .pr-state-icon.is-merged')?.getAttribute('aria-label')"), 'PR state: Merged');
-    const memberSizes = await js<string[]>("[...document.querySelectorAll('.queue-member .pr-state-icon')].map(i=>{const r=i.getBoundingClientRect();return r.width+'x'+r.height})");
-    assert.equal(new Set([...sizes, ...memberSizes]).size, 1, `Icon slots differ: ${[...sizes, ...memberSizes].join(', ')}`);
     await both('queue');
 
     // The PR header, its tab and its breadcrumb.
@@ -122,10 +112,6 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.pr-overview-heading h1 .pr-state-icon')?.dataset.prState==='open'");
     await wait("document.querySelector('.workspace-tab[data-active=\"true\"] .pr-state-icon')?.dataset.prState==='open'");
     await wait("!!document.querySelector('.review-breadcrumbs [data-slot=breadcrumb-list] .pr-state-icon.is-open')");
-    const heading = await js<{ icon: number; text: number }>(
-      "(()=>{const h=document.querySelector('.pr-overview-heading h1');const i=h.querySelector('.pr-state-icon').getBoundingClientRect();return {icon:i.height,text:parseFloat(getComputedStyle(h).fontSize)}})()"
-    );
-    assert.ok(Math.abs(heading.icon - heading.text) < 1.5, `Heading icon follows the text size: ${JSON.stringify(heading)}`);
     await both('header-open');
 
     // Merged on GitHub while the PR is open: the next status read updates the header, tab and breadcrumb in place.

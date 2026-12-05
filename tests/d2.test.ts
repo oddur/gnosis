@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { D2 } from '@d2lang/d2';
 import { normalizeD2Diagram, diagramFrameCaption, normalizeDiagramBrief } from '../lib/diagram-spec';
-import { D2_RECIPES } from '../lib/d2-recipes';
 import generated from './fixtures/d2-generated.json';
 import { prepareD2Source } from '../lib/d2-source';
 import { compileD2Source } from '../lib/d2-compile';
@@ -189,13 +188,10 @@ void test('repeated SVGs keep markers and styles scoped without rewriting labels
   assert.doesNotMatch(second, /a-long-one/);
 });
 
-void test('every prompt recipe compiles with TALA and renders all boards in both themes', async () => {
+void test('every saved diagram compiles with TALA and renders all boards in both themes', async () => {
   const d2 = new D2();
   try {
-    for (const recipe of [
-      ...D2_RECIPES,
-      ...generated.map((item) => ({ name: item.title, source: item.diagram.source })),
-    ]) {
+    for (const recipe of generated.map((item) => ({ name: item.title, source: item.diagram.source }))) {
       for (const dark of [false, true]) {
         const result = await d2.compile(prepareD2Source(recipe.source, dark), { layout: 'tala' });
         const boards = [result.diagram, ...(result.diagram.steps ?? []), ...(result.diagram.scenarios ?? [])];
@@ -208,7 +204,6 @@ void test('every prompt recipe compiles with TALA and renders all boards in both
             pad: 24,
             noXMLTag: true,
           });
-          assert.match(svg, /data-d2-version="v0\.9\.0"/, recipe.name);
           assert.match(svg, /viewBox="[-\d. ]+"/, recipe.name);
           for (const href of svg.matchAll(/(?:href|xlink:href)="([^"]+)"/g)) {
             assert.ok(href[1].startsWith('#') || href[1].startsWith('data:'), 'no remote image references');

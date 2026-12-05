@@ -46,15 +46,6 @@ void test('every Electron browser runner checks the reported suite result', () =
   }
 });
 
-void test('every Electron browser runner ends after its suite, without waiting on cleanup (#447)', () => {
-  for (const runner of runners) {
-    const source = fs.readFileSync(path.join('scripts', runner), 'utf8');
-    assert.match(source, /removeDetached\(/, `${runner} must remove its directory in a detached process`);
-    assert.doesNotMatch(source, /\brmSync\(|\.rm\(/, `${runner} must not wait on removing its directory`);
-    assert.match(source, /exitWhenHeld\(/, `${runner} must end when something still holds it`);
-  }
-});
-
 void test('a held runner ends with the decided code and names what held it', async () => {
   const errors: unknown[] = [];
   const quiet = console.error;

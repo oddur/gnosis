@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { diffGaps, revealSpan, revealedParts, type GapHunk, type GapReveals } from '../lib/diff-gaps';
-import { SCOPE_CONTEXT_BUDGET, SCOPE_JOIN_LINES, showScopePlan } from '../lib/show-scope';
+import { showScopePlan } from '../lib/show-scope';
 import type { DefinitionKind, SyntaxDefinition } from '../lib/syntax-scope';
 
 /** A 200-line file whose line n reads `line n`; each change rewrites one line, with three lines of context. */
@@ -41,11 +41,6 @@ function shownAfter(hunks: GapHunk[], after: SyntaxDefinition[]) {
   const parts = revealedParts(hunks, gaps, reveals, LINES);
   return parts.flatMap((part) => (part.kind === 'hunk' ? [[part.hunk.newStart, part.hunk.newStart + part.hunk.rows.filter((r) => r.type !== '-').length - 1]] : []));
 }
-
-void test('The budget is one named constant: 10 lines above and 10 below; hunks of one definition join across 20', () => {
-  assert.equal(SCOPE_CONTEXT_BUDGET, 10);
-  assert.equal(SCOPE_JOIN_LINES, 20);
-});
 
 void test('A function whose rest is within the budget above and below shows whole', () => {
   // The change at line 50 shows 47–53; save() is 40–62: 7 lines above, 9 below.
