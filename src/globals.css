@@ -276,20 +276,6 @@
   padding: 0.25rem 0 0.25rem 1.1rem;
 }
 
-.editorial-callout::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0.05rem;
-  bottom: 0.05rem;
-  width: 2px;
-  background: oklch(0.4 0.12 15 / 55%);
-}
-
-.dark .editorial-callout::before {
-  background: oklch(0.65 0.13 15 / 70%);
-}
-
 /* Education Mode notes: hairline muted-gray left rail so the aside
    reads as a margin note, not a call-to-action (claret is reserved
    for active affordances). Inner structure reuses .slide-meta and
@@ -1955,7 +1941,8 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .diff-gap-live { align-self:stretch; align-items:center; }
 .diff-gap-live button.diff-gap-crumb::after { inset:50% 0 auto; height:24px; translate:0 -50%; }
 /* A jump whose line is hidden lands on its gap's bar, which is marked "here" as a line is (lib/diff-here.ts): a band
-   in the code tier's blue under its text, with a bar on its left edge, that blooms, settles and fades. Nothing moves. */
+   in the code tier's blue under its text, ringed all round in --code-ring, that blooms, settles and fades. No bar on
+   its edge (DESIGN.md, No side-stripe indicators). Nothing moves. */
 .diff-gap[data-here] { isolation:isolate; }
 .diff-gap[data-here]:not([data-hunk-header]) { position:relative; }
 .diff-gap[data-here]::before {
@@ -1964,34 +1951,36 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 }
 .diff-gap[data-here=b]::before { animation-name:gnosis-here-bar-b; }
 @keyframes gnosis-here-bar {
-  0% { background-color:rgb(47 85 212 / 38%); box-shadow:inset 3px 0 0 var(--code-ring); animation-timing-function:cubic-bezier(0.33, 0, 0.2, 1); }
-  38%, 72% { background-color:rgb(47 85 212 / 22%); box-shadow:inset 3px 0 0 var(--code-ring); }
+  0% { background-color:rgb(47 85 212 / 38%); box-shadow:inset 0 0 0 1px var(--code-ring); animation-timing-function:cubic-bezier(0.33, 0, 0.2, 1); }
+  38%, 72% { background-color:rgb(47 85 212 / 22%); box-shadow:inset 0 0 0 1px var(--code-ring); }
   72% { animation-timing-function:cubic-bezier(0.4, 0, 0.6, 1); }
-  100% { background-color:rgb(47 85 212 / 0%); box-shadow:inset 3px 0 0 rgb(155 184 255 / 0%); }
+  100% { background-color:rgb(47 85 212 / 0%); box-shadow:inset 0 0 0 1px rgb(155 184 255 / 0%); }
 }
 @keyframes gnosis-here-bar-b {
-  0% { background-color:rgb(47 85 212 / 38%); box-shadow:inset 3px 0 0 var(--code-ring); animation-timing-function:cubic-bezier(0.33, 0, 0.2, 1); }
-  38%, 72% { background-color:rgb(47 85 212 / 22%); box-shadow:inset 3px 0 0 var(--code-ring); }
+  0% { background-color:rgb(47 85 212 / 38%); box-shadow:inset 0 0 0 1px var(--code-ring); animation-timing-function:cubic-bezier(0.33, 0, 0.2, 1); }
+  38%, 72% { background-color:rgb(47 85 212 / 22%); box-shadow:inset 0 0 0 1px var(--code-ring); }
   72% { animation-timing-function:cubic-bezier(0.4, 0, 0.6, 1); }
-  100% { background-color:rgb(47 85 212 / 0%); box-shadow:inset 3px 0 0 rgb(155 184 255 / 0%); }
+  100% { background-color:rgb(47 85 212 / 0%); box-shadow:inset 0 0 0 1px rgb(155 184 255 / 0%); }
 }
-/* Inside a marked section, a gap bar takes the section's softer band, with the bar running through it. */
+/* Inside a marked section, a gap bar takes the section's softer band, as the section's rows do, with no ring. */
 .diff-gap[data-here][data-here-part=body]::before { animation-name:gnosis-here-bar-body; }
 .diff-gap[data-here=b][data-here-part=body]::before { animation-name:gnosis-here-bar-body-b; }
 @keyframes gnosis-here-bar-body {
-  0%, 14% { background-color:rgb(47 85 212 / 18%); box-shadow:inset 3px 0 0 var(--code-ring); }
-  38%, 72% { background-color:rgb(47 85 212 / 12%); box-shadow:inset 3px 0 0 var(--code-ring); }
-  100% { background-color:rgb(47 85 212 / 0%); box-shadow:inset 3px 0 0 rgb(155 184 255 / 0%); }
+  0%, 14% { background-color:rgb(47 85 212 / 18%); }
+  38%, 72% { background-color:rgb(47 85 212 / 12%); }
+  100% { background-color:rgb(47 85 212 / 0%); }
 }
 @keyframes gnosis-here-bar-body-b {
-  0%, 14% { background-color:rgb(47 85 212 / 18%); box-shadow:inset 3px 0 0 var(--code-ring); }
-  38%, 72% { background-color:rgb(47 85 212 / 12%); box-shadow:inset 3px 0 0 var(--code-ring); }
-  100% { background-color:rgb(47 85 212 / 0%); box-shadow:inset 3px 0 0 rgb(155 184 255 / 0%); }
+  0%, 14% { background-color:rgb(47 85 212 / 18%); }
+  38%, 72% { background-color:rgb(47 85 212 / 12%); }
+  100% { background-color:rgb(47 85 212 / 0%); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .diff-gap[data-here]::before { animation:none; background-color:rgb(47 85 212 / 22%); box-shadow:inset 3px 0 0 var(--code-ring); }
-  .diff-gap[data-here][data-here][data-here-part=body]::before { animation:none; background-color:rgb(47 85 212 / 12%); }
+  .diff-gap[data-here]::before { animation:none; background-color:rgb(47 85 212 / 22%); box-shadow:inset 0 0 0 1px var(--code-ring); }
+  .diff-gap[data-here][data-here][data-here-part=body]::before { animation:none; background-color:rgb(47 85 212 / 12%); box-shadow:none; }
 }
+/* Forced colours drop the band: an outline marks the gap bar for as long as it is "here". */
+@media (forced-colors: active) { .diff-gap[data-here]:not([data-here-part=body]) { outline:2px solid Highlight; outline-offset:-2px; } }
 /* The lines after a file's last hunk: one code line, on the code's background under a hairline, the action at the
    code's text column. */
 .diff-gap[data-trailing] { min-height:var(--leading-code); padding:0 0 var(--diff-hunk-air); background:var(--diff-code-bg, #22272e); border-top:1px solid color-mix(in oklab, var(--diff-header-fg) 16%, var(--diff-code-bg, #22272e)); border-bottom:0; container-type:normal; }
@@ -2106,8 +2095,9 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 .diff-since-removed-title, .diff-since-removed-more { margin:0; color:var(--muted-foreground); font-size:var(--type-caption); }
 .diff-since-removed-title { margin-bottom:6px; }
 .diff-since-removed-more { margin-top:6px; }
-.diff-since-removed-code { margin:0; font-family:var(--font-mono); font-size:var(--type-code); line-height:var(--leading-code); white-space:pre; }
-.diff-since-removed-line { display:block; padding-inline:6px; border-inline-start:2px solid var(--color-info); background:color-mix(in srgb, var(--color-info) 8%, transparent); }
+/* The removed lines, as one purple block: a tint and an even hairline all round, no bar on its edge (DESIGN.md). */
+.diff-since-removed-code { width:max-content; min-width:100%; margin:0; padding-block:2px; border:1px solid color-mix(in srgb, var(--color-info) 35%, transparent); border-radius:var(--radius-sm); background:color-mix(in srgb, var(--color-info) 8%, transparent); font-family:var(--font-mono); font-size:var(--type-code); line-height:var(--leading-code); white-space:pre; }
+.diff-since-removed-line { display:block; padding-inline:6px; }
 /* A file too large to compare with the revision the reader viewed: said once, quietly, above its code. */
 .diff-since-note-large { margin:0; padding:4px var(--diff-code-inset, 12px); color:var(--muted-foreground); font-size:var(--type-caption); }
 .diff-outline-more { position:relative; padding:0; color:var(--outline-muted); font:inherit; text-decoration:underline; text-decoration-color:var(--outline-line); text-underline-offset:3px; }
@@ -2833,7 +2823,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   --file-hover:color-mix(in oklab, var(--file-fg) 13%, var(--file-bg));
   --file-pressed:color-mix(in oklab, var(--file-fg) 20%, var(--file-bg));
   --file-control-line:var(--diff-file-control, color-mix(in oklab, var(--file-fg) 55%, var(--file-bg)));
-  --file-status:var(--code-modified);
+  /* The status word's ink: the theme's status colour raised to read on this surface (lib/code-palette.ts). */
+  --file-status-ink:var(--diff-file-modified, color-mix(in oklab, var(--code-modified) 70%, #fff));
   /* The +N −M counts (DiffStats) take the code tier's inks, raised to read on this surface (lib/code-palette.ts). */
   --color-success:var(--diff-file-added, color-mix(in oklab, var(--code-added) 70%, #fff));
   --color-danger:var(--diff-file-deleted, color-mix(in oklab, var(--code-deleted) 70%, #fff));
@@ -2843,11 +2834,14 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   min-height:44px; padding:6px 10px 6px 14px;
   background:var(--file-bg); color:var(--file-fg);
   border-bottom:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #22272e) 55%, #000));
-  box-shadow:inset 3px 0 0 var(--file-status);
 }
-.changes-file-header[data-status=added] { --file-status:var(--code-added); }
-.changes-file-header[data-status=deleted] { --file-status:var(--code-deleted); }
-.changes-file-header[data-status=renamed] { --file-status:var(--code-renamed); }
+.changes-file-header[data-status=added] { --file-status-ink:var(--color-success); }
+.changes-file-header[data-status=deleted] { --file-status-ink:var(--color-danger); }
+.changes-file-header[data-status=renamed] { --file-status-ink:var(--diff-file-renamed, color-mix(in oklab, var(--code-renamed) 70%, #fff)); }
+/* The status word carries the file's status in its colour, raised per theme to text contrast as the counts are
+   (lib/code-palette.ts), so added, deleted, renamed and modified read apart by word and by hue. No bar on the header's
+   edge (DESIGN.md). */
+.changes-file-header .changes-file-status { color:var(--file-status-ink); font-weight:500; }
 /* The path keeps room to name the file: when the actions leave it less than this (a narrow Commits pane with the
    Markdown switch), they wrap to a second row instead of squeezing the path to nothing. */
 /* The title grows from nothing (flex-basis 0), so a long path never claims the row: it shortens from the left first,
@@ -2926,13 +2920,13 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
    what the rail leaves: the same chat width as before the rail at every window size (the explanation's breakpoint does
    the same, at 798px). Above 700px only: narrower windows overlay the chat at full width (below). */
 @media(min-width:701px) { .workbench-stage .chat-panel-dock { max-width:max(calc((100% + 52px) * 0.45),calc(100% - 480px)); } }
-/* The dock's left edge resizes it: a 7px target over the border, which shows a 2px rule while hovered, focused or dragged. */
+/* The dock's left edge resizes it: a 7px target over the border. Hovered or dragged, the whole target takes a soft ring
+   tint; focused, it also takes a full focus outline. No one-sided bar (DESIGN.md, No side-stripe indicators). */
 .panel-resize-handle { touch-action:none;cursor:col-resize;outline:none; }
-.chat-panel-resize { position:absolute;inset:0 auto 0 0;width:7px;z-index:6; }
-.chat-panel-resize::after { content:'';position:absolute;inset:0 auto 0 0;width:2px;background:transparent;transition:background-color 120ms ease; }
-.chat-panel-resize:hover::after,.chat-panel-resize:active::after { background:var(--ring); }
-.chat-panel-resize:focus-visible::after { background:var(--ring);width:3px; }
-.chat-panel-resize:focus-visible { box-shadow:inset 3px 0 0 var(--ring); }
+.chat-panel-resize { position:absolute;inset:0 auto 0 0;width:7px;z-index:6;border-radius:2px;transition:background-color 120ms ease; }
+.chat-panel-resize:hover,.chat-panel-resize:active,.chat-panel-resize:focus-visible { background:color-mix(in oklab, var(--ring) 28%, transparent); }
+.chat-panel-resize:focus-visible { outline:2px solid var(--ring);outline-offset:-2px; }
+@media (prefers-reduced-motion: reduce) { .chat-panel-resize { transition:none; } }
 :root[data-panel-resizing] { cursor:col-resize; }
 :root[data-panel-resizing] body { user-select:none; }
 .chat-panel-contained { height:100%;width:100%; }
@@ -4548,7 +4542,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
    on the code surface. */
 .conflict-written-legend { display:flex;align-items:center;gap:6px; }
 /* Its background is WRITTEN_SWATCH (lib/diff-here.ts), set inline: the same colours as the marked rows. */
-.conflict-written-swatch { flex:none;width:14px;height:12px;border-radius:2px; }
+.conflict-written-swatch { flex:none;width:14px;height:12px;border-radius:2px;box-shadow:inset 0 0 0 1px var(--primary); }
 .conflict-result-diff > .conflict-diff-file,.conflict-diff-view > .conflict-diff-file { border-radius:var(--radius-md);overflow:clip; }
 /* Inside the result's frame the file is framed once: by the result, not by a frame of its own. */
 .conflict-result-diff > .conflict-diff-file { border:0; }
@@ -6154,7 +6148,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .triage-group ul { display:flex; flex-direction:column; gap:1px; }
 .triage-row { width:100%; display:flex; align-items:flex-start; gap:8px; padding:5px 8px; border-radius:5px; text-align:left; color:var(--foreground); font-size:var(--type-control); line-height:1.4; }
 .triage-row:hover { background:var(--secondary); }
-.triage-row[aria-current=true] { background:var(--accent); color:var(--accent-foreground); box-shadow:inset 2px 0 0 var(--primary); }
+.triage-row[aria-current=true] { background:var(--accent); color:var(--accent-foreground); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--primary) 30%, transparent); }
+/* Forced colours drop the tint and the ring: an outline keeps the current row marked (DESIGN.md, No side-stripe indicators). */
+@media (forced-colors: active) { .triage-row[aria-current=true] { outline:2px solid Highlight; outline-offset:-2px; } }
 .triage-mark { flex:none; width:14px; height:1.4em; display:inline-flex; align-items:center; justify-content:center; color:var(--muted-foreground); }
 /* Two lines: the title, then a quiet "repo #number · kind". */
 .triage-row-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; }

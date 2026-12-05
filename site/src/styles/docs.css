@@ -40,8 +40,8 @@
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-left: 2px solid transparent;
-  border-radius: 0 6px 6px 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
   font-size: 14px;
   line-height: 1.4;
   color: var(--ink);
@@ -51,7 +51,8 @@
   color: var(--blue);
 }
 .docs-nav-list a[aria-current='page'] {
-  border-left-color: var(--blue);
+  /* The current page: a full tint with an even ring, never a bar on one side (DESIGN.md, No side-stripe indicators). */
+  border-color: color-mix(in srgb, var(--blue) 30%, transparent);
   background: var(--selected);
   color: var(--blue);
   font-weight: 600;
@@ -219,12 +220,13 @@
   font-weight: 550;
 }
 .docs-prose blockquote {
+  /* A quiet panel with an even border, not a bar on one side (DESIGN.md, No side-stripe indicators). */
   padding: 12px 16px;
   margin-left: 0;
   margin-right: 0;
   background: var(--surface);
-  border-left: 3px solid var(--blue);
-  border-radius: 0 6px 6px 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 
 /* Index page. */
@@ -627,5 +629,13 @@
   }
   .doc-window-bar {
     grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+/* Forced colours drop the tint: an outline keeps the current page marked. */
+@media (forced-colors: active) {
+  .docs-nav-list a[aria-current='page'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }
