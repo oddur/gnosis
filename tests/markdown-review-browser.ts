@@ -284,13 +284,15 @@ void app.whenReady().then(async () => {
     console.log(
       'Markdown review passed: actual worker, Changes/Commits, explanation previews, inline insights, GitHub threads, deleted-text source focus, cached toggles, Viewed and laptop layouts.'
     );
-    service.dispose();
+    // The worker thread must be stopped before the process ends (src/markdown-review-service.ts).
+    await service.dispose();
     win.destroy();
     app.exit(0);
   } catch (error) {
     console.error(error);
     await capture('failure');
-    service.dispose();
+    // The worker thread must be stopped before the process ends (src/markdown-review-service.ts).
+    await service.dispose();
     win.destroy();
     app.exit(1);
   }

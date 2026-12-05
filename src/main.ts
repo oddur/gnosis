@@ -6264,7 +6264,7 @@ const inspectionPrefetchGuard = (mode: { background?: boolean; predicted?: strin
 ipcMain.handle('commit-comparison', (_event, selection: CommitSelection, raw: unknown = false) => { const mode = inspectionMode(raw); return inspectionPriority(mode, async () => { const client = changesClient(); return classifySnapshot(client, await prCommits.comparison(client, selection, inspectionPrefetchGuard(mode))); }); });
 const markdownReview = createMarkdownReviewService(path.join(__dirname, 'markdown-review-worker.js'));
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
-app.on('will-quit', () => markdownReview.dispose());
+app.on('will-quit', () => void markdownReview.dispose());
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {
   if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: false });
   const mode = inspectionMode(raw);

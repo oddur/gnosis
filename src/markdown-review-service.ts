@@ -16,15 +16,17 @@ export function createMarkdownReviewService(workerPath: string) {
   const queue: Job[] = [];
   let current: Job | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const fail = (error: Error) => {
+  /** Rejects the open jobs and stops the worker; the promise settles once its thread has stopped. */
+  const fail = (error: Error): Promise<void> => {
     clearTimeout(timer);
     const previous = worker;
     worker = undefined;
     previous?.removeAllListeners();
-    if (previous) void previous.terminate();
+    const stopped = previous ? previous.terminate().then(() => undefined, () => undefined) : Promise.resolve();
     current?.reject(error);
     current = undefined;
     for (const job of queue.splice(0)) job.reject(error);
+    return stopped;
   };
   const pump = () => {
     if (current || !queue.length || disposed) return;
@@ -41,16 +43,16 @@ export function createMarkdownReviewService(workerPath: string) {
           else job.resolve(message.value);
           pump();
         });
-        worker.on('error', fail);
-        worker.on('exit', () => fail(new Error('Markdown preview stopped. Retry or use Source.')));
+        worker.on('error', (error: Error) => void fail(error));
+        worker.on('exit', () => void fail(new Error('Markdown preview stopped. Retry or use Source.')));
       }
       timer = setTimeout(
-        () => fail(new Error('Markdown preview took too long. Use Source to review this file.')),
+        () => void fail(new Error('Markdown preview took too long. Use Source to review this file.')),
         15_000
       );
       worker.postMessage({ id: current?.id, request: current?.request });
     } catch (error) {
-      fail(error instanceof Error ? error : new Error(String(error)));
+      void fail(error instanceof Error ? error : new Error(String(error)));
     }
   };
   return {
@@ -103,9 +105,13 @@ export function createMarkdownReviewService(workerPath: string) {
         pump();
       });
     },
-    dispose() {
+    /**
+     * Stops the service. Wait for the promise before ending the process: a worker thread still stopping when the
+     * process exits can post to a closed event loop, which aborted Electron on Windows (#669).
+     */
+    dispose(): Promise<void> {
       disposed = true;
-      fail(new Error('Markdown preview is closing.'));
+      return fail(new Error('Markdown preview is closing.'));
     },
   };
 }
