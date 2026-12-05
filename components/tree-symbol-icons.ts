@@ -98,9 +98,12 @@ export function treeSymbolLook(): { icons: FileTreeIconConfig; css: string } {
   // A row without children (a plain file, a leaf symbol, Top level) keeps an empty chevron column, so every icon at a
   // depth sits in one column: rows with children show their chevron, then their icon.
   rules.push(`[data-item-type="file"] > [data-item-section="icon"] { margin-inline-start:calc(var(--trees-icon-width) + 2px); }`);
-  // The symbol the reader is in (lib/tree-symbol-sync.ts) carries the one status no file has here.
+  // The symbol the reader is in (lib/tree-symbol-sync.ts) carries the one status no file has here: a tint of the whole
+  // row with a soft ring all round, which follows the row's radius; no bar on its edge (DESIGN.md, No side-stripe
+  // indicators). Forced colours drop both, so an outline keeps it marked.
   rules.push(
-    `[data-item-git-status="untracked"] { background:color-mix(in oklab, var(--trees-theme-list-active-selection-bg, var(--accent)) 55%, transparent); box-shadow:inset 2px 0 0 var(--trees-focus-ring-color); }`,
+    `[data-item-git-status="untracked"] { background:color-mix(in oklab, var(--trees-theme-list-active-selection-bg, var(--accent)) 55%, transparent); box-shadow:inset 0 0 0 1px color-mix(in oklab, var(--trees-focus-ring-color) 40%, transparent); }`,
+    `@media (forced-colors: active) { [data-item-git-status="untracked"] { outline:1px solid Highlight; outline-offset:-1px; } }`,
     `[data-item-git-status="untracked"] > [data-item-section="content"] { color:var(--trees-fg) !important; font-weight:var(--trees-font-weight-semibold); }`,
     `[data-item-git-status="untracked"] > [data-item-section="icon"] { opacity:1 !important; }`,
     `[data-item-git-status="untracked"] > [data-item-section="git"] { visibility:hidden; }`,

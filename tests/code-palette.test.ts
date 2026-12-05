@@ -121,8 +121,8 @@ void test('"You are here" shows on every theme and surface, and the line under i
       // Readable: the settled band keeps at least 80% of the text's contrast.
       const kept = contrastRatio(fg, settled) / contrastRatio(fg, surface);
       assert.ok(kept >= 0.8, `${bg} ${name}: text keeps ${kept.toFixed(2)} of its contrast`);
-      // The bar on the gutter's edge reads as a mark: 3:1 against the band it edges.
-      assert.ok(contrastRatio(HERE_BAR, settled) >= 3, `${bg} ${name}: the bar shows on the band`);
+      // The marked line number, in the ring blue, reads as a mark: 3:1 against the band under it.
+      assert.ok(contrastRatio(HERE_BAR, settled) >= 3, `${bg} ${name}: the marked number shows on the band`);
       // The rest of a marked section: softer than the signature, still visible, and its text keeps more of its contrast,
       // at the section's bloom as well as settled.
       const body = mixColor(surface, HERE_BAND, HERE_SECTION_SETTLED);
@@ -132,7 +132,7 @@ void test('"You are here" shows on every theme and surface, and the line under i
         const keptBody = contrastRatio(fg, band) / contrastRatio(fg, surface);
         assert.ok(keptBody >= 0.85, `${bg} ${name}: the section's text keeps ${keptBody.toFixed(2)} of its contrast`);
       }
-      assert.ok(contrastRatio(HERE_BAR, body) >= 3, `${bg} ${name}: the bar shows down the section`);
+      assert.ok(contrastRatio(HERE_BAR, body) >= 3, `${bg} ${name}: the marked numbers show down the section`);
     }
   }
   // The CSS draws the same colours.
@@ -193,7 +193,7 @@ void test('An open conflict’s sides wear neutral tints, the same in the code a
 });
 
 void test('"Since you viewed" lines show on every theme and surface, and their text stays readable', async () => {
-  const { SINCE_BAR, SINCE_TINT, toOklab } = await import('../lib/code-palette');
+  const { SINCE_BAR, SINCE_GUTTER_TINT, SINCE_TINT, toOklab } = await import('../lib/code-palette');
   const { SINCE_CSS } = await import('../lib/since-viewed-marks');
   const { mixColor } = await import('../lib/code-contrast');
   const distance = (a: string, b: string) => {
@@ -216,11 +216,15 @@ void test('"Since you viewed" lines show on every theme and surface, and their t
       assert.ok(distance(tinted, surface) >= 0.025, `${bg} ${name}: the tint shows (${distance(tinted, surface)})`);
       const kept = contrastRatio(fg, tinted) / contrastRatio(fg, surface);
       assert.ok(kept >= 0.8, `${bg} ${name}: text keeps ${kept.toFixed(2)} of its contrast`);
-      // The bar on the line number's edge reads as a mark: 3:1 against the code it edges.
-      assert.ok(contrastRatio(SINCE_BAR, tinted) >= 3, `${bg} ${name}: the bar shows (${contrastRatio(SINCE_BAR, tinted)})`);
+      // The line-number cell: tinted more strongly than the line, so the gutter reads as the mark, and its purple number
+      // stays readable on that tint (3:1).
+      const gutter = mixColor(surface, SINCE_BAR, SINCE_GUTTER_TINT);
+      assert.ok(distance(gutter, surface) > distance(tinted, surface), `${bg} ${name}: the gutter's tint is stronger than the line's`);
+      assert.ok(contrastRatio(SINCE_BAR, gutter) >= 3, `${bg} ${name}: the number shows on its cell (${contrastRatio(SINCE_BAR, gutter)})`);
     }
   // The CSS draws the same ink, from the code tier's token, and never moves.
   assert.ok(SINCE_CSS.includes(`var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%`), 'the tint in SINCE_CSS');
+  assert.ok(SINCE_CSS.includes(`var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%`), 'the gutter tint in SINCE_CSS');
   assert.ok(!/animation|@keyframes|transition/.test(SINCE_CSS));
   const tokens = (await import('node:fs')).readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
   assert.ok(tokens.includes(`--code-info: ${SINCE_BAR};`), '--code-info in tokens.css is the same ink');

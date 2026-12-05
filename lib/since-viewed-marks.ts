@@ -1,12 +1,13 @@
-import { SINCE_BAR, SINCE_TINT } from './code-palette';
+import { SINCE_BAR, SINCE_GUTTER_TINT, SINCE_TINT } from './code-palette';
 import { describeLine } from './line-descriptions';
 
 /**
  * "Since you viewed" (lib/since-viewed.ts) on a diff's rows: each new line changed since the reader viewed the file
- * keeps a thin purple bar on its line number's leading edge, its number in purple, and a faint purple tint under its text, over the line's own
- * green, red or plain surface, for as long as it shows. Purple is what the file tree and the outline say "changed since
+ * keeps its line-number cell tinted purple with its number in purple, and a faint purple tint under its text, over the
+ * line's own green, red or plain surface, for as long as it shows. No bar on the cell's edge (DESIGN.md, No side-stripe
+ * indicators). Purple is what the file tree and the outline say "changed since
  * you viewed" in. The code surface is a dark theme in both app themes, so the ink is the dark theme's `--color-info`,
- * as `--code-info` (tokens.css), like the code tier's other inks. Both are backgrounds and a shadow of the cells
+ * as `--code-info` (tokens.css), like the code tier's other inks. All are backgrounds and inks of the cells
  * themselves: no element, nothing moves, and the transient "here" band still plays on top.
  *
  * The rows live in Pierre's shadow roots, so the CSS is part of ChangesDiff's.
@@ -15,7 +16,11 @@ export const SINCE_CSS = `
 [data-line][data-since-line] {
   background-image: linear-gradient(color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%, transparent), color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%, transparent));
 }
-[data-column-number][data-since-line] { box-shadow: inset 3px 0 0 var(--code-info, ${SINCE_BAR}); color: var(--code-info, ${SINCE_BAR}); }`;
+[data-column-number][data-since-line] {
+  background-image: linear-gradient(color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%, transparent), color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%, transparent));
+  color: var(--code-info, ${SINCE_BAR});
+}
+@media (forced-colors: active) { [data-column-number][data-since-line] { outline: 1px solid Highlight; outline-offset: -1px; } }`;
 
 /** What a marked line says to assistive technology, and in its line number's tooltip: read when the reader reaches it. */
 export { SINCE_LINE_DESCRIPTION } from './line-descriptions';

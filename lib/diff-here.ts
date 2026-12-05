@@ -7,8 +7,9 @@ import { describeLine } from './line-descriptions';
  *   and the gap bars inside it. The signature blooms; the rest of the section takes a softer band (`markSection`).
  * - A review check in an Explanation topic marks its line (`markHere`).
  *
- * A marked row and its gutter cell take a band in a deep code-tier blue under their text, with a solid bar on the
- * gutter's edge, so the bar runs down the whole section. The signature's band pours out from the bar as it arrives,
+ * A marked row and its gutter cell take a band in a deep code-tier blue under their text, and the gutter cell's number
+ * takes the code tier's ring blue (--code-ring), so the marked numbers run down the whole section. There is no bar on
+ * the gutter's edge (DESIGN.md, No side-stripe indicators). The signature's band pours out from the gutter as it arrives,
  * blooms, settles to a softer tint and fades out over `HERE_MS`; the rest of the section blooms and fades with it, more
  * softly. Reduced motion shows the settled bands, still, for as long. Visual only: each band is a pseudo-element under
  * its row's text, so nothing moves, and marking writes attributes alone, with no layout read. When the diff renders
@@ -39,7 +40,6 @@ const keyframes = (name: string, peak: number, settled: number, extra: (stage: '
     )
     .join('\n');
 const pour = (stage: string) => (stage === 'start' ? 'transform: scaleX(0);' : 'transform: scaleX(1);');
-const bar = (stage: string) => (stage === 'end' ? 'box-shadow: inset 3px 0 0 rgb(155 184 255 / 0%);' : 'box-shadow: inset 3px 0 0 var(--code-ring, #9bb8ff);');
 const none = () => '';
 
 const ROWS = ':is([data-line], [data-content-buffer])';
@@ -62,41 +62,48 @@ ${ROWS}[data-here=a]::after { animation-name: gnosis-here-band-a; }
 ${ROWS}[data-here=b]::after { animation-name: gnosis-here-band-b; }
 ${ROWS}[data-here=a][data-here-part=body]::after { animation-name: gnosis-here-body-a; }
 ${ROWS}[data-here=b][data-here-part=body]::after { animation-name: gnosis-here-body-b; }
-[data-column-number][data-here]:not([data-here-part=body]) { color: var(--code-ring, #9bb8ff); }
+[data-column-number][data-here]:not([data-here-part=body]), [data-column-number][data-here][data-here-part=body] { color: var(--code-ring, #9bb8ff); }
 ${GUTTERS}[data-here=a]::after { animation-name: gnosis-here-gutter-a; }
 ${GUTTERS}[data-here=b]::after { animation-name: gnosis-here-gutter-b; }
 ${GUTTERS}[data-here=a][data-here-part=body]::after { animation-name: gnosis-here-gutter-body-a; }
 ${GUTTERS}[data-here=b][data-here-part=body]::after { animation-name: gnosis-here-gutter-body-b; }
 ${keyframes('gnosis-here-band', 38, 22, pour)}
 ${keyframes('gnosis-here-body', 18, 12, none)}
-${keyframes('gnosis-here-gutter', 38, 22, bar)}
-${keyframes('gnosis-here-gutter-body', 18, 12, bar)}
+${keyframes('gnosis-here-gutter', 38, 22, none)}
+${keyframes('gnosis-here-gutter-body', 18, 12, none)}
 @media (prefers-reduced-motion: reduce) {
   ${ROWS}[data-here]::after, ${GUTTERS}[data-here]::after { animation: none; transform: none; background-color: rgb(${BAND} / 22%); }
   /* The attribute twice outweighs the body's keyframes above, so the section's band stays still too. */
   ${ROWS}[data-here][data-here][data-here-part=body]::after, ${GUTTERS}[data-here][data-here][data-here-part=body]::after { animation: none; background-color: rgb(${BAND} / 12%); }
-  ${GUTTERS}[data-here]::after { box-shadow: inset 3px 0 0 var(--code-ring, #9bb8ff); }
+}
+/* Forced colours drop the band: the marked rows keep an outline, and their numbers keep their own colour. */
+@media (forced-colors: active) {
+  [data-line][data-here]:not([data-here-part=body]) { outline: 2px solid Highlight; outline-offset: -2px; }
 }`;
 
 /**
  * The steady "here" (#445 item 10): the lines a conflict resolver wrote, which neither side had, keep a quiet mark for
  * as long as they show. It is the band's visual language held still: the section's settled tint (12%, as reduced motion
- * shows a marked section) under the line's text, and a thin solid `--code-ring` rail on the code's leading edge, so it
- * reads beside the green or red change bar rather than under it. No animation and no pseudo-element: both are
- * backgrounds of the row itself, over its change colour and under its text, so the transient band can still play on top.
- * ChangesDiff writes `data-written-line` after each render.
+ * shows a marked section) under the line's text, and on its line-number cell the same tint with the number in
+ * `--code-ring`, as a marked section's numbers are (a cell also changed since the reader viewed keeps that purple
+ * mark, lib/since-viewed-marks.ts). No bar on either edge (DESIGN.md, No side-stripe indicators). No
+ * animation and no pseudo-element: the tint is a background of the row and the cell themselves, over their change
+ * colour and under their text, so the transient band can still play on top. ChangesDiff writes `data-written-line`
+ * after each render.
  */
-const WRITTEN_LAYERS = `linear-gradient(to right, var(--code-ring, #9bb8ff) 0 2px, transparent 2px), linear-gradient(rgb(${BAND} / 12%), rgb(${BAND} / 12%))`;
+const WRITTEN_LAYERS = `linear-gradient(rgb(${BAND} / 12%), rgb(${BAND} / 12%))`;
 export const WRITTEN_CSS = `
-[data-line][data-written-line] { background-image: ${WRITTEN_LAYERS}; }`;
+[data-line][data-written-line], [data-column-number][data-written-line]:not([data-since-line]) { background-image: ${WRITTEN_LAYERS}; }
+[data-column-number][data-written-line]:not([data-since-line]) { color: var(--code-ring, #9bb8ff); }
+@media (forced-colors: active) { [data-column-number][data-written-line] { outline: 1px dashed Highlight; outline-offset: -1px; } }`;
 
 /**
- * The steady mark as a swatch for the card's legend ("1 line written by structural merge"): the same band, with the
- * rail in the app's primary blue. The legend sits on the card, outside the code's palette, where the code surface's colour is not
+ * The steady mark as a swatch for the card's legend ("1 line written by structural merge"): the same band, ringed
+ * all round in the app's primary blue (globals.css). The legend sits on the card, outside the code's palette, where the code surface's colour is not
  * defined: drawn over it, the swatch fell back to near-black in light mode (#445 critique). On the card the band is laid
  * twice, so the small square reads as the blue tint the rows wear over the code, in both themes.
  */
-export const WRITTEN_SWATCH = `linear-gradient(to right, var(--primary) 0 2px, transparent 2px), linear-gradient(rgb(${BAND} / 12%), rgb(${BAND} / 12%)), rgb(${BAND} / 12%)`;
+export const WRITTEN_SWATCH = `linear-gradient(rgb(${BAND} / 12%), rgb(${BAND} / 12%)), rgb(${BAND} / 12%)`;
 
 /** What a marked written line says to assistive technology, and in its line number's tooltip. */
 export { WRITTEN_LINE_DESCRIPTION } from './line-descriptions';

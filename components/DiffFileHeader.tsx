@@ -27,7 +27,7 @@ export function DiffFileHeader({
   headerRef?: Ref<HTMLElement>;
   path: string;
   previousPath?: string;
-  /** The file's status, for the rule on the header's left edge: added, deleted, renamed or modified. */
+  /** The file's status, shown as a word in its status colour: added, deleted, renamed or modified. */
   status?: string;
   /** Replaces the status word and counts, such as "Moved · contents unchanged". */
   stats?: ReactNode;
@@ -71,7 +71,7 @@ export function DiffFileHeader({
         <span className="changes-file-stats">
           {stats ?? (
             <>
-              {status}
+              {status && <span className="changes-file-status">{status}</span>}
               {counted && (
                 <>
                   {status && <span className="changes-file-sep"> · </span>}

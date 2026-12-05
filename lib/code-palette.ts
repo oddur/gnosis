@@ -218,7 +218,7 @@ export function codePaletteCSS(theme: string, palette: CodePalette): string {
  * "You are here" (lib/diff-here.ts): the band under a line the reader was taken to is this saturated blue, laid over
  * the line's own surface (context, added or deleted) at HERE_SETTLED, blooming from HERE_PEAK as it arrives. A deep
  * blue changes the surface's hue more than its lightness, so the band shows on every theme while the line's text keeps
- * most of its contrast; the bar on the gutter's edge is the code tier's ring (--code-ring), solid.
+ * most of its contrast; the marked line numbers take the code tier's ring (--code-ring) as their ink.
  */
 export const HERE_BAND = '#2f55d4';
 export const HERE_SETTLED = 0.22;
@@ -226,13 +226,15 @@ export const HERE_PEAK = 0.38;
 /** The rest of a marked section (lib/diff-here.ts): a softer band, settling here from its own bloom. */
 export const HERE_SECTION_SETTLED = 0.12;
 export const HERE_SECTION_PEAK = 0.18;
-/** The ring the band's bar is drawn in, as --code-ring in tokens.css. */
+/** The ink of a marked line's number, as --code-ring in tokens.css. */
 export const HERE_BAR = CODE_RING;
 
 /**
  * "Since you viewed" (lib/since-viewed-marks.ts): a line changed since the reader viewed the file wears the app's
  * "changed since you viewed" purple, as the dark theme's --color-info (the code surface is dark in both app themes),
- * as --code-info in tokens.css: a faint tint under the text, at SINCE_TINT, and a solid bar on the line number's edge.
+ * as --code-info in tokens.css: a faint tint under the text, at SINCE_TINT, and its line-number cell tinted more
+ * strongly, at SINCE_GUTTER_TINT, with the number in the same ink. No bar on the cell's edge (DESIGN.md).
  */
 export const SINCE_BAR = '#c7adf5';
 export const SINCE_TINT = 0.1;
+export const SINCE_GUTTER_TINT = 0.2;
