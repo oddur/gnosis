@@ -6,6 +6,7 @@ import * as electron from 'electron';
 import fs from 'node:fs';
 import { FIXTURE_CLOCK_OFFSET, shiftClock } from './fixture-clock';
 import { HarnessCallTimeout, limitPageCalls } from './timed-js';
+import { createLivePages, flushLivePages } from './live-pages';
 
 // The fixture PRs carry fixed dates, so the suites run at a fixed moment (tests/fixture-clock.ts). The runner passes
 // the offset; fixture pages get the same one, so main and renderer agree on "now".
@@ -82,21 +83,30 @@ function failOnUncaught(code: number) {
 /**
  * Page console messages and crash events reach this process after the page sent them, so an error a page reported just
  * before the suite ended may not have arrived yet. One round trip to each live page lets what it sent before arrive
- * first. A page that does not answer (busy or closing) does not hold the exit: the backstop ends the wait.
+ * first. Pages whose window is closing or destroyed are skipped (tests/live-pages.ts): they never answered, so a suite
+ * that destroyed its window before app.exit waited the whole backstop. A live page that does not answer (busy) does not
+ * hold the exit: the backstop ends the wait.
  */
 const flushPagesBackstopMs = 2_000;
+const livePages = createLivePages<Electron.WebContents>();
 async function flushPages() {
-  const pages = electron.webContents
-    .getAllWebContents()
-    .filter((contents) => !contents.isDestroyed() && !contents.isCrashed());
   let backstop: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    Promise.all(pages.map((contents) => contents.executeJavaScript('0').catch(() => undefined))),
-    // timing-ok: backstop (a hang backstop for a page that never answers; the round trips above are what it waits on)
-    new Promise((resolve) => (backstop = setTimeout(resolve, flushPagesBackstopMs))),
-  ]);
+  await flushLivePages(
+    electron.webContents.getAllWebContents(),
+    livePages,
+    // timing-ok: backstop (a hang backstop for a live page that never answers; the round trips are what it waits on)
+    new Promise((resolve) => (backstop = setTimeout(resolve, flushPagesBackstopMs)))
+  );
   clearTimeout(backstop);
 }
+// A window that starts to close or is destroyed takes its page with it. destroy() emits no 'close', and its 'closed'
+// may come after a suite's next call (app.exit), so the shim's BrowserWindow marks its page in destroy() too.
+app.on('browser-window-created', (_event, window) => {
+  const contents = window.webContents;
+  const closing = () => livePages.markClosing(contents);
+  window.once('close', closing);
+  window.once('closed', closing);
+});
 // How long app.exit may take to close the windows before the process ends without them.
 const exitGraceMs = 10_000;
 let exiting = false;
@@ -177,7 +187,10 @@ app.on('web-contents-created', (_event, contents) => {
     processDocuments.set(pid, (processDocuments.get(pid) ?? 0) + 1);
     documentUrls.set(documentKey(contents), url);
   });
-  contents.once('destroyed', () => endDocument(contents));
+  contents.once('destroyed', () => {
+    livePages.markClosing(contents);
+    endDocument(contents);
+  });
   contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
     if (level === 'error' && message.startsWith('Uncaught'))
       noteUncaught(contents, `${message} (${sourceId || 'injected script'}:${lineNumber})`);
@@ -345,6 +358,11 @@ export class BrowserWindow extends electron.BrowserWindow {
         }
       }
     }) as typeof contents.capturePage;
+  }
+  /** The page is going away with the window; the exit check does not wait on it (flushPages above). */
+  override destroy() {
+    if (!this.isDestroyed()) livePages.markClosing(this.webContents);
+    super.destroy();
   }
 }
 // Electron recognises browser windows by constructor name (`win.constructor.name === 'BrowserWindow'` in

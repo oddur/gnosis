@@ -309,9 +309,7 @@ void app.whenReady().then(async () => {
     // The worker thread must be stopped before the process ends (src/markdown-review-service.ts).
     const stopping = performance.now();
     exitDiagnostics(await service.dispose(), stopping);
-    // The window stays open: app.exit closes it. Destroying it first left the shim's last round trip to its page
-    // unanswered, so the process ended 2 s later, at the round trip's backstop, while that page was still being torn
-    // down. The Windows aborts at exit ("PostQueuedCompletionStatus: (6) The handle is invalid") came at that moment.
+    win.destroy();
     app.exit(0);
   } catch (error) {
     console.error(error);
