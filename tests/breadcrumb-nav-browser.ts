@@ -364,14 +364,17 @@ void app.whenReady().then(async () => {
     const before = await state(root);
     // Each frame of the jump that changed something: time, the document's scrollTop, the line's top, and the top and
     // text of the first line marked "here". Read only when the landing is wrong (below).
-    await js(`(()=>{window.__jumpTrace?.stop();const from=Math.round(performance.now());const frames=[];let last='',run=true,frame=0;
+    // The layout notes other than scrolls (a line kept in place, lib/diff-layout.ts) are kept as they come: the log
+    // holds 40 notes, and a scroll each frame pushes them out.
+    await js(`(()=>{window.__jumpTrace?.stop();const from=Math.round(performance.now());const frames=[],notes=[];let last='',run=true,frame=0;
       const d=()=>document.querySelector(${JSON.stringify(DOC)})??document.querySelector('.commit-diff-stream');
       /* timing-ok: measure (a diagnostic trace sampled each frame; no check waits on it) */ const step=()=>{if(!run)return;const l=window.lineRow(${JSON.stringify(root)},${JSON.stringify(text)},${deleted});
         const m=window.deepAll('[data-here]',window.q(${JSON.stringify(root)})).find(e=>e.matches('[data-line]'));
         const row=[Math.round(d()?.scrollTop??-1),l?Math.round(l.getBoundingClientRect().top):null,m?Math.round(m.getBoundingClientRect().top):null,m?m.textContent.slice(0,30):null];
         const key=JSON.stringify(row);if(key!==last&&frames.length<200){frames.push([Math.round(performance.now())-from,...row]);last=key}
+        for(const e of window.__gnosisSettled?.log??[])if(e.kind!=='scroll'&&e.at>=from&&!notes.some(n=>n.at===e.at&&n.kind===e.kind&&n.detail===e.detail))notes.push(e);
         if(++frame<600)requestAnimationFrame(step)};
-      window.__jumpTrace={from,frames,stop:()=>{run=false}};requestAnimationFrame(step)})()`);
+      window.__jumpTrace={from,frames,notes,stop:()=>{run=false}};requestAnimationFrame(step)})()`);
     if (keyboard) {
       await focusCrumb(root, label);
       await press('Enter', '\r');
@@ -384,7 +387,12 @@ void app.whenReady().then(async () => {
     // Diagnostics for a flake on macOS and Windows (Topic: -1561 vs 291). #681 showed the landing stays wrong once every
     // layout key settles, with the document's scrollTop where it was before the jump. The trace says whether the jump
     // ever scrolled the document (and what scrolled it back), and where the line and the line marked "here" were.
-    const trace = await js<{ from: number; frames: unknown[] }>('(()=>{const t=window.__jumpTrace;t.stop();return {from:t.from,frames:t.frames}})()');
+    // #683's trace had a scroll event every frame with scrollTop still 2445: a line kept in place as deep.ts opened a
+    // short function whole put it back each frame (lib/diff-layout.ts keepDiffLineInView, now yielding to jumps). The
+    // notes say whether a line was kept during the jump.
+    const trace = await js<{ from: number; frames: unknown[]; notes: unknown[] }>(
+      '(()=>{const t=window.__jumpTrace;t.stop();return {from:t.from,frames:t.frames,notes:t.notes.map(n=>[n.at-t.from,n.kind,n.where,n.scrollTop,n.detail])}})()'
+    );
     if (top === null || after.bottom === null || Math.abs(top - after.bottom) > 2) {
       console.log(
         `${surface}: ${label}, trace [ms, scrollTop, line top, here top, here text]:`,
