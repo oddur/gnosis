@@ -690,7 +690,24 @@ void app.whenReady().then(async () => {
       ['src/stale-a.ts false', 'src/stale-a.ts view', 'src/stale-b.ts false', 'src/stale-b.ts view'],
       'Each file read once on reveal and once, at the view tier, after the refresh'
     );
-    assert.ok(await js<boolean>(`window.deepAll('[data-line]',${staleA}).some(e=>e.textContent.trim()==='export const g60 = 60;')`), 'The refreshed file reveals its lines');
+    const refreshedLine = await js<boolean>(`window.deepAll('[data-line]',${staleA}).some(e=>e.textContent.trim()==='export const g60 = 60;')`);
+    // Diagnostics for a flake on Windows (the line missing once both files settled): whether the row is mounted and
+    // where, its gaps, the code lines it has drawn, and its slices.
+    if (!refreshedLine)
+      console.log(
+        'Refreshed stale-a.ts without its revealed lines:',
+        JSON.stringify(
+          await js(`(()=>{const r=${staleA};const s=document.querySelector('.commit-diff-stream');const box=e=>{const b=e.getBoundingClientRect();return [Math.round(b.top),Math.round(b.bottom)]};
+            if(!r)return {row:null,rows:[...document.querySelectorAll('.commit-stream-row[data-file]')].map(e=>e.dataset.file),stream:s&&[Math.round(s.scrollTop),...box(s)]};
+            const lines=window.deepAll('[data-line]',r);const shown=lines.filter(e=>e.getBoundingClientRect().height>0);
+            return {row:box(r),stream:s&&[Math.round(s.scrollTop),...box(s)],rows:document.querySelectorAll('.commit-stream-row[data-file="src/stale-a.ts"]').length,
+              gaps:[...r.querySelectorAll('.diff-gap[data-gap]')].map(g=>g.dataset.gap+':'+(g.getAttribute('aria-label')??g.textContent.trim().slice(0,60))),
+              lines:lines.length,shown:shown.length,numbers:[...new Set(lines.map(e=>e.dataset.line))].join(','),near:lines.filter(e=>/g[56][0-9] /.test(e.textContent)).map(e=>e.dataset.line+':'+e.textContent.trim().slice(0,30)).slice(0,12),
+              slices:[...r.querySelectorAll('[data-slice]')].map(e=>[e.dataset.slice,e.hasAttribute('data-drawn'),e.querySelectorAll('diffs-container').length,...box(e)]),
+              settled:Object.fromEntries(['diff-stream','stale-diffs','diff-stream-hold'].map(k=>[k,window.__gnosisSettled?.settled(k)??null]))}})()`)
+        )
+      );
+    assert.ok(refreshedLine, 'The refreshed file reveals its lines');
     // The reader's Refresh tries once more, interactively, and stops again.
     await js(`[...${staleB}.querySelectorAll('.diff-gap[data-gap="1"] button')].find(b=>b.textContent.trim()==='Refresh').click()`);
     await wait(`window.staleReads.filter(r=>r.path==='src/stale-b.ts').length===3`);
