@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -73,7 +73,8 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>("document.querySelector('[role=menu]').textContent"), /2 files match/);
     const shots = path.resolve('.impeccable/review/folder-viewed');
     fs.mkdirSync(shots, { recursive: true });
-    fs.writeFileSync(path.join(shots, 'menu.png'), (await captureStill(win)).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(shots, 'menu.png'), (await captureStill(win)).toPNG());
+    else await settleStill(win);
 
     await click('Mark folder as viewed');
     await progress(2);

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, setViewport, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, setViewport, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -57,6 +57,7 @@ void app.whenReady().then(async () => {
     await wait(
       "document.fonts.status==='loaded' && document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
     );
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(shots, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   try {

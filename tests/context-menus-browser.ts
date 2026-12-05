@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -19,6 +19,7 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     win.show();
     win.focus();
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const rightClick = (selector: string) =>

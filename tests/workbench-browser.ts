@@ -1,5 +1,5 @@
 import { normalizeSetup } from '../lib/onboarding';
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, timerProbeSource, screenshotsEnabled, settleStill } from './workbench-ready';
 import { contrastRatio } from '../lib/code-contrast';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -51,6 +51,7 @@ void app.whenReady().then(async () => {
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.join(os.tmpdir(), 'gnosis-workbench-screenshots');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(window);
     fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(window)).toPNG());
   };
   try {

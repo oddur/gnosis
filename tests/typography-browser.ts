@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { app, BrowserWindow } from 'electron';
-import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 app.disableHardwareAcceleration();
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -15,6 +15,7 @@ void app.whenReady().then(async () => {
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
   const wait = (code: string) => waitFor(win.webContents, code);
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/typography');
     fs.mkdirSync(dir, { recursive: true });

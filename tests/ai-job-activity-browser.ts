@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitFor } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -56,7 +56,7 @@ void app.whenReady().then(async () => {
     assert.doesNotMatch(await js<string>("document.querySelector('.activity-capsule')?.getAttribute('aria-label') ?? ''"), /running/);
     const clear = "[...document.querySelectorAll('.activity-drawer header button')].find(b=>b.textContent==='Clear failed')";
     assert.ok(await js(`!!${clear}`), 'Clear failed is offered while failures are listed');
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-ai-job-activity.png'), (await win.webContents.capturePage()).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-ai-job-activity.png'), (await win.webContents.capturePage()).toPNG());
     await js(`${clear}.click()`);
     await wait("document.querySelectorAll('.activity-task').length===2");
     assert.deepEqual(await js("window.fixtureActions"), ['clear-failed']);

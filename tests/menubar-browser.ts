@@ -3,7 +3,7 @@
  * opening, the opaque fill without vibrancy, reduced motion, and truncation. Screenshots go to
  * .impeccable/review/menubar/.
  */
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -45,6 +45,7 @@ void app.whenReady().then(async () => {
   };
   const capture = async (name: string) => {
     await fit();
+    if (!screenshotsEnabled()) return settleStill(win);
     const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/menubar');
     fs.mkdirSync(dir, { recursive: true });

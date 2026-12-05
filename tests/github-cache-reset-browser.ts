@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -84,7 +84,7 @@ void app.whenReady().then(async () => {
       const rect = await js<{ x: number; y: number; width: number; height: number }>(
         "(()=>{const r=document.querySelector('[role=dialog]').getBoundingClientRect();return {x:Math.max(0,Math.floor(r.x)),y:Math.max(0,Math.floor(r.y)),width:Math.ceil(Math.min(r.width,innerWidth)),height:Math.ceil(Math.min(r.height,innerHeight))}})()"
       );
-      fs.writeFileSync(path.join(shots, `${theme}.png`), (await win.webContents.capturePage(rect)).toPNG());
+      if (screenshotsEnabled()) fs.writeFileSync(path.join(shots, `${theme}.png`), (await win.webContents.capturePage(rect)).toPNG());
     }
     await js("document.documentElement.classList.toggle('dark',false)");
     // Every control works from the keyboard.
@@ -156,7 +156,7 @@ void app.whenReady().then(async () => {
         ),
         true
       );
-      fs.writeFileSync(path.join(dir, `${theme}.png`), (await win.webContents.capturePage()).toPNG());
+      if (screenshotsEnabled()) fs.writeFileSync(path.join(dir, `${theme}.png`), (await win.webContents.capturePage()).toPNG());
     }
     await js('window.electronAPI.clearGitHubCache=async()=>{window.clearCalls++};void 0;');
     await click('Clear cache & restart');

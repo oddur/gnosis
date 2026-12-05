@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, waitSettled, screenshotsEnabled, settleStill } from './workbench-ready';
 import { QUEUE_SCENE } from './fixtures/mechanism-examples';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -43,6 +43,7 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     win.show();
     win.focus();
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const geometry = () =>

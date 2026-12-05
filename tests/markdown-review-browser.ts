@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import fs from 'node:fs';
@@ -67,6 +67,7 @@ void app.whenReady().then(async () => {
     win.focus();
     await js('document.fonts.ready');
     const dir = path.resolve('.impeccable/review/markdown-review');
+    if (!screenshotsEnabled()) return;
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };

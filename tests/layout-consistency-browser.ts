@@ -2,7 +2,7 @@
 // The check walks the queue destinations, a briefing, multi-selection, every PR section, Settings and
 // a delayed load, records getBoundingClientRect for the shared chrome, and compares the positions that
 // must not move. GNOSIS_LAYOUT_AUDIT=1 records every measurement without failing, for audits.
-import { DIFF_LAYOUT_KEYS, diffLayoutExpression, loadWorkbenchPage, stillExpression, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { DIFF_LAYOUT_KEYS, diffLayoutExpression, loadWorkbenchPage, stillExpression, waitFor, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -69,6 +69,7 @@ void app.whenReady().then(async () => {
   // Screenshots for review only, once the fonts are in; no check reads after them.
   const capture = async (name: string) => {
     await js('document.fonts.ready');
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(shots, `${view(name)}.png`), (await win.webContents.capturePage()).toPNG());
   };
   // Real pointer input, so focus behaves as it does for a mouse user.

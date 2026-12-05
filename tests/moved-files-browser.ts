@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -19,6 +19,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/moved-files');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(window);
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(window)).toPNG());
   };
   try {

@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -99,7 +99,8 @@ void app.whenReady().then(async () => {
     await wait("document.documentElement.scrollWidth<=innerWidth");
     // The sort popover repositions to the new viewport.
     await wait("(()=>{const r=document.querySelector('[aria-label=\"Sort PRs\"]').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<=innerHeight})()");
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-pr-sorting.png'), (await captureStill(win)).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-pr-sorting.png'), (await captureStill(win)).toPNG());
+    else await settleStill(win);
     await click('Done');
     console.log('PR sorting passed: direction, grouping, persistence, saved views, menu stability, saved reviews, laptop layout.');
     win.destroy(); app.exit(0);

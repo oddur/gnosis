@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -66,6 +66,7 @@ void app.whenReady().then(async () => {
     await wait(
       "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
     );
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(
       path.join(os.tmpdir(), `gnosis-hardening-${name}.png`),
       (await win.webContents.capturePage()).toPNG()

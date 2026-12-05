@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -31,6 +31,7 @@ void app.whenReady().then(async () => {
     );
   };
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     const image = await captureStill(win);
     fs.mkdirSync('/tmp/gnosis-sidebar', { recursive: true });
     fs.writeFileSync('/tmp/gnosis-sidebar/' + name + '.png', image.toPNG());

@@ -1,4 +1,4 @@
-import { captureStill, diffLayoutExpression, loadWorkbenchPage, waitDiffLayout, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, diffLayoutExpression, loadWorkbenchPage, waitDiffLayout, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,6 +29,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/open-in-editor');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   try {

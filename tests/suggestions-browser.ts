@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, setViewport, waitFor, waitForWorkbenchQueue, waitSettled, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,6 +30,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/suggestions');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const mouse = (type: string, { x, y }: { x: number; y: number }, extra = {}) =>

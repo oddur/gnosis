@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -13,7 +13,7 @@ void app.whenReady().then(async () => {
   const click = async (selector: string) => { await js(`(()=>{const b=document.querySelector(${JSON.stringify(selector)});b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()`); };
   const button = (text: string) => js(`[...document.querySelectorAll('.repository-editor button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).click()`);
   const fill = (selector: string, value: string) => js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  const capture = async (name: string) => { const image = await captureStill(win); const dir=path.resolve('.impeccable/review/repository-settings');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,name+'.png'),image.toPNG()); };
+  const capture = async (name: string) => { if (!screenshotsEnabled()) return settleStill(win); const image = await captureStill(win); const dir=path.resolve('.impeccable/review/repository-settings');fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(path.join(dir,name+'.png'),image.toPNG()); };
   try {
     const fixtureUrl = process.env.GNOSIS_WORKBENCH_URL;
     assert.ok(fixtureUrl);

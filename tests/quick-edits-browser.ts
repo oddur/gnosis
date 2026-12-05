@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitFor } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,6 +33,7 @@ void app.whenReady().then(async () => {
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
     await js('document.fonts.ready');
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
   };
   // Keys go through the DevTools input domain, which delivers to the focused element without OS window focus (Linux CI

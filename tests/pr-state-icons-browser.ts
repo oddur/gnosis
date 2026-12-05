@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -24,6 +24,7 @@ void app.whenReady().then(async () => {
   const captureDir = process.env.GNOSIS_CAPTURE_DIR || os.tmpdir();
   fs.mkdirSync(captureDir, { recursive: true });
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(captureDir, `gnosis-pr-state-icons-${name}.png`), (await captureStill(win)).toPNG());
   };
   const both = async (name: string) => {

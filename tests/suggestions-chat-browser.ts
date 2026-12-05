@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, setViewport, waitFor } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, setViewport, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +32,7 @@ void app.whenReady().then(async () => {
   const shots = path.resolve('.impeccable/review/suggestions-chat');
   fs.mkdirSync(shots, { recursive: true });
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   // Selects code in a fixture diff as a reader does: the keyboard leaves the composer, then the rows are selected.

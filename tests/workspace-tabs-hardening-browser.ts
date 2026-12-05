@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -16,6 +16,7 @@ void app.whenReady().then(async () => {
   const wait = (code: string) => waitFor(win.webContents, code);
   const root = `document.querySelector('[data-workspace-active=true]')`;
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     const image = await captureStill(win);
     fs.mkdirSync('/tmp/gnosis-tabs-hardening', { recursive: true });
     fs.writeFileSync('/tmp/gnosis-tabs-hardening/' + name + '.png', image.toPNG());

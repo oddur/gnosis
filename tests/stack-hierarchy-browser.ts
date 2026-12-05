@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ void app.whenReady().then(async () => {
   const wait = (code: string) => waitFor(win.webContents, code);
   const click = async (label: string) => { await wait(`[...document.querySelectorAll('button')].some(b=>(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)})&&b.checkVisibility())`); await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>(b.textContent.trim()===${JSON.stringify(label)}||b.getAttribute('aria-label')===${JSON.stringify(label)})&&b.checkVisibility());b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}));b.click()})()`); };
   const shots = path.resolve('.impeccable/review/stack-hierarchy'); fs.mkdirSync(shots, { recursive: true });
-  const capture = async (name: string) => { win.show(); win.focus(); fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG()); };
+  const capture = async (name: string) => { win.show(); win.focus(); if (!screenshotsEnabled()) return settleStill(win); fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG()); };
   const choose = (value: string) => js(`window.selectOption('[aria-label="Review scope"]',${JSON.stringify(value)})`);
   const pr = 'https://github.com/klang/engine/pull/121';
   try {

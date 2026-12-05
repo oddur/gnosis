@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -19,7 +19,10 @@ void app.whenReady().then(async () => {
   const wait = (expression: string) => waitFor(win.webContents, expression);
   const shots = path.resolve('.impeccable/review/deep-links');
   fs.mkdirSync(shots, { recursive: true });
-  const capture = async (name: string) => fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+  const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return;
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await win.webContents.capturePage()).toPNG());
+  };
   const pr = (number: number) => ({ host: 'github.com', owner: 'klang', repo: 'engine', number });
   /** One delivery from main, as the preload hands it over. */
   const deliver = (detail: Record<string, unknown>) =>

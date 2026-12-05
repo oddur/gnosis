@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -46,6 +46,7 @@ void app.whenReady().then(async () => {
     await js(
       'Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})))'
     );
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(directory, `${name}.png`), (await win.webContents.capturePage()).toPNG());
   };
   const dialog = 'document.querySelector(".d2-dialog")';
@@ -224,6 +225,7 @@ void app.whenReady().then(async () => {
       [640, 740],
     ]) {
       win.setSize(width, height);
+      await wait(`innerWidth===${win.getContentSize()[0]}`);
       await capture(`sequence-${width}`);
       assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     }
@@ -370,6 +372,7 @@ void app.whenReady().then(async () => {
         await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] });
         win.webContents.debugger.detach();
         win.setSize(640, 740);
+        await wait(`innerWidth===${win.getContentSize()[0]}`);
         await capture('step-insights-expanded-narrow');
         assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
       }

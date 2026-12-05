@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { attachWindowHistoryNavigation } from '../src/window-history-navigation';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -150,6 +150,7 @@ void app.whenReady().then(async () => {
       const directory = path.resolve('.impeccable/review/recently-viewed');
       fs.mkdirSync(directory, { recursive: true });
       win.focus();
+      if (!screenshotsEnabled()) return settleStill(win);
       fs.writeFileSync(path.join(directory, name + '.png'), (await captureStill(win)).toPNG());
     };
     await capture('desktop-light');

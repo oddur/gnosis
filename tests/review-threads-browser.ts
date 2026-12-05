@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -23,6 +23,7 @@ void app.whenReady().then(async () => {
     win.show();
     win.focus();
     await wait("document.visibilityState === 'visible'");
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(screenshots, name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
