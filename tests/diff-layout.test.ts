@@ -332,3 +332,65 @@ void test('readerLineCorrection scrolls by how far the reader’s line moved ins
   assert.equal(readerLineCorrection(400, undefined, false), 0);
   assert.equal(readerLineCorrection(undefined, 580, false), 0);
 });
+
+/** A diff (`block`) in `page`'s scroller, its top above the view, with one line 20 px into the view. */
+function keptLinePage(page: ReturnType<typeof followPage>) {
+  const line = {
+    top: 20,
+    isConnected: true,
+    dataset: { line: '5', lineType: 'context' },
+    closest: () => null,
+    getBoundingClientRect: () => ({ top: line.top, height: 20 }),
+  };
+  const host = { getBoundingClientRect: () => ({ bottom: 500 }), shadowRoot: { querySelectorAll: () => [line] } };
+  const scroller = Object.assign(page.scroller, { className: 'commit-diff-stream' });
+  const block = {
+    closest: () => scroller,
+    getBoundingClientRect: () => ({ top: -100, bottom: 500 }),
+    querySelectorAll: () => [host],
+  };
+  return { line, block: block as unknown as HTMLElement };
+}
+
+void test('keepDiffLineInView keeps the line at the top of the view as lines open above it', async () => {
+  const { keepDiffLineInView } = await import('../lib/diff-layout');
+  const page = followPage();
+  try {
+    const { line, block } = keptLinePage(page);
+    keepDiffLineInView(block);
+    line.top = 70;
+    page.frame();
+    assert.equal(page.scroller.scrollTop, 150);
+  } finally {
+    page.restore();
+  }
+});
+
+void test('keepDiffLineInView gives way to a jump: none while one is on its way, and one taking off ends it (#683)', async () => {
+  const { keepDiffLineInView } = await import('../lib/diff-layout');
+  const { beginJump, jumpEnds, jumpTakesOff } = await import('../lib/tree-symbol-sync');
+  const page = followPage();
+  try {
+    const { line, block } = keptLinePage(page);
+    // A jump on its way: its own aim follows the lines that open; the reader's old line is not put back.
+    let jump = beginJump();
+    jumpTakesOff(jump);
+    keepDiffLineInView(block);
+    line.top = 70;
+    page.frame();
+    assert.equal(page.scroller.scrollTop, 100);
+    jumpEnds(jump, 'landed');
+    // Kept, then a jump takes off: the jump's scroll is not fought.
+    line.top = 20;
+    keepDiffLineInView(block);
+    jump = beginJump();
+    jumpTakesOff(jump);
+    line.top = 70;
+    page.frame();
+    page.frame();
+    assert.equal(page.scroller.scrollTop, 100);
+    jumpEnds(jump, 'landed');
+  } finally {
+    page.restore();
+  }
+});

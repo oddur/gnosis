@@ -1,5 +1,7 @@
 import type { Preferences } from './types';
 import type { ShortcutMap } from './use-keyboard-shortcuts';
+import { jumpOnItsWay, latestJump } from './tree-symbol-sync';
+import { noteLayout } from './test-settled';
 
 export type DiffLayout = Preferences['diffLayout'];
 
@@ -334,10 +336,20 @@ export function scrollToMovingTarget(
  * Before a file shows more lines on its own, such as a short function opening whole once its scope is known (#393):
  * keeps the first line in view where it is, when the top of the view is inside `block`. Lines are found again by
  * number, type and column, since the diff they are in may grow above them.
+ *
+ * A jump goes elsewhere, and it aims anew each frame, so it follows lines that open on its way by itself: while one is
+ * on its way nothing is kept, and a jump that takes off ends the keeping. Held here, the reader's old line would be put
+ * back every frame the jump scrolled away from it, and the jump would land where it began (a topic's crumb, #683).
  */
 export function keepDiffLineInView(block: HTMLElement) {
   const scroller = block.closest<HTMLElement>('.commit-diff-stream, [data-diff-scroller]');
   if (!scroller?.clientHeight) return;
+  const where = scroller.className.split(' ', 1)[0] || scroller.localName;
+  if (jumpOnItsWay()) {
+    noteLayout({ kind: 'keep-line', where, scrollTop: Math.round(scroller.scrollTop), detail: 'a jump is on its way' });
+    return;
+  }
+  const jump = latestJump();
   const top = scroller.getBoundingClientRect().top;
   const bounds = block.getBoundingClientRect();
   // A file that starts at the top of the view, as after a jump to it, keeps its start there instead.
@@ -356,7 +368,13 @@ export function keepDiffLineInView(block: HTMLElement) {
   if (!line) return;
   const key = { line: line.dataset.line, type: line.dataset.lineType, column: column(line) };
   const offset = line.getBoundingClientRect().top - top;
-  followScrollAnchor(scroller, () => {
+  noteLayout({ kind: 'keep-line', where, scrollTop: Math.round(scroller.scrollTop), detail: `${key.column}:${key.line}` });
+  const stop = followScrollAnchor(scroller, () => {
+    if (latestJump() !== jump) {
+      noteLayout({ kind: 'keep-line', where, scrollTop: Math.round(scroller.scrollTop), detail: 'a jump took off' });
+      stop();
+      return undefined;
+    }
     const current = line.isConnected ? line : find((e) => e.dataset.line === key.line && e.dataset.lineType === key.type && column(e) === key.column);
     const rect = current?.getBoundingClientRect();
     return rect?.height ? scroller.scrollTop + rect.top - scroller.getBoundingClientRect().top - offset : undefined;
