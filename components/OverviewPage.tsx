@@ -99,7 +99,7 @@ import { LoadingIndicator, LoadingState } from './LoadingState';
 import { ClosePrDialog, NudgeDialog } from './OverviewWrites';
 import { RepositoryIcon } from './RepositoryAppearance';
 import { Avatar, AvatarFallback, AvatarImage } from './ui/avatar';
-import { Button } from './ui/button';
+import { Button, buttonVariants } from './ui/button';
 import { GuidedSession, type SessionOpen, type SnoozeChoice, type StepAbout } from './GuidedSession';
 import { TriageDone, TriageList, useNarrow, type DoneLine } from './TriagePage';
 import { snoozeNow } from './SnoozePicker';
@@ -1612,7 +1612,7 @@ function RowShell({ id, tabStop, actions, label, title, number, numberLabel, pre
       {status}
       {/* The age (or a header's count) and the actions always hold their columns, so ages line up down the page. */}
       {waited ? <Age waited={waited} /> : <span className="morning-meta">{meta}</span>}
-      <span className="morning-actions">{quick}{trigger}</span>
+      <span className="morning-actions">{ACTION_FIT}{quick}{trigger}</span>
     </div>
   );
   return (
@@ -1640,6 +1640,11 @@ function Words({ text }: { text: string }) {
 /** Out of the tab order: Tab moves between sections, and A runs the focused row's action. */
 const SHORTCUT = { 'data-quick-action': true, 'aria-keyshortcuts': 'A', tabIndex: -1 };
 const NEXT_ACTION: Readonly<Record<NextItem['kind'], string>> = { merge: 'Merge', rereview: 'Review again', reply: 'Reply', changes: 'Open', review: 'Review', fix: 'Open' };
+/**
+ * The action column's width, on every row: a hidden button with the longest usual label, under the row's own action.
+ * The label is a pseudo-element (`data-fit`), so a row's text never includes it.
+ */
+const ACTION_FIT = <span className={`morning-actions-fit ${buttonVariants({ size: 'xs', variant: 'outline' })}`} data-fit={NEXT_ACTION.rereview} aria-hidden="true" />;
 /** The words a row's description adds for its comments and its wait: ", 3 comments, waiting 4 days". */
 const extrasSpoken = (comments: number | undefined, waited: string) => [commentsSpoken(comments), `waiting ${spokenWaiting(waited)}`].filter(Boolean).join(', ');
 /** Buttons that change something carry their icon (`actionIcons`); buttons that only open a PR carry none. */

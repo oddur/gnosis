@@ -59,12 +59,14 @@ export function FileCategories({ member, onOpenFile }: { member: ReviewMember; o
                   onClick={() => setOpen((value) => { const next = new Set(value); if (expanded) next.delete(group.key); else next.add(group.key); return next; })}
                 >
                   <ChevronRight size={14} aria-hidden="true" className="file-category-chevron" />
-                  <span className="file-category-name">{group.label}</span>
-                  {group.key === 'generated' && (
-                    <span className="file-category-skip" title="Generated files and lockfiles do not need reading">
-                      Skip reading
-                    </span>
-                  )}
+                  <span className="file-category-label">
+                    <span className="file-category-name">{group.label}</span>
+                    {group.key === 'generated' && (
+                      <span className="file-category-skip" title="Generated files and lockfiles do not need reading">
+                        Skip reading
+                      </span>
+                    )}
+                  </span>
                   <span className="file-category-count">{group.files.length}</span>
                   <DiffStats additions={group.additions} deletions={group.deletions} />
                 </button>

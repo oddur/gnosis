@@ -271,6 +271,16 @@ void app.whenReady().then(async () => {
     softOk(b.every(([, , top], i) => i === 0 || top > b[i - 1][2]), `${label}: top to bottom: ${JSON.stringify(b)}`);
     softOk(await js(`(()=>{const b=document.querySelector('${P} .overview-body');return b.scrollWidth <= b.clientWidth})()`), `${label}: nothing scrolls sideways`);
   };
+  // The action column fits its longest label: no action button starts left of the cell before it (the age, or a
+  // header's count), and every row's column starts on one edge. Next up's "Review again" is the longest label the
+  // fixture shows; in the user's screenshot the age "3 d" sat under it.
+  const actionsClear = async (label: string) => {
+    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].some(b=>b.textContent==='Review again')`), true, `${label}: the longest label is on the page`);
+    const covered = await js<string[]>(`[...document.querySelectorAll('${P} .morning-actions')].flatMap(a=>{const before=a.previousElementSibling;if(!before)return [];const edge=before.getBoundingClientRect().right;return [...a.querySelectorAll('button')].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().left<edge-0.5).map(b=>a.closest('[data-overview-row-item]').dataset.overviewRowItem+': '+(b.textContent||b.getAttribute('aria-label')))})`);
+    soft(covered, [], `${label}: no action button covers the cell before it`);
+    const lefts = await js<number[]>(`[...new Set([...document.querySelectorAll('${P} .morning-actions')].map(a=>Math.round(a.getBoundingClientRect().left)))]`);
+    softOk(lefts.length === 1, `${label}: the action columns start on one edge: ${JSON.stringify(lefts)}`);
+  };
   // Nothing that must stay readable is cut: numbers, check states, status words and a stack's next step.
   const uncut = async (label: string) => {
     const cut = await js<string[]>(`[...document.querySelectorAll('${P} .morning-number, ${P} .morning-checks, ${P} .morning-status, ${P} .morning-stack-head .morning-detail')].filter(e=>e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map(e=>e.textContent)`);
@@ -385,10 +395,13 @@ void app.whenReady().then(async () => {
     ]);
     await js(`document.activeElement?.blur()`);
     await both('default-1280');
+    await actionsClear('1280');
     await resize(1440, 1000);
     await both('default-1440x1000');
+    await actionsClear('1440');
     await resize(760, 1000);
     await both('default-760');
+    await actionsClear('760');
     await resize(1280);
     settle();
 
