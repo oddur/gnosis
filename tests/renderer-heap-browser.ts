@@ -22,8 +22,10 @@ import { RENDERER_DISCUSSION_BYTES } from '../lib/inspection-limits';
  * bytes (#388). So two of them are budgets, reported in CI and enforced by `npm run test:perf` (tests/perf-budget.ts):
  * - with six large PRs open, the heap stays under a budget;
  * - dropping every PR from the caches (as 15 idle minutes do) frees less than a budget.
- * One holds everywhere, with a wider margin for that variation: once every tab closes, the heap returns within
- * CLOSED_LEAK_MB of where it started. A leak of plain objects, which the structural checks cannot see, fails it.
+ * One holds everywhere: once every tab closes and the idle sweep drops every PR, the heap returns within
+ * SWEPT_LEAK_MB of where it started. A leak of plain objects, which the structural checks cannot see, fails it. It is
+ * not measured right after the tabs close: what the queue still caches then (its neighbours and predictions) varies
+ * by run, once 97 MB over the baseline on a Linux runner that was back at the baseline after the sweep.
  * Byte budgets do not depend on the machine's speed, so they are not scaled like timing budgets.
  *
  * What stays cached after the tabs close is the queue's own preparation: a neighbour PR no tab opened, with all its
@@ -47,7 +49,7 @@ const CLOSED_OVER_BASELINE_MB = 30;
  * baseline, so a leak of about 8 MB per PR opened (one closed tab's tree is 15-20 MB) fails it. The reading is the lower
  * of two, each after garbage collection has settled, for the transient garbage the macOS runner once held (#388).
  */
-const CLOSED_LEAK_MB = 60;
+const SWEPT_LEAK_MB = 30;
 // The renderer's inspection caches hold at most about 24 MB of ASCII text by their bounds (lib/inspection-limits.ts);
 // here they keep about 17 MB. Before #355 they kept about 45 MB.
 const CACHED_AFTER_CLOSE_MB = 30;
@@ -386,7 +388,7 @@ void app.whenReady().then(async () => {
       return {idle,left:{inspection:inspection.inspectionCacheStats().prs,definitions:definitions.definitionStats().prs,
         scopeReads:Object.keys(s.started).length+s.failed+s.queued}};
     })()`);
-    const swept = await measure();
+    const swept = await lowest();
     samples['idle PRs dropped'] = swept.heapMB;
 
     console.log('Renderer heap after GC (MB):', JSON.stringify(samples));
@@ -403,8 +405,8 @@ void app.whenReady().then(async () => {
     assertPerf('renderer heap: tabs closed, over the baseline', closed.heapMB - baseline.heapMB, CLOSED_OVER_BASELINE_MB, detail);
     assertPerf('renderer heap: freed by the idle sweep after the tabs close', closed.heapMB - swept.heapMB, CACHED_AFTER_CLOSE_MB, detail);
     assert.ok(
-      closed.heapMB - baseline.heapMB < CLOSED_LEAK_MB,
-      `After the tabs close the heap returns within ${CLOSED_LEAK_MB} MB of the baseline: ${JSON.stringify(samples)}`
+      swept.heapMB - baseline.heapMB < SWEPT_LEAK_MB,
+      `After the tabs close and the idle sweep, the heap returns within ${SWEPT_LEAK_MB} MB of the baseline: ${JSON.stringify(samples)}`
     );
     assert.deepEqual(left, { inspection: 0, definitions: 0, scopeReads: 0 }, 'The idle sweep leaves no PR in any cache');
     // And with nothing reading them, work that was in flight does not bring them back.
