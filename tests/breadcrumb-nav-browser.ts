@@ -362,6 +362,16 @@ void app.whenReady().then(async () => {
     { above, deleted = false, keyboard = false, revealed }: { above?: string; deleted?: boolean; keyboard?: boolean; revealed?: boolean } = {}
   ) => {
     const before = await state(root);
+    // Each frame of the jump that changed something: time, the document's scrollTop, the line's top, and the top and
+    // text of the first line marked "here". Read only when the landing is wrong (below).
+    await js(`(()=>{window.__jumpTrace?.stop();const from=Math.round(performance.now());const frames=[];let last='',run=true,frame=0;
+      const d=()=>document.querySelector(${JSON.stringify(DOC)})??document.querySelector('.commit-diff-stream');
+      /* timing-ok: measure (a diagnostic trace sampled each frame; no check waits on it) */ const step=()=>{if(!run)return;const l=window.lineRow(${JSON.stringify(root)},${JSON.stringify(text)},${deleted});
+        const m=window.deepAll('[data-here]',window.q(${JSON.stringify(root)})).find(e=>e.matches('[data-line]'));
+        const row=[Math.round(d()?.scrollTop??-1),l?Math.round(l.getBoundingClientRect().top):null,m?Math.round(m.getBoundingClientRect().top):null,m?m.textContent.slice(0,30):null];
+        const key=JSON.stringify(row);if(key!==last&&frames.length<200){frames.push([Math.round(performance.now())-from,...row]);last=key}
+        if(++frame<600)requestAnimationFrame(step)};
+      window.__jumpTrace={from,frames,stop:()=>{run=false}};requestAnimationFrame(step)})()`);
     if (keyboard) {
       await focusCrumb(root, label);
       await press('Enter', '\r');
@@ -371,9 +381,19 @@ void app.whenReady().then(async () => {
     const top = await js<number | null>(`window.lineTop(${JSON.stringify(root)},${JSON.stringify(text)},${deleted})`);
     const marks = await here(root);
     console.log(`${surface}: ${label}`, JSON.stringify({ top, bottom: after.bottom, lines: [before.lines, after.lines], hidden: [before.hidden, after.hidden], marks: marks.map((m) => m.text) }));
-    // Diagnostics for a flake on macOS and Windows (Topic: -1561 vs 291): what was still moving when the line was read,
-    // and where the line is once the topic's layout keys settle, to tell a late layout move from a wrong landing.
+    // Diagnostics for a flake on macOS and Windows (Topic: -1561 vs 291). #681 showed the landing stays wrong once every
+    // layout key settles, with the document's scrollTop where it was before the jump. The trace says whether the jump
+    // ever scrolled the document (and what scrolled it back), and where the line and the line marked "here" were.
+    const trace = await js<{ from: number; frames: unknown[] }>('(()=>{const t=window.__jumpTrace;t.stop();return {from:t.from,frames:t.frames}})()');
     if (top === null || after.bottom === null || Math.abs(top - after.bottom) > 2) {
+      console.log(
+        `${surface}: ${label}, trace [ms, scrollTop, line top, here top, here text]:`,
+        JSON.stringify({
+          ...trace,
+          scrolls: await js(`(window.__gnosisSettled?.log??[]).filter(e=>e.at>=${trace.from}&&e.kind==='scroll').map(e=>[e.at-${trace.from},e.where,e.scrollTop])`),
+          scroller: await js(`window.lineRow(${JSON.stringify(root)},${JSON.stringify(text)},${deleted})?.closest('.commit-diff-stream,[data-diff-scroller]')?.className.slice(0,60)??null`),
+        })
+      );
       const layout = `(()=>{const r=window.__gnosisSettled;const keys=['changes-jump','pinned-headers','diff-heights','explanation-scroll','explanation-navigation'];
         const d=document.querySelector(${JSON.stringify(DOC)});const g=window.q(${JSON.stringify(root)});
         return {settled:Object.fromEntries(keys.map(k=>[k,r?.settled(k)??null])),recent:Object.fromEntries(keys.map(k=>[k,r?.states?.get(k)?.recent??null])),
@@ -381,9 +401,6 @@ void app.whenReady().then(async () => {
           groupHeight:g?Math.round(g.getBoundingClientRect().height):null,line:window.lineTop(${JSON.stringify(root)},${JSON.stringify(text)},${deleted}),
           sections:[...document.querySelectorAll('[data-explanation-section]')].map(s=>[s.dataset.explanationSection,Math.round(s.getBoundingClientRect().top),Math.round(s.getBoundingClientRect().height)])}})()`;
       console.log(`${surface}: ${label}, read:`, JSON.stringify(await js(layout)));
-      const settledLayout = `(()=>{const r=window.__gnosisSettled;return !!r&&['changes-jump','pinned-headers','diff-heights','explanation-scroll','explanation-navigation'].every(k=>!r.checks.get(k)?.size||r.settled(k)===true)})()`;
-      await wait(settledLayout).catch((error: unknown) => console.log(`${surface}: ${label}, layout never settled:`, String(error).split('\n')[0]));
-      console.log(`${surface}: ${label}, once settled:`, JSON.stringify(await js(layout)));
     }
     assert.ok(top !== null && after.bottom !== null && Math.abs(top - after.bottom) <= 2, `${surface}: ${label} lands its first line under the pinned header (${top} vs ${after.bottom})`);
     assert.equal(after.height, before.height, `${surface}: the header keeps its height`);
