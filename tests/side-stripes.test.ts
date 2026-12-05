@@ -31,6 +31,8 @@ const PATTERNS: { name: string; pattern: RegExp }[] = [
   // Tailwind: border-l-2, border-s-4, border-l-[3px], and an arbitrary inset shadow on one edge.
   { name: 'Tailwind one-sided border', pattern: /\bborder-[lrse]-(?:[2-9]|\[)/ },
   { name: 'Tailwind edge inset shadow', pattern: /shadow-\[inset_-?[1-9]\d*px_0/ },
+  // A rail painted as a thin, tall background layer: background-size: 2px 100% (or a calc() height).
+  { name: 'background rail', pattern: /background-size\s*:\s*[1-4]px\s+(?:100%|calc\()/ },
   // A rail painted as a gradient: linear-gradient(to right, <colour> 0 2px, transparent 2px).
   {
     name: 'gradient rail',
@@ -144,6 +146,8 @@ void test('the patterns catch each shape of stripe and pass the approved treatme
     'background-image: linear-gradient(to right, var(--code-ring) 0 2px, transparent 2px);',
     '.callout::before {\n  content: "";\n  position: absolute;\n  left: 0;\n  top: 0;\n  bottom: 0;\n  width: 2px;\n  background: var(--ring);\n}',
     ".handle::after { content:'';position:absolute;inset:0 auto 0 0;width:2px;background:var(--ring); }",
+    '[data-column-number][data-scope-rail] { background-image: linear-gradient(red, red); background-size: 2px 100%; }',
+    '[data-scope-rail=start] { background-size: 2px calc(100% - 0.5lh + 1px), 7px 2px; }',
   ])
     assert.ok(caught(line), `caught: ${line}`);
   for (const line of [
@@ -158,6 +162,7 @@ void test('the patterns catch each shape of stripe and pass the approved treatme
     ".split::after { content:'';position:absolute;inset:0 auto 0 50%;width:2px;translate:-50% 0;background:var(--ring); }",
     '.node::before { content:""; position:absolute; left:15.5px; top:24px; width:1px; background:var(--border); }',
     '.fill::after { content:""; position:absolute; inset:0; background:var(--accent); }',
+    '[data-since-line] { background-size: 8px 8px, auto; }',
   ])
     assert.ok(!caught(line), `passed: ${line}`);
 });

@@ -232,9 +232,15 @@ export const HERE_BAR = CODE_RING;
 /**
  * "Since you viewed" (lib/since-viewed-marks.ts): a line changed since the reader viewed the file wears the app's
  * "changed since you viewed" purple, as the dark theme's --color-info (the code surface is dark in both app themes),
- * as --code-info in tokens.css: a faint tint under the text, at SINCE_TINT, and its line-number cell tinted more
- * strongly, at SINCE_GUTTER_TINT, with the number in the same ink. No bar on the cell's edge (DESIGN.md).
+ * as --code-info in tokens.css: a faint tint under the text, at SINCE_TINT, and its line-number cell tinted clearly,
+ * at SINCE_GUTTER_TINT, with a small dot before the number and the number in SINCE_INK. No bar on the cell's edge
+ * (DESIGN.md).
  */
 export const SINCE_BAR = '#c7adf5';
 export const SINCE_TINT = 0.1;
-export const SINCE_GUTTER_TINT = 0.2;
+export const SINCE_GUTTER_TINT = 0.32;
+/**
+ * The ink of a since-viewed line's number and its dot, as --code-info-strong in tokens.css: --code-info lifted toward
+ * white, so it keeps 3:1 on the stronger gutter tint.
+ */
+export const SINCE_INK = '#ddcef9';

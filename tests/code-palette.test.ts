@@ -193,7 +193,7 @@ void test('An open conflict’s sides wear neutral tints, the same in the code a
 });
 
 void test('"Since you viewed" lines show on every theme and surface, and their text stays readable', async () => {
-  const { SINCE_BAR, SINCE_GUTTER_TINT, SINCE_TINT, toOklab } = await import('../lib/code-palette');
+  const { SINCE_BAR, SINCE_GUTTER_TINT, SINCE_INK, SINCE_TINT, toOklab } = await import('../lib/code-palette');
   const { SINCE_CSS } = await import('../lib/since-viewed-marks');
   const { mixColor } = await import('../lib/code-contrast');
   const distance = (a: string, b: string) => {
@@ -216,17 +216,21 @@ void test('"Since you viewed" lines show on every theme and surface, and their t
       assert.ok(distance(tinted, surface) >= 0.025, `${bg} ${name}: the tint shows (${distance(tinted, surface)})`);
       const kept = contrastRatio(fg, tinted) / contrastRatio(fg, surface);
       assert.ok(kept >= 0.8, `${bg} ${name}: text keeps ${kept.toFixed(2)} of its contrast`);
-      // The line-number cell: tinted more strongly than the line, so the gutter reads as the mark, and its purple number
-      // stays readable on that tint (3:1).
+      // The line-number cell is the mark the reader looks for: clearly tinted, on green and red lines too (well past
+      // the row's tint, and 0.1 in OKLab, several times a just-noticeable difference), with its number and dot in
+      // SINCE_INK at 3:1 on that tint.
       const gutter = mixColor(surface, SINCE_BAR, SINCE_GUTTER_TINT);
-      assert.ok(distance(gutter, surface) > distance(tinted, surface), `${bg} ${name}: the gutter's tint is stronger than the line's`);
-      assert.ok(contrastRatio(SINCE_BAR, gutter) >= 3, `${bg} ${name}: the number shows on its cell (${contrastRatio(SINCE_BAR, gutter)})`);
+      assert.ok(distance(gutter, surface) >= 0.1, `${bg} ${name}: the gutter's tint shows clearly (${distance(gutter, surface)})`);
+      assert.ok(distance(gutter, surface) >= 2 * distance(tinted, surface), `${bg} ${name}: the gutter's tint is well past the line's`);
+      assert.ok(contrastRatio(SINCE_INK, gutter) >= 3, `${bg} ${name}: the number and dot show on their cell (${contrastRatio(SINCE_INK, gutter)})`);
     }
   // The CSS draws the same ink, from the code tier's token, and never moves.
   assert.ok(SINCE_CSS.includes(`var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%`), 'the tint in SINCE_CSS');
   assert.ok(SINCE_CSS.includes(`var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%`), 'the gutter tint in SINCE_CSS');
+  assert.ok(SINCE_CSS.includes(`var(--code-info-strong, ${SINCE_INK})`), 'the number and dot ink in SINCE_CSS');
   assert.ok(!/animation|@keyframes|transition/.test(SINCE_CSS));
   const tokens = (await import('node:fs')).readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
   assert.ok(tokens.includes(`--code-info: ${SINCE_BAR};`), '--code-info in tokens.css is the same ink');
+  assert.ok(tokens.includes(`--code-info-strong: ${SINCE_INK};`), '--code-info-strong in tokens.css is the same ink');
   assert.ok(tokens.includes(`--color-info: ${SINCE_BAR};`), 'the ink is the dark theme’s --color-info');
 });

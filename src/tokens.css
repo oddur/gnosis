@@ -221,6 +221,8 @@
   --code-added: #85cf99; --code-deleted: #ff9ba5; --code-modified: #e9c46a; --code-renamed: #8fc4ff; --code-ring: #9bb8ff;
   /* "Changed since you viewed" on the code: the dark theme's --color-info (lib/since-viewed-marks.ts). */
   --code-info: #c7adf5;
+  /* Its number and dot on the tinted line-number cell, lifted to keep 3:1 there (SINCE_INK in lib/code-palette.ts). */
+  --code-info-strong: #ddcef9;
 }
 .dark {
   --background: #171a20; --foreground: #e3e7ef; --card: #1d2129; --card-foreground: #e3e7ef;

@@ -1,10 +1,11 @@
-import { SINCE_BAR, SINCE_GUTTER_TINT, SINCE_TINT } from './code-palette';
+import { SINCE_BAR, SINCE_GUTTER_TINT, SINCE_INK, SINCE_TINT } from './code-palette';
 import { describeLine } from './line-descriptions';
 
 /**
  * "Since you viewed" (lib/since-viewed.ts) on a diff's rows: each new line changed since the reader viewed the file
- * keeps its line-number cell tinted purple with its number in purple, and a faint purple tint under its text, over the
- * line's own green, red or plain surface, for as long as it shows. No bar on the cell's edge (DESIGN.md, No side-stripe
+ * keeps its line-number cell clearly tinted purple, with a small purple dot before its number and the number in a light
+ * purple (`--code-info-strong`), and a faint purple tint under its text, over the line's own green, red or plain
+ * surface, for as long as it shows. No bar on the cell's edge (DESIGN.md, No side-stripe
  * indicators). Purple is what the file tree and the outline say "changed since
  * you viewed" in. The code surface is a dark theme in both app themes, so the ink is the dark theme's `--color-info`,
  * as `--code-info` (tokens.css), like the code tier's other inks. All are backgrounds and inks of the cells
@@ -17,8 +18,11 @@ export const SINCE_CSS = `
   background-image: linear-gradient(color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%, transparent), color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%, transparent));
 }
 [data-column-number][data-since-line] {
-  background-image: linear-gradient(color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%, transparent), color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%, transparent));
-  color: var(--code-info, ${SINCE_BAR});
+  background-image: radial-gradient(circle, var(--code-info-strong, ${SINCE_INK}) 0 2.5px, transparent 3px), linear-gradient(color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%, transparent), color-mix(in srgb, var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%, transparent));
+  background-size: 8px 8px, auto;
+  background-position: 0.5ch calc(0.5lh - 4px), 0 0;
+  background-repeat: no-repeat, repeat;
+  color: var(--code-info-strong, ${SINCE_INK});
 }
 @media (forced-colors: active) { [data-column-number][data-since-line] { outline: 1px solid Highlight; outline-offset: -1px; } }`;
 
