@@ -123,13 +123,27 @@ void app.whenReady().then(async () => {
   // Diff appearance, open: its popover is open, not closing. A popover closing (Radix keeps it, data-state=closed, until
   // it unmounts) still has its toggles for a moment: it is let go, then opened again.
   const menuOpen = `!!document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-toggle]')`;
+  // Diagnostics for a flake on macOS (the open menu's toggle gone a moment after a wait saw it): from each opening, what
+  // took focus, and each time the menu's dialog came, went or changed state, with its trigger's state then.
+  const menuTrace = `(()=>{window.__menuTrace?.stop();const from=Math.round(performance.now());const events=[];
+    const name=e=>e instanceof Element?e.localName+(e.getAttribute('aria-label')?'['+e.getAttribute('aria-label')+']':'')+(e.className&&typeof e.className==='string'?'.'+e.className.split(' ').slice(0,2).join('.'):''):String(e);
+    const trigger=()=>[...document.querySelectorAll('button')].find(b=>b.title==='Diff appearance');
+    const note=(kind,detail)=>{if(events.length<60)events.push([Math.round(performance.now())-from,kind,detail,trigger()?.getAttribute('data-state')??'no trigger'])};
+    const focus=e=>note('focus',name(e.target));
+    const observer=new MutationObserver(()=>{const d=document.querySelector('[role=dialog][aria-label="Diff appearance"]');
+      const now=d?d.getAttribute('data-state')+':'+d.querySelectorAll('[data-noise-toggle]').length:'none';if(now!==window.__menuTrace.last){window.__menuTrace.last=now;note('dialog',now)}});
+    observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-state']});
+    document.addEventListener('focusin',focus,true);const first=trigger();
+    window.__menuTrace={events,last:undefined,same:()=>trigger()===first,stop:()=>{observer.disconnect();document.removeEventListener('focusin',focus,true)}};void 0})()`;
   const openMenu = async () => {
     if (await js<boolean>(menuOpen)) return;
     await wait(`!document.querySelector('[role=dialog][aria-label="Diff appearance"]')`);
+    await js(menuTrace);
     await click('Diff appearance');
     await wait(menuOpen);
   };
   const closeMenu = async () => {
+    await js('window.__menuTrace?.stop()');
     await js(`document.querySelector('[role=dialog]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await wait(`!document.querySelector('[data-noise-toggle]')`);
   };
@@ -137,8 +151,18 @@ void app.whenReady().then(async () => {
     const toggle = `document.querySelector('[role=dialog][aria-label="Diff appearance"][data-state=open] [data-noise-toggle=${key}]')`;
     await openMenu();
     await wait(`!!${toggle}`);
-    const checked = () => js<boolean>(`${toggle}.checked`);
-    if ((await checked()) !== on) await js(`${toggle}.click()`);
+    // Each read and click in one go, with the toggle there, or it fails with what became of the menu since it opened.
+    const lost = async () => {
+      const dump = await js(`(()=>{const t=window.__menuTrace;return {events:t?.events,sameTrigger:t?.same(),active:document.activeElement?.outerHTML.slice(0,160),
+        dialogs:[...document.querySelectorAll('[role=dialog]')].map(d=>[d.getAttribute('aria-label'),d.getAttribute('data-state'),d.querySelectorAll('[data-noise-toggle]').length])}})()`);
+      return Error(`The Diff appearance menu lost its ${key} toggle: ${JSON.stringify(dump)}`);
+    };
+    const checked = async () => {
+      const read = await js<boolean | null>(`${toggle}?.checked??null`);
+      if (read === null) throw await lost();
+      return read;
+    };
+    if ((await checked()) !== on && !(await js<boolean>(`(()=>{const t=${toggle};t?.click();return !!t})()`))) throw await lost();
     await wait(`window.electronAPI.loadPreferences().then(p=>(p.diffAppearance?.${key}??${key === 'hideWhitespace' || key === 'hideFormatting'})===${on})`);
     await openMenu();
     await wait(`!!${toggle}`);
