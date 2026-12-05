@@ -1500,8 +1500,13 @@ void app.whenReady().then(async () => {
     console.log('Flash after Enter on run():', JSON.stringify(runFlash));
     assert.equal(runFlash.length, 1, `Only the line jumped to flashes; the bar's flash ended: ${JSON.stringify(runFlash)}`);
     assert.deepEqual([runFlash[0].kind, runFlash[0].anim, runFlash[0].gutter], ['line', 'gnosis-here-band', true], 'The line is marked here');
-    // The gutter's number takes the ring blue (--code-ring); no bar on its edge (DESIGN.md, No side-stripe indicators).
-    assert.equal(runFlash[0].edge, 'rgb(155, 184, 255)', `The gutter's number is marked: ${runFlash[0].edge}`);
+    // The gutter's number takes the lifted ring blue (--code-ring-strong, lib/diff-here.ts), read from the token so the
+    // check follows it; no bar on its edge (DESIGN.md, No side-stripe indicators).
+    const hereInk = await js<string>(
+      "(()=>{const e=document.createElement('span');e.style.color='var(--code-ring-strong)';document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c})()"
+    );
+    assert.notEqual(hereInk, 'rgb(0, 0, 0)', `--code-ring-strong resolves: ${hereInk}`);
+    assert.equal(runFlash[0].edge, hereInk, `The gutter's number is marked: ${runFlash[0].edge}`);
     assert.match(runFlash[0].text, /run\(input: number\): number \{/, 'It is the definition’s first line');
     assert.equal(runFlash[0].top, runTop, 'The flash moves nothing');
     // HERE_MS (lib/diff-here.ts) from the landing; a busy runner runs the timer late.
