@@ -148,6 +148,11 @@ void app.whenReady().then(async () => {
     );
     await wait("document.querySelector('.review-evidence-details').textContent.includes('Updates delayed')");
     assert.match(await js<string>("document.querySelector('.review-evidence-sync').textContent"), /Automatic retry at/);
+    // A row in the 260px sidebar stacks; it never squeezes its text to a letter-wide column.
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('.review-evidence-observation')].filter(o=>o.textContent.trim()&&o.getBoundingClientRect().width<120).map(o=>o.textContent.trim().slice(0,40))"),
+      []
+    );
     await capture('delayed');
     await click('Refresh');
     await wait('!document.querySelector(\'[aria-label="Refresh GitHub information"]\').disabled');

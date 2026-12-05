@@ -5010,7 +5010,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 }
 
 /* GitHub observations stay separate from merge eligibility and AI prose. */
-.review-evidence { margin-block:16px; padding-block:12px; border-block:1px solid var(--border); min-width:0; }
+.review-evidence { margin-block:16px; padding-block:12px; border-block:1px solid var(--border); min-width:0; container:review-evidence / inline-size; }
 .review-evidence > header { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; }
 .review-evidence h2 { font-size:var(--type-body); font-weight:650; }
 .review-evidence-controls { display:flex; flex-wrap:wrap; gap:4px; }
@@ -5043,7 +5043,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .review-evidence :is(.review-evidence-help,.review-evidence-error) summary { cursor:pointer; width:fit-content; }
 .review-evidence :is(.review-evidence-help,.review-evidence-error) p { margin-top:8px; max-width:70ch; overflow-wrap:anywhere; }
 .review-evidence :is(a,summary):focus-visible { outline:2px solid var(--ring); outline-offset:3px; border-radius:2px; }
-@media (max-width:850px) {
+@container review-evidence (max-width:560px) {
   .review-evidence-row { grid-template-columns:minmax(0,1fr); gap:4px; }
   .review-evidence-actions { align-items:flex-start; }
 }
