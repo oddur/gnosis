@@ -392,10 +392,10 @@ void app.whenReady().then(async () => {
       (await js<number>("document.querySelectorAll('#large-stream-test .commit-stream-row').length")) < 15,
       'A large commit does not mount every diff'
     );
-    // Diagnostics for a Windows-only flake (127 reads against 102): which reads came after the mount, for the large
-    // comparison ('large-stream-head') or an earlier view, and what was still running.
+    // Only the large comparison's reads count. Earlier views on the page may still be finishing their own reads
+    // (heads other than 'large-stream-head'), which once took the page total from 113 to 157 (#682 run).
     const largeReads = await js<{ count: number; before: number; detail: string }>(
-      "({count:window.fileReads.length,before:window.largeFilesBefore,detail:JSON.stringify({reads:window.fileReads.slice(window.largeFilesBefore).map(r=>[r.path,r.headSha,r.comparison?r.comparison.firstSha+'..'+r.comparison.lastSha:'',r.afterOnly?'after':'']),settled:Object.fromEntries(['stale-diffs','structure-reads','diff-stream','diff-heights'].map(k=>[k,window.__gnosisSettled?.settled(k)??null]))})})"
+      "({count:window.fileReads.filter(r=>r.headSha==='large-stream-head').length,before:0,detail:JSON.stringify({reads:window.fileReads.slice(window.largeFilesBefore).map(r=>[r.path,r.headSha,r.comparison?r.comparison.firstSha+'..'+r.comparison.lastSha:'',r.afterOnly?'after':'']),settled:Object.fromEntries(['stale-diffs','structure-reads','diff-stream','diff-heights'].map(k=>[k,window.__gnosisSettled?.settled(k)??null]))})})"
     );
     assert.equal(
       largeReads.count,
