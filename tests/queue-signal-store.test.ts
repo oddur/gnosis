@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publishQueueSignals, signalStamp, signalValues, updates } from '../lib/queue-signal-store';
+import { latestPrSignals, publishQueueSignals, signalStamp, signalValues, updates } from '../lib/queue-signal-store';
 import type { QueueSignals } from '../lib/queue-signals';
+import { member, signals } from './notification-fixtures';
 
 const pr = (n: number, headSha = `head-${n}`) => ({ url: `https://github.com/owner/repo/pull/${n}`, headSha });
 const signal = (n: number, checkedAt: number, headSha?: string): QueueSignals => ({
@@ -39,7 +40,6 @@ void test('stamp changes only for the published member', () => {
   assert.equal(events, 1);
   assert.equal(signalStamp(account, [pr(1)]), first, 'An unchanged row keeps its stamp and does not render');
   assert.notEqual(signalStamp(account, [pr(2)]), second);
-  assert.equal(typeof signalStamp(account, [pr(1), pr(2)]), 'string');
 });
 
 void test('older checkedAt never replaces newer', () => {
@@ -48,4 +48,17 @@ void test('older checkedAt never replaces newer', () => {
   publishQueueSignals(account, [{ ...signal(1, 100), comments: 9 }]);
   assert.deepEqual(signalValues(account, [pr(1)]), [signal(1, 200)]);
   assert.equal(signalStamp(account, [pr(1)]), '200');
+});
+
+void test('the state icon reads a revision when it has a head, and the newest value of the PR when it does not', () => {
+  const pr = member(9);
+  const [first, second] = [scope(), scope()];
+  publishQueueSignals(first, [signals({ ...pr, headSha: 'older' }, { mergeable: 'CONFLICTING', mergeState: 'DIRTY', checkedAt: 1 })]);
+  publishQueueSignals(second, [signals(pr, { mergeable: 'MERGEABLE', mergeState: 'CLEAN', checkedAt: 2 })]);
+  assert.equal(latestPrSignals(pr.url, pr.headSha)?.readiness?.mergeable, 'MERGEABLE');
+  assert.equal(latestPrSignals(pr.url, 'older')?.readiness?.mergeable, 'CONFLICTING');
+  assert.equal(latestPrSignals(pr.url)?.readiness?.mergeable, 'MERGEABLE', 'Without a head, the newest value wins');
+  publishQueueSignals(first, [signals({ ...pr, headSha: 'older' }, { mergeable: 'CONFLICTING', mergeState: 'DIRTY', checkedAt: 3 })]);
+  assert.equal(latestPrSignals(pr.url)?.readiness?.mergeable, 'CONFLICTING');
+  assert.equal(latestPrSignals('https://github.com/o/r/pull/404'), undefined);
 });

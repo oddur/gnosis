@@ -83,7 +83,6 @@ void test('huge files, and files that changed past recognition, are not compared
 
 void test('a comparison is kept by PR, path and the two commits', () => {
   const key = sinceViewedKey('https://github.com/o/r/pull/1', 'src/a.ts', 'viewed', 'head');
-  assert.equal(key, JSON.stringify(['since-viewed', 'https://github.com/o/r/pull/1', 'src/a.ts', 'viewed', 'head']));
   assert.notEqual(key, sinceViewedKey('https://github.com/o/r/pull/1', 'src/a.ts', 'head', 'viewed'));
   assert.notEqual(key, sinceViewedKey('https://github.com/o/r/pull/2', 'src/a.ts', 'viewed', 'head'));
   assert.notEqual(key, sinceViewedKey('https://github.com/o/r/pull/1', 'src/b.ts', 'viewed', 'head'));

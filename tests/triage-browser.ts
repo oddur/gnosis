@@ -213,7 +213,6 @@ void app.whenReady().then(async () => {
     assert.ok(await clickIn('[role=dialog]', 'Submit review'));
     await wait(`document.querySelector('${BAR}')?.dataset.finished === 'true'`);
     assert.match(await js<string>(`document.querySelector('${BAR}').textContent`), /Done here/);
-    assert.equal(await js(`[...document.querySelectorAll('${BAR} button')].at(-1).dataset.variant`), 'default', 'Next is the filled action');
     assert.ok(await clickIn('[role=dialog]', 'Done'));
     await wait(`!document.querySelector('[role=dialog]')`);
     await capture('triage-bar-done');

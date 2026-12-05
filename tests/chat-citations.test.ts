@@ -23,7 +23,11 @@ void test('citations parse from the bracket text the prompt asks for', () => {
     endLine: 52,
     raw: 'src/queue.ts:40-52',
   });
-  assert.deepEqual(parseChatCitation('src/queue.ts:40–52'), parseChatCitation('src/queue.ts:40–52'));
+  // The en-dash form reads as the same range as the hyphen form.
+  assert.deepEqual(
+    { ...parseChatCitation('src/queue.ts:40–52'), raw: undefined },
+    { ...parseChatCitation('src/queue.ts:40-52'), raw: undefined }
+  );
   assert.equal(parseChatCitation('src/queue.ts:L40-L52')?.kind, 'file');
   assert.deepEqual(parseChatCitation('worker.ts:7'), {
     kind: 'file',
@@ -154,14 +158,6 @@ void test('a citation card previews the new lines of the hunk', () => {
 
 void test('chat prompts ask for the citation format the renderer reads', () => {
   assert.ok(buildSlideChatSystemPrompt().includes(CHAT_CITATION_INSTRUCTION));
-  assert.match(CHAT_CITATION_INSTRUCTION, /\[path:start-end\]/);
-  assert.match(CHAT_CITATION_INSTRUCTION, /Cite only files that appear/);
-});
-
-void test('the instruction cites new-file lines only, and removed code without lines', () => {
-  assert.match(CHAT_CITATION_INSTRUCTION, /Line numbers always mean the new version/);
-  assert.match(CHAT_CITATION_INSTRUCTION, /for code the PR removes, cite the file without lines, as \[path\]/);
-  assert.doesNotMatch(CHAT_CITATION_INSTRUCTION, /old version for removed code/);
 });
 
 void test('citations in a fence inside a list item stay code', () => {

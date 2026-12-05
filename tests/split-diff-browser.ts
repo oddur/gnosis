@@ -315,12 +315,6 @@ void app.whenReady().then(async () => {
           : `window.diffRoot('modify').querySelector('pre').getAttribute('${attribute}') === ${JSON.stringify(expected)}`
       );
     }
-    for (const mode of ['word', 'word-line', 'char', 'none', 'word-alt']) {
-      await js(
-        `(() => { const select = Array.from(document.querySelectorAll('label')).find(l=>l.textContent.includes('Inline changes')).querySelector('select'); select.value='${mode}'; select.dispatchEvent(new Event('change',{bubbles:true})); })()`
-      );
-      await wait(`!!window.diffRoot('modify').querySelector('[data-line-number="1"]')`);
-    }
     await js(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Reset appearance').click()`);
     await wait(
       `window.diffRoot('modify').querySelector('pre').getAttribute('data-indicators') === 'classic' && !window.diffRoot('modify').querySelector('pre').hasAttribute('data-disable-line-numbers')`

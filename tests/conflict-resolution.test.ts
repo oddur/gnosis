@@ -1,5 +1,5 @@
 import { type TestContext } from 'node:test';
-import { test } from './support/test-part';
+import { test as partTest } from './support/test-part';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -40,6 +40,18 @@ import * as undoCopy from '../lib/conflict-undo';
 import { normalizeRepositorySettings } from '../lib/repository-settings';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
+
+/**
+ * The shallow suite (conflict-resolution-shallow.test.ts) prepares through GitHub's merge base and the shared shallow
+ * store, as production does. It reruns only the tests that run Git again on that store after preparing: restack and
+ * replay, base moves, undo and the cascade dry run, plus the first test, which checks the store is the shallow one.
+ * Tests without a fixture (no `t`) never touch the store. Everything else runs once, in the full-history mode.
+ */
+const SHALLOW_GIT_PATHS = /real Git conflicts: draft|restack|replay|Prepare again|base move|base moved|base branch that keeps moving|undo|cascade|dry run/;
+const test = process.env.GNOSIS_TEST_CONFLICT_SHALLOW
+  ? (name: string, fn: (t: TestContext) => void | Promise<void>) =>
+      SHALLOW_GIT_PATHS.test(name) && fn.length > 0 ? partTest(name, fn) : Promise.resolve()
+  : partTest;
 const exec = promisify(execFile);
 async function fixture(
   t: TestContext,

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  EXCERPT_DIRECTIVE,
   EXCERPT_MAX_LINES,
   normalizeNarrativeExcerpts,
   parseExcerptReference,
@@ -206,10 +205,4 @@ void test('a cut that opens its hunk with added lines names the old line before 
   ]);
   const created = hunk('src/n.ts', '@@ -0,0 +1,2 @@', '+a\n+b');
   assert.equal(resolveExcerpt({ filePath: 'src/n.ts', side: 'after', start: 1, end: 2 }, [created])?.hunks[0].header, '@@ -0,0 +1,2 @@');
-});
-
-void test('the excerpt directive names the syntax and its limits', () => {
-  assert.match(EXCERPT_DIRECTIVE, /```excerpt/);
-  assert.match(EXCERPT_DIRECTIVE, /At most 2 excerpts per section, each at most 12 lines/);
-  assert.match(EXCERPT_DIRECTIVE, /src\/queue\.ts:-30-34/);
 });

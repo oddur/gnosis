@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groupSubjects, type QueueItem, type ReviewMember, type WorkbenchQueue } from '../lib/workbench';
-import { contentHash, itemRevision, stampQueue } from '../lib/workbench-revision';
+import { itemRevision, stampQueue } from '../lib/workbench-revision';
 import { normalizeQueueFilters } from '../lib/queue-filters';
 import type { ReviewHistoryEntry } from '../lib/types';
 
@@ -54,11 +54,6 @@ const queue = (): WorkbenchQueue => ({
 const history: ReviewHistoryEntry[] = [
   { id: 'r1', prUrl: member(1).url, prTitle: 'PR 1', author: 'alice', savedAt: '2026-11-01T00:00:00Z', status: 'completed', riskLevel: 'low' },
 ];
-
-void test('content hashes are stable and short', () => {
-  assert.equal(contentHash('queue'), contentHash('queue'));
-  assert.notEqual(contentHash('queue'), contentHash('queues'));
-});
 
 void test('revisions do not depend on key order or on a briefing clock', () => {
   const a = item(1);

@@ -10,7 +10,6 @@ import {
   githubWriteError,
   resolutionWorkflowFiles,
   scopePromptCopy,
-  TEAM_REQUESTS_NOTE,
   teamRequestsNoteVisible,
   WORKFLOW_PUSH_WARNING,
   WORKFLOW_WRITE_MESSAGE,
@@ -20,10 +19,9 @@ import { mergeReadiness } from '../lib/merge-readiness';
 import { writeErrorDetail } from '../lib/write-failures';
 import type { QueueSignals } from '../lib/queue-signals';
 
-const NEEDS = 'Needs the workflow permission. GitHub only accepts changes to GitHub Actions workflows (.github/workflows/…) from sign-ins with the workflow permission.';
+const NEEDS = WORKFLOW_WRITE_MESSAGE;
 
 void test('githubWriteError maps GitHub’s workflow-scope refusal from git push, GraphQL and REST, and leaves other errors alone', () => {
-  assert.equal(WORKFLOW_WRITE_MESSAGE, NEEDS);
   // git push, through the conflict service's Git wrapper and Electron's IPC wrapper.
   const push = githubWriteError(
     new Error(
@@ -79,10 +77,6 @@ void test('the conflict push waits for the workflow permission when the resoluti
   assert.equal(conflictPushNeedsWorkflow(null, files), false, 'Fine-grained tokens report no scopes: GitHub’s refusal maps instead');
   assert.equal(conflictPushNeedsWorkflow(undefined, files), false);
   assert.equal(conflictPushNeedsWorkflow(['repo'], undefined), false, 'No preview yet');
-  assert.equal(
-    WORKFLOW_PUSH_WARNING,
-    'This resolution changes GitHub Actions workflows (.github/workflows/…). GitHub only accepts pushes that change workflows from sign-ins with the workflow permission.'
-  );
   // A refused push reads as the same plain message, with the sign-in as the recovery. Resolutions are kept.
   const refused = describeConflictError(
     "Error invoking remote method 'conflict-resolution': Error: Git could not complete this operation. ! [remote rejected] d1 -> feature/retry (refusing to allow an OAuth App to create or update workflow `.github/workflows/ci.yml` without `workflow` scope)",
@@ -109,10 +103,6 @@ void test('the team-request note shows only for a sign-in that GitHub reported w
   assert.equal(visible(['repo'], false), false, 'The surface shows no team requests');
   assert.equal(visible(['repo'], true, ['read:org']), false, 'Not now on this surface');
   assert.equal(visible(['repo'], true, ['workflow']), true, 'Dismissing another scope does not hide it');
-  assert.equal(
-    TEAM_REQUESTS_NOTE,
-    'Team review requests may be incomplete: Gnosis can’t read your organization’s teams. Sign in again to allow it.'
-  );
 });
 
 void test('a personal access token gets token instructions instead of Sign in again', () => {
@@ -161,10 +151,6 @@ void test('a fine-grained token gets a quiet line about the Workflows permission
   assert.equal(fine.label, 'GitHub reports this as blocked');
   assert.equal(fine.signIn, false, 'No prompt');
   assert.equal(fine.details.at(-1), FINE_GRAINED_WORKFLOW_NOTE);
-  assert.equal(
-    FINE_GRAINED_WORKFLOW_NOTE,
-    'If you signed in with a fine-grained token, it may need the Workflows permission (read and write) for this repository.'
-  );
   assert.ok(!mergeReadiness(member, seen, now, { scopes: null }, []).details.includes(FINE_GRAINED_WORKFLOW_NOTE));
   assert.ok(!mergeReadiness(member, seen, now, { scopes: ['repo', 'read:org', 'workflow'] }, files).details.includes(FINE_GRAINED_WORKFLOW_NOTE));
   // A visible blocker keeps its own answer.

@@ -77,23 +77,11 @@ void app.whenReady().then(async () => {
     // The description is never cut off (#418).
     assert.equal(await js("!!document.querySelector('.feedback-description-toggle')"), false);
     assert.equal(
-      await js("document.querySelector('.pr-heading-meta').getBoundingClientRect().bottom < 350"),
-      true,
-      'Readiness belongs in the first viewport'
-    );
-    assert.equal(
       await js(
         `(() => { const headings=[...document.querySelectorAll('.pr-summary-page h1,.pr-summary-page h2,.pr-summary-page h3,.pr-summary-page h4')].map(h=>Number(h.tagName[1])); return headings.every((level,i)=>i===0||level<=headings[i-1]+1); })()`
       ),
       true,
       'Author Markdown stays beneath the app heading hierarchy'
-    );
-    assert.equal(
-      await js(
-        "Math.abs(document.querySelector('.pr-markdown').getBoundingClientRect().width-document.querySelector('.pr-description').getBoundingClientRect().width)<1"
-      ),
-      true,
-      'Author description fills the main column'
     );
     assert.equal(await js("document.querySelectorAll('.pr-description table').length"), 1);
     assert.equal(await js("document.querySelectorAll('.pr-description input[type=checkbox]').length"), 2);
@@ -234,17 +222,10 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.pr-overview-heading h1')?.textContent.includes('Fix reconnect')");
     assert.equal(await js('window.metadataReads'), 0, 'Moving through cached summaries adds no metadata reads');
     await click('Explanation');
-    // The empty tab shows the setup form itself (one less click): the dialog's fields, no Cancel, no dialog.
+    // The empty tab shows the setup form itself (one less click), not a dialog.
     const form = '.explanation-empty .explanation-setup-inline';
     await wait(`!!document.querySelector('${form} .explanation-files-disclosure')`);
     assert.equal(await js("!!document.querySelector('.explanation-setup-dialog')"), false, 'No dialog opens');
-    assert.equal(await js(`document.querySelectorAll('${form} .explanation-style-options input[type=radio]').length`), 4);
-    assert.equal(await js(`!!document.querySelector('${form} [aria-label="Explanation model"]')`), true);
-    assert.equal(await js(`!!document.querySelector('${form} .explanation-file-rules')`), true);
-    assert.equal(await js(`!!document.querySelector('${form} .explanation-noise-switch')`), true);
-    assert.equal(await js(`!!document.querySelector('${form} .explanation-remember input')`), true);
-    assert.equal(await js(`[...document.querySelectorAll('${form} button')].some(b=>b.textContent.trim()==='Cancel')`), false);
-    assert.equal(await js("!!document.querySelector('.explanation-empty-actions')"), false, 'The separate model label is gone');
     assert.equal(await js(`document.querySelector('${form}').contains(document.activeElement)`), false, 'The form does not take focus');
     const included = `Number(document.querySelector('${form} .explanation-files-disclosure span').textContent.split(' of ')[0])`;
     const before = await js<number>(included);

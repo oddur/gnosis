@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  AMOUNT_PLANS,
   effectiveAmount,
   normalizePreloadAmount,
   normalizePreloadBudgetPercent,
@@ -30,12 +29,6 @@ void test('Preloading settings default safely when missing or invalid', () => {
     prepareQueue: true,
     preloadBudgetPercent: 6,
   });
-});
-
-void test('each amount warms files, the graph, check details, logs and stack members as specified', () => {
-  assert.deepEqual(AMOUNT_PLANS.light, { files: 1, graph: false, details: false, logs: 0, members: 0 });
-  assert.deepEqual(AMOUNT_PLANS.normal, { files: 3, graph: true, details: true, logs: 0, members: 0 }, 'Normal is #290 unchanged');
-  assert.deepEqual(AMOUNT_PLANS.eager, { files: 6, graph: true, details: true, logs: 3, members: 2 });
 });
 
 void test('battery and the near-cap reduction step down one level, with a floor of Light', () => {

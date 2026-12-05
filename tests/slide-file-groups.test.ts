@@ -12,7 +12,6 @@ import { hunkOwners, ownedHunkIds, ownerSections, resolveDiffHunks, shownElsewhe
 import { collectReviewTopics } from '../src/review-checkpoint';
 import { diffGaps, markElsewhere, revealedParts } from '../lib/diff-gaps';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
-import { estimateCodeColumnHeight, estimateFileBlockHeight } from '../lib/review-gap-hunks';
 import { buildTopicContext } from '../lib/context-builder';
 import { generateReviewGuide, generateSlide, planReview } from '../lib/agent';
 import { claudeProvider } from '../lib/providers/claude';
@@ -257,14 +256,8 @@ void test('a jump lands in the block that shows the line, the new side first', (
   assert.equal(resolve(42, undefined, mixed), 'new saved');
 });
 
-void test('the code column estimate counts each block of a file', () => {
-  const hunks = [hunk('a.ts', 1), hunk('b.ts', 1), hunk('a.ts', 40)];
-  const blocks = 80 + 20 * 3 + hunks.reduce((sum, h) => sum + estimateFileBlockHeight([h]), 0);
-  assert.equal(estimateCodeColumnHeight(hunks), Math.round(blocks));
-});
-
-const READING_RULE =
-  /List each topic's hunk IDs in the order a reader should read them to build an understanding of the change/;
+// The directive, not its wording: each prompt asks for hunk IDs in reading order, and none still sorts by path.
+const READING_RULE = /hunk IDs in the order a reader should read them/;
 
 void test('the planner and the single-pass prompt ask for hunks in reading order', async (t) => {
   const prompts: string[] = [];
@@ -285,11 +278,9 @@ void test('the planner and the single-pass prompt ask for hunks in reading order
   });
   const [planner, single] = prompts;
   assert.match(planner, READING_RULE);
-  assert.match(planner, /Lead with the core change, or with the definition the rest depends on/);
-  assert.match(planner, /Within one file, keep line order unless reading it differently is clearly better/);
   assert.match(single, READING_RULE);
-  assert.match(single, /Order IDs within each slide in reading order/);
-  assert.doesNotMatch(single, /by file path \(alphabetical\)/);
+  assert.doesNotMatch(planner, /alphabetical/);
+  assert.doesNotMatch(single, /alphabetical/);
 });
 
 void test('the writer sees its hunks in the planned order and is told to follow it', async (t) => {
@@ -442,5 +433,5 @@ void test('a topic whose hunks an earlier section shows records those sections, 
   assert.match(context, /<diff_hunks>\s*<\/diff_hunks>/);
   assert.match(context, /\[h1\] \(shown in section 2\)/);
   assert.match(context, /\[h0\] \(shown in section 1\)/);
-  assert.match(context, /When the narrative brief asks for code listed here, refer to it by its section number/);
+  assert.match(context, /by its section number/);
 });

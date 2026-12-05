@@ -18,7 +18,7 @@ const processStarted = Date.now();
 requireBrowserTestEnvironment();
 const prBadgePreviews = process.argv.includes('--pr-badge-previews');
 const fileFilters = process.argv.includes('--file-filters');
-const navigationHistory = process.argv.includes('--navigation-history') || process.argv.includes('--navigation-swipe');
+const navigationHistory = process.argv.includes('--navigation-history');
 const entityBadges = process.argv.includes('--entity-badges');
 const markdownReview = process.argv.includes('--markdown-review');
 const targetBranch = process.argv.includes('--target-branch');
@@ -147,7 +147,6 @@ try {
     GNOSIS_BROWSER_TEST_PROFILE: path.join(dir, 'profile'),
     GNOSIS_FIXTURE_CLOCK_OFFSET: fixtureClockOffset,
     [suiteResultVariable]: path.join(dir, 'result'),
-    GNOSIS_NATIVE_SWIPE: process.argv.includes('--navigation-swipe') ? '1' : process.env.GNOSIS_NATIVE_SWIPE,
     GNOSIS_WORKBENCH_URL: `http://127.0.0.1:${address.port}/tests/fixtures/${splitDiff ? 'split-diff' : 'workbench'}.html`,
   };
   delete env.ELECTRON_RUN_AS_NODE;

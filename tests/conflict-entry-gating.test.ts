@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { prEntryActionGroups } from '../components/PrEntryActions';
 import { conflictStateFor, conflictStateFrom } from '../lib/merge-conflicts';
 import { QUEUE_SIGNALS_TTL } from '../lib/queue-signals';
-import { latestPrSignals, publishQueueSignals } from '../lib/queue-signal-store';
 import { member, signals } from './notification-fixtures';
 
 const offered = (status?: { mergeable: string; mergeState: string; checkedAt?: number }, withResolver = true) => {
@@ -48,16 +47,4 @@ void test('the freshest value for the current head wins; other revisions are ign
   assert.equal(conflictStateFrom([older, newer])(pr), 'conflicts', 'Not the first match');
   const otherHead = signals({ ...pr, headSha: 'older' }, { mergeable: 'CONFLICTING', mergeState: 'DIRTY', checkedAt: 3 });
   assert.equal(conflictStateFrom([otherHead])(pr), 'unchecked');
-});
-
-void test('the state icon reads a revision when it has a head, and the newest value of the PR when it does not', () => {
-  const pr = member(9);
-  publishQueueSignals('first', [signals({ ...pr, headSha: 'older' }, { mergeable: 'CONFLICTING', mergeState: 'DIRTY', checkedAt: 1 })]);
-  publishQueueSignals('second', [signals(pr, { mergeable: 'MERGEABLE', mergeState: 'CLEAN', checkedAt: 2 })]);
-  assert.equal(latestPrSignals(pr.url, pr.headSha)?.readiness?.mergeable, 'MERGEABLE');
-  assert.equal(latestPrSignals(pr.url, 'older')?.readiness?.mergeable, 'CONFLICTING');
-  assert.equal(latestPrSignals(pr.url)?.readiness?.mergeable, 'MERGEABLE', 'Without a head, the newest value wins');
-  publishQueueSignals('first', [signals({ ...pr, headSha: 'older' }, { mergeable: 'CONFLICTING', mergeState: 'DIRTY', checkedAt: 3 })]);
-  assert.equal(latestPrSignals(pr.url)?.readiness?.mergeable, 'CONFLICTING');
-  assert.equal(latestPrSignals('https://github.com/o/r/pull/404'), undefined);
 });

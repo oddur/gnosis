@@ -10,10 +10,6 @@ import { DEFAULT_CODEX_MODEL } from '../lib/models';
 const partlyEscapedCode =
   '{"title":"Boot checks for the published Rust and Node images","narrative":"The image runs a boot check.","inlineExplanations":[{"filePath":"images/node/Dockerfile","line":12,"side":"RIGHT","code":"CMD [\\"node", "--version"]","text":"Fails the build when Node is missing."}],"reviewChecks":[]}';
 
-void test('the real failure shape is rejected by JSON.parse with the logged error', () => {
-  assert.throws(() => JSON.parse(partlyEscapedCode), /Expected ':' after property name/);
-});
-
 void test('unescaped quotes inside strings are escaped, not treated as structure', () => {
   const parsed = parseModelJson(partlyEscapedCode) as { inlineExplanations: { code: string; text: string }[]; reviewChecks: unknown[] };
   assert.equal(parsed.inlineExplanations[0].code, 'CMD ["node", "--version"]');

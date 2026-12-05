@@ -25,7 +25,6 @@ import {
   type PrPeopleEdit,
 } from '../lib/pr-people';
 import type { PrMetadata } from '../lib/types';
-import { commandRunner, createAfterClose, focusUnclaimed } from '../lib/after-close';
 import { waitUntil } from './wait-until';
 
 const url = 'https://github.com/klang/engine/pull/7';
@@ -438,12 +437,7 @@ void test('reviewer candidates read access, people and teams together', async ()
   await reading;
 });
 
-void test('write refresh: what each edit makes stale, and when GitHub shows it', () => {
-  assert.deepEqual(GITHUB_WRITE_EFFECTS['edit-reviewers'].kinds, ['metadata', 'signals', 'discussion']);
-  for (const action of ['edit-reviewers', 'edit-assignees', 'edit-labels', 'edit-milestone'] as const) {
-    assert.equal(GITHUB_WRITE_EFFECTS[action].queue, true, `${action} brings searches forward`);
-    assert.deepEqual(GITHUB_WRITE_EFFECTS[action].probes, ['metadata']);
-  }
+void test('write refresh: a label edit is seen once GitHub shows it', () => {
   const seen = GITHUB_WRITE_EFFECTS['edit-labels'].seen;
   assert.ok(seen);
   const meta = (labels: string[]) => ({ metadata: { labels } as PrMetadata });
@@ -509,10 +503,9 @@ void test('a due date is the day GitHub stored, whichever midnight it used, in e
   // −10 Hawaii, −8 Pacific, −5 Eastern, 0, +1, +9, +12:45 Chatham, +13 New Zealand summer, +13:45 Chatham summer.
   for (const offset of [-10 * 60, -9.5 * 60, -8 * 60, -5 * 60, 0, 60, 9 * 60, 12 * 60 + 45, 13 * 60, 13 * 60 + 45])
     assert.equal(formatDueOn(midnight(offset)), expected, `UTC${offset / 60}`);
-  // −12 is the same instant as +12, and +14 as −10: one timestamp, two days. The populated zones win.
-  assert.equal(midnight(-12 * 60), new Date(Date.UTC(2026, 11, 2) - 12 * 3_600_000).toISOString());
+  // −12 is the same instant as +12 (midnight on 2 December at −12), and +14 the same as −10 (midnight on 30 November
+  // at +14): one timestamp, two days. The populated zones win.
   assert.equal(formatDueOn(midnight(12 * 60)), expected, '+12 (New Zealand winter) over −12 (uninhabited)');
-  assert.equal(midnight(14 * 60), new Date(Date.UTC(2026, 10, 30) + 10 * 3_600_000).toISOString());
   assert.equal(formatDueOn(midnight(-10 * 60)), expected, '−10 (Hawaii) over +14 (Line Islands)');
   assert.equal(formatDueOn('2026-12-01T00:00:00Z'), expected, 'The format current milestones use');
 });
@@ -776,89 +769,6 @@ void test('forgetting access sends the next read to GitHub, as after a merge or 
   f.service.forget(f.client, [url]);
   await f.service.access(f.client, url);
   assert.equal(f.queries.filter((q) => q.kind === 'access').length, 2);
-});
-
-void test('a palette command runs once after close, never after a later opening, and reports failures', async () => {
-  const reports: string[] = [];
-  const after = createAfterClose((message) => reports.push(message));
-  const dialog = {};
-  let runs = 0;
-  after.opened();
-  after.set(dialog, () => void runs++);
-  after.closed();
-  after.opened();
-  after.closed();
-  await after.run(dialog);
-  assert.equal(runs, 0, 'Opening again drops the stale command');
-  after.opened();
-  after.set(dialog, () => void runs++);
-  after.closed();
-  await after.run(dialog);
-  await after.run(dialog);
-  assert.equal(runs, 1, 'A normal close, then the hand-back, runs it once');
-  after.opened();
-  after.set(dialog, () => Promise.reject(new Error('Picker unavailable')));
-  after.closed();
-  await after.run(dialog);
-  await after.now(() => Promise.reject(new Error('No dialog')));
-  assert.deepEqual(reports, ['Picker unavailable', 'No dialog']);
-  await after.run(null);
-});
-
-void test('a late focus hand-back never runs a dropped command or another opening’s command', async () => {
-  const after = createAfterClose(() => undefined);
-  const ran: string[] = [];
-  // Opening 1 picks "edit labels" and closes; its element unmounts, and Radix's timer for it has not fired yet.
-  const first = {};
-  after.opened();
-  after.set(first, () => void ran.push('labels'));
-  after.closed();
-  // The palette opens again in a new element before that timer: the reader changed their mind.
-  const second = {};
-  after.opened();
-  await after.run(first);
-  assert.equal(ran.join(), '', 'The late timer runs nothing, and nothing runs behind the open palette');
-  // Opening 2 picks "edit assignees"; a late or repeated hand-back for opening 1 never runs it.
-  after.set(second, () => void ran.push('assignees'));
-  after.closed();
-  await after.run(first);
-  assert.equal(ran.join(), '', 'Another element’s hand-back never runs this command');
-  await after.run(second);
-  assert.equal(ran.join(), 'assignees', 'Its own hand-back does');
-});
-
-void test('a closed palette hands focus back only while nothing holds it, never from a picker opened since', () => {
-  const body = { id: 'body' } as unknown as Element;
-  const pickerInput = { id: 'assignees-search' } as unknown as Element;
-  assert.equal(focusUnclaimed({ activeElement: body, body }), true, 'Focus fell to the page with the dialog');
-  assert.equal(focusUnclaimed({ activeElement: null, body }), true);
-  assert.equal(focusUnclaimed({ activeElement: pickerInput, body }), false, 'Another picker took focus after the close');
-});
-
-void test('both detail views show a milestone due date through the date-only formatter', async () => {
-  const { readFileSync } = await import('node:fs');
-  assert.match(readFileSync('components/ConversationSidebar.tsx', 'utf8'), /formatDueOn\(view\.milestone\.dueOn\)/);
-  assert.match(readFileSync('components/PrDetails.tsx', 'utf8'), /formatDueOn\(meta\.milestone\.dueOn\)/);
-});
-
-void test('a command that runs after close waits while another palette action runs, like any command', () => {
-  let busy = true;
-  const ran: string[] = [];
-  const set: string[] = [];
-  let closed = 0;
-  const runCommand = commandRunner({
-    busy: () => busy,
-    run: () => ran.push('run'),
-    afterClose: { set: () => set.push('set') },
-    close: () => closed++,
-  });
-  runCommand({ perform: () => undefined, afterClose: true });
-  runCommand({ perform: () => undefined });
-  assert.deepEqual([ran, set, closed], [[], [], 0], 'Nothing starts while busy');
-  busy = false;
-  runCommand({ perform: () => undefined, afterClose: true });
-  runCommand({ perform: () => undefined });
-  assert.deepEqual([ran, set, closed], [['run'], ['set'], 1]);
 });
 
 void test('an access read that began during an edit never overwrites the saved access the edit updated', async () => {

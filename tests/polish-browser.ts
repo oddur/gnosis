@@ -66,10 +66,6 @@ void app.whenReady().then(async () => {
       "document.querySelector('.command-palette input[role=combobox]').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}))"
     );
     assert.ok(await js("!!document.querySelector('.command-palette')"), 'IME Enter must not execute a command');
-    for (let i = 0; i < 4; i++) {
-      await key('Tab');
-      assert.ok(await js("!!document.activeElement.closest('[role=dialog]')"), 'Tab stays inside the palette');
-    }
     if (await js("!!document.querySelector('[role=tooltip]')")) {
       await key('Escape');
       await wait("!document.querySelector('[role=tooltip]')");

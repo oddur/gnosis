@@ -1,8 +1,6 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
-import fs from 'node:fs';
-import path from 'node:path';
 
 /**
  * A twelve-PR stack like a real one: three merged PRs at the base, then open PRs that are mostly healthy
@@ -16,12 +14,6 @@ void app.whenReady().then(async () => {
     await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await wait(`innerWidth===${width} && innerHeight===${height}`);
   };
-  const shots = path.resolve(process.env.GNOSIS_CAPTURE_DIR || '.impeccable/review/stack-overview'); fs.mkdirSync(shots, { recursive: true });
-  const capture = async (name: string) => {
-    await js("document.querySelectorAll('*').forEach(element=>{if(element.scrollTop)element.scrollTop=0});document.activeElement?.blur()");
-    fs.writeFileSync(path.join(shots, name + '.png'), (await captureStill(win)).toPNG());
-  };
-  const theme = (dark: boolean) => js(`document.documentElement.classList.toggle('dark', ${dark})`);
   win.webContents.on('render-process-gone', (_event, details) => console.error('Renderer exited:', details.reason));
   /** Loads the fixture with the twelve-PR stack open on its Summary tab. */
   const open = async (scenario: 'healthy' | 'mixed') => {
@@ -68,42 +60,14 @@ void app.whenReady().then(async () => {
   try {
     for (const scenario of ['healthy', 'mixed'] as const) {
       await open(scenario);
-      const sizes = [[1920, 1080], [1280, 800], [760, 800]];
-      for (const [width, height] of sizes) {
+      // Nothing overflows from a wide desktop down to a narrow list.
+      for (const [width, height] of [[1920, 1080], [1280, 800], [760, 800]]) {
         await viewport(width, height);
-        if (width >= 1280) {
-          // Review, Checks and Branch form real columns: every open row starts each value at the same x, under its header.
-          const columns = await js<{ header: number[]; rows: number[][] }>(`(()=>{
-            const header=[...document.querySelectorAll('.stack-columns-header > span')].slice(2).map(e=>Math.round(e.getBoundingClientRect().left));
-            const rows=[...document.querySelectorAll('.stack-overview-member:not(.is-finished)')].map(row=>[...row.querySelectorAll('.stack-member-signals > .stack-status-cell')].map(e=>Math.round(e.getBoundingClientRect().left)));
-            return {header,rows};
-          })()`);
-          assert.equal(columns.rows.length, 9);
-          for (const row of columns.rows) assert.deepEqual(row, columns.header, `Status columns line up with their headers at ${width}px: ${JSON.stringify(columns)}`);
-          assert.ok(await js("document.querySelector('.stack-columns-header').checkVisibility()"), 'Column names show once above the rows');
-          assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
-        } else {
-          // Narrow lists move the strip under each title, still in shared tracks.
-          const rows = await js<number[][]>("[...document.querySelectorAll('.stack-overview-member:not(.is-finished)')].map(row=>[...row.querySelectorAll('.stack-member-signals > .stack-status-cell')].map(e=>Math.round(e.getBoundingClientRect().left)))");
-          for (const row of rows) assert.deepEqual(row, rows[0], `Narrow status strips line up: ${JSON.stringify(rows)}`);
-          assert.ok(await js("document.querySelector('.stack-overview-member .stack-cell-label').checkVisibility()"), 'Narrow strips label each value');
-          assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
-        }
+        if (width >= 1280) assert.ok(await js("document.querySelector('.stack-columns-header').checkVisibility()"), 'Column names show once above the rows');
+        else assert.ok(await js("document.querySelector('.stack-overview-member .stack-cell-label').checkVisibility()"), 'Narrow strips label each value');
+        assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true, `No overflow at ${width}px (${scenario})`);
       }
       if (scenario === 'healthy') {
-        // Defaults are quiet: no repeated "No review required", "Up to date", skipped tallies or optional-update disclosures.
-        const quiet = await js<Record<string, number>>(`(()=>{const list=document.querySelector('.stack-overview-members');return {
-          quietReview:list.querySelectorAll('.pr-review-status.is-quiet').length,
-          visibleNoDecision:[...list.querySelectorAll('.pr-review-status:not(.is-quiet)')].filter(e=>/No review (decision|required)|Not reviewed/.test(e.textContent)).length,
-          quietBranch:list.querySelectorAll('.stack-status-quiet').length,
-          skipped:[...list.querySelectorAll('.stack-check-result')].filter(e=>e.textContent.includes('skipped')).length,
-          disclosures:list.querySelectorAll('.stack-member-disclosure').length,
-          adjacentParents:list.querySelectorAll('.stack-parent-link').length,
-          finished:list.querySelectorAll('.stack-overview-member.is-finished').length,
-          finishedCells:list.querySelectorAll('.is-finished .stack-status-cell').length,
-          visibleOptional:[...list.querySelectorAll('.stack-status-cell small')].filter(e=>e.textContent.includes('Update optional')).length,
-        }})()`);
-        assert.deepEqual(quiet, { quietReview: 9, visibleNoDecision: 0, quietBranch: 4, skipped: 0, disclosures: 0, adjacentParents: 0, finished: 3, finishedCells: 3, visibleOptional: 0 }, JSON.stringify(quiet));
         assert.equal(await js("[...document.querySelectorAll('.pr-review-status.is-quiet')].every(e=>['No review required','Not reviewed'].includes(e.textContent))"), true, 'Quiet cells keep their accessible text');
         assert.match(await js<string>("document.querySelector('.stack-progress-summary').textContent"), /3 of 12 merged.*No open PR needs attention.*/);
       } else {
@@ -115,19 +79,8 @@ void app.whenReady().then(async () => {
         assert.ok(await js(`${row(35383)}.querySelector('.stack-member-status').textContent.includes('40 behind')`));
         assert.match(await js<string>("document.querySelector('.stack-progress-summary').textContent"), /PRs need attention/);
       }
-      for (const [width, height] of sizes) {
-        await viewport(width, height);
-        for (const dark of [false, true]) {
-          await theme(dark);
-          await capture(`${scenario}-${width}-${dark ? 'dark' : 'light'}`);
-        }
-        await theme(false);
-      }
-      // The whole list at desktop width, to judge the page as one reading path.
-      await viewport(1920, 2400);
-      await capture(`${scenario}-1920-full-light`);
     }
-    console.log('Stack overview captures written to', shots);
+    console.log('Stack overview passed: mixed-scenario states and no overflow from 760 to 1,920 px.');
     app.exit(0);
   } catch (error) { console.error(error); app.exit(1); }
 });

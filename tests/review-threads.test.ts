@@ -554,35 +554,6 @@ void test('a write through Gnosis keeps the queue’s last discussion, marked st
   assert.equal(service.stale(client, review.prUrl), undefined, 'Discussion views read GitHub again');
 });
 
-void test('long threads read their remaining replies in one aliased query', async () => {
-  const replies: string[] = [];
-  const h = harness((query) => {
-    if (query.includes('ThreadReplies')) {
-      const aliases = [...query.matchAll(/(t\d+): node\(id:"([^"]+)"\)/g)];
-      replies.push(aliases.map(([, , id]) => id).join(','));
-      return response({
-        data: {
-          ...replyRevision,
-          ...Object.fromEntries(
-          aliases.map(([, alias, id]) => [alias, { comments: page([{ ...comment, id: `${id}-reply`, databaseId: 200 }]) }])
-        ),
-        },
-      });
-    }
-    return response(
-      pr(page(['T1', 'T2', 'T3', 'T4'].map((id, i) => ({ ...thread, id, comments: page([comment], i < 3 ? 'more' : null) }))))
-    );
-  });
-  const service = createReviewThreadService(() => 0);
-  const result = await service.list(h.pool.client('one'), review.prUrl);
-  assert.equal(h.calls.length, 2, 'one discussion query, one query for every long thread; before, one per thread');
-  assert.deepEqual(replies, ['T1,T2,T3']);
-  assert.deepEqual(
-    result.threads.map((t) => t.comments.map((c) => c.id)),
-    [['C1', 'T1-reply'], ['C1', 'T2-reply'], ['C1', 'T3-reply'], ['C1']]
-  );
-});
-
 void test('listMany preloads stale discussions five at a time and reads alone only what a preload could not save', async () => {
   const service = createReviewThreadService(() => 0);
   const urls = Array.from({ length: 7 }, (_, i) => `https://github.com/o/r/pull/${i + 1}`);

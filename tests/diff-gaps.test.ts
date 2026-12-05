@@ -7,6 +7,7 @@ import {
   firstMismatch,
   gapContaining,
   gapSize,
+  hunkFingerprint,
   hunkRange,
   hunkCounts,
   hunkSlices,
@@ -21,6 +22,7 @@ import {
   revealedParts,
   shownLines,
   shownSelection,
+  withPins,
   type GapPart,
 } from '../lib/diff-gaps';
 import { diffGapFiles, diffGapsAfter, diffGapsBefore, hugeLines } from './fixtures/diff-gaps';
@@ -414,4 +416,30 @@ void test('a topic that leaves out changes between its hunks shows that gap with
   // Added files show whole, as in Changes.
   const added = reviewGapHunks([saved('@@ -0,0 +1,12 @@', Array.from({ length: 12 }, (_, i) => `+l${i}`).join('\n'))], { status: 'added' });
   assert.deepEqual(added.hunks.map((hunk) => [hunk.oldStart, hunk.newStart, hunk.rows.length]), [[1, 1, 12]]);
+});
+
+void test('pins are clipped to the gaps: a pin that crosses a hunk shows its lines on both sides of it', () => {
+  const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}\n`);
+  const hunk = { oldStart: 8, newStart: 8, rows: [{ type: '-' as const, text: 'old\n' }, { type: '+' as const, text: 'line 8\n' }], noEofOld: false, noEofNew: false };
+  // Lines 5 to 12 pinned; the hunk shows line 8: 5–7 are pinned before it and 9–12 after it, none dropped.
+  const shown = withPins([hunk], [[5, 12]], lines);
+  assert.deepEqual(
+    shown.map((h) => [h.newStart, h.rows.filter((r) => r.type !== '-').length]),
+    [
+      [5, 3],
+      [8, 1],
+      [9, 4],
+    ]
+  );
+  // A pin inside the hunk adds nothing; one past the file's end is cut at its last line.
+  assert.equal(withPins([hunk], [[8, 8]], lines).length, 1);
+  assert.deepEqual(withPins([], [[19, 40]], lines).map((h) => [h.newStart, h.rows.length]), [[19, 2]]);
+});
+
+void test('slice fingerprint: rows with the same count and different text differ, and a row break is part of it', () => {
+  const rows = (...texts: string[]) => texts.map((text) => ({ type: '+', text }));
+  assert.equal(hunkFingerprint(rows('a\n', 'b\n')), hunkFingerprint(rows('a\n', 'b\n')));
+  assert.notEqual(hunkFingerprint(rows('call(a, timeout);\n')), hunkFingerprint(rows('call(a, retries);\n')));
+  assert.notEqual(hunkFingerprint(rows('ab', 'c')), hunkFingerprint(rows('a', 'bc')));
+  assert.notEqual(hunkFingerprint([{ type: '+', text: 'x' }]), hunkFingerprint([{ type: '-', text: 'x' }]));
 });

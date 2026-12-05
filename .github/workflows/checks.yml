@@ -233,13 +233,10 @@ jobs:
           node scripts/run-browser-suites.mjs --verify 5 --weights scripts/browser-suite-durations-windows.json
           node scripts/run-browser-suites.mjs --verify 3 --os-sensitive --weights scripts/browser-suite-durations-windows.json
       # Only when `native-browser` doesn't run in this run. On a PR it runs the OS-sensitive suites, which include every
-      # smoke suite (explainer, navigation-history, commands) and navigation-swipe; tests/unit-shards.test.ts checks that.
+      # smoke suite (explainer, navigation-history, commands); tests/unit-shards.test.ts checks that.
       - name: Browser smoke (PR, macOS / Windows)
         if: github.event_name == 'pull_request' && runner.os != 'Linux' && needs.changes.outputs.native == 'false'
         run: npm run test:browser-smoke
-      - name: Native swipe navigation (PR, macOS)
-        if: github.event_name == 'pull_request' && runner.os == 'macOS' && needs.changes.outputs.native == 'false'
-        run: node scripts/test-workbench.mjs --navigation-swipe
 
   browser:
     # The full Linux browser suite, split into shards balanced by measured suite durations

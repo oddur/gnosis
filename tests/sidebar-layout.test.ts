@@ -17,7 +17,6 @@ void test('a missing or broken saved layout starts expanded on queues and collap
   for (const raw of [null, '', 'not json', '42', '"text"', 'null']) {
     assert.deepEqual(parseSidebarLayout(raw), { collapsed: false, subjectCollapsed: true, closed: [] }, String(raw));
   }
-  assert.deepEqual(DEFAULT_SIDEBAR_LAYOUT, { collapsed: false, subjectCollapsed: true, closed: [] });
 });
 
 void test('a layout saved before subject pages had the sidebar keeps its queue state', () => {

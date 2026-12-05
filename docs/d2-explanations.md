@@ -36,7 +36,7 @@ Writers check this proposal against the source and can revise or reject it. They
 
 A useful diagram reduces the reader's reasoning effort. Each step explains one meaningful decision or discovery, rather than one function call. The first view supplies a takeaway without extra clicks. Prose states the rationale, the diagram exposes a difficult relationship, and code supplies evidence. A static example can replace a walkthrough. The writer omits a diagram when its terminology and navigation require more effort than they save.
 
-The following guidance describes the older D2 generation format. New writers receive the [SVG instructions](../lib/svg-illustration.ts). [Compiler-checked D2 recipes](../lib/d2-recipes.ts) remain as compatibility fixtures.
+The following guidance describes the older D2 generation format. New writers receive the [SVG instructions](../lib/svg-illustration.ts). Saved D2 diagrams (tests/fixtures/d2-generated.json) are still compiled in tests/d2.test.ts.
 
 The instructions ask the writer to:
 

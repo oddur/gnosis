@@ -1,10 +1,12 @@
 import { loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
-import { assertPerf, perfBudget } from './perf-budget';
+import { PERF_ENFORCED, assertPerf, perfBudget } from './perf-budget';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 
 /**
- * Its budgets are report-only on CI and enforced by `npm run test:perf` (docs/continuous-integration.md, "Performance tests").
+ * Its traces and budgets run only where budgets are enforced (`npm run test:perf`, or a local run without CI;
+ * docs/continuous-integration.md, "Performance tests"). On CI it types the same keys and checks only that none is lost
+ * and that the field stays in view.
  *
  * Typing in a line comment inside a large Changes view (#354). A key must not restyle the diff: every key used to
  * cost a full style recalculation of the page. This types 20 characters into an inline comment on a 600-file PR
@@ -188,16 +190,24 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('.changes-comment-composer textarea').value==='K'`);
     // The settling key's entries arrive after its next paint, possibly after this observer starts: only events that start
     // after it are the measured keys'.
-    await js(`window.keyEvents=[];window.keyStart=performance.now();window.keyObserver=new PerformanceObserver(list=>{for(const e of list.getEntries())if(e.startTime>=window.keyStart&&['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration})});window.keyObserver.observe({type:'event',durationThreshold:16});void 0`);
+    // Only where budgets are enforced: on CI the keys are typed without the observer and the trace.
+    const timed = PERF_ENFORCED;
+    if (timed)
+      await js(`window.keyEvents=[];window.keyStart=performance.now();window.keyObserver=new PerformanceObserver(list=>{for(const e of list.getEntries())if(e.startTime>=window.keyStart&&['keydown','keypress','input','keyup','beforeinput'].includes(e.name))window.keyEvents.push({name:e.name,id:e.interactionId,duration:e.duration})});window.keyObserver.observe({type:'event',durationThreshold:16});void 0`);
     const text = 'eep the retry bounda'.slice(0, KEYS);
     // GNOSIS_TYPING_INVALIDATIONS=1 records invalidations during the measured keys and prints them. With
     // GNOSIS_TYPING_CPU_SLOWDOWN=4 the renderer runs as on a slow CI runner.
     const inspect = !!process.env.GNOSIS_TYPING_INVALIDATIONS;
-    const events = await trace(
-      ['devtools.timeline', 'disabled-by-default-devtools.timeline', ...(inspect ? ['disabled-by-default-devtools.timeline.invalidationTracking'] : [])],
-      () => typeKeys(text)
-    );
-    if (inspect) {
+    const events: TraceEvent[] = [];
+    if (timed)
+      events.push(
+        ...(await trace(
+          ['devtools.timeline', 'disabled-by-default-devtools.timeline', ...(inspect ? ['disabled-by-default-devtools.timeline.invalidationTracking'] : [])],
+          () => typeKeys(text)
+        ))
+      );
+    else await typeKeys(text);
+    if (inspect && timed) {
       const counts = new Map<string, number>();
       for (const e of events) {
         if (!/InvalidationTracking/.test(e.name)) continue;
@@ -211,11 +221,19 @@ void app.whenReady().then(async () => {
       console.log('Invalidations while typing:');
       for (const [key, count] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 30)) console.log(`  ${count}x ${key.slice(0, 400)}`);
     }
-    await wait(`document.querySelector('.changes-comment-composer textarea').value===${JSON.stringify('K' + text)}`);
+    const typed = `document.querySelector('.changes-comment-composer textarea').value`;
+    // A lost key leaves the value short: the assert below then shows what arrived.
+    await wait(`${typed}.length>=${1 + text.length}`).catch(() => {});
+    assert.equal(await js<string>(typed), 'K' + text, 'No keystroke is lost while the large file mounts');
     assert.ok(await js<boolean>(inView), 'The comment field stays in view while the reader types');
     console.log('Slices still to mount after typing:', await js<number>(pending));
     // Mounting resumes once typing pauses.
     await wait(`${pending}===0`);
+    if (!timed) {
+      console.log('Comment typing passed: no key lost and the field stays in view (timing runs with npm run test:perf).');
+      app.exit(0);
+      return;
+    }
     const keys = perKey(events);
     // Entries the observer has queued but not delivered yet are taken here rather than waited for.
     const durations = await js<{ name: string; id: number; duration: number }[]>(

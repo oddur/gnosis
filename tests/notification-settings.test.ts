@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { notificationSettings, normalizeNotificationPreferences, DEFAULT_NOTIFICATION_EVENTS, isPaused } from '../lib/notification-settings';
+import { notificationSettings, normalizeNotificationPreferences, isPaused } from '../lib/notification-settings';
 import { planSweep, sweepInterval, syncMode, watchInterval, SWEEP_ACTIVE_MS, SWEEP_SETTLED_MS } from '../lib/notification-cadence';
 import { mine, signals, readySignals, T0 } from './notification-fixtures';
 
@@ -13,7 +13,6 @@ test('defaults: desktop and in-app on, every Phase 1 event on, team requests off
   assert.equal(settings.events['team-review-requested'], false);
   for (const type of ['review-requested', 'changes-requested', 'approved', 'checks-failed', 'ready-to-merge', 'explanation-ready', 'update-ready'] as const)
     assert.equal(settings.events[type], true, type);
-  assert.deepEqual(settings.events, DEFAULT_NOTIFICATION_EVENTS);
 });
 
 test('an old preferences file keeps its desktop choice', () => {

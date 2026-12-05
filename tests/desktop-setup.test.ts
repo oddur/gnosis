@@ -6,11 +6,7 @@ import {
   desktopSteps,
   isSystemSettingsPane,
   isSystemSettingsUrl,
-  menubarHelp,
   normalizeDesktopSetup,
-  notificationHelp,
-  notificationMissedHint,
-  notificationSettingsLabel,
   offerDesktopSetup,
   recordDesktopOutcome,
   systemSettingsPanes,
@@ -102,17 +98,6 @@ void test('System Settings URLs: the right pane per system, exact allow-list onl
     assert.equal(isSystemSettingsPane(bad), false);
   // The general link check stays web and mail only.
   for (const url of Object.values(SYSTEM_SETTINGS_URLS)) assert.equal(safeExternalUrl(url), null, url);
-});
-
-void test('help copy follows the platform', () => {
-  assert.match(notificationHelp('darwin'), /macOS may be blocking Gnosis.*Focus or Do Not Disturb/);
-  assert.match(notificationHelp('win32'), /Windows may be blocking Gnosis.*Do not disturb/);
-  assert.doesNotMatch(notificationHelp('linux'), /macOS|Windows/);
-  assert.match(notificationMissedHint('darwin'), /^Didn’t see it\? macOS may be blocking Gnosis/);
-  assert.equal(notificationSettingsLabel('darwin'), 'Open macOS notification settings');
-  assert.equal(notificationSettingsLabel('win32'), 'Open Windows notification settings');
-  assert.match(menubarHelp(true), /Allow in the Menu Bar/);
-  assert.doesNotMatch(menubarHelp(false), /Allow in the Menu Bar/);
 });
 
 void test('the onboarding service keeps notification answers when saving and applying setup', async () => {

@@ -38,7 +38,6 @@ void app.whenReady().then(async () => {
     // Every interval, and every timeout of a second or more, due within the old 4.5 s window runs now. A poll one of them
     // starts reads the queue before the push below lands, so once the pushed title shows, any poll would have been
     // counted. A sentinel interval of the test's own shows the probe saw and ran the page's timers.
-    assert.equal(await js('typeof window.__timerProbe'), 'object', 'the timer probe is installed');
     await js('window.sentinelTicks=0;window.sentinelTimer=setInterval(()=>{window.sentinelTicks++},4000);void 0');
     // Twice, so a poll built as a timeout chain that re-arms itself runs its next round too.
     const ran = [

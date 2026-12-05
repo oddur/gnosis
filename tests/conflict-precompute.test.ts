@@ -359,7 +359,7 @@ void test('the header line applies the type check’s demotions as the conflict 
   // Not run since the app started: the demotion saved on the draft holds, so no Review and push….
   assert.equal(merged(), false);
   const line = h.precompute.header(A, sha(1));
-  assert.equal(line?.state === 'ready' && line.sentence, '1 file has conflicts. 1 to check.');
+  assert.match((line?.state === 'ready' && line.sentence) || '', /1 to check/, 'The demoted file is counted to check');
   // A run that passed, or the check off: nothing is demoted.
   status = { state: 'passed', preExisting: 0, checked: { 'a.ts': typeCheckKey(draft.files[0]) } };
   h.precompute.typeCheckChanged(id);

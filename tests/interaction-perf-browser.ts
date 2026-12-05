@@ -1,12 +1,14 @@
 import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
 import assert from 'node:assert/strict';
-import { PERF_BUDGET_SCALE, assertPerf, perfBudget, withinPerf } from './perf-budget';
+import { PERF_BUDGET_SCALE, PERF_ENFORCED, assertPerf, perfBudget, withinPerf } from './perf-budget';
 import { app, BrowserWindow } from 'electron';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 
 /**
- * Its timing budgets are report-only on CI and enforced by `npm run test:perf` (docs/continuous-integration.md,
- * "Performance tests"). The structural checks always fail the run.
+ * The timing loops run only where timing is enforced: `npm run test:perf` (GNOSIS_PERF=1) or a local run without CI
+ * (docs/continuous-integration.md, "Performance tests"). On CI, where budgets would only report, the suite skips them
+ * and runs the structural checks alone: the slow-interaction and input-delay probes, virtualized long lists, listeners
+ * and watches, detached DOM, React's pending lanes, the aimed click under sync, and the diagnostics export.
  *
  * Interaction latency on large synthetic fixtures (#345, #346). Every input here is a trusted input event sent
  * through Electron, so the app's own slow-interaction monitor (lib/interaction-latency.ts) measures it with the
@@ -77,6 +79,8 @@ const BACKGROUND_INPUT_DELAY_P90 = 50;
 const MEDIAN_OF_3 = new Set(['open PR']);
 
 const cpuSlowdown = Math.max(1, Number(process.env.GNOSIS_INTERACTION_CPU_SLOWDOWN) || 1);
+/** Whether to run the timing loops: only where a budget can fail the run, or when profiling them. */
+const timingLoops = PERF_ENFORCED || !!process.env.GNOSIS_INTERACTION_PROFILE;
 /** A budget for this run: scaled outside strict runs (shared CI runners ran these interactions up to about 1.25x slower
  * than Docker, run 43838385276), and by the CPU slowdown. */
 const scaledBudget = (ms: number) => Math.round(perfBudget(ms) * cpuSlowdown);
@@ -294,6 +298,14 @@ void app.whenReady().then(async () => {
     };
     results.set(name, [...(results.get(name) ?? []), slowest]);
     return slowest;
+  };
+  /** A timed input when the timing loops run; otherwise the same input and its outcome, which later checks rely on. */
+  const step = async (name: string, act: () => Promise<void> | void, done: string) => {
+    if (timingLoops) await measure(name, act, done);
+    else {
+      await act();
+      await wait(done);
+    }
   };
 
   const tab = (label: string) =>
@@ -531,6 +543,8 @@ void app.whenReady().then(async () => {
     await wait('window.__storm.ticks>=1', 150);
 
     // A quiet stretch: what runs on the main thread while the reader does nothing, over six sync ticks (about 12 s).
+    // It only logs, so it runs with the timing loops.
+    if (timingLoops) {
     const debug = win.webContents.debugger;
     const quietSince = await js<number>('performance.now()');
     const quietTicks = await js<number>('window.__storm.ticks');
@@ -584,6 +598,7 @@ void app.whenReady().then(async () => {
         max:Math.round(Math.max(0,...frames.map(f=>f.duration))),top:[...by].sort((a,b)=>b[1][0]-a[1][0]).slice(0,15).map(([k,v])=>[k,Math.round(v[0]),v[1],Math.round(v[2])])}})()`);
     console.log(`Background long frames in six sync ticks without input: ${quiet.count} frames, ${quiet.total} ms (blocking ${quiet.blocking} ms), longest ${quiet.max} ms`);
     for (const [where, total, n, max] of quiet.top) console.log(`  ${total} ms in ${n} scripts (max ${max}): ${where}`);
+    }
 
     // From here sync runs only when the test says. For the timings below each input lands while a sync update is
     // being handled: the test holds sync, runs a tick (its github-sync and workbench-changed updates wait in the
@@ -648,24 +663,25 @@ void app.whenReady().then(async () => {
     // ── Settings under background sync ──
     const dialogTab = (label: string) =>
       `[...document.querySelectorAll('[role=dialog] [role=tab]')].find(t=>t.textContent.trim()===${JSON.stringify(label)})`;
-    for (let round = 0; round < 3; round++) {
+    // One round without the timing loops: its listener count below still covers Settings.
+    for (let round = 0; round < (timingLoops ? 3 : 1); round++) {
       await js(chooseWorkspaceMenuItem('[aria-label="Settings"]'));
       await wait("!!document.querySelector('[role=dialog] [role=tab]')");
       // The dialog has finished opening: its targets are where they stay.
       await still();
       for (const label of ['Queue', 'Review', 'Appearance', 'Notifications', 'Diagnostics', 'Integrations']) {
         if (!(await js<boolean>(`!!${dialogTab(label)}`))) continue;
-        await measure('bg settings tab', synced(click(dialogTab(label))), `${dialogTab(label)}.getAttribute('aria-selected')==='true'`);
+        await step('bg settings tab', synced(click(dialogTab(label))), `${dialogTab(label)}.getAttribute('aria-selected')==='true'`);
         const description = "[...document.querySelectorAll('[role=dialog] .settings-description')].find(e=>e.checkVisibility())";
-        if (await js<boolean>(`!!${description}`)) await measure('bg settings description', synced(click(description)), 'true');
+        if (await js<boolean>(`!!${description}`)) await step('bg settings description', synced(click(description)), 'true');
       }
       if (await js<boolean>("!!document.querySelector('#claude-path')")) {
-        await measure('bg settings input', synced(click("document.querySelector('#claude-path')")), "document.activeElement?.id==='claude-path'");
+        await step('bg settings input', synced(click("document.querySelector('#claude-path')")), "document.activeElement?.id==='claude-path'");
         const original = await js<string>("document.querySelector('#claude-path').value");
         let typed = original;
         for (const ch of 'claude') {
           typed += ch;
-          await measure('bg settings keystroke', synced(press(ch)), `document.querySelector('#claude-path').value===${JSON.stringify(typed)}`);
+          await step('bg settings keystroke', synced(press(ch)), `document.querySelector('#claude-path').value===${JSON.stringify(typed)}`);
         }
         for (let i = 0; i < 6; i++) key('Backspace', false);
         await wait(`document.querySelector('#claude-path').value===${JSON.stringify(original)}`);
@@ -692,7 +708,7 @@ void app.whenReady().then(async () => {
     const listEdge = await js<{ x: number; y: number }>(
       `(()=>{const r=${list}.getBoundingClientRect();return {x:Math.round(r.right-4),y:Math.round(r.top+r.height/2)}})()`
     );
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < (timingLoops ? 12 : 0); i++) {
       const state = chips[1 + (i % Math.max(1, chips.length - 1))] ?? chips[0];
       const at = await point(chip(state));
       await measure('bg briefing chip', pressAt(at), 'true');
@@ -704,7 +720,7 @@ void app.whenReady().then(async () => {
     await queueSettled('virtual');
 
     // ── Workspace tabs, switched one after another ──
-    for (let round = 0; round < 2; round++)
+    for (let round = 0; round < (timingLoops ? 2 : 0); round++)
       for (let i = 1; i < 6; i++) {
         const at = await point(`document.querySelectorAll('.workspace-tab-select')[${i}]`);
         await measure('bg workspace tab', pressAt(at), `document.querySelectorAll('.workspace-tab-select')[${i}].getAttribute('aria-selected')==='true'`);
@@ -731,6 +747,7 @@ void app.whenReady().then(async () => {
     const badge = (i: number) =>
       `document.querySelector('[data-workspace-active=true] [data-queue-id=${JSON.stringify(statusRows[i % statusRows.length])}] .queue-metadata .queue-status-line')`;
     // The stray-click guard (above) holds back a click that would run a control the test did not aim at.
+    if (timingLoops) {
     await js('window.__perfQueue={clicks:0,onAim:0,held:[],misses:[]}');
     for (let i = 0; i < 8; i++) {
       await measure('idle queue row', idle(click(row(i % 8))), 'true');
@@ -748,6 +765,7 @@ void app.whenReady().then(async () => {
     for (const miss of racing.misses) console.log(`  Racing queue click off target: ${JSON.stringify(miss)}`);
     // Not vacuous: every input arrived as a click (a step whose input never reached the page sends it once more).
     assert.ok(racing.clicks >= 32, `Every racing queue row and badge input arrives as a click: ${racing.clicks}`);
+    }
 
     // ── Queue status cells hold still under sync, so a click aimed before an update lands after it ──
     // Two invariants instead of a race. Sync is held while the test aims at a row's status: a tick's github-sync and
@@ -863,6 +881,7 @@ void app.whenReady().then(async () => {
     console.log('Background sync ticks:', JSON.stringify(storm));
     console.log('github-sync listeners (renderer receivers / watches) and JS heap after GC:', JSON.stringify(counts));
 
+    if (!timingLoops) return { p90: NaN, idleP90: NaN, counts };
     const measured = [...results].filter(([name]) => name.startsWith('bg '));
     const delays = measured.flatMap(([, list]) => list.map((e) => e.inputDelay)).sort((a, b) => a - b);
     const quantile = (values: number[], q: number) => values[Math.min(values.length - 1, Math.ceil(values.length * q) - 1)];
@@ -1067,7 +1086,10 @@ void app.whenReady().then(async () => {
     // Long lists render only the rows near the viewport (#346).
     assert.ok((await js<number>("document.querySelectorAll('.queue-item').length")) < 40, 'The 1,000-row queue mounts only nearby rows');
 
+    // The timing loops, from j/k through "Viewed & next", run only with timing enforced; the structural checks between
+    // them (long lists mount only nearby rows) run always.
     // ── Queue: j/k ────────────────────────────────────────────────
+    if (timingLoops) {
     await js("document.querySelectorAll('.queue-row-main')[1].click()");
     await wait("document.querySelectorAll('.queue-row-main')[1]?.getAttribute('aria-pressed')==='true'");
     await queueSettled('virtual');
@@ -1096,12 +1118,13 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length>5");
     await waitSettled(win.webContents, 'workbench-store', 60_000);
     await queueSettled('virtual');
+    }
 
     // ── Open the PR ───────────────────────────────────────────────
     // The PR sorts somewhere in the 1,000 rows; find it with the search box, as a reviewer would.
     await js(`(()=>{const e=document.querySelector('[aria-label="Search PRs and stacks"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'Fix reconnect');e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await wait("document.querySelectorAll('.queue-item').length===1");
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < (timingLoops ? 3 : 1); i++) {
       if (i) {
         key('Escape');
         await wait("!document.querySelector('.pr-summary-page')&&document.querySelectorAll('.queue-item').length===1");
@@ -1111,7 +1134,7 @@ void app.whenReady().then(async () => {
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
       await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR overview')");
       await still();
-      await measure(
+      await step(
         'open PR',
         () => mouse("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR overview')"),
         "!!document.querySelector('.pr-summary-page')&&!!document.querySelector('.pr-description')"
@@ -1123,7 +1146,7 @@ void app.whenReady().then(async () => {
 
     // ── Tabs ──────────────────────────────────────────────────────
     const selected = (label: string) => `${tab(label)}?.getAttribute('aria-selected')==='true'`;
-    for (let round = 0; round < 2; round++)
+    for (let round = 0; round < (timingLoops ? 2 : 0); round++)
       for (const label of ['Changes', 'Checks', 'Summary']) {
         const first = round === 0 && label !== 'Summary' ? ' (first)' : '';
         await measure(`tab ${label}${first}`, () => mouse(tab(label)), selected(label));
@@ -1141,6 +1164,7 @@ void app.whenReady().then(async () => {
     // Each click is timed twice: input to next paint, and click to the job's steps on screen. Main reads a workflow
     // run's jobs in one query and keeps them, so a job opens from saved details; the fixture answers at once, so this
     // times the renderer's part.
+    if (timingLoops) {
     await mouse(tab('Checks'));
     await wait(`${selected('Checks')}&&document.querySelectorAll('.check-row').length>=3`);
     const openedAt: number[] = [];
@@ -1162,13 +1186,14 @@ void app.whenReady().then(async () => {
     }
     assert.ok(openedAt.length >= 2, `Opening checks was timed: ${JSON.stringify(openedAt)}`);
     assertPerf('interaction: open check, click to its steps', Math.max(...openedAt), scaledBudget(OPEN_CHECK_MS));
+    }
 
     // ── Feedback: move through the timeline ──────────────────────
     await mouse(tab('Summary'));
     await wait("document.querySelectorAll('.feedback-entry').length>2");
     const feedbackRows = await js<number>("document.querySelectorAll('.feedback-entry').length");
     assert.ok(feedbackRows < 60, `Feedback with 440 conversations mounts only nearby rows: ${feedbackRows}`);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < (timingLoops ? 4 : 0); i++) {
       const at = await js<string>("document.querySelector('.feedback-position').textContent");
       await measure(
         'feedback next item',
@@ -1187,6 +1212,7 @@ void app.whenReady().then(async () => {
     console.log('Mounted rows of long lists:', JSON.stringify({ feedback: feedbackRows, ...lists }));
     assert.ok(lists.tree < 120, `The 600-file tree mounts only nearby rows: ${lists.tree}`);
     assert.ok(lists.files < 20, `The 600-file diff stream mounts only nearby files: ${lists.files}`);
+    if (timingLoops) {
     const hugeRow = `document.querySelector('.commit-stream-row[data-file="src/a-generated/huge.ts"]')`;
     await measure(
       'tree: open large file',
@@ -1244,11 +1270,14 @@ void app.whenReady().then(async () => {
       const before = await js<string | null>("document.activeElement?.closest('.commit-stream-row')?.dataset.file??null");
       await measure('viewed next key', () => key('Enter', true), `document.activeElement?.closest('.commit-stream-row')?.dataset.file!==${JSON.stringify(before)}`);
     }
+    }
 
     // ── Diagnostics export carries the ring buffer ────────────────
     await js(`(async()=>{const {collectRendererDiagnostics}=await import('/lib/diagnostics.ts');await window.electronAPI.exportDiagnostics(await collectRendererDiagnostics())})()`);
     const exported = await js<{ interactions: Interaction[]; monitor: { threshold: number } }>('window.exportedDiagnostics');
-    assert.ok(exported.interactions.length >= 20, `The export includes recorded interactions: ${exported.interactions.length}`);
+    // Without the timing loops the monitor holds at least the two probes' clicks.
+    const recorded = timingLoops ? 20 : 2;
+    assert.ok(exported.interactions.length >= recorded, `The export includes recorded interactions: ${exported.interactions.length}`);
     assert.ok(
       exported.interactions.every((e) => typeof e.target === 'string' && e.duration >= 16 && e.inputDelay + e.processing <= e.duration + 8),
       'Exported interactions carry a target and a consistent split'
@@ -1258,24 +1287,27 @@ void app.whenReady().then(async () => {
     const background = await backgroundSync();
     const summary = report();
     if (profiling) await profileSources();
-    const over = summary.filter((s) => s.budget && !withinPerf(`interaction: ${s.name}`, s.checked, s.budget));
-    assert.deepEqual(
-      over.map((s) => `${s.name}: ${s.checked} ms > ${s.budget} ms`),
-      [],
-      'Interactions stay within budget'
-    );
-    // Relative to the same inputs without sync, so a slower machine does not fail it; scaled like the budgets.
-    assertPerf('interaction: input delay p90 under background sync, over the same inputs without it', background.p90 - background.idleP90,
-      scaledBudget(BACKGROUND_INPUT_DELAY_P90), { detail: `${background.p90} ms against ${background.idleP90} ms` });
+    if (timingLoops) {
+      const over = summary.filter((s) => s.budget && !withinPerf(`interaction: ${s.name}`, s.checked, s.budget));
+      assert.deepEqual(
+        over.map((s) => `${s.name}: ${s.checked} ms > ${s.budget} ms`),
+        [],
+        'Interactions stay within budget'
+      );
+      // Relative to the same inputs without sync, so a slower machine does not fail it; scaled like the budgets.
+      assertPerf('interaction: input delay p90 under background sync, over the same inputs without it', background.p90 - background.idleP90,
+        scaledBudget(BACKGROUND_INPUT_DELAY_P90), { detail: `${background.p90} ms against ${background.idleP90} ms` });
+      // Opening and closing five tabs again must not keep their pages: the heap returns to about where it was. The
+      // detached-DOM check below is the structural gate for the same cycles.
+      assertPerf('interaction: heap kept by five more tab cycles', background.counts['tabs closed 5'].heapMB - background.counts['tabs closed'].heapMB, 8,
+        { unit: 'MB', detail: JSON.stringify(background.counts) });
+    }
     for (const [moment, count] of Object.entries(background.counts))
       assert.ok(count.receivers < 3, `github-sync listeners stay bounded (${moment}): ${count.receivers} for ${count.watches} watches`);
     assert.ok(
       background.counts['tabs closed again'].watches <= background.counts['tabs closed'].watches,
       `Closed tabs leave no watches behind: ${JSON.stringify(background.counts)}`
     );
-    // Opening and closing five tabs again must not keep their pages: the heap returns to about where it was.
-    assertPerf('interaction: heap kept by five more tab cycles', background.counts['tabs closed 5'].heapMB - background.counts['tabs closed'].heapMB, 8,
-      { unit: 'MB', detail: JSON.stringify(background.counts) });
     // Before the PrSummary eviction timer was moved out of the component, each cycle kept about 4,700 detached
     // elements and 10 MB for a minute.
     assert.ok(

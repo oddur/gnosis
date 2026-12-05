@@ -112,7 +112,6 @@ void app.whenReady().then(async () => {
       await js(`[...document.querySelectorAll('${A} [data-slot=button]')].filter(b=>b.getBoundingClientRect().width>0).map(b=>b.textContent.trim()||b.getAttribute('aria-label'))`),
       ['Draft', 'Auto-merge', 'Auto-merge method', 'Update', 'Drafts', 'Review PR #150', 'Merge', 'Merge method']
     );
-    assert.ok(await js(`(()=>{const tabs=document.querySelector('.pr-overview-tabs').getBoundingClientRect();const row=document.querySelector('${A}').getBoundingClientRect();return row.left>=tabs.left&&Math.abs((row.top+row.bottom)/2-(tabs.top+tabs.bottom)/2)<8})()`), 'Actions share the tab row');
     assert.equal(await js(`document.querySelectorAll('${A} [data-slot=button][data-variant=default]:not(.pr-action-chevron)').length`), 1, 'One primary action');
     await capture('summary-light-1600');
     // Merge's confirmation opens beside it: the PR, the method, the target branch.

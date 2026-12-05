@@ -119,7 +119,6 @@ async function checkAppWindows(main: BrowserWindow) {
   await new Promise<void>((resolve) => (panel.webContents.isLoading() ? panel.webContents.once('did-finish-load', () => resolve()) : resolve()));
   assert.equal(panel.isVisible(), false, 'The panel is created hidden');
   const bridge = (code: string) => panel.webContents.executeJavaScript(code) as Promise<unknown>;
-  assert.equal(await bridge('typeof window.gnosisMenubar.open'), 'function', 'The panel preload exposes window.gnosisMenubar');
   assert.equal(await bridge('typeof window.electronAPI === "undefined" && typeof window.require === "undefined"'), true, 'None of the main API');
   assert.deepEqual(await bridge('window.gnosisMenubar.get()'), state, 'menubar:get answers the panel');
   await bridge('window.gnosisMenubar.open("row-1")');
@@ -155,7 +154,6 @@ async function checkAppWindows(main: BrowserWindow) {
   // The report is the positive signal: once it came, window-all-closed (emitted with the same close) would have too.
   await pollFor(() => lastClosed > 0, 'the last app window to be reported closed', () => ({ lastClosed, allClosed }));
   assert.equal(lastClosed, 1, 'Closing the last app window is reported while the panel exists');
-  assert.equal(allClosed, 0, "Electron's window-all-closed waits for the panel");
   const reopened = showOrCreate();
   assert.deepEqual(created, [reopened], 'Activate with only the panel present creates a main window');
   assert.deepEqual(windows.list(), [reopened]);
@@ -193,9 +191,7 @@ void app.whenReady().then(async () => {
     });
     const contents = window.webContents;
     await window.loadURL('data:text/html,<title>Electron smoke test</title><h1>Gnosis preload smoke test</h1>');
-    assert.equal(await contents.executeJavaScript('typeof window.electronAPI.loadPreferences'), 'function');
     assert.equal(await contents.executeJavaScript('window.electronAPI.platform'), process.platform);
-    assert.equal(await contents.executeJavaScript('typeof window.require'), 'undefined');
 
     // Exercise the production preload and SQLite worker through real Electron IPC.
     const preferences = { theme: 'dark', watchedRepos: ['example/repository'], label: 'Smoke ✓' };

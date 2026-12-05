@@ -19,7 +19,6 @@
 export const OS_SENSITIVE_SUITES = {
   // Native input
   'navigation-history': 'mouse back and forward buttons and the history modifier keys, through native input events',
-  'navigation-swipe': 'the native macOS swipe gesture (GNOSIS_NATIVE_SWIPE)',
   'quick-edits': 'the test picks ⌘ or Ctrl by the host platform',
   triage: 'the test picks the modifier by the host platform',
   'workspace-tabs': '⌘/Ctrl tab shortcuts through native key events, and window focus',
@@ -55,7 +54,6 @@ export const OS_SENSITIVE_SUITES = {
   preload: 'row hover and window focus on the macOS runner (#367, #372)',
   'comment-typing': 'real pointer clicks and key timing (#367)',
   'interaction-perf': 'input delay probes; macOS-only fixes (#370, #372, #576)',
-  'renderer-heap': 'heap and garbage collection on the macOS runner (#388)',
   polish: 'failed on the macOS runner only (#388)',
   feedback: 'a host-platform branch in its window capture; macOS and Windows fixes (#367, #370, #460)',
   conversation: 'a host-platform branch in its window capture',
@@ -75,6 +73,9 @@ export const OS_SENSITIVE_SUITES = {
  * @type {string[]}
  */
 export const OS_AGNOSTIC_SUITES = [
+  // Its heap-MB budgets are report-only and its leak gate has a margin for the macOS runner's GC (#388); the rest is
+  // structural. It still runs on macOS and Windows on main.
+  'renderer-heap',
   'sidebar',
   'response-filter',
   'feedback-inline',
@@ -152,7 +153,6 @@ export const OS_AGNOSTIC_SUITES = [
   'queue-grouping',
   'suggestion-apply',
   'suggestions-chat',
-  'd2-unit',
 ];
 
 /**

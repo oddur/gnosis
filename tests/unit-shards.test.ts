@@ -114,7 +114,6 @@ const jobs = (parse(workflow) as { jobs: Record<string, Job> }).jobs;
 // their pull request rows; and Check verifies each shard layout the workflow uses.
 void test('the browser jobs run every suite on Linux, the OS-sensitive ones on a PR natively, and Check verifies both', () => {
   assert.deepEqual(jobs.browser.strategy?.matrix?.shard, Array.from({ length: LINUX_SHARDS }, (_, i) => i + 1));
-  assert.equal(jobs.browser.name, `Browser (shard \${{ matrix.shard }}/${LINUX_SHARDS})`);
   const linuxRun = jobs.browser.steps?.find((step) => step.name === 'Browser suites')?.run ?? '';
   assert.match(linuxRun, new RegExp(`--shard \\$\\{\\{ matrix\\.shard \\}\\}/${LINUX_SHARDS} `));
   assert.doesNotMatch(linuxRun, /os-sensitive/, 'Linux always runs every suite');
@@ -129,13 +128,13 @@ void test('the browser jobs run every suite on Linux, the OS-sensitive ones on a
     `--verify ${NATIVE_PR_SHARDS.win32} --os-sensitive --weights scripts/browser-suite-durations-windows.json`,
   ];
   for (const layout of layouts) assert.ok(verify.split('\n').some((line) => line.trim().endsWith(layout)), layout);
-  // Check's browser smoke and native swipe steps skip when the native jobs run, which on a PR run the subset: it must
+  // Check's browser smoke step skips when the native jobs run, which on a PR run the subset: it must
   // hold every smoke suite.
   const smokeScript = scripts['test:browser-smoke'].replace('npm run test:explainer', scripts['test:explainer']);
   const smoke = browserSuites({ smoke: smokeScript }, ['smoke']).map((suite) => suite.key);
   const subset = osSensitiveSuites(browserSuites(scripts)).map((suite) => suite.key);
   assert.ok(smoke.length >= 3);
-  for (const key of [...smoke, 'navigation-swipe']) assert.ok(subset.includes(key), `${key} is a smoke suite`);
+  for (const key of smoke) assert.ok(subset.includes(key), `${key} is a smoke suite`);
 });
 
 // Pull requests run the light set; main, manual runs and the full-ci label run the full set. One output, `heavy`,

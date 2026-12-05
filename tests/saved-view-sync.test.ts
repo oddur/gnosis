@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { sectionPatch, viewTopMembers, VIEW_TOP_ROWS } from '../lib/saved-view-sync';
 import { DEFAULT_QUEUE_FILTERS, normalizeQueueFilters } from '../lib/queue-filters';
 import { openRows } from '../lib/pr-open-targets';
-import { createRowIntent } from '../lib/row-intent';
 import { groupSubjects, type QueueItem, type ReviewMember } from '../lib/workbench';
 
 const now = Date.parse('2026-10-22T12:00:00Z');
@@ -102,25 +101,4 @@ void test('hover targets: valid revisions only, at the tier after visible rows',
   const { targets } = openRows([{ id: 'view:x', members }], { unread: members.map((m) => m.url) });
   assert.deepEqual(urls(targets), ['#1', '#3'], 'Local or incomplete records have nothing to prepare');
   assert.ok(targets.every((target) => target.tier === 2));
-});
-
-void test('resting on a view fires once; a quick sweep fires nothing; leaving clears', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const fired: string[] = [];
-  let cleared = 0;
-  const intent = createRowIntent({ delayMs: 20, now: () => 0, fire: (id) => fired.push(id), clear: () => cleared++ });
-  for (const id of ['view:a', 'section:all', 'view:b']) {
-    intent.enter(id);
-    t.mock.timers.tick(5);
-  }
-  intent.leave();
-  t.mock.timers.tick(40);
-  assert.deepEqual(fired, [], 'A fast sweep prepares nothing');
-  intent.enter('view:a');
-  t.mock.timers.tick(40);
-  intent.enter('view:a');
-  t.mock.timers.tick(40);
-  assert.deepEqual(fired, ['view:a'], 'Resting prepares once');
-  intent.leave();
-  assert.equal(cleared, 1);
 });

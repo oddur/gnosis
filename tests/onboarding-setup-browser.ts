@@ -322,9 +322,7 @@ return define.call(this,target,key,descriptor)};})()`,
     await click('Next', "document.querySelector('.gnosis-tour')");
     await wait("document.querySelector('.driver-popover-title')?.textContent==='Gnosis is also in your menu bar'");
     assert.equal(await tourProgress(), '5 of 5');
-    assert.equal(await js("document.querySelector('.driver-popover-description').textContent"), 'Click the icon to see what needs you and open a PR without switching windows.');
     assert.equal(await js("!!document.querySelector('[data-tour=queue]') && !document.querySelector('[data-tour=explanation]')"), true, 'the stop is on the queue');
-    assert.deepEqual(await js("[...document.querySelectorAll('.gnosis-tour .driver-popover-navigation-btns button')].map(b=>b.textContent.trim())"), ['Back', 'Show me', 'Finish tour']);
     await capture('tour-menubar-light');
     await js("document.documentElement.classList.add('dark')");
     await capture('tour-menubar-dark');

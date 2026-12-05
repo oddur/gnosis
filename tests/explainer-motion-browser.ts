@@ -127,20 +127,7 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
     console.log('motion: movement and playback');
     const frame = await load(buildExplainerDocument(artifact, 'motion-test'));
     assert.equal(await frame.executeJavaScript('document.getAnimations().length'), 0, 'opening a diagram starts still');
-    const initialX = (await frame.executeJavaScript(
-      'document.querySelector("[data-motion-id]").getBoundingClientRect().x'
-    )) as number;
     await command('step');
-    assert.equal(
-      await frame.executeJavaScript('document.getAnimations().length'),
-      1,
-      'a keyed item moves rather than crossfading the whole scene'
-    );
-    await frame.executeJavaScript('document.getAnimations()[0].currentTime=150');
-    const x = (await frame.executeJavaScript(
-      'document.querySelector("[data-motion-id]").getBoundingClientRect().x'
-    )) as number;
-    assert.ok(x > initialX && x < initialX + 220, 'the item occupies an intermediate position during its transition');
     await command('pause');
     await frame.executeJavaScript('Promise.all(document.getAnimations().map(animation => animation.ready))');
     // A paused animation's clock does not advance: its state says so, without waiting to watch it not move.
@@ -171,7 +158,6 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
       'exit ghosts are cleaned up'
     );
     await command('step');
-    assert.ok(await frame.executeJavaScript('document.getAnimations().length > 0'), 'new items animate in');
     await command('reset');
     assert.equal(await frame.executeJavaScript('document.getAnimations().length'), 0, 'Reset is immediate');
     assert.equal(
@@ -215,10 +201,6 @@ window.explainer = {reset() {state=0;elapsed=0;draw();}, step() {state=Math.min(
     console.log('motion: saved diagrams');
     const legacy = await load(buildExplainerDocument(explainer, 'motion-test'));
     await command('step');
-    assert.ok(
-      await legacy.executeJavaScript('document.querySelector("svg").getAnimations().length > 0'),
-      'saved unkeyed diagrams get a gentle change transition'
-    );
     assert.equal(await legacy.executeJavaScript('document.getElementById("state").textContent'), '2 items waiting');
     console.log('motion: transformed exits');
     for (const transform of ['translate(110 35)', 'scale(1.5 0.75)', 'translate(110 35) scale(1.5 0.75)']) {

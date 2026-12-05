@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { categorizeFiles, categoryLine, fileCategory, FILE_CATEGORIES } from '../lib/file-categories';
+import { categorizeFiles, categoryLine, fileCategory } from '../lib/file-categories';
 import { effectiveFileKinds, pathFileKinds } from '../lib/file-kinds';
 
 void test('sorts each path into one category', () => {
@@ -47,7 +47,6 @@ void test('groups files in the listed order with counts and line totals, leaving
   );
   assert.deepEqual(summary.groups.map((group) => group.label), ['Implementation', 'Tests', 'Build & dependencies', 'Generated & lockfiles']);
   assert.equal(categoryLine(summary), '2 impl · 1 test · 1 build · 1 generated');
-  assert.equal(FILE_CATEGORIES.length, 6);
 });
 
 void test('uses the kinds the caller holds for each file', () => {
@@ -92,11 +91,4 @@ void test('the reader saying a file is a test wins over the agent rules', () => 
   const marked = effectiveFileKinds(pathFileKinds('.claude/skills/review/SKILL.md'), { test: true });
   assert.equal(fileCategory('.claude/skills/review/SKILL.md', marked), 'tests');
   assert.equal(fileCategory('.claude/skills/review/SKILL.md'), 'agent');
-});
-
-void test('groups a large list in one pass, keeping list order', () => {
-  const files = Array.from({ length: 20_000 }, (_, i) => ({ path: i % 2 ? `src/f${i}.ts` : `tests/f${i}.test.ts`, additions: 1, deletions: 0 }));
-  const summary = categorizeFiles(files);
-  assert.deepEqual(summary.groups.map((group) => [group.key, group.files.length]), [['implementation', 10_000], ['tests', 10_000]]);
-  assert.equal(summary.groups[0].files[0].path, 'src/f1.ts');
 });

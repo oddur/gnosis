@@ -12,9 +12,7 @@ void test('scroll the reordering commit causes does not make the anchor stale', 
   // seen here, so the selected row is put back.
   const anchor = { id: 'b', scrollTop: 2664 };
   const renderScrollTop = 2664;
-  const afterCommit = 2600;
   assert.equal(restorableAnchor(anchor, renderScrollTop, ['b', 'a']), true);
-  assert.notEqual(afterCommit, renderScrollTop);
 });
 
 void test('a scroll before the render that the anchor has not seen wins: restoring would move another row under the pointer', () => {

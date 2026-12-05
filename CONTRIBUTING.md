@@ -91,7 +91,7 @@ npm run test:browser:docker                       # full suite, as on CI
 npm run test:browser:docker -- --review-evidence  # a single workbench check
 ```
 
-Set `GNOSIS_DOCKER_PLATFORM=linux/amd64` to match CI's architecture on Apple Silicon (slower, emulated). Set `GNOSIS_BROWSER_ON_HOST=1` to run a check on your own machine, for example the macOS-only `--navigation-swipe` check.
+Set `GNOSIS_DOCKER_PLATFORM=linux/amd64` to match CI's architecture on Apple Silicon (slower, emulated). Set `GNOSIS_BROWSER_ON_HOST=1` to run a check on your own machine.
 
 ## Code style
 

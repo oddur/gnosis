@@ -130,7 +130,7 @@ When `CI` is set (GitHub Actions sets `CI=true`), every browser suite and unit t
 Some checks that use time stay enforced on CI, because they check behaviour, not speed:
 
 - Scheduling (`--syntax-scope`): the file in view, and the file the reader jumps to, wait less than 400 ms for the syntax worker, where waiting behind prefetch takes seconds; and parsing runs in the worker, not on the page.
-- Heap growth after a forced garbage collection (`--renderer-heap`): that is about leaks, not load.
+- Heap growth after a forced garbage collection (`--renderer-heap`): once every tab closes, the heap returns within a wide margin (60 MB, twice its budget) of where it started. That is about leaks, not load. Its tighter heap budgets (the peak with six tabs open, the heap after the tabs close, and what the idle sweep frees) go through `assertPerf`, because heap MB depends on when V8 collects.
 - Instant views (`--instant-views`): a prepared PR or the saved queue shows well before the fixture's slow network or slow start would answer.
 - Timeouts with wide margins: an interactive read stops waiting for a 1 s fetch (`local-clone`), and a status read waits for a stuck preload for about 250 ms (`pr-status`). Quit flushing (`quit-flush`) uses mocked timers.
 
@@ -148,7 +148,7 @@ CI=true npm run test:browser:docker -- --diff-gaps    # the same, report-only, a
 `test:perf` finds its tests from the files that use `tests/perf-budget.ts` (an import, a re-export, or a local helper that does):
 
 - The unit tests in `npm test` that use it, such as main-process blocking during sync and discovery (`main-sync-blocking`) and regrouping 4,000 PRs (`group-subjects`). They run on the host, one file at a time.
-- The CI browser suites that use it: `npm run test:perf:browser` runs them, and `node scripts/run-browser-suites.mjs --list --perf` lists them. They include `--interaction-perf`, `--comment-typing`, `--diff-gaps`, `--syntax-scope` and `--breadcrumb-nav`. On a dev machine they run in Docker, through `npm run test:browser:docker`. Set `GNOSIS_BROWSER_ON_HOST=1` to run them natively; they open windows. The budgets were calibrated in Docker.
+- The CI browser suites that use it: `npm run test:perf:browser` runs them, and `node scripts/run-browser-suites.mjs --list --perf` lists them. They include `--interaction-perf`, `--comment-typing`, `--diff-gaps`, `--syntax-scope` and `--breadcrumb-nav`. `--interaction-perf` and `--comment-typing` run their timing loops and traces only where budgets are enforced. On CI they run their structural checks alone: for `--interaction-perf`, layout shift under sync, virtualized lists, listeners, detached DOM and the input-delay probes; for `--comment-typing`, that no key is lost and the field stays in view. On a dev machine they run in Docker, through `npm run test:browser:docker`. Set `GNOSIS_BROWSER_ON_HOST=1` to run them natively; they open windows. The budgets were calibrated in Docker.
 
 | Variable                   | Effect                                                                                                                                                  |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |

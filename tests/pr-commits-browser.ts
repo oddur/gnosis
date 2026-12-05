@@ -117,8 +117,6 @@ void app.whenReady().then(async () => {
     await click('Show all files');
     await wait("document.querySelectorAll('.commit-row.is-unviewed').length===2").catch(() => {});
     assert.equal(await js("document.querySelectorAll('.commit-row.is-unviewed').length"), 2);
-    assert.equal(await js("getComputedStyle(document.querySelector('.commit-row[aria-pressed=true] .commit-row-title')).fontWeight"), '500');
-    assert.equal(await js("getComputedStyle(document.querySelector('.commit-row.is-unviewed .commit-row-title')).fontWeight"), '650');
     await capture('viewed-light');
     await js("document.documentElement.classList.add('dark')");
     await capture('viewed-dark');

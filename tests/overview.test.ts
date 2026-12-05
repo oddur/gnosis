@@ -1,9 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  OVERVIEW_IDLE_MS,
   OVERVIEW_LANES,
-  OVERVIEW_STALE_AFTER,
   dominantReason,
   elapsed,
   overviewCountChange,
@@ -525,17 +523,9 @@ void test('Merge splits into Ready and Parked; only Ready counts as work', () =>
   // Only parked merges: nothing for the tab title.
   const parkedOnly = model([item([idleFree])], { signals: { [idleFree.url]: clean(idleFree, { decision: null }) } });
   assert.deepEqual([parkedOnly.counts.merge, parkedOnly.parked, parkedOnly.actionable], [0, 1, 0]);
-  assert.equal(OVERVIEW_IDLE_MS, 3 * 86_400_000);
 });
 
 void test('each lane has its own limit before a row is flagged; Review and Answer count working days', () => {
-  assert.deepEqual(OVERVIEW_STALE_AFTER, {
-    merge: { days: 1, working: false },
-    answer: { days: 2, working: true },
-    review: { days: 2, working: true },
-    fix: { days: 2, working: false },
-    waiting: { days: 3, working: false },
-  });
   const hours = (n: number) => n * 3_600_000;
   // T0 is Saturday 14 November, 10:00 UTC. A request on Thursday morning has waited under two working days
   // (in any time zone), though over two calendar days.
@@ -610,10 +600,8 @@ void test('at real volume, the flag is rare: only outliers carry it', () => {
   const result = model([...prs, ...reviews].map((pr) => item([pr])), { signals: status });
   const rows = result.lanes.flatMap((state) => [...state.rows, ...state.parked]);
   assert.equal(rows.length, 41);
-  // Before: anything over three days was flagged. Now: only rows past their lane's limit, and never a Parked merge.
-  const before = rows.filter((row) => T0 - row.since >= 3 * 86_400_000).length;
+  // Only rows past their lane's limit, and never a Parked merge.
   const after = rows.filter((row) => row.stale).length;
-  assert.equal(before, 33);
   assert.equal(after, 17);
   assert.equal(result.lanes.find((state) => state.lane === 'merge')?.rows.filter((row) => row.stale).length, 0);
   assert.deepEqual(overviewLaneSummary(result.lanes.find((state) => state.lane === 'fix')!), ['18 checks failed', '15 over a week']);

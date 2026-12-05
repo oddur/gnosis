@@ -59,7 +59,7 @@ void test('stack merge: review, method and a single point of no return, in the o
   assert.equal(plan.steps[0].label, 'Review 3 PRs');
   assert.equal(plan.steps[0].detail, '#1, #2, #3 → main');
   assert.equal(plan.steps[1].detail, 'Squash and merge');
-  assert.match(plan.steps[2].label, /Create a GitHub stack and merge into main/);
+  assert.match(plan.steps[2].label, /merge into main/);
   assert.match(plan.steps[2].detail ?? '', /Two GitHub writes/);
   assert.deepEqual(
     plan.steps.map((s) => !!s.pointOfNoReturn),
@@ -148,7 +148,7 @@ void test('conflicts: one plan from start to end; resolving includes review, the
   assert.deepEqual(ids(editing), ['resolve', 'push']);
   assert.equal(editing.steps[0].label, 'Resolve 2 files');
   assert.equal(editing.steps[0].detail, '1 of 2 reviewed');
-  assert.equal(editing.steps[1].label, 'Confirm and push to feature/retry');
+  assert.match(editing.steps[1].label, /push to feature\/retry/);
   assert.equal(editing.steps[1].pointOfNoReturn, true);
   assert.equal(editing.current, 0);
   const confirming = conflictSteps(session(), { confirming: true });
@@ -205,7 +205,7 @@ void test('restack: rebase (skippable), conflicts only when Git pauses, review, 
   const published = session({ status: 'published', commitSha: 'd'.repeat(40), dependents: [url(2), url(3)] });
   const start = restackSteps(published, {});
   assert.deepEqual(ids(start), ['rebase', 'review', 'push']);
-  assert.equal(start.steps[0].label, 'Restack 2 dependent PRs onto feature/retry');
+  assert.match(start.steps[0].label, /2 dependent PRs.*feature\/retry/);
   assert.equal(start.steps[0].optional, true, 'Restacking can be skipped before it starts');
   assert.equal(start.steps[2].pointOfNoReturn, true);
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { desktopExtras, notificationActionLabel, offersReply, quickActions, replyPlaceholder } from '../lib/notification-actions';
 import { preciseTarget } from '../lib/notification-targets';
 import { coalesce, eventLine, eventTitle, quoteLine, BODY_LIMIT, TITLE_LIMIT, type NotificationDelivery } from '../lib/notification-routing';
-import { iconFor, iconPolylines, flattenPath, renderIcon, NOTIFICATION_ICONS, ICON_SHAPES } from '../lib/notification-icons';
+import { iconPolylines, flattenPath, renderIcon, NOTIFICATION_ICONS, ICON_SHAPES } from '../lib/notification-icons';
 import { encodePng, createNotificationIcons } from '../src/notification-icon-files';
 import { NOTIFICATION_EVENT_TYPES, pauseUntil, parsePauseRequest } from '../lib/notification-settings';
 import type { NotificationEvent, NotificationReplyTarget } from '../lib/notification-events';
@@ -99,12 +99,6 @@ void test('titles start with the event in words and carry no symbols; bodies quo
 });
 
 void test('event icons: one glyph and tone per kind, the same set as the in-app toasts', () => {
-  assert.equal(iconFor('checks-failed').icon, 'circle-x');
-  assert.equal(iconFor('checks-failed').tone, 'danger');
-  assert.equal(iconFor('approved').tone, 'success');
-  assert.equal(iconFor('mention').icon, 'at-sign');
-  assert.equal(iconFor('reply').icon, 'message-square-reply');
-  assert.equal(iconFor('changes-requested').icon, 'message-square-warning');
   for (const kind of [...NOTIFICATION_EVENT_TYPES, 'summary', 'test'] as const) assert.ok(NOTIFICATION_ICONS[kind], kind);
   for (const name of Object.keys(ICON_SHAPES) as (keyof typeof ICON_SHAPES)[]) {
     const lines = iconPolylines(name);

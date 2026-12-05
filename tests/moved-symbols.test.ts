@@ -21,7 +21,6 @@ import { wholeFileText } from '../lib/syntax-contents';
 import { movesFilePlan } from '../lib/moved-symbols-plan';
 import type { PrChangeFile, PrFileContents } from '../lib/pr-changes';
 import {
-  LARGE_MOVES,
   MOVE_FILES,
   largeMovePath,
   largeMoves,
@@ -653,7 +652,6 @@ void describe('moved symbols: the browser fixtures', () => {
         totalMs: Math.round(result.totalMs),
       })
     );
-    assert.equal(expected.length, LARGE_MOVES);
     assert.equal(precision, 1, `No wrong move: ${found.filter((move) => !expected.includes(move)).join(', ')}`);
     assert.equal(recall, 1, `Every move: missing ${expected.filter((move) => !found.includes(move)).join(', ')}`);
     assert.equal(result.capped, false);

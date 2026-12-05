@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { codexProvider, createCodexEventHandler } from '../lib/providers/codex';
 import { setBinaryOverride } from '../lib/providers/shared';
-import { normalizeModelSelection, RETIRED_CLAUDE_MODELS, RETIRED_CODEX_MODELS } from '../lib/models';
+import { normalizeModelSelection } from '../lib/models';
 
 setBinaryOverride('codex', path.resolve('tests/fixtures/codex.mjs'));
 after(() => setBinaryOverride('codex', ''));
@@ -113,40 +113,6 @@ void test('ignores diagnostics, unknown events and recovered stream errors', () 
   assert.deepEqual(chunks, []);
 });
 
-void test('preserves Codex preferences and migrates retired or mismatched model IDs', () => {
-  assert.deepEqual(normalizeModelSelection('codex', 'gpt-6-luna'), { provider: 'codex', model: 'gpt-6-luna' });
-  assert.deepEqual(normalizeModelSelection('codex', 'claude-opus-5-5'), { provider: 'codex', model: 'gpt-6.2-sol' });
-  assert.deepEqual(normalizeModelSelection('claude', 'gpt-6.2-astra'), { provider: 'claude', model: 'claude-opus-5-5' });
-  assert.deepEqual(normalizeModelSelection('claude', 'claude-opus-4-7'), {
-    provider: 'claude',
-    model: 'claude-opus-5-5',
-  });
-  assert.deepEqual(normalizeModelSelection('gemini', 'removed', true), {
-    provider: 'claude',
-    model: 'claude-sonnet-5-5',
-  });
-  assert.deepEqual(normalizeModelSelection(undefined, undefined), { provider: 'claude', model: 'claude-opus-5-5' });
-});
-
-void test('upgrades saved Claude preferences within each model family and preserves history labels', () => {
-  for (const [previous, current, label] of [
-    ['claude-fable-5', 'claude-fable-5-2', 'Claude Fable 5'],
-    ['claude-fable-5-1', 'claude-fable-5-2', 'Fable 5.1'],
-    ['claude-opus-5', 'claude-opus-5-5', 'Claude Opus 5'],
-    ['claude-sonnet-5', 'claude-sonnet-5-5', 'Claude Sonnet 5'],
-    ['claude-haiku-4-5-20251001', 'claude-haiku-5-5', 'Claude Haiku 4.5'],
-    ['claude-opus-4-6', 'claude-opus-5-5', 'Claude Opus 4.6'],
-    ['claude-opus-4-7', 'claude-opus-5-5', 'Claude Opus 4.7'],
-    ['claude-sonnet-4-6', 'claude-sonnet-5-5', 'Claude Sonnet 4.6'],
-  ]) {
-    for (const proactive of [false, true]) {
-      assert.deepEqual(normalizeModelSelection('claude', previous, proactive), { provider: 'claude', model: current });
-      assert.deepEqual(normalizeModelSelection('claude', current, proactive), { provider: 'claude', model: current });
-    }
-    assert.equal(RETIRED_CLAUDE_MODELS[previous].label, label);
-  }
-});
-
 void test('Codex receives private image attachments and removes them after generation', async () => {
   const base64 = Buffer.from('test png bytes').toString('base64');
   const answer = JSON.parse(
@@ -174,13 +140,37 @@ void test('Codex receives explicit effort and clamps Ultra for Luna', async () =
   assert.ok(args.includes('model_reasoning_effort="max"'));
 });
 
-void test('upgrades saved Codex preferences to GPT-6.2 and keeps history labels', () => {
-  for (const [previous, current, label] of [
-    ['gpt-6.1-sol', 'gpt-6.2-sol', 'GPT-6.1 Sol'],
-    ['gpt-6-astra', 'gpt-6.2-astra', 'GPT-6 Astra'],
-  ]) {
-    assert.deepEqual(normalizeModelSelection('codex', previous), { provider: 'codex', model: current });
-    assert.equal(RETIRED_CODEX_MODELS[previous].label, label);
+void test('saved model selections keep current models and move retired or mismatched IDs to their successor', () => {
+  const claude = (model: string) => ({ provider: 'claude', model });
+  const codex = (model: string) => ({ provider: 'codex', model });
+  for (const [provider, saved, expected] of [
+    // Current models are kept.
+    ['codex', 'gpt-6-luna', codex('gpt-6-luna')],
+    ['codex', 'gpt-6.1-terra', codex('gpt-6.1-terra')],
+    // A model of the other provider falls back to the provider's default.
+    ['codex', 'claude-opus-5-5', codex('gpt-6.2-sol')],
+    ['claude', 'gpt-6.2-astra', claude('claude-opus-5-5')],
+    // Unknown or missing selections get a default.
+    ['gemini', 'removed', claude('claude-opus-5-5')],
+    [undefined, undefined, claude('claude-opus-5-5')],
+    // Retired models move within their family.
+    ['claude', 'claude-fable-5', claude('claude-fable-5-2')],
+    ['claude', 'claude-fable-5-1', claude('claude-fable-5-2')],
+    ['claude', 'claude-opus-5', claude('claude-opus-5-5')],
+    ['claude', 'claude-sonnet-5', claude('claude-sonnet-5-5')],
+    ['claude', 'claude-haiku-4-5-20251001', claude('claude-haiku-5-5')],
+    ['claude', 'claude-opus-4-6', claude('claude-opus-5-5')],
+    ['claude', 'claude-opus-4-7', claude('claude-opus-5-5')],
+    ['claude', 'claude-sonnet-4-6', claude('claude-sonnet-5-5')],
+    ['codex', 'gpt-6.1-sol', codex('gpt-6.2-sol')],
+    ['codex', 'gpt-6-astra', codex('gpt-6.2-astra')],
+  ] as const) {
+    assert.deepEqual(normalizeModelSelection(provider, saved), expected, `${provider} ${saved}`);
+    // The successor itself is stable.
+    assert.deepEqual(normalizeModelSelection(expected.provider, expected.model), expected);
   }
-  assert.deepEqual(normalizeModelSelection('codex', 'gpt-6.1-terra'), { provider: 'codex', model: 'gpt-6.1-terra' });
+  // A proactive request for an unknown provider uses the proactive default.
+  assert.deepEqual(normalizeModelSelection('gemini', 'removed', true), claude('claude-sonnet-5-5'));
+  // A proactive request still upgrades a retired Claude model within its family.
+  assert.deepEqual(normalizeModelSelection('claude', 'claude-opus-4-6', true), claude('claude-opus-5-5'));
 });
