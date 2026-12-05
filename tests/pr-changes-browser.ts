@@ -105,8 +105,14 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.pr-description')");
     assert.equal(await js('window.manifestReads.length'), 0);
     await js(
-      `window.electronAPI.getReviewThreads=async()=>({headSha:'head-0',baseSha:'base-0',threads:[{id:'thread1',path:'src/worker.ts',line:36,startLine:null,diffSide:'RIGHT',isResolved:false,isOutdated:false,viewerCanResolve:true,viewerCanUnresolve:false,comments:[{id:'comment1',body:'Does this preserve the retry boundary?',createdAt:new Date().toISOString(),url:'https://github.com/o/r/pull/1#discussion_r1',author:{login:'maya',avatarUrl:''}}]}]});void 0;`
+      `window.threadReads=0;window.electronAPI.getReviewThreads=async()=>(window.threadReads++,{headSha:'head-0',baseSha:'base-0',threads:[{id:'thread1',path:'src/worker.ts',line:36,startLine:null,diffSide:'RIGHT',isResolved:false,isOutdated:false,viewerCanResolve:true,viewerCanUnresolve:false,comments:[{id:'comment1',body:'Does this preserve the retry boundary?',createdAt:new Date().toISOString(),url:'https://github.com/o/r/pull/1#discussion_r1',author:{login:'maya',avatarUrl:''}}]}]});void 0;`
     );
+    // The overview read the discussion before the mock was in place. Coming back to Summary revalidates it, so the
+    // thread below comes from the mocked read, not from a later background refresh.
+    await click('Changes');
+    await wait("!!document.querySelector('.changes-file-tree')");
+    await click('Summary');
+    await wait('window.threadReads>0');
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await wait("!!document.querySelector('.review-image-diff') || !!document.querySelector('.changes-code img')");
