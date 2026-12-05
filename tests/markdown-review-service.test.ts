@@ -57,12 +57,15 @@ void test('the production-built backend worker queues comparisons, survives a re
     await assert.rejects(service.render({ ...request, after: 'x'.repeat(500_001) }), /too large/);
     assert.deepEqual(await service.render(request), results[0]);
   } finally {
-    // Settles once the worker thread has stopped, so the process can end without a thread still stopping.
-    await service.dispose();
+    // Settles once the worker thread has stopped, so the process can end without a thread still stopping, and names
+    // that thread and its exit code.
+    const stopped = await service.dispose();
+    assert.equal(typeof stopped?.threadId, 'number');
+    assert.equal(typeof stopped?.exitCode, 'number');
     await fs.rm(directory, { recursive: true, force: true });
   }
   await assert.rejects(service.render(request), /closing/);
   // Disposing again, or a service whose worker never started, settles at once.
-  await service.dispose();
-  await createMarkdownReviewService(workerPath).dispose();
+  assert.equal(await service.dispose(), undefined);
+  assert.equal(await createMarkdownReviewService(workerPath).dispose(), undefined);
 });

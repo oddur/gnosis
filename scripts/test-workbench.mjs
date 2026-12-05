@@ -186,8 +186,11 @@ try {
       stop();
       reject(error);
     });
-    child.on('exit', (code) => {
+    child.on('exit', (code, signal) => {
       stop();
+      // An abort shows only as a non-zero code (3 for abort(), 0xC0000409 for a fail-fast on Windows); name it.
+      if (code !== 0 && stuck !== 'killed')
+        console.error(`Electron exited with ${code === null ? `signal ${signal}` : `code ${code} (0x${(code >>> 0).toString(16)})`}.`);
       // suiteExitCode passes a killed suite only when the result it recorded is a pass.
       resolve(stuck === 'killed' ? 0 : code);
     });
