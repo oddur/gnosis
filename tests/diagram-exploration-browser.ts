@@ -150,6 +150,9 @@ void app.whenReady().then(async () => {
     // The targets show at once from the bounds the inline drawing reported; the explorer's own drawing reports after
     // it loads. Once it has, no report may take a target away: Backspace below must leave all three.
     await explorerSettled();
+    // Whether the OS hands the window focus depends on the runner; emulated focus makes the page focused regardless.
+    if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     win.focus();
     await wait('document.hasFocus()');
     await js(`document.querySelector('[aria-label="Inspect Preloader"]').focus()`);
