@@ -6364,10 +6364,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .morning-meta, .morning-age { flex:none; width:3.25rem; padding-left:8px; text-align:right; font-size:var(--type-caption); color:var(--muted-foreground); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .morning-age { display:inline-flex; align-items:center; justify-content:flex-end; gap:4px; }
 .morning-age svg { flex:none; opacity:.8; }
-/* The actions: two tracks, the action then the "…" menu. The action's track fits the longest usual label (the hidden
-   .morning-actions-fit, "Review again"), so the column is the same width on every row and never covers the age. A
-   longer label (a stack's "Open #38979") widens its own row's track instead of overlapping. A row without a menu keeps
-   the menu's track, so every action ends on one edge. */
+/* The actions: two tracks, the action then the "…" menu. The action's track fits the widest actions (the hidden
+   .morning-actions-fit copies: the "Review again" button and a chain line's "↓ Needs a decision" link), so the column
+   is the same width on every row, the ages line up and nothing covers them. A label wider still widens its own row's
+   track rather than overlap. A row without a menu keeps the menu's track, so every action ends on one edge. */
 .morning-actions { flex:none; display:grid; grid-template-columns:max-content 24px; align-items:center; justify-items:end; column-gap:4px; padding-left:8px; }
 .morning-actions > * { grid-area:1 / 1; }
 .morning-actions > .entry-menu-trigger { grid-area:1 / 2; }
