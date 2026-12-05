@@ -1,4 +1,5 @@
 import { describeLine } from './line-descriptions';
+import { SINCE_GUTTER_LAYERS } from './since-viewed-marks';
 /**
  * "You are here" (#417): the one signal Gnosis gives a place it took the reader to.
  *
@@ -62,7 +63,9 @@ ${ROWS}[data-here=a]::after { animation-name: gnosis-here-band-a; }
 ${ROWS}[data-here=b]::after { animation-name: gnosis-here-band-b; }
 ${ROWS}[data-here=a][data-here-part=body]::after { animation-name: gnosis-here-body-a; }
 ${ROWS}[data-here=b][data-here-part=body]::after { animation-name: gnosis-here-body-b; }
-[data-column-number][data-here]:not([data-here-part=body]), [data-column-number][data-here][data-here-part=body] { color: var(--code-ring, #9bb8ff); }
+/* Every marked number, the signature's and the section's, in the lifted ring blue (HERE_INK). This CSS sits in Pierre's
+   last layer (unsafeCSS), so it outranks Pierre's number colours whatever their specificity. */
+[data-column-number][data-here] { color: var(--code-ring-strong, #c8d8ff); }
 ${GUTTERS}[data-here=a]::after { animation-name: gnosis-here-gutter-a; }
 ${GUTTERS}[data-here=b]::after { animation-name: gnosis-here-gutter-b; }
 ${GUTTERS}[data-here=a][data-here-part=body]::after { animation-name: gnosis-here-gutter-body-a; }
@@ -76,25 +79,33 @@ ${keyframes('gnosis-here-gutter-body', 18, 12, none)}
   /* The attribute twice outweighs the body's keyframes above, so the section's band stays still too. */
   ${ROWS}[data-here][data-here][data-here-part=body]::after, ${GUTTERS}[data-here][data-here][data-here-part=body]::after { animation: none; background-color: rgb(${BAND} / 12%); }
 }
-/* Forced colours drop the band: the marked rows keep an outline, and their numbers keep their own colour. */
+/* Forced colours drop the band: the marked rows keep an outline, solid on the signature and dashed down the rest of
+   the section. */
 @media (forced-colors: active) {
   [data-line][data-here]:not([data-here-part=body]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  [data-line][data-here][data-here-part=body] { outline: 1px dashed Highlight; outline-offset: -1px; }
 }`;
 
 /**
  * The steady "here" (#445 item 10): the lines a conflict resolver wrote, which neither side had, keep a quiet mark for
  * as long as they show. It is the band's visual language held still: the section's settled tint (12%, as reduced motion
  * shows a marked section) under the line's text, and on its line-number cell the same tint with the number in
- * `--code-ring`, as a marked section's numbers are (a cell also changed since the reader viewed keeps that purple
- * mark, lib/since-viewed-marks.ts). No bar on either edge (DESIGN.md, No side-stripe indicators). No
- * animation and no pseudo-element: the tint is a background of the row and the cell themselves, over their change
+ * `--code-ring-strong`, as a marked section's numbers are. A cell also changed since the reader viewed lays both
+ * marks: the since dot and tint over this band, with the since number (lib/since-viewed-marks.ts). No bar on either
+ * edge (DESIGN.md, No side-stripe indicators). No animation and no pseudo-element: the tint is a background of the row and the cell themselves, over their change
  * colour and under their text, so the transient band can still play on top. ChangesDiff writes `data-written-line`
  * after each render.
  */
 const WRITTEN_LAYERS = `linear-gradient(rgb(${BAND} / 12%), rgb(${BAND} / 12%))`;
 export const WRITTEN_CSS = `
-[data-line][data-written-line], [data-column-number][data-written-line]:not([data-since-line]) { background-image: ${WRITTEN_LAYERS}; }
-[data-column-number][data-written-line]:not([data-since-line]) { color: var(--code-ring, #9bb8ff); }
+[data-line][data-written-line], [data-column-number][data-written-line] { background-image: ${WRITTEN_LAYERS}; }
+[data-column-number][data-written-line]:not([data-since-line]) { color: var(--code-ring-strong, #c8d8ff); }
+[data-column-number][data-written-line][data-since-line] {
+  background-image: ${SINCE_GUTTER_LAYERS.image}, ${WRITTEN_LAYERS};
+  background-size: ${SINCE_GUTTER_LAYERS.size}, auto;
+  background-position: ${SINCE_GUTTER_LAYERS.position}, 0 0;
+  background-repeat: ${SINCE_GUTTER_LAYERS.repeat}, repeat;
+}
 @media (forced-colors: active) { [data-column-number][data-written-line] { outline: 1px dashed Highlight; outline-offset: -1px; } }`;
 
 /**

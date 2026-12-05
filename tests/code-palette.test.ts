@@ -58,7 +58,8 @@ void test('The file header is a step above the hunk header, and its text reads',
     const palette = codePalette({ bg, fg });
     const step = contrastRatio(palette.file, palette.header);
     assert.ok(step >= 1.25, `${palette.file} over ${palette.header}: ${step}`);
-    for (const color of [palette.fileText, palette.fileMuted, palette.fileAdded, palette.fileDeleted]) {
+    // The status word (.changes-file-status) reads in each status colour as well as the counts do.
+    for (const color of [palette.fileText, palette.fileMuted, palette.fileAdded, palette.fileDeleted, palette.fileModified, palette.fileRenamed]) {
       const ratio = contrastRatio(color, palette.file);
       assert.ok(ratio >= TEXT_CONTRAST, `${color} on ${palette.file}: ${ratio}`);
     }
@@ -85,15 +86,17 @@ void test('The palette applies to the bars and file headers of diffs in that the
     fileControl: '#8a8f99',
     fileAdded: '#9ad8ab',
     fileDeleted: '#ffb0b8',
+    fileModified: '#f0d48a',
+    fileRenamed: '#a9d1ff',
   };
   assert.equal(
     codePaletteCSS('gnosis-aurora-x', palette),
-    '[data-code-theme="gnosis-aurora-x"] :is(.diff-gap,.diff-move-lead,.changes-file-header,.diff-outline,[data-markdown=code-block]){--diff-code-bg:#0d1117;--diff-code-fg:#e6edf3;--diff-code-header:#272a35;--diff-code-line:#010103;--diff-code-muted:#a2a7ad;--diff-keyword:#ff7b72;--diff-code-added:#85cf99;--diff-code-deleted:#ff9ba5;--diff-file-bg:#393f4c;--diff-file-fg:#ffffff;--diff-file-muted:#b0b2b7;--diff-file-control:#8a8f99;--diff-file-added:#9ad8ab;--diff-file-deleted:#ffb0b8}'
+    '[data-code-theme="gnosis-aurora-x"] :is(.diff-gap,.diff-move-lead,.changes-file-header,.diff-outline,[data-markdown=code-block]){--diff-code-bg:#0d1117;--diff-code-fg:#e6edf3;--diff-code-header:#272a35;--diff-code-line:#010103;--diff-code-muted:#a2a7ad;--diff-keyword:#ff7b72;--diff-code-added:#85cf99;--diff-code-deleted:#ff9ba5;--diff-file-bg:#393f4c;--diff-file-fg:#ffffff;--diff-file-muted:#b0b2b7;--diff-file-control:#8a8f99;--diff-file-added:#9ad8ab;--diff-file-deleted:#ffb0b8;--diff-file-modified:#f0d48a;--diff-file-renamed:#a9d1ff}'
   );
 });
 
 void test('"You are here" shows on every theme and surface, and the line under it stays readable', async () => {
-  const { HERE_BAND, HERE_SETTLED, HERE_PEAK, HERE_BAR, HERE_SECTION_SETTLED, HERE_SECTION_PEAK, toOklab } = await import('../lib/code-palette');
+  const { HERE_BAND, HERE_SETTLED, HERE_PEAK, HERE_BAR, HERE_INK, HERE_SECTION_SETTLED, HERE_SECTION_PEAK, SCOPE_TINT, toOklab } = await import('../lib/code-palette');
   const { HERE_CSS } = await import('../lib/diff-here');
   const { mixColor } = await import('../lib/code-contrast');
   const distance = (a: string, b: string) => {
@@ -121,8 +124,9 @@ void test('"You are here" shows on every theme and surface, and the line under i
       // Readable: the settled band keeps at least 80% of the text's contrast.
       const kept = contrastRatio(fg, settled) / contrastRatio(fg, surface);
       assert.ok(kept >= 0.8, `${bg} ${name}: text keeps ${kept.toFixed(2)} of its contrast`);
-      // The marked line number, in the ring blue, reads as a mark: 3:1 against the band under it.
-      assert.ok(contrastRatio(HERE_BAR, settled) >= 3, `${bg} ${name}: the marked number shows on the band`);
+      // The marked line number is text: HERE_INK keeps text contrast on the band, at its bloom as well as settled.
+      for (const band of [settled, peak])
+        assert.ok(contrastRatio(HERE_INK, band) >= TEXT_CONTRAST, `${bg} ${name}: the marked number reads on the band (${contrastRatio(HERE_INK, band)})`);
       // The rest of a marked section: softer than the signature, still visible, and its text keeps more of its contrast,
       // at the section's bloom as well as settled.
       const body = mixColor(surface, HERE_BAND, HERE_SECTION_SETTLED);
@@ -132,7 +136,11 @@ void test('"You are here" shows on every theme and surface, and the line under i
         const keptBody = contrastRatio(fg, band) / contrastRatio(fg, surface);
         assert.ok(keptBody >= 0.85, `${bg} ${name}: the section's text keeps ${keptBody.toFixed(2)} of its contrast`);
       }
-      assert.ok(contrastRatio(HERE_BAR, body) >= 3, `${bg} ${name}: the marked numbers show down the section`);
+      for (const band of [body, bodyPeak])
+        assert.ok(contrastRatio(HERE_INK, band) >= TEXT_CONTRAST, `${bg} ${name}: the marked numbers read down the section (${contrastRatio(HERE_INK, band)})`);
+      // A line a resolver wrote keeps the section's settled band, and its number HERE_INK, under a show-scope block too.
+      const written = mixColor(mixColor(surface, HERE_BAND, HERE_SECTION_SETTLED), HERE_BAR, SCOPE_TINT);
+      assert.ok(contrastRatio(HERE_INK, written) >= TEXT_CONTRAST, `${bg} ${name}: a written line's number reads in a scope block (${contrastRatio(HERE_INK, written)})`);
     }
   }
   // The CSS draws the same colours.
@@ -145,6 +153,9 @@ void test('"You are here" shows on every theme and surface, and the line under i
   // checked above. It never animates.
   const { WRITTEN_CSS } = await import('../lib/diff-here');
   assert.ok(WRITTEN_CSS.includes(`rgb(${rgb} / ${Math.round(HERE_SECTION_SETTLED * 100)}%)`), 'the steady band in WRITTEN_CSS');
+  assert.ok(HERE_CSS.includes(`var(--code-ring-strong, ${HERE_INK})`) && WRITTEN_CSS.includes(`var(--code-ring-strong, ${HERE_INK})`), 'the numbers take HERE_INK');
+  const hereTokens = (await import('node:fs')).readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
+  assert.ok(hereTokens.includes(`--code-ring-strong: ${HERE_INK};`), '--code-ring-strong in tokens.css is the same ink');
   assert.ok(!/animation|@keyframes|transition/.test(WRITTEN_CSS), 'the steady band never moves');
   // The card's swatch is drawn from the same colours, never a copy of them (#493 review).
   const { WRITTEN_SWATCH } = await import('../lib/diff-here');
@@ -193,7 +204,7 @@ void test('An open conflict’s sides wear neutral tints, the same in the code a
 });
 
 void test('"Since you viewed" lines show on every theme and surface, and their text stays readable', async () => {
-  const { SINCE_BAR, SINCE_GUTTER_TINT, SINCE_INK, SINCE_TINT, toOklab } = await import('../lib/code-palette');
+  const { HERE_BAR, SCOPE_TINT, SINCE_BAR, SINCE_GUTTER_TINT, SINCE_INK, SINCE_NUMBER_INK, SINCE_TINT, toOklab } = await import('../lib/code-palette');
   const { SINCE_CSS } = await import('../lib/since-viewed-marks');
   const { mixColor } = await import('../lib/code-contrast');
   const distance = (a: string, b: string) => {
@@ -218,19 +229,26 @@ void test('"Since you viewed" lines show on every theme and surface, and their t
       assert.ok(kept >= 0.8, `${bg} ${name}: text keeps ${kept.toFixed(2)} of its contrast`);
       // The line-number cell is the mark the reader looks for: clearly tinted, on green and red lines too (well past
       // the row's tint, and 0.1 in OKLab, several times a just-noticeable difference), with its number and dot in
-      // SINCE_INK at 3:1 on that tint.
+      // its dot in SINCE_INK at 3:1 (a graphic) and its number in SINCE_NUMBER_INK at text contrast, under a show-scope
+      // block too.
       const gutter = mixColor(surface, SINCE_BAR, SINCE_GUTTER_TINT);
+      const scoped = mixColor(gutter, HERE_BAR, SCOPE_TINT);
       assert.ok(distance(gutter, surface) >= 0.1, `${bg} ${name}: the gutter's tint shows clearly (${distance(gutter, surface)})`);
       assert.ok(distance(gutter, surface) >= 2 * distance(tinted, surface), `${bg} ${name}: the gutter's tint is well past the line's`);
-      assert.ok(contrastRatio(SINCE_INK, gutter) >= 3, `${bg} ${name}: the number and dot show on their cell (${contrastRatio(SINCE_INK, gutter)})`);
+      for (const cell of [gutter, scoped]) {
+        assert.ok(contrastRatio(SINCE_INK, cell) >= 3, `${bg} ${name}: the dot shows on its cell (${contrastRatio(SINCE_INK, cell)})`);
+        assert.ok(contrastRatio(SINCE_NUMBER_INK, cell) >= TEXT_CONTRAST, `${bg} ${name}: the number reads on its cell (${contrastRatio(SINCE_NUMBER_INK, cell)})`);
+      }
     }
   // The CSS draws the same ink, from the code tier's token, and never moves.
   assert.ok(SINCE_CSS.includes(`var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_TINT * 100)}%`), 'the tint in SINCE_CSS');
   assert.ok(SINCE_CSS.includes(`var(--code-info, ${SINCE_BAR}) ${Math.round(SINCE_GUTTER_TINT * 100)}%`), 'the gutter tint in SINCE_CSS');
-  assert.ok(SINCE_CSS.includes(`var(--code-info-strong, ${SINCE_INK})`), 'the number and dot ink in SINCE_CSS');
+  assert.ok(SINCE_CSS.includes(`var(--code-info-strong, ${SINCE_INK})`), 'the dot ink in SINCE_CSS');
+  assert.ok(SINCE_CSS.includes(`var(--code-info-number, ${SINCE_NUMBER_INK})`), 'the number ink in SINCE_CSS');
   assert.ok(!/animation|@keyframes|transition/.test(SINCE_CSS));
   const tokens = (await import('node:fs')).readFileSync(new URL('../src/tokens.css', import.meta.url), 'utf8');
   assert.ok(tokens.includes(`--code-info: ${SINCE_BAR};`), '--code-info in tokens.css is the same ink');
   assert.ok(tokens.includes(`--code-info-strong: ${SINCE_INK};`), '--code-info-strong in tokens.css is the same ink');
+  assert.ok(tokens.includes(`--code-info-number: ${SINCE_NUMBER_INK};`), '--code-info-number in tokens.css is the same ink');
   assert.ok(tokens.includes(`--color-info: ${SINCE_BAR};`), 'the ink is the dark theme’s --color-info');
 });

@@ -32,6 +32,9 @@ export interface CodePalette {
   /** The +N and −M counts on the file header: the code tier's green and red, raised to TEXT_CONTRAST. */
   fileAdded: string;
   fileDeleted: string;
+  /** The status word on the file header ("modified", "renamed"): the code tier's amber and blue, raised to TEXT_CONTRAST. */
+  fileModified: string;
+  fileRenamed: string;
 }
 
 /** A resolved theme as Pierre holds it: TextMate settings for Shiki, a Zed style for Highlights. */
@@ -57,6 +60,9 @@ const CODE_RING = '#9bb8ff';
 /** The code tier's change inks, as --code-added and --code-deleted in tokens.css. */
 const CODE_ADDED = '#85cf99';
 const CODE_DELETED = '#ff9ba5';
+/** The code tier's other status inks, as --code-modified and --code-renamed in tokens.css. */
+const CODE_MODIFIED = '#e9c46a';
+const CODE_RENAMED = '#8fc4ff';
 /** The file header's surface: a step further toward the text and the blue than the hunk header's. */
 export const FILE_LIFT = 0.2;
 export const FILE_TINT = 0.13;
@@ -87,6 +93,8 @@ export function codePalette(theme: PaletteTheme): CodePalette {
       fileControl: foreground,
       fileAdded: CODE_ADDED,
       fileDeleted: CODE_DELETED,
+      fileModified: CODE_MODIFIED,
+      fileRenamed: CODE_RENAMED,
     };
   const header = mixOklab(mixOklab(background, foreground, HEADER_LIFT), CODE_RING, HEADER_TINT);
   const file = mixOklab(mixOklab(background, foreground, FILE_LIFT), CODE_RING, FILE_TINT);
@@ -106,6 +114,8 @@ export function codePalette(theme: PaletteTheme): CodePalette {
     fileControl: controlColor(file, fileText),
     fileAdded: readable(CODE_ADDED, file),
     fileDeleted: readable(CODE_DELETED, file),
+    fileModified: readable(CODE_MODIFIED, file),
+    fileRenamed: readable(CODE_RENAMED, file),
   };
 }
 
@@ -208,6 +218,8 @@ export function codePaletteCSS(theme: string, palette: CodePalette): string {
     `--diff-file-control:${palette.fileControl}`,
     `--diff-file-added:${palette.fileAdded}`,
     `--diff-file-deleted:${palette.fileDeleted}`,
+    `--diff-file-modified:${palette.fileModified}`,
+    `--diff-file-renamed:${palette.fileRenamed}`,
   ];
   // Only the bars, the file headers, the outlines and chat's code blocks (components/ChatMarkdown.tsx) take the
   // properties: set on .changes-diff or the file's section, they would restyle every line of the diff (#366).
@@ -226,21 +238,30 @@ export const HERE_PEAK = 0.38;
 /** The rest of a marked section (lib/diff-here.ts): a softer band, settling here from its own bloom. */
 export const HERE_SECTION_SETTLED = 0.12;
 export const HERE_SECTION_PEAK = 0.18;
-/** The ink of a marked line's number, as --code-ring in tokens.css. */
+/** The ring blue the "here" marks are drawn from, as --code-ring in tokens.css. */
 export const HERE_BAR = CODE_RING;
+/**
+ * The ink of a line number marked "here" or written by a resolver, as --code-ring-strong in tokens.css: the ring blue
+ * lifted toward white, so the number keeps text contrast (TEXT_CONTRAST) on its band, bloom included.
+ */
+export const HERE_INK = '#c8d8ff';
 
 /**
  * "Since you viewed" (lib/since-viewed-marks.ts): a line changed since the reader viewed the file wears the app's
  * "changed since you viewed" purple, as the dark theme's --color-info (the code surface is dark in both app themes),
  * as --code-info in tokens.css: a faint tint under the text, at SINCE_TINT, and its line-number cell tinted clearly,
- * at SINCE_GUTTER_TINT, with a small dot before the number and the number in SINCE_INK. No bar on the cell's edge
+ * at SINCE_GUTTER_TINT, with a small dot before the number in SINCE_INK and the number in SINCE_NUMBER_INK. No bar on the cell's edge
  * (DESIGN.md).
  */
 export const SINCE_BAR = '#c7adf5';
 export const SINCE_TINT = 0.1;
-export const SINCE_GUTTER_TINT = 0.32;
-/**
- * The ink of a since-viewed line's number and its dot, as --code-info-strong in tokens.css: --code-info lifted toward
- * white, so it keeps 3:1 on the stronger gutter tint.
- */
+export const SINCE_GUTTER_TINT = 0.26;
+/** The dot before a since-viewed line's number, as --code-info-strong in tokens.css: lifted to keep 3:1 on its tint. */
 export const SINCE_INK = '#ddcef9';
+/**
+ * A since-viewed line's number, as --code-info-number in tokens.css: lifted further, so it keeps text contrast
+ * (TEXT_CONTRAST) on its tint, under a show-scope block too.
+ */
+export const SINCE_NUMBER_INK = '#f9f7fe';
+/** A show-scope block behind the line numbers of a definition shown whole (components/ChangesDiff.tsx): --code-ring at this. */
+export const SCOPE_TINT = 0.1;

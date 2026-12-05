@@ -128,7 +128,7 @@ Status badges use opaque `--status-*-bg` surfaces paired with their semantic ink
 
 - **Selected or current rows** (Triage list, the file tree's current symbol, the docs sidebar): a full-row tint that follows the row's radius, with a soft 1px ring all round (`box-shadow: inset 0 0 0 1px …`).
 - **Status** (a changed file's header): the status word in its status colour, beside the counts and the file-type icon.
-- **Code gutter marks** ("here", since you viewed, lines a resolver wrote, a definition shown whole): tint the whole line-number cell and colour its number, or add a small dot before the number. Since you viewed uses both, so the reader can find those lines at a glance. A gap bar marked "here" takes the band with an even 1px ring.
+- **Code gutter marks** ("here", since you viewed, lines a resolver wrote, a definition shown whole): tint the whole line-number cell and colour its number, or add a small dot before the number. Since you viewed uses both, so the reader can find those lines at a glance. A marked number is text: it keeps text contrast on its tint. When one cell carries several marks, each keeps its own layer (the scope block is the cell's `::after`; since and written marks are background layers, laid together when both apply). A gap bar marked "here" takes the band with an even 1px ring.
 - **Blocks** (lines removed since you viewed, callouts, quotes): a tinted panel with an even border, or a label.
 - **Resize handles:** tint the whole handle on hover, focus and drag, with a full focus outline; a full-height line centred on the gap is also fine.
 
@@ -440,7 +440,7 @@ Sidecar snippets illustrate the primitives without a React or Tailwind runtime; 
 - Don't turn dense queue rows into a grid of large cards.
 - Don't confuse source attribution with the review submission destination.
 - Don't rely on animation or color alone to explain status.
-- Don't mark a row, card, line or box with a coloured bar down one edge. See The No Side-Stripe Rule below.
+- Don't mark a row, card, line or box with a coloured bar down one edge. See [The No Side-Stripe Rule](#colors) above.
 - Don't use the Sparkles icon, or any sparkle variant (WandSparkles, Sparkle). It is banned: tests/banned-icons.test.ts and the lint rule enforce it ([lib/banned-icons.mjs](lib/banned-icons.mjs)). AI actions use Lucide Bot. Asking about a file or selection opens chat from a Bot icon button labelled "Ask about this", with no visible text in the file header.
 
 Bulk check reruns are available in the stack overview and Checks toolbar. Group by workflow run; failed workflows rerun failed jobs and dependents, while any cancelled job makes the run use all jobs. Confirm the affected PRs and workflow scope. Exclude running workflows and external providers; retain accepted requests after partial failure so Retry only submits remaining workflows.

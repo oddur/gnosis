@@ -2823,7 +2823,8 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   --file-hover:color-mix(in oklab, var(--file-fg) 13%, var(--file-bg));
   --file-pressed:color-mix(in oklab, var(--file-fg) 20%, var(--file-bg));
   --file-control-line:var(--diff-file-control, color-mix(in oklab, var(--file-fg) 55%, var(--file-bg)));
-  --file-status:var(--code-modified);
+  /* The status word's ink: the theme's status colour raised to read on this surface (lib/code-palette.ts). */
+  --file-status-ink:var(--diff-file-modified, color-mix(in oklab, var(--code-modified) 70%, #fff));
   /* The +N −M counts (DiffStats) take the code tier's inks, raised to read on this surface (lib/code-palette.ts). */
   --color-success:var(--diff-file-added, color-mix(in oklab, var(--code-added) 70%, #fff));
   --color-danger:var(--diff-file-deleted, color-mix(in oklab, var(--code-deleted) 70%, #fff));
@@ -2834,12 +2835,13 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
   background:var(--file-bg); color:var(--file-fg);
   border-bottom:1px solid var(--diff-code-line, color-mix(in oklab, var(--diff-code-bg, #22272e) 55%, #000));
 }
-.changes-file-header[data-status=added] { --file-status:var(--code-added); }
-.changes-file-header[data-status=deleted] { --file-status:var(--code-deleted); }
-.changes-file-header[data-status=renamed] { --file-status:var(--code-renamed); }
-/* The status word carries the file's status in its colour, raised toward the header's text as the counts are, so
-   added, deleted, renamed and modified read apart by word and by hue. No bar on the header's edge (DESIGN.md). */
-.changes-file-header .changes-file-status { color:color-mix(in oklab, var(--file-status) 72%, var(--file-fg)); font-weight:500; }
+.changes-file-header[data-status=added] { --file-status-ink:var(--color-success); }
+.changes-file-header[data-status=deleted] { --file-status-ink:var(--color-danger); }
+.changes-file-header[data-status=renamed] { --file-status-ink:var(--diff-file-renamed, color-mix(in oklab, var(--code-renamed) 70%, #fff)); }
+/* The status word carries the file's status in its colour, raised per theme to text contrast as the counts are
+   (lib/code-palette.ts), so added, deleted, renamed and modified read apart by word and by hue. No bar on the header's
+   edge (DESIGN.md). */
+.changes-file-header .changes-file-status { color:var(--file-status-ink); font-weight:500; }
 /* The path keeps room to name the file: when the actions leave it less than this (a narrow Commits pane with the
    Markdown switch), they wrap to a second row instead of squeezing the path to nothing. */
 /* The title grows from nothing (flex-basis 0), so a long path never claims the row: it shortens from the left first,
