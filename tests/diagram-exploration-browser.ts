@@ -154,9 +154,10 @@ void app.whenReady().then(async () => {
     if (!win.webContents.debugger.isAttached()) win.webContents.debugger.attach('1.3');
     await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     win.focus();
-    await wait('document.hasFocus()');
+    // Focus can sit inside the illustration's sandboxed iframe (one CI run: activeElement was the iframe, so the page
+    // never reported focus). Focusing the target from the page takes it back from the frame; then wait for both.
     await js(`document.querySelector('[aria-label="Inspect Preloader"]').focus()`);
-    assert.equal(await js("document.activeElement?.getAttribute('aria-label')"), 'Inspect Preloader');
+    await wait("document.hasFocus() && document.activeElement?.getAttribute('aria-label')==='Inspect Preloader'");
     win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Return' });
     win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Return' });
     await wait("document.querySelector('.diagram-inspector h3')?.textContent==='Preloader'");
