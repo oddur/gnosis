@@ -308,20 +308,39 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'diff-stream-hold');
     // The first line in view must stay where it is while the rest of the file fills in.
     // By its number, type and text too: a re-render can replace the line's element while the line stays put.
-    // When no line is found, what the probe saw: the stream, the rows on screen, and each box it looked in.
-    const missed = await js(`(()=>{const stream=document.querySelector('.commit-diff-stream'),view=stream.getBoundingClientRect(),top=view.top;
+    // `painted` counts lines anywhere in the file, so the box in view can still be an empty diff host Pierre has not
+    // filled (a Windows run read no line from it: host there, 0 lines). When the probe finds no line, it notes the first
+    // box in view, the test waits until that box's host has a line, and the probe runs again. That wait reads only the
+    // DOM: this is inside the measured window, and a layout or style read here (as the 'diff-heights' check makes)
+    // forces style recalculations across the slices filling in, which the restyle count below charges to the app.
+    // When the second probe finds no line either, what it saw: the stream, the rows on screen, each box it looked in,
+    // and the file's first slices (key, mounted, drawn, its host's lines, place), to tell a slice never drawn from one
+    // emptied.
+    const probe = (dump: boolean) => js(`(()=>{const stream=document.querySelector('.commit-diff-stream'),view=stream.getBoundingClientRect(),top=view.top;
       const a=window.__anchor=window.firstLineInView(top+60);
       window.__anchorKey=a&&{line:a.dataset.line,type:a.dataset.lineType,text:a.textContent,file:a.getRootNode().host?.closest('[data-file]')?.dataset.file};
       window.__anchorTop=a?.getBoundingClientRect().top;
       if(a)return null;
+      const boxes=[...document.querySelectorAll('.commit-stream-row .changes-slice, .commit-stream-row .changes-code > diffs-container, .commit-stream-row .changes-diff .diff-hunk > diffs-container')];
+      if(!${dump}){window.__anchorBox=boxes.find(box=>{const b=box.getBoundingClientRect();return b.bottom>=top+60&&b.top<=view.bottom&&b.height>0});return 'not drawn'}
       const r=b=>[Math.round(b.top),Math.round(b.bottom)];
       return {from:Math.round(top+60),view:r(view),scrollTop:stream.scrollTop,scrollHeight:stream.scrollHeight,
         hold:window.__gnosisSettled?.settled('diff-stream-hold'),settled:window.__gnosisSettled?.settled('diff-stream'),
+        heights:window.__gnosisSettled?.settled('diff-heights'),
+        slices:[...(window.row('zz/huge.ts')?.querySelectorAll('.changes-slice')??[])].slice(0,6).map(e=>{const b=e.getBoundingClientRect();const h=e.querySelector('diffs-container');
+          return [e.dataset.slice,e.hasAttribute('data-mounted'),e.hasAttribute('data-drawn'),h?h.shadowRoot?.querySelectorAll('[data-line]').length??-1:null,Math.round(b.top),Math.round(b.bottom)]}),
         rows:[...document.querySelectorAll('.commit-stream-row')].map(e=>[e.dataset.file,...r(e.getBoundingClientRect())]),
-        boxes:[...document.querySelectorAll('.commit-stream-row .changes-slice, .commit-stream-row .changes-code > diffs-container, .commit-stream-row .changes-diff .diff-hunk > diffs-container')]
+        boxes:boxes
           .map(box=>{const b=box.getBoundingClientRect();if(b.bottom<top||b.top>view.bottom)return null;const host=box.matches('diffs-container')?box:box.querySelector('diffs-container');
             const lines=[...(host?.shadowRoot?.querySelectorAll('[data-line]')??[])];const first=lines.find(e=>e.getBoundingClientRect().height>0);
             return {file:box.closest('[data-file]')?.dataset.file,box:r(b),host:!!host,lines:lines.length,firstLine:first?r(first.getBoundingClientRect()):null}}).filter(Boolean).slice(0,6)}})()`);
+    let missed = await probe(false);
+    if (missed) {
+      // DOM only. If the box never gets a line (or leaves the DOM), the probe below runs anyway and its dump says why.
+      await wait(`(()=>{const b=window.__anchorBox;if(!b?.isConnected)return true;const h=b.matches('diffs-container')?b:b.querySelector('diffs-container');
+        return !!h?.shadowRoot?.querySelector('[data-line]')})()`).catch(() => {});
+      missed = await probe(true);
+    }
     await wait(settled, 500);
     // Perf only: the time to the frame that shows the whole file.
     await js(frames);
