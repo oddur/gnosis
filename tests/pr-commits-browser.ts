@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -50,6 +50,7 @@ void app.whenReady().then(async () => {
     window.focus();
     await wait("document.visibilityState==='visible'");
     await waitForStill(window.webContents);
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(
       path.join(os.tmpdir(), 'gnosis-commits-' + name + '.json'),
       await js<string>(

@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForStill, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForStill, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import { perfBudget, withinPerf } from './perf-budget';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { blockFingerprints } from '../lib/conflict-stats';
@@ -178,10 +178,12 @@ void app.whenReady().then(async () => {
     await wait(
       "document.getAnimations().every(a=>a.playState!=='running'||a.effect?.getComputedTiming().endTime===Infinity)"
     );
+    const print = printed.some((prefix) => name.startsWith(prefix));
+    if (!screenshotsEnabled() && !print) return;
     fs.mkdirSync(dir, { recursive: true });
     const png = (await win.webContents.capturePage()).toPNG();
     fs.writeFileSync(path.join(dir, `${name}.png`), png);
-    if (printed.some((prefix) => name.startsWith(prefix))) console.log(`CONFLICTSHOT ${name} ${png.toString('base64')}`);
+    if (print) console.log(`CONFLICTSHOT ${name} ${png.toString('base64')}`);
   };
   /**
    * Resizes the window and waits for the page to take the new size, instead of 300 ms, then for the workspace to have

@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -78,7 +78,8 @@ void app.whenReady().then(async () => {
         await js(`(()=>{const r=${section}.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth})()`),
         true
       );
-      fs.writeFileSync(path.join(dir, `${theme}-${width}.png`), (await captureStill(win)).toPNG());
+      if (screenshotsEnabled()) fs.writeFileSync(path.join(dir, `${theme}-${width}.png`), (await captureStill(win)).toPNG());
+      else await settleStill(win);
     }
 
     await mock(`window.removed=[];window.electronAPI.disconnectLocalClone=async d=>{window.removed.push(d);return []}`);

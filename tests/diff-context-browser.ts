@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -81,7 +81,8 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
-    fs.writeFileSync(path.join(dir, 'appearance.png'), (await captureStill(win)).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(dir, 'appearance.png'), (await captureStill(win)).toPNG());
+    else await settleStill(win);
     await click('Reset appearance');
     await wait("document.querySelector('[aria-label=\"Show surrounding lines\"]').value==='3'");
     console.log(

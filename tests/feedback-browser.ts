@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -90,6 +90,7 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     await js('document.fonts.ready');
     const dir = path.resolve('.impeccable/review/feedback');
+    if (!screenshotsEnabled()) return;
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };

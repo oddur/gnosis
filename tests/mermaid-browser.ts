@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -35,6 +35,7 @@ void app.whenReady().then(async () => {
     await js(
       "if (!document.querySelector('[role=dialog]')) document.querySelector('.mermaid-diagram')?.scrollIntoView({block:'center'})"
     );
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
   };
   // The inline canvas (components/DiagramCanvas.tsx): readable scale, the whole height in the page, and only width

@@ -2,7 +2,7 @@ import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -16,6 +16,7 @@ void app.whenReady().then(async () => {
   const wait = (source: string) => waitFor(win.webContents, source);
   const capture = async (name: string) => {
     // Theme, zoom, and finite dialog transitions finish first; the loading spinners loop forever and do not count.
+    if (!screenshotsEnabled()) return settleStill(win);
     const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/loading-states');
     fs.mkdirSync(dir, { recursive: true });

@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForStill, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -17,6 +17,7 @@ void app.whenReady().then(async () => {
     assert.ok(await js("document.querySelector('.queue-target-branch')?.checkVisibility({visibilityProperty:true})"));
     assert.ok(await js("document.documentElement.scrollWidth <= innerWidth"));
     const dir = path.resolve('.impeccable/review/target-branch');
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
   };

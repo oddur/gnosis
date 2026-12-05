@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -17,6 +17,7 @@ void app.whenReady().then(async () => {
   const click = (label: string) =>
     js(`[...document.querySelectorAll('button')].sort((x,y)=>(x.closest('.workbench-sidebar')?1:0)-(y.closest('.workbench-sidebar')?1:0)).find(b=>b.textContent.trim()===${JSON.stringify(label)}).click()`);
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(os.tmpdir(), `gnosis-onboarding-${name}.png`), (await captureStill(win)).toPNG());
   };
   try {

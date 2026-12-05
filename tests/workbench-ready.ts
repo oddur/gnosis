@@ -621,15 +621,29 @@ export async function waitForStill(contents: WebContents, timeoutMs = 15_000): P
 }
 
 /**
- * Captures the page once it is still. Screenshots are evidence, not assertions: a page that never goes still (an
- * endless animation stillExpression does not know) is captured anyway, with a warning that names what still ran.
+ * True when someone asked for screenshots: GNOSIS_SCREENSHOTS=1, or GNOSIS_SCREENSHOT_DIR set. CI sets neither and
+ * keeps no screenshots, so there each suite's capture helper skips the capture and the PNG. A capture is never an
+ * assertion and never the only wait: a step that needs the app in some state waits for that state itself.
  */
-export async function captureStill(window: BrowserWindow): Promise<Electron.NativeImage> {
-  const contents = window.webContents;
-  await waitForStill(contents, 10_000).catch((error: unknown) =>
-    console.warn(`Capturing a page that did not go still: ${(error as Error).message.split('\n').slice(0, 3).join(' ')}`)
+export function screenshotsEnabled(): boolean {
+  return process.env.GNOSIS_SCREENSHOTS === '1' || !!process.env.GNOSIS_SCREENSHOT_DIR;
+}
+
+/**
+ * Waits for the page to go still, as captureStill does before it captures. A page that never goes still (an endless
+ * animation stillExpression does not know) is let through, with a warning that names what still ran. Capture helpers
+ * call this in place of captureStill when screenshots are off, so the steps after them see the same page either way.
+ */
+export async function settleStill(window: BrowserWindow): Promise<void> {
+  await waitForStill(window.webContents, 10_000).catch((error: unknown) =>
+    console.warn(`The page did not go still before a capture: ${(error as Error).message.split('\n').slice(0, 3).join(' ')}`)
   );
-  return contents.capturePage();
+}
+
+/** Captures the page once it is still (see settleStill). Screenshots are evidence, not assertions. */
+export async function captureStill(window: BrowserWindow): Promise<Electron.NativeImage> {
+  await settleStill(window);
+  return window.webContents.capturePage();
 }
 
 /**

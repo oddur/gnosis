@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -22,6 +22,7 @@ void app.whenReady().then(async () => {
       `(()=>{const i=document.getElementById(${JSON.stringify(id)});Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-auth-' + name + '.png'), (await captureStill(win)).toPNG());
   };
   try {
@@ -77,7 +78,9 @@ void app.whenReady().then(async () => {
     assert.equal(await js('window.electronAPI.getAuthState().then(a=>a.authenticated)'), false);
     assert.equal(await js("document.querySelector('#github-auth-token').type"), 'password');
     await capture('token-error');
+    const ratio = await js<number>('devicePixelRatio');
     win.webContents.setZoomFactor(2);
+    await wait(`Math.abs(devicePixelRatio-${ratio * 2})<0.01`);
     await capture('token-zoom');
     assert.equal(
       await js(

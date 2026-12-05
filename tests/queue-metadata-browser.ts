@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -31,6 +31,7 @@ void app.whenReady().then(async () => {
     await js('document.fonts.ready.then(()=>true)');
     if (await js('!!document.querySelector(".queue-list")'))
       await waitSettled(win.webContents, 'queue-list', 5_000).catch((error: unknown) => console.log(`Screenshot ${name} taken before the queue settled: ${String(error)}`));
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(os.tmpdir(), `gnosis-queue-metadata-${name}.png`), (await capturePage()).toPNG());
   };
   /**
@@ -305,7 +306,9 @@ void app.whenReady().then(async () => {
     await wait(`innerWidth===${win.getContentSize()[0]}`);
     await waitSettled(win.webContents, 'queue-list');
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
+    const ratio = await js<number>('devicePixelRatio');
     win.webContents.setZoomFactor(2);
+    await wait(`Math.abs(devicePixelRatio-${ratio * 2})<0.01`);
     await capture('zoom');
     assert.ok(await js('document.documentElement.scrollWidth<=innerWidth'));
     win.webContents.setZoomFactor(1);

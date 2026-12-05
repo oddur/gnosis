@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
@@ -39,6 +39,7 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     win.show();
     win.focus();
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(dir, `${name}.png`), (await captureStill(win)).toPNG());
   };
   const rect = (selector: string) =>

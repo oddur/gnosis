@@ -10,7 +10,7 @@
  *
  * Screenshots go to $GNOSIS_TRIAGE_SHOTS, else .impeccable/review/triage/.
  */
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -39,6 +39,7 @@ void app.whenReady().then(async () => {
     win.show();
     win.focus();
     await js('document.fonts.ready');
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   // On a timeout: the screen, the page's text, and Triage's state on disk, so a CI-only failure says what it saw.

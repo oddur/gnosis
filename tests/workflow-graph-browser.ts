@@ -7,7 +7,7 @@ import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import { expectedCurrent, supersededWorkflows } from './fixtures/superseded-runs';
 app.disableHardwareAcceleration();
 void app
@@ -78,6 +78,7 @@ void app
     const capture = async (name: string, settle = true) => {
       if (settle) await painted();
       const dir = path.resolve('.impeccable/review/workflow-graph');
+      if (!screenshotsEnabled()) return;
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
     };

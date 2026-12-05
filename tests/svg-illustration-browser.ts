@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import { buildSvgIllustrationDocument } from '../lib/svg-illustration-document';
 import { SVG_MOTION_FIXTURE } from './fixtures/svg-motion';
 import assert from 'node:assert/strict';
@@ -58,6 +58,7 @@ void app.whenReady().then(async () => {
     // The page has its size, fonts and no transition in flight.
     const [contentWidth, contentHeight] = win.getContentSize();
     await wait(`innerWidth===${contentWidth} && innerHeight===${contentHeight} && document.fonts.status==='loaded' && ${still}`);
+    if (!screenshotsEnabled()) return;
     const image = await within(`capturePage ${name}`, win.webContents.capturePage());
     fs.writeFileSync(path.join(dir, `${name}.png`), image.toPNG());
   };

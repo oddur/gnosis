@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -108,7 +108,8 @@ void app.whenReady().then(async () => {
     if (process.platform === 'darwin') app.show();
     window.show();
     window.focus();
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-folded-context.png'), (await captureStill(window)).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-folded-context.png'), (await captureStill(window)).toPNG());
+    else await settleStill(window);
     // Above the first change, the saved lines show from the topic itself: no revision to read here.
     await js(
       `Array.from(document.querySelectorAll('[data-case=context] .diff-gap-gutter button')).find(b=>b.getAttribute('aria-label')?.startsWith('Show 20 lines above')).click()`
@@ -212,16 +213,18 @@ void app.whenReady().then(async () => {
     await js(`window.scrollTo({top:${previousScroll}, behavior:"instant"})`);
     await wait(`window.scrollY === ${previousScroll}`);
     await waitForAnchoredMenu();
-    fs.writeFileSync(
-      path.join(os.tmpdir(), 'gnosis-selection-actions-light.png'),
-      (await window.webContents.capturePage()).toPNG()
-    );
+    if (screenshotsEnabled())
+      fs.writeFileSync(
+        path.join(os.tmpdir(), 'gnosis-selection-actions-light.png'),
+        (await window.webContents.capturePage()).toPNG()
+      );
     await js("document.documentElement.classList.add('dark')");
     await waitForAnchoredMenu();
-    fs.writeFileSync(
-      path.join(os.tmpdir(), 'gnosis-selection-actions-dark.png'),
-      (await window.webContents.capturePage()).toPNG()
-    );
+    if (screenshotsEnabled())
+      fs.writeFileSync(
+        path.join(os.tmpdir(), 'gnosis-selection-actions-dark.png'),
+        (await window.webContents.capturePage()).toPNG()
+      );
     await js("document.documentElement.classList.remove('dark')");
     await js(
       `Array.from(document.querySelectorAll('.review-selection-actions button')).find(b=>b.textContent.includes('Ask about this')).click()`
@@ -325,7 +328,8 @@ void app.whenReady().then(async () => {
     console.error(error);
     process.exitCode = 1;
   } finally {
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-split-diff.png'), (await window.webContents.capturePage()).toPNG());
+    if (process.exitCode || screenshotsEnabled())
+      fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-split-diff.png'), (await window.webContents.capturePage()).toPNG());
     window.destroy();
     app.exit(Number(process.exitCode ?? 0));
   }

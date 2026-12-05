@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, reloadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -51,6 +51,7 @@ void app.whenReady().then(async () => {
       win.webContents.sendInputEvent({ type: 'mouseMove', ...point });
       await wait("!!document.querySelector('[role=tooltip]')");
     }
+    if (!screenshotsEnabled()) return settleStill(win);
     const image = await captureStill(win);
     const dir = path.resolve('.impeccable/review/unread-prs');
     fs.mkdirSync(dir, { recursive: true });
@@ -88,6 +89,7 @@ void app.whenReady().then(async () => {
     await capture('queue-dark');
     await capture('tooltip-dark');
     win.setSize(640, 760);
+    await wait(`innerWidth===${win.getContentSize()[0]}`);
     await capture('queue-narrow');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth'), true);
     win.setSize(1280, 800);

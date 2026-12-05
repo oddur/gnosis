@@ -1,4 +1,4 @@
-import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled } from './workbench-ready';
+import { loadWorkbenchPage, waitForWorkbenchQueue, waitSettled, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -66,6 +66,7 @@ void app.whenReady().then(async () => {
     window.focus();
     await wait("document.visibilityState === 'visible'");
     await painted();
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(shots, `${name}.png`), (await window.webContents.capturePage()).toPNG());
   };
   try {
@@ -719,7 +720,9 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('#large-stream-test')?.textContent.includes('Could not update PR #9901')");
     assert.deepEqual(await js('window.capReads'), ['https://github.com/klang/engine/pull/9901'], 'Retry only the failed member');
     await viewport(1024, 768);
+    const ratio = await js<number>('devicePixelRatio');
     window.webContents.setZoomFactor(2);
+    await wait(`Math.abs(devicePixelRatio-${ratio * 2})<0.01`);
     await capture('capped-stack-zoom');
     assert.equal(await js('document.documentElement.scrollWidth<=innerWidth+1'), true, 'No document overflow at 200% zoom');
     window.webContents.setZoomFactor(1);

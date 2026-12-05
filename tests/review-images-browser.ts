@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, waitForValue, waitForWorkbenchQueue, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -75,9 +75,9 @@ void app.whenReady().then(async () => {
     await resized();
     await wait("document.querySelectorAll('.review-image-stage img').length>=7");
     await js("document.querySelector('.review-image-diff').scrollIntoView({block:'start'})");
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-light.png'), (await captureStill(win)).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-light.png'), (await captureStill(win)).toPNG());
     await js("document.documentElement.classList.add('dark')");
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-dark.png'), (await captureStill(win)).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-images-dark.png'), (await captureStill(win)).toPNG());
     console.log(
       'Image comparison browser checks passed: raster/SVG, two columns, added/deleted, source, safe SVG, retry, Viewed, zoom and focus.'
     );

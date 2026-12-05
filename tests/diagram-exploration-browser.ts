@@ -6,7 +6,7 @@ import { EXPLORATION_FIXTURE } from './fixtures/diagram-exploration';
 import generated from './fixtures/architecture-generated.json';
 import { normalizeSvgIllustration } from '../lib/svg-illustration';
 import { validateSvgIllustrationInBrowser } from '../src/explainer-validation';
-import { waitSettled } from './workbench-ready';
+import { waitSettled, screenshotsEnabled } from './workbench-ready';
 
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -70,6 +70,7 @@ void app.whenReady().then(async () => {
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
     await painted();
+    if (!screenshotsEnabled()) return;
     fs.writeFileSync(path.join(dir, name + '.png'), (await win.webContents.capturePage()).toPNG());
   };
   const base = (process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'mechanisms.html');

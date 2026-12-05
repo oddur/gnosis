@@ -1,7 +1,7 @@
 import { app, BrowserWindow } from 'electron';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForValue, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: 1280,
@@ -19,6 +19,7 @@ void app.whenReady().then(async () => {
   const key = async (key: string, extra = {}) =>
     js(`window.dispatchEvent(new KeyboardEvent('keydown',${JSON.stringify({ key, bubbles: true, ...extra })}))`);
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     const image = await captureStill(win);
     fs.mkdirSync('/tmp/gnosis-workspace-tabs', { recursive: true });
     fs.writeFileSync('/tmp/gnosis-workspace-tabs/' + name + '.png', image.toPNG());

@@ -22,6 +22,7 @@
 - **Push the branch and let CI run them:** the PR's run with `full-ci`, or `main`'s run after the merge ([list](docs/continuous-integration.md)). To reproduce a flaky failure, rerun the job or add diagnostics. Don't loop it locally.
 - **Read failures from the job logs:** `gh api repos/oddur/gnosis/actions/jobs/<id>/logs` (`gh run view --log-failed` can come back empty).
 - Never set `GNOSIS_BROWSER_ON_HOST=1`.
+- **Screenshots are off unless asked for.** A browser suite writes PNGs only with `GNOSIS_SCREENSHOTS=1` or `GNOSIS_SCREENSHOT_DIR` set (`screenshotsEnabled()` in `tests/workbench-ready.ts`). CI sets neither. A new `capture` helper returns early when the switch is off, after the waits it does first. A capture never stands in for a wait: wait for the state you read next ([details](docs/continuous-integration.md#screenshots)).
 
 The commands below stay available for a developer who chooses to run a suite locally:
 

@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForStill } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForStill, screenshotsEnabled, settleStill } from './workbench-ready';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -48,7 +48,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.activity-task').textContent.includes('1 prepared')");
     assert.match(await js<string>("document.querySelector('.activity-task').textContent"), /example\/engine #2.*1 prepared.*1 pending/);
     assert.equal(await js("document.querySelector('.activity-task [role=progressbar]').getAttribute('aria-valuenow')"), '50');
-    fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-preload-activity.png'), (await captureStill(win)).toPNG());
+    if (screenshotsEnabled()) fs.writeFileSync(path.join(os.tmpdir(), 'gnosis-preload-activity.png'), (await captureStill(win)).toPNG());
+    else await settleStill(win);
     await js('window.pausePreload()');
     await wait("document.querySelector('.activity-task')?.dataset.status==='paused'");
     assert.match(await js<string>("document.querySelector('.activity-task').textContent"), /GitHub’s API allowance.*Retrying automatically.*1 prepared.*1 pending/);

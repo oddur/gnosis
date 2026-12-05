@@ -1,4 +1,4 @@
-import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, waitForWorkbenchQueue, screenshotsEnabled, settleStill } from './workbench-ready';
 import { chooseWorkspaceMenuItem } from './workspace-menu';
 import { menuAction } from './entry-menu-helpers';
 import assert from 'node:assert/strict';
@@ -20,7 +20,10 @@ void app.whenReady().then(async () => {
     waitFor(win.webContents, expression, { timeoutMs: Math.max(15_000, tries * 40) });
   const shots = path.resolve('.impeccable/review/notifications');
   fs.mkdirSync(shots, { recursive: true });
-  const capture = async (name: string) => fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
+  const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
+  };
   const url = 'https://github.com/klang/engine/pull/120';
   const delivery = (extra: Record<string, unknown> = {}) => ({
     id: `n-${Math.random()}`,

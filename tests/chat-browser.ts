@@ -1,4 +1,4 @@
-import { loadWorkbenchPage } from './workbench-ready';
+import { loadWorkbenchPage, screenshotsEnabled } from './workbench-ready';
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import fs from 'node:fs';
@@ -59,6 +59,7 @@ void app.whenReady().then(async () => {
   const capture = async (name: string) => {
     await js('document.fonts.ready');
     await wait(still);
+    if (!screenshotsEnabled() && !printShots) return;
     if (!(await js("!!document.querySelector('#chat-surface')"))) {
       save(name, (await win.webContents.capturePage()).toPNG());
       return;
@@ -620,6 +621,7 @@ void app.whenReady().then(async () => {
     const fullCapture = async (name: string) => {
       await js('document.fonts.ready');
       await wait(still);
+      if (!screenshotsEnabled() && !printShots) return;
       save(name, (await win.webContents.capturePage()).toPNG());
     };
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);

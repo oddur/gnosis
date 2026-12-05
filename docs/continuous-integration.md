@@ -84,6 +84,17 @@ On a pull request (`full-ci` or `native-ci`), the macOS and Windows browser jobs
 node scripts/run-browser-suites.mjs --list --os-sensitive --shard 1/2 --weights scripts/browser-suite-durations-macos.json
 ```
 
+### Screenshots
+
+The browser suites take screenshots only when asked. CI keeps no screenshot artifacts, so a CI run takes none. `screenshotsEnabled()` in `tests/workbench-ready.ts` is the switch. It is on when `GNOSIS_SCREENSHOTS=1` or `GNOSIS_SCREENSHOT_DIR` is set, and off otherwise. When it is off, a suite's `capture` helper still does the waits that come before the capture (and `settleStill`, the stillness wait of `captureStill`), then returns without capturing or writing a PNG. A capture is never an assertion and never the only wait: a step after it waits for the state it reads.
+
+```sh
+GNOSIS_SCREENSHOTS=1 node scripts/test-workbench.mjs --review-evidence   # writes .impeccable/review/review-evidence/
+GNOSIS_SCREENSHOT_DIR=/tmp/shots node scripts/test-workbench.mjs         # suites that use the folder write there
+```
+
+Each suite writes to its own place: `.impeccable/review/<suite>/`, the system temp folder, or `GNOSIS_SCREENSHOT_DIR` for the few that read it. Docker keeps no files, so take screenshots on the host. The review modes that print PNGs to the log (`GNOSIS_CONFLICT_SHOTS`, `GNOSIS_NAV_SHOTS`, `GNOSIS_CHAT_SHOTS` and the like) keep their own switches. The conflict gallery (`test:conflict-gallery`, local only) always takes its screenshots: they are its output. The docs screenshots (`scripts/capture-docs-screenshots.mjs`) use their own capture code and set `GNOSIS_SCREENSHOTS=1`.
+
 ## Hangs and flaky suites
 
 A browser suite is not stopped because it is slow. A total time limit per suite failed suites that were still working on a slow runner: syntax-scope ran 281–302 s against 300 s. `scripts/run-browser-suites.mjs` stops a suite only when it hangs:

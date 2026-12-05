@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
-import { captureStill, loadWorkbenchPage, waitFor } from './workbench-ready';
+import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 import fs from 'node:fs';
 import path from 'node:path';
 // One line per finished page: how many requests and module scripts each load made (tests/electron-test-shim.ts), to
@@ -34,6 +34,7 @@ void app.whenReady().then(async () => {
   const dir = path.resolve('.impeccable/review/explanation-options');
   fs.mkdirSync(dir, { recursive: true });
   const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
     fs.writeFileSync(path.join(dir, name + '.png'), (await captureStill(win)).toPNG());
 
   };

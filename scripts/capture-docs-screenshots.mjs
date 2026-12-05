@@ -107,6 +107,8 @@ try {
   await build({ entryPoints: ['scripts/docs-screenshot-capture.ts'], outfile, bundle: true, platform: 'node', format: 'cjs', external: ['electron'], plugins: [electronTestShim] });
   const env = {
     ...process.env,
+    // Screenshots on, for any shared capture helper (tests/workbench-ready.ts screenshotsEnabled) the scenes reach.
+    GNOSIS_SCREENSHOTS: '1',
     GNOSIS_BROWSER_TEST_PROFILE: path.join(dir, 'profile'),
     GNOSIS_FIXTURE_CLOCK_OFFSET: fixtureClockOffset,
     [suiteResultVariable]: path.join(dir, 'result'),
