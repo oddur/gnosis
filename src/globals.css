@@ -4457,7 +4457,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .stack-member-title { flex-basis:100%; }
 
 /* Resolve conflicts: one scrolling file pane between a fixed header and an always-visible footer. */
-.conflict-workspace { --field-border:color-mix(in srgb,var(--muted-foreground) 80%,var(--background)); }
+.conflict-workspace { --field-border:color-mix(in srgb,var(--muted-foreground) 80%,var(--background));--conflict-inset:16px; }
 .dark .conflict-workspace,.dark .conflict-suggest-menu { --field-border:color-mix(in srgb,var(--muted-foreground) 65%,var(--background)); }
 .conflict-suggest-menu { --field-border:color-mix(in srgb,var(--muted-foreground) 80%,var(--background)); }
 /* The Conflicts view (#445 item 8) fills its PR tab, under the PR header and tabs. */
@@ -4466,7 +4466,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .conflict-workspace:focus-visible { outline:none; }
 /* One band over the code (#445 distill): the direction and what's left on the left, the file's tools and Close on the
    right. It wraps under the text when the pane is narrow; notes (a paused model, the last push, settings) take a row. */
-.conflict-heading { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 24px;padding:8px 16px;border-bottom:1px solid var(--border);font-size:var(--type-control); }
+.conflict-heading { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 24px;padding:8px var(--conflict-inset);border-bottom:1px solid var(--border);font-size:var(--type-control); }
 .conflict-heading-text { display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 22ch; }
 .conflict-heading h2 { font-size:var(--type-control);font-weight:600;line-height:1.4;text-wrap:balance; }
 .conflict-heading h2 .conflict-branch { font-family:var(--font-mono);font-size:.92em;font-weight:500;overflow-wrap:anywhere; }
@@ -4570,6 +4570,8 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .conflict-ancestor summary { padding:6px 12px;cursor:pointer;color:var(--muted-foreground);font-size:var(--type-caption); }
 .conflict-ancestor[open] summary { border-bottom:1px solid var(--border); }
 .conflict-block-actions { display:flex;flex-wrap:wrap;gap:8px;padding:8px 12px;border-top:1px solid var(--border);background:color-mix(in srgb,var(--secondary) 50%,var(--card)); }
+/* In Check, Use the proposal leads and the Keep choices follow as one group, a step further apart. */
+.conflict-block-actions[data-leads=proposal] > [data-choice=proposal] { margin-right:8px; }
 .conflict-kept { display:flex;align-items:center;gap:6px;padding:4px 8px 4px 12px;background:var(--secondary);font-size:var(--type-caption);font-weight:600; }
 .conflict-kept > svg { color:var(--color-success); }
 .conflict-kept > span[aria-hidden] { color:var(--muted-foreground);font-weight:400; }
@@ -4620,6 +4622,10 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .conflict-compare-label { color:var(--file-muted);white-space:nowrap; }
 .conflict-compare-switch { display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--file-control-line);border-radius:6px; }
 .conflict-compare-switch button { height:28px;padding:0 10px; }
+/* The chosen mode keeps the header's surface, whose text contrast the code palette guarantees, and takes a ring in the
+   header's ink: the shared pressed fill (--file-pressed) left its name at 3.85:1 on the default code theme. */
+.changes-file-header .conflict-compare-switch button[aria-pressed=true] { background:transparent;box-shadow:inset 0 0 0 1px var(--file-fg); }
+@media (forced-colors:active) { .conflict-compare-switch button[aria-pressed=true] { outline:2px solid Highlight;outline-offset:-2px; } }
 .conflict-compare-switch button[aria-disabled=true] { opacity:.5;cursor:default; }
 @container file-header (max-width:560px) { .conflict-compare-label { display:none; } }
 /* Both: each conflict's PR side, main's side and result, stacked, with its card under them. */
@@ -4642,9 +4648,10 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .conflict-state-ok { color:var(--color-success); }
 .conflict-state-muted { font-size:var(--type-caption); }
 .conflict-state-actions,.conflict-outcome-actions,.conflict-error-actions { display:flex;flex-wrap:wrap;align-items:center;gap:8px; }
-/* First-run help (components/ConflictOnboarding.tsx): the bucket key and quiet one-line notes under the summary. */
+/* First-run help (components/ConflictOnboarding.tsx): the bucket key and quiet one-line notes under the summary. Their
+   text starts on the summary's edge (--conflict-inset, the band's padding: 16px, 12px when narrow). */
 .conflict-notes:empty { display:none; }
-.conflict-guide { position:relative;display:flex;flex-direction:column;gap:2px;padding:6px 96px 7px 24px;border-bottom:1px solid var(--border);background:var(--secondary);font-size:var(--type-caption);line-height:1.4; }
+.conflict-guide { position:relative;display:flex;flex-direction:column;gap:2px;padding:6px 96px 7px var(--conflict-inset);border-bottom:1px solid var(--border);background:var(--secondary);font-size:var(--type-caption);line-height:1.4; }
 /* Every row of the key is one line high on every platform. Its parts start at the top rather than share a baseline: the
    baseline of a bucket's icon and the line's text depends on each OS's font metrics, and on macOS and Windows it made
    every row a few pixels taller than the line. Same font, size and line height, so the words still line up. */
@@ -4657,11 +4664,15 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 /* The icons and key caps in the last line sit inside its 16.8px line box, from the top, so they never make it taller
    whatever the platform's font metrics. */
 .conflict-guide-last svg { display:inline;vertical-align:top;margin:2px 6px 0 0; }
-.conflict-guide-close { position:absolute;top:6px;right:24px; }
-.conflict-guide[data-conflict-guide=compact] { padding-right:24px; }
+.conflict-guide-close { position:absolute;top:6px;right:var(--conflict-inset); }
+.conflict-guide[data-conflict-guide=compact] { padding-right:var(--conflict-inset); }
 .conflict-guide-more svg { flex:none; }
 .conflict-guide-more > span { flex:0 1 auto;min-width:0; }
 .conflict-guide-line > [data-slot=button] { flex:none;margin-left:auto; }
+/* The one-line key keeps the type check's offer beside it; on a narrow line it wraps under, and Got it stays right. */
+.conflict-guide-line { flex-wrap:wrap;column-gap:20px; }
+.conflict-guide-line > [data-conflict-guide-type-check] { flex:0 1 auto;min-width:0; }
+.conflict-guide-line > [data-conflict-guide-type-check] svg { display:inline;vertical-align:top;margin:2px 6px 0 0; }
 .conflict-guide:focus-visible { outline:none; }
 .conflict-guide .kbd { color:inherit;background:transparent;border-color:color-mix(in srgb,currentColor 40%,transparent); }
 .conflict-guide .kbd + .kbd { margin-left:2px; }
@@ -4670,7 +4681,7 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 .conflict-guide-expand { color:var(--foreground);text-align:left; }
 .conflict-guide-expand:hover { text-decoration:underline;text-underline-offset:2px; }
 .conflict-guide-expand .conflict-bucket { display:inline; }
-.conflict-note { display:flex;align-items:center;gap:8px;padding:5px 24px;border-bottom:1px solid var(--border);color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
+.conflict-note { display:flex;align-items:center;gap:8px;padding:5px var(--conflict-inset);border-bottom:1px solid var(--border);color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
 .conflict-note > svg { flex:none; }
 .conflict-note > span { flex:0 1 auto;min-width:0; }
 .conflict-note > [data-slot=button] { flex:none; }
@@ -4771,10 +4782,12 @@ button.queue-checks:hover { text-decoration:underline; text-underline-offset:3px
 @container conflict-workspace (max-width:899px) {
   .conflict-body { display:flex;flex-direction:column; }
   .conflict-body > .conflict-files { display:none; }
-  .conflict-file-picker { display:inline-flex; }
+  /* The picker starts the tools' row at the band's left edge, under the summary; the other tools stay right. */
+  .conflict-file-picker { display:inline-flex;margin-right:auto; }
   /* Edit whole file keeps its icon and name (aria-label, title): the band stays one row of tools. */
   .conflict-heading-tools .conflict-tool-label { display:none; }
-  .conflict-heading { padding:8px 12px;gap:6px 12px; }
+  .conflict-heading { gap:6px 12px; }
+  .conflict-workspace > * { --conflict-inset:12px; }
   .conflict-file-pane { flex:1 1 auto; }
   /* The paused restack's code comes first: its plan is the count in the corner, its prose one line. A step that
      failed keeps its row, with its error and Retry. */

@@ -450,9 +450,13 @@ export function QueueSidebar({
           aria-label={name}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            requestAnimationFrame(() =>
-              focusDestination(document.querySelector<HTMLElement>(`.${className}-popup`), focus)
-            );
+            // Focus moves in on the next frame. If the reader has already moved focus, for example to a view's
+            // menu button whose menu is open, leave it there: moving it would close that menu.
+            const opener = document.activeElement;
+            requestAnimationFrame(() => {
+              if (document.activeElement !== opener && document.activeElement !== document.body) return;
+              focusDestination(document.querySelector<HTMLElement>(`.${className}-popup`), focus);
+            });
           }}
           onKeyDownCapture={(event) => {
             if (event.key === 'Escape' && event.currentTarget.contains(event.target as Node)) {

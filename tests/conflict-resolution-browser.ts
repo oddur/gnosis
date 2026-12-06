@@ -417,10 +417,50 @@ void app.whenReady().then(async () => {
     assert.equal(await activeBlock(), '0', 'The help never takes focus');
     assert.equal(await js("document.querySelector('[data-conflict-guide-toggle]').getAttribute('aria-expanded')"), 'true');
     await captureAll('first-run');
+    // The key's text starts on the summary's edge, and Got it ends on Close's.
+    const edges = () =>
+      js<{ summary: number; key: number; gotIt: number; close: number; picker: number | null }>(`(()=>{
+        const r=(e)=>e.getBoundingClientRect();const picker=document.querySelector('.conflict-file-picker');
+        const close=[...document.querySelectorAll('.conflict-heading-tools button')].find(b=>b.textContent.trim()==='Close');
+        return {summary:Math.round(r(document.querySelector('.conflict-heading-text')).left),
+          key:Math.round(r(${guide}.querySelector('dl,.conflict-guide-line')).left),
+          gotIt:Math.round(r(${guide}.querySelector('[data-conflict-guide-close]')).right),close:Math.round(r(close).right),
+          picker:picker?.checkVisibility()?Math.round(r(picker).left):null};})()`);
+    const wide = await edges();
+    assert.equal(wide.key, wide.summary, 'The key starts on the summary’s edge');
+    assert.equal(wide.gotIt, wide.close, 'Got it ends on Close’s edge');
+    // The chosen Compare with mode reads at AA contrast on the file header (it was 3.85:1 on the pressed fill), read once
+    // its colour transition is over.
+    await wait("!document.querySelector('.conflict-compare-switch [aria-pressed=true]')?.getAnimations().length");
+    const compareContrast = await js<number>(`(()=>{
+      const rgb=(c)=>{const x=document.createElement('canvas').getContext('2d');x.fillStyle=c;x.fillRect(0,0,1,1);return [...x.getImageData(0,0,1,1).data];};
+      const lum=([r,g,b])=>[r,g,b].map(v=>(v/=255)<=0.03928?v/12.92:((v+0.055)/1.055)**2.4).reduce((s,v,i)=>s+v*[0.2126,0.7152,0.0722][i],0);
+      const b=document.querySelector('.conflict-compare-switch [aria-pressed=true]');
+      let bg=b;while(bg&&rgb(getComputedStyle(bg).backgroundColor)[3]<255)bg=bg.parentElement;
+      const [l1,l2]=[lum(rgb(getComputedStyle(b).color)),lum(rgb(getComputedStyle(bg).backgroundColor))].sort((p,q)=>q-p);
+      return (l1+0.05)/(l2+0.05);})()`);
+    assert.ok(compareContrast >= 4.5, `The chosen Compare with mode reads at ${compareContrast.toFixed(2)}:1`);
+    // A short window (a 1024×760 laptop) starts the key as one line too, so the first conflict's card fits under it.
+    await resize(1280, 760);
+    await wait(`${guide}?.dataset.conflictGuide==='compact' && innerHeight===760`);
+    assert.ok(
+      await js<boolean>(`${block(0)}.getBoundingClientRect().bottom <= document.querySelector('.conflict-scroll').getBoundingClientRect().bottom`),
+      'The first conflict’s card fits in a short window'
+    );
+    // The one-line key keeps the type check's offer: it shows nowhere else.
+    assert.match(
+      await js<string>(`${guide}.querySelector('[data-conflict-guide-type-check]')?.textContent ?? ''`),
+      /type-check the merge.*It’s off\. Repository settings/
+    );
+    await resize(1280, 900);
+    await wait(`${guide}?.dataset.conflictGuide==='full' && innerHeight===900`);
     // Narrow, the panel is one line, so the first conflict stays in view; a click opens it.
     await resize(760, 800);
     await wait(`${guide}?.dataset.conflictGuide==='compact' && innerWidth===760`);
     assert.ok(await js<boolean>(`${block(0)}.getBoundingClientRect().top < innerHeight - 120`), 'The first conflict stays above the fold');
+    // The file picker starts its row on the summary's edge, under it, as the key does.
+    const narrow = await edges();
+    assert.deepEqual([narrow.picker, narrow.key], [narrow.summary, narrow.summary], 'One left edge for the band, the picker and the key');
     await js(`${guide}.querySelector('.conflict-guide-expand').click()`);
     await wait(`${guide}?.dataset.conflictGuide==='full'`);
     await wait(`document.activeElement===${guide}`);
@@ -2084,6 +2124,16 @@ void app.whenReady().then(async () => {
     await wait(
       "document.querySelector('[data-conflict-summary]')?.textContent==='3 files have conflicts. 1 of 4 conflicts are merged and checked. 3 need you: 2 to check, 1 to decide.'"
     );
+    // A card in Check leads with its proposal: Use the proposal comes first, with its key shown as the Keep choices show
+    // theirs, and the Keep choices follow on the same row without overlapping it. Nothing is chosen yet.
+    assert.deepEqual(
+      await js(`(()=>{const a=${block(0)}.querySelector('.conflict-block-actions');const b=[...a.querySelectorAll('button')];
+        const first=b[0];const r=b.map(x=>x.getBoundingClientRect());
+        return {first:first.dataset.choice,key:first.getAttribute('aria-keyshortcuts'),hint:first.querySelector('kbd')?.textContent,
+          apart:r.every((x,i)=>i===0||x.top>=r[i-1].bottom-0.5||x.left>=r[i-1].right-0.5)};})()`),
+      { first: 'proposal', key: 'A', hint: 'A', apart: true }
+    );
+    assert.equal(await js(`${block(0)}.dataset.bucket`), 'check', 'Showing the proposal first chooses nothing');
     // Review probe: the proposal is one click away, and then it is your choice; Reset file returns to the proposals.
     await click('Use the proposal');
     await wait(`${block(0)}?.dataset.bucket==='decided'`);
@@ -2526,7 +2576,11 @@ void app.whenReady().then(async () => {
     );
     assert.equal(await js(`!!${block(0)}`), false, 'The conflicts wait behind the proposal');
     assert.equal(await js("!!document.querySelector('[data-bucket=merged]')"), false, 'Never Merged');
-    assert.equal(await js(`${whole}.querySelector('.conflict-block-header').textContent`), 'Whole fileCheck');
+    // The card names what the proposal is, as an offer from its writer, never as something done.
+    assert.match(
+      await js<string>(`${whole}.querySelector('.conflict-block-header').textContent`),
+      /^Whole fileCheckProposal from structural merge/
+    );
     // The footer speaks of the proposal, and using it is the next step.
     assert.equal(await primary(), 'use-proposal');
     assert.match(
@@ -2669,9 +2723,10 @@ void app.whenReady().then(async () => {
     })()`);
     await open();
     await wait(`${whole}?.querySelector('p')?.textContent.startsWith('The PR moved orderTotal, and main edited it.')`);
-    assert.match(
+    // The whole text: the proposal's note shows once, as the verdict's lead (lib/conflict-verify.ts verifyWholeFile).
+    assert.equal(
       await js<string>(`${whole}.querySelector('p').textContent`),
-      /The proposal applies the edit at the new place\. .*Call sites in other files were not checked\./
+      'The PR moved orderTotal, and main edited it. The proposal applies the edit at the new place. It parses and keeps every change from both sides. Call sites in other files were not checked.'
     );
     assert.equal(await js(`${whole}.dataset.bucket`), 'check');
     assert.equal(await js("!!document.querySelector('[data-bucket=merged]')"), false, 'Never Merged');
@@ -3506,6 +3561,9 @@ void app.whenReady().then(async () => {
     );
     await wait("document.querySelector('[data-testid=conflict-merged-undo-rate]')?.textContent==='No Merged conflicts yet.'");
     assert.equal(await mergedUndone(), 0);
+
+    waitingOn = 'the ?conflict-fixture page';
+    await auditFixture(win, js, wait);
     console.log(
       'Conflict workspace passed: labelled versions, per-block undo, shortcuts, inline edit, one confirmation, outcome and failure copy, edge screens, stale guard, themes and narrow layout.'
     );
@@ -3516,3 +3574,32 @@ void app.whenReady().then(async () => {
     app.exit(1);
   }
 });
+
+/**
+ * The audit fixture (?conflict-fixture, tests/fixtures/conflict-fixture.ts) still renders every kind of file it stands
+ * for, so a layout audit can rely on it: Merged, Decide, Check, a long file, a whole-file proposal, a rename that needs a
+ * local merge tool and a reviewed file. Its own function: the suite's one closure is already as long as ESLint's type
+ * analysis can follow.
+ */
+async function auditFixture(
+  win: BrowserWindow,
+  js: <T = unknown>(code: string) => Promise<T>,
+  wait: (code: string) => Promise<void>
+) {
+  await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?conflict-fixture`);
+  await wait(
+    "document.querySelector('[data-conflict-summary]')?.textContent==='6 files have conflicts. 1 of 9 conflicts are merged and checked. 7 need you: 1 whole-file proposal to check, 1 to check, 4 to decide, 1 file needs a local merge tool.'"
+  );
+  assert.deepEqual(await js("[...document.querySelectorAll('.conflict-files button')].map(b=>b.textContent)"), [
+    'src/retry/backoff.ts1 to decide1 merged',
+    'src/config/defaults.ts1 to check',
+    'src/server/router.ts3 to decide',
+    'src/billing/invoice.tsWhole file to check',
+    'src/api/client.tsNeeds a local merge tool',
+    'docs/retry.mdReviewed',
+  ]);
+  // The first file's cards render with the diff, after the summary.
+  await wait(
+    "[...document.querySelectorAll('.conflict-block')].map(b=>b.dataset.bucket??b.querySelector('[data-bucket]')?.dataset.bucket).join()==='merged,decide'"
+  );
+}

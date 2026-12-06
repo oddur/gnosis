@@ -2035,6 +2035,20 @@ if (new URLSearchParams(location.search).has('local-work')) {
     });
   }
 }
+// ?conflict-fixture: the Conflicts view with canned conflicts, opened at once (tests/fixtures/conflict-fixture.ts).
+const conflictFixtureMode = new URLSearchParams(location.search).get('conflict-fixture');
+if (conflictFixtureMode !== null) {
+  const { conflictFixtureMocks, openConflictFixture } = await import('./conflict-fixture');
+  Object.assign(mocks, conflictFixtureMocks(conflictFixtureMode));
+  // Open it as soon as the app listens for Resolve conflicts… (src/App.tsx).
+  const listen = window.addEventListener.bind(window);
+  window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+    listen(type, listener, options);
+    if (type !== 'gnosis-resolve-conflicts') return;
+    window.addEventListener = listen;
+    queueMicrotask(openConflictFixture);
+  }) as typeof window.addEventListener;
+}
 const fixtureFileContents = mocks.getPrChangeFile;
 Object.defineProperty(window, 'electronAPI', {
   value: new Proxy(mocks, {
