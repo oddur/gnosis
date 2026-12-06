@@ -1,6 +1,6 @@
 import type { ReactNode, Ref } from 'react';
 import { quietKindInfo, type QuietHeader } from '../lib/quiet-changes-header';
-import { publicApiTitle, type PublicApiFile } from '../lib/public-api';
+import { publicApiSummary, publicApiTitle, type PublicApiFile } from '../lib/public-api';
 import { DiffStats } from './DiffStats';
 import { FileTypeIcon } from './FileTypeIcon';
 
@@ -121,7 +121,8 @@ export function DiffFileHeader({
               >
                 Public API changed
                 {api.partial && <span className="changes-file-api-note"> · diff only</span>}
-                <span className="sr-only">: {api.changes.map((change) => `${change.change} ${change.name}`).join(', ')}</span>
+                {/* At most a few: find in page reads hidden text too, and a new file's names belong to its lines. */}
+                <span className="sr-only">: {publicApiSummary(api)}</span>
               </span>
             </>
           )}

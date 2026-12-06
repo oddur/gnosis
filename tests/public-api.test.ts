@@ -15,6 +15,7 @@ import {
   publicApiFromOutlines,
   publicApiFromPatch,
   publicApiPromptSection,
+  publicApiSummary,
   publicApiTitle,
   type PublicApiChange,
 } from '../lib/public-api';
@@ -499,4 +500,12 @@ void test('Outlines are read in parallel lanes, in file order, up to a limit', a
   assert.deepEqual([...outlines.keys()], ['a.ts', 'b.ts', 'c.ts'], 'The fourth file is past the limit');
   assert.deepEqual([...lanes].sort(), [0, 1]);
   assert.equal(most, 2, 'Two reads at a time');
+});
+
+void test('Screen reader words: a few changes by name, many as counts', () => {
+  const change = (n: number) => ({ change: 'added' as const, name: `generated${n}()`, kind: 'function' as const, signature: `export function generated${n}()` });
+  assert.equal(publicApiSummary({ path: 'a.ts', changes: [change(1)] }), 'added generated1()');
+  const many = publicApiSummary({ path: 'a.ts', changes: Array.from({ length: 3000 }, (_, i) => change(i)), partial: true });
+  assert.equal(many, '3000 added (read from the diff only)');
+  assert.doesNotMatch(many, /generated2999/, 'Find in page must not find a new file’s names in its header');
 });

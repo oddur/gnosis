@@ -623,6 +623,20 @@ export function publicApiChangeText(change: PublicApiChange): string {
   return `${VERB[change.change]} \`${change.change === 'added' ? change.signature : change.previous}\``;
 }
 
+/**
+ * The header's words for screen readers: up to three changes by name, else counts ("2 changed, 40 added"). Hidden text
+ * is still found by find in page, so a large new file's names are not repeated in its header.
+ */
+export function publicApiSummary(file: PublicApiFile): string {
+  const partial = file.partial ? ' (read from the diff only)' : '';
+  if (file.changes.length <= 3) return file.changes.map((change) => `${change.change} ${change.name}`).join(', ') + partial;
+  const counts = (['changed', 'added', 'removed'] as const)
+    .map((kind) => [kind, file.changes.filter((change) => change.change === kind).length] as const)
+    .filter(([, count]) => count)
+    .map(([kind, count]) => `${count} ${kind}`);
+  return counts.join(', ') + partial;
+}
+
 /** The header's tooltip: what changed, a line each, and how it was read. */
 export function publicApiTitle(file: PublicApiFile): string {
   const lines = file.changes.slice(0, 12).map((change) => `${VERB[change.change][0].toUpperCase()}${VERB[change.change].slice(1)}: ${change.name}`);
