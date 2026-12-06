@@ -36,7 +36,7 @@ import { ReviewFileHeader } from './ReviewFileHeader';
 import { MovedSliceNote } from './MovedSliceNote';
 import { ExplanationExcerpt } from './ExplanationExcerpt';
 import { ExcerptContext } from './excerpt-context';
-import { normalizeNarrativeExcerpts } from '@/lib/explanation-excerpts';
+import { normalizeSectionExcerpts } from '@/lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '@/lib/diagram-evidence';
 import { normalizeReviewTerms, termMarkdown } from '@/lib/explanation-terms';
 import { TermSectionContext } from './ExplanationTerm';
@@ -759,10 +759,19 @@ function SlideViewContent({
   );
   // Term markers become the explanation's defined terms; an undefined one reads as plain text (lib/explanation-terms.ts).
   const terms = useMemo(() => normalizeReviewTerms(review?.terms), [review?.terms]);
-  const narrative = useMemo(
-    () => termMarkdown(normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks, excerptScope), terms),
-    [slide.narrative, slide.diffHunks, excerptScope, terms]
+  // The narrative and its optional details share the section's excerpt limit (lib/explanation-excerpts.ts).
+  const sectionText = useMemo(
+    () => normalizeSectionExcerpts({ narrative: slide.narrative, details: slide.details }, slide.diffHunks, excerptScope),
+    [slide.narrative, slide.details, slide.diffHunks, excerptScope]
   );
+  const narrative = useMemo(() => termMarkdown(sectionText.narrative, terms), [sectionText.narrative, terms]);
+  const details = useMemo(
+    () => (sectionText.details ? termMarkdown(sectionText.details, terms) : undefined),
+    [sectionText.details, terms]
+  );
+  // Details render their Markdown, and any excerpt's diff, only once opened; closed, the section stays light.
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  useEffect(() => setDetailsOpen(false), [slide.id]);
   // Diagram evidence that does not land in this section's code, as its column cuts it, is dropped (lib/diagram-evidence.ts):
   // saved diagrams lose a stale Show code link instead of offering one that goes nowhere.
   const diagrams = useMemo(
@@ -809,6 +818,16 @@ function SlideViewContent({
       <TermSectionContext.Provider value={slide.id}>
         <ExcerptContext.Provider value={renderExcerpt}>
           <Markdown className="slide-prose select-text">{narrative}</Markdown>
+          {details && (
+            <details
+              className="explanation-details"
+              open={detailsOpen}
+              onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
+            >
+              <summary>More detail</summary>
+              {detailsOpen && <Markdown className="slide-prose select-text">{details}</Markdown>}
+            </details>
+          )}
         </ExcerptContext.Provider>
       </TermSectionContext.Provider>
 

@@ -126,3 +126,20 @@ void test('every style defines terms; Educational allows more; writers return th
   assert.deepEqual(whole.slides[0].terms, { 'queue-slot': slot });
   assert.ok(calls[1].systemPrompt.includes(termsDirective(true)));
 });
+
+void test('writers return optional details, and the prompt keeps essential qualifications in the narrative', async (t) => {
+  const { DETAILS_DIRECTIVE } = await import('../lib/explanation-excerpts');
+  assert.match(DETAILS_DIRECTIVE, /Essential qualifications stay in the narrative/);
+  assert.match(DETAILS_DIRECTIVE, /Never restate the narrative/);
+  assert.match(DETAILS_DIRECTIVE, /Return "" when there is nothing/);
+  const calls: GenerateOptions[] = [];
+  const outputs = [JSON.stringify({ narrative: 'N', details: '  - Also on retry.  ' }), JSON.stringify({ narrative: 'N', details: '' })];
+  t.mock.method(getProvider('codex'), 'generate', (options: GenerateOptions) => {
+    calls.push(options);
+    return Promise.resolve(outputs.shift() ?? '');
+  });
+  assert.equal((await generateSlide({ providerName: 'codex', model: DEFAULT_CODEX_MODEL, topicContext: 'Source.' })).details, '- Also on retry.');
+  assert.equal((await generateSlide({ providerName: 'codex', model: DEFAULT_CODEX_MODEL, topicContext: 'Source.' })).details, undefined);
+  assert.ok(calls[0].systemPrompt.includes(DETAILS_DIRECTIVE));
+  assert.match(calls[0].content, /"details": string/);
+});

@@ -108,6 +108,11 @@ export interface Slide {
   title: string;
   slideType: SlideType;
   narrative: string;
+  /**
+   * Optional depth under the narrative, shown collapsed: edge cases, other triggers, what the tests assert. Markdown;
+   * its excerpts follow the narrative's rules and share its limit (lib/explanation-excerpts.ts `normalizeSectionExcerpts`).
+   */
+  details?: string;
   reviewFocus: string | null;
   diffHunks: DiffHunk[];
   /** Sections (1-based) that show hunks this topic lists but an earlier section owns (#560). */
@@ -146,6 +151,7 @@ export interface AISlide {
   title: string;
   slideType: SlideType;
   narrative: string;
+  details?: string;
   reviewFocus: string | null;
   diffHunkIds: string[];
   contextSnippets: string[];
@@ -238,6 +244,8 @@ export interface WriterSlideOutput {
   title?: string; // Source-verified title; older writers fall back to the planner title.
   fileSummaries?: FileChangeSummary[];
   narrative: string;
+  /** Optional collapsed depth under the narrative (`Slide.details`). */
+  details?: string;
   reviewFocus: string | null;
   contextSnippets: string[];
   mermaidDiagram?: string | null;

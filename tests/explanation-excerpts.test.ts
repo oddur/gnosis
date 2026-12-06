@@ -206,3 +206,23 @@ void test('a cut that opens its hunk with added lines names the old line before 
   const created = hunk('src/n.ts', '@@ -0,0 +1,2 @@', '+a\n+b');
   assert.equal(resolveExcerpt({ filePath: 'src/n.ts', side: 'after', start: 1, end: 2 }, [created])?.hunks[0].header, '@@ -0,0 +1,2 @@');
 });
+
+void test("a section's details share its excerpt limit, and follow the same fail-closed rules", async () => {
+  const { normalizeSectionExcerpts, countExcerpts, normalizeDetails, EXCERPT_MAX_PER_SECTION } = await import('../lib/explanation-excerpts');
+  const fence = (ref: string) => '```excerpt\n' + ref + '\n```';
+  const one = `Acquire first.\n\n${fence(`${queue.filePath}:2-3`)}`;
+  const details = `- Release in finally.\n\n${fence(`${queue.filePath}:5-6`)}\n\n- Then close.\n\n${fence(`${queue.filePath}:4`)}`;
+  const section = normalizeSectionExcerpts({ narrative: one, details }, [queue]);
+  assert.equal(countExcerpts(section.narrative), 1);
+  assert.equal(countExcerpts(section.details ?? ''), EXCERPT_MAX_PER_SECTION - 1, 'the details get what the narrative left');
+  assert.match(section.details ?? '', /- Then close\./);
+  // A narrative at the limit leaves the details none; a reference outside the section resolves to nothing.
+  const full = normalizeSectionExcerpts({ narrative: `${one}\n\n${fence(`${queue.filePath}:7`)}`, details }, [queue]);
+  assert.equal(countExcerpts(full.details ?? ''), 0);
+  assert.equal(normalizeSectionExcerpts({ narrative: 'N', details: fence('src/elsewhere.ts:3') }, [queue]).details, undefined, 'nothing left means no details');
+  assert.deepEqual(normalizeSectionExcerpts({ narrative: 'N' }, [queue]), { narrative: 'N' });
+  assert.equal(normalizeDetails('  '), undefined);
+  assert.equal(normalizeDetails(3), undefined);
+  assert.equal(normalizeDetails(' - Edge case. '), '- Edge case.');
+  assert.ok((normalizeDetails('- line\n'.repeat(2000)) ?? '').length <= 6000);
+});

@@ -204,7 +204,7 @@ import { normalizeFileSummaries } from '../lib/file-summaries';
 import { normalizeInlineExplanations } from '../lib/inline-explanations';
 import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
-import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
+import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { normalizeExplanationShape } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
@@ -3463,6 +3463,7 @@ async function runBackgroundGeneration(
               title: writerOutput.title || topic.title,
               slideType: topic.slideType,
               narrative: writerOutput.narrative,
+              ...(writerOutput.details ? { details: writerOutput.details } : {}),
               reviewFocus: writerOutput.reviewFocus,
               // The planner's reading order (lib/review-planning.ts); SlideView groups consecutive hunks of a file.
               diffHunks,
@@ -3481,7 +3482,7 @@ async function runBackgroundGeneration(
             } satisfies Slide;
             if (writerOutput.terms) sectionTerms.set(slide.id, writerOutput.terms);
             // A finished topic can be read at once.
-            explanationBuilds.topicWritten(reviewId, { ...slide, narrative: normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks) });
+            explanationBuilds.topicWritten(reviewId, { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) });
             explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'done' });
             reportReviewPhase({reviewId,phase:'Writing topics',completed:completedSections,total:sortedTopics.length});
             return slide;
@@ -3574,6 +3575,7 @@ async function runBackgroundGeneration(
           title: aiSlide.title,
           slideType: aiSlide.slideType,
           narrative: aiSlide.narrative,
+          ...(aiSlide.details ? { details: aiSlide.details } : {}),
           reviewFocus: aiSlide.reviewFocus,
           diffHunks,
           ...(shownIn.length ? { shownIn } : {}),
@@ -3597,7 +3599,10 @@ async function runBackgroundGeneration(
 
     // Code excerpts in a narrative show only lines of its own hunks (lib/explanation-excerpts.ts); the rest go.
     for (const slide of resolvedSlides) {
-      slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
+      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      slide.narrative = text.narrative;
+      if (text.details) slide.details = text.details;
+      else delete slide.details;
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
     resolvedSlides = await refineExplanationText({
@@ -3678,8 +3683,11 @@ async function runBackgroundGeneration(
 
     const fileMetadata = optionalMetadata.finish();
     for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) {
-      // Again after the text edit, which may have changed an excerpt.
-      slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
+      // Again after the text edit, which may have changed an excerpt; the details share the section's limit.
+      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      slide.narrative = text.narrative;
+      if (text.details) slide.details = text.details;
+      else delete slide.details;
       // Diagram evidence outside the section's own code is dropped, so Show code always lands (lib/diagram-evidence.ts).
       Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     }

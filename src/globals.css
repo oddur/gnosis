@@ -6026,6 +6026,12 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-glossary dt { font-weight:600;color:var(--foreground); }
 .explanation-glossary dd { margin:0;line-height:1.55;color:var(--foreground); }
 .explanation-glossary dd .explanation-term-section { margin-inline-start:4px; }
+/* A section's optional details (Slide.details): collapsed under its prose, opened on request. */
+.explanation-details { margin-top:4px;font-size:var(--type-control); }
+.explanation-details > summary { width:fit-content;max-width:100%;cursor:pointer;color:var(--muted-foreground);border-radius:var(--radius-sm); }
+.explanation-details > summary:hover { color:var(--foreground); }
+.explanation-details > summary:focus-visible { outline:2px solid var(--ring);outline-offset:4px; }
+.explanation-details > .slide-prose { margin-top:12px; }
 /* A small fix in one section has no Change overview (lib/explanation-shape.ts): the overview's context follows its prose. */
 .explanation-single-context { margin-top:24px;padding-top:4px;border-top:1px solid var(--border); }
 /* A moved slice's note on its block (#563), above its code. */

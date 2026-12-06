@@ -12,7 +12,7 @@ import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRE
 import { normalizeDiagramBrief } from './diagram-spec';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
 import { numberExplanationDiffs } from './inline-explanations';
-import { EXCERPT_DIRECTIVE } from './explanation-excerpts';
+import { DETAILS_DIRECTIVE, EXCERPT_DIRECTIVE, normalizeDetails } from './explanation-excerpts';
 import { getProvider } from './provider';
 import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
@@ -43,6 +43,7 @@ ${SLIDE_NARRATIVE_DIRECTIVE}
 
 ${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds. A hunk listed by several slides belongs to the first of them: put its excerpts there.
 
+${DETAILS_DIRECTIVE}
 ${CHAPTER_GROUPING_DIRECTIVE}
 
 ${SHAPE_RECIPES_DIRECTIVE}
@@ -129,6 +130,7 @@ The JSON must match this schema exactly:
       "title": string,
       "slideType": "foundation" | "feature" | "refactor" | "bugfix" | "test" | "config" | "docs",
       "narrative": string,
+      "details": string,
       "reviewFocus": string | null,
       "diffHunkIds": ["hunk-0", "hunk-3", ...],
       "contextSnippets": string[],
@@ -327,6 +329,7 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     for (const slide of parsed.slides) {
       slide.svgIllustration = normalizeSvgIllustration(slide.svgIllustration);
       slide.terms = normalizeSectionTerms(slide.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
+      slide.details = normalizeDetails(slide.details);
       delete slide.educationNotes;
       slide.mechanism = null;
       // Legacy diagrams remain readable, but are not a fallback for new generations.
@@ -516,6 +519,7 @@ ${REVIEW_PROSE_DIRECTIVE}
 ${SLIDE_NARRATIVE_DIRECTIVE}
 
 ${EXCERPT_DIRECTIVE}
+${DETAILS_DIRECTIVE}
 REVIEW CHECKS: The reviewer has read your narrative — give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative.
 
 Each check must:
@@ -544,6 +548,7 @@ Write the slide content for this topic. Respond with JSON matching this schema e
 {
   "title": string,
   "narrative": string,
+  "details": string,
   "reviewFocus": string | null,
   "contextSnippets": string[],
   "fileSummaries": [{ "filePath": string, "summary": string }],
@@ -681,6 +686,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     // Fail closed: invalid terms are dropped, and a marker without a definition reads as plain text.
     parsed.terms = normalizeSectionTerms(parsed.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
     delete parsed.educationNotes;
+    parsed.details = normalizeDetails(parsed.details);
     const rawIllustration = parsed.svgIllustration;
     parsed.svgIllustration = normalizeSvgIllustration(rawIllustration);
     if (rawIllustration != null && !parsed.svgIllustration && !extra)

@@ -589,6 +589,13 @@ if (parityScenario && new URLSearchParams(location.search).has('explanation-stud
     ...review.slides[0],
     narrative:
       'Paths now trim each [[path-name|name]] before joining it. The bridge doubles one step of its [[flush-total]].\n\nA [[missing-term]] the explanation does not define reads as plain text.',
+    // Optional depth, collapsed: an excerpt in it renders through the shared diff, as in the narrative.
+    details: [
+      '- Only the 30th step doubles; the [[flush-total]] grows by 30.',
+      '```excerpt\n' + prefix + 'src/scope.ts:' + (scopeAfter.indexOf('    total += 30 * 2;') + 1) + '\n```',
+      '- An excerpt outside the section shows nothing:',
+      '```excerpt\n' + prefix + 'src/scope.ts:900\n```',
+    ].join('\n\n'),
   };
 }
 // A small fix in one section (lib/explanation-shape.ts, tests/explanation-parity-browser.ts): with `?single-section`,

@@ -991,6 +991,24 @@ void app.whenReady().then(async () => {
       ['Flush total', 'Path name']
     );
 
+    // ── Details (Slide.details): collapsed under the prose; opened, an excerpt renders through the shared diff ──
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    const detailsBox = '[data-explanation-section="1"] .explanation-details';
+    await wait(`!!document.querySelector(${JSON.stringify(detailsBox)})`);
+    assert.deepEqual(
+      await js(`(()=>{const d=document.querySelector(${JSON.stringify(detailsBox)});return {open:d.open,summary:d.querySelector('summary').textContent,body:!!d.querySelector('.slide-prose')}})()`),
+      { open: false, summary: 'More detail', body: false },
+      'Details start collapsed, with nothing rendered inside'
+    );
+    await js(`(()=>{const s=document.querySelector(${JSON.stringify(detailsBox + ' > summary')});s.scrollIntoView({block:'center'});s.click()})()`);
+    const detailRows = `[...document.querySelectorAll(${JSON.stringify(detailsBox + ' .explanation-excerpt')})].map(e=>[...(e.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-code] [data-line]')??[])].map(l=>l.textContent.trim()))`;
+    await wait(`document.querySelector(${JSON.stringify(detailsBox)}).open&&(${detailRows}).length===1&&(${detailRows})[0].length>0`);
+    assert.ok((await js<string[][]>(detailRows))[0].some((row) => row.includes('total += 30 * 2;')), 'The excerpt shows the PR line');
+    assert.equal(await js(`document.querySelectorAll(${JSON.stringify(detailsBox + ' .explanation-excerpt .changes-file-header')}).length`), 1, 'Through the shared file header');
+    assert.match(await js<string>(`document.querySelector(${JSON.stringify(detailsBox)}).textContent`), /Only the 30th step doubles; the Flush total grows by 30\./);
+    await js(`document.querySelector(${JSON.stringify(detailsBox + ' > summary')}).click()`);
+    await wait(`!document.querySelector(${JSON.stringify(detailsBox)}).open&&!document.querySelector(${JSON.stringify(detailsBox + ' .slide-prose')})`);
+
     // ── A small fix in one section (lib/explanation-shape.ts): no separate Change overview ──
     // The section is the first stop: the overview's context follows its prose, and the picker starts at it.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&single-section`);
