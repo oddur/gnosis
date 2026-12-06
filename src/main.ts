@@ -206,7 +206,7 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '../lib/diagram-evidence';
-import { appendShapeOverride, fixedShape, GENERAL_DETECTED, pickShapeFields, shapeFields, shapeOverride, userShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
+import { appendShapeOverride, GENERAL_DETECTED, localUpdateShape, shapeFields, shapeOverride, userShape, writtenShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
 import { crossCheckNarratives } from '../lib/narrative-review';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
@@ -2848,7 +2848,10 @@ function explanationSetupOptions(request: GenerateReviewRequest, source: SourceI
         entry.prUrl === request.prUrl &&
         (!entry.snapshot || entry.snapshot.subject.id === reviewSnapshot?.subject.id),
     );
-  if (!previous || !previous.explanationOptions) return { options: explanationDefaults(source), restored: false };
+  // The shape the explanation was written with: a Shape choice that differs makes it out of date (lib/explanation-shape.ts).
+  const written = request.previousReviewId ? savedReview(request.previousReviewId) : undefined;
+  const shape = written && written.prUrl === request.prUrl ? { writtenShape: writtenShape(written) } : {};
+  if (!previous || !previous.explanationOptions) return { options: explanationDefaults(source), restored: false, ...shape };
   const options = normalizeExplanationOptions(previous.explanationOptions);
   // Focused sections (#562): the explanation's own choice; one saved before the choice existed follows the repository.
   if (!('focusedSections' in previous.explanationOptions)) options.focusedSections = explanationDefaults(source).focusedSections;
@@ -2858,7 +2861,7 @@ function explanationSetupOptions(request: GenerateReviewRequest, source: SourceI
   // Reduce noise follows the repository's level when the explanation did, so Regenerate after a level change uses it.
   if (!('reduceNoise' in previous.explanationOptions) || (previous.noiseDefault && options.reduceNoise === previous.noiseDefault))
     options.reduceNoise = explanationDefaults(source).reduceNoise;
-  return { options, restored: true };
+  return { options, restored: true, ...shape };
 }
 /** Access and freshness checks for a review scope: one fresh read per PR that also serves as its metadata. */
 const reviewSourceDeps = (token: string | null) => ({
@@ -2977,15 +2980,19 @@ function recordShapeOverride(previousReviewId: string | undefined, options: Expl
 }
 
 /**
- * Update of a local explanation: the previous explanation's shape fields, as saved, so the update keeps its shapes and
- * does not detect again (lib/explanation-shape.ts). Undefined when this is no update of this worktree's explanation.
+ * Update of a local explanation: the explanation it updates, whose shapes it keeps unless the reader changes the Shape
+ * setting (lib/explanation-shape.ts). Undefined when this is no update of this worktree's explanation.
  */
-function previousLocalShape(request: GenerateReviewRequest, source: WorktreeDiffSource): SavedShapeFields | undefined {
+function previousLocalReview(request: GenerateReviewRequest, source: WorktreeDiffSource): ReviewGuide | undefined {
   if (!request.localWork?.update || !request.previousReviewId) return undefined;
+  const previous = savedReview(request.previousReviewId);
+  return previous && previous.prUrl === source.key && previous.local ? previous : undefined;
+}
+/** A saved explanation by id, or undefined when it can't be read. */
+function savedReview(reviewId: string): ReviewGuide | undefined {
   try {
-    assertReviewId(request.previousReviewId);
-    const previous = JSON.parse(fs.readFileSync(path.join(getReviewsDir(), `${request.previousReviewId}.json`), 'utf-8')) as ReviewGuide;
-    return previous.prUrl === source.key && previous.local ? pickShapeFields(previous) : undefined;
+    assertReviewId(reviewId);
+    return JSON.parse(fs.readFileSync(path.join(getReviewsDir(), `${reviewId}.json`), 'utf-8')) as ReviewGuide;
   } catch {
     return undefined;
   }
@@ -3286,11 +3293,15 @@ async function runBackgroundGeneration(
     }
     // Local work Update (item 6): sections of the previous explanation whose code did not change stay as they are.
     // Only the rest is planned and written. The two-phase path only; single-shot regenerates the whole explanation.
-    const update = worktree && prefs.parallelReview ? previousLocalSections(request, worktree, indexedHunks) : undefined;
-    // Shapes (lib/explanation-shape.ts): the reader's Shape setting wins. Else an update of a local explanation keeps
-    // the explanation's shapes and does not detect again. Else the planner detects them in the call that plans.
-    const keptShape = !options.shape && worktree ? previousLocalShape(request, worktree) : undefined;
-    const presetShape = fixedShape(options.shape, keptShape);
+    // Shapes (lib/explanation-shape.ts) on a local Update: a Shape choice that writes the explanation differently (another
+    // shape, or Detect in place of one the reader set) rewrites every section; sections written with the old recipe are
+    // not kept under the new label.
+    // The reader's Shape setting wins. Else an update keeps the explanation's detected shapes and does not detect again;
+    // one the reader had set, now Detect, detects. Else the planner detects them in the call that plans.
+    const localShape = localUpdateShape(worktree ? previousLocalReview(request, worktree) : undefined, options.shape);
+    const update = worktree && prefs.parallelReview && localShape.reuseSections ? previousLocalSections(request, worktree, indexedHunks) : undefined;
+    const keptShape = localShape.kept;
+    const presetShape = localShape.preset;
     const savedShape = (detected?: ShapeInfo): SavedShapeFields =>
       options.shape ? shapeFields(userShape(options.shape)) : keptShape ?? shapeFields(detected ?? GENERAL_DETECTED);
     for (const id of update?.hunkIds ?? []) ruleCuts.delete(id);

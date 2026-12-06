@@ -172,6 +172,8 @@ interface Props {
   onSyncStatus?: (status: GitHubSyncStatusProps | undefined) => void;
   prefillPrUrl?: string;
   prefillReviewId?: string;
+  /** The option the prefilled setup focuses: "Change" on the standalone review page's shape line focuses Shape. */
+  prefillFocus?: ExplanationSetupFocus;
   initialSubjectId?: string;
   /** The tab is opening onto a PR: the queue renders while it shows, but is not kept behind the PR (#355). */
   deferQueue?: boolean;
@@ -235,7 +237,7 @@ function TriageNavCount({ account }: { account: string | null }) {
   return open === undefined ? null : <NavCount value={open} />;
 }
 
-export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavigationChange, onReviewOriginChange, onReviewReady, prefillPrUrl, prefillReviewId, initialSubjectId, deferQueue, hidden, commandDestination, explanationDestination, onShowActivity, onSyncStatus }: Props) {
+export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavigationChange, onReviewOriginChange, onReviewReady, prefillPrUrl, prefillReviewId, prefillFocus, initialSubjectId, deferQueue, hidden, commandDestination, explanationDestination, onShowActivity, onSyncStatus }: Props) {
   useRenderSpan('queue page render');
   const tabs = useWorkspaceNavigation();
   const repositories = useRepositorySettings();
@@ -1245,7 +1247,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     const previous = visibleHistory.find(entry => entry.id === prefillReviewId);
     const subject = previous?.snapshot?.subject;
     setShowUrl(false);
-    void start(prefillPrUrl, subject, undefined, subject?.scope === 'single', prefillReviewId);
+    void start(prefillPrUrl, subject, undefined, subject?.scope === 'single', prefillReviewId, prefillFocus);
   }, [prefillReviewId, prefillPrUrl, prefs, loading, visibleHistory]);
   const open = async (entry: ReviewHistoryEntry) => {
     try {

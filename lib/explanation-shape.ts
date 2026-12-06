@@ -383,6 +383,43 @@ export function fixedShape(choice: ShapeChoice | undefined, kept?: SavedShapeFie
   return undefined;
 }
 
+/** How an explanation was written: its primary shape (or General), and where that came from. */
+export interface WrittenShape {
+  shape: ShapeChoice;
+  source: ShapeSource | 'earlier';
+}
+export function writtenShape(previous: SavedShapeFields): WrittenShape {
+  const view = readExplanationShape(previous);
+  return { shape: view?.primary ?? 'general', source: view?.source ?? 'earlier' };
+}
+/**
+ * Whether a Shape choice writes the explanation differently from how it was written: another shape or General, or
+ * Detect in place of a shape the reader had set. Detect on a detected explanation, or the same shape again, is no change.
+ */
+export function shapeChoiceChanges(written: WrittenShape, choice: ShapeChoice | undefined): boolean {
+  return choice ? choice !== written.shape : written.source === 'user';
+}
+/**
+ * The shape fields a local Update keeps from the explanation it updates, so it does not detect again. None when the
+ * reader chose a shape (it is used), or when the previous shape was set by the reader and the choice is now Detect:
+ * then the update detects.
+ */
+export function keptUpdateShape(previous: SavedShapeFields, choice: ShapeChoice | undefined): SavedShapeFields | undefined {
+  if (choice || previous.shapeSource === 'user') return undefined;
+  return pickShapeFields(previous);
+}
+
+/**
+ * The shape side of a local Update (src/main.ts): whether it may keep the previous sections, the shape fields it keeps,
+ * and the shapes its writers follow. A Shape choice that writes differently (`shapeChoiceChanges`) rewrites every
+ * section, even when no file changed: sections written with the old recipe never sit under the new label.
+ */
+export function localUpdateShape(previous: SavedShapeFields | undefined, choice: ShapeChoice | undefined) {
+  const rewrite = !!previous && shapeChoiceChanges(writtenShape(previous), choice);
+  const kept = previous ? keptUpdateShape(previous, choice) : undefined;
+  return { reuseSections: !rewrite, kept, preset: fixedShape(choice, kept) };
+}
+
 /** The muted line at the top of an explanation: its shape, any extras, and where they came from. */
 export interface ShapeLine {
   label: string;

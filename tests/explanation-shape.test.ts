@@ -5,6 +5,9 @@ import {
   BASELINE_RECIPE,
   EXPLANATION_SHAPES,
   fixedShape,
+  localUpdateShape,
+  shapeChoiceChanges,
+  writtenShape,
   MAX_SHAPE_OVERRIDES,
   readExplanationShape,
   resolveShapeDetection,
@@ -275,4 +278,53 @@ void test('the shape eval set parses, and the score shows hits and confusions wi
   assert.match(report, /Primary: 1 of 2 right \(1 failed\)\./);
   assert.match(report, /general → refactor: 1/);
   assert.match(report, /Extras: 1 found, 0 missed, 0 not expected\./);
+});
+
+void test('a local Update with Detect detects again when the reader had set the shape; a detected one is kept', () => {
+  const set = shapeFields(userShape('bugfix'));
+  const detect = localUpdateShape(set, undefined);
+  assert.equal(detect.kept, undefined, 'the old user shape is not carried over');
+  assert.equal(detect.preset, undefined, 'the planner detects');
+  assert.equal(detect.reuseSections, false, 'and every section is written again');
+  const detected = shapeFields(resolveShapeDetection([entry('api', 'primary'), entry('ui', 'extra')]));
+  const keep = localUpdateShape(detected, undefined);
+  assert.deepEqual(keep.kept, detected, 'a detected shape is kept as saved, "Detected" and all');
+  assert.deepEqual(keep.preset, { primary: 'api', extras: ['ui'] });
+  assert.equal(keep.reuseSections, true);
+  assert.deepEqual(localUpdateShape({}, undefined), { reuseSections: true, kept: {}, preset: { extras: [] } }, 'one saved before shapes stays General');
+  assert.deepEqual(localUpdateShape(undefined, undefined), { reuseSections: true, kept: undefined, preset: undefined }, 'no update: detect');
+});
+
+void test('changing the shape on a local Update rewrites every section, even with no changed files', () => {
+  const detected = shapeFields(resolveShapeDetection([entry('api', 'primary')]));
+  // The decision reads only the shapes, never the files: with no changed file, src/main.ts plans every hunk again.
+  for (const [previous, choice, reuse, why] of [
+    [detected, 'bugfix', false, 'another shape'],
+    [detected, 'general', false, 'General in place of a shape'],
+    [detected, 'api', true, 'the same shape'],
+    [detected, undefined, true, 'Detect on a detected explanation'],
+    [shapeFields(userShape('ui')), 'ui', true, 'the shape the reader set, again'],
+    [shapeFields(userShape('ui')), undefined, false, 'Detect in place of a shape the reader set'],
+    [shapeFields(resolveShapeDetection([])), 'general', true, 'General on a detected General'],
+    [{ shape: 'small-fix' }, 'bugfix', true, '#691 small-fix is bugfix'],
+    [{}, 'general', true, 'before shapes, General'],
+    [{}, 'data', false, 'before shapes, a shape'],
+  ] as const) {
+    const plan = localUpdateShape(previous, choice);
+    assert.equal(plan.reuseSections, reuse, why);
+    if (choice) assert.deepEqual(plan.preset, userShape(choice), `${why}: the chosen shape is used`);
+  }
+});
+
+void test('the options say "out of date" only when the choice writes differently from how it was written', () => {
+  const detectedApi = writtenShape(shapeFields(resolveShapeDetection([entry('api', 'primary')])));
+  assert.deepEqual(detectedApi, { shape: 'api', source: 'detected' });
+  assert.equal(shapeChoiceChanges(detectedApi, 'api'), false, 'choosing the detected shape changes nothing');
+  assert.equal(shapeChoiceChanges(detectedApi, undefined), false, 'Detect on a detected explanation changes nothing');
+  assert.equal(shapeChoiceChanges(detectedApi, 'ui'), true);
+  const userGeneral = writtenShape(shapeFields(userShape('general')));
+  assert.equal(shapeChoiceChanges(userGeneral, 'general'), false);
+  assert.equal(shapeChoiceChanges(userGeneral, undefined), true, 'Detect in place of a set shape');
+  assert.deepEqual(writtenShape({}), { shape: 'general', source: 'earlier' });
+  assert.equal(shapeChoiceChanges(writtenShape({ shape: 'feature' }), 'general'), false, '#691 feature was General');
 });

@@ -92,6 +92,11 @@ export interface ExplanationSetup {
   updateId?: string;
   /** Local work: the worktree state these files were listed at. Generation refuses a worktree that moved since. */
   localState?: string;
+  /**
+   * For an existing explanation: the shape it was written with (lib/explanation-shape.ts). A Shape choice that differs
+   * makes it out of date, and Generate reads Regenerate.
+   */
+  writtenShape?: import('./explanation-shape').WrittenShape;
 }
 /** GitHub's answer for a setup that came from saved data: a newer setup, or why the scope can't be explained. */
 export interface ExplanationSetupUpdate {

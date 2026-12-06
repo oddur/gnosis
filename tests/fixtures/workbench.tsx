@@ -2,6 +2,7 @@
 import './devtools-hook';
 import { DEFAULT_EXPLANATION_PREFERENCES, explanationFile, normalizeExplanationOptions } from '../../lib/explanation-options';
 import { changedRange } from '../../lib/explanation-noise';
+import { writtenShape } from '../../lib/explanation-shape';
 import { applyConflictStats, emptyConflictStats, markChoice, validChoice } from '../../lib/conflict-stats';
 import type { GenerateReviewRequest } from '../../lib/types';
 import { initializeChecksView } from '../../lib/checks-view';
@@ -1257,7 +1258,7 @@ const mocks = {
     const targets=selected?.length?selected:[members[0]];
     const repository=request.prUrl.startsWith('local:')?request.prUrl.split('#')[0]:targets[0].repo;
     const saved=request.previousReviewId?history.find(entry=>entry.id===request.previousReviewId)?.explanationOptions:undefined;
-    return {title:item?.subject.title??'Local changes',repository,restored:!!saved,options:normalizeExplanationOptions(saved??prefs.repositorySettings?.[repository]?.explanation),files:targets.flatMap(member=>['src/command-queue.ts','src/queue.test.ts','generated/schema.ts','CHANGELOG.md'].map(displayPath=>explanationFile({filename:(targets.length>1?memberPrefix(member):'')+displayPath,status:'modified',additions:4,deletions:1},displayPath,`#${member.number} ${member.title}`)))};
+    return {title:item?.subject.title??'Local changes',repository,restored:!!saved,...(request.previousReviewId===review.reviewId?{writtenShape:writtenShape(review)}:{}),options:normalizeExplanationOptions(saved??prefs.repositorySettings?.[repository]?.explanation),files:targets.flatMap(member=>['src/command-queue.ts','src/queue.test.ts','generated/schema.ts','CHANGELOG.md'].map(displayPath=>explanationFile({filename:(targets.length>1?memberPrefix(member):'')+displayPath,status:'modified',additions:4,deletions:1},displayPath,`#${member.number} ${member.title}`)))};
   },
   startReview: () => {
     fixtureStarted = true;

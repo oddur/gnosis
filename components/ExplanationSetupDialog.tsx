@@ -21,7 +21,7 @@ import { fileExtension } from '../lib/file-kinds';
 import { PROVIDERS } from '../lib/models';
 import { effortLabels } from '../lib/effort';
 import type { GenerateReviewRequest } from '../lib/types';
-import type { ShapeChoice } from '../lib/explanation-shape';
+import { shapeChoiceChanges } from '../lib/explanation-shape';
 
 /** An option the setup focuses when it opens: "Change" on an explanation's shape line focuses Shape. */
 export type ExplanationSetupFocus = 'shape';
@@ -307,10 +307,8 @@ export function ExplanationSetupForm({
   // Explanations whose model the reader chose here (#573), by index, or "common" for the shared options. Only a choice
   // made here is saved by "Remember"; a model that came from saved data is used but not pinned.
   const [modelChosen, setModelChosen] = useState<Set<number | 'common'>>(new Set());
-  // Shape (lib/explanation-shape.ts) belongs to one explanation, so only a single setup offers it. The value it loaded
-  // with is the explanation's own: changing it rewrites the explanation, so Generate reads Regenerate.
+  // Shape (lib/explanation-shape.ts) belongs to one explanation, so only a single setup offers it.
   const shapeId = useId();
-  const [loadedShape, setLoadedShape] = useState<ShapeChoice>();
   const focused = useRef(false);
   useEffect(() => {
     const lifetime = new AbortController();
@@ -350,7 +348,6 @@ export function ExplanationSetupForm({
         loaded = true;
         setSetups(result);
         setCommon(result.at(0)?.options);
-        setLoadedShape(result.at(0)?.options.shape);
         early.forEach(apply);
       }
     })().catch((e: unknown) => {
@@ -400,7 +397,9 @@ export function ExplanationSetupForm({
     );
   }
   const shapeOffered = requests.length === 1;
-  const shapeChanged = shapeOffered && !!requests[0].previousReviewId && !!options && options.shape !== loadedShape;
+  // A choice that writes the explanation differently from how it was written makes it out of date: Generate reads
+  // Regenerate. The same shape, or Detect on a detected explanation, is no change.
+  const shapeChanged = shapeOffered && !!setup?.writtenShape && !!options && shapeChoiceChanges(setup.writtenShape, options.shape);
   // "Change" on the shape line: Shape takes focus once the setup shows, after the dialog's own initial focus.
   useEffect(() => {
     if (focus !== 'shape' || focused.current || !setup || !shapeOffered) return;

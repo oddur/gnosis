@@ -62,6 +62,8 @@ window.electronAPI = {
       title: request.prUrl.endsWith('/2') ? 'Update the reader' : 'Keep worker commands in order',
       repository: 'org/repo',
       restored: params.has('restore'),
+      // `?regenerate`: the explanation was written with UI, set by the reader (lib/explanation-shape.ts).
+      ...(params.has('regenerate') ? { writtenShape: { shape: 'ui' as const, source: 'user' as const } } : {}),
       options: normalizeExplanationOptions(
         params.has('restore')
           ? {
