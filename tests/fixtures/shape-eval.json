@@ -194,13 +194,14 @@
     },
     {
       "id": "conc-go-worker-pool-cancel",
-      "kind": "clear",
+      "kind": "ambiguous",
       "diffPath": "shape-eval/conc-go-worker-pool-cancel.diff",
       "title": "thumbs: stop starting renders after cancel or a fatal error",
       "description": "RenderAll kept feeding images to workers after the request was cancelled, so a cancelled upload of 500 images still rendered all of them. It now uses an errgroup with a limit: a cancelled context or an ErrFatal stops new renders, and images that never started get the context's error.",
       "expectedPrimary": "concurrency",
       "expectedExtras": [],
-      "why": "Changes cancellation and how work is handed to a bounded pool of goroutines."
+      "acceptablePrimary": ["bugfix"],
+      "why": "Changes cancellation and how work is handed to a bounded pool of goroutines. Bugfix is also acceptable: the change fixes a cancellation that was ignored."
     },
     {
       "id": "conc-cs-outbox-background-dispatch",
