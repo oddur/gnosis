@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'child_process';
 import { spawn } from 'cross-spawn';
+import { childProcesses } from '../child-processes';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -153,6 +154,8 @@ export function spawnCliStreaming(opts: StreamingCliOptions): Promise<void> {
       env: withBinDir(opts.binPath, opts.env),
       cwd: opts.cwd,
     });
+    // Quitting stops it (lib/child-processes.ts).
+    childProcesses.trackChild(proc);
     const tag = `[${opts.cliName}]`;
 
     const onAbort = () => {
@@ -249,6 +252,7 @@ export function spawnCliQuick(opts: QuickCliOptions): Promise<string> {
       env: withBinDir(opts.binPath, opts.env),
       cwd: opts.cwd,
     });
+    childProcesses.trackChild(proc);
 
     proc.on('error', (err: NodeJS.ErrnoException) => {
       if (err.code === 'ENOENT') {

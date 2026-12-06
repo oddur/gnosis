@@ -94,6 +94,8 @@ import { normalizeGitHubCacheMB, DEFAULT_GITHUB_CACHE_MB } from '../lib/github-c
 import type { ReviewStateWrite, FileProgressPatch } from '../lib/review-state';
 import { createAppDataStore } from './app-data-store';
 import { createRendererFlush, saveWorkBeforeQuit } from './quit-flush';
+import { createQuitGate, stopForQuit } from './quit-shutdown';
+import { childProcesses } from '../lib/child-processes';
 import { createUpdateController, supportsAutoUpdate, type AppUpdateStatus, type UpdateController, type UpdateMarker } from './update-state';
 import type { MarkPrReadRequest } from '../lib/pr-read-state';
 import { createPrActionsService } from './pr-actions-service';
@@ -943,7 +945,7 @@ const updateMarker: UpdateMarker = {
 async function prepareToQuitForUpdate(): Promise<boolean> {
   if (!confirmQuitDuringGenerations()) return false;
   failActiveGenerations();
-  return saveBeforeQuit();
+  return quitGate.prepare();
 }
 
 function setupAutoUpdater() {
@@ -1198,10 +1200,13 @@ function confirmQuitDuringGenerations(): boolean {
   return true;
 }
 
+/** Generations the quit marked failed; the worker shutdown cancels them once saved work is closed. */
+const generationsToStop: AbortController[] = [];
 /** Marks in-flight generations as failed, because the app is about to quit. */
 function failActiveGenerations() {
-  for (const [id] of activeGenerations) {
+  for (const [id, generation] of activeGenerations) {
     updateHistoryEntry(id, { status: 'failed', error: 'App quit during generation' });
+    if (generation.abortController) generationsToStop.push(generation.abortController);
   }
   activeGenerations.clear();
 }
@@ -1251,18 +1256,49 @@ function saveBeforeQuit(): Promise<boolean> {
   return savingBeforeQuit;
 }
 
+let stoppingBackgroundWork: ReturnType<typeof stopForQuit> | undefined;
+/**
+ * Stops background workers and child processes, once, after saved work is closed (src/quit-shutdown.ts). Each owner
+ * refuses new work and cancels what runs; everything gets 2 seconds in total to exit, and is then ended.
+ */
+function stopBackgroundWork() {
+  stoppingBackgroundWork ??= stopForQuit([
+    {
+      // Their CLI processes are child processes, below: this cancels the work, and they wait for the exits.
+      name: 'AI runs',
+      stop: () => {
+        for (const controller of generationsToStop.splice(0)) controller.abort('App quit');
+        workbench.interrupt();
+        chatRuns.cancelAll();
+        activities.cancelAll();
+      },
+    },
+    { name: 'local work', stop: () => localWork.dispose() },
+    { name: 'conflict preparation', stop: () => { conflictPrecompute.dispose(); return cascadePreviews.dispose(); } },
+    { name: 'conflict check worker', stop: () => conflictChecks.dispose() },
+    { name: 'chat context worker', stop: () => chatContextWorker.dispose() },
+    { name: 'Markdown preview worker', stop: () => markdownReview.dispose() },
+    { name: 'child processes', stop: () => childProcesses.stop(), kill: () => childProcesses.kill() },
+  ]);
+  return stoppingBackgroundWork;
+}
+
+/** Saves first, then stops background work: a worker is never ended while a save it holds is running. */
+async function prepareQuit(): Promise<boolean> {
+  if (!(await saveBeforeQuit())) return false;
+  await stopBackgroundWork();
+  return true;
+}
+const quitGate = createQuitGate({ prepare: prepareQuit, quit: () => app.quit() });
+
 app.on('before-quit', (event) => {
   if (!confirmQuitDuringGenerations()) {
     event.preventDefault();
     return;
   }
   failActiveGenerations();
-  if (!cacheFlushed) {
-    event.preventDefault();
-    void saveBeforeQuit().then((quit) => { if (quit) app.quit(); });
-    return;
-  }
-  destroyTray();
+  quitGate.beforeQuit(event);
+  if (quitGate.isOpen()) destroyTray();
 });
 
 /** The last app window closed. Also runs while the hidden menu bar panel exists, which holds back `window-all-closed`. */
@@ -2541,7 +2577,6 @@ ipcMain.handle('local-work-refresh', (_event, reason: unknown) => {
   return localWork.refresh(reason as import('../lib/local-work').LocalWorkRefreshReason);
 });
 app.on('browser-window-focus', () => void localWork.refresh('focus'));
-app.on('will-quit', () => localWork.dispose());
 // A worktree as a `local` subject (phase 2): only folders main listed as a linked clone's worktree are read.
 const localChanges = createLocalWorkChanges({
   // A commit comparison is read again only for a worktree Local work still lists.
@@ -4974,14 +5009,12 @@ function treeSitterAssets() {
   return { grammars, runtime };
 }
 const conflictChecks = createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets);
-app.on('will-quit', () => conflictChecks.dispose());
 // Tree-sitter definitions for chat's PR-wide context, in their own worker, cached per PR revision.
 const chatContextWorker = createChatContextWorker(path.join(__dirname, 'chat-context-worker.js'), () => {
   const grammars = MAIN_WINDOW_VITE_DEV_SERVER_URL ? path.join(app.getAppPath(), 'src/assets/tree-sitter') : path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/assets/tree-sitter`);
   const runtime = MAIN_WINDOW_VITE_DEV_SERVER_URL ? path.join(app.getAppPath(), 'node_modules/web-tree-sitter/web-tree-sitter.wasm') : path.join(grammars, 'web-tree-sitter.wasm');
   return { grammars, runtime };
 });
-app.on('will-quit', () => chatContextWorker.dispose());
 /** Builds a chat's PR-wide context in the context worker: parsing, ranking and slicing all happen off this thread. */
 async function chatPrContext({ key, ...input }: Omit<ChatContextInput, 'definitions'> & { key: string }) {
   const started = performance.now();
@@ -5108,7 +5141,6 @@ void app.whenReady().then(() => {
   powerMonitor.on('on-battery', () => { conflictPrecompute.power(); cascadePreviews.power(); });
   powerMonitor.on('on-ac', () => { conflictPrecompute.power(); cascadePreviews.power(); });
 });
-app.on('will-quit', () => { conflictPrecompute.dispose(); void cascadePreviews.dispose(); });
 ipcMain.handle('conflict-cascade', (_event, id: unknown, version: unknown, retry: unknown) => {
   if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(version) || Number(version) < 1) return null;
   if (!getResolvedToken() || !cachedLogin) return null;
@@ -6251,11 +6283,13 @@ ipcMain.handle('storage-sizes', async () => {
   const [savedWorkBytes, githubCacheBytes] = await Promise.all([bytes('workbench.sqlite'), bytes('github-cache.sqlite')]);
   return { savedWorkBytes, githubCacheBytes };
 });
-ipcMain.handle('clear-github-cache', () => {
+ipcMain.handle('clear-github-cache', async () => {
   if (activeGenerations.size || activeForegroundChats || workbench.isGenerating() ||
     activities.list().some(task => task.kind !== 'github' && task.status === 'running'))
     throw new Error('Wait for active AI tasks to finish, then clear the cache again.');
   requestGitHubCacheClear(app.getPath('userData'));
+  // `app.exit` skips before-quit, so background work is stopped here.
+  await stopBackgroundWork();
   app.relaunch();
   app.exit(0);
 });
@@ -6346,7 +6380,6 @@ const inspectionPrefetchGuard = (mode: { background?: boolean; predicted?: strin
 ipcMain.handle('commit-comparison', (_event, selection: CommitSelection, raw: unknown = false) => { const mode = inspectionMode(raw); return inspectionPriority(mode, async () => { const client = changesClient(); return classifySnapshot(client, await prCommits.comparison(client, selection, inspectionPrefetchGuard(mode))); }); });
 const markdownReview = createMarkdownReviewService(path.join(__dirname, 'markdown-review-worker.js'));
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
-app.on('will-quit', () => void markdownReview.dispose());
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {
   if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: false });
   const mode = inspectionMode(raw);

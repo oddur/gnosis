@@ -78,6 +78,16 @@ export function createActivityService(now = () => Date.now(), changed: () => voi
           tasks.delete(id);
       return [...tasks.values()].map(({ task }) => ({ ...task, ...(task.steps ? { steps: structuredClone(task.steps) } : {}) }));
     },
+    /** Cancels every active task that can be cancelled, for quitting. One whose cancel throws doesn't stop the rest. */
+    cancelAll() {
+      for (const { task, actions } of tasks.values())
+        if (isActiveTask(task) && actions.cancel)
+          try {
+            actions.cancel();
+          } catch (error) {
+            console.warn(`[activity] Could not cancel ${task.id}:`, error);
+          }
+    },
     /** Remove failed tasks. Active work and other results stay. */
     clearFailed() {
       let removed = false;

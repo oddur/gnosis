@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { childProcesses } from './child-processes';
 import { githubPriority, githubReadSignal } from './github-scheduler';
 import type { PrCommit } from './pr-commits';
 
@@ -88,7 +89,7 @@ function run(
   options: { maxBuffer?: number; timeout?: number; signal?: AbortSignal; lazyFetch?: boolean } = {}
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       'git',
       ['--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', ...args],
       {
@@ -110,6 +111,7 @@ function run(
         reject(Object.assign(new Error(detail || error.message), { code: error.code, killed: error.killed }));
       }
     );
+    childProcesses.trackChild(child);
   });
 }
 const gitText = async (cwd: string, args: string[]) => (await run(cwd, args)).toString('utf8');

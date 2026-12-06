@@ -18,6 +18,10 @@ export function createChatRuns() {
     cancel(owner: number, id: string) {
       runs.get(key(owner, id))?.abort();
     },
+    /** Cancels every run, for quitting. */
+    cancelAll() {
+      for (const controller of runs.values()) controller.abort();
+    },
   };
 }
 
