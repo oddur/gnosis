@@ -102,8 +102,9 @@ void app.whenReady().then(async () => {
       await js(`[...document.querySelectorAll('[data-slot="combobox-content"][data-open] [data-slot="combobox-item"]')].map(e=>e.dataset.value)`),
       ['detect', 'general', 'bugfix', 'refactor', 'performance', 'ui', 'api', 'data', 'dependency', 'mechanical', 'revert', 'concurrency', 'security']
     );
-    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
-    await wait(`document.querySelector('${shape}').getAttribute('aria-expanded')!=='true'`);
+    // Closed by choosing the current value: Escape there would also close the setup dialog.
+    await js(`document.querySelector('[data-slot="combobox-content"][data-open] [data-slot="combobox-item"][data-value="detect"]').click()`);
+    await wait(`document.querySelector('${shape}')?.getAttribute('aria-expanded')==='false'`);
     await js(`window.selectOption('${shape}', 'bugfix')`);
     await wait(`document.querySelector('${shape}').textContent==='Bugfix'`);
     assert.match(await js<string>("document.querySelector('.explanation-shape-description').textContent"), /wrong outcome for a specific input or state/);
