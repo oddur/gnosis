@@ -1078,10 +1078,7 @@ function WholeFile({
         {/* What the proposal is, as a conflict's card names its own: an offer, never something done. */}
         <span data-whole-file-what="">{proposalOffer(proposal)}</span>
       </header>
-      <p>
-        {proposal.note && <>{proposal.note} </>}
-        {note}
-      </p>
+      <p>{note}</p>
       {/* The proposal against the PR's version, with named columns, in the same diff as the conflicts below it. Inside
           this card it is no region of its own: the card names it. */}
       <ConflictResult

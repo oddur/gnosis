@@ -447,6 +447,11 @@ void app.whenReady().then(async () => {
       await js<boolean>(`${block(0)}.getBoundingClientRect().bottom <= document.querySelector('.conflict-scroll').getBoundingClientRect().bottom`),
       'The first conflict’s card fits in a short window'
     );
+    // The one-line key keeps the type check's offer: it shows nowhere else.
+    assert.match(
+      await js<string>(`${guide}.querySelector('[data-conflict-guide-type-check]')?.textContent ?? ''`),
+      /type-check the merge.*It’s off\. Repository settings/
+    );
     await resize(1280, 900);
     await wait(`${guide}?.dataset.conflictGuide==='full' && innerHeight===900`);
     // Narrow, the panel is one line, so the first conflict stays in view; a click opens it.
@@ -2718,9 +2723,10 @@ void app.whenReady().then(async () => {
     })()`);
     await open();
     await wait(`${whole}?.querySelector('p')?.textContent.startsWith('The PR moved orderTotal, and main edited it.')`);
-    assert.match(
+    // The whole text: the proposal's note shows once, as the verdict's lead (lib/conflict-verify.ts verifyWholeFile).
+    assert.equal(
       await js<string>(`${whole}.querySelector('p').textContent`),
-      /The proposal applies the edit at the new place\. .*Call sites in other files were not checked\./
+      'The PR moved orderTotal, and main edited it. The proposal applies the edit at the new place. It parses and keeps every change from both sides. Call sites in other files were not checked.'
     );
     assert.equal(await js(`${whole}.dataset.bucket`), 'check');
     assert.equal(await js("!!document.querySelector('[data-bucket=merged]')"), false, 'Never Merged');
@@ -3555,6 +3561,9 @@ void app.whenReady().then(async () => {
     );
     await wait("document.querySelector('[data-testid=conflict-merged-undo-rate]')?.textContent==='No Merged conflicts yet.'");
     assert.equal(await mergedUndone(), 0);
+
+    waitingOn = 'the ?conflict-fixture page';
+    await auditFixture(win, js, wait);
     console.log(
       'Conflict workspace passed: labelled versions, per-block undo, shortcuts, inline edit, one confirmation, outcome and failure copy, edge screens, stale guard, themes and narrow layout.'
     );
@@ -3565,3 +3574,32 @@ void app.whenReady().then(async () => {
     app.exit(1);
   }
 });
+
+/**
+ * The audit fixture (?conflict-fixture, tests/fixtures/conflict-fixture.ts) still renders every kind of file it stands
+ * for, so a layout audit can rely on it: Merged, Decide, Check, a long file, a whole-file proposal, a rename that needs a
+ * local merge tool and a reviewed file. Its own function: the suite's one closure is already as long as ESLint's type
+ * analysis can follow.
+ */
+async function auditFixture(
+  win: BrowserWindow,
+  js: <T = unknown>(code: string) => Promise<T>,
+  wait: (code: string) => Promise<void>
+) {
+  await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?conflict-fixture`);
+  await wait(
+    "document.querySelector('[data-conflict-summary]')?.textContent==='6 files have conflicts. 1 of 9 conflicts are merged and checked. 7 need you: 1 whole-file proposal to check, 1 to check, 4 to decide, 1 file needs a local merge tool.'"
+  );
+  assert.deepEqual(await js("[...document.querySelectorAll('.conflict-files button')].map(b=>b.textContent)"), [
+    'src/retry/backoff.ts1 to decide1 merged',
+    'src/config/defaults.ts1 to check',
+    'src/server/router.ts3 to decide',
+    'src/billing/invoice.tsWhole file to check',
+    'src/api/client.tsNeeds a local merge tool',
+    'docs/retry.mdReviewed',
+  ]);
+  // The first file's cards render with the diff, after the summary.
+  await wait(
+    "[...document.querySelectorAll('.conflict-block')].map(b=>b.dataset.bucket??b.querySelector('[data-bucket]')?.dataset.bucket).join()==='merged,decide'"
+  );
+}

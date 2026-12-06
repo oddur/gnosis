@@ -194,6 +194,18 @@ export function ConflictNotes({
       Got it
     </Button>
   );
+  // The type check's offer shows nowhere else, so the one-line key keeps it too.
+  const typeCheckOffer = typed && typeCheck === null && (
+    <span data-conflict-guide-type-check="">
+      <Info size={13} aria-hidden="true" />
+      Gnosis can also type-check the merge in your linked clone. It’s off.{' '}
+      {onSettings && (
+        <button type="button" className="conflict-guide-link" onClick={onSettings}>
+          Repository settings
+        </button>
+      )}
+    </span>
+  );
   return (
     <div className="conflict-notes">
       {guideOpen && (
@@ -226,6 +238,7 @@ export function ConflictNotes({
                 </span>
                 : what these mean
               </button>
+              {typeCheckOffer}
               {gotIt}
             </p>
           ) : (
@@ -269,17 +282,7 @@ export function ConflictNotes({
                     All keys
                   </button>
                 </span>
-                {typed && typeCheck === null && (
-                  <span data-conflict-guide-type-check="">
-                    <Info size={13} aria-hidden="true" />
-                    Gnosis can also type-check the merge in your linked clone. It’s off.{' '}
-                    {onSettings && (
-                      <button type="button" className="conflict-guide-link" onClick={onSettings}>
-                        Repository settings
-                      </button>
-                    )}
-                  </span>
-                )}
+                {typeCheckOffer}
               </p>
               <div className="conflict-guide-close">{gotIt}</div>
             </>

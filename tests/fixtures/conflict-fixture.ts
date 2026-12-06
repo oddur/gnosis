@@ -162,7 +162,16 @@ const invoice = (): ConflictFile => {
     text: "import type { Line } from './types';\n\n/** The invoice total, in cents, with tax. */\nexport function invoiceTotal(lines: Line[], taxRate = 0): number {\n  const net = lines.reduce((sum, l) => sum + l.price * l.quantity, 0);\n  return Math.round(net * (1 + taxRate));\n}\n",
     note: 'Main renamed orderTotal to invoiceTotal, and the PR edited it.',
   };
-  return prepared({ ...f, wholeFile }, { merged: false, passed: true, note: MOVED_UNCHECKED });
+  // The note verifyWholeFile (lib/conflict-verify.ts) writes for a moved proposal that passed: the proposal's own note
+  // leads it, so the card shows the note once, from the verdict.
+  return prepared(
+    { ...f, wholeFile },
+    {
+      merged: false,
+      passed: true,
+      note: `${wholeFile.note} The proposal applies the edit at the new place. It parses and keeps every change from both sides. ${MOVED_UNCHECKED}`,
+    }
+  );
 };
 
 const client = (): ConflictFile => ({
