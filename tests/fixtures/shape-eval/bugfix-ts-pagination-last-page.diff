@@ -1,0 +1,48 @@
+diff --git a/src/lib/paginate.ts b/src/lib/paginate.ts
+index 29f4c76..33cfb25 100644
+--- a/src/lib/paginate.ts
++++ b/src/lib/paginate.ts
+@@ -14,17 +14,19 @@ export interface Page<T> {
+   hasMore: boolean;
+ }
+ 
+ export function pageCount(total: number, pageSize: number): number {
+-  return Math.floor(total / pageSize) + 1;
++  if (pageSize <= 0) throw new RangeError(`pageSize must be positive, got ${pageSize}`);
++  return Math.ceil(total / pageSize);
+ }
+ 
+ export function paginate<T>(items: readonly T[], page: number, pageSize: number): Page<T> {
+   const pages = pageCount(items.length, pageSize);
+-  const index = Math.min(Math.max(page, 1), pages) - 1;
++  // An empty list still has one (empty) first page.
++  const index = Math.min(Math.max(page, 1), Math.max(pages, 1)) - 1;
+   const start = index * pageSize;
+   return {
+     items: items.slice(start, start + pageSize),
+     page: index + 1,
+     hasMore: index + 1 < pages,
+   };
+ }
+diff --git a/tests/paginate.test.ts b/tests/paginate.test.ts
+index 2e6696f..4b03af3 100644
+--- a/tests/paginate.test.ts
++++ b/tests/paginate.test.ts
+@@ -22,3 +22,17 @@ describe('paginate', () => {
+     expect(result.items).toEqual([5, 6]);
+   });
++
++  it('reports more pages until the last one', () => {
++    const items = Array.from({ length: 30 }, (_, i) => i);
++    expect(paginate(items, 2, 10).hasMore).toBe(true);
++    expect(paginate(items, 3, 10).hasMore).toBe(false);
++  });
++
++  it('returns an empty first page for an empty list', () => {
++    expect(paginate([], 1, 10)).toEqual({ items: [], page: 1, hasMore: false });
++  });
++
++  it('rejects a page size of zero', () => {
++    expect(() => pageCount(10, 0)).toThrow(RangeError);
++  });
+ });

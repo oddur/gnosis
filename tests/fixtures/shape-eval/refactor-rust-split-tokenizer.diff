@@ -1,0 +1,133 @@
+diff --git a/crates/query-lang/src/lib.rs b/crates/query-lang/src/lib.rs
+index 18d7024..7364a0d 100644
+--- a/crates/query-lang/src/lib.rs
++++ b/crates/query-lang/src/lib.rs
+@@ -1,6 +1,7 @@
+ //! A small filter language: `status:open AND owner:"sam lee"`.
+ mod ast;
+ mod parser;
++mod tokenizer;
+ 
+ pub use ast::{Expr, Field};
+ pub use parser::{parse, ParseError};
+diff --git a/crates/query-lang/src/parser.rs b/crates/query-lang/src/parser.rs
+index ddd9772..5ef4878 100644
+--- a/crates/query-lang/src/parser.rs
++++ b/crates/query-lang/src/parser.rs
+@@ -1,56 +1,6 @@
+ use crate::ast::{Expr, Field};
++use crate::tokenizer::{tokenize, Token};
+ 
+-#[derive(Debug, Clone, PartialEq)]
+-pub(crate) enum Token {
+-    Word(String),
+-    Quoted(String),
+-    Colon,
+-    And,
+-    Or,
+-    LParen,
+-    RParen,
+-}
+-
+-pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, ParseError> {
+-    let mut tokens = Vec::new();
+-    let mut chars = input.char_indices().peekable();
+-    while let Some((at, c)) = chars.next() {
+-        match c {
+-            ' ' | '\t' => {}
+-            ':' => tokens.push(Token::Colon),
+-            '(' => tokens.push(Token::LParen),
+-            ')' => tokens.push(Token::RParen),
+-            '"' => {
+-                let mut text = String::new();
+-                loop {
+-                    match chars.next() {
+-                        Some((_, '"')) => break,
+-                        Some((_, c)) => text.push(c),
+-                        None => return Err(ParseError::UnclosedQuote(at)),
+-                    }
+-                }
+-                tokens.push(Token::Quoted(text));
+-            }
+-            _ => {
+-                let mut word = String::from(c);
+-                while let Some(&(_, next)) = chars.peek() {
+-                    if next.is_whitespace() || matches!(next, ':' | '(' | ')' | '"') {
+-                        break;
+-                    }
+-                    word.push(next);
+-                    chars.next();
+-                }
+-                tokens.push(match word.as_str() {
+-                    "AND" => Token::And,
+-                    "OR" => Token::Or,
+-                    _ => Token::Word(word),
+-                });
+-            }
+-        }
+-    }
+-    Ok(tokens)
+-}
+-
+ #[derive(Debug, PartialEq)]
+ pub enum ParseError {
+     UnclosedQuote(usize),
+diff --git a/crates/query-lang/src/tokenizer.rs b/crates/query-lang/src/tokenizer.rs
+new file mode 100644
+index 0000000..56240f3
+--- /dev/null
++++ b/crates/query-lang/src/tokenizer.rs
+@@ -0,0 +1,53 @@
++//! Splits a filter string into tokens. Moved from parser.rs without changes.
++use crate::parser::ParseError;
++
++#[derive(Debug, Clone, PartialEq)]
++pub(crate) enum Token {
++    Word(String),
++    Quoted(String),
++    Colon,
++    And,
++    Or,
++    LParen,
++    RParen,
++}
++
++pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, ParseError> {
++    let mut tokens = Vec::new();
++    let mut chars = input.char_indices().peekable();
++    while let Some((at, c)) = chars.next() {
++        match c {
++            ' ' | '\t' => {}
++            ':' => tokens.push(Token::Colon),
++            '(' => tokens.push(Token::LParen),
++            ')' => tokens.push(Token::RParen),
++            '"' => {
++                let mut text = String::new();
++                loop {
++                    match chars.next() {
++                        Some((_, '"')) => break,
++                        Some((_, c)) => text.push(c),
++                        None => return Err(ParseError::UnclosedQuote(at)),
++                    }
++                }
++                tokens.push(Token::Quoted(text));
++            }
++            _ => {
++                let mut word = String::from(c);
++                while let Some(&(_, next)) = chars.peek() {
++                    if next.is_whitespace() || matches!(next, ':' | '(' | ')' | '"') {
++                        break;
++                    }
++                    word.push(next);
++                    chars.next();
++                }
++                tokens.push(match word.as_str() {
++                    "AND" => Token::And,
++                    "OR" => Token::Or,
++                    _ => Token::Word(word),
++                });
++            }
++        }
++    }
++    Ok(tokens)
++}

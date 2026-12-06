@@ -1,0 +1,67 @@
+diff --git a/pyproject.toml b/pyproject.toml
+index 8342bae..7c62053 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -41,2 +41,2 @@ line-length = 110
+ [tool.ruff.lint]
+-select = ["E", "F", "I", "B"]
++select = ["E", "F", "I", "B", "UP031", "UP032"]
+diff --git a/scheduler/jobs.py b/scheduler/jobs.py
+index 27bdf5d..f1f9d15 100644
+--- a/scheduler/jobs.py
++++ b/scheduler/jobs.py
+@@ -27,6 +27,6 @@ def run_job(job: Job) -> None:
+-    log.info("starting job %s (attempt %d)" % (job.name, job.attempt))
++    log.info(f"starting job {job.name} (attempt {job.attempt})")
+     try:
+         job.run()
+     except Exception as exc:
+-        log.warning("job %s failed: %s" % (job.name, exc))
++        log.warning(f"job {job.name} failed: {exc}")
+         raise
+@@ -58 +58 @@ def describe(job: Job) -> str:
+-    return "{} every {}s, next at {}".format(job.name, job.interval, job.next_run.isoformat())
++    return f"{job.name} every {job.interval}s, next at {job.next_run.isoformat()}"
+diff --git a/scheduler/cli.py b/scheduler/cli.py
+index e96fef1..3103237 100644
+--- a/scheduler/cli.py
++++ b/scheduler/cli.py
+@@ -15,4 +15,4 @@ def main(argv: list[str] | None = None) -> int:
+     args = parser.parse_args(argv)
+     if args.job not in REGISTRY:
+-        print("unknown job: %s" % args.job, file=sys.stderr)
++        print(f"unknown job: {args.job}", file=sys.stderr)
+         return 2
+@@ -33,2 +33,2 @@ def list_jobs() -> None:
+     for name, job in sorted(REGISTRY.items()):
+-        print("%-24s %s" % (name, describe(job)))
++        print(f"{name:<24} {describe(job)}")
+diff --git a/scheduler/store.py b/scheduler/store.py
+index 03201de..065b738 100644
+--- a/scheduler/store.py
++++ b/scheduler/store.py
+@@ -19,7 +19,7 @@ class JobStore:
+     def path_for(self, name: str) -> Path:
+-        return self.root / ("%s.json" % name)
++        return self.root / f"{name}.json"
+ 
+     def save(self, job: Job) -> None:
+         tmp = self.path_for(job.name).with_suffix(".tmp")
+         tmp.write_text(json.dumps(job.to_dict()))
+         tmp.replace(self.path_for(job.name))
+@@ -44 +44 @@ class JobStore:
+-            raise KeyError("no stored job named %r" % name)
++            raise KeyError(f"no stored job named {name!r}")
+diff --git a/scheduler/report.py b/scheduler/report.py
+index 8938540..4b0d506 100644
+--- a/scheduler/report.py
++++ b/scheduler/report.py
+@@ -12 +12 @@ def summary_line(stats: Stats) -> str:
+-    return "%d ok, %d failed, %.1f%% success" % (stats.ok, stats.failed, stats.rate * 100)
++    return f"{stats.ok} ok, {stats.failed} failed, {stats.rate * 100:.1f}% success"
+@@ -21,3 +21,3 @@ def table(rows: list[Row]) -> str:
+-    lines = ["%-20s %8s" % ("job", "runs")]
+-    lines += ["%-20s %8d" % (row.name, row.runs) for row in rows]
++    lines = [f"{'job':<20} {'runs':>8}"]
++    lines += [f"{row.name:<20} {row.runs:>8d}" for row in rows]
+     return "\n".join(lines)

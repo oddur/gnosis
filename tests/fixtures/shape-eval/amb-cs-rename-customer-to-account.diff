@@ -1,0 +1,87 @@
+diff --git a/src/Billing/Invoices/Invoice.cs b/src/Billing/Invoices/Invoice.cs
+index f7ce00d..854f8be 100644
+--- a/src/Billing/Invoices/Invoice.cs
++++ b/src/Billing/Invoices/Invoice.cs
+@@ -8,3 +8,5 @@ public sealed class Invoice
+     public Guid Id { get; init; }
+-    public Guid CustomerId { get; init; }
++    // The JSON name stays "customerId": stored invoice documents and the public API still use it.
++    [JsonPropertyName("customerId")]
++    public Guid AccountId { get; init; }
+     public decimal Total { get; set; }
+diff --git a/src/Billing/Invoices/InvoiceService.cs b/src/Billing/Invoices/InvoiceService.cs
+index 50a001d..5dce691 100644
+--- a/src/Billing/Invoices/InvoiceService.cs
++++ b/src/Billing/Invoices/InvoiceService.cs
+@@ -21,9 +21,9 @@ public sealed class InvoiceService(IInvoiceStore store, IClock clock)
+-    public async Task<Invoice> CreateAsync(Guid customerId, IReadOnlyList<InvoiceLine> lines, CancellationToken ct)
++    public async Task<Invoice> CreateAsync(Guid accountId, IReadOnlyList<InvoiceLine> lines, CancellationToken ct)
+     {
+-        var invoice = new Invoice { Id = Guid.NewGuid(), CustomerId = customerId, Total = lines.Sum(l => l.Amount) };
++        var invoice = new Invoice { Id = Guid.NewGuid(), AccountId = accountId, Total = lines.Sum(l => l.Amount) };
+         await store.SaveAsync(invoice, ct);
+         return invoice;
+     }
+ 
+-    public Task<IReadOnlyList<Invoice>> ListForCustomerAsync(Guid customerId, CancellationToken ct) =>
+-        store.ListAsync(invoice => invoice.CustomerId == customerId, ct);
++    public Task<IReadOnlyList<Invoice>> ListForAccountAsync(Guid accountId, CancellationToken ct) =>
++        store.ListAsync(invoice => invoice.AccountId == accountId, ct);
+diff --git a/src/Billing/Invoices/InvoiceEndpoints.cs b/src/Billing/Invoices/InvoiceEndpoints.cs
+index 0dd135f..c6bfc84 100644
+--- a/src/Billing/Invoices/InvoiceEndpoints.cs
++++ b/src/Billing/Invoices/InvoiceEndpoints.cs
+@@ -13,2 +13,2 @@ public static class InvoiceEndpoints
+         group.MapGet("/customers/{customerId:guid}/invoices", (Guid customerId, InvoiceService invoices, CancellationToken ct) =>
+-            invoices.ListForCustomerAsync(customerId, ct));
++            invoices.ListForAccountAsync(customerId, ct));
+diff --git a/src/Billing/Payments/PaymentReconciler.cs b/src/Billing/Payments/PaymentReconciler.cs
+index 9eae79f..03b9cbb 100644
+--- a/src/Billing/Payments/PaymentReconciler.cs
++++ b/src/Billing/Payments/PaymentReconciler.cs
+@@ -37,7 +37,7 @@ public sealed class PaymentReconciler(InvoiceService invoices, ILogger<PaymentReconciler> log)
+-        var open = await invoices.ListForCustomerAsync(payment.CustomerId, ct);
++        var open = await invoices.ListForAccountAsync(payment.AccountId, ct);
+         var match = open.FirstOrDefault(invoice => invoice.Total == payment.Amount && !invoice.IsPaid);
+         if (match is null)
+         {
+-            log.LogInformation("No open invoice for customer {CustomerId} matches payment {PaymentId}", payment.CustomerId, payment.Id);
++            log.LogInformation("No open invoice for account {AccountId} matches payment {PaymentId}", payment.AccountId, payment.Id);
+             return;
+         }
+diff --git a/src/Billing/Payments/Payment.cs b/src/Billing/Payments/Payment.cs
+index 43c25e9..fc6fc33 100644
+--- a/src/Billing/Payments/Payment.cs
++++ b/src/Billing/Payments/Payment.cs
+@@ -6,4 +6,4 @@ public sealed record Payment(
+     Guid Id,
+-    Guid CustomerId,
++    Guid AccountId,
+     decimal Amount,
+     DateTimeOffset ReceivedAt);
+diff --git a/tests/Billing.Tests/InvoiceServiceTests.cs b/tests/Billing.Tests/InvoiceServiceTests.cs
+index f7636c1..c87b9fc 100644
+--- a/tests/Billing.Tests/InvoiceServiceTests.cs
++++ b/tests/Billing.Tests/InvoiceServiceTests.cs
+@@ -19,5 +19,12 @@ public class InvoiceServiceTests
+-        var invoice = await service.CreateAsync(customerId: AccountA, [Line(10m), Line(5m)], default);
++        var invoice = await service.CreateAsync(accountId: AccountA, [Line(10m), Line(5m)], default);
+ 
+-        Assert.Equal(AccountA, invoice.CustomerId);
++        Assert.Equal(AccountA, invoice.AccountId);
+         Assert.Equal(15m, invoice.Total);
+     }
++
++    [Fact]
++    public void Serialized_invoice_keeps_the_customerId_field()
++    {
++        var json = JsonSerializer.Serialize(new Invoice { Id = Guid.Empty, AccountId = AccountA, Total = 1m });
++        Assert.Contains("\"customerId\"", json);
++    }
+diff --git a/tests/Billing.Tests/PaymentReconcilerTests.cs b/tests/Billing.Tests/PaymentReconcilerTests.cs
+index 22aa246..6dbc668 100644
+--- a/tests/Billing.Tests/PaymentReconcilerTests.cs
++++ b/tests/Billing.Tests/PaymentReconcilerTests.cs
+@@ -24 +24 @@ public class PaymentReconcilerTests
+-        var payment = new Payment(Guid.NewGuid(), CustomerId: AccountA, Amount: 15m, ReceivedAt: Now);
++        var payment = new Payment(Guid.NewGuid(), AccountId: AccountA, Amount: 15m, ReceivedAt: Now);

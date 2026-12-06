@@ -1,0 +1,76 @@
+diff --git a/crates/terrain/src/mesher.rs b/crates/terrain/src/mesher.rs
+index aa36f66..717c576 100644
+--- a/crates/terrain/src/mesher.rs
++++ b/crates/terrain/src/mesher.rs
+@@ -22,23 +22,34 @@ pub struct ChunkMesh {
+     pub indices: Vec<u32>,
+ }
+ 
+-pub struct Mesher;
++/// Builds chunk meshes. Keeps its scratch buffers between chunks, so meshing a chunk no
++/// longer allocates once the buffers have grown to the largest chunk seen.
++#[derive(Default)]
++pub struct Mesher {
++    vertices: Vec<Vertex>,
++    indices: Vec<u32>,
++    visible: Vec<bool>,
++}
+ 
+ impl Mesher {
+-    pub fn build(&self, chunk: &Chunk) -> ChunkMesh {
+-        let mut vertices = Vec::new();
+-        let mut indices = Vec::new();
+-        let visible: Vec<bool> = chunk.cells().map(|cell| cell.is_solid() && chunk.has_open_face(cell)).collect();
++    pub fn build(&mut self, chunk: &Chunk, out: &mut ChunkMesh) {
++        self.vertices.clear();
++        self.indices.clear();
++        self.visible.clear();
++        self.visible.extend(chunk.cells().map(|cell| cell.is_solid() && chunk.has_open_face(cell)));
+         for (index, cell) in chunk.cells().enumerate() {
+-            if !visible[index] {
++            if !self.visible[index] {
+                 continue;
+             }
+             for face in cell.open_faces(chunk) {
+-                let base = vertices.len() as u32;
+-                vertices.extend(face.corners().map(|corner| Vertex::new(corner, face.normal(), cell.material())));
+-                indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
++                let base = self.vertices.len() as u32;
++                self.vertices.extend(face.corners().map(|corner| Vertex::new(corner, face.normal(), cell.material())));
++                self.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+             }
+         }
+-        ChunkMesh { vertices, indices }
++        out.vertices.clear();
++        out.vertices.extend_from_slice(&self.vertices);
++        out.indices.clear();
++        out.indices.extend_from_slice(&self.indices);
+     }
+ }
+diff --git a/crates/terrain/src/streaming.rs b/crates/terrain/src/streaming.rs
+index ed7e7c8..203826a 100644
+--- a/crates/terrain/src/streaming.rs
++++ b/crates/terrain/src/streaming.rs
+@@ -58,7 +58,9 @@ impl ChunkStreamer {
+     fn remesh_dirty(&mut self) {
++        let mut mesher = std::mem::take(&mut self.mesher);
+         for coord in self.dirty.drain() {
+             let Some(chunk) = self.chunks.get(&coord) else { continue };
+-            let mesh = Mesher.build(chunk);
+-            self.meshes.insert(coord, mesh);
++            let mesh = self.meshes.entry(coord).or_default();
++            mesher.build(chunk, mesh);
+         }
++        self.mesher = mesher;
+     }
+diff --git a/crates/terrain/benches/mesher.rs b/crates/terrain/benches/mesher.rs
+index ed287b2..8c6c46a 100644
+--- a/crates/terrain/benches/mesher.rs
++++ b/crates/terrain/benches/mesher.rs
+@@ -9,3 +9,5 @@ fn bench_mesher(c: &mut Criterion) {
+     let chunk = Chunk::generate(Seed(7), ChunkCoord::ORIGIN);
+-    c.bench_function("mesh 32^3 chunk", |b| b.iter(|| Mesher.build(black_box(&chunk))));
++    let mut mesher = Mesher::default();
++    let mut mesh = ChunkMesh::default();
++    c.bench_function("mesh 32^3 chunk", |b| b.iter(|| mesher.build(black_box(&chunk), &mut mesh)));
+ }

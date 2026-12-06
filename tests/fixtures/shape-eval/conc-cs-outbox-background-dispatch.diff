@@ -1,0 +1,84 @@
+diff --git a/src/Ledger.Core/Outbox/OutboxDispatcher.cs b/src/Ledger.Core/Outbox/OutboxDispatcher.cs
+index 838a8c7..974648e 100644
+--- a/src/Ledger.Core/Outbox/OutboxDispatcher.cs
++++ b/src/Ledger.Core/Outbox/OutboxDispatcher.cs
+@@ -1,14 +1,55 @@
++using System.Threading.Channels;
++
+ namespace Ledger.Core.Outbox;
+ 
+-public sealed class OutboxDispatcher(IOutboxStore store, IMessageBus bus, ILogger<OutboxDispatcher> log)
++/// <summary>
++/// Sends outbox messages to the bus from a background loop. Committing a transaction only
++/// signals the loop; it no longer waits for the bus. Messages for the same stream are sent
++/// in order, one at a time; different streams are sent in parallel, up to MaxParallel.
++/// </summary>
++public sealed class OutboxDispatcher(IOutboxStore store, IMessageBus bus, ILogger<OutboxDispatcher> log)
++    : BackgroundService
+ {
+-    public async Task DispatchAfterCommitAsync(CancellationToken cancellationToken)
++    private const int MaxParallel = 8;
++    private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(
++        new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
++
++    /// <summary>Called after a commit that wrote outbox rows. Never blocks.</summary>
++    public void Signal() => _wake.Writer.TryWrite(true);
++
++    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+     {
+-        var pending = await store.ReadPendingAsync(limit: 100, cancellationToken);
+-        foreach (var message in pending)
++        while (!stoppingToken.IsCancellationRequested)
+         {
+-            await bus.PublishAsync(message, cancellationToken);
+-            await store.MarkSentAsync(message.Id, cancellationToken);
++            var pending = await store.ReadPendingAsync(limit: 500, stoppingToken);
++            var streams = pending.GroupBy(message => message.StreamId);
++            await Parallel.ForEachAsync(
++                streams,
++                new ParallelOptions { MaxDegreeOfParallelism = MaxParallel, CancellationToken = stoppingToken },
++                async (stream, ct) =>
++                {
++                    foreach (var message in stream.OrderBy(message => message.Sequence))
++                    {
++                        try
++                        {
++                            await bus.PublishAsync(message, ct);
++                            await store.MarkSentAsync(message.Id, ct);
++                        }
++                        catch (Exception ex) when (ex is not OperationCanceledException)
++                        {
++                            // Stop this stream so later messages are not sent before this one; the next pass retries it.
++                            log.LogWarning(ex, "Outbox message {Id} on stream {Stream} not sent", message.Id, message.StreamId);
++                            break;
++                        }
++                    }
++                });
++            if (pending.Count < 500)
++            {
++                using var poll = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
++                poll.CancelAfter(TimeSpan.FromSeconds(5));
++                try { await _wake.Reader.ReadAsync(poll.Token); }
++                catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested) { }
++            }
+         }
+     }
+ }
+diff --git a/src/Ledger.Core/Accounts/TransferHandler.cs b/src/Ledger.Core/Accounts/TransferHandler.cs
+index 2a0dcb6..231c80b 100644
+--- a/src/Ledger.Core/Accounts/TransferHandler.cs
++++ b/src/Ledger.Core/Accounts/TransferHandler.cs
+@@ -33,4 +33,4 @@ public sealed class TransferHandler(LedgerDbContext db, OutboxDispatcher outbox)
+         await db.SaveChangesAsync(cancellationToken);
+         await transaction.CommitAsync(cancellationToken);
+-        await outbox.DispatchAfterCommitAsync(cancellationToken);
++        outbox.Signal();
+         return Result.Ok(transfer.Id);
+diff --git a/src/Ledger.Api/Program.cs b/src/Ledger.Api/Program.cs
+index ec1e7c6..bfb3654 100644
+--- a/src/Ledger.Api/Program.cs
++++ b/src/Ledger.Api/Program.cs
+@@ -19 +19,2 @@ builder.Services.AddDbContext<LedgerDbContext>(options => options.UseNpgsql(conne
+-builder.Services.AddScoped<OutboxDispatcher>();
++builder.Services.AddSingleton<OutboxDispatcher>();
++builder.Services.AddHostedService(provider => provider.GetRequiredService<OutboxDispatcher>());

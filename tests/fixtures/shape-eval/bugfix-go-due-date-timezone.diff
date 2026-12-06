@@ -1,0 +1,49 @@
+diff --git a/internal/billing/due.go b/internal/billing/due.go
+index ceac5fb..215cc80 100644
+--- a/internal/billing/due.go
++++ b/internal/billing/due.go
+@@ -9,11 +9,14 @@ import (
+ // DueDate returns the date an invoice issued at issuedAt is due, netDays calendar days later,
+ // at the end of that day in the account's time zone.
+ func DueDate(issuedAt time.Time, netDays int, loc *time.Location) time.Time {
+-	day := issuedAt.AddDate(0, 0, netDays)
+-	return time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 0, loc)
++	// Count the days in the account's zone: an invoice issued at 23:30 UTC on the 31st is
++	// already the 1st in UTC+2, and must not lose a day.
++	local := issuedAt.In(loc)
++	day := local.AddDate(0, 0, netDays)
++	return time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 0, loc)
+ }
+ 
+ // IsOverdue reports whether an invoice is overdue at now.
+ func IsOverdue(due, now time.Time) bool {
+-	return now.After(due) || now.Equal(due)
++	return now.After(due)
+ }
+diff --git a/internal/billing/due_test.go b/internal/billing/due_test.go
+index 08bf592..6e1e32f 100644
+--- a/internal/billing/due_test.go
++++ b/internal/billing/due_test.go
+@@ -31,2 +31,22 @@ func TestDueDateNet30(t *testing.T) {
+ 	}
+ }
++
++func TestDueDateCountsDaysInTheAccountZone(t *testing.T) {
++	athens, err := time.LoadLocation("Europe/Athens")
++	if err != nil {
++		t.Skip("no tz database")
++	}
++	issued := time.Date(2025, time.January, 31, 23, 30, 0, 0, time.UTC) // Feb 1st, 01:30 in Athens
++	got := DueDate(issued, 14, athens)
++	want := time.Date(2025, time.February, 15, 23, 59, 59, 0, athens)
++	if !got.Equal(want) {
++		t.Fatalf("DueDate = %v, want %v", got, want)
++	}
++}
++
++func TestNotOverdueAtTheDueInstant(t *testing.T) {
++	due := time.Date(2025, time.March, 3, 23, 59, 59, 0, time.UTC)
++	if IsOverdue(due, due) {
++		t.Fatal("an invoice is not overdue at its due instant")
++	}
++}

@@ -1,0 +1,86 @@
+diff --git a/app/api/exports.py b/app/api/exports.py
+index bd68fa1..0f53298 100644
+--- a/app/api/exports.py
++++ b/app/api/exports.py
+@@ -7,24 +7,24 @@ from sqlalchemy.orm import Session
+ 
++from app.api.access import get_project_for
+ from app.db import get_db
+ from app.exports import enqueue_export, get_export_job
+-from app.models import Project
+ from app.users import User, current_user
+ 
+ router = APIRouter(prefix="/projects/{project_id}/exports")
+ 
+ 
+ @router.post("", status_code=202)
+ def start_export(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+-    project = db.get(Project, project_id)
+-    if project is None:
+-        raise HTTPException(404)
++    project = get_project_for(db, user, project_id, need="export")
+     job = enqueue_export(project, requested_by=user.id)
+     return {"job_id": job.id}
+ 
+ 
+ @router.get("/{job_id}")
+ def export_status(project_id: int, job_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+-    job = get_export_job(job_id)
+-    if job is None:
++    get_project_for(db, user, project_id, need="read")
++    job = get_export_job(job_id)
++    # A job id from another project gets the same answer as an unknown one.
++    if job is None or job.project_id != project_id:
+         raise HTTPException(404)
+     return {"state": job.state, "download_url": job.download_url}
+diff --git a/app/api/access.py b/app/api/access.py
+new file mode 100644
+index 0000000..a6780cd
+--- /dev/null
++++ b/app/api/access.py
+@@ -0,0 +1,24 @@
++from fastapi import HTTPException
++from sqlalchemy.orm import Session
++
++from app.models import Membership, Project, User
++
++ROLE_CAN = {
++    "viewer": {"read"},
++    "editor": {"read", "write"},
++    "admin": {"read", "write", "export"},
++}
++
++
++def get_project_for(db: Session, user: User, project_id: int, need: str) -> Project:
++    """The project, when the user is a member with a role that allows `need`.
++
++    Raises 404, not 403, when the user is not a member, so a project's existence is not revealed
++    to other workspaces.
++    """
++    membership = db.get(Membership, (project_id, user.id))
++    if membership is None:
++        raise HTTPException(404)
++    if need not in ROLE_CAN.get(membership.role, set()):
++        raise HTTPException(403)
++    return membership.project
+diff --git a/tests/api/test_exports.py b/tests/api/test_exports.py
+index 5fb44a8..e13469c 100644
+--- a/tests/api/test_exports.py
++++ b/tests/api/test_exports.py
+@@ -30 +30,16 @@ def test_start_export(client, project, admin):
+     assert response.status_code == 202
++
++
++def test_export_of_another_workspaces_project_is_not_found(client, other_project, admin):
++    response = client.post(f"/projects/{other_project.id}/exports", headers=admin.headers)
++    assert response.status_code == 404
++
++
++def test_viewer_cannot_export(client, project, viewer):
++    response = client.post(f"/projects/{project.id}/exports", headers=viewer.headers)
++    assert response.status_code == 403
++
++
++def test_job_status_from_another_project_is_not_found(client, project, other_project_job, admin):
++    response = client.get(f"/projects/{project.id}/exports/{other_project_job.id}", headers=admin.headers)
++    assert response.status_code == 404

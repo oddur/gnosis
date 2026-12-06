@@ -1,0 +1,80 @@
+diff --git a/reminders/recurrence.py b/reminders/recurrence.py
+index 6bf1997..61e7afb 100644
+--- a/reminders/recurrence.py
++++ b/reminders/recurrence.py
+@@ -1,27 +1,43 @@
+ from dataclasses import dataclass
+ from datetime import date, timedelta
+ from enum import Enum
+ 
+ 
+ class Repeat(Enum):
+     NONE = "none"
+     DAILY = "daily"
+     MONTHLY = "monthly"
++    WEEKLY = "weekly"
+ 
+ 
+ @dataclass(frozen=True)
+ class Rule:
+     repeat: Repeat
+     interval: int = 1
++    # For WEEKLY: the weekdays it repeats on, Monday = 0. Empty means the start date's weekday.
++    weekdays: tuple[int, ...] = ()
+ 
+ 
+ def next_occurrence(rule: Rule, start: date, after: date) -> date | None:
+     """The first occurrence of the rule strictly after `after`, or None when it does not repeat."""
+     if rule.repeat is Repeat.NONE:
+         return start if start > after else None
+     if rule.repeat is Repeat.DAILY:
+         if start > after:
+             return start
+         steps = (after - start).days // rule.interval + 1
+         return start + timedelta(days=steps * rule.interval)
++    if rule.repeat is Repeat.WEEKLY:
++        return _next_weekly(rule, start, after)
+     return _next_monthly(rule, start, after)
++
++
++def _next_weekly(rule: Rule, start: date, after: date) -> date:
++    weekdays = sorted(set(rule.weekdays)) or [start.weekday()]
++    week_start = start - timedelta(days=start.weekday())
++    day = max(start, after + timedelta(days=1))
++    while True:
++        weeks_since_start = (day - week_start).days // 7
++        if weeks_since_start % rule.interval == 0 and day.weekday() in weekdays:
++            return day
++        day += timedelta(days=1)
+diff --git a/reminders/forms.py b/reminders/forms.py
+index d0ce9c0..2fba7ea 100644
+--- a/reminders/forms.py
++++ b/reminders/forms.py
+@@ -18,7 +18,9 @@ class ReminderForm(Form):
+     repeat = ChoiceField(
+         choices=[
+             ("none", "Does not repeat"),
+             ("daily", "Every day"),
++            ("weekly", "Every week"),
+             ("monthly", "Every month"),
+         ]
+     )
++    weekdays = MultipleChoiceField(choices=WEEKDAY_CHOICES, required=False)
+diff --git a/tests/test_recurrence.py b/tests/test_recurrence.py
+index 2b76394..36577a0 100644
+--- a/tests/test_recurrence.py
++++ b/tests/test_recurrence.py
+@@ -33 +33,13 @@ def test_monthly_on_the_31st_skips_short_months():
+     assert next_occurrence(rule, date(2025, 1, 31), date(2025, 1, 31)) == date(2025, 3, 31)
++
++
++def test_weekly_on_the_start_weekday():
++    rule = Rule(Repeat.WEEKLY)
++    assert next_occurrence(rule, date(2025, 3, 3), date(2025, 3, 3)) == date(2025, 3, 10)
++
++
++def test_weekly_on_two_days_every_other_week():
++    rule = Rule(Repeat.WEEKLY, interval=2, weekdays=(0, 3))  # Mon and Thu
++    start = date(2025, 3, 3)  # a Monday
++    assert next_occurrence(rule, start, start) == date(2025, 3, 6)
++    assert next_occurrence(rule, start, date(2025, 3, 6)) == date(2025, 3, 17)

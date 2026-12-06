@@ -1,0 +1,89 @@
+diff --git a/crates/brewery/src/batch.rs b/crates/brewery/src/batch.rs
+index caee3e1..70dd632 100644
+--- a/crates/brewery/src/batch.rs
++++ b/crates/brewery/src/batch.rs
+@@ -6,9 +6,53 @@ pub struct Batch {
+     pub recipe: Recipe,
+     pub started_at: SimTime,
++    pub stage: BatchStage,
++    /// Progress toward the next stage, in sim hours at ideal temperature and yeast health.
++    pub progress_hours: f32,
+ }
+ 
++#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++pub enum BatchStage {
++    Mashed,
++    Fermenting,
++    Conditioning,
++    Ready,
++    Spoiled,
++}
++
++impl BatchStage {
++    fn next(self) -> Self {
++        match self {
++            Self::Mashed => Self::Fermenting,
++            Self::Fermenting => Self::Conditioning,
++            Self::Conditioning => Self::Ready,
++            Self::Ready | Self::Spoiled => Self::Spoiled,
++        }
++    }
++}
++
+ impl Batch {
+     pub fn new(recipe: Recipe, now: SimTime) -> Self {
+-        Self { recipe, started_at: now }
++        Self { recipe, started_at: now, stage: BatchStage::Mashed, progress_hours: 0.0 }
++    }
++
++    /// Advances the batch by `hours`. A batch away from its ideal temperature, or with weak
++    /// yeast, progresses more slowly: at half yeast health it takes twice as long. A ready
++    /// batch that is not bottled spoils after its recipe's `ready_hours`.
++    pub fn advance(&mut self, hours: f32, temperature_fit: f32, yeast_health: f32) {
++        if self.stage == BatchStage::Spoiled {
++            return;
++        }
++        let rate = temperature_fit.clamp(0.0, 1.0) * yeast_health.clamp(0.2, 1.0);
++        let rate = if self.stage == BatchStage::Ready { 1.0 } else { rate };
++        self.progress_hours += hours * rate;
++        let needed = self.recipe.stage_hours(self.stage);
++        if self.progress_hours >= needed {
++            self.progress_hours -= needed;
++            self.stage = self.stage.next();
++        }
++    }
++
++    pub fn bottleable(&self) -> bool {
++        self.stage == BatchStage::Ready
+     }
+ }
+diff --git a/crates/brewery/src/recipe.rs b/crates/brewery/src/recipe.rs
+index 34e6788..3947356 100644
+--- a/crates/brewery/src/recipe.rs
++++ b/crates/brewery/src/recipe.rs
+@@ -1,2 +1,4 @@
++use crate::batch::BatchStage;
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+ pub enum Recipe {
+@@ -14,4 +16,20 @@ impl Recipe {
+             Self::Stout => "Stout",
+         }
+     }
++
++    /// Hours at ideal conditions that a batch spends in `stage`; a ready batch spoils after its value.
++    pub fn stage_hours(self, stage: BatchStage) -> f32 {
++        let (mashed, fermenting, conditioning, ready) = match self {
++            Self::PaleAle => (4.0, 96.0, 72.0, 240.0),
++            Self::Lager => (4.0, 168.0, 336.0, 480.0),
++            Self::Stout => (5.0, 120.0, 96.0, 300.0),
++        };
++        match stage {
++            BatchStage::Mashed => mashed,
++            BatchStage::Fermenting => fermenting,
++            BatchStage::Conditioning => conditioning,
++            BatchStage::Ready => ready,
++            BatchStage::Spoiled => f32::INFINITY,
++        }
++    }
+ }

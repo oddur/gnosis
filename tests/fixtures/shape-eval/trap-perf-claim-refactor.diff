@@ -1,0 +1,79 @@
+diff --git a/web/src/board/Board.tsx b/web/src/board/Board.tsx
+index 9c27c73..7a1c932 100644
+--- a/web/src/board/Board.tsx
++++ b/web/src/board/Board.tsx
+@@ -1,17 +1,10 @@
+ import { useMemo } from 'react';
+ import type { Card, Column } from './types';
++import { groupCardsByColumn } from './board-model';
+ import { ColumnView } from './ColumnView';
+ 
+ export function Board({ columns, cards }: { columns: Column[]; cards: Card[] }) {
+-  const byColumn = useMemo(() => {
+-    const map = new Map<string, Card[]>();
+-    for (const column of columns) map.set(column.id, []);
+-    for (const card of cards) map.get(card.columnId)?.push(card);
+-    for (const list of map.values()) {
+-      list.sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
+-    }
+-    return map;
+-  }, [columns, cards]);
++  const byColumn = useMemo(() => groupCardsByColumn(columns, cards), [columns, cards]);
+   return (
+     <div className="board">
+       {columns.map((column) => (
+diff --git a/web/src/board/board-model.ts b/web/src/board/board-model.ts
+new file mode 100644
+index 0000000..0af6aa6
+--- /dev/null
++++ b/web/src/board/board-model.ts
+@@ -0,0 +1,15 @@
++import type { Card, Column } from './types';
++
++/** Cards in the board's order: by position, then oldest first. */
++export function sortCards(list: Card[]): Card[] {
++  return list.sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
++}
++
++/** Every column's cards, sorted. A card whose column is not on the board is left out. */
++export function groupCardsByColumn(columns: Column[], cards: Card[]): Map<string, Card[]> {
++  const map = new Map<string, Card[]>();
++  for (const column of columns) map.set(column.id, []);
++  for (const card of cards) map.get(card.columnId)?.push(card);
++  for (const list of map.values()) sortCards(list);
++  return map;
++}
+diff --git a/web/src/board/ColumnView.tsx b/web/src/board/ColumnView.tsx
+index 91338d2..292aabf 100644
+--- a/web/src/board/ColumnView.tsx
++++ b/web/src/board/ColumnView.tsx
+@@ -4,3 +4,8 @@ import { CardView } from './CardView';
+-export function ColumnView({ column, cards }: { column: Column; cards: Card[] }) {
++interface ColumnViewProps {
++  column: Column;
++  cards: Card[];
++}
++
++export function ColumnView({ column, cards }: ColumnViewProps) {
+   return (
+     <section className="column" aria-label={column.name}>
+diff --git a/web/src/board/board-model.test.ts b/web/src/board/board-model.test.ts
+new file mode 100644
+index 0000000..c34090e
+--- /dev/null
++++ b/web/src/board/board-model.test.ts
+@@ -0,0 +1,14 @@
++import { expect, it } from 'vitest';
++import { groupCardsByColumn } from './board-model';
++
++const card = (id: string, columnId: string, position: number, createdAt = '2025-01-01') => ({ id, columnId, position, createdAt, title: id });
++
++it('groups and orders cards per column', () => {
++  const map = groupCardsByColumn(
++    [{ id: 'todo', name: 'To do' }, { id: 'done', name: 'Done' }],
++    [card('b', 'todo', 2), card('a', 'todo', 1), card('c', 'done', 1), card('x', 'gone', 1)]
++  );
++  expect(map.get('todo')?.map((c) => c.id)).toEqual(['a', 'b']);
++  expect(map.get('done')?.map((c) => c.id)).toEqual(['c']);
++  expect([...map.keys()]).toEqual(['todo', 'done']);
++});
