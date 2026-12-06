@@ -83,6 +83,12 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${focused}?.checked`), false, 'Focused sections shows in the dialog, off by default');
     await js(`${focused}.click()`);
     await wait(`${focused}.checked===true`);
+    // Cross-check text (lib/narrative-review.ts): off by default; its copy names the extra model call per section.
+    const crossCheck = "document.querySelector('.explanation-setup-dialog .explanation-cross-check-setting input')";
+    assert.equal(await js(`${crossCheck}?.checked`), false, 'Cross-check is off by default');
+    assert.match(await js<string>(`${crossCheck}.closest('label').textContent`), /one\s+extra model call per section/);
+    await js(`${crossCheck}.click()`);
+    await wait(`${crossCheck}.checked===true`);
     // Model and reasoning effort (#573): Settings' review model by default, from every provider's models.
     const picker = `document.querySelector('.explanation-setup-dialog [aria-label="Explanation model"]')`;
     assert.match(await js<string>(`${picker}?.textContent`), /Opus 5\.5.*High/, 'The review model and effort are the default');
@@ -156,6 +162,7 @@ void app.whenReady().then(async () => {
     assert.equal(attempts[0].explanationOptions.style, 'custom');
     assert.equal(attempts[0].explanationOptions.reduceNoise, 'aggressive', 'The level is part of the options');
     assert.equal(attempts[0].explanationOptions.focusedSections, true, 'Focused sections is part of the options');
+    assert.equal(attempts[0].explanationOptions.crossCheck, true, 'Cross-check is part of the options');
     assert.deepEqual(attempts[0].explanationOptions.hiddenExtensions, ['.md']);
     assert.equal(attempts[0].explanationOptions.provider, 'codex', 'The chosen provider is part of the options');
     assert.equal(attempts[0].explanationModelChosen, true, 'Remember saves a model chosen here');
@@ -293,6 +300,7 @@ interface GenerateRequest {
     hiddenExtensions: string[];
     reduceNoise: string;
     focusedSections: boolean;
+    crossCheck?: boolean;
     provider?: string;
     model?: string;
     effort?: string;

@@ -985,6 +985,8 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector(${JSON.stringify(termSection)}).click()`);
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(`document.querySelector('[aria-label="Explanation section"]').getAttribute('title')===${JSON.stringify('Read the flush, then its import, then the paths')}`);
+    // Section 2 ends with the cross-check's mark: a label and what the code shows.
+    await wait(`document.querySelector('[data-explanation-section="2"] .narrative-check')?.textContent==='Unconfirmed The import does not change the flush order.'`);
     // The overview's foot says what the explanation explains and how it was made, from saved data only.
     assert.match(
       await js<string>(`document.querySelector('.explanation-introduction .explanation-provenance')?.textContent??''`),

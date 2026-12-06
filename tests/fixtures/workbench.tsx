@@ -602,6 +602,12 @@ if (parityScenario && new URLSearchParams(location.search).has('explanation-stud
       '```excerpt\n' + prefix + 'src/scope.ts:900\n```',
     ].join('\n\n'),
   };
+  // The optional cross-check marked a claim it could not confirm (lib/narrative-review.ts).
+  review.slides[1] = {
+    ...review.slides[1],
+    narrative: `${review.slides[1].narrative} [Unconfirmed](#gnosis-check:0)`,
+    narrativeChecks: [{ note: 'The import does not change the flush order.' }],
+  };
 }
 // A small fix in one section (lib/explanation-shape.ts, tests/explanation-parity-browser.ts): with `?single-section`,
 // the explanation is the first topic alone, shaped "small-fix", so the reader shows no separate Change overview.

@@ -147,9 +147,12 @@ export function termMarkdown(markdown: string, terms: ExplanationTerms | undefin
   );
 }
 
-/** Text with its markers as plain words, for chat, search and other places that are not the reader. */
+/**
+ * Text with its markers as plain words, for chat, search and other places that are not the reader. The cross-check's
+ * Unconfirmed marks (lib/narrative-review.ts) go too.
+ */
 export function plainTermText(markdown: string, terms?: ExplanationTerms): string {
-  return outsideCode(markdown, (text) =>
+  return outsideCode(markdown.replace(/\s?\[Unconfirmed\]\(#gnosis-check:\d+\)/g, ''), (text) =>
     text.replace(MARKER, (_, id: string, shown?: string) => {
       const definition = terms && Object.hasOwn(terms, id) ? terms[id] : undefined;
       return shown?.trim() || definition?.name || humanize(id);

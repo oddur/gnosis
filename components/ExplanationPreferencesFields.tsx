@@ -176,6 +176,20 @@ export function ExplanationPreferencesFields({
           </span>
         </label>
       )}
+      <label className="explanation-cross-check-setting">
+        <input
+          type="checkbox"
+          checked={!!value.crossCheck}
+          onChange={(event) => onChange({ ...value, crossCheck: event.target.checked || undefined })}
+        />
+        <span>
+          <strong>Cross-check text against the code</strong>
+          <small>
+            After the explanation opens, check each section's text against its code and correct clear errors. Uses one
+            extra model call per section, within your usage limits.
+          </small>
+        </span>
+      </label>
       {extensions && (
         <label className="explanation-custom-label" htmlFor={`${id}-extensions`}>
           Hidden extensions

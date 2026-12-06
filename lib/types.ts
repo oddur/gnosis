@@ -113,6 +113,11 @@ export interface Slide {
    * its excerpts follow the narrative's rules and share its limit (lib/explanation-excerpts.ts `normalizeSectionExcerpts`).
    */
   details?: string;
+  /**
+   * The optional prose cross-check's notes (lib/narrative-review.ts): a claim it could not correct in place ends with a
+   * mark naming one of these. Absent when the check did not run or found nothing.
+   */
+  narrativeChecks?: import('./narrative-review').NarrativeCheck[];
   reviewFocus: string | null;
   diffHunks: DiffHunk[];
   /** Sections (1-based) that show hunks this topic lists but an earlier section owns (#560). */
@@ -435,6 +440,8 @@ export interface ReviewHistoryEntry {
   autoUpdated?: boolean;
   /** True when the review was imported from a .gr archive rather than generated locally. */
   imported?: boolean;
+  /** When the optional prose cross-check last changed the saved explanation (lib/narrative-review.ts): the reader reloads it. */
+  crossCheckedAt?: string;
 }
 
 export interface StartReviewResult {

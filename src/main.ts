@@ -208,6 +208,7 @@ import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { normalizeExplanationShape } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
+import { crossCheckNarratives } from '../lib/narrative-review';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
@@ -2960,6 +2961,50 @@ function previousLocalSections(request: GenerateReviewRequest, source: WorktreeD
   return { previous, kept, hunkIds };
 }
 
+/**
+ * The optional prose cross-check (lib/narrative-review.ts), run once an explanation is saved: one model call per
+ * section with code. It respects the provider's usage pause, as briefings do, and stops on one. It changes the saved
+ * explanation only where it applied a correction or marked a claim, and only while those sections are as it read them;
+ * the reader then reloads it (`crossCheckedAt`). Any failure leaves the explanation as it was.
+ */
+async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Provider; model: ModelId; effort?: Effort }) {
+  const file = path.join(getReviewsDir(), `${reviewId}.json`);
+  try {
+    const review = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
+    const result = await crossCheckNarratives({
+      slides: review.slides,
+      model: choice.model,
+      effort: choice.effort,
+      generate: (options) => getProvider(choice.provider).generate(options),
+      paused: () => !!workbench.providerPause(choice.provider),
+      pauseFrom: (error) => {
+        const pause = providerPause(choice.provider, error, Date.now());
+        if (pause) workbench.noteProviderPause(pause);
+        return !!pause;
+      },
+    });
+    if (result.stopped) console.log(`[narrative-review] ${reviewId}: stopped at the provider's usage limit`);
+    if (!result.changed.size) return;
+    // Saved again since the check read it (a regeneration, an explainer): only unchanged sections take the result.
+    const current = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
+    const before = new Map(review.slides.map((slide) => [slide.id, slide.narrative]));
+    let applied = 0;
+    for (const slide of current.slides) {
+      const change = result.changed.get(slide.id);
+      if (!change || before.get(slide.id) !== slide.narrative) continue;
+      slide.narrative = change.narrative;
+      slide.narrativeChecks = change.narrativeChecks;
+      applied++;
+    }
+    if (!applied) return;
+    fs.writeFileSync(file, JSON.stringify(current));
+    console.log(`[narrative-review] ${reviewId}: ${result.corrected} corrections, ${applied} sections changed`);
+    updateHistoryEntry(reviewId, { crossCheckedAt: new Date().toISOString() });
+  } catch (error) {
+    console.warn('[narrative-review] Cross-check unavailable; the explanation stays as written:', String(error));
+  }
+}
+
 /** How long a finished explanation waits for its symbol notes before it saves the ones that are done. */
 const SYMBOL_NOTES_GRACE_MS = 30_000;
 
@@ -3794,6 +3839,8 @@ async function runBackgroundGeneration(
     });
 
     console.log(`[main] Review ${reviewId} completed in ${formatMs(generationDurationMs)}`);
+    // Optional prose cross-check: after the explanation is saved and shown, never before. Not awaited.
+    if (options.crossCheck) void runNarrativeCrossCheck(reviewId, { provider, model, effort });
   } catch (err) {
     const isCancelled = signal.aborted || (err instanceof Error && err.message === 'GNOSIS_CANCELLED');
     const errorMessage = isCancelled ? 'Cancelled' : err instanceof Error ? err.message : 'Unknown error';

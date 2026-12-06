@@ -40,6 +40,7 @@ import { normalizeSectionExcerpts } from '@/lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '@/lib/diagram-evidence';
 import { normalizeReviewTerms, termMarkdown } from '@/lib/explanation-terms';
 import { TermSectionContext } from './ExplanationTerm';
+import { NarrativeCheckContext } from './NarrativeCheckMark';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
 import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -817,7 +818,9 @@ function SlideViewContent({
 
       <TermSectionContext.Provider value={slide.id}>
         <ExcerptContext.Provider value={renderExcerpt}>
-          <Markdown className="slide-prose select-text">{narrative}</Markdown>
+          <NarrativeCheckContext.Provider value={slide.narrativeChecks}>
+            <Markdown className="slide-prose select-text">{narrative}</Markdown>
+          </NarrativeCheckContext.Provider>
           {details && (
             <details
               className="explanation-details"

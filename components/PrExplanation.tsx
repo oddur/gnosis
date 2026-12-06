@@ -7,7 +7,7 @@ import { inspectionData } from '../lib/inspection-cache';
 import { GITHUB_PR_FILE_LIMIT } from '../lib/inspection-limits';
 import { ReviewPage, type ChangesFileTarget } from '../src/pages/ReviewPage';
 import { ReviewDraftBoundary, useSessionDraft } from '../lib/session-drafts';
-import { loadExplanation, peekExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
+import { loadExplanation, peekExplanation, reloadExplanation, type ExplanationDestination } from '../lib/explanation-workspace';
 import { fingerprint, subjectForReview, type QueueItem } from '../lib/workbench';
 import { PROVIDERS } from '../lib/models';
 import type { GenerateReviewRequest, Preferences, ReviewGuide, ReviewHistoryEntry } from '../lib/types';
@@ -110,6 +110,21 @@ export function PrExplanation({
     setLoadError('');
   }, [incoming?.command.nonce]);
   const wanted = selectedId ?? completed?.id;
+  // The optional cross-check changed the saved explanation after it opened: show its corrections in place.
+  const crossCheckedAt = item.review?.id === review?.reviewId ? item.review?.crossCheckedAt : undefined;
+  useEffect(() => {
+    const id = review?.reviewId;
+    if (!crossCheckedAt || !id) return;
+    let cancelled = false;
+    void reloadExplanation(id)
+      .then((next) => {
+        if (!cancelled) setReview((current) => (current?.reviewId === id ? next : current));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [crossCheckedAt]);
   useEffect(() => {
     if (!wanted || review?.reviewId === wanted) return;
     let cancelled = false;

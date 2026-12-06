@@ -19,6 +19,8 @@ import { ExcerptContext } from './excerpt-context';
 import { InLinkText, SymbolCode, inlineCodeText } from './SymbolLink';
 import { TermReference } from './ExplanationTerm';
 import { TERM_HREF_PREFIX } from '../lib/explanation-terms';
+import { CHECK_HREF_PREFIX } from '../lib/narrative-review';
+import { NarrativeCheckMark } from './NarrativeCheckMark';
 
 interface Props {
   children: string;
@@ -117,6 +119,9 @@ const components: Components = {
   a: ({ href, children }) =>
     href?.startsWith(TERM_HREF_PREFIX) ? (
       <TermReference id={href.slice(TERM_HREF_PREFIX.length)}>{children}</TermReference>
+    ) : href?.startsWith(CHECK_HREF_PREFIX) ? (
+      // A claim the optional cross-check could not confirm (lib/narrative-review.ts).
+      <NarrativeCheckMark index={Number(href.slice(CHECK_HREF_PREFIX.length))} />
     ) : (
     <a
       href={href}

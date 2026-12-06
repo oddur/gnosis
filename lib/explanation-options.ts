@@ -48,6 +48,11 @@ export interface ExplanationPreferences {
    */
   focusedSections: boolean;
   /**
+   * Cross-check the text (lib/narrative-review.ts): after the explanation is shown, one extra model call per section
+   * checks its claims against its code. Off unless true.
+   */
+  crossCheck?: boolean;
+  /**
    * The explanation's provider, model and reasoning effort, from any provider's models. Unset follows the review model
    * in Settings. Generation fills them in, so Regenerate keeps the model the explanation was written with.
    */
@@ -114,6 +119,7 @@ export function normalizeExplanationPreferences(value: unknown): ExplanationPref
     ].slice(0, 1000),
     reduceNoise: normalizeNoiseLevel(v.reduceNoise),
     focusedSections: v.focusedSections === true,
+    ...(v.crossCheck === true ? { crossCheck: true } : {}),
     ...modelChoice(v),
   };
 }

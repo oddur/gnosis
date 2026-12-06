@@ -58,8 +58,11 @@ export function TermReference({ id, children }: { id: string; children: ReactNod
           if (returning.current) returning.current = false;
           else if (event.currentTarget.matches(':focus-visible')) setOpen(true);
         }}
-        onBlur={() => {
+        onBlur={(event) => {
           returning.current = false;
+          // Focus moved on, not into the definition: close it, as Escape would.
+          const next = event.relatedTarget;
+          if (open && next instanceof Node && !popup.current?.contains(next)) setOpen(false);
         }}
         onKeyDown={(event) => {
           if (!open || (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'ArrowDown')) return;

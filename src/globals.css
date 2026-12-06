@@ -5985,10 +5985,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 @media(max-width:620px) { .explanation-noise-setting{grid-template-columns:1fr;}.explanation-noise-switch{justify-self:start;} }
 .explanation-model-setting { display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-model-label { font-size:var(--type-control);font-weight:600;margin-inline-end:auto; }
-.explanation-focused-setting { display:flex;align-items:flex-start;gap:8px;font-size:var(--type-control); }
-.explanation-focused-setting input { margin-top:3px; }
-.explanation-focused-setting span { display:grid;gap:2px; }
-.explanation-focused-setting small { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+.explanation-focused-setting,.explanation-cross-check-setting { display:flex;align-items:flex-start;gap:8px;font-size:var(--type-control); }
+.explanation-focused-setting input,.explanation-cross-check-setting input { margin-top:3px; }
+.explanation-focused-setting span,.explanation-cross-check-setting span { display:grid;gap:2px; }
+.explanation-focused-setting small,.explanation-cross-check-setting small { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 /* The overview's list of hunks left out as noise; each opens its lines in Changes. */
 .explanation-left-out ul { display:grid;gap:2px;margin:8px 0 0;padding:0;list-style:none; }
 .explanation-left-out li button { display:flex;align-items:baseline;gap:10px;width:100%;min-width:0;padding:4px 8px;border-radius:4px;text-align:left;font-size:var(--type-caption); }
@@ -6035,6 +6035,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 /* Where an explanation comes from: its revisions, model and time, quiet at the overview's foot. */
 .explanation-provenance { margin-top:20px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 .explanation-provenance code { font-family:var(--font-mono);font-size:1em;color:var(--foreground); }
+/* A claim the optional cross-check could not confirm against the code (lib/narrative-review.ts). */
+.narrative-check { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+.narrative-check-label { display:inline-block;padding:0 6px;margin-inline-start:2px;border-radius:var(--radius-sm);background:var(--status-warning-bg);color:var(--color-warning);font-weight:600; }
 /* A small fix in one section has no Change overview (lib/explanation-shape.ts): the overview's context follows its prose. */
 .explanation-single-context { margin-top:24px;padding-top:4px;border-top:1px solid var(--border); }
 /* A moved slice's note on its block (#563), above its code. */
