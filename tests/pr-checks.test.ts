@@ -777,3 +777,32 @@ void test('a check state read again from the cache counts as unchanged, so a tab
   assert.equal(sameChecksState(state, { ...state, values: {} }), false);
   assert.equal(sameChecksState(state, { ...state, scope: 't' }), false);
 });
+
+void test('the merge band names the failing checks it read, required ones first, and nothing for another head', async () => {
+  const { failingChecksLine } = await import('../lib/pr-checks');
+  const check = (id: number, conclusion: string | null, required: boolean | null): PrCheck => ({
+    id: `check:${id}`,
+    databaseId: id,
+    kind: 'check',
+    provider: 'github-actions',
+    name: `Job ${id}`,
+    status: conclusion ? 'completed' : 'in_progress',
+    conclusion,
+    required,
+    startedAt: '2026-10-31T10:00:00Z',
+    completedAt: '2026-10-31T10:01:00Z',
+    url: `https://github.com/o/r/actions/runs/9/job/${id}`,
+  });
+  const read = (checks: PrCheck[]) => ({ url, headSha: sha, checkedAt: 0, checks });
+  assert.equal(
+    failingChecksLine(read([check(1, 'failure', false), check(2, 'failure', true), check(3, 'success', true)]), sha),
+    'Failing: Job 2 (required) and Job 1.'
+  );
+  assert.equal(
+    failingChecksLine(read([1, 2, 3, 4, 5].map((n) => check(n, 'failure', null))), sha),
+    'Failing: Job 1, Job 2, Job 3 and 2 more.'
+  );
+  assert.equal(failingChecksLine(read([check(1, 'success', true)]), sha), undefined, 'nothing failing, nothing named');
+  assert.equal(failingChecksLine(read([check(1, 'failure', true)]), 'b'.repeat(40)), undefined, 'a read of another head says nothing');
+  assert.equal(failingChecksLine(undefined, sha), undefined);
+});

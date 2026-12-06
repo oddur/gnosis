@@ -1657,6 +1657,10 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .pr-briefing { border-block:1px solid var(--border); padding:10px 0; font-size:var(--type-body); line-height:1.65; margin:12px 0; max-width:75ch; }
 .pr-briefing>summary { cursor:pointer; font-weight:600; }
 .pr-briefing[open]>summary { margin-bottom:8px; }
+.pr-briefing>summary svg { display:inline; margin-right:6px; vertical-align:-2px; color:var(--muted-foreground); }
+/* On a PR's Summary the briefing leads the band (#690): no rule or margin above it, so nothing sits empty there. */
+.conversation-band > .pr-briefing:first-child, .conversation-band > .pr-review-panel:first-child + .pr-briefing { margin-top:0; border-top:0; padding-top:0; }
+.conversation-band > .pr-briefing { margin-bottom:0; }
 .pr-subject-details { min-width:0; }
 .pr-subject-details.has-stack { display:grid; grid-template-columns:200px minmax(0,1fr); gap:24px; }
 .pr-stack-nav { align-self:start; position:sticky; top:68px; max-height:calc(100dvh - 190px); overflow:auto; font-size:var(--type-control); padding-top:12px; }

@@ -57,7 +57,7 @@ import { symbolLinkFile, type SymbolLinkTarget } from '../lib/symbol-links';
 import { useSymbolLinkChanges } from '../lib/use-symbol-link-changes';
 import { usePrMoves } from '../lib/use-pr-moves';
 import type { PrFocus } from '../lib/deep-link';
-import { AlarmClock, ChevronLeft, ChevronRight, Layers, MessageSquareReply, Pencil, UserPlus } from 'lucide-react';
+import { AlarmClock, Bot, ChevronLeft, ChevronRight, Layers, MessageSquareReply, Pencil, UserPlus } from 'lucide-react';
 import { canSnooze, openSnoozePicker } from '../lib/snooze-picker';
 import { backLine } from '../lib/snooze';
 import { Markdown } from './Markdown';
@@ -682,6 +682,7 @@ function PrSummaryContent({
   // Your comments not yet sent to GitHub. "Pending", not "Drafts", beside the Draft PR setting (#690).
   // Draft, Auto-merge and Update live in the merge-status popover (#690); the popover can be opened by ⌘⇧U.
   const [settingsSlot, setSettingsSlot] = useState<HTMLElement | null>(null);
+  const [briefingOpen, setBriefingOpen] = useState(true);
   const [statusOpen, setStatusOpen] = useState(false);
   const draftsLabel = `Pending comments${headerReview.draftCount ? ` (${headerReview.draftCount})` : ''}`;
   const headerActions = !stacked && (
@@ -970,6 +971,14 @@ function PrSummaryContent({
               }}
               band={<>
                 {tab === 'summary' && summaryReview.panel}
+                {/* The AI briefing leads Summary, open (#690): the short read that says what the PR does. Closing it is
+                    kept for this PR while the page lives. */}
+                {!stacked && item.briefing?.status === 'ready' && (
+                  <details className="pr-briefing" open={briefingOpen} onToggle={(event) => setBriefingOpen(event.currentTarget.open)}>
+                    <summary><Bot size={15} aria-hidden="true" />AI briefing</summary>
+                    <Markdown>{item.briefing.summary ?? ''}</Markdown>
+                  </details>
+                )}
                 {item.subject.warnings.map((warning) => (
                   <p key={warning} className="workbench-notice" role="status">
                     {warning}
@@ -981,8 +990,7 @@ function PrSummaryContent({
                   {evidence}
                   <StackBriefing briefing={item.briefing} actions={generationActions?.(item.subject.members)} onActivity={onShowActivity} onSetup={onGitHubAuth} connected={!!account} />
                 </> : <>
-                  <BandReadiness reveal={mergeLanding !== undefined}><PrReadiness compact member={activeMember} status={statuses[activeMember.url]} signals={signals.find((s) => s.url === activeMember.url)} error={statusErrors[activeMember.url]} onRetry={onRetryStatus} /></BandReadiness>
-                  {item.briefing?.status === 'ready' && <details className="pr-briefing"><summary>AI briefing</summary><Markdown>{item.briefing.summary ?? ''}</Markdown></details>}
+                  <BandReadiness reveal={mergeLanding !== undefined}><PrReadiness compact member={activeMember} status={statuses[activeMember.url]} signals={signals.find((s) => s.url === activeMember.url)} error={statusErrors[activeMember.url]} onRetry={onRetryStatus} checks={checks.values[activeMember.url]} /></BandReadiness>
                 </>}
               </>}
               sidebar={stacked ? undefined : (values) => (

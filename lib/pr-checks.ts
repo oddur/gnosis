@@ -197,3 +197,16 @@ export const checkVersion = (check: Pick<PrCheck, 'status' | 'conclusion' | 'sta
   JSON.stringify([check.status, check.conclusion, check.startedAt, check.completedAt]);
 export const checkDetailsKey = (selection: CheckSelection, check: PrCheck) =>
   `${checkKey(selection)}:${selection.id}:${checkVersion(check)}`;
+
+/** "Failing: build (required), lint and 2 more." from the checks read for this head; undefined when they are unread. */
+export function failingChecksLine(checks: PrChecks | undefined, headSha: string): string | undefined {
+  if (!checks || checks.headSha !== headSha) return undefined;
+  const failing = orderedChecks(checks.checks, 'attention');
+  if (!failing.length) return undefined;
+  // Required ones first: they are what blocks the merge.
+  const sorted = [...failing.filter((check) => check.required === true), ...failing.filter((check) => check.required !== true)];
+  const names = sorted.slice(0, 3).map((check) => `${check.name}${check.required === true ? ' (required)' : ''}`);
+  const more = sorted.length - names.length;
+  const list = more > 0 ? `${names.join(', ')} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Failing: ${list}.`;
+}
