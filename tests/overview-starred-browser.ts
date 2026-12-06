@@ -112,7 +112,7 @@ void app.whenReady().then(async () => {
     step = 'no stars';
     await load('');
     assert.equal(await js(`!!document.querySelector('${section('starred')}')`), false, 'no Starred section without stars');
-    assert.deepEqual(await headings(), ['Next up', 'Waiting on you', 'Waiting on others', 'Needs a decision']);
+    assert.deepEqual(await headings(), ['Next up', 'Waiting on you', 'Waiting on others', 'To decide']);
     assert.equal(await js(`document.querySelectorAll('${P} [data-overview-row][tabindex="0"]').length`), 4, 'one tab stop per section, as before');
     // Every row menu offers the queue's star toggle, so a PR can be starred from here.
     const first = await js<string>(`[...document.querySelectorAll('${section('next')} [data-overview-prs]')].find(r=>!r.dataset.overviewPrs.includes(' ')).dataset.overviewPrs`);
@@ -121,7 +121,7 @@ void app.whenReady().then(async () => {
     step = 'day';
     await load('&overview-stars=day');
     await wait(`!!document.querySelector('${section('starred')} [data-overview-row]')`);
-    assert.deepEqual(await headings(), ['Starred', 'Next up', 'Waiting on you', 'Waiting on others', 'Needs a decision'], 'Starred is first');
+    assert.deepEqual(await headings(), ['Starred', 'Next up', 'Waiting on you', 'Waiting on others', 'To decide'], 'Starred is first');
     assert.equal(await count('starred'), '6');
     const stackId = await js<string>(`document.querySelector('${section('starred')} [data-overview-stack]').dataset.overviewStack`);
     // Needs you (a review, then the failing stack), ready to merge, waiting on others, quiet (latest change first).
@@ -237,7 +237,7 @@ void app.whenReady().then(async () => {
       await wait(`!document.querySelector('${P} [data-overview-row="${id}"]')`);
     }
     await wait(`!document.querySelector('${section('starred')}')`);
-    assert.deepEqual(await headings(), ['Next up', 'Waiting on you', 'Waiting on others', 'Needs a decision']);
+    assert.deepEqual(await headings(), ['Next up', 'Waiting on you', 'Waiting on others', 'To decide']);
 
     step = 'many';
     await load('&overview-stars=many');

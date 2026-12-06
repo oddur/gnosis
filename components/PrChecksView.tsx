@@ -635,7 +635,7 @@ export function PrChecksView({
                       ? 'Required'
                       : selected.check.required === false
                         ? 'Optional'
-                        : 'Requirement unknown'}
+                        : 'Not known if required'}
                     {detail?.job && ` · ${requested ? 'Previous attempt' : 'Attempt'} ${detail.job.attempt}`}
                     {!requested &&
                       displayedCheck.status === 'completed' &&

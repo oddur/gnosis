@@ -5,7 +5,7 @@ import { TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry, type TriageGroup 
 import type { StepKind, StepOutcome } from '../lib/guided-session';
 
 /**
- * Triage's list (lib/triage.ts): one line per step, grouped Next up, Quick wins and Decide, then the steps that joined
+ * Triage's list (lib/triage.ts): one line per step, grouped Next up, More to do and To decide, then the steps that joined
  * later under New. Each line has its outcome mark, the PR's title, its repository and number, and what kind of step
  * it is. The selected line is the card beside it (components/GuidedSession.tsx). Lines are not tab stops: the list
  * moves with j and k from the Triage root, and a click selects.

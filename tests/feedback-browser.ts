@@ -126,7 +126,7 @@ void app.whenReady().then(async () => {
     await js(`(async()=>{const t=document.querySelector('[data-feedback-scroller]');for(let i=0;i<60&&!document.querySelector('.feedback-entry[data-feedback-id]');i++){t.scrollTop+=300;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))}document.querySelector('.feedback-entry[data-feedback-id]')?.scrollIntoView({block:'start'})})()`);
     // What stays on screen for READ_DWELL_MS (components/PrFeedbackView.tsx) becomes read; a busy runner runs that timer
     // late, so the count is waited for rather than read after a fixed sleep.
-    const unread = "Number(document.querySelector('.feedback-filters').textContent.match(/Unread (\\d+)/)?.[1])";
+    const unread = "Number(document.querySelector('.feedback-filters').textContent.match(/Unread (\\d+)/)?.[1] ?? 0)";
     await wait(`${unread}<9`).catch(() => undefined);
     const unreadAfter = await js<number>(unread);
     assert.ok(unreadAfter > 0 && unreadAfter < 9, `Only conversations seen on screen become read: ${unreadAfter}`);

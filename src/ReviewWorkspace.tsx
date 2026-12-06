@@ -452,22 +452,22 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
     {
       id: 'nav:requested',
       icon: subjectIcons.pr,
-      label: 'Go to review requests',
-      keywords: 'assigned me',
+      label: 'Show PRs to review',
+      keywords: 'review requests requested assigned me',
       perform: () => navigate({ kind: 'home', section: 'requested' }),
     },
     {
       id: 'nav:response',
       icon: workspaceSections.feedback.icon,
-      label: 'Go to needs my response',
-      keywords: 'feedback changes requested unresolved my PRs',
+      label: 'Show PRs to reply to',
+      keywords: 'needs my response reply feedback changes requested unresolved my PRs',
       perform: () => navigate({ kind: 'home', section: 'response' }),
     },
     {
       id: 'nav:updated',
       icon: workbenchIcons.refresh,
-      label: 'Go to updated PRs',
-      keywords: 'changed new changes',
+      label: 'Show PRs changed since explanation',
+      keywords: 'updated PRs changed new changes explanation',
       perform: () => navigate({ kind: 'home', section: 'updated' }),
     },
     {

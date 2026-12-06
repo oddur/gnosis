@@ -141,7 +141,7 @@ export function reviewEvidence(
   const reviewRow: EvidenceRow = {
     kind: 'review',
     hasEvidence: false,
-    label: 'Reviewed commit unknown',
+    label: 'Not known which commit was reviewed',
     detail: 'Refresh GitHub information or open the PR to inspect its reviews.',
     tone: 'muted',
     freshness: 'unknown',

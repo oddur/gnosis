@@ -1088,7 +1088,8 @@ export function PrFeedbackView({
                   setFilter(value);
                 }}
               >
-                {filterLabels[value]} <span>{counts[value]}</span>
+                {/* A zero reads as nothing to show, not "All 0" beside a timeline of events (#690). */}
+                {filterLabels[value]}{counts[value] > 0 && <> <span>{counts[value]}</span></>}
               </Button>
             ))}
           </div>
@@ -1107,7 +1108,7 @@ export function PrFeedbackView({
               <ArrowUp size={15} />
             </Button>
             <span className="feedback-position" aria-live="polite">
-              {activeIndex < 0 ? `${navigable.length} items` : `${activeIndex + 1} of ${navigable.length}`}
+              {activeIndex < 0 ? `${navigable.length} ${navigable.length === 1 ? 'item' : 'items'}` : `${activeIndex + 1} of ${navigable.length}`}
             </span>
             <Button variant="ghost" size="icon-sm" aria-label="Next item" title="Next item (j)" disabled={activeIndex >= navigable.length - 1} onClick={() => move(1)}>
               <ArrowDown size={15} />

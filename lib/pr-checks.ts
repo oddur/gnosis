@@ -66,8 +66,14 @@ export function checkDuration(
   const seconds = Math.floor((end - start) / 1000);
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m ${seconds % 60}s`;
+  // A check still running after GitHub's own job limit has stopped reporting, not working (#690): say so, in days
+  // once it is that long, rather than "578h 2m 50s".
+  const stuck = value.status === 'in_progress' && seconds >= STUCK_AFTER_S ? ' · looks stuck' : '';
+  if (seconds >= 86_400) return `${Math.floor(seconds / 86_400)}d ${Math.floor((seconds % 86_400) / 3600)}h${stuck}`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m${stuck || ` ${seconds % 60}s`}`;
 }
+/** GitHub Actions cancels a job after 6 hours, so a check reported running for longer is stuck. */
+const STUCK_AFTER_S = 6 * 3600;
 export interface CheckLog {
   text: string;
   truncated: boolean;

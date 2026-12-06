@@ -134,9 +134,10 @@ void app.whenReady().then(async () => {
     rowMenu: '.workbench-main .queue-item .entry-menu-trigger',
     rowTitle: '.workbench-main .queue-item .queue-title',
   };
-  const destinations = ['Review queue', 'Starred', 'Review requests', 'Needs my response', 'Updated PRs', 'Stacks', 'Saved reviews', 'Muted PRs'];
+  // To review, To reply and Changed since explanation are the Review queue's views, above its rows (#690).
+  const destinations = ['Review queue', 'To review', 'To reply', 'Changed since explanation', 'Starred', 'Stacks', 'Saved reviews', 'Muted PRs'];
   const destination = async (name: string) => {
-    await mouse(named('.workbench-sidebar :is(button,a)', name));
+    await mouse(named('.workbench-sidebar :is(button,a), .queue-views button', name));
     // The list on screen is the one asked for; rects() then waits for its chrome to stop moving. A tab that never
     // names it is reported by the check below.
     await wait(`(document.querySelector('.workspace-tab-select[aria-selected=true]')?.textContent.trim()??'').startsWith(${JSON.stringify(name)})&&!!document.querySelector('.workbench-main h1')`, 100).catch(() => {});

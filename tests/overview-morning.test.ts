@@ -705,8 +705,8 @@ void test('Waiting on you says where its PRs went, and agrees with the briefing'
   assert.equal(waitingOnYouNote(0, { next: [], decide: [] }).text, 'Nobody is waiting on you.');
   assert.equal(waitingOnYouNote(0, { next: [at('#377')], decide: [] }).text, 'Shown in Next up: #377.');
   assert.equal(waitingOnYouNote(0, { next: [at('#37286’s stack (6 PRs)', 6)], decide: [] }).text, 'Shown in Next up: #37286’s stack (6 PRs).');
-  assert.equal(waitingOnYouNote(0, { next: [], decide: ['a', 'b'] }).text, 'Shown in Needs a decision: 2 PRs.');
-  assert.equal(waitingOnYouNote(0, { next: [at('#377'), at('#12')], decide: ['a', 'b'] }).text, 'Shown in Next up: #377 and #12. Shown in Needs a decision: 2 PRs.');
+  assert.equal(waitingOnYouNote(0, { next: [], decide: ['a', 'b'] }).text, 'Shown in To decide: 2 PRs.');
+  assert.equal(waitingOnYouNote(0, { next: [at('#377'), at('#12')], decide: ['a', 'b'] }).text, 'Shown in Next up: #377 and #12. Shown in To decide: 2 PRs.');
   assert.equal(waitingOnYouNote(3, { next: [at('#1'), at('#2'), at('#3'), at('#4')], decide: [] }).text, 'Shown in Next up: #1, #2 and 2 more.');
   assert.equal(waitingOnYouNote(3, { next: [], decide: [] }).text, '');
   // Each pointer is a link to the rows it names.
@@ -1121,6 +1121,6 @@ void test('the page’s words: every visible string on every fixture counts corr
     }
   }
   // Singular and plural, built directly.
-  assert.equal(waitingOnYouNote(0, { next: [], decide: ['a'] }).text, 'Shown in Needs a decision: 1 PR.');
+  assert.equal(waitingOnYouNote(0, { next: [], decide: ['a'] }).text, 'Shown in To decide: 1 PR.');
   assert.equal(nudgeConfirmation({ nudge: { reviewer: 'sam', members: [] } }).title, 'Remind sam?');
 });

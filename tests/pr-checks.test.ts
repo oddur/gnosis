@@ -236,6 +236,10 @@ void test('step timing advances only running steps and keeps completed durations
   assert.equal(checkDuration({ status: 'in_progress', startedAt }, now + 1000), '2m 6s');
   assert.equal(checkDuration({ status: 'completed', startedAt, completedAt: '2026-10-31T10:00:03Z' }, now), '3s');
   assert.equal(checkDuration({ status: 'in_progress', startedAt }, now + 3_600_000), '1h 2m 5s');
+  // Past GitHub's 6-hour job limit a running check looks stuck, and a long one reads in days, not "578h 2m 50s".
+  assert.equal(checkDuration({ status: 'in_progress', startedAt }, now + 7 * 3_600_000), '7h 2m · looks stuck');
+  assert.equal(checkDuration({ status: 'in_progress', startedAt }, now + 578 * 3_600_000), '24d 2h · looks stuck');
+  assert.equal(checkDuration({ status: 'completed', startedAt, completedAt: '2026-11-02T10:00:00Z' }, now), '2d 0h');
   for (const value of [
     { status: 'pending', startedAt },
     { status: 'completed', startedAt },

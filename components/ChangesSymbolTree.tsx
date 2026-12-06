@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileTree, useFileTree, useFileTreeSelection } from '@pierre/trees/react';
 import { preparePresortedFileTreeInput, type ContextMenuItem, type FileTreeDirectoryHandle, type FileTreeItemHandle, type GitStatusEntry } from '@pierre/trees';
 import { TreeSymbolMenu, TreeViewedMenu } from './TreeViewedMenu';
-import { CHANGED_COLOR, TREE_WORDS, commentDecorationCSS, decorationCSS, fileRowDecoration, type ChangeTreeEntry } from './ChangesFileTree';
+import { CHANGED_COLOR, QUIET_MEANS, TREE_WORDS, commentDecorationCSS, decorationCSS, fileRowDecoration, type ChangeTreeEntry } from './ChangesFileTree';
 import { DIFF_STAT_COLORS } from './DiffStats';
 import { treeSymbolLook } from './tree-symbol-icons';
 import { selectedTreeFiles } from '../lib/tree-viewed-files';
@@ -279,7 +279,7 @@ export function ChangesSymbolTree({
           return { text: VIEWED_MARK, parts: [{ text: VIEWED_MARK, color: 'var(--muted-foreground)' }], title: `${topLevelName(row.top)}: viewed` };
         if (row.top.quiet) {
           const word = 'Quiet';
-          return { text: word, parts: [{ text: word, color: 'var(--muted-foreground)' }], title: `${added} additions, ${deleted} deletions, every one quiet` };
+          return { text: word, parts: [{ text: word, color: 'var(--muted-foreground)' }], title: `${added} additions, ${deleted} deletions, ${QUIET_MEANS}` };
         }
         const counts = {
           text: countText(added, deleted),

@@ -25,15 +25,15 @@ export function homeVisit(home: HomeLocation): RecentVisit {
       ? 'Snoozed'
     : home.savedView
       ? 'Saved reviews'
-      : home.filters.involvement === 'response' ? 'Needs my response'
+      : home.filters.involvement === 'response' ? 'To reply'
       : home.filters.starredOnly
         ? 'Starred'
         : home.filters.kind === 'stack'
           ? 'Stacks'
           : home.filters.attention === 'requested'
-            ? 'Review requests'
+            ? 'To review'
             : home.filters.attention === 'updated'
-              ? 'Updated PRs'
+              ? 'Changed since explanation'
               : 'Review queue';
   const tool = home.muted || !!home.snoozed || !!home.overview || !!home.triage;
   const view = tool ? null : home.viewId;

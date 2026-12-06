@@ -96,7 +96,7 @@ void test('every attention kind lands in its lane, and lanes come in a fixed ord
   assert.ok(!result.lanes.some((state) => state.rows.some((row) => row.focus.number === 8)));
   assert.deepEqual(result.counts, { merge: 1, answer: 2, review: 2, fix: 2, waiting: 0 });
   assert.equal(result.actionable, 7);
-  assert.equal(overviewCountLine(result.counts), 'Merge 1 · Answer 2 · Review 2 · Fix 2 · Waiting 0');
+  assert.equal(overviewCountLine(result.counts), 'Ready to merge 1 · To reply 2 · To review 2 · To fix 2 · Waiting on others 0');
 });
 
 void test('status lanes are for your own PRs; others only reach Review', () => {
@@ -331,7 +331,7 @@ void test('the lane filter: saved as a word, resolved to PRs in the window, igno
   assert.equal(matchesQueueFilters(item([b]), withLaneUrls({ ...filters, lane: 'merge' }, { merge: [], answer: [], review: [], fix: [], waiting: [] }), T0, LOGIN), false, 'an empty lane matches nothing');
   assert.equal(matchesQueueFilters(item([b]), filters, T0, LOGIN), true, 'main, without lane PRs, does not narrow');
   assert.equal(withLaneUrls(DEFAULT_QUEUE_FILTERS, undefined), DEFAULT_QUEUE_FILTERS);
-  assert.deepEqual(describeQueueFilters(filters), [{ key: 'lane', label: 'Overview: Fix' }]);
+  assert.deepEqual(describeQueueFilters(filters), [{ key: 'lane', label: 'Overview: To fix' }]);
   assert.equal(activeQueueFilterCount(filters), 1);
 });
 
@@ -522,7 +522,7 @@ void test('Merge splits into Ready and Parked; only Ready counts as work', () =>
   assert.equal(result.counts.merge, 3);
   assert.equal(result.parked, 3);
   assert.equal(result.actionable, 3);
-  assert.equal(overviewCountLine(result.counts), 'Merge 3 · Answer 0 · Review 0 · Fix 0 · Waiting 0');
+  assert.equal(overviewCountLine(result.counts), 'Ready to merge 3 · To reply 0 · To review 0 · To fix 0 · Waiting on others 0');
   assert.equal(result.urls.merge.length, 6);
   assert.equal(result.keys.length, 6, 'parked rows are part of the visit');
   // Only parked merges: nothing for the tab title.
@@ -680,7 +680,7 @@ void test('a row describes itself in one sentence, including the reason its head
 void test('lane count changes are announced briefly; no change says nothing', () => {
   const before = { merge: 2, answer: 0, review: 3, fix: 1, waiting: 4 };
   assert.equal(overviewCountChange(before, { ...before }), '');
-  assert.equal(overviewCountChange(before, { ...before, fix: 2, merge: 1 }), 'Merge 1, was 2. Fix 2, was 1.');
+  assert.equal(overviewCountChange(before, { ...before, fix: 2, merge: 1 }), 'Ready to merge 1, was 2. To fix 2, was 1.');
 });
 
 void test('edge cases: no author, a long repository name, and a thousand PRs', () => {

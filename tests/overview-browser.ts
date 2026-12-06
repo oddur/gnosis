@@ -183,7 +183,7 @@ void app.whenReady().then(async () => {
       softOk(entry.title.trim() && entry.prs, `${entry.id}: every chain line is a full line with a title, or the base of a stack its title names`);
       if (entry.also) softOk(entry.listed.length === 1, `${entry.id}: its "${entry.also}" link points at the row that lists it there`);
     }
-    softOk(!(await js<boolean>(`!!document.querySelector('${P} [data-overview-chain-ref], ${P} .morning-chain-where') || [...document.querySelectorAll('${P} .morning-chain')].some(c=>/\bin (Next up|Needs a decision|Waiting on you|another section)\b/.test(c.textContent))`)), 'no "in Next up" placeholders in chains');
+    softOk(!(await js<boolean>(`!!document.querySelector('${P} [data-overview-chain-ref], ${P} .morning-chain-where') || [...document.querySelectorAll('${P} .morning-chain')].some(c=>/\bin (Next up|To decide|Waiting on you|another section)\b/.test(c.textContent))`)), 'no "in Next up" placeholders in chains');
   };
   // Every PR line shows a check state, and says it in its description.
   const checksEverywhere = async () => {
@@ -242,7 +242,7 @@ void app.whenReady().then(async () => {
   // Action buttons carry an icon by type: a write (Merge, Rerun failed, Nudge, Close PR, Snooze) has its icon, an
   // action that only opens (Review, Re-review, Reply, Open, Open #N) has none.
   const WRITES = ['Merge', 'Rerun failed', 'Remind', 'Close PR', 'Snooze'];
-  const OPENS = ['Review', 'Review again', 'Reply', 'Open'];
+  const OPENS = ['Review', 'Re-review', 'Reply', 'Open'];
   const buttonIcons = async () => {
     const buttons = await js<{ label: string; icons: string[] }[]>(`[...document.querySelectorAll('${P} .morning-actions button')].filter(b=>!b.classList.contains('entry-menu-trigger')).map(b=>({label:(b.textContent.trim() || b.getAttribute('aria-label') || '').replace(/ #\\d+$/,''),icons:[...b.querySelectorAll('svg')].map(s=>[...s.classList].find(c=>c.startsWith('lucide-')) ?? '')}))`);
     const byType = new Map<string, Set<string>>();
@@ -272,10 +272,10 @@ void app.whenReady().then(async () => {
     softOk(await js(`(()=>{const b=document.querySelector('${P} .overview-body');return b.scrollWidth <= b.clientWidth})()`), `${label}: nothing scrolls sideways`);
   };
   // The action column fits its longest label: no action button starts left of the cell before it (the age, or a
-  // header's count), and every row's column starts on one edge. Next up's "Review again" is the longest label the
+  // header's count), and every row's column starts on one edge. Next up's "Re-review" is the longest label the
   // fixture shows; in the user's screenshot the age "3 d" sat under it.
   const actionsClear = async (label: string) => {
-    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].some(b=>b.textContent==='Review again')`), true, `${label}: the longest label is on the page`);
+    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].some(b=>b.textContent==='Re-review')`), true, `${label}: the longest label is on the page`);
     const covered = await js<string[]>(`[...document.querySelectorAll('${P} .morning-actions')].flatMap(a=>{const before=a.previousElementSibling;if(!before)return [];const edge=before.getBoundingClientRect().right;return [...a.querySelectorAll('button')].filter(b=>b.getClientRects().length&&b.getBoundingClientRect().left<edge-0.5).map(b=>a.closest('[data-overview-row-item]').dataset.overviewRowItem+': '+(b.textContent||b.getAttribute('aria-label')))})`);
     soft(covered, [], `${label}: no action button covers the cell before it`);
     const lefts = await js<number[]>(`[...new Set([...document.querySelectorAll('${P} .morning-actions')].map(a=>Math.round(a.getBoundingClientRect().left)))]`);
@@ -321,7 +321,7 @@ void app.whenReady().then(async () => {
     step = 'sections';
     await wait(`document.querySelectorAll('${section('next')} .morning-row').length === 5 && !document.querySelector('${P} [data-overview-check="unknown"]')`);
     soft(await js(`[...document.querySelectorAll('${P} section.morning-section')].map(s=>document.getElementById(s.getAttribute('aria-labelledby')).firstChild.textContent)`),
-      ['Next up', 'Waiting on you', 'Waiting on others', 'Needs a decision']);
+      ['Next up', 'Waiting on you', 'Waiting on others', 'To decide']);
     await stacked('1280');
     // Next up: people blocked on you first (the explained review, the re-review, the reply, then the larger reviews),
     // cheapest first; the approved merges and the one nobody reviewed wait on the quiet line.
@@ -334,7 +334,7 @@ void app.whenReady().then(async () => {
       '#323 | Batch telemetry writes per request | web | 117 lines | passing | 3 d',
     ], 'Next up');
     await noEffort('sample');
-    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Review', 'Reply', 'Review', 'Review again', 'Review']);
+    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Review', 'Reply', 'Review', 'Re-review', 'Review']);
     soft(await js(`document.querySelector('${section('next')} [data-overview-more-unreviewed]')?.textContent`), '1 ready to merge without review · 2 more approved and ready to merge', 'merges no row lists are counted on the quiet line');
     // Waiting on you: by person, oldest wait first; a few PRs are listed inline, number first. A PR in Next up is not here.
     soft(await texts('you'), [
@@ -673,7 +673,7 @@ void app.whenReady().then(async () => {
     // Expanded, a base Needs a decision lists is still a full line in its chain, and ends in a quiet link there.
     await expandStacks();
     soft(await js(`[...document.querySelectorAll('${P} .morning-chain [data-overview-also]')].map(a=>[a.closest('[data-overview-row-item]').querySelector('.morning-number').textContent, a.textContent, a.getAttribute('aria-label'), [...a.querySelector('svg').classList].find(c=>c.startsWith('lucide-'))])`), [
-      ['seed-launcher#380', 'Needs a decision', 'Also listed in Needs a decision', 'lucide-arrow-down'],
+      ['seed-launcher#380', 'To decide', 'Also listed in To decide', 'lucide-arrow-down'],
     ], 'chain lines listed elsewhere link there');
     // A on a chain line follows its link: #380 goes down to Needs a decision.
     const i18n380 = `others|stacks|stack:klang/seed-launcher#380|${url('klang/seed-launcher', 380)}`;
@@ -804,7 +804,7 @@ void app.whenReady().then(async () => {
       '#377 | feat: block launches until the player accepts the terms in the launcher | seed-launcher | +42 lines since your review | passing | 5 h',
       '#36990 | feat: throttle the chat presence updates | seed | 117 lines | passing | 6 d',
     ], 'Next up, screenshot 36');
-    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Review again', 'Review again', 'Review'], 'no Merge row for a PR nobody reviewed');
+    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Re-review', 'Re-review', 'Review'], 'no Merge row for a PR nobody reviewed');
     soft(await js(`document.querySelector('${section('next')} [data-overview-more-unreviewed]')?.textContent`), '8 ready to merge without review');
     // Waiting on you: empty because Next up lists all eight, and it says which rows hold them.
     soft(await count('you'), '0');
@@ -869,7 +869,7 @@ void app.whenReady().then(async () => {
     soft(comments['#377'], '12', 'the lone re-review has 12 comments');
     softOk(!(await js<boolean>(`[...document.querySelectorAll('${P} [data-overview-comments]')].some(e=>e.textContent==='0')`)), 'no badge reads 0');
     softOk(!(await js<boolean>(`[...document.querySelectorAll('${P} .morning-comments:not([data-overview-comments])')].some(e=>e.textContent.trim()||e.querySelector('svg'))`)), 'a PR with no comments shows nothing');
-    soft(await description(row(`next|review|${url('klang/seed-launcher', 377)}`)), 'Review again, +42 lines since your review, seed-launcher #377, checks passing, 12 comments, waiting 5 hours');
+    soft(await description(row(`next|review|${url('klang/seed-launcher', 377)}`)), 'Re-review, +42 lines since your review, seed-launcher #377, checks passing, 12 comments, waiting 5 hours');
     // EPIC: no checks and nobody reviewed it; its header and its Merge button say so, as Next up words it.
     const epic = 'others|stacks|stack:klang/seed-launcher#376';
     soft(await js(`document.querySelector('${P} [data-overview-row-item="${epic}"] .morning-detail')?.textContent`), '4 PRs · Merge #376 (no review, no checks); 3 PRs wait on it');
@@ -894,7 +894,7 @@ void app.whenReady().then(async () => {
     await uncut('real6 1440');
     // Button icons by type, over every row the page shows now.
     const icons = await buttonIcons();
-    for (const label of ['Review again', 'Open', 'Remind', 'Close PR', 'Rerun']) softOk(icons.has(label), `the page shows a ${label} button`);
+    for (const label of ['Re-review', 'Open', 'Remind', 'Close PR', 'Rerun']) softOk(icons.has(label), `the page shows a ${label} button`);
     soft(await js(`[...document.querySelectorAll('${P} .morning-actions button')].filter(b=>b.textContent.trim()==='Merge').length`), 0, 'nobody reviewed these merges: no Merge button anywhere');
     await js(`document.activeElement?.blur(); document.querySelector('${P} .overview-body').scrollTop = 0`);
     await dismissToasts();
@@ -930,7 +930,7 @@ void app.whenReady().then(async () => {
     await wait(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none' && !!document.querySelector('${P} [data-overview-row]')`);
     soft(await briefing(), '7 updated PRs (6 in one stack) are waiting on your review. 10 PRs can merge without review, 14 have failing checks, 4 have conflicts, and 1 needs to move. 7 PRs need a decision.');
     soft((await texts('next')).map((text) => text.split(' | ')[0]), ['#377', '#37286', '#35391', '#36100', '#36999'], 'Next up: the re-reviews, then fixes');
-    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Review again', 'Review again', 'Open', 'Rerun', 'Rerun'], 'no merge nobody reviewed is a row');
+    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Re-review', 'Re-review', 'Open', 'Rerun', 'Rerun'], 'no merge nobody reviewed is a row');
     soft(await js(`document.querySelector('${section('next')} [data-overview-more-unreviewed]')?.textContent`), '10 ready to merge without review');
     soft(await js(`document.querySelector('${section('you')} .morning-empty')?.textContent`), 'Shown in Next up: #377 and #37286’s stack (6 PRs).');
     // Each briefing number links to the rows it counts, and equals them: the PRs those rows list, or the quiet line's number.

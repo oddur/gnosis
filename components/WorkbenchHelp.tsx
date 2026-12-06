@@ -45,7 +45,7 @@ const terms = [
     'Daily briefing limit',
     'The number of automatic briefing attempts allowed each day, including retries. AI explanations do not use this allowance.',
   ],
-  ['Other changes', 'PRs and stacks that are not in Review requested or Changed since AI explanation.'],
+  ['Other', 'PRs and stacks that are not in To review or Changed since explanation.'],
   ['Topic', 'One part of an AI explanation. Topics follow the explanation of the change, rather than the file order.'],
   [
     'Interactive explanation',
@@ -213,8 +213,8 @@ export function WorkbenchHelp({
           <details className="workbench-help-shortcuts">
             <summary>Queue filters and keyboard shortcuts</summary>
             <p>
-              <strong>Review requests</strong> shows PRs you were asked to review. If PR content or stack membership
-              changed since a saved AI explanation, they appear under <strong>Updated PRs</strong> instead.
+              <strong>To review</strong> shows PRs you were asked to review. If PR content or stack membership
+              changed since a saved AI explanation, they appear under <strong>Changed since explanation</strong> instead.
               <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each section.
             </p>
             <p>

@@ -679,7 +679,8 @@ function PrSummaryContent({
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
   }, [shortcutsEnabled, stacked]);
-  const draftsLabel = `Drafts${headerReview.draftCount ? ` (${headerReview.draftCount})` : ''}`;
+  // Your comments not yet sent to GitHub. "Pending", not "Drafts", beside the Draft PR setting (#690).
+  const draftsLabel = `Pending comments${headerReview.draftCount ? ` (${headerReview.draftCount})` : ''}`;
   const headerActions = !stacked && (
     <HeaderPrActions key={first.url} member={first} signals={signals} statusSignals={statuses[first.url]?.signals} onChanged={onRetryStatus}
       refreshKey={actionsRefresh} collapse={collapse} onOverflow={setOverflow} notes={notes} shortcuts={shortcutsEnabled}

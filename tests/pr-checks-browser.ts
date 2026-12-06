@@ -220,7 +220,7 @@ void app.whenReady().then(async () => {
       await js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Re-run failed jobs').disabled")
     );
     await js("[...document.querySelectorAll('.check-row')].find(b=>b.textContent.includes('Buildkite')).click()");
-    await wait("document.querySelector('.check-detail').textContent.includes('Requirement unknown')");
+    await wait("document.querySelector('.check-detail').textContent.includes('Not known if required')");
     // A later selection has rendered since the late log arrived, so the log had its chance to show.
     assert.equal(
       await js('window.wrongLogObserver.disconnect(),window.wrongLogShown'),

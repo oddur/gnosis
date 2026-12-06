@@ -87,7 +87,7 @@ export function QuietChangesChip({
           variant="ghost"
           className="quiet-chip data-[state=open]:bg-accent data-[state=open]:text-accent-foreground"
           data-quiet-chip={on ? 'on' : 'off'}
-          title={title}
+          title={`Quiet changes keep the code’s meaning: whitespace, formatting, comments, imports. ${title}`}
           aria-label={`Quiet changes: ${title}`}
         >
           <Pilcrow className="size-3.5" aria-hidden="true" />
@@ -103,6 +103,10 @@ export function QuietChangesChip({
           className="quiet-popover z-50 w-80 max-w-[calc(100vw-2rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-md border bg-popover p-4 text-popover-foreground shadow-md"
         >
           <h3 className="font-semibold text-sm mb-1">Quiet changes</h3>
+          {/* The word defined where it shows (#690). */}
+          <p className="text-xs text-muted-foreground mb-2" data-quiet-definition="">
+            Changes that keep the code’s meaning: whitespace, formatting, comments and import order.
+          </p>
           <p className="text-xs text-muted-foreground mb-3" data-quiet-summary="">
             {on
               ? hidden

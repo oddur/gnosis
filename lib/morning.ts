@@ -513,7 +513,7 @@ export const nextCount = (items: readonly unknown[]) => items.length;
 
 /** Where a PR is listed on the page. */
 export type Place = 'starred' | 'next' | 'decide' | 'you' | 'others' | 'hidden';
-export const PLACE_LABEL: Readonly<Record<Exclude<Place, 'hidden' | 'others'>, string>> = { starred: 'Starred', next: 'Next up', decide: 'Needs a decision', you: 'Waiting on you' };
+export const PLACE_LABEL: Readonly<Record<Exclude<Place, 'hidden' | 'others'>, string>> = { starred: 'Starred', next: 'Next up', decide: 'To decide', you: 'Waiting on you' };
 /**
  * Where a PR stands in its stack's chain. The first is "Next". Every PR after it is "Waiting" (on the PR below it),
  * whatever its own checks or review say: its check state shows beside it. "Conflicts" is the one exception, because
@@ -1147,7 +1147,7 @@ export function waitingOnYouNote(listed: number, elsewhere: YouElsewhere): { par
   }
   if (decide) {
     if (parts.length) parts.push(' ');
-    parts.push('Shown in Needs a decision: ', { text: prs(decide), urls: elsewhere.decide, place: 'decide' }, '.');
+    parts.push('Shown in To decide: ', { text: prs(decide), urls: elsewhere.decide, place: 'decide' }, '.');
   }
   return { parts, text: parts.map((part) => (typeof part === 'string' ? part : part.text)).join('') };
 }

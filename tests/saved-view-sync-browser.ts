@@ -76,7 +76,8 @@ void app.whenReady().then(async () => {
 
     // ── A section switch asks once for its top rows. They were just read, so nothing is read again. ──
     const startup = new Set((await js<Read[]>('window.viewSync.reads')).flatMap((read) => read.urls));
-    await click('Updated PRs');
+    // Changed since explanation is a view of the Review queue (#690).
+    await js("document.querySelector('.queue-views [data-queue-view=updated]').click()");
     await wait('window.viewSync.requests.length===1');
     assert.deepEqual(await js<string[]>('window.viewSync.requests[0]').then(sorted), sorted([reconnect, allocations]));
     await settle();

@@ -188,7 +188,7 @@ void app.whenReady().then(async () => {
     await capture('changes-draft');
     // The Drafts list shows it as a diff too.
     await js(
-      "[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('Drafts')&&b.checkVisibility()).click()"
+      "[...document.querySelectorAll('button')].find(b=>b.textContent.trim().startsWith('Pending comments')&&b.checkVisibility()).click()"
     );
     await wait("document.querySelector('.changes-drafts .comment-suggestion')?.dataset.suggestion==='diff'");
     await js("[...document.querySelectorAll('.changes-drafts button')].find(b=>b.textContent.trim()==='Close drafts').click()");

@@ -40,15 +40,19 @@ export const OVERVIEW_LANES: readonly OverviewLane[] = ['merge', 'answer', 'revi
 /** The lanes that need you. Waiting on others is not counted as work. */
 export const ACTION_LANES: readonly OverviewLane[] = ['merge', 'answer', 'review', 'fix'];
 export const isOverviewLane = (value: unknown): value is OverviewLane => OVERVIEW_LANES.includes(value as OverviewLane);
+/**
+ * The bucket names every surface uses (#690): the Overview, Triage, the queue's groups and views, the sidebar and the
+ * menu bar. To review, To reply, To fix, Ready to merge, Waiting on others and To decide; Next up is the shortlist.
+ */
 export const OVERVIEW_LANE_LABEL: Readonly<Record<OverviewLane, string>> = {
-  merge: 'Merge',
-  answer: 'Answer',
-  review: 'Review',
-  fix: 'Fix',
+  merge: 'Ready to merge',
+  answer: 'To reply',
+  review: 'To review',
+  fix: 'To fix',
   waiting: 'Waiting on others',
 };
-/** The count strip names lanes shortly: "Merge 2 · Answer 3 · Review 6 · Fix 1 · Waiting 4". */
-export const OVERVIEW_COUNT_LABEL: Readonly<Record<OverviewLane, string>> = { ...OVERVIEW_LANE_LABEL, waiting: 'Waiting' };
+/** The count strip names lanes as the buckets do: "Ready to merge 2 · To reply 3 · To review 6 · To fix 1 · …". */
+export const OVERVIEW_COUNT_LABEL: Readonly<Record<OverviewLane, string>> = OVERVIEW_LANE_LABEL;
 export const OVERVIEW_EMPTY: Readonly<Record<OverviewLane, string>> = {
   merge: 'Nothing to merge',
   answer: 'Nothing to answer',
@@ -845,10 +849,10 @@ export function overviewBriefing(model: Pick<OverviewModel, 'lanes' | 'counts'>)
 export type OverviewActionGroup = 'answer' | 'review' | 'merge' | 'fix' | 'waiting' | 'parked' | 'other';
 export const OVERVIEW_ACTION_GROUPS: readonly OverviewActionGroup[] = ['answer', 'review', 'merge', 'fix', 'waiting', 'parked', 'other'];
 export const OVERVIEW_ACTION_GROUP_LABEL: Readonly<Record<OverviewActionGroup, string>> = {
-  answer: 'Answer',
-  review: 'Review',
-  merge: 'Merge',
-  fix: 'Fix',
+  answer: OVERVIEW_LANE_LABEL.answer,
+  review: OVERVIEW_LANE_LABEL.review,
+  merge: OVERVIEW_LANE_LABEL.merge,
+  fix: OVERVIEW_LANE_LABEL.fix,
   waiting: 'Waiting on others',
   parked: 'Parked',
   other: 'Other',

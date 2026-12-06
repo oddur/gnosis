@@ -107,7 +107,6 @@ import { conversationTab, type HomeLocation, type WorkspaceTab } from '../../lib
 import {
   ArrowRight,
   Plus,
-  GitPullRequest,
   Layers,
   RefreshCw,
   Search,
@@ -197,10 +196,22 @@ function persistCollapsedGroups(value: Record<string, string[]>) {
 }
 const labels = {
   starred: 'Starred',
-  updated: 'Changed since AI explanation',
-  requested: 'Review requested',
-  other: 'Other changes',
+  updated: 'Changed since explanation',
+  requested: 'To review',
+  other: 'Other',
 };
+/**
+ * The Review queue's views (#690): the lists that were sidebar entries of their own (Review requests, Needs my response,
+ * Updated PRs) are views of the one queue, chosen above its rows. Their routes, deep links, saved tabs and command
+ * palette entries are unchanged (`section` in lib/command-search.ts).
+ */
+const QUEUE_VIEWS = [
+  { id: 'all', label: 'All', title: 'Everything in your queue' },
+  { id: 'requested', label: 'To review', title: 'PRs you were asked to review' },
+  { id: 'response', label: 'To reply', title: 'Your PRs with changes requested or unresolved feedback from others' },
+  { id: 'updated', label: 'Changed since explanation', title: 'PRs whose content or stack changed since a saved AI explanation' },
+] as const satisfies readonly { id: SidebarSection; label: string; title: string }[];
+const QUEUE_VIEW_IDS: readonly string[] = [...QUEUE_VIEWS.map((view) => view.id), 'other'];
 
 let queuePainted = false;
 /** The first frame that shows queue rows or the empty state. Other screens load after it. */
@@ -1425,7 +1436,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   }, [auth?.authenticated, auth?.login, inspectionKey, prepareQueue]);
 
   const originName = overviewOpen ? 'Overview' : triageOpen ? 'Triage' : savedView ? 'Saved reviews' : activeQueueView?.name ??
-    ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'Review requests', updated: 'Updated PRs', stacks: 'Stacks', other: 'Other changes', response: 'Needs my response' }[section]);
+    ({ saved: 'Saved reviews', all: 'Review queue', starred: 'Starred', requested: 'To review', updated: 'Changed since explanation', stacks: 'Stacks', other: 'Other', response: 'To reply' }[section]);
   // Every PR the workbench knows, so an open worktree finds its branch's open PR and that PR's base.
   const knownPrs = useMemo(
     () => (worktree ? [...queue.items, ...(queue.starredItems ?? [])].flatMap((item) => item.subject.members).concat((queue.stacks ?? []).flatMap((subject) => subject.members)) : []),
@@ -1992,6 +2003,21 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   }, [selected, selectionSignature, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
   // One count per list, from the same selector as the workspace tab titles (lib/workspace-listings.ts): a sidebar
   // badge, a tab title and the list's "N of M items" never disagree. Each counts rows, a stack once.
+  /** Opens a list: a sidebar entry, or one of the Review queue's views above its rows. */
+  const openList = (id: SidebarSection | 'saved') => {
+    leaveSubject();
+    // Choosing a list makes the queue the home tab that opens next time (#390).
+    rememberHomeTab('queue');
+    setMutedOpen(false);
+    setSavedView(id === 'saved');
+    if (id !== 'saved') {
+      // A list leaves the Overview lane the queue was showing.
+      const patch = { ...sectionPatch(id, filters), lane: undefined };
+      if (activeQueueView) void viewAction({ type: 'activate', id: null, filters: patch }).catch(() => {});
+      else updateFilters(patch);
+    }
+    setSelected(null);
+  };
   const sidebarCounts = useMemo(() => {
     const count = (section: SidebarSection) =>
       countWorkspaceListing({ destination: { kind: 'home', section } }, queue, [], login ?? '', clock)?.count ?? 0;
@@ -2088,13 +2114,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             worktreeShown ? undefined : overviewOpen ? 'Overview' : triageOpen ? 'Triage' : !tool && (savedView || !activeQueueView)
               ? section === 'saved'
                 ? 'Saved reviews'
-                : section === 'all'
+                : QUEUE_VIEW_IDS.includes(section)
                   ? 'Review queue'
-                  : section === 'response'
-                    ? 'Needs my response'
-                    : section === 'stacks'
-                      ? 'Stacks'
-                      : labels[section]
+                  : section === 'stacks'
+                    ? 'Stacks'
+                    : 'Starred'
               : undefined
           }
           currentView={!worktreeShown && !savedView && !tool ? activeQueueView?.name : undefined}
@@ -2125,7 +2149,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   data-sidebar-destination
                   data-sidebar-triage
                   aria-label="Triage"
-                  title="Triage: what needs you now, one PR at a time · g t"
+                  title="Start here. Triage: what needs you now, one PR at a time · g t"
                   aria-current={triageOpen && !worktreeShown ? 'page' : undefined}
                   className={triageOpen && !worktreeShown ? 'active' : ''}
                   disabled={viewBusy}
@@ -2162,12 +2186,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   <span className="sidebar-label">Overview</span>
                 </button>
               </SidebarDestination>
+              {/* To review, To reply and Changed since explanation are views of the Review queue, above its rows. */}
               {[
                 ['all', 'Review queue', Inbox],
                 ['starred', 'Starred', Star],
-                ['requested', 'Review requests', GitPullRequest],
-                ['response', 'Needs my response', workspaceSections.feedback.icon],
-                ['updated', 'Updated PRs', RefreshCw],
                 ['stacks', 'Stacks', Layers],
                 ['saved', 'Saved reviews', workbenchIcons.history],
               ].map(([id, label, Icon]) => {
@@ -2182,32 +2204,19 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                       title={
                         id === 'stacks'
                           ? 'Stacks of PRs that build on each other'
-                          : id === 'requested'
-                            ? 'Your review requests; changes since a saved AI explanation appear under Updated PRs'
-                            : id === 'updated'
-                              ? 'PR content or stack changes since a saved AI explanation'
-                              : (label as string)
+                          : id === 'all'
+                            ? 'Review queue: everything, or only PRs to review, to reply to, or changed since explanation'
+                            : (label as string)
                       }
-                      aria-current={!worktreeShown && !tool && section === id && (id === 'saved' || !activeQueueView) ? 'page' : undefined}
-                      className={!worktreeShown && !tool && section === id && (id === 'saved' || !activeQueueView) ? 'active' : ''}
+                      aria-current={!worktreeShown && !tool && (section === id || (id === 'all' && QUEUE_VIEW_IDS.includes(section))) && (id === 'saved' || !activeQueueView) ? 'page' : undefined}
+                      className={!worktreeShown && !tool && (section === id || (id === 'all' && QUEUE_VIEW_IDS.includes(section))) && (id === 'saved' || !activeQueueView) ? 'active' : ''}
                       disabled={viewBusy}
                       onPointerEnter={id === 'saved' ? undefined : () => onViewIntent(`section:${id as string}`)}
                       onPointerLeave={id === 'saved' ? undefined : () => onViewIntent(null)}
                       onClick={() => {
                         // From a subject, the list it was opened from comes back as it was: filters, scroll, selection.
-                        if (subjectOpen && !tool && section === id && (id === 'saved' || !activeQueueView)) { leaveSubject(); return; }
-                        leaveSubject();
-                        // Choosing a list makes the queue the home tab that opens next time (#390).
-                        rememberHomeTab('queue');
-                        setMutedOpen(false);
-                        setSavedView(id === 'saved');
-                        if (id !== 'saved') {
-                          // A list leaves the Overview lane the queue was showing.
-                          const patch = { ...sectionPatch(id as SidebarSection, filters), lane: undefined };
-                          if (activeQueueView) void viewAction({ type: 'activate', id: null, filters: patch }).catch(() => {});
-                          else updateFilters(patch);
-                        }
-                        setSelected(null);
+                        if (subjectOpen && !tool && (section === id || (id === 'all' && QUEUE_VIEW_IDS.includes(section))) && (id === 'saved' || !activeQueueView)) { leaveSubject(); return; }
+                        openList(id as SidebarSection | 'saved');
                       }}
                     >
                       <I size={16} aria-hidden="true" />
@@ -2284,13 +2293,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               <SidebarDestination>
                 <button
                   data-sidebar-destination
-                  aria-label="Local changes"
+                  aria-label="Review a local diff…"
                   data-tour="local"
-                  title="Local changes"
+                  title="Review a local diff: a git repository and two refs"
                   onClick={() => setLocalOpen(true)}
                 >
                   <FolderGit2 size={16} />
-                  <span className="sidebar-label">Local changes</span>
+                  <span className="sidebar-label">Review a local diff…</span>
                 </button>
               </SidebarDestination>
               <SidebarDestination>
@@ -2493,14 +2502,25 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                   ? 'Saved reviews'
                   : activeQueueView
                     ? activeQueueView.name
-                    : section === 'all'
+                    : QUEUE_VIEW_IDS.includes(section)
                       ? 'Review queue'
                       : section === 'stacks'
                         ? 'Stacks'
-                        : section === 'response' ? 'Needs my response' : labels[section]}
+                        : 'Starred'}
               </h1>
-              {/* Every view has a description, so the filters below start at the same place in each. */}
-              <p>
+              {/* The queue's views replace its description; every other list has one, so the filters below start at the
+                  same place in each. */}
+              {!activeQueueView && section !== 'saved' && QUEUE_VIEW_IDS.includes(section) ? (
+                <div className="queue-views" role="group" aria-label="Review queue view">
+                  {QUEUE_VIEWS.map((view) => (
+                    <button key={view.id} type="button" className="queue-view" aria-pressed={section === view.id} title={view.title}
+                      data-queue-view={view.id} disabled={viewBusy} onClick={() => { if (section !== view.id) openList(view.id); }}
+                      onPointerEnter={() => onViewIntent(`section:${view.id}`)} onPointerLeave={() => onViewIntent(null)}>
+                      {view.label}<span className="queue-view-count">{sidebarCounts[view.id]}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : <p>
                   {section === 'saved'
                     ? 'Saved AI explanations, ready to resume.'
                     : section === 'all'
@@ -2510,9 +2530,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     : section === 'stacks'
                       ? 'PRs that build on each other.'
                       : section === 'requested'
-                        ? 'Your review requests. Changed PRs appear under Updated PRs.'
+                        ? 'Your review requests. Changed PRs appear under Changed since explanation.'
                         : 'PR content or stack changes since your saved AI explanation.'}
-              </p>
+              </p>}
               {section === 'requested' && !activeQueueView && (
                 <TeamRequestsNote
                   surface="review-requests"

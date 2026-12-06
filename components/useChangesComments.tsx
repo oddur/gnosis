@@ -455,7 +455,7 @@ export function useChangesComments({
       draftCount: drafts.length,
       draftsDisabled: !account || !snapshot,
       reviewBlocked: stale.length
-        ? 'Some drafts refer to an earlier version. Open Drafts to copy or remove them first.'
+        ? 'Some drafts refer to an earlier version. Open Pending comments to copy or remove them first.'
         : !writable
           ? 'Connect GitHub and open a current, open PR to submit a review.'
           : undefined,

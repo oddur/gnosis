@@ -221,7 +221,7 @@ void test('Action groups follow the Overview lanes, in its order, with Parked an
   assert.deepEqual(items.map((entry) => actionGroupOf(entry, groups)), ['answer', 'review', 'merge', 'fix', 'waiting', 'parked', 'other', 'answer']);
   // Sorted entries keep their order inside each group; groups follow the Overview.
   const grouping = groupQueueItems([...items].reverse(), 'action', { actionGroups: groups });
-  assert.deepEqual(grouping?.groups.map((group) => [group.label, group.count]), [['Answer', 2], ['Review', 1], ['Merge', 1], ['Fix', 1], ['Waiting on others', 1], ['Parked', 1], ['Other', 1]]);
+  assert.deepEqual(grouping?.groups.map((group) => [group.label, group.count]), [['To reply', 2], ['To review', 1], ['Ready to merge', 1], ['To fix', 1], ['Waiting on others', 1], ['Parked', 1], ['Other', 1]]);
   assert.deepEqual(grouping?.items.slice(0, 2).map((entry) => entry.subject.members[0].number), [8, 1], 'the sort holds within a group');
   // Empty groups are hidden: with only Review and Other entries, only those two groups.
   assert.deepEqual(groupQueueItems([items[1], items[6]], 'action', { actionGroups: groups })?.groups.map((group) => group.key), ['action:review', 'action:other']);

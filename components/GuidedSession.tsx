@@ -388,7 +388,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
     <Button size="sm" data-session-primary data-session-update onClick={() => full('update')}
       title={`Open #${step.member.number} on Changes at the first file not viewed since your review · ↵`}>
       <ScanSearch size={14} aria-hidden="true" />
-      {wholeUpdate(step.member, lines) ? 'Review again' : `Review the update${lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}`}
+      {wholeUpdate(step.member, lines) ? 'Re-review' : `Review the update${lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}`}
       <kbd>↵</kbd>
     </Button>
   ) : null;

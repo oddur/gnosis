@@ -138,9 +138,9 @@ void app.whenReady().then(async () => {
     // Action: the Overview's lanes, in its order, with empty groups hidden.
     started = Date.now();
     await chooseGroup('action');
-    await wait(`document.querySelector('${P} .queue-group-label')?.textContent === 'Answer'`);
+    await wait(`document.querySelector('${P} .queue-group-label')?.textContent === 'To reply'`);
     console.log(`Group by action: ${Date.now() - started} ms`);
-    assert.deepEqual(await labels(), ['Answer', 'Review', 'Merge', 'Fix', 'Waiting on others', 'Parked']);
+    assert.deepEqual(await labels(), ['To reply', 'To review', 'Ready to merge', 'To fix', 'Waiting on others', 'Parked']);
     assert.equal((await counts()).reduce((a, b) => a + b, 0), total);
     await js(`document.querySelector('${P} .queue-list').scrollTop = 0`);
     await both('grouped-action-1280');
@@ -151,7 +151,7 @@ void app.whenReady().then(async () => {
     await wait(`Number(document.querySelector('${P} [data-queue-total]')?.dataset.queueTotal) > 40`);
     const heavyTotal = await js<number>(`Number(document.querySelector('${P} [data-queue-total]').dataset.queueTotal)`);
     assert.ok((await shownIds()).length < heavyTotal, 'the list is virtualized');
-    assert.deepEqual(await labels().then((all) => all.slice(0, 1)), ['Answer']);
+    assert.deepEqual(await labels().then((all) => all.slice(0, 1)), ['To reply']);
     // The lanes stay live while the Overview is hidden: the heavy load's failures and parked merges find their groups.
     await wait(`Number(document.querySelector('${P} [data-queue-group="action:answer"]')?.parentElement.querySelector('[data-queue-group="action:answer"] .queue-group-count')?.textContent) === 2`);
     await js(`(()=>{const l=document.querySelector('${P} .queue-list');l.scrollTop=l.scrollHeight})()`);

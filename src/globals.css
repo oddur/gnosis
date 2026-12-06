@@ -2332,6 +2332,17 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 .queue-filter-chip svg { flex-shrink:0; }
 
 /* Briefing status chips: live counts that filter the queue, quiet like the title bar pills. */
+/* The Review queue's views (#690): All, To review, To reply, Changed since explanation, in the description's place.
+   Selection uses the navigation's accent pair, as the sidebar does. */
+.queue-views { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:8px; }
+.queue-view { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:var(--radius-md); font-size:var(--type-control); font-weight:500; color:var(--muted-foreground); white-space:nowrap; transition:background-color 120ms ease-out, color 120ms ease-out; }
+.queue-view:hover:not(:disabled) { background:color-mix(in srgb, var(--foreground) 6%, transparent); color:var(--foreground); }
+.queue-view[aria-pressed=true] { background:var(--accent); color:var(--accent-foreground); }
+.queue-view:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.queue-view:disabled { opacity:.5; }
+.queue-view-count { font-weight:400; font-variant-numeric:tabular-nums; color:var(--muted-foreground); }
+.queue-view[aria-pressed=true] .queue-view-count { color:var(--accent-foreground); }
+@media (forced-colors: active) { .queue-view[aria-pressed=true] { outline:1px solid Highlight; } }
 .briefing-chips { --briefing-chip-hover: color-mix(in srgb, var(--foreground) 6%, transparent); --briefing-chip-active: color-mix(in srgb, var(--foreground) 9%, transparent); display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; padding:6px 20px 6px 24px; border-bottom:1px solid var(--border); font-size:var(--type-caption); color:var(--muted-foreground); }
 .briefing-chips-group { display:flex; align-items:center; flex-wrap:wrap; gap:2px; min-width:0; }
 .briefing-chips-label { margin-inline-end:6px; font-weight:500; }
@@ -2685,12 +2696,12 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .global-command-result-copy strong { font-size:14px;font-weight:550;line-height:1.45;overflow-wrap:anywhere; }
 .global-command-result-copy>span,.global-command-result-copy small { font-size:12px;line-height:1.5;color:var(--muted-foreground);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;overflow-wrap:anywhere; }
 .global-command-result-copy small { -webkit-line-clamp:2; }
-.global-command-kind { font-size:11px;color:var(--muted-foreground);flex-shrink:0;text-transform:capitalize; }
+.global-command-kind { font-size:11px;color:var(--muted-foreground);flex-shrink:0; }
 .global-command mark { color:inherit;background:transparent;font-weight:700;text-decoration:underline;text-decoration-color:var(--ring);text-underline-offset:3px; }
 .global-command-more[cmdk-item] { color:var(--ring);font-size:12px;min-height:28px;padding:4px 10px 6px 36px; }
 .global-command-preview { display:flex;flex-direction:column;align-items:flex-start;gap:16px;min-width:0;overflow:auto;border-left:1px solid var(--border);background:var(--background);padding:20px; }
 .global-command-preview h2 { font-size:18px;line-height:1.45;font-weight:600;overflow-wrap:anywhere;letter-spacing:-.015em; }
-.global-command-preview-meta { display:flex;justify-content:space-between;width:100%;font-size:12px;color:var(--muted-foreground);text-transform:capitalize; }
+.global-command-preview-meta { display:flex;justify-content:space-between;width:100%;font-size:12px;color:var(--muted-foreground); }
 .global-command-source { font-size:12px;color:var(--muted-foreground);overflow-wrap:anywhere; }
 .global-command-match { font-size:14px;line-height:1.7;overflow-wrap:anywhere;white-space:pre-wrap;text-wrap-style:pretty; }
 .global-command-preview-actions { display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;padding-top:12px; }
@@ -6365,7 +6376,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .morning-age { display:inline-flex; align-items:center; justify-content:flex-end; gap:4px; }
 .morning-age svg { flex:none; opacity:.8; }
 /* The actions: two tracks, the action then the "…" menu. The action's track fits the widest actions (the hidden
-   .morning-actions-fit copies: the "Review again" button and a chain line's "↓ Needs a decision" link), so the column
+   .morning-actions-fit copies: the "Re-review" button and a chain line's "↓ To decide" link), so the column
    is the same width on every row, the ages line up and nothing covers them. A label wider still widens its own row's
    track rather than overlap. A row without a menu keeps the menu's track, so every action ends on one edge. */
 .morning-actions { flex:none; display:grid; grid-template-columns:max-content 24px; align-items:center; justify-items:end; column-gap:4px; padding-left:8px; }
