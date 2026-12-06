@@ -680,10 +680,14 @@ function PrSummaryContent({
     return () => window.removeEventListener('keydown', keydown);
   }, [shortcutsEnabled, stacked]);
   // Your comments not yet sent to GitHub. "Pending", not "Drafts", beside the Draft PR setting (#690).
+  // Draft, Auto-merge and Update live in the merge-status popover (#690); the popover can be opened by ⌘⇧U.
+  const [settingsSlot, setSettingsSlot] = useState<HTMLElement | null>(null);
+  const [statusOpen, setStatusOpen] = useState(false);
   const draftsLabel = `Pending comments${headerReview.draftCount ? ` (${headerReview.draftCount})` : ''}`;
   const headerActions = !stacked && (
     <HeaderPrActions key={first.url} member={first} signals={signals} statusSignals={statuses[first.url]?.signals} onChanged={onRetryStatus}
       refreshKey={actionsRefresh} collapse={collapse} onOverflow={setOverflow} notes={notes} shortcuts={shortcutsEnabled}
+      settingsSlot={settingsSlot} onRevealSettings={() => setStatusOpen(true)}
       review={(primary) => <>
         {openPr && collapse < 2 && <Button data-collapse-at="2" variant="outline" size="sm" disabled={headerReview.draftsDisabled} onClick={headerReview.toggleDrafts}>{draftsLabel}</Button>}
         {reviewAction && (
@@ -808,7 +812,8 @@ function PrSummaryContent({
               {revalidating && <PrFreshness className="pr-freshness" refreshing />}
               <PrStatusLine subject={item.subject} estimates={tab === 'summary' || tab === 'checks'} signals={signals} statusSignals={statuses[first.url]?.signals} checking={!signalsLoaded && !!account} checks={checks.values} checkErrors={checks.errors}
                 updating={item.subject.members.some(member => statuses[member.url]?.stale && !statusErrors[member.url])}
-                freshness={<PrFreshness className="pr-freshness" checkedAt={checkedAt} />} onChecks={() => onTabChange('checks')} />
+                freshness={<PrFreshness className="pr-freshness" checkedAt={checkedAt} />} onChecks={() => onTabChange('checks')}
+                open={statusOpen} onOpenChange={setStatusOpen} settings={stacked ? undefined : setSettingsSlot} />
             </div>
           </div>
           {snoozeBack && <p className="queue-snooze-back pr-snooze-back"><AlarmClock size={13} aria-hidden="true" />{backLine(snoozeBack)}</p>}
@@ -1021,7 +1026,7 @@ function PrTabLabel({ children }: { children: string }) {
 }
 
 /** Review status and merge readiness in the page header, on every tab. It re-renders on each status clock tick. */
-function PrStatusLine({ subject, signals, statusSignals, checking, checks, checkErrors, updating, freshness, onChecks, estimates }: {
+function PrStatusLine({ subject, signals, statusSignals, checking, checks, checkErrors, updating, freshness, onChecks, estimates, open, onOpenChange, settings }: {
   subject: ReviewSubject;
   signals: QueueSignals[];
   /** The PR's signals from its status read, which Summary's readiness also reads. */
@@ -1035,6 +1040,11 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
   onChecks: () => void;
   /** Whether Summary or Checks is open, so the header shows check estimates. */
   estimates: boolean;
+  /** The merge-status popover's state, so ⌘⇧U can open Update inside it. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Receives the popover's slot for the PR's Draft, Auto-merge and Update (components/PrActions.tsx). */
+  settings?: (node: HTMLElement | null) => void;
 }) {
   countRender('PrStatusLine');
   const now = useStatusNow();
@@ -1063,7 +1073,8 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
   const review = reviewGroup && reviewGroup.status.kind !== 'unknown' ? { label: reviewStatusLabel(reviewGroup.status, undefined, reviewStaleLabel(subject)), tone: reviewGroup.status.tone } : undefined;
   return <>
     {!stacked && !chipShown && <SubjectReviewStatus subject={subject} signals={signals} checking={checking} now={now} />}
-    {chipShown && <ReadinessChip readiness={chip} review={review} reviewStatusShown={stacked} staleLabel={stacked ? 'Status needs refresh' : undefined}>
+    {chipShown && <ReadinessChip readiness={chip} review={review} reviewStatusShown={stacked} staleLabel={stacked ? 'Status needs refresh' : undefined} open={open} onOpenChange={onOpenChange}>
+      {settings && <div className="readiness-popover-settings" ref={settings} />}
       {rollup && rollup.total > 0 && (
         <div className="readiness-popover-checks">
           <p>

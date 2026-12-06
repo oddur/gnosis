@@ -83,15 +83,19 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
     await click('Open PR overview');
-    // The header measures its room as the window changes: narrow, the toggles go to ⋯; widened, they come back.
+    // The header keeps only Pending comments, the review action and Merge (#690): it fits a laptop window whole.
     const A = '.pr-header-actions';
     await setViewport(win, 1280, 800);
-    await wait(`document.querySelector('${A}')?.dataset.collapse==='1' || document.querySelector('${A}')?.dataset.collapse==='2'`);
-    // Wide enough for every header action (#542); narrower windows are checked below.
+    await wait(`document.querySelector('${A}')?.dataset.collapse==='0'`);
     await setViewport(win, 1600, 900);
     await wait(`document.querySelector('${A}')?.dataset.collapse==='0'`);
     const merge = `document.querySelector('${A} [data-merge-action]')`;
-    const toggle = (label: string) => `[...document.querySelectorAll('${A} [role=switch]')].find(b=>b.textContent.startsWith(${JSON.stringify(label)}))`;
+    // Draft, Auto-merge and Update are in the merge-status popover, beside the verdict they change (#690). Reading one
+    // opens the popover first; Radix sets the trigger's data-state as the click commits, so a poll never toggles it shut.
+    const S = '.readiness-popover .pr-settings-actions';
+    const showSettings = `(()=>{const c=document.querySelector('.pr-heading-meta .merge-readiness-chip');if(c&&c.dataset.state!=='open')c.click();return true})()`;
+    const toggle = (label: string) => `(${showSettings}&&[...document.querySelectorAll('${S} [role=switch]')].find(b=>b.textContent.startsWith(${JSON.stringify(label)})))`;
+    const updateTrigger = `(${showSettings}&&document.querySelector('${S} .pr-update-trigger'))`;
     /** Clicks a toggle once its last change has finished sending. */
     const flip = async (label: string) => {
       await wait(`!!${toggle(label)} && ${toggle(label)}.getAttribute('aria-busy')!=='true'`);
@@ -108,11 +112,19 @@ void app.whenReady().then(async () => {
     };
     // Loading GitHub's state changes the actions' labels; the header measures its room again and keeps them all.
     await wait(`!!${merge} && ${available(merge)} && document.querySelector('${A}')?.dataset.collapse==='0'`);
-    // Every action is in the tab row, on the right, without opening a menu.
+    // The tab row holds the review and Merge; the settings are one click away, in the merge-status popover.
     assert.deepEqual(
       await js(`[...document.querySelectorAll('${A} [data-slot=button]')].filter(b=>b.getBoundingClientRect().width>0).map(b=>b.textContent.trim()||b.getAttribute('aria-label'))`),
-      ['Draft', 'Auto-merge', 'Auto-merge method', 'Update', 'Drafts', 'Review PR #150', 'Merge', 'Merge method']
+      ['Pending comments', 'Review PR #150', 'Merge', 'Merge method']
     );
+    assert.equal(await js(`document.querySelector('${A} [data-slot=button][data-variant=default]')?.textContent.trim()`), 'Review PR #150', 'Review PR is the one primary');
+    await wait(`!!${toggle('Draft')} && !!${toggle('Auto-merge')} && !!${updateTrigger}`);
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('${S} [data-slot=button]')].map(b=>b.textContent.trim()||b.getAttribute('aria-label'))`),
+      ['Draft', 'Auto-merge', 'Auto-merge method', 'Update']
+    );
+    await press('Escape');
+    await wait(`document.querySelector('.pr-heading-meta .merge-readiness-chip')?.dataset.state!=='open'`);
     assert.equal(await js(`document.querySelectorAll('${A} [data-slot=button][data-variant=default]:not(.pr-action-chevron)').length`), 1, 'One primary action');
     await capture('summary-light-1600');
     // Merge's confirmation opens beside it: the PR, the method, the target branch.
@@ -208,8 +220,9 @@ void app.whenReady().then(async () => {
     await refreshActions();
     await wait(`[...document.querySelectorAll('${A} button')].some(b=>b.textContent==='Resolve conflicts…')`);
     assert.equal(await js(`!!${merge}`), false, 'Merge gives its place to Resolve conflicts');
-    assert.match(await js<string>(`document.querySelector('${A} .pr-update-trigger').title`), /Resolve merge conflicts/);
-    assert.equal(await js(unavailable(`document.querySelector('${A} .pr-update-trigger')`)), true);
+    await wait(`!!${updateTrigger}`);
+    assert.match(await js<string>(`${updateTrigger}.title`), /Resolve merge conflicts/);
+    assert.equal(await js(unavailable(updateTrigger)), true);
     await capture('conflicts-light-1600');
     // The conflict line from background preparation (#445): checking, the summary, Review and push…, no permission.
     const header = async (state: unknown) => {
@@ -259,10 +272,11 @@ void app.whenReady().then(async () => {
     await wait(`!${pushedLine}`);
     await js('window.conflicts=false');
     await refreshActions();
-    await wait(`!!${merge} && ${available(`document.querySelector('${A} .pr-update-trigger')`)}`);
+    await wait(`!!${merge} && ${available(updateTrigger)}`);
     // GitHub's state moved on since the header read it: the confirmation reads it again and refuses.
     await js('window.conflicts=true');
     const updateItem = async (label: string) => {
+      await js(showSettings);
       await click('Update');
       await wait(`[...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith(${JSON.stringify(label)}))`);
       await js(`[...document.querySelectorAll('[role=menuitem]')].find(e=>e.textContent.startsWith(${JSON.stringify(label)})).click()`);
@@ -332,7 +346,7 @@ void app.whenReady().then(async () => {
     const workflowRefusal =
       "Error invoking remote method 'perform-pr-action': Error: Request failed due to following response errors:\n - refusing to allow an OAuth App to create or update workflow `.github/workflows/build.yml` without `workflow` scope";
     await js(`window.failAction=${JSON.stringify(workflowRefusal)};window.setFixtureGitHubScopes(['repo','read:org'])`);
-    await wait(available(`document.querySelector('${A} .pr-update-trigger')`));
+    await wait(available(updateTrigger));
     await updateItem('Update with merge commit…');
     await wait("!!document.querySelector('.pr-action-members')");
     await click('Update branch with merge commit');
@@ -386,11 +400,14 @@ void app.whenReady().then(async () => {
     await chord('U');
     assert.equal(await js("!!document.querySelector('.pr-merge-confirm') || [...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with'))"), false, 'Cmd+Shift+M and U do nothing in a text field');
     await js("document.getElementById('shortcut-probe').remove()");
-    // Cmd+Shift+U opens the Update menu; Cmd+Shift+V the review.
+    // Cmd+Shift+U opens the Update menu, in the merge-status popover (#690); Cmd+Shift+V the review.
     await chord('U');
     await wait("[...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with rebase…'))");
+    assert.ok(await js("!!document.querySelector('.readiness-popover .pr-settings-actions')"), 'Update opens inside the merge-status popover');
     await press('Escape');
     await wait("![...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with rebase…'))");
+    await press('Escape');
+    await wait(`document.querySelector('.pr-heading-meta .merge-readiness-chip')?.dataset.state!=='open'`);
     await chord('V');
     await wait("[...document.querySelectorAll('[role=dialog]')].some(d=>d.textContent.includes('Review PR #150'))");
     await click('Close');
@@ -407,15 +424,19 @@ void app.whenReady().then(async () => {
       ['Review PR #150', 'Merge', 'Merge method']
     );
     await js("(b=>{b.focus();b.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))})(document.querySelector('[aria-label=\"Actions for PR #150\"]'))");
-    for (const label of ['Drafts', 'Convert to draft', 'Turn on auto-merge', 'Update with merge commit…', 'Update with rebase…'])
+    for (const label of ['Pending comments', 'Convert to draft', 'Turn on auto-merge', 'Update with merge commit…', 'Update with rebase…'])
       await wait(`[...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith(${JSON.stringify(label)}))`);
     await js("document.documentElement.classList.add('dark')");
     await capture('collapsed-dark-760');
     await press('Escape');
     await js("document.documentElement.classList.remove('dark')");
-    // Update is in ⋯ here: Cmd+Shift+U opens nothing, and leaves nothing to open later.
+    // Cmd+Shift+U opens Update in the merge-status popover at any width; Escape closes the menu, then the popover.
     await chord('U');
-    assert.equal(await js("[...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with'))"), false);
+    await wait("[...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with'))");
+    await press('Escape');
+    await wait("![...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with'))");
+    await press('Escape');
+    await wait(`document.querySelector('.pr-heading-meta .merge-readiness-chip')?.dataset.state!=='open'`);
     await setViewport(win, 1600, 900);
     await wait(`document.querySelector('${A}')?.dataset.collapse==='0'`);
     assert.equal(await js("[...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with'))"), false, 'No Update menu opens when Update comes back');
@@ -434,6 +455,7 @@ void app.whenReady().then(async () => {
     await wait(`!!document.querySelector('${A} [data-merge-action]')?.checkVisibility()`);
     assert.equal(await js("!!document.querySelector('.pr-merge-confirm')?.checkVisibility()"), false, 'The confirmation stays closed on return');
     // The Update menu closes with its window's focus.
+    await js(showSettings);
     await click('Update');
     await wait("[...document.querySelectorAll('[role=menuitem]')].some(e=>e.textContent.startsWith('Update with rebase…'))");
     await js("window.dispatchEvent(new Event('blur'))");

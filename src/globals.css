@@ -6943,6 +6943,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .readiness-popover > .merge-readiness-badge { font-size:var(--type-control); }
 .readiness-popover ul { display:grid; gap:4px; margin:0; padding:0; list-style:none; overflow-wrap:anywhere; }
 .readiness-popover-checks { display:grid; gap:6px; padding-top:10px; border-top:1px solid var(--border); }
+/* The PR's merge settings, beside the verdict they change (#690): Draft, Auto-merge and Update, out of the header row. */
+.readiness-popover-settings:empty { display:none; }
+.readiness-popover-settings { padding-top:10px; border-top:1px solid var(--border); }
+.pr-settings-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .readiness-popover-checks li { display:flex; justify-content:space-between; gap:12px; color:var(--muted-foreground); }
 .readiness-popover-checks li > span:first-child { color:var(--foreground); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .readiness-popover-checks [data-slot=button] { justify-self:start; height:auto; padding:0; }

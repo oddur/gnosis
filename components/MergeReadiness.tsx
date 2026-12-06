@@ -50,7 +50,7 @@ export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabe
  * Merge readiness in the PR header on every tab (#542): a chip with the verdict, such as "Checks running". Its popover
  * has the full sentences, the checks and when Gnosis last checked (`children`).
  */
-export function ReadinessChip({ readiness, staleLabel = 'Out of date', reviewStatusShown = false, review, children }: {
+export function ReadinessChip({ readiness, staleLabel = 'Out of date', reviewStatusShown = false, review, open, onOpenChange, children }: {
   readiness: MergeReadiness;
   staleLabel?: string;
   reviewStatusShown?: boolean;
@@ -59,6 +59,9 @@ export function ReadinessChip({ readiness, staleLabel = 'Out of date', reviewSta
    * verdict and the review, both as GitHub reports them, so two pills can never disagree.
    */
   review?: { label: string; tone: MergeReadiness['tone'] | 'info' };
+  /** Controls the popover, for a shortcut that opens an action inside it (the PR header's Update, ⌘⇧U). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children?: ReactNode;
 }) {
   if (reviewStatusShown && REVIEW_LABELS.includes(readiness.label)) return null;
@@ -66,14 +69,19 @@ export function ReadinessChip({ readiness, staleLabel = 'Out of date', reviewSta
   const verdict = readinessLabel(readiness, staleLabel);
   const label = review && !REVIEW_LABELS.includes(readiness.label) && review.label !== verdict ? `${review.label}, ${lowerFirst(verdict)}` : verdict;
   const tone = review && review.tone !== 'info' && urgency(review.tone) < urgency(readiness.tone) ? review.tone : readiness.tone;
-  return <ReadinessChipPopover readiness={{ ...readiness, tone }} label={label} Icon={Icon} sourced={!!review}>{children}</ReadinessChipPopover>;
+  return <ReadinessChipPopover readiness={{ ...readiness, tone }} label={label} Icon={Icon} sourced={!!review} open={open} onOpenChange={onOpenChange}>{children}</ReadinessChipPopover>;
 }
 /** "Ready to merge" reads "ready to merge" after a review; a name such as GitHub keeps its capital. */
 const lowerFirst = (text: string) => (/^[A-Z][a-z]/.test(text) && !text.startsWith('GitHub') ? text[0].toLowerCase() + text.slice(1) : text);
 const urgency = (tone: MergeReadiness['tone']) => ({ danger: 0, warning: 1, success: 2, muted: 4 })[tone];
 
-function ReadinessChipPopover({ readiness, label, Icon, sourced = false, children }: { readiness: MergeReadiness; label: string; Icon: ReturnType<typeof readinessIcon>; sourced?: boolean; children?: ReactNode }) {
-  const [open, setOpen] = useState(false);
+function ReadinessChipPopover({ readiness, label, Icon, sourced = false, open: controlled, onOpenChange, children }: { readiness: MergeReadiness; label: string; Icon: ReturnType<typeof readinessIcon>; sourced?: boolean; open?: boolean; onOpenChange?: (open: boolean) => void; children?: ReactNode }) {
+  const [own, setOwn] = useState(false);
+  const open = controlled ?? own;
+  const setOpen = (value: boolean) => {
+    setOwn(value);
+    onOpenChange?.(value);
+  };
   const content = useRef<HTMLDivElement>(null);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
