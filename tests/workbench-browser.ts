@@ -819,10 +819,21 @@ void app.whenReady().then(async () => {
         await js("document.querySelector('.sidebar-views-trigger').click()");
         await wait("!!document.querySelector('.sidebar-views-popup .saved-view-link')");
       }
+      // The observer records a menu that opened and closed again before the wait read it.
       await js(
-        `(() => { const trigger = document.querySelector('[aria-label="Manage '+${JSON.stringify(name)}+'"]'); trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true})); })()`
+        `(() => { const trigger = document.querySelector('[aria-label="Manage '+${JSON.stringify(name)}+'"]'); window.__manageTrigger = trigger; window.__manageMenuSeen = false;
+          window.__manageObserver?.disconnect();
+          window.__manageObserver = new MutationObserver(() => { if (document.querySelector('[role=menu]')) window.__manageMenuSeen = true; });
+          window.__manageObserver.observe(document.body, {childList:true, subtree:true});
+          trigger.focus(); trigger.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true})); })()`
       );
-      await wait("!!document.querySelector('[role=menu]')");
+      await wait(
+        "!!document.querySelector('[role=menu]')",
+        `(() => { const t = window.__manageTrigger, r = t?.getBoundingClientRect(), at = r && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          return JSON.stringify({manageMenu: {connected: t?.isConnected, rect: r && [r.x, r.y, r.width, r.height], expanded: t?.getAttribute('aria-expanded'),
+            atPoint: at?.outerHTML.slice(0, 160), menuSeen: window.__manageMenuSeen, focus: document.activeElement?.outerHTML.slice(0, 160)}}); })()`
+      );
+      await js('window.__manageObserver.disconnect()');
       await js(
         `Array.from(document.querySelectorAll('[role=menuitem]')).find(b=>b.textContent===${JSON.stringify(action)}).click()`
       );
