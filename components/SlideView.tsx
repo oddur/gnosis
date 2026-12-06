@@ -37,6 +37,7 @@ import { MovedSliceNote } from './MovedSliceNote';
 import { ExplanationExcerpt } from './ExplanationExcerpt';
 import { ExcerptContext } from './excerpt-context';
 import { normalizeNarrativeExcerpts } from '@/lib/explanation-excerpts';
+import { sectionDiagramEvidence } from '@/lib/diagram-evidence';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
 import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -758,6 +759,17 @@ function SlideViewContent({
     () => normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks, excerptScope),
     [slide.narrative, slide.diffHunks, excerptScope]
   );
+  // Diagram evidence that does not land in this section's code, as its column cuts it, is dropped (lib/diagram-evidence.ts):
+  // saved diagrams lose a stale Show code link instead of offering one that goes nowhere.
+  const diagrams = useMemo(
+    () =>
+      sectionDiagramEvidence(
+        { svgIllustration: slide.svgIllustration, mechanism: slide.mechanism, d2Diagram: slide.d2Diagram },
+        slide.diffHunks,
+        excerptScope
+      ),
+    [slide.svgIllustration, slide.mechanism, slide.d2Diagram, slide.diffHunks, excerptScope]
+  );
   const renderExcerpt = useCallback(
     (body: string) => (
       <ExplanationExcerpt
@@ -796,28 +808,28 @@ function SlideViewContent({
 
       {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (
         <DeferredDiagram enabled={presentation === 'narrative'}>
-          {slide.svgIllustration ? (
+          {diagrams.svgIllustration ? (
             <SvgIllustration
               key={slide.id}
-              illustration={slide.svgIllustration}
+              illustration={diagrams.svgIllustration}
               expanded={diagramOpen}
               onExpandedChange={setDiagramOpen}
               canShowCode={(source) => isAnchorable({ ...source, text: '' }, anchorable)}
               onShowCode={(source) => handleCheckClick({ ...source, text: '' })}
             />
-          ) : slide.mechanism ? (
+          ) : diagrams.mechanism ? (
             <MechanismDiagram
               key={slide.id}
-              scene={slide.mechanism}
+              scene={diagrams.mechanism}
               expanded={diagramOpen}
               onExpandedChange={setDiagramOpen}
               canShowCode={(source) => isAnchorable({ ...source, text: '' }, anchorable)}
               onShowCode={(source) => handleCheckClick({ ...source, text: '' })}
             />
-          ) : slide.d2Diagram?.source ? (
+          ) : diagrams.d2Diagram?.source ? (
             <D2Diagram
               key={slide.id}
-              diagram={slide.d2Diagram}
+              diagram={diagrams.d2Diagram}
               title={slide.title}
               expanded={diagramOpen}
               onExpandedChange={setDiagramOpen}

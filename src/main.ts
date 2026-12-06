@@ -205,6 +205,7 @@ import { normalizeInlineExplanations } from '../lib/inline-explanations';
 import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
+import { sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
@@ -3666,6 +3667,8 @@ async function runBackgroundGeneration(
     for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) {
       // Again after the text edit, which may have changed an excerpt.
       slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
+      // Diagram evidence outside the section's own code is dropped, so Show code always lands (lib/diagram-evidence.ts).
+      Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     }
 
     // The notes run beside the sections. Once the text is done they get a short grace, then what is finished is
