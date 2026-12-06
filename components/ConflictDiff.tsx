@@ -50,7 +50,7 @@ import { DiffFileHeader } from './DiffFileHeader';
 import { useDiffFileModel } from './useDiffFileModel';
 import { textHash } from '../lib/text-hash';
 import type { ModelCard } from '../lib/conflict-model';
-import { ConflictCard, InlineEdit, WrittenLegend } from './ConflictCard';
+import { ConflictCard, InlineEdit, WrittenLegend, proposalOffer } from './ConflictCard';
 import { useConflictChoices, type ConflictViewHandle } from './useConflictChoices';
 import { SIDES_CSS, conflictSideRows, markSides, prSideOf, type SideRange, type SideTone } from '../lib/conflict-sides';
 
@@ -1075,6 +1075,8 @@ function WholeFile({
           <CircleHelp size={13} aria-hidden="true" />
           Check
         </span>
+        {/* What the proposal is, as a conflict's card names its own: an offer, never something done. */}
+        <span data-whole-file-what="">{proposalOffer(proposal)}</span>
       </header>
       <p>{note}</p>
       {/* The proposal against the PR's version, with named columns, in the same diff as the conflicts below it. Inside

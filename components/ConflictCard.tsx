@@ -232,8 +232,33 @@ export function ConflictCard({
       </Button>
     );
   const editButton = editAction('xs');
+  // A conflict in Check is about its proposal: Use the proposal leads, with its key as the Keep choices show theirs, and
+  // the Keep choices follow as the other way. Same weight as them: nothing is chosen until you choose (fail closed).
+  const useProposal = proposal && !(choice === 'proposal' && picked === 'proposal') && (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={disabled}
+      data-choice="proposal"
+      aria-keyshortcuts={shortcuts ? 'A' : undefined}
+      onClick={() => onChoose('proposal')}
+    >
+      Use the proposal
+      {shortcuts && (
+        <kbd className="kbd" aria-hidden="true">
+          A
+        </kbd>
+      )}
+    </Button>
+  );
   const actions = (
-    <div className="conflict-block-actions" role="group" aria-label={`Choose for conflict ${index + 1}`}>
+    <div
+      className="conflict-block-actions"
+      role="group"
+      aria-label={`Choose for conflict ${index + 1}`}
+      data-leads={useProposal ? 'proposal' : undefined}
+    >
+      {useProposal}
       {(['ours', 'theirs', 'both'] as const).map((value) => (
         <Button
           key={value}
@@ -253,18 +278,6 @@ export function ConflictCard({
           )}
         </Button>
       ))}
-      {proposal && !(choice === 'proposal' && picked === 'proposal') && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={disabled}
-          data-choice="proposal"
-          aria-keyshortcuts={shortcuts ? 'A' : undefined}
-          onClick={() => onChoose('proposal')}
-        >
-          Use the proposal
-        </Button>
-      )}
       {editAction('sm')}
     </div>
   );

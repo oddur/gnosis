@@ -101,8 +101,11 @@ function Note({
   );
 }
 
-/** The view's own narrow layout (760px is a shipping size): the key starts as one line there. */
-const NARROW = '(max-width: 899px)';
+/**
+ * The view's own narrow layout (760px is a shipping size), and a short window (a 1024×760 laptop): the key starts as one
+ * line there, so the first conflict's card fits under the band.
+ */
+const NARROW = '(max-width: 899px), (max-height: 799px)';
 function useNarrow() {
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   useEffect(() => {
@@ -191,6 +194,18 @@ export function ConflictNotes({
       Got it
     </Button>
   );
+  // The type check's offer shows nowhere else, so the one-line key keeps it too.
+  const typeCheckOffer = typed && typeCheck === null && (
+    <span data-conflict-guide-type-check="">
+      <Info size={13} aria-hidden="true" />
+      Gnosis can also type-check the merge in your linked clone. It’s off.{' '}
+      {onSettings && (
+        <button type="button" className="conflict-guide-link" onClick={onSettings}>
+          Repository settings
+        </button>
+      )}
+    </span>
+  );
   return (
     <div className="conflict-notes">
       {guideOpen && (
@@ -223,6 +238,7 @@ export function ConflictNotes({
                 </span>
                 : what these mean
               </button>
+              {typeCheckOffer}
               {gotIt}
             </p>
           ) : (
@@ -266,17 +282,7 @@ export function ConflictNotes({
                     All keys
                   </button>
                 </span>
-                {typed && typeCheck === null && (
-                  <span data-conflict-guide-type-check="">
-                    <Info size={13} aria-hidden="true" />
-                    Gnosis can also type-check the merge in your linked clone. It’s off.{' '}
-                    {onSettings && (
-                      <button type="button" className="conflict-guide-link" onClick={onSettings}>
-                        Repository settings
-                      </button>
-                    )}
-                  </span>
-                )}
+                {typeCheckOffer}
               </p>
               <div className="conflict-guide-close">{gotIt}</div>
             </>

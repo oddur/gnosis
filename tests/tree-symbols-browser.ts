@@ -746,11 +746,34 @@ void app.whenReady().then(async () => {
     const tallFile = `.commit-stream-row[data-file=${JSON.stringify(SYMBOL_LINKS_TALL_FILE)}]`;
     assert.notEqual(await js(`document.querySelector(${JSON.stringify(tallFile)})?.dataset.active`), 'true', 'tall.ts is not open');
     await waitStep(`window.diffHover(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})==='underlined tall tall'`, `window.diffHover(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})`);
+    // Diagnostics for a CI-only flake (PR #693's run): the jump target was set, but tall.ts's row was not even rendered
+    // and the breadcrumb named assets/flow.svg, the stream's first file. From the click on, every scroll of the stream
+    // and every change of its active row is noted, with tall.ts's row and the review target then: the dump says what
+    // scrolled the stream away. Event-driven, read only when the wait times out.
+    await js(`(()=>{window.__tallTrace?.stop();const from=Math.round(performance.now());const events=[];
+      const s=document.querySelector('.commit-diff-stream');
+      const note=(why)=>{if(events.length>=150)return;const r=document.querySelector(${JSON.stringify(tallFile)});const st=s.getBoundingClientRect().top;const t=window.__review.target();
+        events.push([Math.round(performance.now())-from,why,Math.round(s.scrollTop),document.querySelector('.commit-stream-row[data-active="true"]')?.dataset.file??null,r?[Math.round(r.getBoundingClientRect().top-st),Math.round(r.getBoundingClientRect().height)]:null,t?t.key+'#'+t.id:null,window.__gnosisSettled?.settled('changes-jump')??null,window.__gnosisSettled?.settled('diff-stream-hold')??null])};
+      const scrolled=()=>note('scroll');s.addEventListener('scroll',scrolled,{passive:true});
+      const rows=new MutationObserver((ms)=>{if(ms.some(m=>m.type==='attributes'?m.target.dataset?.active==='true':m.target.classList?.contains('commit-stream-content')))note('rows')});
+      rows.observe(s,{subtree:true,attributes:true,attributeFilter:['data-active'],childList:true});
+      window.__tallTrace={from,events,stop:()=>{s.removeEventListener('scroll',scrolled);rows.disconnect()}};note('start')})()`);
     assert.equal(await js(`window.diffClick(${diffArgs(tasksRow, 'flush() + tall()', 'tall')})`), 'clicked');
     await waitStep(
       `document.querySelector(${JSON.stringify(tallFile)})?.dataset.active==='true'&&(()=>{const s=document.querySelector('.commit-diff-stream').getBoundingClientRect();const l=window.deepAll('[data-line]',document.querySelector(${JSON.stringify(tallFile)})).find(e=>e.textContent.includes('export function tall()'));if(!l)return false;const b=l.getBoundingClientRect();return b.top>=s.top&&b.bottom<=s.bottom})()`,
-      `({active:document.querySelector(${JSON.stringify(tallFile)})?.dataset.active,target:window.__review.target()})`
+      `(()=>{const r=window.__gnosisSettled;const keys=['changes-jump','diff-stream-hold','diff-stream','diff-stream-anchor','diff-heights','pinned-headers'];
+        const s=document.querySelector('.commit-diff-stream');const st=s?.getBoundingClientRect().top??0;const row=document.querySelector(${JSON.stringify(tallFile)});
+        const line=row?window.deepAll('[data-line]',row).find(e=>e.textContent.includes('export function tall()')):undefined;const t=window.__tallTrace;t?.stop();
+        return {active:row?.dataset.active??'no row',target:window.__review.target(),activeRow:document.querySelector('.commit-stream-row[data-active="true"]')?.dataset.file??null,
+          rendered:[...document.querySelectorAll('.commit-stream-row')].map(e=>e.dataset.file),
+          stream:s?{top:Math.round(s.scrollTop),height:Math.round(s.scrollHeight),client:Math.round(s.clientHeight)}:null,
+          row:row?{top:Math.round(row.getBoundingClientRect().top-st),height:Math.round(row.getBoundingClientRect().height)}:null,
+          line:line?{top:Math.round(line.getBoundingClientRect().top-st),here:line.hasAttribute('data-here')}:null,
+          settled:Object.fromEntries(keys.map(k=>[k,r?.settled(k)??null])),recent:Object.fromEntries(keys.map(k=>[k,(r?.states?.get(k)?.recent??[]).map(e=>[e.at-(t?.from??0),e.value])])),
+          notes:(r?.log??[]).filter(e=>e.at>=(t?.from??0)).map(e=>[e.at-(t?.from??0),e.kind,e.where,e.scrollTop,e.shift??null,e.detail??null]),
+          trace:t?.events??null}})()`
     );
+    await js('window.__tallTrace?.stop()');
     // ⌘-click goes to flush in store.ts, as its tree row does.
     assert.equal(await js(`window.diffClick(${diffArgs(tasksRow, call, 'flush')})`), 'clicked');
     await waitStep(atFlush, 'window.__review.target()');
