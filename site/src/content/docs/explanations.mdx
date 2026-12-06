@@ -15,7 +15,7 @@ Gnosis writes an explanation only when you ask for one. To use explanations, you
 
 ## What Gnosis sends
 
-Claude Code and Codex run on your computer, but the models run at Anthropic or OpenAI. To write an explanation, Gnosis sends the PR text, the diff, the changed files, files that they import, and the repository's CLAUDE.md and .claude files. Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
+Claude Code and Codex run on your computer, but the models run at Anthropic or OpenAI. To write an explanation, Gnosis sends the PR text, the diff, the changed files (for a file that Gnosis can parse, each section gets the whole functions around its changes instead of the file), files that they import, the repository's CLAUDE.md and .claude files, and the [public API changes](/docs/code-intelligence/#public-api-changes) that it found. Chat sends code too. See [Chat](/docs/chat/#what-gnosis-sends).
 
 ## Generate an explanation
 
@@ -49,7 +49,7 @@ Gnosis shows the progress. You can read other PRs while you wait.
 
 Set the defaults for each repository in <Setting name="Explanations" section="Repositories" />. The model comes from this explanation's choice, then the repository default, then <Setting name="Explanation model" section="Review" />.
 
-When you change a repository's **Reduce noise** level, the explanations that used the repository's level show an out-of-date notice.
+When you change a repository's **Reduce noise** level or its explanation **style** (including the instructions of the **Custom** style), the explanations that used the repository's setting show an out-of-date notice with **Regenerate**. Regenerate uses the repository's new setting. An explanation whose level or style you chose for it alone keeps it, and shows no notice.
 
 ## Read an explanation
 
@@ -87,6 +87,8 @@ When the text names a function, method or class that the PR changes, the name in
 
 - If a section shows the symbol, the explanation goes to that section's code.
 - If no section shows it, Changes opens at the symbol, as when you select its row in the file tree.
+
+Gnosis gives the writer the exact list of symbols that each section changes, each with a name that links to it alone, such as `Store.flush` when another `flush` also changed.
 
 A name links only if exactly one changed symbol in the PR has that name. A common name such as `get` or `load` stays plain text when the PR changes more than one symbol with it. A qualified name, such as `Store.flush` or `store.ts:flush`, links to its symbol. Gnosis finds the changed symbols in the diff of every changed file, so a name links the same way whichever files you opened. Gnosis never reads a file only to make a link. If a changed definition does not show its name in its diff (for example, a long method that changed deep inside its body), Gnosis cannot count it, and in that rare case a link can go to the wrong one of two symbols. If GitHub sends no diff for a very large file, only names with their file, such as `store.ts:flush`, link. Names that the PR does not change never link.
 

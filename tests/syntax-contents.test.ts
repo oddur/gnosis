@@ -273,6 +273,9 @@ void test('What a file’s scopes need: the after side, both sides for deletion-
   assert.deepEqual(syntaxContentsPlan({}, file('src/a.rs', change)), { both: false, characters: 6 });
   assert.equal(syntaxContentsPlan({}, file('src/a.rs', '@@ -1,3 +1,2 @@\n a\n-b\n d'))?.both, true);
   assert.equal(syntaxContentsPlan({}, file('src/a.rs', `${change}\n@@ -9,2 +9,1 @@\n x\n-y`))?.both, true);
+  // A removed public declaration reads the old side too, so the header compares the signature from both versions (#397).
+  assert.equal(syntaxContentsPlan({}, file('src/a.rs', '@@ -1,2 +1,2 @@\n-pub fn a() {}\n+pub fn a(b: u8) {}\n x'))?.both, true);
+  assert.equal(syntaxContentsPlan({}, file('src/a.rs', '@@ -1,2 +1,2 @@\n-fn a() {}\n+fn a(b: u8) {}\n x'))?.both, false, 'Not public');
   assert.equal(syntaxContentsPlan({}, file('notes.rb', change)), undefined, 'No grammar');
   assert.equal(syntaxContentsPlan({}, file('logo.svg', change)), undefined, 'An image');
   assert.equal(syntaxContentsPlan({}, file('package-lock.json', change)), undefined, 'Generated');

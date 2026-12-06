@@ -40,6 +40,12 @@ The planner detects the shapes in the call that plans the explanation. The singl
 call. There is no extra model call. The answer is a `shapes` list. Each entry has `shape`, `role` (`primary` or
 `extra`), a one-line `reason` that cites the change, and a `confidence` (`high` or `low`).
 
+The planner's context lists the PR's public API changes in `<public_api_changes>` (#397, `lib/public-api.ts`): each
+exported or public function, type, method or field whose signature the PR adds, removes or changes, compared from both
+versions of the file, or marked partial when Gnosis had only the diff. These are the facts for the **api** shape's
+entry test. Files in languages without rules are not listed, so a missing file is not evidence of no change. The eval
+(below) builds the same block from each case's diff, marked partial, as it has no file contents.
+
 `resolveShapeDetection` enforces the rules in code:
 
 - At most one primary shape, which sets the order. Up to two extra shapes, which only add their required points.
@@ -101,6 +107,22 @@ in the diagnostics export (Settings › Diagnostics) as `explanationShapeOverrid
   without asking. Without a terminal and without `--yes`, it calls nothing. Tests never run it.
 - Options: `--set <file>`, `--provider claude|codex`, `--model <id>`, `--effort <level>`.
 - The default set is `tests/fixtures/shape-eval.json`, with its diffs in `tests/fixtures/shape-eval/`.
+
+### Compare a change to the context
+
+To see whether a change to what the planner or the writers read (such as #397's public API block or #399's whole
+definitions) makes detection better or worse, run the eval on both versions with the same model:
+
+1. On `main`: `npm run eval:shapes -- --yes > before.txt`.
+2. On the branch: `npm run eval:shapes -- --yes > after.txt`.
+3. Compare the hits and the confusions at the end of each file. One run is noisy: run each side two or three times and
+   compare the totals.
+
+`npm run eval:context-size` measures the size side with no model calls. It builds each case's planner and writer context
+with and without #397 and #399, and prints the characters (and tokens, at 4 characters each) per case and in total.
+The cases are diffs only, so their files are rebuilt from the hunks, with blank lines between them: a real PR saves more.
+`npm run eval:context-size -- --commits 40` measures this repository's last 40 commits with their real files instead.
+`--show <case>` prints one case's contexts, before and after.
 
 ### The shipped set
 

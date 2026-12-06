@@ -1276,6 +1276,7 @@ function SlideViewContent({
             <ReviewFileHeader
               headerRef={headerRef}
               codeTheme={codeTheme}
+              publicApi={review?.publicApi?.find((file) => file.path === filePath)}
               markdownPreview={isMarkdownFile(filePath) && !lfsResource}
               expanded={expanded}
               contentId={contentId}

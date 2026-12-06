@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from 'react';
 import { quietKindInfo, type QuietHeader } from '../lib/quiet-changes-header';
+import { publicApiSummary, publicApiTitle, type PublicApiFile } from '../lib/public-api';
 import { DiffStats } from './DiffStats';
 import { FileTypeIcon } from './FileTypeIcon';
 
@@ -23,6 +24,7 @@ export function DiffFileHeader({
   tags,
   actions,
   noise,
+  api,
 }: {
   headerRef?: Ref<HTMLElement>;
   path: string;
@@ -50,6 +52,11 @@ export function DiffFileHeader({
    * file's whole label, "Formatting only", when every change is.
    */
   noise?: QuietHeader;
+  /**
+   * The file's public API changes (#397, lib/public-api.ts): "Public API changed" after the counts, with each change in
+   * its tooltip, and "diff only" when the whole file was not compared. Nothing for a file without changes or rules.
+   */
+  api?: PublicApiFile;
 }) {
   const fullPath = previousPath ? `${previousPath} → ${path}` : path;
   const counted = additions !== undefined && deletions !== undefined;
@@ -102,6 +109,21 @@ export function DiffFileHeader({
                   </span>
                 </>
               )}
+            </>
+          )}
+          {api && api.changes.length > 0 && (
+            <>
+              <span className="changes-file-sep"> · </span>
+              <span
+                className="changes-file-api"
+                data-public-api={api.partial ? 'partial' : 'compared'}
+                title={publicApiTitle(api)}
+              >
+                Public API changed
+                {api.partial && <span className="changes-file-api-note"> · diff only</span>}
+                {/* At most a few: find in page reads hidden text too, and a new file's names belong to its lines. */}
+                <span className="sr-only">: {publicApiSummary(api)}</span>
+              </span>
             </>
           )}
         </span>

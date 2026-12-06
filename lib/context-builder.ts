@@ -2,6 +2,19 @@ import { buildPlannerEvidence } from './review-planning';
 import type { PrMetadata, ChangedFile, ProjectClaudeContext, TopicPlan } from './types';
 import type { IndexedHunk } from './diff-parse';
 import { normalizeDiagramBrief } from './diagram-spec';
+import { publicApiPromptSection, type PublicApiFile } from './public-api';
+import type { ExplanationOutline } from './explanation-outlines';
+import {
+  affectedSymbolsSection,
+  changedDefinitions,
+  fileDefinitionsContext,
+  withCitations,
+  type AffectedSymbol,
+} from './explanation-context';
+
+/** What a file's source block holds when it shows whole definitions (#399). */
+const DEFINITIONS_HEADING =
+  'The whole definitions around this section\'s changed lines (original line numbers; other lines of the file are not shown, and are unchanged or in the diff hunks):';
 
 const CHARS_PER_TOKEN = 4;
 const MAX_TOKENS = 150_000;
@@ -15,8 +28,11 @@ function truncateFileContent(content: string, maxLines: number): string {
 }
 
 /** Preserve nearby source with original line numbers instead of always showing the file's first 200 lines. */
+/** Files up to this size go to a writer whole; larger ones as excerpts, or the whole definitions around a change (#399). */
+const WHOLE_FILE_CHARS = 16_000;
+
 function nearbyFileContent(content: string, hunks: IndexedHunk[], side: 'base' | 'head') {
-  if (content.length <= 16_000) return content;
+  if (content.length <= WHOLE_FILE_CHARS) return content;
   const lines = content.split('\n');
   const selected = new Set<number>();
   for (const hunk of hunks) {
@@ -127,18 +143,21 @@ export function buildContextPackage(
   neighborFiles: Record<string, string>,
   hunkIndex: string,
   excludedFilesSummary?: string,
-  claudeContext?: ProjectClaudeContext | null
+  claudeContext?: ProjectClaudeContext | null,
+  /** Public API changes (#397, lib/public-api.ts): evidence for the API shape and for what callers must change. */
+  publicApi: readonly PublicApiFile[] = []
 ): string {
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
 
   const claims = authorClaimsSection(prData.description);
+  const api = publicApiPromptSection(publicApi);
   const metaSection = `<pr_metadata>
 Title: ${prData.title}
 Author: ${prData.author}
 Base branch: ${prData.baseBranch}
 Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines deleted: ${totalDeletions}
-</pr_metadata>${claims ? `\n\n${claims}` : ''}`;
+</pr_metadata>${claims ? `\n\n${claims}` : ''}${api ? `\n\n${api}` : ''}`;
 
   let claudeContextSection = renderClaudeContextSection(claudeContext);
 
@@ -312,7 +331,12 @@ export function buildPlannerContext(
   claudeContext?: ProjectClaudeContext | null,
   planningHunks?: IndexedHunk[],
   /** Reduce noise: hunks the rules left out, so the planner knows the index is not incomplete. */
-  leftOut: readonly { filePath: string; startLine: number; endLine: number; side: 'after' | 'before'; reason: string }[] = []
+  leftOut: readonly { filePath: string; startLine: number; endLine: number; side: 'after' | 'before'; reason: string }[] = [],
+  /**
+   * Public API changes (#397, lib/public-api.ts): facts for the API shape's entry test, and for the reading order, as
+   * changes to what other code calls deserve the reviewer's attention early.
+   */
+  publicApi: readonly PublicApiFile[] = []
 ): string {
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
@@ -329,6 +353,8 @@ Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines d
   const claudeSection = renderClaudeContextSection(claudeContext);
   if (claudeSection) ctx += '\n\n' + claudeSection;
   if (excludedFilesSummary) ctx += '\n\n' + excludedFilesSummary;
+  const api = publicApiPromptSection(publicApi);
+  if (api) ctx += '\n\n' + api;
   ctx += '\n\n' + hunkIndex;
   if (leftOut.length)
     ctx +=
@@ -367,7 +393,16 @@ export function buildTopicContext(
   fileWindows?: ReadonlyMap<
     string,
     { base: readonly { start: number; end: number; pad?: number }[]; head: readonly { start: number; end: number; pad?: number }[] }
-  >
+  >,
+  /** Public API changes (#397, lib/public-api.ts): the ones in this topic's files are listed for its writer. */
+  publicApi: readonly PublicApiFile[] = [],
+  /**
+   * Each changed file's definitions on both sides (#399, lib/explanation-outlines.ts): the whole definitions around the
+   * section's changed lines replace the source windows, and the writer gets the exact symbols it changes.
+   */
+  outlines?: ReadonlyMap<string, ExplanationOutline>,
+  /** Every symbol the PR changes, with the name that links to it alone (`prAffectedSymbols`). */
+  symbols: readonly AffectedSymbol[] = []
 ): string {
   const relevantHunks = [...new Set(topic.hunkIds)].map((id) => hunkMap.get(id)).filter((h): h is IndexedHunk => h !== undefined);
 
@@ -413,6 +448,8 @@ PR: ${prTitle}
 </topic>
 ${authorClaims ? `\n${authorClaims}\n` : ''}
 `;
+  const api = publicApiPromptSection(publicApi.filter((file) => affectedFiles.has(file.path)));
+  if (api) ctx += `${api}\n\n`;
   const elsewhere = focusedDiff === undefined ? relevantHunks.filter((h) => shownElsewhere.has(h.id)) : [];
   if (focusedDiff !== undefined) ctx += focusedDiff;
   else {
@@ -442,13 +479,44 @@ Left out of the explanation as noise. Use them only as context, for example an i
     ctx += '</left_out_hunks>';
   }
 
+  // Whole definitions (#399): for a file too large to send whole (WHOLE_FILE_CHARS), the definitions around the section's
+  // changed lines replace the fixed windows of source. A smaller file is still sent whole: its imports, constants and
+  // helpers stay in view. Focused sections keep their own windows; a file without an outline keeps its excerpts.
+  const shownHunks = relevantHunks.filter((hunk) => !shownElsewhere.has(hunk.id));
+  const wholeDefinitions = new Map<string, { before?: string; after?: string }>();
+  const sectionSymbols: AffectedSymbol[] = [];
+  if (outlines && !fileWindows)
+    for (const filePath of affectedFiles) {
+      const outline = outlines.get(filePath);
+      const hunks = shownHunks.filter((hunk) => hunk.filePath === filePath);
+      if (!outline || !hunks.length) continue;
+      // The writer reads each hunk with its wider context: definitions it shows whole are not repeated.
+      const context = fileDefinitionsContext(
+        outline,
+        hunks,
+        hunks.map((hunk) => ({ filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))
+      );
+      if (context?.before !== undefined || context?.after !== undefined) wholeDefinitions.set(filePath, context);
+      for (const symbol of changedDefinitions(outline, hunks)) {
+        const cited = symbols.find((one) => one.path === symbol.path && one.side === symbol.side && one.start === symbol.start && one.end === symbol.end);
+        // A symbol missing from the PR's list is cited by the same rule against the whole list, so its name still links.
+        sectionSymbols.push(cited ?? withCitations([...symbols, symbol]).at(-1) ?? withCitations([symbol])[0]);
+      }
+    }
+  const affected = affectedSymbolsSection(sectionSymbols);
+  if (affected) ctx += `\n\n${affected}`;
+
   // Scoped file contents — only for affected files
   let hasBeforeContent = false;
   let beforeSection = '\n\n<file_contents_before>\n';
   for (const filePath of affectedFiles) {
     const windows = fileWindows?.get(filePath)?.base;
     if (fileWindows && !windows?.length) continue;
-    if (fileContents[filePath]) {
+    const definitions = wholeDefinitions.get(filePath)?.before;
+    if (definitions !== undefined && !windows && ((fileContents[filePath] as string | undefined)?.length ?? 0) > WHOLE_FILE_CHARS) {
+      beforeSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions}\n  </file>\n`;
+      hasBeforeContent = true;
+    } else if (fileContents[filePath]) {
       beforeSection += `  <file path="${filePath}">\n${
         windows
           ? windowedFileContent(fileContents[filePath], windows)
@@ -469,7 +537,11 @@ Left out of the explanation as noise. Use them only as context, for example an i
   for (const filePath of affectedFiles) {
     const windows = fileWindows?.get(filePath)?.head;
     if (fileWindows && !windows?.length) continue;
-    if (headFileContents[filePath]) {
+    const definitions = wholeDefinitions.get(filePath)?.after;
+    if (definitions !== undefined && !windows && ((headFileContents[filePath] as string | undefined)?.length ?? 0) > WHOLE_FILE_CHARS) {
+      afterSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions}\n  </file>\n`;
+      hasAfterContent = true;
+    } else if (headFileContents[filePath]) {
       afterSection += `  <file path="${filePath}">\n${
         windows
           ? windowedFileContent(headFileContents[filePath], windows)

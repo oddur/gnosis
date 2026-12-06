@@ -26,6 +26,8 @@ import { assertPerf, perfBudget } from './perf-budget';
  *   headers, or, hidden in a gap, its gap's bar into the pinned place, revealing nothing; deleted lines use the old
  *   file's definitions; a sliced hunk's far slice lands as exactly. Tab reaches them, focus stays on them, and the
  *   header keeps its height.
+ * - Public API changed (#397, `?public-api`): Summary counts the file from its patch ("Diff only"), Changes' header
+ *   compares both versions, and an explanation's header shows the changes it saved.
  */
 void app.whenReady().then(async () => {
   const win = new BrowserWindow({
@@ -1696,6 +1698,37 @@ void app.whenReady().then(async () => {
     assert.ok(Math.abs(longPath.after - longPath.before) <= 1, `A long path keeps the file header one row tall: ${JSON.stringify(longPath)}`);
     assert.ok(Math.abs(longPath.actionsTop - longPath.titleTop) <= 12, `The actions stay beside a long path: ${JSON.stringify(longPath)}`);
     assert.ok(longPath.name, `The file name stays visible inside the title: ${JSON.stringify(longPath)}`);
+
+    // ── Public API changed (#397), on tests/fixtures/public-api.ts ──
+    // Summary counts the file from its patch and says so; Changes compares both versions of it; an explanation's
+    // header shows what the explanation saved, through the same header.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&public-api`);
+    await waitForWorkbenchQueue(win.webContents);
+    await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
+    await click('Open PR');
+    const apiRow = '[data-file-categories] [data-public-api-row]';
+    await wait(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-count')?.textContent==='1'`);
+    assert.equal(await js(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-skip').textContent.trim()`), 'Diff only');
+    await js(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-toggle').click()`);
+    await wait(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-path')?.textContent==='src/client.go'`);
+    assert.match(await js<string>(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-file').title`), /^Changed: Client\.Refund\(\)\nChanged: Connect\(\)\nRead from the diff only/);
+    await js(`document.querySelector(${JSON.stringify(apiRow)} + ' .file-category-file').click()`);
+    const clientApi = `document.querySelector('.commit-stream-row[data-file="src/client.go"] .changes-file-api')`;
+    await wait(`${clientApi}?.dataset.publicApi==='compared'`);
+    assert.equal(await js(`${clientApi}.firstChild.textContent.trim()`), 'Public API changed');
+    assert.equal(
+      await js(`${clientApi}.title`),
+      'Changed: Client.Refund()\nChanged: Connect()\nCompared from both versions of the file.',
+      'The unexported helper send() is not listed'
+    );
+    await click('Review queue');
+    await wait("!!document.querySelector('.queue-row-main')");
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await click('Open AI explanation');
+    const explained = "document.querySelector('.explanation-reader .changes-file-api')";
+    await wait(`!!${explained}`, 500);
+    assert.equal(await js(`${explained}.dataset.publicApi`), 'compared');
+    assert.match(await js<string>(`${explained}.title`), /^Changed: CommandQueue\.enqueue\(\)\nAdded: QueueFull\n/);
     assert.deepEqual(errors, [], 'No console errors');
     console.log(
       'Syntax scope browser checks passed: breadcrumbs, crumb reveals, Show whole function, default open, fallback, worker parsing, loading on view, prefetch, the read bound, the language setting and pinned hunk headers.'

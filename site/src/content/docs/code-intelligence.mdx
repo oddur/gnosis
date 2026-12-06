@@ -36,6 +36,22 @@ When a short function or class needs at most 10 more lines above and below the c
 
 The outline lists the functions and classes that each file changes. Each symbol is marked as added, modified or removed, and has its own Viewed tick. Use the outline button to show or hide the outline.
 
+## Public API changes
+
+A file header says **Public API changed** when the file adds, removes or changes the signature of something other code can use. Move the pointer onto the words to see each change, for example "Changed: Store.save()". Only the signature counts: a change inside a function's body is not an API change.
+
+What is public depends on the language:
+
+- **TypeScript and JavaScript**: `export`, names in an `export { … }` list, and re-exports. Members of an exported class or interface, unless they are `private` or `#private`.
+- **Rust**: `pub`. `pub(crate)`, `pub(super)` and `pub(in …)` are not public.
+- **Go**: names that start with a capital letter.
+- **C# and Java**: `public` and `protected` (not `private protected`).
+- **Python**: module-level names that do not start with an underscore, names in `__all__`, and the public methods of public classes, including `__init__`.
+
+Gnosis compares the old and new versions of the file. When it has only the diff, the header says **Public API changed · diff only**: Gnosis saw a changed declaration line, but did not compare the whole file. Files in other languages show nothing, which does not mean that their API did not change.
+
+The **Files changed** list in Summary has a **Public API changed** row with the files whose diff shows such a change. Explanations get the same facts, so the explanation can put those changes first and say what callers must change.
+
 ## Moved code
 
 When a PR moves a function to a different place, Changes keeps both copies and notes the move on each. The new copy says where it came from, for example "Moved from src/queue.ts:22", and the old copy says where it went. The note also tells you how many lines changed in the move, and has a link to the other copy. Lines that did not change are dimmed, so the edits stand out.

@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react';
 import { DiffStats } from './DiffStats';
 import { FileTypeIcon } from './FileTypeIcon';
 import { categorizeFiles, categoryLine } from '../lib/file-categories';
+import { publicApiFiles, publicApiTitle } from '../lib/public-api';
 import { useHeldFileKinds } from '../lib/use-raw-file-filters';
 import { usePrChangeFiles } from '../lib/use-pr-change-files';
 import type { PrChangeFile } from '../lib/pr-changes';
@@ -18,6 +19,9 @@ export function FileCategories({ member, onOpenFile }: { member: ReviewMember; o
   const kindOf = useHeldFileKinds(snapshot);
   const summary = useMemo(() => (snapshot ? categorizeFiles(snapshot.files, kindOf) : undefined), [snapshot, kindOf]);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  // Files whose diff shows a public API change (#397): counted from patches, which Summary already has.
+  const apiFiles = useMemo(() => (snapshot ? publicApiFiles(snapshot.files) : []), [snapshot]);
+  const [apiOpen, setApiOpen] = useState(false);
   // In the narrow strip above the timeline the list folds to one line, so the description stays near the top.
   const [stripOpen, setStripOpen] = useState(false);
   const id = useId();
@@ -85,6 +89,46 @@ export function FileCategories({ member, onOpenFile }: { member: ReviewMember; o
               </li>
             );
           })}
+        </ul>
+      )}
+      {summary && apiFiles.length > 0 && (
+        <ul className="file-categories-list file-categories-api" data-strip-body aria-label="Public API">
+          {/* Not a `.file-category`: it counts files across the categories, which already partition them. */}
+          <li data-public-api-row="">
+            <button
+              type="button"
+              className="file-category-toggle"
+              aria-expanded={apiOpen}
+              aria-controls={`${id}-public-api`}
+              onClick={() => setApiOpen(!apiOpen)}
+            >
+              <ChevronRight size={14} aria-hidden="true" className="file-category-chevron" />
+              <span className="file-category-label">
+                <span className="file-category-name">Public API changed</span>
+                <span className="file-category-skip" title="Read from each file’s diff. Changes compares both versions of a file when it opens.">
+                  Diff only
+                </span>
+              </span>
+              <span className="file-category-count">{apiFiles.length}</span>
+            </button>
+            {apiOpen && (
+              <ul id={`${id}-public-api`} className="file-category-files" aria-label="Files that change public API">
+                {apiFiles.map(({ file, api }) => (
+                  <li key={file.path}>
+                    <button
+                      type="button"
+                      className="file-category-file"
+                      title={`${publicApiTitle(api)}\nOpen ${file.path} in Changes`}
+                      onClick={() => onOpenFile(file.path)}
+                    >
+                      <FileTypeIcon filePath={file.path} />
+                      <span className="file-category-path">{file.path}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
         </ul>
       )}
       {snapshot?.filesTruncated && <p>GitHub listed only part of this PR’s files.</p>}

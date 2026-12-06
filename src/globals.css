@@ -2031,6 +2031,13 @@ button.diff-gap-crumb:hover { text-decoration:underline; text-decoration-color:v
 .review-file-viewed[data-parts] { font-variant-numeric:tabular-nums; white-space:nowrap; }
 .changes-file-noise { display:inline-flex; align-items:center; gap:4px; }
 .changes-file-noise svg { flex:none; }
+/* Public API changed (#397): words after the counts, at the header's text ink so they read before the muted counts;
+   "diff only" stays muted. Each change is in its tooltip. */
+.changes-file-header .changes-file-api { color:var(--file-fg); font-weight:500; cursor:default; }
+.changes-file-api-note { color:var(--file-muted); font-weight:400; }
+@container file-header (width < 520px) { .changes-file-header .changes-file-api { margin-left:1ch; } }
+/* Summary's Public API row sits under the categories, apart from them: it counts files across categories. */
+.file-categories-api { margin-top:4px; padding-top:4px; border-top:1px solid var(--border); }
 .changes-progress-quiet { color:var(--muted-foreground); }
 .diff-outline-noise { flex:none; padding-left:0; white-space:nowrap; }
 /* A bar takes the place of its hunk calmly when quiet changes collapse. */
