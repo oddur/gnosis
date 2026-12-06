@@ -75,7 +75,7 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
     await click('Open PR');
-    await wait("document.querySelector('.review-evidence-summary')?.textContent.includes('3 checks need attention')");
+    await wait("document.querySelector('[data-checks-tally]')?.textContent.includes('3 failing')");
     await capture('summary-light');
     // Simulate details delivered by the backend preload before opening Checks.
     await js(`(async()=>{

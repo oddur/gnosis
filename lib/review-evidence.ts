@@ -1,4 +1,4 @@
-import { checkCounts, orderedChecks, type PrChecks } from './pr-checks';
+import { checkCounts, checkTallyText, orderedChecks, tallyChecks, tallyRollup, type PrChecks } from './pr-checks';
 import { decidingReview, type QueueSignals } from './queue-signals';
 import { GITHUB_SYNC_FRESHNESS_MS } from './github-sync';
 import type { GitHubReviewThreads } from './review-threads';
@@ -85,38 +85,23 @@ export function reviewEvidence(
     issue: input.checkError ? { message: input.checkError } : undefined,
   };
   if (counts) {
-    const attention = counts.attention
-      ? `${plural(counts.attention, 'check')} need${counts.attention === 1 ? 's' : ''} attention`
-      : '';
-    const running = counts.running ? `${counts.running} running` : '';
-    const total = useChecks ? checks.checks.length : signal?.checks.total;
-    checkRow.label =
-      total === 0
-        ? 'No checks reported'
-        : [attention, running].filter(Boolean).join(' · ') ||
-          (counts.passed
-            ? `${counts.passed} passed`
-            : counts.skipped
-              ? `${counts.skipped} skipped or neutral`
-              : 'Check results incomplete');
-    const supporting = [
-      counts.passed && (attention || running) ? `${counts.passed} passed` : '',
-      counts.skipped ? `${counts.skipped} skipped or neutral` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    // The checks model every PR surface shares (#690, lib/pr-checks.ts `checkTallyText`): "1 of 5 passed · 3 failing ·
+    // 1 running · 1 skipped or neutral", from the checks read or, before it, the status read's rollup.
+    const total = useChecks ? checks.checks.length : (signal?.checks.total ?? 0);
+    const tally = useChecks ? tallyChecks(checks.checks) : tallyRollup({ ...counts, failed: counts.attention, total });
+    checkRow.label = checkTallyText(tally);
+    const parts: NonNullable<EvidenceRow['labelParts']> = [
+      { text: tally.counted ? `${tally.passed} of ${tally.counted} passed` : 'No checks counted', tone: 'muted' },
+      ...(tally.failing ? [{ text: `${tally.failing} failing`, tone: 'danger' as const }] : []),
+      ...(tally.running ? [{ text: `${tally.running} running`, tone: 'warning' as const }] : []),
+      ...(tally.skipped ? [{ text: `${tally.skipped} skipped or neutral`, tone: 'muted' as const }] : []),
+    ];
+    if (total && (tally.failing || tally.running)) checkRow.labelParts = parts;
     checkRow.detail = !complete
       ? 'Some results are missing. Open Checks for details.'
       : total === 0
         ? 'GitHub reports no checks for this commit.'
-        : supporting && supporting !== checkRow.label
-          ? supporting
-          : '';
-    if (attention && running)
-      checkRow.labelParts = [
-        { text: attention, tone: 'danger' },
-        { text: running, tone: 'warning' },
-      ];
+        : '';
     checkRow.tone = counts.attention
       ? 'danger'
       : counts.running

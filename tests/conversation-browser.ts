@@ -198,10 +198,10 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Changes' && (()=>{const s=document.querySelector('${ACTIVE} .commit-diff-stream'),r=document.querySelector('${ACTIVE} .commit-stream-row[data-file=".cursorrules"]');if(!s||!r)return false;const a=s.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top<a.bottom&&b.bottom>a.top})()`);
     await click('Conversation');
     await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Conversation' && !!document.querySelector('${CATEGORIES}')`);
-    // The checks block leads with the tally and names only the failing checks; the branch says how far behind its base it is.
+    // The checks block is one link into Checks, in the one checks model (#690); the branch says how far behind its base it is.
     await wait(`!!document.querySelector('${ACTIVE} [data-checks-tally]')`);
-    assert.match(await js<string>(`document.querySelector('${ACTIVE} .checks-tally-lead').textContent`), /^\d+ of \d+ passed/);
-    assert.ok(await js<number>(`document.querySelectorAll('${ACTIVE} .checks-tally-failing li').length`) > 0, 'The failing checks are listed');
+    assert.match(await js<string>(`document.querySelector('${ACTIVE} [data-checks-tally]').textContent`), /^\d+ of \d+ passed · \d+ failing/);
+    assert.equal(await js(`document.querySelector('${ACTIVE} [data-checks-tally]').tagName`), 'BUTTON', 'The checks block is a link into Checks, not a list of its own');
     await wait(`document.querySelector('${ACTIVE} [data-base-freshness]')?.textContent==='Up to date with main'`);
     // Scrolled mid-timeline: the bar and the details column stay pinned.
     // Into the timeline, past the whole description, so the bar is pinned.
@@ -258,7 +258,7 @@ void app.whenReady().then(async () => {
       document.head.append(style);const without=top();style.remove();
       const h=e=>Math.round(e.getBoundingClientRect().height);
       return {rail:document.querySelector('${ACTIVE} [data-stack-rail] .stack-rail-list').checkVisibility(),files:!!document.querySelector('${ACTIVE} [data-file-categories] [data-strip-body]')?.checkVisibility(),
-        failing:!!document.querySelector('${ACTIVE} .checks-tally-failing')?.checkVisibility(),top:shown,without,height:p.clientHeight,
+        failing:document.querySelectorAll('${ACTIVE} .conversation-sidebar .checks-tally-failing').length>0,top:shown,without,height:p.clientHeight,
         blocks:{band:h(document.querySelector('${ACTIVE} .conversation-band')),side:h(document.querySelector('${ACTIVE} .conversation-side')),
           sections:[...document.querySelectorAll('${ACTIVE} .conversation-sidebar > section')].map(e=>(e.dataset.field??e.className.split(' ')[0])+':'+h(e)+'@'+Math.round(e.getBoundingClientRect().top-p.getBoundingClientRect().top))}}})()`;
     const folded = await js<{ rail: boolean; files: boolean; failing: boolean; top: number; without: number; height: number }>(fold);

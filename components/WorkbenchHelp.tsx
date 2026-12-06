@@ -40,7 +40,7 @@ const terms = [
   ],
   [
     'Conversation',
-    'A PR’s first tab: the author’s description, the comments and reviews in order, and the PR’s details. It is written by people, not by AI.',
+    'A PR’s first tab: its briefing, the author’s description, the comments and reviews in order, and the PR’s details.',
   ],
   [
     'Changed since explanation',

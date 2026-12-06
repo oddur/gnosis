@@ -6775,28 +6775,26 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .file-category-files { padding:2px 0 4px 20px; }
 .file-category-file { display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:24px; padding:2px 4px; border-radius:var(--radius-sm); color:var(--foreground); font-size:var(--type-caption); text-align:left; }
 .file-category-path { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-/* The checks block leads with the tally, then only the failing checks. */
-.checks-tally { display:flex; flex-direction:column; gap:4px; }
-.conversation-sidebar .checks-tally-lead { display:flex; align-items:center; gap:6px; color:var(--foreground); font-weight:600; font-variant-numeric:tabular-nums; }
-.checks-tally-lead[data-tone=success] > svg { color:var(--color-success); }
-.checks-tally-lead[data-tone=warning] > svg { color:var(--color-warning); }
-.checks-tally-lead[data-tone=danger] > svg { color:var(--color-danger); }
-.checks-tally-lead[data-tone=neutral] > svg { color:var(--muted-foreground); }
-/* With the tally shown, the evidence line below it leaves out its own checks summary: failures show once. */
-@container (min-width:1101px) { .conversation-sidebar .checks-tally ~ .review-evidence .review-evidence-summary > :first-child { display:none; } }
-.checks-tally-extra { color:var(--muted-foreground); font-weight:400; }
-.checks-tally-failing { display:flex; flex-direction:column; margin:0; padding:0; list-style:none; }
-.checks-tally-failing button { display:flex; align-items:center; gap:6px; width:100%; min-width:0; padding:2px 4px; border-radius:var(--radius-sm); color:var(--color-danger); font-size:var(--type-caption); text-align:left; }
-.checks-tally-failing button > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.checks-tally-failing button:hover { background:var(--secondary); text-decoration:underline; text-underline-offset:3px; }
-.checks-tally-failing button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+/* The sidebar's checks are one compact link into the Checks tab (#690): the shared tally, its icon in the tally's
+   tone, at full ink. The evidence line below it leaves out its own checks summary, at every width: checks show once. */
+.checks-link { display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:28px; padding:2px 4px; margin-inline:-4px; border-radius:var(--radius-sm); color:var(--foreground); font-size:var(--type-control); font-variant-numeric:tabular-nums; text-align:left; }
+.checks-link > span { min-width:0; }
+.checks-link > svg { flex:none; }
+.checks-link:hover { background:var(--secondary); }
+.checks-link:hover > span { text-decoration:underline; text-underline-offset:3px; }
+.checks-link:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.checks-link-chevron { flex:none; margin-left:auto; color:var(--muted-foreground); }
+.checks-link[data-tone=success] > svg:first-child { color:var(--color-success); }
+.checks-link[data-tone=warning] > svg:first-child { color:var(--color-warning); }
+.checks-link[data-tone=danger] > svg:first-child { color:var(--color-danger); }
+.checks-link[data-tone=neutral] > svg:first-child { color:var(--muted-foreground); }
+.conversation-sidebar .checks-link ~ .review-evidence .review-evidence-summary > :first-child { display:none; }
 .pr-base-freshness { flex-basis:100%; color:var(--muted-foreground); font-size:var(--type-caption); }
 @media (prefers-reduced-motion: reduce) { .file-category-chevron { transition:none; } }
 /* The narrow strip (≤1100px) sits above the timeline, and the description must still start in view. The stack rail and
    the files fold to one short line each, which opens them; folded, they go to the end of the strip at their own width,
-   where they share a row (often the last row's spare room). The checks tally and the base line stay beside the
-   timeline only: the strip keeps the evidence line's own checks summary. Beside the timeline the toggles are hidden
-   and everything shows. */
+   where they share a row (often the last row's spare room). The base line stays beside the timeline only; the checks
+   link shows in both. Beside the timeline the toggles are hidden and everything shows. */
 .sidebar-strip-toggle { display:none; }
 .sidebar-strip-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
 .sidebar-strip-detail { color:var(--muted-foreground); font-weight:400; font-variant-numeric:tabular-nums; }
@@ -6807,7 +6805,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
   .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) > :not(.sidebar-strip-toggle) { display:none; }
   .conversation-sidebar .file-categories > h2, .conversation-sidebar .stack-rail-heading > :is(h2, .stack-rail-count) { display:none; }
   .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) { order:1; flex:0 1 auto; }
-  .conversation-sidebar :is(.checks-tally, .pr-base-freshness) { display:none; }
+  .conversation-sidebar .pr-base-freshness { display:none; }
 }
 /* The description reads at prose size, always whole. */
 .feedback-description-card .pr-markdown { font-size:var(--type-prose); }
@@ -6835,8 +6833,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .feedback-timeline-workspace[data-page] .feedback-toolbar button[data-size=sm] { padding-inline:8px; }
 @container (min-width:1101px) and (max-width:1400px) { .conversation-grid[data-sidebar] { grid-template-columns:minmax(0,1fr) 260px; gap:0 24px; } }
 
-/* The band's readiness, collapsed: verdict, checked time and reasons, then the PR's actions, on one line where they fit;
-   at narrower widths the actions wrap under the reasons. Details opens the full reasons and the actions' notes. */
+/* The band's readiness, collapsed: verdict and checked time, its reasons stacked beside them, then the PR's actions;
+   at narrower widths the actions wrap under the reasons. Details opens the actions' notes and GitHub's link. */
 .band-readiness { display:flex; align-items:flex-start; gap:4px 12px; }
 .band-readiness > :first-child { flex:1; min-width:0; }
 .band-readiness:not([data-open]) .pr-summary-decision > :not(.pr-merge-detail, .pr-actions), .band-readiness:not([data-open]) .pr-merge-requirements { display:none; }
@@ -6844,12 +6842,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .band-readiness:not([data-open]) .pr-actions .pr-action-note:not([role]) { display:none; }
 .band-readiness .pr-action-controls { gap:6px; }
 .band-readiness:not([data-open]) .pr-summary-decision-heading { flex:none; }
-.band-readiness:not([data-open]) .pr-merge-detail ul { display:block; flex:1; min-width:0; margin:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted-foreground); }
-.band-readiness:not([data-open]) .pr-merge-detail li { display:inline; }
-.band-readiness:not([data-open]) .pr-merge-detail li + li::before { content:' · '; }
-/* Folded, a second reason can be cut off: the count says there is more, and Details or the tooltip shows it (#690). */
-.pr-merge-detail-count { display:none; }
-.band-readiness:not([data-open]) .pr-merge-detail-count { display:inline; flex:none; color:var(--muted-foreground); font-size:var(--type-caption); white-space:nowrap; }
+/* Every reason shows, one per line and wrapping, never cut off by an ellipsis (#690). */
+.band-readiness:not([data-open]) .pr-merge-detail ul { display:grid; gap:2px; flex:1; min-width:0; margin:0; color:var(--muted-foreground); }
 .band-readiness-toggle { flex:none; margin-top:4px; }
 /* The band's rule runs under Details too, the full width of the page, not only under the readiness beside it. */
 .band-readiness { border-bottom:1px solid var(--border); margin-bottom:24px; }
@@ -6864,7 +6858,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
   /* Reviewer rows carry a verdict beside the name: they keep a wider share. */
   .conversation-sidebar:not(.is-stack) > .pr-people-section[data-field=reviewers] { flex-basis:260px; }
 }
-/* Collapsed readiness never widens the band: its one line shrinks and ellipsizes. */
+/* Collapsed readiness never widens the band: its reasons wrap within it. */
 .band-readiness .pr-readiness { min-width:0; overflow:hidden; }
 .band-readiness:not([data-open]) .pr-summary-decision { display:flex; flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px 16px; min-width:0; }
 /* Nothing on the Conversation page scrolls sideways; wide content wraps or scrolls inside its own block. */

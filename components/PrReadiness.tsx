@@ -8,7 +8,7 @@ import type { ReviewMember } from '../lib/workbench';
 import type { PrStatus } from '../lib/types';
 import { githubFailureMessage } from '../lib/github-feedback';
 import type { QueueSignals } from '../lib/queue-signals';
-import { FAILING_CHECKS_DETAIL, mergeReadiness } from '../lib/merge-readiness';
+import { mergeReadiness, readinessDetails } from '../lib/merge-readiness';
 import { ReadinessBadge, ReadinessCheckedAt } from './MergeReadiness';
 import { useStatusNow } from '../lib/status-clock';
 import { useGitHubAccess, startGitHubSignIn } from '../lib/use-github-access';
@@ -90,11 +90,11 @@ export function PrReadiness({
       : currentSignals.readiness.mergeable === 'MERGEABLE'
     : (status ?? member).mergeable;
   // The final ready-state detail restates the verdict. Keep optional-update facts.
-  // The generic "Open GitHub to see which checks…" gives way to the failing checks by name when Gnosis has read them.
+  // The generic "Open GitHub to see which checks…" gives way to the failing checks by name when Gnosis has read them,
+  // as the header's popover says it (`readinessDetails`).
   const failingLine = failingChecksLine(checkRead, member.headSha);
-  const summaryDetails = (readiness.ready ? readiness.details.slice(0, -1) : readiness.details).map((detail) =>
-    detail === FAILING_CHECKS_DETAIL && failingLine ? failingLine : detail
-  );
+  const details = readinessDetails(readiness, checkRead, member.headSha);
+  const summaryDetails = readiness.ready ? details.slice(0, -1) : details;
   // Summary's readiness is information only: the PR's actions are in the header on every tab (#542).
   if (compact)
     return (
@@ -105,17 +105,14 @@ export function PrReadiness({
               <ReadinessBadge readiness={readiness} />
               <ReadinessCheckedAt readiness={readiness} updating={!!status?.stale && !error} />
             </div>
-            {/* Folded, the band shows its reasons on one ellipsized line: the tooltip has them all, and the count says
-                how many there are (#690). */}
+            {/* The header's chip is the one summary; this is its expanded form. Every reason shows, stacked and
+                wrapping, never cut off by an ellipsis (#690). */}
             {summaryDetails.length > 0 && (
-              <ul title={summaryDetails.join('\n')}>
+              <ul data-readiness-reasons={summaryDetails.length}>
                 {summaryDetails.map((detail) => (
                   <li key={detail}>{detail}</li>
                 ))}
               </ul>
-            )}
-            {summaryDetails.length > 1 && (
-              <span className="pr-merge-detail-count" aria-hidden="true" title={summaryDetails.join('\n')}>{summaryDetails.length} reasons</span>
             )}
             {scopePrompt}
             {failingLine && checkRead && onRetry && (
