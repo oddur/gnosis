@@ -54,7 +54,7 @@ void app.whenReady().then(async () => {
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
     await click('Open PR overview');
-    await wait("(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Update required to merge')");
+    await wait("/Update required to merge/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')");
     assert.match(
       await js<string>("document.querySelector('.pr-merge-detail').textContent"),
       /Rebase onto main, or merge main/
@@ -71,7 +71,7 @@ void app.whenReady().then(async () => {
       await wait(`document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.includes(${JSON.stringify(tab)})`);
       await expectValue("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent", 'Approved, update required to merge');
       await wait(
-        "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta')).textContent.includes('Update required to merge')"
+        "/Update required to merge/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')"
       );
     }
     win.setSize(640, 800);
@@ -85,7 +85,7 @@ void app.whenReady().then(async () => {
     await js("document.documentElement.classList.remove('dark');window.mode='conflicts'");
     await click('Refresh status');
     await wait(
-      "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Merge conflicts')"
+      "/Merge conflicts/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')"
     );
     assert.match(await js<string>("document.querySelector('.pr-merge-detail').textContent"), /resolve the conflicts/);
     assert.equal(await js("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent"), 'Approved, merge conflicts');
@@ -93,7 +93,7 @@ void app.whenReady().then(async () => {
     await js("window.mode='clean'");
     await click('Refresh status');
     await wait(
-      "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Ready to merge')"
+      "/Ready to merge/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')"
     );
     assert.match(await js<string>("document.querySelector('.pr-merge-detail').textContent"), /updating is optional/);
     await capture('optional-update');
@@ -202,7 +202,7 @@ void app.whenReady().then(async () => {
     await js('window.failStatus=true;const realNow=Date.now;Date.now=()=>realNow()+6*60*1000;void 0');
     await click('Refresh status');
     await wait(
-      "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Readiness out of date')"
+      "/Readiness out of date/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')"
     );
     assert.equal(await js("!!document.querySelector('.pr-heading-meta .is-success')"), false);
     // Out of date is said once, by the verdict; the popover says when GitHub last answered and to refresh.
@@ -215,7 +215,7 @@ void app.whenReady().then(async () => {
     await js("window.failStatus=false;window.mode='behind'");
     await click('Refresh status');
     await wait(
-      "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Update required to merge')"
+      "/Update required to merge/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')"
     );
     assert.ok((await js<number>('window.forceReads')) >= 4);
     await click('Review queue');

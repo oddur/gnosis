@@ -1,6 +1,6 @@
 /**
  * Triage (lib/triage.ts): the guided session (#596) as its own page. Covers the sidebar's Triage row and its badge;
- * Overview's "Triage · N" into the page; the list grouped Next up, Quick wins and Decide beside the card; j and k
+ * Overview's "Triage · N" into the page; the list grouped Next up, More to do and To decide beside the card; j and k
  * moving the list with the card following; the approve guard (A on a deep step not yet opened opens the approval
  * form, Esc gives the keyboard back); a reply sent from the step; a PR opened from Triage in the same tab with the
  * Triage bar, finished there, and Back restoring the selection; a ready stack's base merged with Enter, its next PR
@@ -298,7 +298,7 @@ void app.whenReady().then(async () => {
     await onStepNarrow(324);
     // The strip counts what the heading counts: one number of open steps, never a position among every line.
     const strip = await js<string>(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`);
-    const summary = await js<string>(`document.querySelector('${TRIAGE} [data-triage-summary]').textContent`);
+    const summary = await js<string>(`document.querySelector('${P} [data-triage-summary]').textContent`);
     assert.match(strip, /^(\d+ open|Nothing open)$/);
     assert.ok(summary.startsWith(strip), `strip "${strip}" vs heading "${summary}"`);
     // Enter on the strip opens the list; it is not the card's primary action.

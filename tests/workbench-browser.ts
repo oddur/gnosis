@@ -557,15 +557,19 @@ void app.whenReady().then(async () => {
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await wait("!!document.querySelector('.workbench-help')");
     await capture('help-narrow-dark');
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().right <= innerWidth"));
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().bottom <= innerHeight"));
+    // The help popover places itself after a resize or a zoom: wait for it to settle inside the window. A timeout
+    // prints where it is, the window, and the avatar it hangs from (CI-only on macOS, #689).
+    const helpDump = "JSON.stringify({help:(r=>r&&{left:r.left,right:r.right,bottom:r.bottom})(document.querySelector('.workbench-help')?.getBoundingClientRect()),innerWidth,innerHeight,"
+      + "avatar:(r=>r&&{left:r.left,right:r.right})([...document.querySelectorAll('.workspace-menu-trigger')].find(b=>b.checkVisibility())?.getBoundingClientRect()),titlebar:document.querySelector('.app-titlebar')?.scrollWidth,doc:document.documentElement.scrollWidth})";
+    await wait("(r=>!!r&&r.right<=innerWidth)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
+    await wait("(r=>!!r&&r.bottom<=innerHeight)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
     // At 200% zoom, help remains bounded and internally scrollable.
     window.webContents.setZoomFactor(2);
     await laidOut();
     await capture('help-zoom');
     assert.ok(await js("[...document.querySelectorAll('.app-titlebar button')].filter(b=>b.checkVisibility()).every(b=>b.getBoundingClientRect().right<=innerWidth)"), 'Header controls remain reachable at 200% zoom');
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().right <= innerWidth"));
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().bottom <= innerHeight"));
+    await wait("(r=>!!r&&r.right<=innerWidth)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
+    await wait("(r=>!!r&&r.bottom<=innerHeight)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
     window.webContents.setZoomFactor(1);
     await laidOut();
     await js('document.querySelector(\'[aria-label="Close help"]\').click()');

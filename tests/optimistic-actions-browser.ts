@@ -203,26 +203,34 @@ void app.whenReady().then(async () => {
     // does. Radix sets the trigger's data-state as the click commits, so a poll never toggles it shut.
     const showSettings = `(()=>{const c=document.querySelector('.pr-heading-meta .merge-readiness-chip');if(c&&c.dataset.state!=='open')c.click();return true})()`;
     const draft = `(${showSettings}&&[...document.querySelectorAll('.readiness-popover .pr-settings-actions [role=switch]')].find(b=>b.textContent==='Draft'))`;
-    await wait(`${draft}?.getAttribute('aria-checked')==='false' && ${draft}.getAttribute('aria-disabled')!=='true'`);
+    await wait(`${draft}?.getAttribute('aria-checked')==='false' && ${draft}?.getAttribute('aria-disabled')!=='true'`);
+    await wait(`!!${draft}`);
     await js(`${draft}.click()`);
     await wait("window.optimisticFixture.held().includes('convert-draft')");
-    await instantly(`${draft}.getAttribute('aria-checked')==='true'`);
+    // The popover may have closed (a toast click is outside it): open it again before reading the switch.
+    await wait(`!!${draft}`);
+    await instantly(`${draft}?.getAttribute('aria-checked')==='true'`);
     await instantly(`!!${row}?.querySelector('.queue-pr-icon.is-draft')`);
     await settle('Resource not accessible by integration');
-    await instantly(`${draft}.getAttribute('aria-checked')==='false'`);
+    // The popover may have closed (a toast click is outside it): open it again before reading the switch.
+    await wait(`!!${draft}`);
+    await instantly(`${draft}?.getAttribute('aria-checked')==='false'`);
     await wait("document.querySelector('.pr-header-notes .pr-action-error')?.textContent.includes('Resource not accessible')");
+    await wait(`!!${draft}`);
     await js(`${draft}.click()`);
     await wait("window.optimisticFixture.held().includes('convert-draft')");
     await settle('ok');
-    await wait(`${draft}.getAttribute('aria-checked')==='true'`);
+    await wait(`${draft}?.getAttribute('aria-checked')==='true'`);
     await js('window.optimisticFixture.refresh()');
     await wait("[...document.querySelectorAll('[data-slot=toast] button')].some(b=>b.textContent==='Undo')");
     await js("[...document.querySelectorAll('[data-slot=toast] button')].find(b=>b.textContent==='Undo').click()");
     await wait("window.optimisticFixture.held().includes('mark-ready')");
-    await instantly(`${draft}.getAttribute('aria-checked')==='false'`);
+    // The popover may have closed (a toast click is outside it): open it again before reading the switch.
+    await wait(`!!${draft}`);
+    await instantly(`${draft}?.getAttribute('aria-checked')==='false'`);
     await settle('ok');
     await js('window.optimisticFixture.refresh()');
-    await wait(`${draft}.getAttribute('aria-checked')==='false' && !${row}?.querySelector('.queue-pr-icon.is-draft')`);
+    await wait(`${draft}?.getAttribute('aria-checked')==='false' && !${row}?.querySelector('.queue-pr-icon.is-draft')`);
 
     assert.deepEqual(await held(), [], 'Every write was answered');
     assert.deepEqual(
