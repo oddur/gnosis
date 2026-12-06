@@ -200,6 +200,8 @@ import {
 } from '../lib/models';
 import { buildExplanationSource, refineExplanationText } from '../lib/review-refinement';
 import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../lib/context-builder';
+import { completeOutline, explanationPublicApi, outlineFiles, readExplanationOutlines, type ExplanationOutline } from '../lib/explanation-outlines';
+import { normalizePublicApi } from '../lib/public-api';
 import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview } from '../lib/agent';
 import { buildArchive, parseArchive } from '../lib/review-archive';
 import { normalizeFileSummaries } from '../lib/file-summaries';
@@ -2259,6 +2261,9 @@ ipcMain.handle('load-review', async (_event, id: string) => {
   const noiseReduction = normalizeNoiseReduction(review.noiseReduction);
   if (noiseReduction) review.noiseReduction = noiseReduction;
   else delete review.noiseReduction;
+  const publicApi = normalizePublicApi(review.publicApi);
+  if (publicApi) review.publicApi = publicApi;
+  else delete review.publicApi;
   for (const slide of review.slides) {
     slide.fileSummaries = normalizeFileSummaries(slide.fileSummaries, slide.diffHunks);
     slide.inlineExplanations = normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, review.changedFiles);
@@ -3121,16 +3126,46 @@ function previousSymbolNotes(previousReviewId: string | undefined, prUrl: string
 }
 
 /**
- * An explanation's symbol notes (lib/symbol-notes.ts): each changed file's definitions on both sides, read in a
- * tree-sitter worker of its own, then the model's notes for the changed symbols. A file whose sides don't both parse
- * (one side for an added or deleted file), in a language that is off or without a grammar, gets none.
+ * Each changed file's definitions on both sides (lib/explanation-outlines.ts), read once per explanation in a
+ * tree-sitter worker of its own, for public API changes (#397), the writers' whole functions (#399) and symbol notes.
+ * Generated files are skipped. Never fails: a file the worker does not answer for has no outline.
+ */
+async function readOutlines(options: {
+  hunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
+  before: Record<string, string>;
+  after: Record<string, string>;
+  kinds: ReadonlyMap<string, { test: boolean; generated: boolean }>;
+  signal: AbortSignal;
+}): Promise<Map<string, ExplanationOutline>> {
+  const worker = createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000);
+  const stop = () => worker.dispose();
+  options.signal.addEventListener('abort', stop, { once: true });
+  try {
+    const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
+    return await readExplanationOutlines(outlineFiles(options.hunks), options.before, options.after, (file, text) => worker.definitions(file, text, off), {
+      skip: (file) => !!options.kinds.get(file)?.generated,
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (!options.signal.aborted) console.warn('[main] Reading definitions failed; the explanation uses hunks only:', error);
+    return new Map();
+  } finally {
+    options.signal.removeEventListener('abort', stop);
+    void worker.dispose();
+  }
+}
+
+/**
+ * An explanation's symbol notes (lib/symbol-notes.ts): each changed file's definitions on both sides (readOutlines),
+ * then the model's notes for the changed symbols. A file whose sides don't both parse (one side for an added or
+ * deleted file), in a language that is off or without a grammar, gets none.
  */
 async function writeSymbolNotes(options: {
   hunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
   /** Every hunk, noise included: old lines are placed among new ones through all of them. */
   allHunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
-  before: Record<string, string>;
-  after: Record<string, string>;
+  /** Each changed file's definitions on both sides. */
+  outlines: Promise<ReadonlyMap<string, ExplanationOutline>>;
   kinds: ReadonlyMap<string, { test: boolean; generated: boolean }>;
   previous?: SymbolNote[];
   provider: Provider;
@@ -3145,41 +3180,23 @@ async function writeSymbolNotes(options: {
   const byFile = new Map<string, (typeof options.hunks)[number][]>();
   for (const hunk of options.hunks) byFile.set(hunk.filePath, [...(byFile.get(hunk.filePath) ?? []), hunk]);
   const files: SymbolNoteFile[] = [];
-  const worker = createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000);
-  const stop = () => worker.dispose();
-  signal.addEventListener('abort', stop, { once: true });
-  early.addEventListener('abort', stop, { once: true });
-  try {
-    const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
-    for (const [filePath, list] of byFile) {
-      signal.throwIfAborted();
-      if (early.aborted) break;
-      const kinds = options.kinds.get(filePath);
-      if (!syntaxLanguage(filePath) || kinds?.generated) continue;
-      const status = list[0].fileStatus;
-      const text = (files: Record<string, string>) => (Object.hasOwn(files, filePath) ? files[filePath] : undefined);
-      const beforeText = status === 'added' ? undefined : text(options.before);
-      const afterText = status === 'deleted' ? undefined : text(options.after);
-      const beforeDefinitions = beforeText === undefined ? undefined : await worker.definitions(filePath, beforeText, off);
-      const afterDefinitions = afterText === undefined ? undefined : await worker.definitions(filePath, afterText, off);
-      const complete = status === 'added' ? !!afterDefinitions : status === 'deleted' ? !!beforeDefinitions : !!afterDefinitions && !!beforeDefinitions;
-      if (!complete) continue;
-      files.push({
-        filePath,
-        status,
-        ...(beforeText !== undefined && beforeDefinitions ? { before: { text: beforeText, definitions: beforeDefinitions } } : {}),
-        ...(afterText !== undefined && afterDefinitions ? { after: { text: afterText, definitions: afterDefinitions } } : {}),
-        hunks: list,
-        allHunks: options.allHunks.filter((hunk) => hunk.filePath === filePath),
-        test: kinds?.test,
-      });
-    }
-  } finally {
-    signal.removeEventListener('abort', stop);
-    early.removeEventListener('abort', stop);
-    worker.dispose();
-  }
+  const outlines = await options.outlines;
   signal.throwIfAborted();
+  for (const [filePath, list] of byFile) {
+    const kinds = options.kinds.get(filePath);
+    if (!syntaxLanguage(filePath) || kinds?.generated) continue;
+    const outline = outlines.get(filePath);
+    if (!outline || !completeOutline(outline)) continue;
+    files.push({
+      filePath,
+      status: list[0].fileStatus,
+      ...(outline.before ? { before: outline.before } : {}),
+      ...(outline.after ? { after: outline.after } : {}),
+      hunks: list,
+      allHunks: options.allHunks.filter((hunk) => hunk.filePath === filePath),
+      test: kinds?.test,
+    });
+  }
   // Stopped while reading: the files read so far keep the notes of their unchanged symbols.
   if (early.aborted) return reuseSymbolNotes(symbolCandidates(files), options.previous).kept;
   return generateSymbolNotes({
@@ -3366,12 +3383,15 @@ async function runBackgroundGeneration(
     // Symbol notes (lib/symbol-notes.ts): a short note above each changed symbol, written beside the sections and
     // awaited before saving. Noise the rules cut gets none. Symbols whose code did not change since the explanation
     // this one replaces keep their notes. Never fails the explanation: a failure saves no notes.
+    const fileKinds = new Map(inventory.map((file) => [file.path, { test: file.kinds.test.value, generated: file.kinds.generated.value }]));
+    // Each changed file's definitions on both sides, read once (lib/explanation-outlines.ts): public API changes (#397)
+    // for the planner, whole functions for the writers (#399), and symbol notes.
+    const outlinesWork = readOutlines({ hunks: indexedHunks, before: fileContents, after: headFileContents, kinds: fileKinds, signal });
     const symbolNotesWork = writeSymbolNotes({
       hunks: indexedHunks.filter((hunk) => !ruleCuts.has(hunk.id)),
       allHunks: indexedHunks,
-      before: fileContents,
-      after: headFileContents,
-      kinds: new Map(inventory.map((file) => [file.path, { test: file.kinds.test.value, generated: file.kinds.generated.value }])),
+      outlines: outlinesWork,
+      kinds: fileKinds,
       previous: previousSymbolNotes(request.previousReviewId, prUrl),
       provider,
       model,
@@ -3416,6 +3436,13 @@ async function runBackgroundGeneration(
       repository: explanationRepository(source),
     });
 
+    // Public API changes (#397): from both versions of each file, else from its hunks and marked partial.
+    reportReviewPhase({ reviewId, phase: 'Reading definitions' });
+    const outlines = await outlinesWork;
+    signal.throwIfAborted();
+    const publicApi = explanationPublicApi(indexedHunks, outlines);
+    const publicApiChanged = publicApi.filter((file) => file.changes.length);
+
     // Full context package only needed for single-shot mode
     let contextPackage = '';
     if (!prefs.parallelReview) {
@@ -3429,7 +3456,8 @@ async function runBackgroundGeneration(
         neighborFiles,
         hunkIndex,
         excludedFilesSummary,
-        projectClaudeContext
+        projectClaudeContext,
+        publicApi
       );
     }
 
@@ -3470,7 +3498,7 @@ async function runBackgroundGeneration(
       // ── Two-phase: planner → parallel writers ──
       reportReviewPhase( { reviewId, phase: 'Planning review structure' });
 
-      const plannerContext = buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
+      const plannerContext = buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut, publicApi) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
       // With Focused sections the slices' content hash is part of the key: a different cut is a different plan (#562).
       checkpoint = await openReviewCheckpoint(path.join(getReviewsDir(), 'unfinished'), focusCheckpointKey({
         version: 11, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
@@ -3551,6 +3579,7 @@ async function runBackgroundGeneration(
         excludedFiles: [...excludedPaths],
         explanationOptions: options,
         noiseReduction: noiseReduction(),
+        ...(publicApiChanged.length ? { publicApi: publicApiChanged } : {}),
         headSha: prData.headSha,
         baseSha: prData.baseSha,
         headRepo: prData.headRepo,
@@ -3577,6 +3606,7 @@ async function runBackgroundGeneration(
                 ? focusedTopicDiff(ownedHunkIds(topic.hunkIds, owners, idx), shownElsewhere(topic.hunkIds, owners, idx, keptCount), focus, hunkMap, fileContents, headFileContents)
                 : undefined,
               focus ? focusFileWindows(ownedHunkIds(topic.hunkIds, owners, idx), focus) : undefined,
+              publicApi,
             );
 
             const topicKey = reviewFingerprint(writerCheckpointKey({ topicCtx, topic }, { provider, model, effort }, focus));
@@ -3883,6 +3913,7 @@ async function runBackgroundGeneration(
       excludedFiles: [...excludedPaths],
       explanationOptions: options,
       noiseReduction: noiseReduction(),
+      ...(publicApiChanged.length ? { publicApi: publicApiChanged } : {}),
       // Set when the repository's setting was on. The single-shot path slices nothing: saved as not applied.
       ...(options.focusedSections
         ? { focusedSections: focusedSections ?? { repository: explanationRepository(source), outside: [], applied: false as const } }

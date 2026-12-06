@@ -292,6 +292,11 @@ export interface ReviewGuide {
   explanationOptions?: import('./explanation-options').ExplanationOptions;
   /** Reduce noise: the level and the hunks left out of the explanation, listed in the overview. */
   noiseReduction?: import('./explanation-noise').NoiseReduction;
+  /**
+   * Public API changes (#397, lib/public-api.ts): the files whose public signatures the change adds, removes or changes,
+   * read when the explanation was written. Files without such changes, or in languages without rules, are not listed.
+   */
+  publicApi?: import('./public-api').PublicApiFile[];
   /** Set when the repository's Focused sections setting was on (#562): the code no section shows. */
   focusedSections?: import('./explanation-focus').FocusedSections;
   /** Immutable revisions and eligible image paths for on-demand previews. */

@@ -40,6 +40,12 @@ The planner detects the shapes in the call that plans the explanation. The singl
 call. There is no extra model call. The answer is a `shapes` list. Each entry has `shape`, `role` (`primary` or
 `extra`), a one-line `reason` that cites the change, and a `confidence` (`high` or `low`).
 
+The planner's context lists the PR's public API changes in `<public_api_changes>` (#397, `lib/public-api.ts`): each
+exported or public function, type, method or field whose signature the PR adds, removes or changes, compared from both
+versions of the file, or marked partial when Gnosis had only the diff. These are the facts for the **api** shape's
+entry test. Files in languages without rules are not listed, so a missing file is not evidence of no change. The eval
+(below) builds the same block from each case's diff, marked partial, as it has no file contents.
+
 `resolveShapeDetection` enforces the rules in code:
 
 - At most one primary shape, which sets the order. Up to two extra shapes, which only add their required points.

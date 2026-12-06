@@ -4,6 +4,7 @@ import readline from 'node:readline/promises';
 import { planReview } from '../lib/agent';
 import { buildPlannerContext } from '../lib/context-builder';
 import { buildIndexedHunks, formatHunkIndexForPrompt } from '../lib/diff-parse';
+import { explanationPublicApi } from '../lib/explanation-outlines';
 import { DEFAULT_CLAUDE_MODEL, type ModelId, type Provider } from '../lib/models';
 import type { ChangedFile, PrMetadata } from '../lib/types';
 import { DEFAULT_SET, loadShapeEvalSet, scoreShapeEval, type ShapeEvalCase, type ShapeEvalResult } from './shape-eval-lib';
@@ -43,7 +44,9 @@ function plannerInput(title: string, description: string, diff: string) {
   }
   const prData = { title, description, author: 'eval', baseBranch: 'main' } as PrMetadata;
   const hunkIndex = formatHunkIndexForPrompt(hunks);
-  return { hunkIndex, context: buildPlannerContext(prData, [...files.values()], hunkIndex, '', null, hunks) };
+  // Public API changes (#397) as main finds them without file contents: from the hunks, marked partial.
+  const publicApi = explanationPublicApi(hunks, new Map());
+  return { hunkIndex, context: buildPlannerContext(prData, [...files.values()], hunkIndex, '', null, hunks, [], publicApi) };
 }
 
 async function confirm(count: number, provider: string, model: string): Promise<boolean> {

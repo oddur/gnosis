@@ -29,6 +29,7 @@ import { chainAt, hunkScopes, provisionalScopes, type HunkScope, type LinePoint 
 import type { DefinitionReveal, SyntaxDefinition } from '../lib/syntax-scope';
 import type { SyntaxPriority } from '../lib/syntax-parse-queue';
 import { publishDiffOutline } from '../lib/diff-outlines';
+import { publicApiFromOutlines, publicApiFromPatch, publicApiLanguage, type PublicApiFile } from '../lib/public-api';
 import { isWorktreeUrl } from '../lib/local-url';
 import { useSyntaxDefinitions } from '../lib/use-syntax-definitions';
 import { raiseDefinitions, raiseNoise } from '../lib/syntax-scope-client';
@@ -422,6 +423,21 @@ export function useDiffFileModel({
       worktree ? request.expectedBlobSha : undefined
     );
   }, [request?.url, request?.headSha, request?.comparison, request?.stackComparison, request?.expectedBlobSha, path, fileDefinitions, afterParsed, beforeText]);
+  // Public API changes (#397, lib/public-api.ts), for the file's header: from both parsed sides when the view has them,
+  // else from the patch, marked partial, once nothing more is on its way. A topic shows only some hunks, and a stack's
+  // combined view or a commit's is not the PR's file: they show none here (an explanation saves its own).
+  const notThePrFile = !request || !!request.comparison || !!request.stackComparison;
+  const publicApi = useMemo((): PublicApiFile | undefined => {
+    if (partial || notThePrFile || !publicApiLanguage(path)) return undefined;
+    if (!structure) return publicApiFromPatch(path, status ?? 'modified', patch);
+    const apiStatus = status ?? 'modified';
+    const before = beforeText !== undefined && fileDefinitions.before ? { text: beforeText, definitions: fileDefinitions.before } : undefined;
+    const after = afterParsed !== undefined && fileDefinitions.after ? { text: afterParsed, definitions: fileDefinitions.after } : undefined;
+    const whole = publicApiFromOutlines(path, apiStatus, before, after);
+    if (whole) return whole;
+    if (definitions.parsing || definitions.beforeParsing || structureRead.state === 'loading') return undefined;
+    return publicApiFromPatch(path, apiStatus, patch);
+  }, [partial, notThePrFile, path, structure, status, patch, beforeText, afterParsed, fileDefinitions, definitions.parsing, definitions.beforeParsing, structureRead.state]);
   const [gapReveals, setGapReveals] = useState<{ key: string; value: GapReveals }>();
   // What the reader revealed: chevrons, Show all, Show whole function, crumbs.
   const userReveals = gapReveals?.key === revealKey ? gapReveals.value : (seed?.reveals ?? NO_REVEALS);
@@ -719,6 +735,7 @@ export function useDiffFileModel({
     outlinePending,
     noise: diffNoise,
     moves,
+    publicApi,
     gapStatus,
     revealLines,
     canReveal,

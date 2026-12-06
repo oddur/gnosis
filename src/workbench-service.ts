@@ -70,6 +70,7 @@ import { mapBounded, settleInOrder } from '../lib/bounded';
 import { ancestryRequests, readAncestry, unanswered, withParentHead, type AncestryAnswer } from '../lib/stack-ancestry';
 import { createDiscoveryListings, nextDiscoveryListings, type DiscoveryListings, type ListedPull } from '../lib/github-discovery';
 import { getProvider } from '../lib/provider';
+import { briefingPublicApi } from '../lib/public-api';
 import { parseModelJson } from '../lib/json-repair';
 import {
   BRIEFING_DEFER_MS,
@@ -1620,6 +1621,9 @@ export function createWorkbenchService(deps: Deps) {
           title: m.title,
           description: m.description.slice(0, 4000),
           files: memberFiles[i].slice(0, 60).map((f) => ({ path: f.filename, patch: f.patch?.slice(0, 2000) })),
+          // Public API changes (#397), from each file's whole patch: a briefing reads no file contents, so they are
+          // partial, and files in languages without rules are not checked.
+          ...briefingPublicApi(memberFiles[i]),
         }));
         controller.signal.throwIfAborted();
         const assertRevision = async () => {

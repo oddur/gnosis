@@ -2,6 +2,7 @@ import { buildPlannerEvidence } from './review-planning';
 import type { PrMetadata, ChangedFile, ProjectClaudeContext, TopicPlan } from './types';
 import type { IndexedHunk } from './diff-parse';
 import { normalizeDiagramBrief } from './diagram-spec';
+import { publicApiPromptSection, type PublicApiFile } from './public-api';
 
 const CHARS_PER_TOKEN = 4;
 const MAX_TOKENS = 150_000;
@@ -127,18 +128,21 @@ export function buildContextPackage(
   neighborFiles: Record<string, string>,
   hunkIndex: string,
   excludedFilesSummary?: string,
-  claudeContext?: ProjectClaudeContext | null
+  claudeContext?: ProjectClaudeContext | null,
+  /** Public API changes (#397, lib/public-api.ts): evidence for the API shape and for what callers must change. */
+  publicApi: readonly PublicApiFile[] = []
 ): string {
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
 
   const claims = authorClaimsSection(prData.description);
+  const api = publicApiPromptSection(publicApi);
   const metaSection = `<pr_metadata>
 Title: ${prData.title}
 Author: ${prData.author}
 Base branch: ${prData.baseBranch}
 Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines deleted: ${totalDeletions}
-</pr_metadata>${claims ? `\n\n${claims}` : ''}`;
+</pr_metadata>${claims ? `\n\n${claims}` : ''}${api ? `\n\n${api}` : ''}`;
 
   let claudeContextSection = renderClaudeContextSection(claudeContext);
 
@@ -312,7 +316,12 @@ export function buildPlannerContext(
   claudeContext?: ProjectClaudeContext | null,
   planningHunks?: IndexedHunk[],
   /** Reduce noise: hunks the rules left out, so the planner knows the index is not incomplete. */
-  leftOut: readonly { filePath: string; startLine: number; endLine: number; side: 'after' | 'before'; reason: string }[] = []
+  leftOut: readonly { filePath: string; startLine: number; endLine: number; side: 'after' | 'before'; reason: string }[] = [],
+  /**
+   * Public API changes (#397, lib/public-api.ts): facts for the API shape's entry test, and for the reading order, as
+   * changes to what other code calls deserve the reviewer's attention early.
+   */
+  publicApi: readonly PublicApiFile[] = []
 ): string {
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
@@ -329,6 +338,8 @@ Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines d
   const claudeSection = renderClaudeContextSection(claudeContext);
   if (claudeSection) ctx += '\n\n' + claudeSection;
   if (excludedFilesSummary) ctx += '\n\n' + excludedFilesSummary;
+  const api = publicApiPromptSection(publicApi);
+  if (api) ctx += '\n\n' + api;
   ctx += '\n\n' + hunkIndex;
   if (leftOut.length)
     ctx +=
@@ -367,7 +378,9 @@ export function buildTopicContext(
   fileWindows?: ReadonlyMap<
     string,
     { base: readonly { start: number; end: number; pad?: number }[]; head: readonly { start: number; end: number; pad?: number }[] }
-  >
+  >,
+  /** Public API changes (#397, lib/public-api.ts): the ones in this topic's files are listed for its writer. */
+  publicApi: readonly PublicApiFile[] = []
 ): string {
   const relevantHunks = [...new Set(topic.hunkIds)].map((id) => hunkMap.get(id)).filter((h): h is IndexedHunk => h !== undefined);
 
@@ -413,6 +426,8 @@ PR: ${prTitle}
 </topic>
 ${authorClaims ? `\n${authorClaims}\n` : ''}
 `;
+  const api = publicApiPromptSection(publicApi.filter((file) => affectedFiles.has(file.path)));
+  if (api) ctx += `${api}\n\n`;
   const elsewhere = focusedDiff === undefined ? relevantHunks.filter((h) => shownElsewhere.has(h.id)) : [];
   if (focusedDiff !== undefined) ctx += focusedDiff;
   else {

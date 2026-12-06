@@ -3,6 +3,7 @@ import type { InspectionMode, PrChangeFile, PrChanges } from './pr-changes';
 import { syntaxLanguage } from './syntax-scope';
 import { imageMimeType } from './review-images';
 import { pathFileKinds } from './file-kinds';
+import { patchTouchesPublicApi } from './public-api';
 
 /**
  * Loads file contents for hunk scopes (#393). Most files of a large PR have only their patch in the renderer, and
@@ -200,7 +201,10 @@ export function syntaxContentsPlan(
   // as a PR's files are (lib/pr-inspection-cache.ts): it reads its old side whenever it deletes lines, which names
   // the symbols it removes, as a prepared PR's does.
   const local = isWorktreeUrl(snapshot.url) && hunks.some((hunk) => hunk.deletes);
-  const both = (local || hunks.some((hunk) => hunk.deletes && !hunk.adds)) && !!syntaxLanguage(old) && allowed(old);
+  // A file whose patch removes a public declaration reads its old side too, so its header can say from both versions
+  // whether its public API changed (#397, lib/public-api.ts).
+  const api = hunks.some((hunk) => hunk.deletes) && patchTouchesPublicApi(old, file.patch);
+  const both = (local || api || hunks.some((hunk) => hunk.deletes && !hunk.adds)) && !!syntaxLanguage(old) && allowed(old);
   return { both, characters };
 }
 

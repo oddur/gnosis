@@ -5,6 +5,7 @@ import { PrBadge } from './EntityBadge';
 import { ExternalLink, MessageSquare } from 'lucide-react';
 import { sectionFileCounts } from '@/lib/slide-file-groups';
 import type { DiffHunk, FileMetadata } from '@/lib/types';
+import type { PublicApiFile } from '@/lib/public-api';
 import { DiffFileHeader } from './DiffFileHeader';
 import { Button } from './ui/button';
 
@@ -38,6 +39,8 @@ interface Props {
   sectionHunks?: DiffHunk[];
   /** Other sections that show parts of this file (#560), and a jump to one of them. */
   otherSections?: { sections: number[]; onOpen?: (section: number) => void };
+  /** The file's public API changes as the explanation read them from both versions (#397); Changes shows the same line. */
+  publicApi?: PublicApiFile;
 }
 
 /**
@@ -68,6 +71,7 @@ export function ReviewFileHeader({
   codeTheme,
   sectionHunks,
   otherSections,
+  publicApi,
 }: Props) {
   useLayoutEffect(() => applyCodePalette(codeTheme), [codeTheme]);
   // The section's own counts when it shows only part of the file (#560), with the whole file's beside them.
@@ -102,6 +106,7 @@ export function ReviewFileHeader({
         deletions={counts.deletions}
         fileCounts={counts.file}
         countsLabel={countsLabel}
+        api={publicApi}
         lead={
           onToggleExpanded && (
             <button

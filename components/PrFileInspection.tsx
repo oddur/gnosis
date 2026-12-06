@@ -1018,6 +1018,7 @@ export function PrFileInspection({
         additions={entry.file.additions}
         deletions={entry.file.deletions}
         noise={unchangedMove ? undefined : quietStat}
+        api={unchangedMove ? undefined : model.publicApi}
         tags={classificationTags}
         actions={
           <>
