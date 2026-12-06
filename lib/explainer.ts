@@ -1,4 +1,5 @@
 import type { ExplainerIdea, InteractiveExplainer, ReviewGuide, Slide } from './types';
+import { normalizeReviewTerms, plainTermText } from './explanation-terms';
 
 export const EXPLAINER_IDEA_DIRECTIVE = `
 INTERACTIVE EXPLAINER (optional): Identify topics where manipulating an example would help explain an algorithm, queue, concurrency rule, protocol, state transition, or data flow in this change.
@@ -42,7 +43,7 @@ export function buildExplainerPrompt(review: ReviewGuide, slide: Slide, refineme
     prTitle: review.prTitle,
     summary: review.summary.slice(0, 8000),
     topic: slide.title,
-    narrative: slide.narrative,
+    narrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms)),
     idea: slide.explainerIdea,
     contextSnippets: slide.contextSnippets,
     diffs: slide.diffHunks.map(({ filePath, hunkHeader, content }) => ({ filePath, hunkHeader, content })),

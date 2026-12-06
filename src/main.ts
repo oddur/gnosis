@@ -207,6 +207,7 @@ import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { normalizeExplanationShape } from '../lib/explanation-shape';
+import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
@@ -3290,6 +3291,8 @@ async function runBackgroundGeneration(
     let plan: Awaited<ReturnType<typeof planReview>> | null = null;
 
     const hunkMap = new Map(indexedHunks.map((h) => [h.id, h]));
+    // The terms each section's writer defined, by section id; they become the review's map (lib/explanation-terms.ts).
+    const sectionTerms = new Map<string, SectionTerms>();
     // Hunks left out as noise are never placed, in a topic or in "Other changes".
     const assignedIds = new Set<string>(noise.cut.keys());
 
@@ -3474,9 +3477,9 @@ async function runBackgroundGeneration(
               explainerIdea: normalizeExplainerIdea(writerOutput.explainerIdea),
               fileSummaries: normalizeFileSummaries(writerOutput.fileSummaries, diffHunks),
               reviewChecks: writerOutput.reviewChecks,
-              educationNotes: writerOutput.educationNotes,
               importance: topic.importance,
             } satisfies Slide;
+            if (writerOutput.terms) sectionTerms.set(slide.id, writerOutput.terms);
             // A finished topic can be read at once.
             explanationBuilds.topicWritten(reviewId, { ...slide, narrative: normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks) });
             explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'done' });
@@ -3563,6 +3566,7 @@ async function runBackgroundGeneration(
       resolvedSlides = aiResult.slides.map((aiSlide, index) => {
         const diffHunks = resolveDiffHunks(ownedHunkIds(slideHunkIds[index], owners, index), hunkMap);
         const shownIn = ownerSections(slideHunkIds[index], owners, index);
+        if (aiSlide.terms) sectionTerms.set(aiSlide.id, aiSlide.terms);
 
         return {
           id: aiSlide.id,
@@ -3586,7 +3590,6 @@ async function runBackgroundGeneration(
           explainerIdea: normalizeExplainerIdea(aiSlide.explainerIdea),
           fileSummaries: normalizeFileSummaries(aiSlide.fileSummaries, diffHunks),
           reviewChecks: aiSlide.reviewChecks,
-          educationNotes: aiSlide.educationNotes,
           importance: aiSlide.importance ?? 'important',
         };
       });
@@ -3604,7 +3607,13 @@ async function runBackgroundGeneration(
     });
     // Kept sections join after the text check, which reads only the sections written now.
     const written = resolvedSlides.length;
+    // Kept sections keep the terms they define or mark, under their new ids; the written ones add theirs after.
+    const keptTerms = update ? carriedTerms(update.previous.terms, update.kept) : undefined;
     if (update) resolvedSlides = numberSections(update.kept, resolvedSlides);
+    const terms = mergeSectionTerms(
+      resolvedSlides.map((slide) => ({ sectionId: slide.id, terms: sectionTerms.get(slide.id) })),
+      keptTerms
+    );
     reportReviewPhase({ reviewId, phase: 'Writing overview' });
     const finalSummary = await finalizeReviewOverview({
       providerName: provider, model, effort, title: prData.title,
@@ -3701,6 +3710,7 @@ async function runBackgroundGeneration(
       riskLevel: aiResult?.riskLevel || plan?.riskLevel || 'low',
       riskRationale: aiResult?.riskRationale || plan?.riskRationale || '',
       shape: normalizeExplanationShape(aiResult?.shape ?? plan?.shape),
+      ...(terms ? { terms } : {}),
       totalFilesChanged: allChangedFiles.length,
       totalLinesChanged: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
       neighborFileCount: Object.keys(neighborFiles).length,

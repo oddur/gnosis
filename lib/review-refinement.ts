@@ -21,6 +21,7 @@ ${REVIEW_PROSE_DIRECTIVE}
 - Keep useful wording unchanged. Make the smallest edits that remove repetition or correct misunderstanding. Do not replace explanations with a field inventory or shorten to a word count. Use short Markdown bullets for distinct points.
 - Do not add routine disclaimers about tests not being run, paths not covered, or behavior at other times. State what a test asserts. Mention a limitation only when the reader would otherwise misunderstand the actual change.
 - Keep every \`\`\`excerpt fenced block byte-for-byte, in its place beside the text it illustrates. You may remove one with its paragraph; never add, edit, or move one.
+- Keep every term marker, [[term-id]] or [[term-id|shown text]], byte-for-byte on the words it marks. You may remove one with its sentence; never add, rename or move one.
 - Do not add review suggestions, verification checklists, new topics, or a critique report. Do not change the diagram's story or claim that you verified a diagram; this pass edits text only.
 
 Return raw JSON: {"edits":[{"chapter":0,"evidence":[42,43],"narrative":"replacement Markdown"}]}.

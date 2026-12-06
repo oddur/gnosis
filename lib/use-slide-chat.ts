@@ -1,5 +1,6 @@
 import { isWorktreeUrl } from './local-url';
 import { chatQuestion } from './chat-context';
+import { normalizeReviewTerms, plainTermText } from './explanation-terms';
 import {
   appendTraceSteps,
   hunkLineRange,
@@ -223,7 +224,7 @@ export function useSlideChat(
         prDescription: review.prDescription,
         summary: review.summary,
         slideTitle: slide.title,
-        slideNarrative: slide.narrative,
+        slideNarrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms)),
         slideReviewFocus: slide.reviewFocus,
         affectedFiles: slide.affectedFiles,
         diffContent,

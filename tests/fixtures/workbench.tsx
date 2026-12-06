@@ -578,6 +578,19 @@ if (new URLSearchParams(location.search).has('breadcrumb-nav')) {
     d2Diagram: undefined,
   };
 }
+// Review Studio explanations (tests/explanation-parity-browser.ts), with `?explanation-studio` on the parity scenario:
+// the first topic marks two defined terms and one the explanation does not define, which reads as plain text.
+if (parityScenario && new URLSearchParams(location.search).has('explanation-studio')) {
+  review.terms = {
+    'path-name': { name: 'Path name', text: 'One segment that resolvePaths joins onto the root, as the caller passed it.', sectionId: 'slide-1' },
+    'flush-total': { name: 'Flush total', text: 'The sum StoreBridge.flush returns after adding each step.', sectionId: 'slide-2' },
+  };
+  review.slides[0] = {
+    ...review.slides[0],
+    narrative:
+      'Paths now trim each [[path-name|name]] before joining it. The bridge doubles one step of its [[flush-total]].\n\nA [[missing-term]] the explanation does not define reads as plain text.',
+  };
+}
 // A small fix in one section (lib/explanation-shape.ts, tests/explanation-parity-browser.ts): with `?single-section`,
 // the explanation is the first topic alone, shaped "small-fix", so the reader shows no separate Change overview.
 if (new URLSearchParams(location.search).has('single-section')) {

@@ -2,6 +2,7 @@ import { focusStackPr } from './stack-workspace';
 import type { QueueItem, WorkbenchQueue } from './workbench';
 import { isDependabot, sourceForPath } from './workbench';
 import { placedSymbolNotes, shownSymbolNotes } from './symbol-notes';
+import { normalizeReviewTerms, plainTermText } from './explanation-terms';
 import type { ReviewGuide, ReviewHistoryEntry } from './types';
 import type { GitHubReviewThreads } from './review-threads';
 
@@ -338,6 +339,7 @@ export function reviewDocuments(
     text: `${review.summary}\n${review.riskRationale}`,
     destination: { kind: 'review', reviewId: entry.id, slideId: 'overview' },
   });
+  const terms = normalizeReviewTerms(review.terms);
   for (const slide of review.slides) {
     const destination: SearchDestination = { kind: 'review', reviewId: entry.id, slideId: slide.id };
     docs.push({
@@ -346,7 +348,10 @@ export function reviewDocuments(
       kind: 'topic',
       title: slide.title,
       text: [
-        slide.narrative,
+        plainTermText(slide.narrative, terms),
+        ...Object.values(terms ?? {})
+          .filter((term) => term.sectionId === slide.id)
+          .map((term) => `${term.name}: ${term.text}`),
         slide.reviewFocus,
         ...slide.contextSnippets,
         ...(slide.educationNotes ?? []).map((n) => JSON.stringify(n)),

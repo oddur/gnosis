@@ -927,6 +927,70 @@ void app.whenReady().then(async () => {
     );
     await capture('explanation-since-viewed', region('.explanation-document', 0, 460));
 
+    // ── Defined terms (lib/explanation-terms.ts): a dotted term opens its definition on focus, hover or click ──
+    // `?explanation-studio` marks two defined terms in the first topic and one undefined term, which reads as text.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&explanation-studio`);
+    await waitForWorkbenchQueue(win.webContents);
+    // A new page counts its own inputs.
+    await js(`window.__inputs=0;for(const type of ['pointerup','keyup'])addEventListener(type,()=>window.__inputs++,true)`);
+    sent = 0;
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await wait("!!document.querySelector('.briefing-panel')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader')");
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    const prose = '[data-explanation-section="1"] .slide-prose';
+    await wait(`document.querySelectorAll(${JSON.stringify(prose + ' .explanation-term')}).length===2`);
+    const termText = await js<{ text: string; terms: string[] }>(`({text:document.querySelector(${JSON.stringify(prose)}).textContent,
+      terms:[...document.querySelectorAll(${JSON.stringify(prose + ' .explanation-term')})].map(b=>b.dataset.term+':'+b.textContent)})`);
+    assert.deepEqual(termText.terms, ['path-name:name', 'flush-total:Flush total']);
+    assert.match(termText.text, /A missing term the explanation does not define/, 'An undefined term reads as plain text');
+    assert.doesNotMatch(termText.text, /\[\[|\]\]/, 'No marker shows');
+    const press = async (key: string, shift = false) => {
+      sent++;
+      const modifiers: ('shift')[] = shift ? ['shift'] : [];
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: key, modifiers });
+      if (key === 'Enter') win.webContents.sendInputEvent({ type: 'char', keyCode: '\r', modifiers });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers });
+      await handled();
+    };
+    const term = `${prose} .explanation-term[data-term="path-name"]`;
+    const popup = '.explanation-term-popup[data-term="path-name"]';
+    // Tab from the section's title reaches the term, and keyboard focus shows its definition.
+    await js(`(()=>{const h=document.querySelector('[data-explanation-section="1"] h2');h.tabIndex=-1;h.focus()})()`);
+    await press('Tab');
+    await wait(`document.activeElement===document.querySelector(${JSON.stringify(term)})`);
+    await wait(`!!document.querySelector(${JSON.stringify(popup)})`);
+    const aria = await js<{ expanded: string | null; popup: string | null; controls: boolean; role: string | null; name: string }>(`(()=>{const t=document.querySelector(${JSON.stringify(term)});const p=document.querySelector(${JSON.stringify(popup)});
+      return {expanded:t.getAttribute('aria-expanded'),popup:t.getAttribute('aria-haspopup'),controls:t.getAttribute('aria-controls')===p.id,role:p.getAttribute('role'),
+        name:document.getElementById(p.getAttribute('aria-labelledby'))?.textContent??''}})()`);
+    assert.deepEqual(aria, { expanded: 'true', popup: 'dialog', controls: true, role: 'dialog', name: 'Path name' }, 'The term names its definition dialog');
+    assert.match(await js<string>(`document.querySelector(${JSON.stringify(popup)}).textContent`), /One segment that resolvePaths joins/);
+    // Escape closes it and keeps focus on the term.
+    await press('Escape');
+    await wait(`!document.querySelector(${JSON.stringify(popup)})&&document.activeElement===document.querySelector(${JSON.stringify(term)})`);
+    assert.equal(await js(`document.querySelector(${JSON.stringify(term)}).getAttribute('aria-expanded')`), 'false');
+    // Enter opens it again; the down arrow moves into it; Close returns focus to the term.
+    await press('Enter');
+    await wait(`!!document.querySelector(${JSON.stringify(popup)})`);
+    await press('ArrowDown');
+    await wait(`document.activeElement?.matches(${JSON.stringify(popup + ' .explanation-term-close')})`);
+    await press('Enter');
+    await wait(`!document.querySelector(${JSON.stringify(popup)})&&document.activeElement===document.querySelector(${JSON.stringify(term)})`);
+    // A term defined in another section links there.
+    await js(`document.querySelector(${JSON.stringify(prose + ' .explanation-term[data-term="flush-total"]')}).click()`);
+    const termSection = '.explanation-term-popup[data-term="flush-total"] .explanation-term-section';
+    await wait(`!!document.querySelector(${JSON.stringify(termSection)})`);
+    assert.match(await js<string>(`document.querySelector(${JSON.stringify(termSection)}).textContent`), /^Defined in section 2: /);
+    await js(`document.querySelector(${JSON.stringify(termSection)}).click()`);
+    await waitSettled(win.webContents, 'explanation-navigation');
+    await wait(`document.querySelector('[aria-label="Explanation section"]').getAttribute('title')===${JSON.stringify('Read the flush, then its import, then the paths')}`);
+    // The overview's glossary lists both terms by name.
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('.explanation-introduction .explanation-glossary dt')].map(e=>e.textContent)`),
+      ['Flush total', 'Path name']
+    );
+
     // ── A small fix in one section (lib/explanation-shape.ts): no separate Change overview ──
     // The section is the first stop: the overview's context follows its prose, and the picker starts at it.
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&single-section`);

@@ -38,6 +38,8 @@ import { ExplanationExcerpt } from './ExplanationExcerpt';
 import { ExcerptContext } from './excerpt-context';
 import { normalizeNarrativeExcerpts } from '@/lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '@/lib/diagram-evidence';
+import { normalizeReviewTerms, termMarkdown } from '@/lib/explanation-terms';
+import { TermSectionContext } from './ExplanationTerm';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
 import type { HiddenChange, HiddenTarget } from '@/lib/diff-gaps';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -755,9 +757,11 @@ function SlideViewContent({
     () => ({ context: contextLines, owners, section: sectionNumber }),
     [contextLines, owners, sectionNumber]
   );
+  // Term markers become the explanation's defined terms; an undefined one reads as plain text (lib/explanation-terms.ts).
+  const terms = useMemo(() => normalizeReviewTerms(review?.terms), [review?.terms]);
   const narrative = useMemo(
-    () => normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks, excerptScope),
-    [slide.narrative, slide.diffHunks, excerptScope]
+    () => termMarkdown(normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks, excerptScope), terms),
+    [slide.narrative, slide.diffHunks, excerptScope, terms]
   );
   // Diagram evidence that does not land in this section's code, as its column cuts it, is dropped (lib/diagram-evidence.ts):
   // saved diagrams lose a stale Show code link instead of offering one that goes nowhere.
@@ -802,9 +806,11 @@ function SlideViewContent({
 
       <h2 className="slide-title select-text">{slide.title}</h2>
 
-      <ExcerptContext.Provider value={renderExcerpt}>
-        <Markdown className="slide-prose select-text">{narrative}</Markdown>
-      </ExcerptContext.Provider>
+      <TermSectionContext.Provider value={slide.id}>
+        <ExcerptContext.Provider value={renderExcerpt}>
+          <Markdown className="slide-prose select-text">{narrative}</Markdown>
+        </ExcerptContext.Provider>
+      </TermSectionContext.Provider>
 
       {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (
         <DeferredDiagram enabled={presentation === 'narrative'}>

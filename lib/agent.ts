@@ -18,6 +18,7 @@ import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
 import { jsonErrorExcerpt, parseModelJson } from './json-repair';
 import { EXPLAINER_IDEA_DIRECTIVE } from './explainer';
+import { EDUCATIONAL_TERMS_PER_SECTION, normalizeSectionTerms, TERMS_PER_SECTION, termsDirective } from './explanation-terms';
 import {
   normalizeExplanationShape,
   shapeDirective,
@@ -162,18 +163,6 @@ This repo ships its own Claude Code conventions under <project_claude_context>. 
 - Do NOT invent rules. Only cite conventions that are literally present in <project_claude_context>.
 `;
 
-const EDUCATION_DIRECTIVE = `
-EDUCATION MODE — ACTIVE
-The reviewer may not be familiar with every concept the code assumes knowledge of. Where a slide's narrative references a named pattern, domain concept, or non-obvious library primitive, include a short entry in "educationNotes" for that slide explaining it.
-
-Rules for educationNotes:
-- Include a note ONLY when a concept is genuinely referenced AND would not be obvious to a competent developer new to this area (e.g. "Unit of Work", "CORS preflight", "idempotency key", "backpressure", "tombstone row"). Skip the obvious (variable, for-loop, HTTP 404).
-- "concept" is the term itself, as it would appear in a glossary. 1–4 words. Sentence case.
-- "explanation" is 1–2 plain-English sentences. No prerequisites, no code, no jargon. Tell the reviewer WHAT it is and WHY it matters in this context.
-- At most 3 notes per slide. Prefer 0–1 unless the slide genuinely leans on multiple concepts.
-- Do NOT pad: if nothing in the slide assumes outside knowledge, omit the field (or return an empty array).
-`;
-
 const WEB_RESEARCH_DIRECTIVE = `
 WEB RESEARCH MODE — ACTIVE
 You have access to web search and fetch tools. Before producing the review guide:
@@ -276,10 +265,8 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
   async function attempt(extraInstruction: string = ''): Promise<AIReviewGuide> {
     const customInstructions = instructions?.trim();
     const webSourcesSchema = webResearch ? `,\n  "webSources": [{ "url": string, "title": string }, ...]` : '';
-    const educationNotesSchema = educationMode
-      ? `,\n      "educationNotes": [{ "concept": string, "explanation": string }]`
-      : '';
-    const slideSchema = USER_SUFFIX.replace(/\n {4}}\n/, `${educationNotesSchema}\n    }\n`).replace(
+    const termsSchema = `,\n      "terms": { "<term-id>": { "name": string, "text": string } }`;
+    const slideSchema = USER_SUFFIX.replace(/\n {4}}\n/, `${termsSchema}\n    }\n`).replace(
       '\n}',
       `${webSourcesSchema}\n}`
     );
@@ -293,7 +280,8 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     const reviewSuggestionsDirective = reviewSuggestions ? '' : REVIEW_SUGGESTIONS_DISABLED;
 
     const webResearchDirective = webResearch ? WEB_RESEARCH_DIRECTIVE : '';
-    const educationDirective = educationMode ? EDUCATION_DIRECTIVE : '';
+    // Terms replace Education mode's notes: every style defines the terms a reviewer needs; Educational allows more.
+    const educationDirective = `\n${termsDirective(educationMode)}`;
     const claudeContextDirective = hasClaudeContext ? CLAUDE_CONTEXT_DIRECTIVE : '';
 
     // Signal boost is always on — deprioritize formatting and
@@ -338,6 +326,8 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     parsed.shape = normalizeExplanationShape(parsed.shape);
     for (const slide of parsed.slides) {
       slide.svgIllustration = normalizeSvgIllustration(slide.svgIllustration);
+      slide.terms = normalizeSectionTerms(slide.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
+      delete slide.educationNotes;
       slide.mechanism = null;
       // Legacy diagrams remain readable, but are not a fallback for new generations.
       slide.d2Diagram = null;
@@ -567,7 +557,8 @@ Write the slide content for this topic. Respond with JSON matching this schema e
       "filePath": string | null,
       "startLine": number | null
     }
-  ]
+  ],
+  "terms": { "<term-id>": { "name": string, "text": string } }
 }`;
 
 function validateWriterOutput(obj: unknown): obj is WriterSlideOutput {
@@ -621,7 +612,8 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
   const provider = getProvider(providerName);
 
   const reviewSuggestionsDirective = reviewSuggestions ? '' : REVIEW_SUGGESTIONS_DISABLED;
-  const educationDirective = educationMode ? EDUCATION_DIRECTIVE : '';
+  // Terms replace Education mode's notes: every style defines the terms a reviewer needs; Educational allows more.
+  const educationDirective = `\n${termsDirective(educationMode)}`;
   const claudeContextDirective = hasClaudeContext ? CLAUDE_CONTEXT_DIRECTIVE : '';
 
   let system =
@@ -636,10 +628,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     system += `\n\nCUSTOM REVIEWER INSTRUCTIONS (take precedence over style guidelines):\n${instructions.trim()}`;
   }
 
-  const educationNotesSchema = educationMode
-    ? `,\n  "educationNotes": [{ "concept": string, "explanation": string }]`
-    : '';
-  const suffix = WRITER_USER_SUFFIX.replace('\n}', `${educationNotesSchema}\n}`);
+  const suffix = WRITER_USER_SUFFIX;
   const summarize = (content: string) =>
     provider.generate({
       content,
@@ -689,6 +678,9 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
       parsed.reviewChecks = [];
     }
     parsed.title = typeof parsed.title === 'string' ? parsed.title.trim() || undefined : undefined;
+    // Fail closed: invalid terms are dropped, and a marker without a definition reads as plain text.
+    parsed.terms = normalizeSectionTerms(parsed.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
+    delete parsed.educationNotes;
     const rawIllustration = parsed.svgIllustration;
     parsed.svgIllustration = normalizeSvgIllustration(rawIllustration);
     if (rawIllustration != null && !parsed.svgIllustration && !extra)

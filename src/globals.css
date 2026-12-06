@@ -6003,6 +6003,29 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-outside-code li button:hover { background:var(--accent); }
 .explanation-outside-code li button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
 .explanation-outside-counts { flex:none;font-family:var(--font-mono);color:var(--muted-foreground); }
+/* A defined term in an explanation's text (lib/explanation-terms.ts, components/ExplanationTerm.tsx): a dotted
+   underline in the prose's own type, and its definition in a popover on hover, keyboard focus or click. */
+.explanation-term { display:inline;margin:0;padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;color:inherit;text-align:inherit;cursor:help;text-decoration-line:underline;text-decoration-style:dotted;text-decoration-color:var(--muted-foreground);text-decoration-thickness:1.5px;text-underline-offset:.22em;border-radius:var(--radius-sm); }
+.explanation-term:hover,.explanation-term[data-popup-open] { text-decoration-color:var(--ring);color:var(--foreground); }
+.explanation-term:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.explanation-term-positioner { z-index:50; }
+.explanation-term-popup { width:min(340px,calc(100vw - 24px));padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px;border-radius:8px;border:1px solid var(--border);background:var(--popover);color:var(--popover-foreground);font-size:var(--type-control);line-height:1.55;box-shadow:0 8px 24px -12px rgb(15 23 42 / .35);outline:none; }
+.dark .explanation-term-popup { box-shadow:0 10px 28px -12px rgb(0 0 0 / .7); }
+.explanation-term-heading { display:flex;align-items:flex-start;justify-content:space-between;gap:8px; }
+.explanation-term-name { margin:0;font-size:var(--type-control);font-weight:650;line-height:1.4;color:var(--foreground); }
+.explanation-term-text { margin:0;color:var(--foreground); }
+.explanation-term-close { flex:none;display:inline-grid;place-items:center;width:24px;height:24px;margin:-4px -6px 0 0;border-radius:var(--radius-md);color:var(--muted-foreground); }
+.explanation-term-close:hover { background:var(--secondary);color:var(--foreground); }
+.explanation-term-close:focus-visible,.explanation-term-section:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+.explanation-term-section { align-self:flex-start;padding:0;border-radius:var(--radius-sm);font-size:var(--type-caption);color:var(--primary);text-align:left; }
+.explanation-term-section:hover { text-decoration:underline;text-underline-offset:2px; }
+@media (forced-colors: active) { .explanation-term-popup { border-color:CanvasText; } }
+/* The overview's glossary: one compact row per term. */
+.explanation-glossary dl { display:grid;gap:10px;margin:12px 0 0; }
+.explanation-glossary-entry { display:grid;gap:2px; }
+.explanation-glossary dt { font-weight:600;color:var(--foreground); }
+.explanation-glossary dd { margin:0;line-height:1.55;color:var(--foreground); }
+.explanation-glossary dd .explanation-term-section { margin-inline-start:4px; }
 /* A small fix in one section has no Change overview (lib/explanation-shape.ts): the overview's context follows its prose. */
 .explanation-single-context { margin-top:24px;padding-top:4px;border-top:1px solid var(--border); }
 /* A moved slice's note on its block (#563), above its code. */

@@ -22,6 +22,8 @@ import { registerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { singleSection } from '../lib/explanation-shape';
+import { normalizeReviewTerms, termMarkdown } from '../lib/explanation-terms';
+import { ExplanationGlossary, TermContext, type TermSource } from './ExplanationTerm';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import { ExplanationSplit } from './ExplanationSplit';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -184,6 +186,18 @@ export function ExplanationReader({
   );
   const outlineHeading = useId();
   const hasOutline = outline.length > 1;
+  // The explanation's terms (lib/explanation-terms.ts): each opens its definition in place; the overview lists them.
+  const terms = useMemo(() => normalizeReviewTerms(review.terms), [review.terms]);
+  const navigateRef = useRef<(index: number) => void>(() => {});
+  const termSource = useMemo<TermSource>(() => {
+    const sections = new Map(review.slides.map((slide, index) => [slide.id, { index: index + 1, title: slide.title }]));
+    return {
+      terms: terms ?? {},
+      section: (sectionId) => sections.get(sectionId),
+      openSection: (index) => navigateRef.current(index),
+    };
+  }, [terms, review.slides]);
+  const summary = useMemo(() => termMarkdown(review.summary, terms), [review.summary, terms]);
   const overviewContext = (
     <>
       <details className="explanation-context explanation-reading-help">
@@ -201,6 +215,7 @@ export function ExplanationReader({
         </details>
       )}
       <ExplanationLeftOut review={review} onOpen={onOpenChangesFile} />
+      <ExplanationGlossary source={termSource} />
     </>
   );
   const remaining = files.filter((f) => !viewedFiles.has(f));
@@ -238,6 +253,7 @@ export function ExplanationReader({
       reading.onScroll();
     });
   }
+  navigateRef.current = navigate;
   useImperativeHandle(ref, () => ({
     navigate,
     showCode: (index = inspected) => {
@@ -301,7 +317,7 @@ export function ExplanationReader({
       >
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
-          <Markdown className="reading-prose">{review.summary}</Markdown>
+          <Markdown className="reading-prose">{summary}</Markdown>
           {!hasOutline && overviewContext}
         </div>
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
@@ -442,7 +458,9 @@ export function ExplanationReader({
         </span>
         {actions}
       </div>
-      <ExplanationSplit>{document}</ExplanationSplit>
+      <TermContext.Provider value={termSource}>
+        <ExplanationSplit>{document}</ExplanationSplit>
+      </TermContext.Provider>
     </div>
   );
 }

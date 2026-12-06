@@ -124,6 +124,7 @@ export interface Slide {
   mechanism?: MechanismScene | null;
   svgIllustration?: SvgIllustration | null;
   reviewChecks?: ReviewCheck[];
+  /** Background notes of explanations saved before terms (lib/explanation-terms.ts); still shown as they were. */
   educationNotes?: EducationNote[];
   // AI-assigned importance. "critical" = auth, data integrity, API
   // contract changes. "important" = core logic, new features.
@@ -158,6 +159,8 @@ export interface AISlide {
   svgIllustration?: SvgIllustration | null;
   reviewChecks?: ReviewCheck[];
   educationNotes?: EducationNote[];
+  /** Terms this slide defines (lib/explanation-terms.ts); they join the review's `terms`. */
+  terms?: import('./explanation-terms').SectionTerms;
   importance?: SlideImportance;
   explainerIdea?: ExplainerIdea | null;
 }
@@ -242,7 +245,10 @@ export interface WriterSlideOutput {
   mechanism?: MechanismScene | null;
   svgIllustration?: SvgIllustration | null;
   reviewChecks?: ReviewCheck[];
+  /** Written before terms replaced Education mode's notes; new writers return `terms`. */
   educationNotes?: EducationNote[];
+  /** Terms this section defines (lib/explanation-terms.ts); they join the review's `terms`. */
+  terms?: import('./explanation-terms').SectionTerms;
   explainerIdea?: ExplainerIdea | null;
 }
 
@@ -297,6 +303,11 @@ export interface ReviewGuide {
    * read as "feature". A "small-fix" with one section shows that section alone, without a separate overview.
    */
   shape?: import('./explanation-shape').ExplanationShape;
+  /**
+   * Terms the sections define, by id (lib/explanation-terms.ts): the first definition of each, with the section that
+   * gave it. Narratives mark a term as `[[id]]` or `[[id|shown text]]`. Absent in older explanations.
+   */
+  terms?: import('./explanation-terms').ExplanationTerms;
   slides: Slide[];
   /** A short note above each changed symbol, in Explanation diffs and Changes (lib/symbol-notes.ts). */
   symbolNotes?: import('./symbol-notes').SymbolNote[];
