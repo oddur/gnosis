@@ -2338,7 +2338,11 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 /* Briefing status chips: live counts that filter the queue, quiet like the title bar pills. */
 /* The Review queue's views (#690): All, To review, To reply, Changed since explanation, in the description's place.
    Selection uses the navigation's accent pair, as the sidebar does. */
-.queue-views { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin-top:8px; }
+/* The row takes the description's height (5px margin, one 13px line) so the filters below stay where every other
+   list has them; the 28px buttons overhang the space under it. Narrow, it scrolls on one line rather than wrap. */
+.queue-views { display:flex; flex-wrap:nowrap; align-items:center; gap:4px; height:28px; margin-top:3px; margin-bottom:calc(var(--type-control) * 1.55 + 2px - 28px); overflow-x:auto; scrollbar-width:none; }
+.queue-views::-webkit-scrollbar { display:none; }
+.queue-view { flex:none; }
 .queue-view { display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px; border-radius:var(--radius-md); font-size:var(--type-control); font-weight:500; color:var(--muted-foreground); white-space:nowrap; transition:background-color 120ms ease-out, color 120ms ease-out; }
 .queue-view:hover:not(:disabled) { background:color-mix(in srgb, var(--foreground) 6%, transparent); color:var(--foreground); }
 .queue-view[aria-pressed=true] { background:var(--accent); color:var(--accent-foreground); }

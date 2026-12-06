@@ -67,10 +67,17 @@ export function ReadinessChip({ readiness, staleLabel = 'Out of date', reviewSta
   if (reviewStatusShown && REVIEW_LABELS.includes(readiness.label)) return null;
   const Icon = readinessIcon(readiness);
   const verdict = readinessLabel(readiness, staleLabel);
-  const label = review && !REVIEW_LABELS.includes(readiness.label) && review.label !== verdict ? `${review.label}, ${lowerFirst(verdict)}` : verdict;
-  const tone = review && review.tone !== 'info' && urgency(review.tone) < urgency(readiness.tone) ? review.tone : readiness.tone;
+  // An out-of-date verdict already says so once: the review's own "· Out of date" is not repeated.
+  const reviewLabel = review && (readiness.stale ? review.label.replace(/ · (Out of date|Status needs refresh)$/, '') : review.label);
+  const label = reviewLabel && !REVIEW_LABELS.includes(readiness.label) && reviewLabel !== verdict ? `${reviewLabel}, ${lowerFirst(verdict)}` : verdict;
+  // Fail closed: a review can only raise the chip's urgency (changes requested, awaiting review), never make it green.
+  // An approved PR whose merge status is unknown stays muted.
+  const raises = review && (review.tone === 'danger' || review.tone === 'warning') ? review.tone : undefined;
+  const tone = raises && urgency(raises) < urgency(readiness.tone) ? raises : readiness.tone;
   return <ReadinessChipPopover readiness={{ ...readiness, tone }} label={label} Icon={Icon} sourced={!!review} open={open} onOpenChange={onOpenChange}>{children}</ReadinessChipPopover>;
 }
+/** A target inside an open menu, such as the Update menu the merge-status popover holds. */
+const insideMenu = (target: EventTarget | null) => target instanceof Element && !!target.closest('[role=menu]');
 /** "Ready to merge" reads "ready to merge" after a review; a name such as GitHub keeps its capital. */
 const lowerFirst = (text: string) => (/^[A-Z][a-z]/.test(text) && !text.startsWith('GitHub') ? text[0].toLowerCase() + text.slice(1) : text);
 const urgency = (tone: MergeReadiness['tone']) => ({ danger: 0, warning: 1, success: 2, muted: 4 })[tone];
@@ -97,7 +104,11 @@ function ReadinessChipPopover({ readiness, label, Icon, sourced = false, open: c
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content ref={content} className="readiness-popover" align="end" sideOffset={6} collisionPadding={12} tabIndex={-1}
-          onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
+          onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}
+          // The PR's settings render here through a portal (components/PrActions.tsx), so their menus (Update, the
+          // auto-merge method) are not React children of this popover: using one must not close it (#690).
+          onFocusOutside={(event) => { if (insideMenu(event.target)) event.preventDefault(); }}
+          onInteractOutside={(event) => { if (insideMenu(event.target)) event.preventDefault(); }}>
           <p className={`merge-readiness-badge is-${readiness.tone}`}>
             <Icon size={14} aria-hidden="true" />
             <span>{label}</span>

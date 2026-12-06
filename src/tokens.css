@@ -240,4 +240,7 @@
   --color-warning: #e9c46a; --status-warning-bg: #352f20;
   --color-info: #c7adf5; --status-info-bg: #30283f;
   --selection-muted: #b1c5e9;
+  /* The code surface is dark in both themes, so the "here" band keeps the same blue; named here so Dark never
+     inherits it by accident. */
+  --code-here: rgb(47 85 212);
 }

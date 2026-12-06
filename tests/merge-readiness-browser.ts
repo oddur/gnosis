@@ -63,12 +63,13 @@ void app.whenReady().then(async () => {
       await js("document.querySelector('.pr-merge-detail a').getAttribute('href')"),
       'https://github.com/klang/engine/pull/150'
     );
-    assert.equal(await js("document.querySelector('.pr-heading-meta .pr-review-status').textContent"), 'Approved');
+    // The header's one chip carries the review decision before the verdict (#690).
+    assert.equal(await js("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent"), 'Approved, update required to merge');
     await capture('desktop-update-required');
     for (const tab of ['Changes', 'Commits', 'Explanation', 'Summary']) {
       await click(tab);
       await wait(`document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.includes(${JSON.stringify(tab)})`);
-      await expectValue("document.querySelector('.pr-heading-meta .pr-review-status').textContent", 'Approved');
+      await expectValue("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent", 'Approved, update required to merge');
       await wait(
         "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta')).textContent.includes('Update required to merge')"
       );
@@ -87,7 +88,7 @@ void app.whenReady().then(async () => {
       "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Merge conflicts')"
     );
     assert.match(await js<string>("document.querySelector('.pr-merge-detail').textContent"), /resolve the conflicts/);
-    assert.equal(await js("document.querySelector('.pr-heading-meta .pr-review-status').textContent"), 'Approved');
+    assert.equal(await js("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent"), 'Approved, merge conflicts');
     await capture('conflicts');
     await js("window.mode='clean'");
     await click('Refresh status');
@@ -118,7 +119,7 @@ void app.whenReady().then(async () => {
     assert.doesNotMatch(blockedText, /Merge blocked/);
     assert.equal(await js(`!!${detail}.querySelector('a.pr-merge-requirements[href="https://github.com/klang/engine/pull/150"]')`), true, 'Keeps the GitHub link');
     assert.equal(await js(`!!${detail}.querySelector('.github-scope-prompt')`), false, 'A sign-in with every scope is not asked again');
-    assert.equal(await js("document.querySelector('.pr-heading-meta .pr-review-status').textContent"), 'Approved by plucked');
+    assert.equal(await js("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent"), 'Approved by plucked, GitHub reports this as blocked');
     assert.equal(await js("document.body.textContent.includes('No review decision')"), false);
     // The Merge button stays available; GitHub's refusal reaches the dialog once and nothing merges.
     // The header's chip says the same as Summary (#542).
@@ -204,8 +205,12 @@ void app.whenReady().then(async () => {
       "(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Readiness out of date')"
     );
     assert.equal(await js("!!document.querySelector('.pr-heading-meta .is-success')"), false);
-    assert.equal(await js("document.querySelector('.pr-heading-meta .pr-review-status').textContent"), 'Approved · Out of date');
-    assert.match(await js<string>("document.querySelector('.pr-heading-meta .pr-review-status').title"), /Last checked/);
+    // Out of date is said once, by the verdict; the popover says when GitHub last answered and to refresh.
+    assert.equal(await js("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent"), 'Approved, readiness out of date');
+    await js("document.querySelector('.pr-heading-meta .merge-readiness-chip').click()");
+    await wait("/Refresh status before relying on it/.test(document.querySelector('.readiness-popover')?.textContent ?? '')");
+    await js("document.querySelector('.pr-heading-meta .merge-readiness-chip').click()");
+    await wait("!document.querySelector('.readiness-popover')");
     await capture('stale');
     await js("window.failStatus=false;window.mode='behind'");
     await click('Refresh status');

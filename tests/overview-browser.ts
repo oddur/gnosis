@@ -380,8 +380,8 @@ void app.whenReady().then(async () => {
     soft(await js(`[...document.querySelectorAll('${P} [data-overview-age-source]')].find(e=>e.closest('[data-overview-row-item="next|review|${url('klang/engine', 321)}"]'))?.title.split(',')[0]`), 'Waiting since the PR was opened', 'the age names its source');
     // People lead with their avatar, stacks with the stack icon, CI with the Checks icon.
     soft(await js(`['others|person:lena','others|ci','others|stacks','others|stacks|stack:acme/web#306','others|you'].map(id=>document.querySelector('${P} [data-overview-row-item="'+id+'"] [data-overview-icon]')?.dataset.overviewIcon)`), ['person', 'ci', 'stack', 'stack', 'person']);
-    // The tab title counts Next up and Waiting on you, each PR once: the 7 reviews and the 2 PRs waiting on your reply.
-    await wait("document.querySelector('.workspace-tab .workspace-tab-count')?.textContent === '(9)'");
+    // The tab title shows Triage's open steps, the sidebar's Triage badge (#690): one count of work, never two.
+    await wait("(()=>{const badge=document.querySelector('[data-sidebar-triage] .nav-count')?.textContent;return !!badge&&badge!=='0'&&document.querySelector('.workspace-tab .workspace-tab-count')?.textContent==='('+badge+')'})()");
     // One freshness line in the header: every status current and the change signals answering, so "Up to date", quiet,
     // with no spinner. The section titles carry the count inline.
     await wait(`/^Up to date · (just now|\\d+m ago)$/.test(document.querySelector('${P} [data-overview-status-line]')?.textContent ?? '')`);
@@ -835,8 +835,8 @@ void app.whenReady().then(async () => {
     await checksEverywhere();
     await stacked('real5 1440');
     await uncut('real5 1440');
-    // The tab counts the PRs in Next up and Waiting on you, each once: 6 + 1 + 1.
-    await wait("document.querySelector('.workspace-tab .workspace-tab-count')?.textContent === '(8)'");
+    // The tab shows Triage's open steps, as the sidebar's Triage badge does (#690).
+    await wait("(()=>{const badge=document.querySelector('[data-sidebar-triage] .nav-count')?.textContent;return !!badge&&badge!=='0'&&document.querySelector('.workspace-tab .workspace-tab-count')?.textContent==='('+badge+')'})()");
     await js(`document.activeElement?.blur(); document.querySelector('${P} .overview-body').scrollTop = 0`);
     await dismissToasts();
     await both('real5-1440x1000');

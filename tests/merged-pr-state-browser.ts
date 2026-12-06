@@ -64,7 +64,10 @@ void app.whenReady().then(async () => {
     // A merged PR offers Delete branch and Revert in the header (#542), never Merge.
     await wait("[...document.querySelectorAll('.pr-header-actions button')].some(b=>b.textContent==='Delete branch…'&&b.getAttribute('aria-disabled')!=='true')");
     assert.equal(await js("!!document.querySelector('[data-merge-action]')"), false, 'No merge action for a merged PR');
-    assert.equal(await js("[...document.querySelectorAll('.pr-header-actions [role=switch]')].length"), 0, 'No draft or auto-merge toggles');
+    // Draft and Auto-merge live in the merge-status popover (#690). A merged PR has no merge status chip, so no
+    // popover, and no toggle anywhere in the header.
+    assert.equal(await js("!!document.querySelector('.pr-heading-meta .merge-readiness-chip')"), false, 'No merge-status popover on a merged PR');
+    assert.equal(await js("document.querySelectorAll('.pr-overview-heading [role=switch], .pr-header-actions [role=switch], .pr-settings-actions').length"), 0, 'No draft or auto-merge toggles');
     await click('Revert…');
     await wait(`window.opened.includes(${JSON.stringify(url)})`);
     // Deleting the branch asks first.

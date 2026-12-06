@@ -119,7 +119,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>(`document.querySelector('${STEP} .guided-step-about').textContent`), /^BriefingStreams each build step/, 'The briefing shows under the title');
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     // The card's top line counts the PR's files by kind of work, from the same file list.
-    await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 impl'`);
+    await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 implementation file'`);
     assert.match(await js<string>(`document.querySelector('${STEP} [data-session-facts]').textContent`), /^Checks 10 passedWaiting \d+ daysyour review requested/, 'The facts row: checks, wait, reviewers');
     assert.deepEqual(await outcomes(), Array(11).fill(''));
     await capture('triage-list-card');

@@ -143,7 +143,7 @@ import { useKeyboardShortcuts } from '../../lib/use-keyboard-shortcuts';
 import { queueItemFor } from '../../lib/deep-link-routing';
 import { useTriageCount, useTriageDay } from '../../lib/triage-store';
 import { useStatusNow } from '../../lib/status-clock';
-import { countWorkspaceListing } from '../../lib/workspace-listings';
+import { sectionTotal, type QueueSection } from '../../lib/workspace-listings';
 import { SubjectSignalWords } from '../../components/QueueMetadata';
 import { triageDayStart } from '../../lib/triage';
 import {
@@ -2001,8 +2001,6 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       menuKey={menuKey} bulkMenu={bulk ? bulkMenu : undefined} actions={rowActions} />;
   // Selection keys are compared by content.
   }, [selected, selectionSignature, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
-  // One count per list, from the same selector as the workspace tab titles (lib/workspace-listings.ts): a sidebar
-  // badge, a tab title and the list's "N of M items" never disagree. Each counts rows, a stack once.
   /** Opens a list: a sidebar entry, or one of the Review queue's views above its rows. */
   const openList = (id: SidebarSection | 'saved') => {
     leaveSubject();
@@ -2018,11 +2016,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     }
     setSelected(null);
   };
+  // One total per list (lib/workspace-listings.ts, `sectionTotal`): the sidebar badge, the view button and the M of
+  // the list's "N of M items" are the same number, rows with a stack once, whatever transient filters are set.
   const sidebarCounts = useMemo(() => {
-    const count = (section: SidebarSection) =>
-      countWorkspaceListing({ destination: { kind: 'home', section } }, queue, [], login ?? '', clock)?.count ?? 0;
-    return { all: count('all'), starred: count('starred'), requested: count('requested'), response: count('response'), updated: count('updated'), stacks: count('stacks') };
-  }, [queue, clock, login]);
+    const count = (id: QueueSection) => sectionTotal(id, queue, login ?? '', clock, mergeStates);
+    return { all: count('all'), starred: count('starred'), requested: count('requested'), response: count('response'), updated: count('updated'), stacks: count('stacks'), other: count('other') };
+  }, [queue, clock, login, mergeStates]);
   latestSaved.current = { open, start, entryActions, tabs };
   const savedActions = useMemo<SavedRowActions>(() => ({
     open: entry => void latestSaved.current.open(entry),
@@ -2700,7 +2699,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     : 'Each stack counts as one item. Counts use loaded GitHub data; built-in sidebar totals do not apply your other filters.'
                 }
             >
-              {section === 'saved' ? `${saved.length} reviews` : `${items.length} of ${queueItems.length} items`}
+              {section === 'saved' ? `${saved.length} reviews` : `${items.length} of ${activeQueueView ? queueItems.length : sidebarCounts[section]} items`}
             </span>}
           </div>
           {section !== 'saved' && prefs && !loading && (

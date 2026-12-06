@@ -1,4 +1,4 @@
-import { normalizeQueueFilters, matchesQueueFilters, type QueueFilters } from './queue-filters';
+import { DEFAULT_QUEUE_FILTERS, normalizeQueueFilters, matchesQueueFilters, type QueueFilters } from './queue-filters';
 import type { MergeStates } from './merge-conflicts';
 import { isMutedReview } from './muted-prs';
 import type { HomeLocation } from './navigation-history';
@@ -147,6 +147,23 @@ export function countWorkspaceListing(
     }
   }
   return { count: urls.size, unread: unread.size > 0 };
+}
+/** A list the sidebar or the Review queue's views name, by its section. */
+export type QueueSection = 'all' | 'starred' | 'requested' | 'response' | 'updated' | 'stacks' | 'other';
+/**
+ * A section's total rows (#690): what its sidebar badge and its view button show, and the M of the list's "N of M
+ * items". Transient filters (search, repositories, unread, involvement, the Filters panel) never change it; a stack
+ * counts once. The section's own criteria are the only filters applied.
+ */
+export function sectionTotal(section: QueueSection, queue: WorkbenchQueue, login: string, now = Date.now(), merge?: MergeStates): number {
+  const filters: QueueFilters = {
+    ...DEFAULT_QUEUE_FILTERS,
+    starredOnly: section === 'starred',
+    attention: section === 'requested' || section === 'updated' || section === 'other' ? section : 'all',
+    involvement: section === 'response' ? 'response' : 'all',
+    kind: section === 'stacks' ? 'stack' : 'all',
+  };
+  return countWorkspaceListing({ kind: 'queue', filters, query: '' }, queue, [], login, now, merge)?.count ?? 0;
 }
 export function workspaceTabTitle(tab: WorkspaceTabEntry, listing?: WorkspaceListingCount) {
   return listing ? `${tab.title} (${listing.count})` : tab.title;

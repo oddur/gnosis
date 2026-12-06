@@ -26,7 +26,7 @@ void test('absence of evidence is unknown, never a pass or successful reproducti
   const value = reviewEvidence(member, { now });
   assert.ok(value.rows.every((row) => row.tone === 'muted'));
   assert.equal(value.rows[0].label, 'Checks not available');
-  assert.equal(value.rows[1].label, 'Not known which commit was reviewed');
+  assert.equal(value.rows[1].label, 'Reviewed commit not known');
   assert.equal(value.rows[2].label, 'Discussions not loaded');
 });
 void test('current checks distinguish failure, running, skipped, and no checks', () => {
@@ -97,7 +97,7 @@ void test('latest approval is attributed to its actual revision without claiming
   assert.equal(row.tone, 'success');
   assert.equal(
     reviewEvidence(member, { now, signals: { ...signals, headSha: 'older' } }).rows[1].label,
-    'Not known which commit was reviewed'
+    'Reviewed commit not known'
   );
   assert.equal(
     reviewEvidence(member, { now, signals: { ...signal(), latestReview: null } }).rows[1].label,

@@ -433,6 +433,11 @@ export function PrActions({
   // While either setting is being sent, both wait: each reads GitHub's state before it acts.
   const anySending = sendingChanges.length > 0;
   const mergePrimary = mergeReady && !blocked && !conflicted && active;
+  // The Update menu lives in the merge-status popover: when the popover closes, its menu is closed too, so it never
+  // reopens on its own the next time the popover opens.
+  useEffect(() => {
+    if (header && !settingsSlot) setUpdateOpen(false);
+  }, [header, settingsSlot]);
   // The header's shortcuts read the latest state through a ref, so the listener stays put.
   const shortcut = useRef<(key: 'm' | 'u') => void>(() => {});
   shortcut.current = (key) => {

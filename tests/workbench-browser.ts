@@ -897,12 +897,14 @@ void app.whenReady().then(async () => {
         `Array.from(document.querySelectorAll('.workbench-sidebar button')).find(b=>b.querySelector('span')?.textContent===${JSON.stringify(name)}).click()`
       );
     };
-    await navigate('Review requests');
+    // To review is a view of the Review queue (#690), chosen above its rows; Stacks is still a sidebar entry.
+    await js("document.querySelector('.queue-views [data-queue-view=requested]').click()");
+    await wait("document.querySelector('.queue-views [data-queue-view=requested]')?.getAttribute('aria-pressed')==='true'");
     await navigate('Stacks');
     await wait("document.querySelectorAll('.queue-item').length === 3");
     assert.deepEqual(
       await js("Array.from(document.querySelectorAll('.queue-section-title')).map(h=>h.childNodes[0].textContent)"),
-      ['Changed since AI explanation', 'Review requested', 'Other changes']
+      ['Changed since explanation', 'To review', 'Other']
     );
     assert.equal(await js("document.body.textContent.includes('Other PRs depend on this')"), false);
     await wait("window.electronAPI.workbenchQueue().then(q=>q.filters.kind==='stack' && q.filters.attention==='all')");

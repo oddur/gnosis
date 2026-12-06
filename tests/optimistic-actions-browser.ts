@@ -199,7 +199,10 @@ void app.whenReady().then(async () => {
       return {...m,account:'oddur',id:'PR_1',checkedAt:Date.now(),state:'OPEN',headRepo:m.repo,repository:m.repo,archived:false,canWrite:true,mergeable:'MERGEABLE',mergeState:'CLEAN',methods:['SQUASH'],defaultMethod:'SQUASH',autoMerge:null,canEnableAuto:true,canDisableAuto:false,canUpdateBranch:false,canChangeDraft:true,mergeQueue:false,inMergeQueue:false,stack:null};};0`);
     // ⋯ › Refresh reads the PR's actions again, now with the state above.
     await menuAction(js, await js<string>("document.querySelector('.pr-overview-heading .entry-menu-trigger').getAttribute('aria-label')"), 'Refresh GitHub status');
-    const draft = "[...document.querySelectorAll('.pr-header-actions [role=switch]')].find(b=>b.textContent==='Draft')";
+    // Draft lives in the merge-status popover (#690): reading it opens the popover first, as tests/pr-actions-browser.ts
+    // does. Radix sets the trigger's data-state as the click commits, so a poll never toggles it shut.
+    const showSettings = `(()=>{const c=document.querySelector('.pr-heading-meta .merge-readiness-chip');if(c&&c.dataset.state!=='open')c.click();return true})()`;
+    const draft = `(${showSettings}&&[...document.querySelectorAll('.readiness-popover .pr-settings-actions [role=switch]')].find(b=>b.textContent==='Draft'))`;
     await wait(`${draft}?.getAttribute('aria-checked')==='false' && ${draft}.getAttribute('aria-disabled')!=='true'`);
     await js(`${draft}.click()`);
     await wait("window.optimisticFixture.held().includes('convert-draft')");
