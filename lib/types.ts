@@ -204,8 +204,12 @@ export interface AIReviewGuide {
   riskRationale: string;
   totalFilesChanged: number;
   totalLinesChanged: number;
-  /** The kind of change (lib/explanation-shape.ts), normalized after parsing. */
-  shape?: import('./explanation-shape').ExplanationShape;
+  /** The model's raw shape detection; parsing replaces it with `shapeInfo` (lib/explanation-shape.ts). */
+  shapes?: unknown;
+  /** A field of older answers; parsing drops it. */
+  shape?: unknown;
+  /** The detected shapes after the caps and fallbacks. Absent when the shape was set and nothing was detected. */
+  shapeInfo?: import('./explanation-shape').ShapeInfo;
   slides: AISlide[];
   webSources?: WebSource[];
 }
@@ -237,8 +241,12 @@ export interface PlannerOutput {
   riskLevel: 'low' | 'medium' | 'high';
   riskRationale: string;
   storyArc: string; // Overall narrative thread connecting all topics
-  /** The kind of change (lib/explanation-shape.ts), normalized after parsing: "feature" when the planner gave none. */
-  shape?: import('./explanation-shape').ExplanationShape;
+  /** The model's raw shape detection; parsing replaces it with `shapeInfo` (lib/explanation-shape.ts). */
+  shapes?: unknown;
+  /** A field of older plans; parsing drops it. */
+  shape?: unknown;
+  /** The detected shapes after the caps and fallbacks. Absent when the shape was set and nothing was detected. */
+  shapeInfo?: import('./explanation-shape').ShapeInfo;
   topics: TopicPlan[];
   /** Reduce noise: hunks the planner judged not worth explaining (lib/explanation-noise.ts). Absent when the level is Off. */
   noise?: { hunkId: string; reason: string }[];
@@ -314,10 +322,18 @@ export interface ReviewGuide {
   /** When the explanation was written (ISO), for its provenance line. Absent in older explanations. */
   generatedAt?: string;
   /**
-   * The kind of change the planner chose (lib/explanation-shape.ts). Absent in explanations saved before shapes: they
-   * read as "feature". A "small-fix" with one section shows that section alone, without a separate overview.
+   * The primary shape (lib/explanation-shape.ts); absent for General. With `shapeSource`, one of today's shapes.
+   * Without it, an explanation from #691 saved one of that release's five shapes, mapped when read
+   * (`readExplanationShape`). An explanation saved before shapes has neither and shows no shape line.
    */
-  shape?: import('./explanation-shape').ExplanationShape;
+  shape?: string;
+  /** Up to two extra shapes, which only add their required points. */
+  shapeExtras?: import('./explanation-shape').ExplanationShape[];
+  /** The planner's one-line reason for each applied shape; none for a shape the reader set. */
+  shapeReasons?: Partial<Record<import('./explanation-shape').ExplanationShape, string>>;
+  shapeConfidence?: Partial<Record<import('./explanation-shape').ExplanationShape, import('./explanation-shape').ShapeConfidence>>;
+  /** Whether the planner detected the shapes, or the reader set the Shape option. */
+  shapeSource?: import('./explanation-shape').ShapeSource;
   /**
    * Terms the sections define, by id (lib/explanation-terms.ts): the first definition of each, with the section that
    * gave it. Narratives mark a term as `[[id]]` or `[[id|shown text]]`. Absent in older explanations.

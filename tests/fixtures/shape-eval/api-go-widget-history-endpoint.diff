@@ -1,0 +1,110 @@
+diff --git a/internal/httpapi/routes.go b/internal/httpapi/routes.go
+index 2f2dbc1..9a3df6f 100644
+--- a/internal/httpapi/routes.go
++++ b/internal/httpapi/routes.go
+@@ -18,4 +18,5 @@ func Routes(s *Server) http.Handler {
+ 	mux.HandleFunc("GET /v1/widgets/{id}", s.getWidget)
+ 	mux.HandleFunc("PATCH /v1/widgets/{id}", s.updateWidget)
++	mux.HandleFunc("GET /v1/widgets/{id}/history", s.listWidgetHistory)
+ 	return mux
+ }
+diff --git a/internal/httpapi/history.go b/internal/httpapi/history.go
+new file mode 100644
+index 0000000..a7ca052
+--- /dev/null
++++ b/internal/httpapi/history.go
+@@ -0,0 +1,56 @@
++package httpapi
++
++import (
++	"net/http"
++	"strconv"
++	"time"
++)
++
++// HistoryEntry is one change to a widget, newest first in the response.
++type HistoryEntry struct {
++	Version   int       `json:"version"`
++	ChangedAt time.Time `json:"changedAt"`
++	ChangedBy string    `json:"changedBy"`
++	Fields    []string  `json:"fields"`
++}
++
++type historyResponse struct {
++	Entries    []HistoryEntry `json:"entries"`
++	NextBefore *int           `json:"nextBefore,omitempty"`
++}
++
++// listWidgetHistory serves GET /v1/widgets/{id}/history?limit=20&before=<version>.
++// limit defaults to 20 and is capped at 100. before pages backwards from a version.
++func (s *Server) listWidgetHistory(w http.ResponseWriter, r *http.Request) {
++	id := r.PathValue("id")
++	limit := 20
++	if raw := r.URL.Query().Get("limit"); raw != "" {
++		n, err := strconv.Atoi(raw)
++		if err != nil || n < 1 {
++			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
++			return
++		}
++		limit = min(n, 100)
++	}
++	before := 0
++	if raw := r.URL.Query().Get("before"); raw != "" {
++		n, err := strconv.Atoi(raw)
++		if err != nil || n < 1 {
++			writeError(w, http.StatusBadRequest, "before must be a version number")
++			return
++		}
++		before = n
++	}
++	entries, err := s.store.WidgetHistory(r.Context(), id, before, limit+1)
++	if err != nil {
++		writeStoreError(w, err)
++		return
++	}
++	resp := historyResponse{Entries: entries}
++	if len(entries) > limit {
++		resp.Entries = entries[:limit]
++		next := entries[limit-1].Version
++		resp.NextBefore = &next
++	}
++	writeJSON(w, http.StatusOK, resp)
++}
+diff --git a/internal/httpapi/history_test.go b/internal/httpapi/history_test.go
+new file mode 100644
+index 0000000..a391b54
+--- /dev/null
++++ b/internal/httpapi/history_test.go
+@@ -0,0 +1,20 @@
++package httpapi
++
++import (
++	"net/http"
++	"testing"
++)
++
++func TestWidgetHistoryPages(t *testing.T) {
++	srv := newTestServer(t, withWidgetVersions("w1", 25))
++	var page historyResponse
++	getJSON(t, srv, "/v1/widgets/w1/history?limit=10", http.StatusOK, &page)
++	if len(page.Entries) != 10 || page.Entries[0].Version != 25 || *page.NextBefore != 16 {
++		t.Fatalf("first page = %+v", page)
++	}
++}
++
++func TestWidgetHistoryRejectsABadLimit(t *testing.T) {
++	srv := newTestServer(t, withWidgetVersions("w1", 3))
++	getJSON(t, srv, "/v1/widgets/w1/history?limit=0", http.StatusBadRequest, nil)
++}
+diff --git a/docs/api.md b/docs/api.md
+index a8ac844..2a42017 100644
+--- a/docs/api.md
++++ b/docs/api.md
+@@ -64 +64,7 @@ Updates the fields given in the body. Returns the widget.
+ 
++### `GET /v1/widgets/{id}/history`
++
++Lists the widget's changes, newest first. Query: `limit` (1–100, default 20) and `before`
++(a version; returns older ones). The response has `entries` and, when there are more,
++`nextBefore` to pass as `before`.
++

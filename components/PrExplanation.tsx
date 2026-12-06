@@ -58,7 +58,8 @@ export function PrExplanation({
   active: boolean;
   starting: boolean;
   error: string;
-  onGenerate: (previousReviewId?: string) => void;
+  /** Opens the setup for a new explanation; `focus` focuses one option, as "Change" on the shape line does. */
+  onGenerate: (previousReviewId?: string, focus?: import('./ExplanationSetupDialog').ExplanationSetupFocus) => void;
   onAiSetup?: () => void;
   onGitHubAuth?: () => void;
   onShowActivity: () => void;
@@ -78,8 +79,8 @@ export function PrExplanation({
         snapshot.filesTruncated)
     );
   });
-  const generate = () => {
-    if (!limited.length && !starting && item.review?.status !== 'generating') onGenerate(review?.reviewId ?? item.review?.id);
+  const generate = (focus?: import('./ExplanationSetupDialog').ExplanationSetupFocus) => {
+    if (!limited.length && !starting && item.review?.status !== 'generating') onGenerate(review?.reviewId ?? item.review?.id, focus);
   };
   const completed =
     entries.find((e) => !e.status || e.status === 'completed') ??
@@ -411,7 +412,7 @@ export function PrExplanation({
         </Button>
       )}
       {failed && !task.canRetry && (
-        <Button size="sm" onClick={generate} disabled={limited.length > 0}>
+        <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
           Retry generation
         </Button>
       )}
@@ -499,7 +500,7 @@ export function PrExplanation({
               Open updated explanation
             </Button>
           ) : (
-            <Button size="sm" onClick={generate} disabled={limited.length > 0}>
+            <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
               {failed || error ? 'Retry generation' : 'Update explanation'}
             </Button>
           )}
@@ -516,7 +517,7 @@ export function PrExplanation({
             Reduce noise is now {noiseLabel(currentNoise)} for this repository. This explanation used{' '}
             {noiseLabel(review.noiseReduction?.level)}.
           </span>
-          <Button size="sm" onClick={generate} disabled={limited.length > 0}>
+          <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
             Regenerate
           </Button>
         </div>
@@ -545,7 +546,7 @@ export function PrExplanation({
             active={active}
             initialPreferences={preferences ?? undefined}
             onBack={onBack}
-            onReReview={generate}
+            onReReview={(_prUrl, _previousReviewId, focus) => generate(focus)}
             regenerating={running}
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
             onShowActivity={onShowActivity}
@@ -613,7 +614,7 @@ export function PrExplanation({
               !failed &&
               !error && (
                 <div className="explanation-empty-actions">
-                  <Button onClick={generate} disabled={!preferences || limited.length > 0}>
+                  <Button onClick={() => generate()} disabled={!preferences || limited.length > 0}>
                     {local ? 'Explain…' : 'Generate explanation'}
                   </Button>
                   <span>

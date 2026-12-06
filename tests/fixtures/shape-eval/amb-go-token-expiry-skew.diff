@@ -1,0 +1,64 @@
+diff --git a/internal/auth/token.go b/internal/auth/token.go
+index 30ae413..50c6219 100644
+--- a/internal/auth/token.go
++++ b/internal/auth/token.go
+@@ -41,13 +41,24 @@ type Claims struct {
+ // allowedSkew is how far the issuer's clock may be from ours.
+ const allowedSkew = 30 * time.Second
++
++// maxLifetime is the longest token lifetime we accept, whatever the issuer says.
++const maxLifetime = 24 * time.Hour
+ 
+ // Validate checks the claims against now. It does not check the signature; Verify does.
+ func (c Claims) Validate(now time.Time) error {
+-	if now.Add(-allowedSkew).After(c.ExpiresAt) == false {
+-		return nil
++	if c.ExpiresAt.IsZero() {
++		return ErrNoExpiry
+ 	}
+-	if c.NotBefore.After(now.Add(allowedSkew)) {
++	// Expired once now is past ExpiresAt by more than the skew. The old check returned nil
++	// before it looked at NotBefore, so a token not yet valid was accepted.
++	if now.After(c.ExpiresAt.Add(allowedSkew)) {
++		return ErrExpired
++	}
++	if now.Add(allowedSkew).Before(c.NotBefore) {
+ 		return ErrNotYetValid
+ 	}
+-	return ErrExpired
++	if c.ExpiresAt.Sub(c.IssuedAt) > maxLifetime {
++		return ErrLifetimeTooLong
++	}
++	return nil
+ }
+diff --git a/internal/auth/errors.go b/internal/auth/errors.go
+index e57e636..a033212 100644
+--- a/internal/auth/errors.go
++++ b/internal/auth/errors.go
+@@ -5,4 +5,6 @@ import "errors"
+ var (
+-	ErrExpired     = errors.New("token expired")
+-	ErrNotYetValid = errors.New("token not valid yet")
++	ErrExpired         = errors.New("token expired")
++	ErrNotYetValid     = errors.New("token not valid yet")
++	ErrNoExpiry        = errors.New("token has no expiry")
++	ErrLifetimeTooLong = errors.New("token lifetime exceeds the maximum")
+ )
+diff --git a/internal/auth/token_test.go b/internal/auth/token_test.go
+index ed41212..e115782 100644
+--- a/internal/auth/token_test.go
++++ b/internal/auth/token_test.go
+@@ -12,9 +12,13 @@ func TestValidate(t *testing.T) {
+ 	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+ 	cases := []struct {
+ 		name   string
+ 		claims Claims
+ 		want   error
+ 	}{
+ 		{"valid", Claims{IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour)}, nil},
+ 		{"expired", Claims{IssuedAt: now.Add(-2 * time.Hour), ExpiresAt: now.Add(-time.Hour)}, ErrExpired},
++		{"within skew after expiry", Claims{IssuedAt: now.Add(-time.Hour), ExpiresAt: now.Add(-10 * time.Second)}, nil},
++		{"not yet valid", Claims{IssuedAt: now, NotBefore: now.Add(time.Hour), ExpiresAt: now.Add(2 * time.Hour)}, ErrNotYetValid},
++		{"no expiry", Claims{IssuedAt: now}, ErrNoExpiry},
++		{"lifetime too long", Claims{IssuedAt: now, ExpiresAt: now.Add(30 * 24 * time.Hour)}, ErrLifetimeTooLong},
+ 	}

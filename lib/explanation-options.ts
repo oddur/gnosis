@@ -10,6 +10,7 @@ import {
   type Provider,
 } from './models';
 import { EFFORT_LEVELS, normalizeEffort, type Effort } from './effort';
+import { isShapeChoice, type ShapeChoice } from './explanation-shape';
 
 export const EXPLANATION_STYLES = [
   { value: 'concise', label: 'Concise', description: 'Main changes, their purpose, and essential code.' },
@@ -63,6 +64,11 @@ export interface ExplanationPreferences {
 export interface ExplanationOptions extends ExplanationPreferences {
   /** Source paths (namespaced by PR in a stack). Explicit choices override filter rules. */
   fileOverrides: Partial<Record<string, boolean>>;
+  /**
+   * Shape (lib/explanation-shape.ts): General or one shape, for this explanation alone. Absent means Detect. Not a
+   * preference: `normalizeExplanationPreferences` drops it, so a repository never remembers it.
+   */
+  shape?: ShapeChoice;
 }
 export interface ExplanationFile {
   path: string;
@@ -86,6 +92,11 @@ export interface ExplanationSetup {
   updateId?: string;
   /** Local work: the worktree state these files were listed at. Generation refuses a worktree that moved since. */
   localState?: string;
+  /**
+   * For an existing explanation: the shape it was written with (lib/explanation-shape.ts). A Shape choice that differs
+   * makes it out of date, and Generate reads Regenerate.
+   */
+  writtenShape?: import('./explanation-shape').WrittenShape;
 }
 /** GitHub's answer for a setup that came from saved data: a newer setup, or why the scope can't be explained. */
 export interface ExplanationSetupUpdate {
@@ -198,6 +209,7 @@ export function normalizeExplanationOptions(value: unknown): ExplanationOptions 
         ([p, included]) => p.length > 0 && p.length <= 4096 && typeof included === 'boolean'
       )
     ) as Record<string, boolean>,
+    ...(isShapeChoice(v.shape) ? { shape: v.shape } : {}),
   };
 }
 /**

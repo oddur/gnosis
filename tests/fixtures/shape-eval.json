@@ -1,0 +1,418 @@
+{
+  "format": "The labelled set for npm run eval:shapes (docs/explanation-shapes.md). Each case gives \"prUrl\" (a GitHub PR, read with the gh CLI) or \"diffPath\" (a unified diff file, relative to this file), \"expectedPrimary\" (\"general\" or one shape) and \"expectedExtras\" (up to two shapes). Optional: \"id\", \"title\", \"description\" (the PR description for a diff file), \"acceptablePrimary\" (other primaries that count as right), \"why\" (one line on the labels) and \"kind\" (clear, ambiguous or trap). Every case here is synthetic: its code, names, title and description were written for this set.",
+  "cases": [
+    {
+      "id": "bugfix-ts-pagination-last-page",
+      "kind": "clear",
+      "diffPath": "shape-eval/bugfix-ts-pagination-last-page.diff",
+      "title": "Fix the extra empty page when the total is a multiple of the page size",
+      "description": "With 30 items and a page size of 10 the pager showed four pages, the last one empty. `pageCount` added one page whenever the total was not zero. Now it uses `Math.ceil`, an empty list has a single empty first page, and a page size of 0 throws instead of returning Infinity.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": [],
+      "why": "Corrects a wrong page count for one input (a total that divides evenly); tests pin it."
+    },
+    {
+      "id": "bugfix-go-due-date-timezone",
+      "kind": "clear",
+      "diffPath": "shape-eval/bugfix-go-due-date-timezone.diff",
+      "title": "billing: count net days in the account's time zone",
+      "description": "Invoices issued late in the evening UTC for accounts east of UTC were due one day early, because the days were added in UTC before the date was moved to the account's zone. Also, an invoice was reported overdue at the exact due instant.\n\nFixes the support ticket about invoices in Athens showing as overdue a day early.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": [],
+      "why": "Wrong due date for a specific input (late-evening UTC, zone ahead of UTC), plus an off-by-one at the boundary; tests pin both."
+    },
+    {
+      "id": "bugfix-cs-alert-routes-lost-on-save",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/bugfix-cs-alert-routes-lost-on-save.diff",
+      "title": "Alert routes for the same channel are lost on save",
+      "description": "Routing with two pager routes (one per service) came back from a save with only the last one, so one service stopped paging. The DTO kept routes in a dictionary keyed by channel. It is a list now, and keeps the service.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": ["data"],
+      "acceptablePrimary": ["data"],
+      "why": "The aim is a lost-on-save bug, but the fix changes the saved DTO from a map to a list, and old saves are not converted, so data applies as an extra."
+    },
+    {
+      "id": "refactor-cs-extract-discount-policy",
+      "kind": "clear",
+      "diffPath": "shape-eval/refactor-cs-extract-discount-policy.diff",
+      "title": "Move discount rules out of OrderService",
+      "description": "Pure move: `ComputeDiscount` becomes `DiscountPolicy.For`, injected into `OrderService`. The rules and their order are unchanged; the magic numbers got names. This lets the pricing tests run without a repository.",
+      "expectedPrimary": "refactor",
+      "expectedExtras": [],
+      "why": "Code moves into a new class with the same rules; behaviour is meant to stay the same."
+    },
+    {
+      "id": "refactor-rust-split-tokenizer",
+      "kind": "clear",
+      "diffPath": "shape-eval/refactor-rust-split-tokenizer.diff",
+      "title": "query-lang: move the tokenizer into its own module",
+      "description": "parser.rs was getting long. The tokenizer moves to tokenizer.rs as is. No behaviour change.",
+      "expectedPrimary": "refactor",
+      "expectedExtras": [],
+      "why": "A verbatim move of a type and a function into a new module."
+    },
+    {
+      "id": "perf-python-n-plus-one-orders",
+      "kind": "clear",
+      "diffPath": "shape-eval/perf-python-n-plus-one-orders.diff",
+      "title": "Customer summary report: two queries instead of two per customer",
+      "description": "The monthly summary report for a large workspace (about 4,000 customers) took around 40 seconds, almost all of it in 8,000 small queries. It now loads the customers in one query and aggregates the orders in the database. Locally the same report takes under a second. The output is the same; a test counts the queries.",
+      "expectedPrimary": "performance",
+      "expectedExtras": [],
+      "why": "The same summaries with fewer queries; the numbers come from the author."
+    },
+    {
+      "id": "perf-rust-mesh-buffer-reuse",
+      "kind": "clear",
+      "diffPath": "shape-eval/perf-rust-mesh-buffer-reuse.diff",
+      "title": "terrain: reuse mesher buffers between chunks",
+      "description": "Profiling the streaming hitch showed most of remesh time in the allocator. The mesher now keeps its scratch vectors and writes into the chunk's existing mesh.\n\nBench `mesh 32^3 chunk`: 412 µs -> 263 µs on my machine. Peak memory goes up by the largest chunk's buffers, which stay allocated.",
+      "expectedPrimary": "performance",
+      "expectedExtras": ["api"],
+      "why": "Same meshes with fewer allocations, a stated memory trade-off and an author benchmark; Mesher::build changes signature, so api is an extra."
+    },
+    {
+      "id": "ui-react-empty-state",
+      "kind": "clear",
+      "diffPath": "shape-eval/ui-react-empty-state.diff",
+      "title": "Inventory: empty, loading and error states",
+      "description": "An empty warehouse showed a table with only a header row, and a failed load showed nothing at all. Now:\n\n- loading shows a skeleton\n- an error shows a message with Try again\n- an empty warehouse shows an explanation and an Add item button\n\nScreenshots in the thread.",
+      "expectedPrimary": "ui",
+      "expectedExtras": [],
+      "why": "Changes what the user sees for the empty, loading and error states."
+    },
+    {
+      "id": "ui-css-dark-theme-focus",
+      "kind": "clear",
+      "diffPath": "shape-eval/ui-css-dark-theme-focus.diff",
+      "title": "Dark theme contrast and visible focus rings",
+      "description": "Muted text in the dark theme was below 4.5:1 against raised surfaces, and buttons had `outline: none` with no replacement, so keyboard users could not see focus. This raises the dark tokens, adds a focus ring token for both themes, and makes disabled buttons a bit more readable.",
+      "expectedPrimary": "ui",
+      "expectedExtras": [],
+      "why": "Styles only: colours, focus rings and the selected tab, as the user sees them."
+    },
+    {
+      "id": "api-go-widget-history-endpoint",
+      "kind": "clear",
+      "diffPath": "shape-eval/api-go-widget-history-endpoint.diff",
+      "title": "Add GET /v1/widgets/{id}/history",
+      "description": "Clients asked for a way to show who changed a widget and when. New endpoint, paged backwards by version. The store method already existed for the audit export.",
+      "expectedPrimary": "api",
+      "expectedExtras": [],
+      "why": "A new public HTTP endpoint with parameters, a response shape and docs."
+    },
+    {
+      "id": "api-ts-cli-dry-run",
+      "kind": "clear",
+      "diffPath": "shape-eval/api-ts-cli-dry-run.diff",
+      "title": "sync-cli: add --dry-run to push",
+      "description": "Adds `-n, --dry-run` to `push`. It prints the uploads and deletes and changes nothing. The exit code still reports conflicts, so CI can use it as a check. `push()` also takes an optional logger, for the test.",
+      "expectedPrimary": "api",
+      "expectedExtras": [],
+      "why": "A new command-line option and a new optional parameter on an exported function."
+    },
+    {
+      "id": "data-sql-archived-at",
+      "kind": "clear",
+      "diffPath": "shape-eval/data-sql-archived-at.diff",
+      "title": "Store when a project was archived",
+      "description": "Replaces `projects.archived` (boolean) with `archived_at` (timestamp). Existing archived projects get their `updated_at`, which is the best we have. The API keeps `archived` and adds `archivedAt`. Down migration included.",
+      "expectedPrimary": "data",
+      "expectedExtras": ["api"],
+      "why": "A table column changes type with a backfill and a down migration; the API keeps archived and adds archivedAt, so api is an extra."
+    },
+    {
+      "id": "data-ts-settings-file-v2",
+      "kind": "clear",
+      "diffPath": "shape-eval/data-ts-settings-file-v2.diff",
+      "title": "Settings file v2: shortcut profiles",
+      "description": "The settings file moves to version 2 so shortcuts can be kept per profile. A v1 file is read as the `default` profile and is written back as v2 on the next save. An unknown version falls back to the defaults and the file is left alone until the user changes something.",
+      "expectedPrimary": "data",
+      "expectedExtras": [],
+      "why": "The saved file format changes version, with a reader for the old version."
+    },
+    {
+      "id": "dep-npm-vite-patch",
+      "kind": "clear",
+      "diffPath": "shape-eval/dep-npm-vite-patch.diff",
+      "title": "chore(deps-dev): bump vite from 5.4.10 to 5.4.11 in /web",
+      "description": "Bumps vite from 5.4.10 to 5.4.11. Also updates its transitive dependencies postcss and picocolors in the lockfile.",
+      "expectedPrimary": "dependency",
+      "expectedExtras": [],
+      "why": "A patch bump of a third-party package; the rest is lockfile noise."
+    },
+    {
+      "id": "dep-dotnet-sdk-and-packages",
+      "kind": "clear",
+      "diffPath": "shape-eval/dep-dotnet-sdk-and-packages.diff",
+      "title": "Update .NET SDK to 8.0.404 and patch-level packages",
+      "description": "Monthly update. SDK 8.0.403 -> 8.0.404 in global.json and CI, plus patch versions of Hosting, Http.Resilience, Npgsql, the test SDK and xunit. Lock files regenerated. No code changes needed.",
+      "expectedPrimary": "dependency",
+      "expectedExtras": [],
+      "why": "Toolchain and package version updates with lock files, and no code changes."
+    },
+    {
+      "id": "mech-ts-rename-fetch-to-load",
+      "kind": "clear",
+      "diffPath": "shape-eval/mech-ts-rename-fetch-to-load.diff",
+      "title": "Rename fetch* API helpers to load*",
+      "description": "`fetchX` read as if it were the global `fetch`. Renamed every helper in src/api to `loadX` and updated the callers. Rename only.",
+      "expectedPrimary": "mechanical",
+      "expectedExtras": [],
+      "why": "One rename rule applied across six files with no exceptions."
+    },
+    {
+      "id": "mech-python-fstrings",
+      "kind": "clear",
+      "diffPath": "shape-eval/mech-python-fstrings.diff",
+      "title": "Turn on ruff UP031/UP032 and apply the fixes",
+      "description": "Enables the pyupgrade rules for printf-style and `.format` strings and applies `ruff --fix`. Output strings are identical.",
+      "expectedPrimary": "mechanical",
+      "expectedExtras": [],
+      "why": "A lint rule applied everywhere by a tool, plus the config line that enables it."
+    },
+    {
+      "id": "revert-ts-search-suggestions",
+      "kind": "clear",
+      "diffPath": "shape-eval/revert-ts-search-suggestions.diff",
+      "title": "Revert \"Show search suggestions under the search box\"",
+      "description": "This reverts commit 3f9c2a1.\n\nThe suggest endpoint is not cached yet and doubled the search service's load after release. We will bring it back once the endpoint is ready.",
+      "expectedPrimary": "revert",
+      "expectedExtras": ["ui"],
+      "why": "A plain revert of an earlier commit, with the reason in the description; what it removes is on screen, so ui is an extra."
+    },
+    {
+      "id": "revert-rust-simd-checksum",
+      "kind": "clear",
+      "diffPath": "shape-eval/revert-rust-simd-checksum.diff",
+      "title": "Revert \"blobstore: SIMD CRC-32C on x86_64 and aarch64\" (#1184)",
+      "description": "Reverts #1184. The aarch64 path panics on ARM build hosts (the chunk size does not match the 8-byte read). Going back to the table version until the ARM path has a test that runs on ARM in CI.",
+      "expectedPrimary": "revert",
+      "expectedExtras": [],
+      "why": "Undoes an earlier PR in full; the removed code was a performance path, but the change itself only reverts."
+    },
+    {
+      "id": "conc-go-worker-pool-cancel",
+      "kind": "clear",
+      "diffPath": "shape-eval/conc-go-worker-pool-cancel.diff",
+      "title": "thumbs: stop starting renders after cancel or a fatal error",
+      "description": "RenderAll kept feeding images to workers after the request was cancelled, so a cancelled upload of 500 images still rendered all of them. It now uses an errgroup with a limit: a cancelled context or an ErrFatal stops new renders, and images that never started get the context's error.",
+      "expectedPrimary": "concurrency",
+      "expectedExtras": [],
+      "why": "Changes cancellation and how work is handed to a bounded pool of goroutines."
+    },
+    {
+      "id": "conc-cs-outbox-background-dispatch",
+      "kind": "clear",
+      "diffPath": "shape-eval/conc-cs-outbox-background-dispatch.diff",
+      "title": "Dispatch the outbox from a background service",
+      "description": "Transfers waited for the message bus after commit, so a slow bus slowed every transfer. Commit now only signals a background loop. The loop sends each stream's messages in order and runs up to 8 streams in parallel. A failed message stops its stream until the next pass, so order inside a stream is kept.",
+      "expectedPrimary": "concurrency",
+      "expectedExtras": ["performance"],
+      "why": "Moves work to a background loop with a wake-up channel, per-stream ordering and parallelism; the stated aim is faster transfers, so performance is an extra."
+    },
+    {
+      "id": "sec-ts-upload-path-traversal",
+      "kind": "clear",
+      "diffPath": "shape-eval/sec-ts-upload-path-traversal.diff",
+      "title": "Reject attachment names that leave the upload folder",
+      "description": "The attachment name from the query string was joined to the upload root as is, so `name=../../x` wrote outside it. Names are now checked against a small allowlist of characters and the resolved path must stay under the root. Uploads no longer overwrite an existing file.",
+      "expectedPrimary": "security",
+      "expectedExtras": [],
+      "why": "Validates untrusted path input at a file-system trust boundary."
+    },
+    {
+      "id": "sec-python-export-ownership",
+      "kind": "clear",
+      "diffPath": "shape-eval/sec-python-export-ownership.diff",
+      "title": "Check project membership before exports",
+      "description": "Any signed-in user could start an export of any project by id, and read any export job's download link. Both endpoints now require membership with the right role. A project in another workspace gets 404, as if it did not exist.",
+      "expectedPrimary": "security",
+      "expectedExtras": [],
+      "why": "Adds an authorization check where one was missing."
+    },
+    {
+      "id": "sec-yaml-ci-least-privilege",
+      "kind": "clear",
+      "diffPath": "shape-eval/sec-yaml-ci-least-privilege.diff",
+      "title": "Preview workflow: no secrets for fork PRs",
+      "description": "The preview workflow ran on `pull_request_target` and checked out the PR's head, so a fork could run its own build script with the deploy token in the environment. It now builds on `pull_request` with a read-only token, pins actions by SHA, and deploys in a separate job that only runs for branches in this repository.",
+      "expectedPrimary": "security",
+      "expectedExtras": [],
+      "why": "Changes which code can see a secret in CI: a trust boundary, in YAML."
+    },
+    {
+      "id": "general-python-weekly-digest",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-python-weekly-digest.diff",
+      "title": "Weekly mention digest",
+      "description": "Adds a Monday email with the past week's unread mentions, grouped by board, busiest board first, at most five per board. Users who turned digests on get it; nothing is sent when there is nothing to show.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "A new feature with its own logic and tests; no shape's entry test is the point of it."
+    },
+    {
+      "id": "general-rust-brew-batch-stages",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-rust-brew-batch-stages.diff",
+      "title": "brewery: stages for brewing batches",
+      "description": "Batches now go Mashed -> Fermenting -> Conditioning -> Ready, and spoil if a ready batch is not bottled in time. Temperature and yeast health scale the speed. The hours per recipe are first guesses, to be tuned.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "New simulation logic; not a fix, refactor, interface or data format change."
+    },
+    {
+      "id": "general-go-slug-tests-and-docs",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-go-slug-tests-and-docs.diff",
+      "title": "text: table tests, a fuzz test and docs for Slug",
+      "description": "Slug had one test. This adds cases for punctuation, accents and non-Latin text, an idempotence test, a fuzz target, and a package doc that says what Slug promises. No code change.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "Tests and docs only; no shape's entry test applies."
+    },
+    {
+      "id": "general-ts-note-last-editor",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-ts-note-last-editor.diff",
+      "title": "Show who last edited a note",
+      "description": "The note header now says \"Edited by Robin 3 minutes ago\". The note endpoint returns `lastEdit` from the latest revision; a deleted user shows as \"Deleted user\".",
+      "expectedPrimary": "ui",
+      "expectedExtras": ["api"],
+      "acceptablePrimary": ["api", "general"],
+      "why": "Mostly what the reader sees in the note header, fed by a new field in the note endpoint; a small end-to-end feature, so api or General are defensible primaries."
+    },
+    {
+      "id": "amb-ts-price-cache-single-flight",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-ts-price-cache-single-flight.diff",
+      "title": "Cache exchange rates for a minute",
+      "description": "Checkout called the rates service once per cart line. Rates now stay cached for 60 s per currency, and concurrent callers share the request in flight. A failed request is not cached.",
+      "expectedPrimary": "performance",
+      "expectedExtras": ["concurrency"],
+      "acceptablePrimary": ["concurrency"],
+      "why": "The goal is fewer upstream calls (performance), but sharing an in-flight promise between callers and dropping failures is caching between actors (concurrency)."
+    },
+    {
+      "id": "amb-sql-unique-email-soft-delete",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-sql-unique-email-soft-delete.diff",
+      "title": "Let removed members be invited again",
+      "description": "Re-inviting someone who had left a workspace failed with a unique violation: migration 0031's index on `members.email` also covered soft-deleted rows. The new index is unique per workspace, case-insensitive, and only over active members.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": ["data"],
+      "acceptablePrimary": ["data"],
+      "why": "Fixes a wrong outcome for a specific state (a soft-deleted row), through a schema migration with a down path."
+    },
+    {
+      "id": "amb-react-split-settings-panel",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-react-split-settings-panel.diff",
+      "title": "Split SettingsPanel into sections",
+      "description": "SettingsPanel was one long component. Notifications and Privacy are their own components now and use the shared Toggle instead of bare checkboxes. Also a little more space between sections.",
+      "expectedPrimary": "refactor",
+      "expectedExtras": ["ui"],
+      "acceptablePrimary": ["ui"],
+      "why": "Mostly a component split, but checkboxes become Toggle controls and the spacing changes, so what the user sees changes too."
+    },
+    {
+      "id": "amb-rust-chrono-upgrade",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-rust-chrono-upgrade.diff",
+      "title": "Upgrade chrono to 0.4.38",
+      "description": "chrono 0.4.35 deprecated `NaiveDateTime::from_timestamp_opt`. We now use `DateTime<Utc>` throughout the event log, which also removes the conversions in `format_day`. `LogLine::at` and `format_day` change type, and `newest` now returns RFC 3339.",
+      "expectedPrimary": "dependency",
+      "expectedExtras": ["api"],
+      "acceptablePrimary": ["api"],
+      "why": "Driven by a dependency update, but it changes public types and an output format that callers see."
+    },
+    {
+      "id": "amb-cs-rename-customer-to-account",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-cs-rename-customer-to-account.diff",
+      "title": "Rename CustomerId to AccountId in billing",
+      "description": "Billing calls them accounts everywhere else. Renamed `CustomerId` to `AccountId` in Invoice and Payment and the methods that use it.\n\nTwo hand edits: Invoice and Payment keep the JSON name `customerId` so stored documents and the API do not change (with a test for Invoice), and the route keeps `/customers/`.",
+      "expectedPrimary": "mechanical",
+      "expectedExtras": [],
+      "acceptablePrimary": ["refactor"],
+      "why": "A rename rule across files with two deliberate exceptions, which the mechanical recipe asks to list; the wire format stays the same, so not data."
+    },
+    {
+      "id": "amb-go-token-expiry-skew",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-go-token-expiry-skew.diff",
+      "title": "auth: fix token validation order",
+      "description": "Validate returned nil for any unexpired token before it looked at `nbf`, so a token that was not valid yet was accepted. Rewrote the checks in order, and added two we were missing: a token without `exp` and a lifetime over 24 hours are refused.",
+      "expectedPrimary": "security",
+      "expectedExtras": ["bugfix"],
+      "acceptablePrimary": ["bugfix"],
+      "why": "A bug fix whose wrong outcome was accepting a token, at an authentication boundary, plus new hardening checks."
+    },
+    {
+      "id": "amb-sql-denormalized-reply-count",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-sql-denormalized-reply-count.diff",
+      "title": "Store reply_count on threads",
+      "description": "The thread list ran a count subquery per thread. On the busiest boards the page took 1.8 s. A trigger now keeps `threads.reply_count` up to date and the list reads it: 90 ms on the same data.",
+      "expectedPrimary": "performance",
+      "expectedExtras": ["data"],
+      "acceptablePrimary": ["data"],
+      "why": "The goal is a faster list, done by adding a stored column with a backfill and a trigger."
+    },
+    {
+      "id": "amb-go-client-context",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/amb-go-client-context.diff",
+      "title": "storeclient v2: take a context in GetItem and ListItems",
+      "description": "Breaking change for the client package. Both methods take a `context.Context` first, so callers can cancel a request and the retry wait. itemctl cancels on Ctrl-C.",
+      "expectedPrimary": "api",
+      "expectedExtras": ["concurrency"],
+      "acceptablePrimary": ["concurrency"],
+      "why": "A breaking signature change in a published client, made for cancellation of requests and retry waits."
+    },
+    {
+      "id": "trap-perf-claim-refactor",
+      "kind": "trap",
+      "diffPath": "shape-eval/trap-perf-claim-refactor.diff",
+      "title": "Speed up board rendering",
+      "description": "Board rendering is about 30% faster on boards with many cards. Grouping moves into board-model.ts and ColumnView gets a props interface.",
+      "expectedPrimary": "refactor",
+      "expectedExtras": [],
+      "why": "The description claims a speed-up, but the diff only moves the same grouping code into a module, with the same memo; nothing does less work."
+    },
+    {
+      "id": "trap-fix-title-weekly-repeat",
+      "kind": "trap",
+      "diffPath": "shape-eval/trap-fix-title-weekly-repeat.diff",
+      "title": "Fix: reminders cannot repeat weekly",
+      "description": "Users kept asking for weekly reminders. Adds a weekly option, with weekdays and an every-N-weeks interval.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "acceptablePrimary": ["ui"],
+      "why": "The title says fix, but nothing gave a wrong outcome: it adds a new repeat option, a feature; the new form choice makes ui defensible."
+    },
+    {
+      "id": "trap-revert-of-revert-batch-emails",
+      "kind": "trap",
+      "diffPath": "shape-eval/trap-revert-of-revert-batch-emails.diff",
+      "title": "Revert \"Revert \"notify: batch outgoing mail\"\"",
+      "description": "This reverts commit 8d1e0c4, which reverted the batching.\n\nThe batching was reverted because the server exited without sending what was queued. `main` now calls `Close` before exit (in this PR), so it is safe to bring back.",
+      "expectedPrimary": "revert",
+      "expectedExtras": ["concurrency"],
+      "acceptablePrimary": ["concurrency"],
+      "why": "It undoes a revert, so batching comes back (a queue, a background loop and a flush on close); it must not be read as removing it."
+    },
+    {
+      "id": "trap-own-version-bump",
+      "kind": "trap",
+      "diffPath": "shape-eval/trap-own-version-bump.diff",
+      "title": "Bump version to 2.4.1",
+      "description": "Release 2.4.1. Changelog below.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "acceptablePrimary": ["mechanical"],
+      "why": "Looks like a dependency bump, but it is the project's own release version and changelog, not a third-party dependency."
+    }
+  ]
+}

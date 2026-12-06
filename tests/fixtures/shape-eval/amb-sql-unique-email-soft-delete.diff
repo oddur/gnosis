@@ -1,0 +1,65 @@
+diff --git a/db/migrations/0042_members_email_unique_active.sql b/db/migrations/0042_members_email_unique_active.sql
+new file mode 100644
+index 0000000..abdecf3
+--- /dev/null
++++ b/db/migrations/0042_members_email_unique_active.sql
+@@ -0,0 +1,15 @@
++-- 0031 made members.email unique across every row, deleted members included. Re-inviting
++-- someone who left a workspace failed with a unique violation, because their soft-deleted
++-- row still held the address.
++--
++-- Unique only among active members, and compared case-insensitively, as sign-in already does.
++BEGIN;
++
++DROP INDEX IF EXISTS members_email_key;
++
++-- Fails, and rolls back, if two active members share an address that differs only in case.
++CREATE UNIQUE INDEX members_workspace_email_active_key
++    ON members (workspace_id, lower(email))
++    WHERE deleted_at IS NULL;
++
++COMMIT;
+diff --git a/db/migrations/0042_members_email_unique_active.down.sql b/db/migrations/0042_members_email_unique_active.down.sql
+new file mode 100644
+index 0000000..632da04
+--- /dev/null
++++ b/db/migrations/0042_members_email_unique_active.down.sql
+@@ -0,0 +1,5 @@
++BEGIN;
++DROP INDEX IF EXISTS members_workspace_email_active_key;
++-- Restores 0031's index. Fails if a re-invited member now has a deleted row with the same address.
++CREATE UNIQUE INDEX members_email_key ON members (email);
++COMMIT;
+diff --git a/src/Workspace.Members/MemberRepository.cs b/src/Workspace.Members/MemberRepository.cs
+index 134bf8e..8bb6fb8 100644
+--- a/src/Workspace.Members/MemberRepository.cs
++++ b/src/Workspace.Members/MemberRepository.cs
+@@ -48,8 +48,8 @@ public sealed class MemberRepository(NpgsqlDataSource db)
+     public async Task<Member> InviteAsync(Guid workspaceId, string email, CancellationToken ct)
+     {
+         const string sql = """
+             INSERT INTO members (id, workspace_id, email, invited_at)
+             VALUES (@id, @workspaceId, @email, now())
+-            ON CONFLICT (email) DO NOTHING
++            ON CONFLICT (workspace_id, lower(email)) WHERE deleted_at IS NULL DO NOTHING
+             RETURNING id, workspace_id, email, invited_at
+             """;
+diff --git a/tests/Workspace.Members.Tests/InviteTests.cs b/tests/Workspace.Members.Tests/InviteTests.cs
+index ccc5d21..ae25cf0 100644
+--- a/tests/Workspace.Members.Tests/InviteTests.cs
++++ b/tests/Workspace.Members.Tests/InviteTests.cs
+@@ -41,2 +41,14 @@ public class InviteTests(DatabaseFixture db) : IClassFixture<DatabaseFixture>
+         Assert.Equal("sam@example.com", member.Email);
+     }
++
++    [Fact]
++    public async Task A_member_who_left_can_be_invited_again()
++    {
++        var repo = new MemberRepository(db.DataSource);
++        var first = await repo.InviteAsync(db.WorkspaceId, "lee@example.com", default);
++        await repo.RemoveAsync(first.Id, default);
++
++        var again = await repo.InviteAsync(db.WorkspaceId, "Lee@Example.com", default);
++
++        Assert.NotEqual(first.Id, again.Id);
++    }

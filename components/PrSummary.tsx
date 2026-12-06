@@ -283,7 +283,7 @@ function PrSummaryContent({
   onScopeChange?: (id: string) => void;
   onRenameStack?: (name: string) => Promise<void>;
   matchingUrls?: string[];
-  onGenerate: (previousReviewId?: string) => void;
+  onGenerate: (previousReviewId?: string, focus?: import('./ExplanationSetupDialog').ExplanationSetupFocus) => void;
   /** The setup form for the empty Explanation tab; see PrExplanation. */
   inlineSetup?: ComponentProps<typeof PrExplanation>['inlineSetup'];
   generationActions?: PrGenerationActionsFor;

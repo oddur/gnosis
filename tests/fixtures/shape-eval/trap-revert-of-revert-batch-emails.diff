@@ -1,0 +1,105 @@
+diff --git a/internal/notify/mailer.go b/internal/notify/mailer.go
+index dc2ec01..288c0db 100644
+--- a/internal/notify/mailer.go
++++ b/internal/notify/mailer.go
+@@ -12,13 +12,61 @@ import (
+ type Mailer struct {
+ 	smtp   Sender
+ 	log    *slog.Logger
++	queue  chan Message
++	done   chan struct{}
+ }
+ 
+-func NewMailer(smtp Sender, log *slog.Logger) *Mailer {
+-	return &Mailer{smtp: smtp, log: log}
++// NewMailer starts the batching loop. Close stops it after sending what is queued.
++func NewMailer(smtp Sender, log *slog.Logger) *Mailer {
++	m := &Mailer{smtp: smtp, log: log, queue: make(chan Message, 1024), done: make(chan struct{})}
++	go m.loop()
++	return m
+ }
+ 
+-// Send sends one message now.
+-func (m *Mailer) Send(ctx context.Context, msg Message) error {
+-	return m.smtp.Send(ctx, []Message{msg})
++// Send queues a message. Messages are sent in batches of up to 50, at least every 2 seconds.
++// It blocks while the queue is full, and returns ctx's error if ctx ends first.
++func (m *Mailer) Send(ctx context.Context, msg Message) error {
++	select {
++	case m.queue <- msg:
++		return nil
++	case <-ctx.Done():
++		return ctx.Err()
++	}
++}
++
++func (m *Mailer) loop() {
++	defer close(m.done)
++	ticker := time.NewTicker(2 * time.Second)
++	defer ticker.Stop()
++	batch := make([]Message, 0, 50)
++	flush := func() {
++		if len(batch) == 0 {
++			return
++		}
++		if err := m.smtp.Send(context.Background(), batch); err != nil {
++			m.log.Error("sending a mail batch failed", "count", len(batch), "err", err)
++		}
++		batch = batch[:0]
++	}
++	for {
++		select {
++		case msg, ok := <-m.queue:
++			if !ok {
++				flush()
++				return
++			}
++			batch = append(batch, msg)
++			if len(batch) == cap(batch) {
++				flush()
++			}
++		case <-ticker.C:
++			flush()
++		}
++	}
++}
++
++// Close sends what is queued and stops the loop. Send must not be called after Close.
++func (m *Mailer) Close() {
++	close(m.queue)
++	<-m.done
+ }
+diff --git a/cmd/server/main.go b/cmd/server/main.go
+index 4f46b6d..e9e33d2 100644
+--- a/cmd/server/main.go
++++ b/cmd/server/main.go
+@@ -54 +54,2 @@ func main() {
+ 	mailer := notify.NewMailer(smtpSender, logger)
++	defer mailer.Close()
+diff --git a/internal/notify/mailer_test.go b/internal/notify/mailer_test.go
+index 8fb9a5f..95235c6 100644
+--- a/internal/notify/mailer_test.go
++++ b/internal/notify/mailer_test.go
+@@ -9,9 +9,22 @@ func TestSendDelivers(t *testing.T) {
+ 	sender := &fakeSender{}
+ 	m := NewMailer(sender, slog.Default())
+ 	if err := m.Send(context.Background(), Message{To: "a@example.com"}); err != nil {
+ 		t.Fatal(err)
+ 	}
++	m.Close()
+ 	if sender.count() != 1 {
+ 		t.Fatalf("sent %d messages, want 1", sender.count())
+ 	}
+ }
++
++func TestSendBatches(t *testing.T) {
++	sender := &fakeSender{}
++	m := NewMailer(sender, slog.Default())
++	for i := 0; i < 120; i++ {
++		_ = m.Send(context.Background(), Message{To: fmt.Sprintf("u%d@example.com", i)})
++	}
++	m.Close()
++	if got := sender.batchSizes(); !slices.Equal(got, []int{50, 50, 20}) {
++		t.Fatalf("batches = %v, want [50 50 20]", got)
++	}
++}

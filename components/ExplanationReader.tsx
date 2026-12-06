@@ -21,7 +21,7 @@ import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
-import { singleSection, singleSectionSummary } from '../lib/explanation-shape';
+import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
 import { normalizeReviewTerms, termMarkdown } from '../lib/explanation-terms';
 import { ExplanationGlossary, TermContext, type TermSource } from './ExplanationTerm';
 import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
@@ -49,6 +49,8 @@ interface Props {
   /** Opens a spot in Changes: a hunk the overview lists as left out as noise. */
   onOpenChangesFile?: (target: ChangesFileTarget) => void;
   onReview?: () => void;
+  /** "Change" on the shape line: opens the explanation's options with Shape focused. */
+  onChangeShape?: () => void;
 }
 export function ExplanationReader({
   ref,
@@ -65,6 +67,7 @@ export function ExplanationReader({
   onOpenChanges,
   onOpenChangesFile,
   onReview,
+  onChangeShape,
 }: Props) {
   const id = `${review.reviewId ?? review.prUrl}:${review.snapshot?.fingerprint ?? review.headSha ?? ''}`;
   const reading = useExplanationScroll(explanationPositionKey(id, 'reading'), active);
@@ -86,7 +89,7 @@ export function ExplanationReader({
     },
     [readingRef, columnLayout]
   );
-  // A small fix in one section has no separate overview (lib/explanation-shape.ts): its section is the first stop.
+  // One section has no separate overview (lib/explanation-shape.ts), whatever its shape: it is the first stop.
   const single = singleSection(review);
   const first = single ? 1 : 0;
   const [section, setSection] = useState(first);
@@ -321,6 +324,7 @@ export function ExplanationReader({
           <h2>Change overview</h2>
           <Markdown className="reading-prose">{summary}</Markdown>
           {!hasOutline && overviewContext}
+          <ShapeLineView review={review} onChange={onChangeShape} />
           <ProvenanceLine review={review} />
         </div>
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
@@ -380,6 +384,7 @@ export function ExplanationReader({
                   <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
                 )}
                 {overviewContext}
+                <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
               </div>
             ) : undefined
@@ -475,6 +480,33 @@ export function ExplanationReader({
         <ExplanationSplit>{document}</ExplanationSplit>
       </TermContext.Provider>
     </div>
+  );
+}
+/**
+ * The explanation's shape, beside the provenance line (lib/explanation-shape.ts): "Bugfix · also concurrency —
+ * Detected: reason · Change". One muted line; reasons show in full. An explanation saved before shapes has none.
+ */
+function ShapeLineView({ review, onChange }: { review: ReviewGuide; onChange?: () => void }) {
+  const line = useMemo(() => {
+    const view = readExplanationShape(review);
+    return view && shapeLine(view);
+  }, [review]);
+  if (!line) return null;
+  return (
+    <p className="explanation-shape-line" data-explanation-shape>
+      <strong>{line.label}</strong>
+      {line.also.length > 0 && <span> · also {line.also.join(', ')}</span>}
+      <span aria-hidden="true"> — </span>
+      <span className="explanation-shape-note">{line.note}</span>
+      {onChange && (
+        <>
+          <span aria-hidden="true"> · </span>
+          <button type="button" className="explanation-shape-change" aria-label="Change the explanation shape" onClick={onChange}>
+            Change
+          </button>
+        </>
+      )}
+    </p>
   );
 }
 /**

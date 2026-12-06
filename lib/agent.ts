@@ -20,11 +20,16 @@ import { jsonErrorExcerpt, parseModelJson } from './json-repair';
 import { EXPLAINER_IDEA_DIRECTIVE } from './explainer';
 import { EDUCATIONAL_TERMS_PER_SECTION, normalizeSectionTerms, TERMS_PER_SECTION, termsDirective } from './explanation-terms';
 import {
-  normalizeExplanationShape,
+  fixedShapeDirective,
+  fixedShapeRecipes,
+  resolveShapeDetection,
   shapeDirective,
-  SHAPE_PLANNER_DIRECTIVE,
+  SHAPE_DETECTION_DIRECTIVE,
   SHAPE_RECIPES_DIRECTIVE,
-  type ExplanationShape,
+  SHAPES_SCHEMA_FIELD,
+  SINGLE_SECTION_DIRECTIVE,
+  BASELINE_RECIPE,
+  type ShapeInfo,
 } from './explanation-shape';
 import type { AIReviewGuide, ModelId, PlannerOutput, Provider, WriterSlideOutput } from './types';
 
@@ -46,7 +51,7 @@ ${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds. A hunk 
 ${DETAILS_DIRECTIVE}
 ${CHAPTER_GROUPING_DIRECTIVE}
 
-${SHAPE_RECIPES_DIRECTIVE}
+{{SHAPE_RECIPES}}
 
 REVIEW CHECKS: The reviewer has read your narrative. Give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative.
 
@@ -120,7 +125,7 @@ The JSON must match this schema exactly:
   "summary": string,
   "riskLevel": "low" | "medium" | "high",
   "riskRationale": string,
-  "shape": "small-fix" | "api" | "concurrency" | "refactor" | "feature",
+{{SHAPES_FIELD}}
   "totalFilesChanged": number,
   "totalLinesChanged": number,
   "slides": [
@@ -226,6 +231,11 @@ export interface GenerateReviewGuideOptions {
   /** Set when the contextPackage already includes a `<project_claude_context>` block.
    *  Only effect is appending the PROJECT CONVENTIONS directive so the model applies it. */
   hasClaudeContext?: boolean;
+  /**
+   * The explanation's shapes when they are already set (lib/explanation-shape.ts): the reader's Shape setting, or the
+   * ones a local update keeps. Unset, the writer detects them in the same call.
+   */
+  shape?: Pick<ShapeInfo, 'primary' | 'extras'>;
   mcpConfigPath?: string;
   allowedTools?: string[];
   /** Working directory for the CLI. Set for local reviews so project-local
@@ -261,14 +271,18 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     onToolUse,
     onPromptReady,
     signal,
+    shape,
   } = opts;
   const provider = getProvider(providerName);
+  // The shape recipes: detection and every recipe, or only the set shape's recipe.
+  const systemPrompt = SYSTEM_PROMPT.replace('{{SHAPE_RECIPES}}', () => (shape ? fixedShapeRecipes(shape) : SHAPE_RECIPES_DIRECTIVE));
+  const userSuffix = USER_SUFFIX.replace('{{SHAPES_FIELD}}\n', () => (shape ? '' : `${SHAPES_SCHEMA_FIELD}\n`));
 
   async function attempt(extraInstruction: string = ''): Promise<AIReviewGuide> {
     const customInstructions = instructions?.trim();
     const webSourcesSchema = webResearch ? `,\n  "webSources": [{ "url": string, "title": string }, ...]` : '';
     const termsSchema = `,\n      "terms": { "<term-id>": { "name": string, "text": string } }`;
-    const slideSchema = USER_SUFFIX.replace(/\n {4}}\n/, `${termsSchema}\n    }\n`).replace(
+    const slideSchema = userSuffix.replace(/\n {4}}\n/, `${termsSchema}\n    }\n`).replace(
       '\n}',
       `${webSourcesSchema}\n}`
     );
@@ -288,7 +302,7 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
 
     // Signal boost is always on — deprioritize formatting and
     // import-only changes, emphasize design decisions.
-    const baseSystem = `${FOCUS_DIRECTIVE}\n${webResearchDirective}${educationDirective}${claudeContextDirective}${SYSTEM_PROMPT}${FILE_SUMMARY_DIRECTIVE}${EXPLAINER_IDEA_DIRECTIVE}${reviewSuggestionsDirective}`;
+    const baseSystem = `${FOCUS_DIRECTIVE}\n${webResearchDirective}${educationDirective}${claudeContextDirective}${systemPrompt}${FILE_SUMMARY_DIRECTIVE}${EXPLAINER_IDEA_DIRECTIVE}${reviewSuggestionsDirective}`;
 
     const system = customInstructions
       ? `${baseSystem}\n\nIMPORTANT — CUSTOM REVIEWER INSTRUCTIONS:\nThe reviewer has provided the following instructions. These take precedence over the default writing style and tone guidelines above. Adapt your narrative, reviewFocus, summary, and all prose fields accordingly.\n\n<instructions>\n${customInstructions}\n</instructions>`
@@ -325,7 +339,10 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     }
 
     parsed.prUrl = prUrl;
-    parsed.shape = normalizeExplanationShape(parsed.shape);
+    // Detection, with the caps and fallbacks enforced here (lib/explanation-shape.ts). A set shape is not detected.
+    if (!shape) parsed.shapeInfo = resolveShapeDetection(parsed.shapes);
+    delete parsed.shapes;
+    delete parsed.shape;
     for (const slide of parsed.slides) {
       slide.svgIllustration = normalizeSvgIllustration(slide.svgIllustration);
       slide.terms = normalizeSectionTerms(slide.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
@@ -366,12 +383,15 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
 
 // ── Two-phase generation: Planner + Writers ──────────────────────
 
-/** Exported for the noise eval's prompt hash (scripts/explanation-noise-eval.ts). */
-export const PLANNER_SYSTEM = `You are a code review architect. Given a pull request's metadata, complete diff hunk index, and available source excerpts, your job is to plan the review structure — grouping related hunks into logical topics and ordering them for optimal understanding.
+const PLANNER_SYSTEM_TEMPLATE = `You are a code review architect. Given a pull request's metadata, complete diff hunk index, and available source excerpts, your job is to plan the review structure — grouping related hunks into logical topics and ordering them for optimal understanding.
 
 ${CHAPTER_GROUPING_DIRECTIVE}
 
-${SHAPE_PLANNER_DIRECTIVE}
+${BASELINE_RECIPE}
+
+${SINGLE_SECTION_DIRECTIVE}
+
+{{PLANNER_SHAPES}}
 
 ${REVIEW_OVERVIEW_DIRECTIVE}
 
@@ -392,6 +412,16 @@ IMPORTANCE per topic:
 
 Respond with valid JSON only. No explanation outside the JSON.`;
 
+/**
+ * The planner's system prompt. It detects the shapes unless the explanation's shape is already set (`shape`): a shape
+ * the reader chose, or the one a local update keeps. Then it is told the shape and does not detect.
+ */
+export function plannerSystem(shape?: Pick<ShapeInfo, 'primary' | 'extras'>): string {
+  return PLANNER_SYSTEM_TEMPLATE.replace('{{PLANNER_SHAPES}}', () => (shape ? fixedShapeDirective(shape) : SHAPE_DETECTION_DIRECTIVE));
+}
+/** Exported for the noise eval's prompt hash (scripts/explanation-noise-eval.ts): the planner that detects. */
+export const PLANNER_SYSTEM = plannerSystem();
+
 const PLANNER_USER_SUFFIX = `
 
 Plan the review structure for this pull request. Group the hunks into logical topics and order them for optimal review flow.
@@ -401,7 +431,7 @@ Respond with JSON matching this schema exactly:
   "summary": string,
   "riskLevel": "low" | "medium" | "high",
   "riskRationale": string,
-  "shape": "small-fix" | "api" | "concurrency" | "refactor" | "feature",
+{{SHAPES_FIELD}}
   "storyArc": string,
   "topics": [
     {
@@ -432,16 +462,23 @@ function validatePlannerOutput(obj: unknown): obj is PlannerOutput {
   );
 }
 
-/** The note added to the planner's one retry after it returned invalid JSON. */
-const plannerJsonRetry = (msg: string) =>
-  `\n\nYour previous response was not valid JSON (${msg.slice('Planner JSON parse failed: '.length, 300)}). Inside every string value, escape double quotes as \\" and line breaks as \\n. This matters most for code excerpts, such as ["node", "--version"].\n\nIMPORTANT: Return only raw JSON starting with { and ending with }. No markdown fences around the JSON.`;
+/**
+ * The note added to the planner's one retry after it returned invalid JSON. When it detects shapes, the note repeats
+ * the form of a "shapes" entry: a repaired answer without it is General, never a guess.
+ */
+const plannerJsonRetry = (msg: string, detect: boolean) =>
+  `\n\nYour previous response was not valid JSON (${msg.slice('Planner JSON parse failed: '.length, 300)}). Inside every string value, escape double quotes as \\" and line breaks as \\n. This matters most for code excerpts, such as ["node", "--version"].${detect ? ' Keep "shapes": each entry has "shape", "role", "reason" and "confidence"; return [] when no shape applies.' : ''}\n\nIMPORTANT: Return only raw JSON starting with { and ending with }. No markdown fences around the JSON.`;
 
-/** The planner's user message suffix: noise instructions and the `noise` schema field are added when the level is on. */
-export function plannerUserSuffix(noiseLevel: NoiseLevel = 'off'): string {
-  if (noiseLevel === 'off') return PLANNER_USER_SUFFIX;
+/**
+ * The planner's user message suffix: noise instructions and the `noise` schema field are added when the level is on.
+ * The `shapes` field is asked for only when the planner detects them (no `shape` set).
+ */
+export function plannerUserSuffix(noiseLevel: NoiseLevel = 'off', shape?: Pick<ShapeInfo, 'primary' | 'extras'>): string {
+  const suffix = PLANNER_USER_SUFFIX.replace('{{SHAPES_FIELD}}\n', () => (shape ? '' : `${SHAPES_SCHEMA_FIELD}\n`));
+  if (noiseLevel === 'off') return suffix;
   return (
     `\n\n${noisePlannerDirective(noiseLevel)}` +
-    PLANNER_USER_SUFFIX.replace('  "storyArc": string,\n', `  "storyArc": string,\n${NOISE_SCHEMA_FIELD}\n`)
+    suffix.replace('  "storyArc": string,\n', `  "storyArc": string,\n${NOISE_SCHEMA_FIELD}\n`)
   );
 }
 
@@ -460,17 +497,20 @@ export async function planReview(
     nonStrictMcp?: boolean;
     effort?: import('./effort').Effort;
   },
-  noiseLevel: NoiseLevel = 'off'
+  noiseLevel: NoiseLevel = 'off',
+  /** The explanation's shapes when already set: the planner is told them and does not detect (lib/explanation-shape.ts). */
+  shape?: Pick<ShapeInfo, 'primary' | 'extras'>
 ): Promise<PlannerOutput> {
   const provider = getProvider(providerName);
   const userMessage =
-    prMetadata + (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) + plannerUserSuffix(noiseLevel);
+    prMetadata + (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) + plannerUserSuffix(noiseLevel, shape);
+  const systemPrompt = plannerSystem(shape);
 
   const generate = (content: string) => {
     console.log(`[planner] Calling ${providerName} (${model}) with ${content.length} chars...`);
     return provider.generate({
       content,
-      systemPrompt: PLANNER_SYSTEM,
+      systemPrompt,
       model,
       thinking,
       effort: toolOpts?.effort,
@@ -491,7 +531,7 @@ export async function planReview(
     if (!msg.startsWith('Planner JSON parse failed') || signal?.aborted) throw err;
     // Invalid JSON is usually one unescaped quote in a long plan, so the planner gets one retry with the reason.
     console.warn(`[planner] ${msg}; retrying once`);
-    parsed = parseResponse('planner', await generate(userMessage + plannerJsonRetry(msg)));
+    parsed = parseResponse('planner', await generate(userMessage + plannerJsonRetry(msg, !shape)));
   }
 
   if (!validatePlannerOutput(parsed)) {
@@ -499,8 +539,10 @@ export async function planReview(
   }
 
   for (const topic of parsed.topics) topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
-  // An unknown or missing shape is a feature: the default recipe, and the overview shows.
-  parsed.shape = normalizeExplanationShape(parsed.shape);
+  // Detection with the caps and fallbacks enforced in code: anything doubtful is General. A set shape is not detected.
+  if (!shape) parsed.shapeInfo = resolveShapeDetection(parsed.shapes);
+  delete parsed.shapes;
+  delete parsed.shape;
   // Off never cuts, whatever the planner returns. Otherwise the list is cleaned where it is applied (applyNoise).
   if (noiseLevel === 'off') delete parsed.noise;
   return parsed;
@@ -581,8 +623,11 @@ export interface GenerateSlideOptions {
   thinking?: boolean;
   effort?: import('./effort').Effort;
   educationMode?: boolean;
-  /** The kind of change the planner chose (lib/explanation-shape.ts): the writer follows its recipe. */
-  shape?: ExplanationShape;
+  /**
+   * The explanation's shapes (lib/explanation-shape.ts): the writer follows the baseline recipe with their additions.
+   * Unset or without a primary shape, the baseline only (General).
+   */
+  shape?: Pick<ShapeInfo, 'primary' | 'extras'>;
   hasClaudeContext?: boolean;
   cwd?: string;
   mcpConfigPath?: string;
@@ -623,7 +668,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
 
   let system =
     WRITER_SYSTEM +
-    (opts.shape ? `\n${shapeDirective(normalizeExplanationShape(opts.shape))}\n` : '') +
+    `\n${shapeDirective(opts.shape)}\n` +
     FILE_SUMMARY_DIRECTIVE +
     EXPLAINER_IDEA_DIRECTIVE +
     reviewSuggestionsDirective +

@@ -1,0 +1,70 @@
+diff --git a/server/routes/attachments.ts b/server/routes/attachments.ts
+index 2258a07..ed1c602 100644
+--- a/server/routes/attachments.ts
++++ b/server/routes/attachments.ts
+@@ -1,17 +1,20 @@
+ import fs from 'node:fs/promises';
+ import path from 'node:path';
+ import type { Request, Response } from 'express';
++import { safeJoin } from '../lib/safe-path';
+ 
+ const UPLOAD_ROOT = process.env.UPLOAD_ROOT ?? '/var/lib/notes/uploads';
+ 
+ export async function saveAttachment(req: Request, res: Response) {
+-  const name = String(req.query.name);
+-  const target = path.join(UPLOAD_ROOT, req.params.noteId, name);
++  const target = safeJoin(UPLOAD_ROOT, req.params.noteId, String(req.query.name ?? ''));
++  if (!target) return res.status(400).json({ error: 'invalid file name' });
+   await fs.mkdir(path.dirname(target), { recursive: true });
+-  await fs.writeFile(target, req.body);
++  await fs.writeFile(target, req.body, { flag: 'wx' });
+   res.status(201).json({ path: path.relative(UPLOAD_ROOT, target) });
+ }
+ 
+ export async function readAttachment(req: Request, res: Response) {
+-  res.sendFile(path.join(UPLOAD_ROOT, req.params.noteId, req.params.name));
++  const target = safeJoin(UPLOAD_ROOT, req.params.noteId, req.params.name);
++  if (!target) return res.status(404).end();
++  res.sendFile(target, { dotfiles: 'deny' });
+ }
+diff --git a/server/lib/safe-path.ts b/server/lib/safe-path.ts
+new file mode 100644
+index 0000000..cafd724
+--- /dev/null
++++ b/server/lib/safe-path.ts
+@@ -0,0 +1,17 @@
++import path from 'node:path';
++
++const SEGMENT = /^[\w.-]{1,128}$/;
++
++/**
++ * Joins request-supplied segments under root. Returns undefined when a segment is empty, has a
++ * separator or a character outside [A-Za-z0-9_.-], is "." or "..", or when the result would
++ * leave root anyway.
++ */
++export function safeJoin(root: string, ...segments: string[]): string | undefined {
++  for (const segment of segments) {
++    if (!SEGMENT.test(segment) || segment === '.' || segment === '..') return undefined;
++  }
++  const resolvedRoot = path.resolve(root);
++  const target = path.resolve(resolvedRoot, ...segments);
++  return target.startsWith(resolvedRoot + path.sep) ? target : undefined;
++}
+diff --git a/server/lib/safe-path.test.ts b/server/lib/safe-path.test.ts
+new file mode 100644
+index 0000000..dfa5c3c
+--- /dev/null
++++ b/server/lib/safe-path.test.ts
+@@ -0,0 +1,12 @@
++import { describe, expect, it } from 'vitest';
++import { safeJoin } from './safe-path';
++
++describe('safeJoin', () => {
++  it('joins plain names under the root', () => {
++    expect(safeJoin('/srv/up', 'n1', 'photo.png')).toBe('/srv/up/n1/photo.png');
++  });
++
++  it.each(['..', '../etc/passwd', 'a/b', 'a\\b', '', '.', 'name\0.png', '%2e%2e'])('refuses %j', (name) => {
++    expect(safeJoin('/srv/up', 'n1', name)).toBeUndefined();
++  });
++});

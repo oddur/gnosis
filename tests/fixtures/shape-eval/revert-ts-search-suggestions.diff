@@ -1,0 +1,94 @@
+diff --git a/src/components/SearchBox.tsx b/src/components/SearchBox.tsx
+index e7eee52..877e223 100644
+--- a/src/components/SearchBox.tsx
++++ b/src/components/SearchBox.tsx
+@@ -1,43 +1,23 @@
+-import { useDeferredValue, useState } from 'react';
+-import { useSuggestions } from '../hooks/useSuggestions';
++import { useState } from 'react';
+ import styles from './SearchBox.module.css';
+ 
+ export function SearchBox({ onSearch }: { onSearch: (query: string) => void }) {
+   const [query, setQuery] = useState('');
+-  const deferred = useDeferredValue(query);
+-  const suggestions = useSuggestions(deferred, { limit: 6 });
+-  const [open, setOpen] = useState(false);
+   return (
+     <form
+       role="search"
+       className={styles.form}
+       onSubmit={(event) => {
+         event.preventDefault();
+-        setOpen(false);
+         onSearch(query);
+       }}
+     >
+       <input
+         type="search"
+         value={query}
+-        onChange={(event) => {
+-          setQuery(event.target.value);
+-          setOpen(true);
+-        }}
+-        onBlur={() => setOpen(false)}
+-        aria-expanded={open && suggestions.length > 0}
+-        aria-controls="search-suggestions"
++        onChange={(event) => setQuery(event.target.value)}
+         placeholder="Search products"
+       />
+-      {open && suggestions.length > 0 && (
+-        <ul id="search-suggestions" role="listbox" className={styles.suggestions}>
+-          {suggestions.map((suggestion) => (
+-            <li key={suggestion.id} role="option" onMouseDown={() => onSearch(suggestion.text)}>
+-              {suggestion.text}
+-            </li>
+-          ))}
+-        </ul>
+-      )}
+     </form>
+   );
+ }
+diff --git a/src/hooks/useSuggestions.ts b/src/hooks/useSuggestions.ts
+deleted file mode 100644
+index 9747212..0000000
+--- a/src/hooks/useSuggestions.ts
++++ /dev/null
+@@ -1,20 +0,0 @@
+-import { useEffect, useState } from 'react';
+-import { getJson } from '../api/client';
+-
+-export interface Suggestion {
+-  id: string;
+-  text: string;
+-}
+-
+-export function useSuggestions(query: string, { limit }: { limit: number }): Suggestion[] {
+-  const [items, setItems] = useState<Suggestion[]>([]);
+-  useEffect(() => {
+-    if (query.trim().length < 2) return setItems([]);
+-    const controller = new AbortController();
+-    getJson<Suggestion[]>(`/search/suggest?q=${encodeURIComponent(query)}&limit=${limit}`, controller.signal)
+-      .then(setItems)
+-      .catch(() => setItems([]));
+-    return () => controller.abort();
+-  }, [query, limit]);
+-  return items;
+-}
+diff --git a/src/components/SearchBox.module.css b/src/components/SearchBox.module.css
+index baed8d9..4f2af67 100644
+--- a/src/components/SearchBox.module.css
++++ b/src/components/SearchBox.module.css
+@@ -9,13 +9,2 @@
+   border-radius: var(--radius-md);
+ }
+-
+-.suggestions {
+-  position: absolute;
+-  inset-inline: 0;
+-  top: calc(100% + 4px);
+-  margin: 0;
+-  padding: var(--space-1);
+-  list-style: none;
+-  background: var(--surface-raised);
+-  box-shadow: var(--shadow-popover);
+-}
