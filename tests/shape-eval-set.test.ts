@@ -58,7 +58,7 @@ function checkDiff(text: string, where: string): number {
 }
 
 void test('every case in the shape eval set is labelled, unique and has a well-formed diff of 10–200 changed lines', () => {
-  assert.ok(cases.length >= 40, `about 40 cases, got ${cases.length}`);
+  assert.ok(cases.length >= 60, `about 60 cases, got ${cases.length}`);
   const ids = new Set<string>();
   for (const item of cases) {
     const id = item.id ?? '';
@@ -84,14 +84,18 @@ void test('every case in the shape eval set is labelled, unique and has a well-f
   assert.deepEqual(files.sort(), [...ids].map((id) => `${id}.diff`).sort(), 'every diff file belongs to a case');
 });
 
-void test('the shape eval set covers every shape at least twice, General, ambiguous cases and traps', () => {
+void test('the shape eval set covers every shape at least twice, General, ambiguous cases, traps and no-extras cases', () => {
   const primaries = new Map<string, number>();
   for (const item of cases) primaries.set(item.expectedPrimary, (primaries.get(item.expectedPrimary) ?? 0) + 1);
   for (const shape of EXPLANATION_SHAPES) assert.ok((primaries.get(shape) ?? 0) >= 2, `${shape}: at least two cases`);
-  assert.ok((primaries.get('general') ?? 0) >= 4, 'at least four General cases');
+  assert.ok((primaries.get('general') ?? 0) >= 10, 'at least ten General cases');
   const kinds = (kind: string) => cases.filter((item) => item.kind === kind).length;
-  assert.ok(kinds('ambiguous') >= 6, 'at least six ambiguous cases');
-  assert.ok(kinds('trap') >= 3, 'at least three traps');
+  assert.ok(kinds('ambiguous') >= 12, 'at least twelve ambiguous cases');
+  assert.ok(kinds('trap') >= 6, 'at least six traps');
+  // The hard cases (docs/explanation-shapes.md): a second shape passes only in a minor way, so no extra is expected.
+  const noExtras = cases.filter((item) => item.noExtras);
+  assert.ok(noExtras.length >= 4, `at least four no-extras cases, got ${noExtras.length}`);
+  for (const item of noExtras) assert.ok(item.expectedPrimary !== 'general' && !item.expectedExtras?.length, `${item.id}: a shaped primary and no extras`);
   for (const item of cases.filter((c) => c.kind === 'ambiguous'))
     assert.ok(item.expectedExtras?.length || item.acceptablePrimary?.length, `${item.id}: an ambiguous case names its second reading`);
 });
@@ -101,7 +105,8 @@ void test('the shape eval set has nothing that looks like a secret or a real add
     const text = fs.readFileSync(item.diffPath ?? '', 'utf8') + JSON.stringify(item);
     assert.doesNotMatch(text, /\b(sk|pk|ghp|gho|ghs|xox[bp])[-_][A-Za-z0-9]{16,}/, `${item.id}: no API key`);
     assert.doesNotMatch(text, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, `${item.id}: no private key`);
-    for (const email of text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) ?? [])
+    // From a word character, so a removed decorator line ("-@pytest.fixture") is not an address.
+    for (const email of text.match(/\b[\w.+-]+@[\w-]+(\.[\w-]+)+/g) ?? [])
       assert.match(email, /@example\.com$/i, `${item.id}: only example.com addresses, got ${email}`);
   }
 });

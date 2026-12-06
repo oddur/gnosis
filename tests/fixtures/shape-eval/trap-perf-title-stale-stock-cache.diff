@@ -1,0 +1,104 @@
+diff --git a/internal/stock/cache.go b/internal/stock/cache.go
+new file mode 100644
+index 00000000..494ebe9d
+--- /dev/null
++++ b/internal/stock/cache.go
+@@ -0,0 +1,37 @@
++package stock
++
++import (
++	"sync"
++	"time"
++)
++
++const totalsTTL = 30 * time.Second
++
++type cachedTotals struct {
++	totals Totals
++	at     time.Time
++}
++
++// totalsCache keeps each warehouse's totals for totalsTTL, shared by every request.
++var totalsCache = &warehouseCache{entries: map[string]cachedTotals{}}
++
++type warehouseCache struct {
++	mu      sync.RWMutex
++	entries map[string]cachedTotals
++}
++
++func (c *warehouseCache) get(warehouse string, now time.Time) (Totals, bool) {
++	c.mu.RLock()
++	defer c.mu.RUnlock()
++	entry, ok := c.entries[warehouse]
++	if !ok || now.Sub(entry.at) >= totalsTTL {
++		return Totals{}, false
++	}
++	return entry.totals, true
++}
++
++func (c *warehouseCache) put(warehouse string, totals Totals, now time.Time) {
++	c.mu.Lock()
++	defer c.mu.Unlock()
++	c.entries[warehouse] = cachedTotals{totals: totals, at: now}
++}
+diff --git a/internal/stock/cache_test.go b/internal/stock/cache_test.go
+new file mode 100644
+index 00000000..f6982721
+--- /dev/null
++++ b/internal/stock/cache_test.go
+@@ -0,0 +1,23 @@
++package stock
++
++import (
++	"testing"
++	"time"
++)
++
++func TestWarehouseCacheExpiresAfterTTL(t *testing.T) {
++	cache := &warehouseCache{entries: map[string]cachedTotals{}}
++	start := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
++	cache.put("north", Totals{OnHand: 120, Reserved: 15}, start)
++
++	got, ok := cache.get("north", start.Add(29*time.Second))
++	if !ok || got.OnHand != 120 {
++		t.Fatalf("within the TTL: got %+v, %v", got, ok)
++	}
++	if _, ok := cache.get("north", start.Add(totalsTTL)); ok {
++		t.Fatal("an entry as old as the TTL is not used")
++	}
++	if _, ok := cache.get("south", start); ok {
++		t.Fatal("a warehouse never loaded is a miss")
++	}
++}
+diff --git a/internal/stock/handlers.go b/internal/stock/handlers.go
+index 4e1cd385..b5845c82 100644
+--- a/internal/stock/handlers.go
++++ b/internal/stock/handlers.go
+@@ -3,6 +3,7 @@ package stock
+ import (
+ 	"encoding/json"
+ 	"net/http"
++	"time"
+ )
+ 
+ // Handlers serves the stock page's JSON.
+@@ -17,10 +18,15 @@ func NewHandlers(repo *Repo) *Handlers {
+ // Totals returns the on-hand and reserved totals for one warehouse.
+ func (h *Handlers) Totals(w http.ResponseWriter, r *http.Request) {
+ 	warehouse := r.PathValue("warehouse")
+-	totals, err := h.repo.WarehouseTotals(r.Context(), warehouse)
+-	if err != nil {
+-		http.Error(w, "could not load stock totals", http.StatusInternalServerError)
+-		return
++	totals, ok := totalsCache.get(warehouse, time.Now())
++	if !ok {
++		var err error
++		totals, err = h.repo.WarehouseTotals(r.Context(), warehouse)
++		if err != nil {
++			http.Error(w, "could not load stock totals", http.StatusInternalServerError)
++			return
++		}
++		totalsCache.put(warehouse, totals, time.Now())
+ 	}
+ 	w.Header().Set("Content-Type", "application/json")
+ 	_ = json.NewEncoder(w).Encode(totals)

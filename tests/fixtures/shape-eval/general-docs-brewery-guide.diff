@@ -1,0 +1,83 @@
+diff --git a/README.md b/README.md
+index 63fa0f7e..a6932c6a 100644
+--- a/README.md
++++ b/README.md
+@@ -9,9 +9,11 @@ cargo run --release -- --days 90
+ ```
+ 
+ The simulation prints one line per day with the cash balance and the batches in the cellar.
++If you are new to the simulation, start with [Batches and stages](docs/batches.md).
+ 
+ ## Documentation
+ 
++- [Batches and stages](docs/batches.md): how a batch moves from mash to bottle, and how to tune a recipe.
+ - [Recipes](docs/recipes.md): the recipe file format.
+ - [Market](docs/market.md): how prices and demand move.
+ 
+diff --git a/docs/batches.md b/docs/batches.md
+new file mode 100644
+index 00000000..54004815
+--- /dev/null
++++ b/docs/batches.md
+@@ -0,0 +1,61 @@
++# Batches and stages
++
++A batch is one brew of one recipe. It moves through four stages, and it can spoil at the end.
++
++```
++Mashed -> Fermenting -> Conditioning -> Ready -> (Bottled | Spoiled)
++```
++
++## The stages
++
++| Stage | What happens | Length |
++|---|---|---|
++| Mashed | The wort is made. The batch waits for a free fermenter. | Until a fermenter is free |
++| Fermenting | Yeast turns sugar into alcohol. | `ferment_hours` in the recipe |
++| Conditioning | The beer clears and the flavour settles. | `condition_hours` in the recipe |
++| Ready | The batch can be bottled. | Until bottled, or `shelf_hours` |
++
++A ready batch that is not bottled within the recipe's `shelf_hours` spoils. A spoiled batch is lost; its cost stays on
++the books.
++
++## What changes the speed
++
++Fermentation runs at full speed between 18 °C and 22 °C. Outside that range it slows down:
++
++- below 18 °C, each degree takes about 8% off the speed;
++- above 22 °C, each degree takes about 5% off, and the off-flavour score goes up.
++
++Yeast health also counts. Fresh yeast starts at 100. Each reuse takes 15 off, and a batch with yeast health under 40
++ferments at half speed. Buy fresh yeast in the shop screen of the day report, or set `fresh_yeast = true` in a recipe.
++
++## Tuning a recipe
++
++Recipes live in `recipes/*.toml`. The fields that affect the stages are:
++
++```toml
++name = "Harbour Pale"
++ferment_hours = 120
++condition_hours = 72
++shelf_hours = 96
++fresh_yeast = false
++```
++
++A few rules of thumb:
++
++1. Start from the defaults above and run 30 days with `--days 30`.
++2. If batches spoil, raise `shelf_hours` or brew less often. Spoiling is usually a bottling problem, not a recipe one.
++3. If the cellar is always full, shorten `condition_hours` first. Shorter conditioning lowers the quality score a little.
++4. Change one field at a time, and compare the cash balance on the last day.
++
++## Reading the day line
++
++```
++day 12  cash 4,210  cellar 3/4  [Harbour Pale: Conditioning 40h] [Dock Stout: Ready]
++```
++
++The hours after a stage are the hours left in it. A batch shown as `Ready` has no hours: it waits for bottling.
++
++## See also
++
++- [Recipes](recipes.md) for every field in a recipe file.
++- [Market](market.md) for how the price of a bottled batch is set.

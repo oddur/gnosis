@@ -1,0 +1,124 @@
+diff --git a/billing/reminders.py b/billing/reminders.py
+new file mode 100644
+index 00000000..7f7f557d
+--- /dev/null
++++ b/billing/reminders.py
+@@ -0,0 +1,46 @@
++"""Reminders for unpaid invoices, one email per customer."""
++
++from dataclasses import dataclass, field
++from datetime import date, timedelta
++from decimal import Decimal
++
++from billing.db import Database
++
++OVERDUE_AFTER = timedelta(days=7)
++
++
++@dataclass
++class ReminderBatch:
++    customer_id: int
++    email: str
++    numbers: list[str] = field(default_factory=list)
++    total: Decimal = Decimal("0")
++
++    @property
++    def total_display(self) -> str:
++        return f"{self.total:.2f}"
++
++
++def overdue_invoices(db: Database, today: date) -> list[ReminderBatch]:
++    """Open invoices that became seven days overdue today, grouped by customer.
++
++    The task runs daily, so each invoice is reminded once. Customers are ordered by id,
++    invoices by number."""
++    rows = db.fetch_all(
++        """
++        SELECT i.number, i.amount_due, c.id AS customer_id, c.billing_email
++          FROM invoices i JOIN customers c ON c.id = i.customer_id
++         WHERE i.status = 'open' AND i.due_on = %s
++         ORDER BY c.id, i.number
++        """,
++        (today - OVERDUE_AFTER,),
++    )
++    batches: dict[int, ReminderBatch] = {}
++    for row in rows:
++        batch = batches.get(row["customer_id"])
++        if batch is None:
++            batch = ReminderBatch(row["customer_id"], row["billing_email"])
++            batches[row["customer_id"]] = batch
++        batch.numbers.append(row["number"])
++        batch.total += row["amount_due"]
++    return list(batches.values())
+diff --git a/billing/tasks.py b/billing/tasks.py
+index 42a9ed78..1af9eca2 100644
+--- a/billing/tasks.py
++++ b/billing/tasks.py
+@@ -2,6 +2,8 @@ from datetime import date
+ 
+ from billing.db import Database
+ from billing.invoices import issue_monthly_invoices
++from billing.mail import send_template
++from billing.reminders import overdue_invoices
+ from billing.scheduler import daily
+ 
+ 
+@@ -9,3 +11,13 @@ from billing.scheduler import daily
+ def monthly_invoices(db: Database, today: date) -> None:
+     if today.day == 1:
+         issue_monthly_invoices(db, today)
++
++
++@daily(hour=9)
++def overdue_reminders(db: Database, today: date) -> None:
++    for batch in overdue_invoices(db, today):
++        send_template(
++            "invoice-overdue",
++            to=batch.email,
++            context={"invoices": batch.numbers, "total": batch.total_display},
++        )
+diff --git a/billing/templates/invoice-overdue.txt b/billing/templates/invoice-overdue.txt
+new file mode 100644
+index 00000000..4cd76fef
+--- /dev/null
++++ b/billing/templates/invoice-overdue.txt
+@@ -0,0 +1,9 @@
++Hello,
++
++These invoices are now seven days past their due date:
++
++{% for number in invoices %}- {{ number }}
++{% endfor %}
++Total due: {{ total }}
++
++If you have already paid, please ignore this message.
+diff --git a/tests/test_reminders.py b/tests/test_reminders.py
+new file mode 100644
+index 00000000..828cfd97
+--- /dev/null
++++ b/tests/test_reminders.py
+@@ -0,0 +1,24 @@
++from datetime import date
++from decimal import Decimal
++
++from billing.reminders import overdue_invoices
++
++
++def test_groups_invoices_that_became_overdue_today(db, make_customer, make_invoice):
++    alder = make_customer(billing_email="ap@example.com")
++    birch = make_customer(billing_email="accounts@example.com")
++    make_invoice(alder, number="INV-0102", amount_due=Decimal("40.00"), due_on=date(2026, 3, 3))
++    make_invoice(alder, number="INV-0107", amount_due=Decimal("12.50"), due_on=date(2026, 3, 3))
++    make_invoice(birch, number="INV-0110", amount_due=Decimal("9.99"), due_on=date(2026, 3, 3), status="paid")
++    make_invoice(birch, number="INV-0111", amount_due=Decimal("5.00"), due_on=date(2026, 3, 4))
++
++    batches = overdue_invoices(db, date(2026, 3, 10))
++
++    assert len(batches) == 1
++    assert batches[0].email == "ap@example.com"
++    assert batches[0].numbers == ["INV-0102", "INV-0107"]
++    assert batches[0].total_display == "52.50"
++
++
++def test_nothing_due_means_no_batches(db):
++    assert overdue_invoices(db, date(2026, 3, 10)) == []

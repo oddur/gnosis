@@ -1,0 +1,49 @@
+diff --git a/src/billing/coupons.test.ts b/src/billing/coupons.test.ts
+index ffaf2554..7ee648dc 100644
+--- a/src/billing/coupons.test.ts
++++ b/src/billing/coupons.test.ts
+@@ -20,6 +20,10 @@ describe('lookupCoupon', () => {
+     expect(await lookupCoupon(storeOf(coupon()), 'SPRING10', NOW)).toEqual({ ok: true, coupon: coupon() });
+   });
+ 
++  it('finds a coupon typed in lower case with a trailing space', async () => {
++    expect(await lookupCoupon(storeOf(coupon()), 'spring10 ', NOW)).toEqual({ ok: true, coupon: coupon() });
++  });
++
+   it('refuses an expired coupon', async () => {
+     const expired = coupon({ expiresAt: new Date('2026-02-28T00:00:00Z') });
+     expect(await lookupCoupon(storeOf(expired), 'SPRING10', NOW)).toEqual({ ok: false, reason: 'expired' });
+diff --git a/src/billing/coupons.ts b/src/billing/coupons.ts
+index c0b98cc1..9dd6dfb1 100644
+--- a/src/billing/coupons.ts
++++ b/src/billing/coupons.ts
+@@ -6,18 +6,18 @@ export interface CouponStore {
+ 
+ export type CouponResult = { ok: true; coupon: Coupon } | { ok: false; reason: 'unknown' | 'expired' | 'used-up' };
+ 
++const normalizeCode = (code: string) => code.trim().toUpperCase();
++
++const isExpired = (coupon: Coupon, now: Date) => coupon.expiresAt !== null && coupon.expiresAt.getTime() <= now.getTime();
++
++const isUsedUp = (coupon: Coupon) => coupon.maxUses !== null && coupon.uses >= coupon.maxUses;
++
+ /** Finds the coupon a customer typed at checkout and checks that it can still be used. */
+ export async function lookupCoupon(store: CouponStore, typed: string, now: Date): Promise<CouponResult> {
+-  const coupons = await store.all();
+-  let found: Coupon | undefined;
+-  for (let i = 0; i < coupons.length; i++) {
+-    if (coupons[i].code === typed) {
+-      found = coupons[i];
+-      break;
+-    }
+-  }
+-  if (found === undefined) return { ok: false, reason: 'unknown' };
+-  if (found.expiresAt !== null && found.expiresAt.getTime() <= now.getTime()) return { ok: false, reason: 'expired' };
+-  if (found.maxUses !== null && found.uses >= found.maxUses) return { ok: false, reason: 'used-up' };
++  const code = normalizeCode(typed);
++  const found = (await store.all()).find((coupon) => normalizeCode(coupon.code) === code);
++  if (!found) return { ok: false, reason: 'unknown' };
++  if (isExpired(found, now)) return { ok: false, reason: 'expired' };
++  if (isUsedUp(found)) return { ok: false, reason: 'used-up' };
+   return { ok: true, coupon: found };
+ }

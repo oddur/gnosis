@@ -39,6 +39,11 @@ export interface ShapeEvalCase {
   /** One line on why the labels are right, for whoever audits them. */
   why?: string;
   kind?: ShapeEvalKind;
+  /**
+   * The case has no extras, and a second shape whose entry test passes only in a minor way must not be added. The
+   * report counts these cases' unexpected extras separately, as extras precision.
+   */
+  noExtras?: boolean;
 }
 
 /** Reads and checks a set file. Throws with the case's number when a case is not valid. */
@@ -66,6 +71,8 @@ export function loadShapeEvalSet(file = DEFAULT_SET): ShapeEvalCase[] {
     const acceptable = item.acceptablePrimary ?? [];
     if (!Array.isArray(acceptable) || !acceptable.every(isShapeChoice) || acceptable.includes(item.expectedPrimary))
       throw new Error(`${where}: "acceptablePrimary" must list other shapes or "general"`);
+    if (item.noExtras !== undefined && (item.noExtras !== true || extras.length))
+      throw new Error(`${where}: "noExtras" is true, and only on a case with no "expectedExtras"`);
     if (item.kind !== undefined && !SHAPE_EVAL_KINDS.includes(item.kind)) throw new Error(`${where}: "kind" must be ${SHAPE_EVAL_KINDS.join(', ')}`);
     return {
       ...item,
@@ -82,6 +89,8 @@ export interface ShapeEvalResult {
   expectedPrimary: ShapeChoice;
   expectedExtras: ExplanationShape[];
   acceptablePrimary?: ShapeChoice[];
+  /** A no-extras case (`ShapeEvalCase.noExtras`): its unexpected extras are also reported on their own. */
+  noExtras?: boolean;
   /** Undefined when the planner call failed. */
   detected?: ShapeInfo;
   error?: string;
@@ -90,7 +99,8 @@ export interface ShapeEvalResult {
 /**
  * The hits and confusions: primary accuracy, a confusion table (expected → detected) and extras found or missed. A
  * primary from the case's `acceptablePrimary` counts as right, is marked OK, and is not a confusion. Its extras are then
- * scored against the expected primary and extras, less the detected primary.
+ * scored against the expected primary and extras, less the detected primary. No-extras cases get their own line: how
+ * many came back with no unexpected extra, and which extras were added.
  */
 export function scoreShapeEval(results: readonly ShapeEvalResult[]): string {
   const lines: string[] = [];
@@ -101,6 +111,9 @@ export function scoreShapeEval(results: readonly ShapeEvalResult[]): string {
   let extraHits = 0,
     extraMissed = 0,
     extraWrong = 0;
+  let noExtrasDone = 0,
+    noExtrasClean = 0;
+  const noExtrasAdded = new Map<string, number>();
   for (const result of results) {
     if (!result.detected) {
       lines.push(`ERROR  ${result.name}: ${result.error ?? 'no answer'}`);
@@ -121,7 +134,13 @@ export function scoreShapeEval(results: readonly ShapeEvalResult[]): string {
       : result.expectedExtras;
     extraHits += extras.filter((extra) => expectedExtras.includes(extra)).length;
     extraMissed += expectedExtras.filter((extra) => !(extras as ShapeChoice[]).includes(extra)).length;
-    extraWrong += extras.filter((extra) => !expectedExtras.includes(extra)).length;
+    const unexpected = extras.filter((extra) => !expectedExtras.includes(extra));
+    extraWrong += unexpected.length;
+    if (result.noExtras) {
+      noExtrasDone++;
+      if (!unexpected.length) noExtrasClean++;
+      for (const extra of unexpected) noExtrasAdded.set(extra, (noExtrasAdded.get(extra) ?? 0) + 1);
+    }
     const reason = result.detected.primary ? result.detected.reasons[result.detected.primary] : undefined;
     lines.push(
       `${exact ? 'HIT  ' : alternative ? 'OK   ' : 'MISS '}  ${result.name}: expected ${result.expectedPrimary}${result.expectedExtras.length ? ` + ${result.expectedExtras.join(', ')}` : ''}, detected ${primary}${extras.length ? ` + ${extras.join(', ')}` : ''}${reason ? ` (${reason})` : ''}`
@@ -132,6 +151,12 @@ export function scoreShapeEval(results: readonly ShapeEvalResult[]): string {
     `Primary: ${hits} of ${done.length} right${acceptable ? `, ${acceptable} of them an acceptable alternative` : ''}${results.length > done.length ? ` (${results.length - done.length} failed)` : ''}.`
   );
   lines.push(`Extras: ${extraHits} found, ${extraMissed} missed, ${extraWrong} not expected.`);
+  if (noExtrasDone) {
+    const added = [...noExtrasAdded].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([shape, count]) => `${shape} ${count}`);
+    lines.push(
+      `Extras precision (no-extras cases): ${noExtrasClean} of ${noExtrasDone} with no unexpected extra${added.length ? `; added: ${added.join(', ')}` : ''}.`
+    );
+  }
   if (confusions.size) {
     lines.push('Confusions (expected → detected):');
     for (const [pair, count] of [...confusions].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) lines.push(`  ${pair}: ${count}`);

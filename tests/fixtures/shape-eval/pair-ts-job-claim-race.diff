@@ -1,0 +1,61 @@
+diff --git a/src/jobs/queue.ts b/src/jobs/queue.ts
+index e39ead43..f941e571 100644
+--- a/src/jobs/queue.ts
++++ b/src/jobs/queue.ts
+@@ -27,6 +27,20 @@ const toJob = (row: JobRow): Job => ({
+   claimedBy: row.claimed_by,
+ });
+ 
++// One statement, so two workers cannot read the same queued row and both mark it running. SKIP LOCKED lets a second
++// worker take the next job instead of waiting for the first worker's transaction.
++const CLAIM_SQL = `
++  UPDATE jobs
++     SET status = 'running', claimed_by = $1, attempts = attempts + 1
++   WHERE id = (
++     SELECT id FROM jobs
++      WHERE status = 'queued'
++      ORDER BY id
++      FOR UPDATE SKIP LOCKED
++      LIMIT 1
++   )
++  RETURNING *`;
++
+ export class JobQueue {
+   constructor(private readonly pool: Pool) {}
+ 
+@@ -40,16 +54,8 @@ export class JobQueue {
+ 
+   /** Takes the oldest queued job for this worker, or returns null when there is none. */
+   async claim(workerId: string): Promise<Job | null> {
+-    const { rows } = await this.pool.query<JobRow>(
+-      `SELECT * FROM jobs WHERE status = 'queued' ORDER BY id LIMIT 1`
+-    );
+-    if (!rows.length) return null;
+-    const job = rows[0];
+-    await this.pool.query(
+-      `UPDATE jobs SET status = 'running', claimed_by = $2, attempts = attempts + 1 WHERE id = $1`,
+-      [job.id, workerId]
+-    );
+-    return toJob({ ...job, status: 'running', claimed_by: workerId, attempts: job.attempts + 1 });
++    const { rows } = await this.pool.query<JobRow>(CLAIM_SQL, [workerId]);
++    return rows.length ? toJob(rows[0]) : null;
+   }
+ 
+   async complete(id: number): Promise<void> {
+diff --git a/test/jobs/queue.test.ts b/test/jobs/queue.test.ts
+index e977e0a2..eedd018b 100644
+--- a/test/jobs/queue.test.ts
++++ b/test/jobs/queue.test.ts
+@@ -21,4 +21,12 @@ describe('JobQueue', () => {
+   it('returns null when nothing is queued', async () => {
+     expect(await queue.claim('worker-a')).toBeNull();
+   });
++
++  it('never gives the same job to two workers that claim at once', async () => {
++    const ids = await Promise.all(Array.from({ length: 20 }, (_, i) => queue.enqueue('restock-report', { i })));
++    const claims = await Promise.all(Array.from({ length: 30 }, (_, i) => queue.claim(`worker-${i}`)));
++    const claimed = claims.filter((job) => job !== null).map((job) => job!.id);
++    expect(new Set(claimed).size).toBe(claimed.length);
++    expect(claimed.sort((a, b) => a - b)).toEqual(ids.sort((a, b) => a - b));
++  });
+ });
