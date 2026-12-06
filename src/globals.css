@@ -6786,7 +6786,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .file-category-file { display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:24px; padding:2px 4px; border-radius:var(--radius-sm); color:var(--foreground); font-size:var(--type-caption); text-align:left; }
 .file-category-path { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 /* The sidebar's checks are one compact link into the Checks tab (#690): the shared tally, its icon in the tally's
-   tone, at full ink. The evidence line below it leaves out its own checks summary, at every width: checks show once. */
+   tone, at full ink. Beside the timeline the evidence line below it leaves out its own checks summary; in the narrow
+   strip the link gives way to that summary, which says the same tally (lib/review-evidence.ts) and also opens Checks:
+   checks show once at every width. */
 .checks-link { display:flex; align-items:center; gap:6px; width:100%; min-width:0; min-height:28px; padding:2px 4px; margin-inline:-4px; border-radius:var(--radius-sm); color:var(--foreground); font-size:var(--type-control); font-variant-numeric:tabular-nums; text-align:left; }
 .checks-link > span { min-width:0; }
 .checks-link > svg { flex:none; }
@@ -6798,13 +6800,14 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .checks-link[data-tone=warning] > svg:first-child { color:var(--color-warning); }
 .checks-link[data-tone=danger] > svg:first-child { color:var(--color-danger); }
 .checks-link[data-tone=neutral] > svg:first-child { color:var(--muted-foreground); }
-.conversation-sidebar .checks-link ~ .review-evidence .review-evidence-summary > :first-child { display:none; }
+@container (min-width:1101px) { .conversation-sidebar .checks-link ~ .review-evidence .review-evidence-summary > :first-child { display:none; } }
 .pr-base-freshness { flex-basis:100%; color:var(--muted-foreground); font-size:var(--type-caption); }
 @media (prefers-reduced-motion: reduce) { .file-category-chevron { transition:none; } }
 /* The narrow strip (≤1100px) sits above the timeline, and the description must still start in view. The stack rail and
    the files fold to one short line each, which opens them; folded, they go to the end of the strip at their own width,
-   where they share a row (often the last row's spare room). The base line stays beside the timeline only; the checks
-   link shows in both. Beside the timeline the toggles are hidden and everything shows. */
+   where they share a row (often the last row's spare room). The checks link and the base line stay beside the
+   timeline only: the strip keeps the evidence line's checks summary, the same tally. Beside the timeline the toggles
+   are hidden and everything shows. */
 .sidebar-strip-toggle { display:none; }
 .sidebar-strip-toggle[aria-expanded=true] .file-category-chevron { transform:rotate(90deg); }
 .sidebar-strip-detail { color:var(--muted-foreground); font-weight:400; font-variant-numeric:tabular-nums; }
@@ -6815,7 +6818,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
   .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) > :not(.sidebar-strip-toggle) { display:none; }
   .conversation-sidebar .file-categories > h2, .conversation-sidebar .stack-rail-heading > :is(h2, .stack-rail-count) { display:none; }
   .conversation-sidebar :is(.stack-rail, .file-categories):not([data-open]) { order:1; flex:0 1 auto; }
-  .conversation-sidebar .pr-base-freshness { display:none; }
+  .conversation-sidebar :is(.checks-link, .pr-base-freshness) { display:none; }
 }
 /* The description reads at prose size, always whole. */
 .feedback-description-card .pr-markdown { font-size:var(--type-prose); }

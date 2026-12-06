@@ -36,7 +36,7 @@ const terms = [
   ],
   [
     'Explanation',
-    'Detailed and on demand: an AI walkthrough in sections, each beside its code. You generate one from the Explanation tab. It never submits a review to GitHub.',
+    'Detailed and on demand: an AI walkthrough in sections, each beside its code. You generate one from the Explanation tab. Starting one does not submit a review to GitHub.',
   ],
   [
     'Conversation',

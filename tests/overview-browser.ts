@@ -240,9 +240,9 @@ void app.whenReady().then(async () => {
     softOk(all.length <= 1, `${label}: ages line up across sections: ${JSON.stringify(edges)}`);
   };
   // Action buttons carry an icon by type: a write (Merge, Rerun failed, Nudge, Close PR, Snooze) has its icon, an
-  // action that only opens (Review, Re-review, Reply, Open, Open #N) has none.
+  // action that only opens (Review, Re-review, Reply, Fix, Open, Open #N) has none.
   const WRITES = ['Merge', 'Rerun failed', 'Remind', 'Close PR', 'Snooze'];
-  const OPENS = ['Review', 'Re-review', 'Reply', 'Open'];
+  const OPENS = ['Review', 'Re-review', 'Reply', 'Fix', 'Open'];
   const buttonIcons = async () => {
     const buttons = await js<{ label: string; icons: string[] }[]>(`[...document.querySelectorAll('${P} .morning-actions button')].filter(b=>!b.classList.contains('entry-menu-trigger')).map(b=>({label:(b.textContent.trim() || b.getAttribute('aria-label') || '').replace(/ #\\d+$/,''),icons:[...b.querySelectorAll('svg')].map(s=>[...s.classList].find(c=>c.startsWith('lucide-')) ?? '')}))`);
     const byType = new Map<string, Set<string>>();
@@ -933,7 +933,7 @@ void app.whenReady().then(async () => {
     await wait(`getComputedStyle(document.querySelector('${P} .overview')).display !== 'none' && !!document.querySelector('${P} [data-overview-row]')`);
     soft(await briefing(), '7 updated PRs (6 in one stack) are waiting on your review. 10 PRs can merge without review, 14 have failing checks, 4 have conflicts, and 1 needs to move. 7 PRs need a decision.');
     soft((await texts('next')).map((text) => text.split(' | ')[0]), ['#377', '#37286', '#35391', '#36100', '#36999'], 'Next up: the re-reviews, then fixes');
-    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Re-review', 'Re-review', 'Open', 'Rerun', 'Rerun'], 'no merge nobody reviewed is a row');
+    soft(await js(`[...document.querySelectorAll('${section('next')} [data-quick-action]')].map(b=>b.textContent)`), ['Re-review', 'Re-review', 'Fix', 'Rerun', 'Rerun'], 'no merge nobody reviewed is a row');
     soft(await js(`document.querySelector('${section('next')} [data-overview-more-unreviewed]')?.textContent`), '10 ready to merge without review');
     soft(await js(`document.querySelector('${section('you')} .morning-empty')?.textContent`), 'Shown in Next up: #377 and #37286’s stack (6 PRs).');
     // Each briefing number links to the rows it counts, and equals them: the PRs those rows list, or the quiet line's number.

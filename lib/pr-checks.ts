@@ -173,9 +173,12 @@ export function checkTallyText(tally: CheckTally): string {
     .filter(Boolean)
     .join(' · ');
 }
-/** The tally's tone: failing first, then running; only a passed check makes it green. */
+/**
+ * The tally's tone: failing first, then running. Green only when every check that counts passed (fail closed, #690):
+ * a check the tally cannot place, such as a state GitHub added later, leaves it neutral, never green.
+ */
 export const checkTallyTone = (tally: CheckTally): 'danger' | 'warning' | 'success' | 'neutral' =>
-  tally.failing ? 'danger' : tally.running ? 'warning' : tally.counted && tally.passed ? 'success' : 'neutral';
+  tally.failing ? 'danger' : tally.running ? 'warning' : tally.counted > 0 && tally.passed === tally.counted ? 'success' : 'neutral';
 
 export function orderedChecks(checks: PrCheck[], filter: CheckFilter) {
   const rank = { attention: 0, running: 1, passed: 2, skipped: 3 };

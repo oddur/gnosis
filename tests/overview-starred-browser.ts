@@ -141,9 +141,10 @@ void app.whenReady().then(async () => {
     ]);
     // Actions, in Next up's words.
     assert.deepEqual(await js(`[...document.querySelectorAll('${section('starred')} .morning-rows > .morning-row [data-quick-action], ${section('starred')} .morning-stack-head [data-quick-action]')].map(b=>b.textContent.trim())`), ['Review', 'Rerun', 'Merge', 'Remind']);
-    // A starred PR waiting on lena can be reminded from Starred: A opens the confirmation, and the row then says so.
+    // A starred PR waiting on lena can be reminded from Starred: R opens the confirmation, as in Triage (A never
+    // reminds, #690), and the row then says so.
     await js(`document.querySelector('${P} [data-overview-row="starred|${url('klang/cli', 341)}"]').focus()`);
-    await key('a');
+    await key('r');
     await wait(`document.querySelector('[data-overview-dialog="nudge"] h2')?.textContent === 'Remind lena?'`);
     await js(`document.querySelector('[data-overview-dialog="nudge"] [data-overview-confirm]').click()`);
     await wait(`!document.querySelector('[data-overview-dialog="nudge"]')`);

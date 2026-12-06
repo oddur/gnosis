@@ -45,7 +45,9 @@ async function clickIn(c: SceneContext, scope: string, text: string) {
 async function openPr(c: SceneContext, title = 'Fix reconnect') {
   await queue(c);
   await selectRow(c, title);
-  await c.step('click text:Open PR');
+  // The drawer's Open PR: byText falls back to a prefix match, which the header's Open PR by URL would win.
+  await c.until("!!document.querySelector('.briefing-panel .briefing-actions button')", 'the drawer');
+  await clickIn(c, '.briefing-panel .briefing-actions button', 'Open PR');
   await c.step('wait [data-workspace-active=true] .pr-overview-tabs');
 }
 

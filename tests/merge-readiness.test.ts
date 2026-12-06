@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FAILING_CHECKS_DETAIL, mergeReadiness, readinessDetails, subjectReadiness } from '../lib/merge-readiness';
-import { QUEUE_SIGNALS_TTL, checkSignals, type QueueSignals } from '../lib/queue-signals';
+import { QUEUE_SIGNALS_TTL, checkSignals, rollupCounts, type QueueSignals } from '../lib/queue-signals';
 import { checkTallyText, checkTallyTone, tallyChecks, tallyRollup, type PrCheck, type PrChecks } from '../lib/pr-checks';
 import type { ReviewMember, ReviewSubject } from '../lib/workbench';
 
@@ -420,4 +420,17 @@ void test('unknown merge status never shows as ready (#690)', () => {
     assert.equal(readiness.ready, false);
     assert.notEqual(readiness.tone, 'success');
   }
+});
+
+void test('a status still expected is running, and only every counted check passing is green (#690)', () => {
+  // GitHub's rollup: four passed, one required status expected and not reported yet.
+  const counts = rollupCounts([{ state: 'SUCCESS', count: 4 }, { state: 'EXPECTED', count: 1 }]);
+  assert.deepEqual(counts, { failed: 0, running: 1, skipped: 0, passed: 4, awaitingApproval: 0 });
+  const tally = tallyRollup({ ...counts, total: 5 });
+  assert.equal(checkTallyText(tally), '4 of 5 passed · 1 running');
+  assert.equal(checkTallyTone(tally), 'warning', 'Never green while a status is expected');
+  // A state the tally cannot place leaves it neutral, never green.
+  const unplaced = tallyRollup({ passed: 4, failed: 0, running: 0, skipped: 0, total: 5 });
+  assert.equal(checkTallyTone(unplaced), 'neutral');
+  assert.equal(checkTallyTone(tallyRollup({ passed: 4, failed: 0, running: 0, skipped: 1, total: 5 })), 'success', 'Skipped and neutral checks do not count against green');
 });

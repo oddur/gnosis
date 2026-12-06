@@ -255,7 +255,8 @@ void app.whenReady().then(async () => {
     // PR sections: the content below the shared header starts at one position, and section toolbars share one height and inset.
     await mouse(named('.queue-row-main', 'Fix reconnect'));
     await wait("!!document.querySelector('.briefing-panel')");
-    await mouse(named('button', 'Open PR'));
+    // The drawer's Open PR, never the queue header's Open PR by URL (named() matches a prefix).
+    await mouse(named('.briefing-actions button', 'Open PR'));
     await wait("!!document.querySelector('.pr-overview-tabs')");
     await titlebarPass('pr', history);
     const tabNames = await js<string[]>(`[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].map(e=>e.textContent.trim())`);
@@ -358,7 +359,8 @@ void app.whenReady().then(async () => {
     await js(`(()=>{const api=window.electronAPI;const gate=window.__layoutGate={open:false,pending:[]};gate.running=0;for(const name of ['getPrChanges','getPrCommits','getReviewThreads','getPrChecks']){const read=api[name].bind(api);const run=(...args)=>{gate.running++;return read(...args).finally(()=>gate.running--)};api[name]=(...args)=>gate.open?run(...args):new Promise((resolve,reject)=>gate.pending.push(()=>run(...args).then(resolve,reject)))}})()`);
     await mouse(named('.queue-row-main', 'Reduce allocations'));
     await wait("!!document.querySelector('.briefing-panel')");
-    await mouse(named('button', 'Open PR'));
+    // The drawer's Open PR, never the queue header's Open PR by URL (named() matches a prefix).
+    await mouse(named('.briefing-actions button', 'Open PR'));
     await wait("!!document.querySelector('.pr-overview-tabs')");
     // Read once it has stopped moving.
     const layoutOf = () =>
