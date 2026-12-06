@@ -108,6 +108,22 @@ in the diagnostics export (Settings › Diagnostics) as `explanationShapeOverrid
 - Options: `--set <file>`, `--provider claude|codex`, `--model <id>`, `--effort <level>`.
 - The default set is `tests/fixtures/shape-eval.json`, with its diffs in `tests/fixtures/shape-eval/`.
 
+### Compare a change to the context
+
+To see whether a change to what the planner or the writers read (such as #397's public API block or #399's whole
+definitions) makes detection better or worse, run the eval on both versions with the same model:
+
+1. On `main`: `npm run eval:shapes -- --yes > before.txt`.
+2. On the branch: `npm run eval:shapes -- --yes > after.txt`.
+3. Compare the hits and the confusions at the end of each file. One run is noisy: run each side two or three times and
+   compare the totals.
+
+`npm run eval:context-size` measures the size side with no model calls. It builds each case's planner and writer context
+with and without #397 and #399, and prints the characters (and tokens, at 4 characters each) per case and in total.
+The cases are diffs only, so their files are rebuilt from the hunks, with blank lines between them: a real PR saves more.
+`npm run eval:context-size -- --commits 40` measures this repository's last 40 commits with their real files instead.
+`--show <case>` prints one case's contexts, before and after.
+
 ### The shipped set
 
 The set has 40 synthetic cases. Every diff, title and description was written for the set. The cases are modelled on

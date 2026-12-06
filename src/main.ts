@@ -202,6 +202,7 @@ import { buildExplanationSource, refineExplanationText } from '../lib/review-ref
 import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../lib/context-builder';
 import { completeOutline, explanationPublicApi, outlineFiles, readExplanationOutlines, type ExplanationOutline } from '../lib/explanation-outlines';
 import { normalizePublicApi } from '../lib/public-api';
+import { prAffectedSymbols } from '../lib/explanation-context';
 import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview } from '../lib/agent';
 import { buildArchive, parseArchive } from '../lib/review-archive';
 import { normalizeFileSummaries } from '../lib/file-summaries';
@@ -3442,6 +3443,8 @@ async function runBackgroundGeneration(
     signal.throwIfAborted();
     const publicApi = explanationPublicApi(indexedHunks, outlines);
     const publicApiChanged = publicApi.filter((file) => file.changes.length);
+    // The symbols the PR changes, with the name each links by (#399): writers cite them, and get whole definitions.
+    const affectedSymbols = prAffectedSymbols(indexedHunks, outlines);
 
     // Full context package only needed for single-shot mode
     let contextPackage = '';
@@ -3607,6 +3610,8 @@ async function runBackgroundGeneration(
                 : undefined,
               focus ? focusFileWindows(ownedHunkIds(topic.hunkIds, owners, idx), focus) : undefined,
               publicApi,
+              outlines,
+              affectedSymbols,
             );
 
             const topicKey = reviewFingerprint(writerCheckpointKey({ topicCtx, topic }, { provider, model, effort }, focus));

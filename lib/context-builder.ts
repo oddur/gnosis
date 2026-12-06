@@ -3,6 +3,18 @@ import type { PrMetadata, ChangedFile, ProjectClaudeContext, TopicPlan } from '.
 import type { IndexedHunk } from './diff-parse';
 import { normalizeDiagramBrief } from './diagram-spec';
 import { publicApiPromptSection, type PublicApiFile } from './public-api';
+import type { ExplanationOutline } from './explanation-outlines';
+import {
+  affectedSymbolsSection,
+  changedDefinitions,
+  fileDefinitionsContext,
+  withCitations,
+  type AffectedSymbol,
+} from './explanation-context';
+
+/** What a file's source block holds when it shows whole definitions (#399). */
+const DEFINITIONS_HEADING =
+  'The whole definitions around this section\'s changed lines (original line numbers; other lines of the file are not shown, and are unchanged or in the diff hunks):';
 
 const CHARS_PER_TOKEN = 4;
 const MAX_TOKENS = 150_000;
@@ -380,7 +392,14 @@ export function buildTopicContext(
     { base: readonly { start: number; end: number; pad?: number }[]; head: readonly { start: number; end: number; pad?: number }[] }
   >,
   /** Public API changes (#397, lib/public-api.ts): the ones in this topic's files are listed for its writer. */
-  publicApi: readonly PublicApiFile[] = []
+  publicApi: readonly PublicApiFile[] = [],
+  /**
+   * Each changed file's definitions on both sides (#399, lib/explanation-outlines.ts): the whole definitions around the
+   * section's changed lines replace the source windows, and the writer gets the exact symbols it changes.
+   */
+  outlines?: ReadonlyMap<string, ExplanationOutline>,
+  /** Every symbol the PR changes, with the name that links to it alone (`prAffectedSymbols`). */
+  symbols: readonly AffectedSymbol[] = []
 ): string {
   const relevantHunks = [...new Set(topic.hunkIds)].map((id) => hunkMap.get(id)).filter((h): h is IndexedHunk => h !== undefined);
 
@@ -457,13 +476,43 @@ Left out of the explanation as noise. Use them only as context, for example an i
     ctx += '</left_out_hunks>';
   }
 
+  // Whole definitions (#399): for each file with an outline, the definitions around the section's changed lines replace
+  // the fixed windows of source. Focused sections keep their own windows. A file without an outline keeps its excerpts.
+  const shownHunks = relevantHunks.filter((hunk) => !shownElsewhere.has(hunk.id));
+  const wholeDefinitions = new Map<string, { before?: string; after?: string }>();
+  const sectionSymbols: AffectedSymbol[] = [];
+  if (outlines && !fileWindows)
+    for (const filePath of affectedFiles) {
+      const outline = outlines.get(filePath);
+      const hunks = shownHunks.filter((hunk) => hunk.filePath === filePath);
+      if (!outline || !hunks.length) continue;
+      // The writer reads each hunk with its wider context: definitions it shows whole are not repeated.
+      const context = fileDefinitionsContext(
+        outline,
+        hunks,
+        hunks.map((hunk) => ({ filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))
+      );
+      if (context) wholeDefinitions.set(filePath, context);
+      for (const symbol of changedDefinitions(outline, hunks)) {
+        const cited = symbols.find((one) => one.path === symbol.path && one.side === symbol.side && one.start === symbol.start && one.end === symbol.end);
+        sectionSymbols.push(cited ?? withCitations([symbol])[0]);
+      }
+    }
+  const affected = affectedSymbolsSection(sectionSymbols);
+  if (affected) ctx += `\n\n${affected}`;
+
   // Scoped file contents — only for affected files
   let hasBeforeContent = false;
   let beforeSection = '\n\n<file_contents_before>\n';
   for (const filePath of affectedFiles) {
     const windows = fileWindows?.get(filePath)?.base;
     if (fileWindows && !windows?.length) continue;
-    if (fileContents[filePath]) {
+    const definitions = wholeDefinitions.get(filePath);
+    if (definitions) {
+      if (definitions.before === undefined) continue;
+      beforeSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions.before}\n  </file>\n`;
+      hasBeforeContent = true;
+    } else if (fileContents[filePath]) {
       beforeSection += `  <file path="${filePath}">\n${
         windows
           ? windowedFileContent(fileContents[filePath], windows)
@@ -484,7 +533,12 @@ Left out of the explanation as noise. Use them only as context, for example an i
   for (const filePath of affectedFiles) {
     const windows = fileWindows?.get(filePath)?.head;
     if (fileWindows && !windows?.length) continue;
-    if (headFileContents[filePath]) {
+    const definitions = wholeDefinitions.get(filePath);
+    if (definitions) {
+      if (definitions.after === undefined) continue;
+      afterSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions.after}\n  </file>\n`;
+      hasAfterContent = true;
+    } else if (headFileContents[filePath]) {
       afterSection += `  <file path="${filePath}">\n${
         windows
           ? windowedFileContent(headFileContents[filePath], windows)
