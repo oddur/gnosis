@@ -82,7 +82,10 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js<string[]>('window.viewSync.requests[0]').then(sorted), sorted([reconnect, allocations]));
     await settle();
     const early = (await js<Read[]>('window.viewSync.reads')).filter((read) => read.refresh).flatMap((read) => read.urls);
-    assert.ok(!early.some((url) => startup.has(url)), `Rows read within 30 s are skipped: ${JSON.stringify(early)}`);
+    if (early.some((url) => startup.has(url)))
+      assert.fail(
+        `Rows read within 30 s are skipped: ${JSON.stringify(early)}\nStartup reads ${JSON.stringify([...startup])}; timeline ${await js<string>('JSON.stringify(window.viewSync.log)')}`
+      );
 
     // Save this section as a view, then go back to the whole queue.
     await click('Save view…');
@@ -108,7 +111,7 @@ void app.whenReady().then(async () => {
     await wait(`window.viewSync.reads.slice(${before.reads}).some(r=>r.refresh&&r.urls.includes(${JSON.stringify(allocations)}))`).catch(() => {});
     await settle();
     const after = (await js<Read[]>('window.viewSync.reads')).slice(before.reads).filter((read) => read.refresh);
-    assert.deepEqual(after, [{ urls: [allocations], refresh: true }], 'One read, for only the stale top row');
+    assert.deepEqual(after, [{ urls: [allocations], refresh: true }], `One read, for only the stale top row; timeline ${await js<string>('JSON.stringify(window.viewSync.log)')}`);
     assert.equal(await js('window.viewSync.requests.length'), before.requests + 1, 'One request per switch');
 
     // ── Hover: resting on the view while another is shown prepares its top rows once; leaving cancels. ──
