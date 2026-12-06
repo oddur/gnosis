@@ -24,7 +24,7 @@ const option = (name: string) => {
 
 /** The case's diff and what the planner reads about it. A PR is read with the GitHub CLI (`gh`). */
 function readCase(item: ShapeEvalCase): { title: string; description: string; diff: string } {
-  if (item.diffPath) return { title: item.title ?? item.diffPath, description: item.description ?? '', diff: fs.readFileSync(item.diffPath, 'utf8') };
+  if (item.diffPath) return { title: item.title ?? item.diffPath, description: item.description ?? '', diff: fs.readFileSync(item.diffPath, 'utf8').replace(/\r\n/g, '\n') };
   const url = item.prUrl ?? '';
   const view = JSON.parse(execFileSync('gh', ['pr', 'view', url, '--json', 'title,body'], { encoding: 'utf8' })) as { title: string; body: string };
   const diff = execFileSync('gh', ['pr', 'diff', url], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });

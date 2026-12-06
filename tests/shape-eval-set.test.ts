@@ -74,7 +74,8 @@ void test('every case in the shape eval set is labelled, unique and has a well-f
     assert.ok(isShapeChoice(item.expectedPrimary), `${id}: a valid primary`);
     assert.ok((item.expectedExtras ?? []).length <= MAX_EXTRA_SHAPES, `${id}: at most ${MAX_EXTRA_SHAPES} extras`);
 
-    const diff = fs.readFileSync(item.diffPath, 'utf8');
+    // Diffs are LF on every checkout (.gitattributes); a CRLF copy would still parse the same.
+    const diff = fs.readFileSync(item.diffPath, 'utf8').replace(/\r\n/g, '\n');
     const changed = checkDiff(diff, id);
     assert.ok(changed >= 10 && changed <= 200, `${id}: 10–200 changed lines, got ${changed}`);
     assert.ok(parseUnifiedDiff(diff).length > 0, `${id}: the planner's parser finds hunks`);
