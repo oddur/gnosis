@@ -1628,8 +1628,9 @@ void app.whenReady().then(async () => {
     await wait(`window.jumpState('src/far.ts').crumbs.length===2`);
     const beforeCancel = await js<number>('Math.round(window.stream().scrollTop)');
     const cancelAt = await js<{ x: number; y: number }>(`window.crumbCenter('src/far.ts','Go to class FarRunner')`);
-    // Three frames into the jump's scroll, a wheel event. timing-ok: input (a reader's wheel mid-scroll)
-    await js(`(()=>{const s=window.stream();s.addEventListener('scroll',()=>{let n=0;const t=()=>{if(++n===3)s.dispatchEvent(new WheelEvent('wheel'));else requestAnimationFrame(t)};requestAnimationFrame(t)},{once:true})})()`);
+    // A wheel event at the jump's first scroll: the scroll has started and cannot have landed. Counting frames instead
+    // let a slow macOS runner (frames of ~80 ms) cover most of the distance before the wheel arrived.
+    await js(`(()=>{const s=window.stream();s.addEventListener('scroll',()=>{window.__wheelAt=Math.round(s.scrollTop);s.dispatchEvent(new WheelEvent('wheel'))},{once:true})})()`);
     sent++;
     win.webContents.sendInputEvent({ type: 'mouseDown', x: cancelAt.x, y: cancelAt.y, button: 'left', clickCount: 1 });
     win.webContents.sendInputEvent({ type: 'mouseUp', x: cancelAt.x, y: cancelAt.y, button: 'left', clickCount: 1 });
@@ -1638,7 +1639,7 @@ void app.whenReady().then(async () => {
     await waitSettled(win.webContents, 'changes-jump');
     const cancelled = await js<number>('Math.round(window.stream().scrollTop)');
     const stillFar = await js<number>(`window.lineTop('src/far.ts','export class FarRunner {')`);
-    console.log('Cancelled jump:', JSON.stringify({ beforeCancel, cancelled, classLine: stillFar }));
+    console.log('Cancelled jump:', JSON.stringify({ beforeCancel, wheelAt: await js<number>('window.__wheelAt'), cancelled, classLine: stillFar }));
     assert.ok(stillFar === null || Math.abs(stillFar - (inWork.bottom ?? 0)) > 50, 'Wheel input stops the scroll before it lands');
     assert.deepEqual(await js(`window.jumped('src/far.ts')`), [], 'A stopped jump does not flash');
     // Reduced motion: the jump lands in one frame.
