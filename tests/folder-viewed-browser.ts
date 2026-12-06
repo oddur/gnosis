@@ -58,7 +58,7 @@ void app.whenReady().then(async () => {
     if (!(await js("!!document.querySelector('.pr-summary-page')"))) {
       await waitForWorkbenchQueue(win.webContents);
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-      await click('Open PR overview');
+      await click('Open PR');
     }
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");

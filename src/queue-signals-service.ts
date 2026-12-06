@@ -9,6 +9,7 @@ import {
   queueSignalsCacheKey,
   checkSignals,
   awaiting,
+  rollupCounts,
   type QueueSignalRequest,
   type QueueSignals,
   type QueueSignalOptions,
@@ -243,6 +244,7 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
           const counts = rollup
             ? [...rollup.contexts.checkRunCountsByState, ...rollup.contexts.statusContextCountsByState]
             : [];
+          const rolled = rollupCounts(counts);
           const newestComment = pr.comments.nodes?.at(-1);
           const newestReview = pr.reviews?.nodes.at(-1);
           const head = pr.commits.nodes.at(0)?.commit;
@@ -305,14 +307,13 @@ export function createQueueSignalsService(now = Date.now, revisionChanged?: (cli
                     ? 'failure'
                     : 'pending',
               total: rollup?.contexts.totalCount ?? 0,
-              failed: counts.filter(c => ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE'].includes(c.state)).reduce((n,c) => n + c.count, 0),
-              running: counts.filter(c => ['PENDING', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED', 'PENDING_DEPLOYMENT'].includes(c.state)).reduce((n,c) => n + c.count, 0),
-              skipped: counts
-                .filter((c) => c.state === 'SKIPPED' || c.state === 'NEUTRAL')
-                .reduce((sum, c) => sum + c.count, 0),
-              passed: counts.filter((c) => c.state === 'SUCCESS').reduce((sum, c) => sum + c.count, 0),
-              // Fork workflow runs held for a maintainer's approval read as ACTION_REQUIRED (#595); still in `failed`.
-              ...awaiting(counts.filter((c) => c.state === 'ACTION_REQUIRED').reduce((sum, c) => sum + c.count, 0)),
+              // EXPECTED statuses count as running (`rollupCounts`). Fork workflow runs held for a maintainer's
+              // approval read as ACTION_REQUIRED (#595); still in `failed`.
+              failed: rolled.failed,
+              running: rolled.running,
+              skipped: rolled.skipped,
+              passed: rolled.passed,
+              ...awaiting(rolled.awaitingApproval),
             },
             ...(pr.authorAssociation ? { authorAssociation: pr.authorAssociation } : {}),
           };

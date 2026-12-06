@@ -68,7 +68,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-summary-page .pr-description')");
     assert.equal(await js('window.generationCalls.length'), 0, 'Opening a summary never generates AI content');
     assert.equal(await js('window.metadataReads'), 0, 'Queued PR descriptions use shared cached metadata');
@@ -228,6 +228,14 @@ void app.whenReady().then(async () => {
     await wait(`!!document.querySelector('${form} .explanation-files-disclosure')`);
     assert.equal(await js("!!document.querySelector('.explanation-setup-dialog')"), false, 'No dialog opens');
     assert.equal(await js(`document.querySelector('${form}').contains(document.activeElement)`), false, 'The form does not take focus');
+    // One Generate explanation leads, with the repository's defaults and a line on what it will use; the choices fold
+    // under Options, closed, and stay one click away (#690).
+    assert.equal(await js(`[...document.querySelectorAll('${form} button')].filter(b=>b.textContent.trim()==='Generate explanation').length`), 1, 'One Generate explanation');
+    assert.equal(await js(`!!(document.querySelector('${form} [data-explanation-quick-start]').compareDocumentPosition(document.querySelector('${form} [data-explanation-options]')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true, 'Generate comes before the options');
+    assert.match(await js<string>(`document.querySelector('${form} [data-explanation-plan]').textContent`), / of \d+ files\./, 'The plan line names the files it will use');
+    assert.equal(await js(`document.querySelector('${form} [data-explanation-options]').open`), false, 'Options start folded');
+    await js(`document.querySelector('${form} [data-explanation-options] summary').click()`);
+    await wait(`document.querySelector('${form} [data-explanation-options]').open && document.querySelector('${form} input[value=educational]').checkVisibility()`);
     const included = `Number(document.querySelector('${form} .explanation-files-disclosure span').textContent.split(' of ')[0])`;
     const before = await js<number>(included);
     await js(`document.querySelector('${form} input[value=educational]').click()`);
@@ -268,20 +276,20 @@ void app.whenReady().then(async () => {
     const started = await js<{ explanationOptions: { style: string; excludeTests: boolean } }>('window.generationCalls[0]');
     assert.equal(started.explanationOptions.style, 'educational', 'The inline form sends the chosen style');
     assert.equal(started.explanationOptions.excludeTests, true, 'The inline form sends the chosen filters');
-    await click('Summary');
+    await click('Conversation');
     assert.equal(await js("!!document.querySelector('.pr-description')"), true, 'Description remains readable while generating');
     await click('Review queue');
     await wait("!!document.querySelector('.queue-list')");
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     assert.match(await js<string>("document.querySelector('.pr-description').textContent"), /No description provided/);
     await click('Review queue');
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack overview');
+    await click('Open stack');
     await wait("document.querySelectorAll('.stack-overview-member').length === 3");
     assert.equal(await js("document.querySelectorAll('.pr-summary-page .pr-details').length"), 0);
     await capture('pr-summary-stack');
@@ -301,14 +309,14 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.explanation-empty')");
     await click('Back to stack');
     await wait("!!document.querySelector('.explanation-reader')");
-    await click('Summary');
+    await click('Conversation');
     // A tab's content shows in the render after the click (PrSummary's deferred tab).
     await wait("document.querySelectorAll('.stack-overview-member').length===3");
     await click('Explanation');
     await wait("!!document.querySelector('.explanation-section')");
     await click('Review queue');
     await wait("!!document.querySelector('.queue-list')");
-    await click('Open PR');
+    await click('Open PR by URL');
     await js(`(()=>{
       const input = document.querySelector('[aria-label="Pull request URL"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'https://github.com/klang/engine/pull/999');

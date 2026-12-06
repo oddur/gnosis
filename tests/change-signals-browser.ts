@@ -59,8 +59,8 @@ void app.whenReady().then(async () => {
     await js(
       `[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Renamed on GitHub after review')).click()`
     );
-    await wait(visibleButton('Open PR overview'));
-    await click('Open PR overview');
+    await wait(visibleButton('Open PR'));
+    await click('Open PR');
     await wait(visibleButton('Changes'));
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");

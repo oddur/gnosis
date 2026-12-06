@@ -83,7 +83,19 @@
       "keys": "a",
       "label": "Overview: run the row's action",
       "source": "components/OverviewPage.tsx",
-      "evidence": "// The row's one action: Merge, Re-review, Reply, Review, Nudge or Close PR."
+      "evidence": "a: (event) => rowAction(event, 'A'),"
+    },
+    {
+      "keys": "r",
+      "label": "Overview: remind the reviewer",
+      "source": "components/OverviewPage.tsx",
+      "evidence": "r: (event) => rowAction(event, 'R'),"
+    },
+    {
+      "keys": "c",
+      "label": "Overview: close the PR, after you confirm",
+      "source": "components/OverviewPage.tsx",
+      "evidence": "c: (event) => rowAction(event, 'C'),"
     },
     {
       "keys": "z",

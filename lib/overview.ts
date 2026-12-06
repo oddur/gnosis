@@ -55,7 +55,7 @@ export const OVERVIEW_LANE_LABEL: Readonly<Record<OverviewLane, string>> = {
 export const OVERVIEW_COUNT_LABEL: Readonly<Record<OverviewLane, string>> = OVERVIEW_LANE_LABEL;
 export const OVERVIEW_EMPTY: Readonly<Record<OverviewLane, string>> = {
   merge: 'Nothing to merge',
-  answer: 'Nothing to answer',
+  answer: 'Nothing to reply to',
   review: 'Nothing to review',
   fix: 'Nothing to fix',
   waiting: 'Nothing waiting on others',
@@ -79,8 +79,8 @@ export const OVERVIEW_STALE_AFTER: Readonly<Record<OverviewLane, { days: number;
 export const OVERVIEW_LONG_MS = 7 * DAY_MS;
 /** A mergeable PR untouched this long is Parked, not Ready. */
 export const OVERVIEW_IDLE_MS = 3 * DAY_MS;
-/** The Parked group under Merge, and why its rows are there. */
-export const OVERVIEW_PARKED_LABEL = 'Parked';
+/** Merges set aside (`parked`), in plain words: the group's name, and why its rows are there. */
+export const OVERVIEW_PARKED_LABEL = 'Mergeable, idle or unapproved';
 export const OVERVIEW_PARKED_HINT = 'mergeable, not approved or idle over 3 days';
 /**
  * The label on a row past its lane's limit. Waiting on others asks whether to remind someone; in the other lanes the
@@ -652,11 +652,11 @@ export function overviewModel(input: OverviewInput): OverviewModel {
 
 /**
  * What follows a lane heading's count, when it matters: the reason most rows share (which they then leave out), long
- * waits and parked merges. "Fix 18 · 16 checks failed · 15 over a week", "Merge 4 · 12 parked".
+ * waits and parked merges. "Fix 18 · 16 checks failed · 15 over a week", "Merge 4 · 12 idle or unapproved".
  */
 export function overviewLaneSummary(state: Pick<OverviewLaneState, 'parked' | 'overWeek' | 'dominant'>): string[] {
   const dominant = state.dominant ? `${state.dominant.count} ${OVERVIEW_REASON_LABEL[state.dominant.reason].toLowerCase()}` : '';
-  return [dominant, state.overWeek ? `${state.overWeek} over a week` : '', state.parked.length ? `${state.parked.length} parked` : ''].filter(Boolean);
+  return [dominant, state.overWeek ? `${state.overWeek} over a week` : '', state.parked.length ? `${state.parked.length} idle or unapproved` : ''].filter(Boolean);
 }
 
 /** "Merge 2 · Answer 3 · Review 6 · Fix 1 · Waiting 4". */
@@ -753,7 +753,7 @@ export interface OverviewTile {
   count: number;
   /** The oldest `OVERVIEW_TILE_LIMIT` rows: the ones that have waited longest. */
   rows: OverviewRow[];
-  /** The lane heading's summary (`overviewLaneSummary`): "15 checks failed", "15 over a week", "12 parked". */
+  /** The lane heading's summary (`overviewLaneSummary`): "15 checks failed", "15 over a week", "12 idle or unapproved". */
   summary: string[];
 }
 
@@ -842,8 +842,9 @@ export function overviewBriefing(model: Pick<OverviewModel, 'lanes' | 'counts'>)
 }
 
 /**
- * Where each PR sits in the queue's Action grouping (`groupBy: 'action'`): the Overview's lanes in the Overview's
- * order, Merge split into Ready (Merge) and Parked, and Other for PRs in no lane. A PR in two lanes, such as changes
+ * Where each PR sits in the queue's Action grouping (`groupBy: 'action'`), in the bucket names (DESIGN.md, One
+ * vocabulary): To reply, To review, Ready to merge, To fix, Waiting on others, then merges set aside ("Mergeable, idle
+ * or unapproved") and "No action needed" for PRs in no lane. A PR in two lanes, such as changes
  * requested and failing checks, goes to the first.
  */
 export type OverviewActionGroup = 'answer' | 'review' | 'merge' | 'fix' | 'waiting' | 'parked' | 'other';
@@ -854,8 +855,8 @@ export const OVERVIEW_ACTION_GROUP_LABEL: Readonly<Record<OverviewActionGroup, s
   merge: OVERVIEW_LANE_LABEL.merge,
   fix: OVERVIEW_LANE_LABEL.fix,
   waiting: 'Waiting on others',
-  parked: 'Parked',
-  other: 'Other',
+  parked: OVERVIEW_PARKED_LABEL,
+  other: 'No action needed',
 };
 export const isOverviewActionGroup = (value: unknown): value is OverviewActionGroup => OVERVIEW_ACTION_GROUPS.includes(value as OverviewActionGroup);
 const groupRank = (group: OverviewActionGroup) => OVERVIEW_ACTION_GROUPS.indexOf(group);

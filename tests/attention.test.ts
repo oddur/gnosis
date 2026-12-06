@@ -64,15 +64,16 @@ void test('each kind comes from its source fields, one row per PR', () => {
     [
       [1, ['review-requested']],
       [2, ['updated-since-review']],
+      [8, ['explanation-ready']],
+      [6, ['replies']],
       [3, ['changes-requested']],
       [4, ['checks-failed']],
       [5, ['conflicts']],
-      [6, ['replies']],
       [7, ['ready-to-merge']],
-      [8, ['explanation-ready']],
     ]
   );
-  assert.deepEqual(result.map((row) => row.group), ['review', 'review', 'fix', 'fix', 'fix', 'fix', 'ready', 'ready']);
+  // The buckets every surface names: To review (an explanation to read is review work), To reply, To fix, Ready to merge.
+  assert.deepEqual(result.map((row) => row.group), ['review', 'review', 'review', 'reply', 'fix', 'fix', 'fix', 'ready']);
 });
 
 void test('the target for every kind', () => {

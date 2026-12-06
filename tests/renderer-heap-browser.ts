@@ -310,8 +310,8 @@ void app.whenReady().then(async () => {
           await waitSettled(win.webContents, 'diff-stream');
         }
       }
-      await press(prTab('Summary'));
-      await wait(`${prTab('Summary')}?.getAttribute('aria-selected')==='true'`);
+      await press(prTab('Conversation'));
+      await wait(`${prTab('Conversation')}?.getAttribute('aria-selected')==='true'`);
       // Back in the queue, step over the next rows so their PRs are predicted as neighbours.
       await toQueue();
       await search('Heap PR');

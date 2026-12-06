@@ -59,7 +59,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Updated through background sync')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");
     await wait("[...window.syncFixture.subscriptions.values()].some(s=>s.kind==='metadata')");

@@ -46,7 +46,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     await click('Changes');
     await wait("!!document.querySelector('.review-image-diff')");
@@ -101,7 +101,7 @@ void app.whenReady().then(async () => {
     );
     assert.equal(await js('window.inspection.peekChanges(window.nextRevision).metadata.headSha'), 'new-prepared-head');
     // Visited tabs stay mounted, so returning keeps the displayed revision and offers the update.
-    await click('Summary');
+    await click('Conversation');
     await click('Changes');
     await wait("[...document.querySelectorAll('.changes-notice')].some(e=>e.textContent.includes('New commits are available'))");
     assert.equal(
@@ -139,7 +139,7 @@ void app.whenReady().then(async () => {
     );
     await waitSettled(win.webContents, 'queue-shown');
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Document worker lifecycle')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     await wait("window.predictReads.some(r=>r.name==='file'&&r.mode==='pr-tab:changes') && window.__gnosisPredict.idle()").catch(async (error: unknown) => {
       throw new Error(`${String(error)} ${JSON.stringify(await js("({reads:window.predictReads,wanted:window.__gnosisPredict.wanted(),records:window.__gnosisPredict.records(),visible:document.visibilityState,online:navigator.onLine,focus:document.hasFocus(),off:window.electronAPI.predictOff===true})"))}`);
@@ -239,8 +239,8 @@ void app.whenReady().then(async () => {
     );
     assert.equal(await js("!!document.querySelector('.briefing-panel .loading-indicator')"), false, 'Status opens without a loading state');
     assert.ok((await js<string[]>('window.liveReads')).includes('status'), 'GitHub had not answered');
-    await click('Open PR overview');
-    await click('Summary');
+    await click('Open PR');
+    await click('Conversation');
     // GitHub reads never answer here, so the comment can only come from the saved copy.
     await wait("document.body.innerText.includes('Preloaded discussion is ready.')");
 
@@ -272,7 +272,7 @@ void app.whenReady().then(async () => {
       );
       await waitSettled(win.webContents, 'queue-shown');
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).click()");
-      await click('Open PR overview');
+      await click('Open PR');
       await wait("!!document.querySelector('.pr-description')");
       await wait("window.predictReads.some(r=>r.name==='changes'&&r.mode==='pr-tab:changes') && window.committed.length>0 && window.__gnosisPredict.wanted().some(k=>k.startsWith('open:')&&k.includes('#a')&&!k.includes('#a0')) && window.__gnosisPredict.idle()");
       // Idle: every wanted resource for the open PR has run, so the reads below are complete.

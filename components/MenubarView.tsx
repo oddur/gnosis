@@ -471,7 +471,7 @@ export function MenubarView({ state, api, now: fixedNow }: { state: MenubarState
               {state.tasks.length > 0 && (
                 <section className="menubar-group" aria-labelledby="menubar-group-progress">
                   <h2 id="menubar-group-progress" className="menubar-group-label">
-                    <span>In progress</span>
+                    <span>Running tasks</span>
                     <span className="menubar-group-count">{state.tasks.length}</span>
                   </h2>
                   <ul className="menubar-rows">

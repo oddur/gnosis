@@ -194,12 +194,6 @@ function persistCollapsedGroups(value: Record<string, string[]>) {
   try { localStorage.setItem(QUEUE_COLLAPSED_GROUPS_KEY, JSON.stringify(value)); } catch { /* the session keeps it */ }
   return value;
 }
-const labels = {
-  starred: 'Starred',
-  updated: 'Changed since explanation',
-  requested: 'To review',
-  other: 'Other',
-};
 /**
  * The Review queue's views (#690): the lists that were sidebar entries of their own (Review requests, Needs my response,
  * Updated PRs) are views of the one queue, chosen above its rows. Their routes, deep links, saved tabs and command
@@ -1723,7 +1717,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {
             id: 'context:review',
             icon: workspaceSections.explanation.icon,
-            label: `Generate AI review · ${commandItem.subject.title}`,
+            label: `Generate explanation… · ${commandItem.subject.title}`,
             group: 'Uses your selected model · tracked in Activity',
             perform: async () => {
               await start(
@@ -2551,7 +2545,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
               </button>
               <Button size="sm" onClick={() => setShowUrl((v) => !v)}>
-                Open PR <ArrowRight size={14} />
+                Open PR by URL <ArrowRight size={14} />
               </Button>
             </div>
           </div>
@@ -2574,7 +2568,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 />
               </label>
               <Button size="sm" disabled={openingPr || !url.trim()} type="submit">
-                {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open PR overview'}
+                {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open this PR'}
               </Button>
               <button
                 type="button"
@@ -2801,13 +2795,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               ) : items.length ? (
                   <VirtualReviewQueue
                     items={orderedItems}
-                    grouped={filters.sort.key === 'priority'}
                     groups={queueLayout.grouping}
-                    sections={queueLayout.sections}
                     onToggleGroup={toggleGroup}
                     reveal={revealGroup}
-                    starredFirst={filters.sort.starredFirst}
-                    labels={labels}
                     selected={selected}
                     scrollElement={queueScrollElement}
                     onVisibleItemsChange={updateVisibleQueueIds}
@@ -2896,7 +2886,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </div>
                 <div className="briefing-actions">
                     <Button size="sm" onClick={() => activate(selectedItem)}>
-                    {selectedItem.subject.kind === 'stack' ? 'Open stack overview' : 'Open PR overview'}
+                    {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
                     <ArrowRight size={14} />
                   </Button>
                     {selectedItem.review?.status === 'completed' && (

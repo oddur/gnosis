@@ -26,21 +26,21 @@ The page has these sections:
 
 - **Starred**: the PRs and stacks that you starred. This section shows only when you starred something.
 - **Next up**: up to five things to do. People who wait on you come first, then approved merges, then fixes. Its **Triage** button shows how many steps are open in Triage, and opens it.
-- **Waiting on you**: the people who wait for your review or your reply.
+- **Waiting on you**: the people who wait for your review or your reply. These are your **To review** and **To reply** PRs, grouped by person.
 - **Waiting on others**: your PRs, grouped by the person or the check that blocks them.
 - **To decide**: your PRs that fail, have no approval, or did not change for more than a week.
 
-Each row has one action, for example **Merge**, **Review**, **Re-review**, **Reply** or **Open**. In **Waiting on others**, **Remind** asks a reviewer for a review again. In **To decide**, **Close PR** closes a PR without a merge. **Remind** and **Close PR** open a confirmation before Gnosis writes to GitHub.
+Each row has one action, and it is the verb of the row's bucket: **Review** or **Re-review** (To review), **Reply** (To reply), **Fix** (To fix), **Merge** (Ready to merge), **Remind** (Waiting on others) and **Close PR** (To decide). In **Waiting on others**, **Remind** asks a reviewer for a review again. In **To decide**, **Close PR** closes a PR without a merge. **Remind** and **Close PR** open a confirmation before Gnosis writes to GitHub.
 
-To move through the rows, press <Kbd keys="j" /> and <Kbd keys="k" />. Press <Kbd keys="a" /> to do the row's action, and <Kbd keys="z" /> to snooze the row.
+To move through the rows, press <Kbd keys="j" /> and <Kbd keys="k" />. Press <Kbd keys="a" /> to do the row's action, <Kbd keys="r" /> to remind a reviewer, <Kbd keys="c" /> to close a PR in To decide, and <Kbd keys="z" /> to snooze the row. A letter does the same thing here and in Triage, so <Kbd keys="a" /> never closes a PR.
 
 ## Triage
 
-Triage goes through what needs you, one PR at a time. It is the place to start. Select **Triage** at the top of the sidebar, press <Kbd keys="g t" />, or select **Triage** in the Overview's Next up. The sidebar shows how many steps are still open in Next up and More to do. The Overview and Triage tabs show the same number. The page shows that number, and how many steps you did today.
+Triage goes through what needs you, one PR at a time. It is the place to start. Select **Triage** at the top of the sidebar, press <Kbd keys="g t" />, or select **Triage** in the Overview's Next up. The sidebar shows how many steps are still open in Next up and the buckets below it. The Overview and Triage tabs show the same number. The page shows that number, and how many steps you did today.
 
 The page has two parts:
 
-- **The list**: the steps, in three groups. **Next up** is the Overview's Next up. **More to do** has the approved merges and the failing checks to rerun that Next up had no room for. **To decide** has the PRs that need a decision. It shows its first five, and **Show all** shows the rest for the day. A stack is one step. Each line shows the PR's title, its repository and number, the kind of step, and a mark for what you did.
+- **The list**: the steps, in groups. **Next up** is the Overview's Next up. The work Next up had no room for follows under its bucket: **Ready to merge** for approved merges, **To fix** for failing checks to rerun, and **To reply** or **To review** when there are more of those. **To decide** has the PRs that need a decision. It shows its first five, and **Show all** shows the rest for the day. A stack is one step. Each line shows the PR's title, its repository and number, the kind of step, and a mark for what you did.
 - **The card**: the selected step. Its top line shows the lines added and removed and, when Gnosis has the PR's file list, the files by kind of work, for example "44 implementation files · 7 test files · 2 build files". It shows the PR's briefing, its checks, what is new since you last looked, and what blocks the merge, each with the action that clears it. The card's main button does the step's next action, for example **Merge**, **Approve**, **Reply** or **Review the update**.
 
 When you finish a step, the selection moves to the next open step. A step that you merged, reviewed, skipped, snoozed or muted stays in the list with its mark until the next morning, at the same time as a **Tomorrow morning** snooze ends. A step that needs you after Gnosis has read every PR's status shows at the bottom of the list, under **New**. Your marks and your place in the list stay when you restart Gnosis, and every window shows the same list.
@@ -49,7 +49,7 @@ When you finish a step, the selection moves to the next open step. A step that y
 | --- | --- |
 | <Kbd keys="j" /> <Kbd keys="k" /> | Select the next or previous step. <Kbd keys="↓" /> <Kbd keys="↑" /> and <Kbd keys="→" /> <Kbd keys="←" /> do the same. |
 | <Kbd keys="Enter" /> | Do the card's main action |
-| <Kbd keys="o" /> | Open the PR's Summary |
+| <Kbd keys="o" /> | Open the PR on its Conversation tab (**Open PR**) |
 | <Kbd keys="d" /> | Open the PR's Changes, for a full review |
 | <Kbd keys="a" /> | Approve |
 | <Kbd keys="x" /> | Request changes |
@@ -86,7 +86,7 @@ Select a PR to see its briefing beside the list. Press <Kbd keys="Enter" /> to o
 1. Open the filters from the queue toolbar.
 2. Filter by read state, involvement, repository, author, target branch, draft state, dates, labels, PR or stack, explanation state, briefing state, or merge conflicts.
 3. Open the sort menu and choose an order, for example **Priority**, **Last updated**, **Change size** or **Unread first**. **Starred first** keeps your starred PRs at the top.
-4. Open **Group by** and choose **None**, **Action** or **Repository**.
+4. Open **Group by** and choose **None** (one list, without headings), **Action** (the buckets: To reply, To review, Ready to merge, To fix, Waiting on others, then the rest) or **Repository**.
 
 Press <Kbd keys="/" /> to search the queue.
 

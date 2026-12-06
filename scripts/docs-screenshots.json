@@ -86,12 +86,12 @@
     {
       "name": "pr-summary",
       "page": "pr-page",
-      "title": "The PR Summary tab: description, timeline, readiness",
+      "title": "The PR Conversation tab: description, timeline, readiness",
       "fixture": "workbench.html?pr-summary&checks",
       "suite": "tests/pr-changes-browser.ts",
       "scene": "prSummary",
       "ready": "[data-workspace-active=true] .pr-description",
-      "note": "Select Fix reconnect, then Open PR overview."
+      "note": "Select Fix reconnect, then Open PR."
     },
     {
       "name": "pr-changes-split",

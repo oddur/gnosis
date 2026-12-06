@@ -3,6 +3,7 @@ import { QUEUE_SIGNALS_TTL, type QueueSignals } from './queue-signals';
 import type { ReviewMember, ReviewSubject } from './workbench';
 import { hasMergeConflicts } from './merge-conflicts';
 import { FINE_GRAINED_WORKFLOW_NOTE, WORKFLOW_PERMISSION_LABEL, fineGrainedWorkflowNote, lacksOrgRead, lacksWorkflow } from './github-access';
+import { failingChecksLine, type PrChecks } from './pr-checks';
 
 export interface MergeReadiness {
   label: string;
@@ -44,8 +45,18 @@ const MERGE_ALLOWED = ['CLEAN', 'UNSTABLE', 'HAS_HOOKS'];
 export const readinessLabel = (readiness: MergeReadiness, staleLabel = 'Out of date') =>
   `${readiness.label}${readiness.stale && readiness.label !== 'Readiness out of date' ? ` · ${staleLabel}` : ''}`;
 
-/** The detail for failing checks; Summary names them instead once their checks are read (components/PrReadiness.tsx). */
+/** The detail for failing checks while Gnosis has not read them; once read, `readinessDetails` names them instead. */
 export const FAILING_CHECKS_DETAIL = 'Some checks are failing. Open GitHub to see which checks are required for merging.';
+
+/**
+ * The verdict's reasons as the header's popover and the Conversation band both show them (#690): once the head's
+ * checks are read, "Open GitHub to see which checks are required" gives way to the failing checks by name, required
+ * ones first ("Failing: Tests / macOS (required) and lint."). Unread checks keep the generic sentence: fail closed.
+ */
+export function readinessDetails(readiness: Pick<MergeReadiness, 'details'>, checks: PrChecks | undefined, headSha: string): string[] {
+  const failing = failingChecksLine(checks, headSha);
+  return readiness.details.map((detail) => (detail === FAILING_CHECKS_DETAIL && failing ? failing : detail));
+}
 
 /** GitHub evaluates merge policy. Counts of approvals or passing checks cannot replace that decision. */
 export function mergeReadiness(

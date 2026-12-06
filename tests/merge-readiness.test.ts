@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeReadiness, subjectReadiness } from '../lib/merge-readiness';
-import { QUEUE_SIGNALS_TTL, type QueueSignals } from '../lib/queue-signals';
+import { FAILING_CHECKS_DETAIL, mergeReadiness, readinessDetails, subjectReadiness } from '../lib/merge-readiness';
+import { QUEUE_SIGNALS_TTL, checkSignals, rollupCounts, type QueueSignals } from '../lib/queue-signals';
+import { checkTallyText, checkTallyTone, tallyChecks, tallyRollup, type PrCheck, type PrChecks } from '../lib/pr-checks';
 import type { ReviewMember, ReviewSubject } from '../lib/workbench';
 
 const now = 1_000_000;
@@ -378,4 +379,58 @@ void test('behind the base: optional when GitHub allows the merge, otherwise sho
   for (const mergeState of ['CLEAN', 'UNSTABLE', 'HAS_HOOKS'])
     assert.ok(mergeReadiness(member, signals({ mergeState, behindBy: 77 }), now).details.includes('Behind feature/base by 77 commits; updating is optional for merging.'), mergeState);
   assert.ok(mergeReadiness(member, signals({ mergeState: 'BLOCKED', behindBy: 1 }), now).details.includes('Behind feature/base by 1 commit. GitHub hasn’t said whether it must be updated.'));
+});
+
+void test('one checks model: the Checks list, its badge, the popover and the sidebar link count alike (#690)', () => {
+  const check = (id: string, status: string, conclusion: string | null, required: boolean | null = null) =>
+    ({ id, name: id, status, conclusion, required, kind: 'check', provider: 'GitHub Actions', databaseId: 1, startedAt: null, completedAt: null }) as PrCheck;
+  // PR #150 of the fixture: six checks, one of them neutral.
+  const list = [
+    check('Tests / macOS', 'completed', 'failure', true),
+    check('TypeScript', 'completed', 'failure', true),
+    check('Buildkite / integration', 'completed', 'error'),
+    check('Build / Linux', 'in_progress', null, true),
+    check('Lint', 'completed', 'success'),
+    check('Deploy preview', 'completed', 'neutral'),
+  ];
+  const tally = tallyChecks(list);
+  assert.deepEqual(tally, { total: 6, counted: 5, passed: 1, failing: 3, running: 1, skipped: 1 });
+  assert.equal(checkTallyText(tally), '1 of 5 passed · 3 failing · 1 running · 1 skipped or neutral');
+  // The status read's rollup of the same checks says the same, before the list is read.
+  assert.deepEqual(tallyRollup(checkSignals(list)), tally);
+  assert.equal(checkTallyTone(tally), 'danger');
+  // Fail closed: only skipped or neutral checks pass nothing, so the line is never green; none reported says so.
+  const neutral = tallyChecks([check('Deploy preview', 'completed', 'neutral')]);
+  assert.equal(checkTallyText(neutral), 'No checks counted · 1 skipped or neutral');
+  assert.equal(checkTallyTone(neutral), 'neutral');
+  assert.equal(checkTallyText(tallyChecks([])), 'No checks reported');
+  // Once the head's checks are read, the reasons name the failing ones, required first, instead of deferring to GitHub.
+  const failing = mergeReadiness(member, { ...signals({ mergeState: 'BLOCKED' }), checks: checkSignals(list) }, now);
+  const read: PrChecks = { url: member.url, headSha: member.headSha, checkedAt: now, checks: list };
+  assert.ok(failing.details.includes(FAILING_CHECKS_DETAIL));
+  const named = readinessDetails(failing, read, member.headSha);
+  assert.ok(!named.includes(FAILING_CHECKS_DETAIL), 'Listed checks replace "Open GitHub to see which checks are required"');
+  assert.ok(named.includes('Failing: Tests / macOS (required), TypeScript (required) and Buildkite / integration.'));
+  // Checks read for another head are not this PR's: the generic sentence stays.
+  assert.deepEqual(readinessDetails(failing, { ...read, headSha: 'old' }, member.headSha), failing.details);
+});
+
+void test('unknown merge status never shows as ready (#690)', () => {
+  for (const readiness of [mergeReadiness(member, undefined, now), mergeReadiness(member, signals({ mergeState: 'UNKNOWN', mergeable: 'UNKNOWN' }), now)]) {
+    assert.equal(readiness.ready, false);
+    assert.notEqual(readiness.tone, 'success');
+  }
+});
+
+void test('a status still expected is running, and only every counted check passing is green (#690)', () => {
+  // GitHub's rollup: four passed, one required status expected and not reported yet.
+  const counts = rollupCounts([{ state: 'SUCCESS', count: 4 }, { state: 'EXPECTED', count: 1 }]);
+  assert.deepEqual(counts, { failed: 0, running: 1, skipped: 0, passed: 4, awaitingApproval: 0 });
+  const tally = tallyRollup({ ...counts, total: 5 });
+  assert.equal(checkTallyText(tally), '4 of 5 passed · 1 running');
+  assert.equal(checkTallyTone(tally), 'warning', 'Never green while a status is expected');
+  // A state the tally cannot place leaves it neutral, never green.
+  const unplaced = tallyRollup({ passed: 4, failed: 0, running: 0, skipped: 0, total: 5 });
+  assert.equal(checkTallyTone(unplaced), 'neutral');
+  assert.equal(checkTallyTone(tallyRollup({ passed: 4, failed: 0, running: 0, skipped: 1, total: 5 })), 'success', 'Skipped and neutral checks do not count against green');
 });

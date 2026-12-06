@@ -19,21 +19,24 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 
 ## Generate an explanation
 
-1. Open the PR's **Explanation** tab. When the PR has no explanation, the tab shows the options. You can also select **Generate explanation** in the PR's menu. This opens the options in a dialog. To start explanations for more than one PR, select the PRs in the queue and use the selection menu.
-2. Choose a style:
+1. Open the PR's **Explanation** tab. When the PR has no explanation, the tab shows one **Generate explanation** button, with a line that says what it will use: the style, the model and effort, how many files, and that it runs on your AI tool and shows in Activity. An explanation does not use the daily briefing limit.
+2. To start with your repository's defaults, select **Generate explanation**.
+3. To change the defaults first, open **Options** under the button. Choose a style:
    - **Concise**: the main changes, their purpose, and the important code.
    - **In Depth**: also how the parts work together, edge cases and tradeoffs.
    - **Educational**: the ideas and the reasons behind the change.
    - **Custom**: write your own instructions.
-3. Set the other options. See [Options](#options).
-4. Select **Generate explanation**.
+
+   Set the other options. See [Options](#options). Then select **Generate explanation**.
+
+You can also select **Generate explanation** in the PR's menu, or **Generate explanation…** in <Kbd keys="⌘ K" />. These open the options in a dialog. To start explanations for more than one PR, select the PRs in the queue and use the selection menu.
 
 Gnosis shows the progress. You can read other PRs while you wait.
 
 <DocShot
   name="explanation-options"
-  alt="The Generate explanation dialog. It shows the four styles, the model picker, the Exclude from the explanation checkboxes, the Reduce noise switch, and the Focused sections checkbox, which is selected."
-  caption="Generate explanation: style, noise, focused sections and model."
+  alt="The Generate explanation dialog. It shows the four styles, the model picker, the Exclude from the explanation checkboxes, the Reduce noise switch, and the Split large changes by section checkbox, which is selected."
+  caption="Generate explanation: style, noise, split sections and model."
 />
 
 ### Options
@@ -41,7 +44,7 @@ Gnosis shows the progress. You can read other PRs while you wait.
 - **Exclude from the explanation**: leave out **Generated files** or **Test files**, or single files. The model can still read excluded files as context.
 - **Reduce noise**: **Off** explains every hunk. **Conservative** leaves out imports, formatting, comments and other clear noise. **Aggressive** also leaves out small edits that are not part of the main change. Changes still shows the left-out code.
 - **Model and reasoning effort**: choose the provider, the model and the effort for this explanation. Claude has Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5. Codex has GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra and GPT-6 Luna. Higher effort can take longer. Regenerate uses the same model. If the chosen tool is not installed, generation stops. Gnosis never switches to the other tool.
-- **Focused sections**: see [Focused sections](#focused-sections).
+- **Split large changes by section**: see [Split large changes by section](#split-large-changes-by-section).
 
 Set the defaults for each repository in <Setting name="Explanations" section="Repositories" />. The model comes from this explanation's choice, then the repository default, then <Setting name="Explanation model" section="Review" />.
 
@@ -85,9 +88,9 @@ The notes show in the explanation's diffs and in **Changes**, in the same place.
 
 When you update an explanation, a symbol whose code did not change keeps its note. Gnosis writes new notes only for the symbols that changed. Explanations made before this change keep their old notes below a line of code until you update them.
 
-## Focused sections
+## Split large changes by section
 
-A large hunk can hold code for more than one section. With **Focused sections**, each section shows only the parts of the hunk that it explains. A labelled gap marks the code that the section leaves out.
+A large hunk can hold code for more than one section. With **Split large changes by section**, each section shows only the parts of the hunk that it explains. A labelled gap marks the code that the section leaves out.
 
 <DocShot
   name="explanation-focused"
@@ -101,7 +104,7 @@ A large hunk can hold code for more than one section. With **Focused sections**,
 - **Section viewed** marks the section's parts of its files seen. A file becomes Viewed when all of its parts are seen.
 - Changes still shows every line.
 
-Focused sections need <Setting name="Parallel review" section="Review" />. Turn the option on in **Generate explanation**, or as a repository default.
+This option needs <Setting name="Write sections in parallel" section="Review" />. Turn the option on in **Generate explanation**, or as a repository default.
 
 ## Diagrams and interactive explanations
 

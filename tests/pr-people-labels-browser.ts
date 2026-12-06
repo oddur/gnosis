@@ -385,7 +385,7 @@ void app.whenReady().then(async () => {
     const labelsOpened = await opens('labels');
     const accessReads = await js<number>('window.prPeopleFixture.record.access');
     await toTab('Changes');
-    await toTab('Summary');
+    await toTab('Conversation');
     // Coming back reads access again, in the effects that would replay the command: once that read is made, they ran.
     await wait(`window.prPeopleFixture.record.access>${accessReads}`);
     assert.equal(await opens('labels'), labelsOpened, 'The handled command is not replayed');
@@ -438,7 +438,7 @@ void app.whenReady().then(async () => {
     await key('Enter');
     await wait("!document.querySelector('.global-command-dialog')");
     await toTab('Changes');
-    await toTab('Summary');
+    await toTab('Conversation');
     await wait(`!!${section('labels')}`);
     await settle();
     await wait("document.querySelector('.pr-people-popup')?.dataset.field==='labels'");

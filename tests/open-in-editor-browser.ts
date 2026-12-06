@@ -43,8 +43,8 @@ void app.whenReady().then(async () => {
       window.electronAPI.getReviewThreads=async()=>({headSha:'fixture-head',baseSha:'fixture-base',threads:[{id:'t-editor',path:'src/worker.ts',line:36,startLine:null,diffSide:'RIGHT',isResolved:false,isOutdated:false,viewerCanResolve:true,viewerCanUnresolve:false,comments:[{id:'c-editor',body:'Rename this value.',author:{login:'sam'},createdAt:'2026-11-19T10:00:00Z',url:'https://github.com/klang/engine/pull/150#discussion_r1',viewerCanUpdate:false,viewerCanDelete:false}]}]});
       window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))]`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR overview')");
-    await click('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')");
+    await click('Open PR');
     await wait("[...document.querySelectorAll('[role=tab],button')].some(b=>b.textContent.trim()==='Changes'&&b.checkVisibility())");
     await click('Changes');
     // The diff stream is virtualized: on a shorter window (Windows CI) a later file is not mounted until it is opened.

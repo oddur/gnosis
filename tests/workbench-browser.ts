@@ -576,14 +576,14 @@ void app.whenReady().then(async () => {
     await js(
       "void (window.electronAPI.checkCliInstalled = () => Promise.resolve({installed:true,resolvedPath:'/fixture/claude'}))"
     );
-    await click('Open PR');
+    await click('Open PR by URL');
     await wait('!!document.querySelector(\'[aria-label="Pull request URL"]\')');
     await js(`(() => {
       const input = document.querySelector('[aria-label="Pull request URL"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'https://github.com/klang/engine/pull/120');
       input.dispatchEvent(new Event('input', {bubbles:true}));
     })()`);
-    await click('Open PR overview');
+    await click('Open this PR');
     await wait("!!document.querySelector('.pr-summary-page')");
     await js("(()=>{const tab=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(tab => tab.textContent === 'Explanation');tab.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));tab.click()})()");
     await wait("!!document.querySelector('.explanation-empty')");
@@ -906,10 +906,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.queue-views [data-queue-view=requested]')?.getAttribute('aria-pressed')==='true'");
     await navigate('Stacks');
     await wait("document.querySelectorAll('.queue-item').length === 3");
-    assert.deepEqual(
-      await js("Array.from(document.querySelectorAll('.queue-section-title')).map(h=>h.childNodes[0].textContent)"),
-      ['Changed since explanation', 'To review', 'Other']
-    );
+    // Group by None is one flat list in sort order: no section headings (#690).
+    assert.equal(await js("document.querySelectorAll('.queue-section-title').length"), 0);
     assert.equal(await js("document.body.textContent.includes('Other PRs depend on this')"), false);
     await wait("window.electronAPI.workbenchQueue().then(q=>q.filters.kind==='stack' && q.filters.attention==='all')");
     await capture('stacks-light');

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
@@ -8,7 +8,9 @@ import { SearchableSelect } from './SearchableSelect';
 import { FileTypeIcon } from './FileTypeIcon';
 import { ExplanationPreferencesFields } from './ExplanationPreferencesFields';
 import {
+  EXPLANATION_STYLES,
   explanationExclusion,
+  explanationModel,
   toggleFileOverrides,
   type ExplanationFile,
   type ExplanationOptions,
@@ -16,6 +18,8 @@ import {
   type ExplanationSetupUpdate,
 } from '../lib/explanation-options';
 import { fileExtension } from '../lib/file-kinds';
+import { PROVIDERS } from '../lib/models';
+import { effortLabels } from '../lib/effort';
 import type { GenerateReviewRequest } from '../lib/types';
 
 function FileCheckbox({
@@ -285,6 +289,9 @@ export function ExplanationSetupForm({
   // Local work lists its files at once: what is sent is the point of the dialog (docs/local-work.md, item 7).
   const local = requests.length === 1 ? requests[0].localWork : undefined;
   const [expanded, setExpanded] = useState(!!local);
+  // Inline, on the empty Explanation tab, the choices fold under Options (#690): one Generate explanation leads, with
+  // the repository's defaults. Local work opens them, because choosing the files is the point there.
+  const [optionsOpen, setOptionsOpen] = useState(!!local);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const started = useRef(new Set<number>());
@@ -419,6 +426,56 @@ export function ExplanationSetupForm({
     if (!failures.length) onDone?.();
     else setError(failures.join('\n'));
   }
+  const footer = (
+    <div className="explanation-setup-footer">
+      {/* Inline, the page already names the repository. */}
+      {(!inline || completed > 0) && (
+        <span>
+          {completed > 0
+            ? `${completed} of ${requests.length} started`
+            : setup?.repository.replace(/^local:/, '')}
+        </span>
+      )}
+      {onCancel && (
+        <Button variant="outline" disabled={busy} onClick={() => onCancel(started.current.size > 0)}>
+          Cancel
+        </Button>
+      )}
+      <Button disabled={busy || invalid} onClick={() => void generate()}>
+        {busy
+          ? 'Starting…'
+          : completed
+            ? 'Retry remaining'
+            : local
+              ? local.update
+                ? 'Update explanation'
+                : 'Explain'
+              : requests.length > 1
+                ? `Generate ${requests.length} explanations`
+                : 'Generate explanation'}
+      </Button>
+    </div>
+  );
+  // What Generate explanation will use, in one line under it: the style, the model and effort, the files, and where
+  // the work shows. An explanation does not count against the daily briefing limit (Help, "Daily briefing limit").
+  const plan = (() => {
+    if (!setup || !options) return '';
+    const { provider, model, effort } = explanationModel(options, requests[selected] ?? requests[0]);
+    const name = (PROVIDERS[provider].models as readonly { id: string; label: string }[]).find((m) => m.id === model)?.label ?? model;
+    const style = EXPLANATION_STYLES.find((value) => value.value === options.style)?.label ?? options.style;
+    const included = setup.files.filter((file) => !explanationExclusion(file, options)).length;
+    return `${style} · ${PROVIDERS[provider].label} · ${name}, ${effortLabels[effort].toLowerCase()} effort · ${included.toLocaleString()} of ${setup.files.length.toLocaleString()} files. Runs on your AI tool and shows in Activity; it does not use the daily briefing limit.`;
+  })();
+  // Inline, the choices sit under one Options disclosure; in the dialog they show as before.
+  const Options = inline ? 'details' : Fragment;
+  const optionsProps = inline
+    ? {
+        className: 'explanation-options',
+        open: optionsOpen,
+        onToggle: (event: SyntheticEvent<HTMLDetailsElement>) => setOptionsOpen(event.currentTarget.open),
+        'data-explanation-options': '',
+      }
+    : {};
   return (
     <>
       {heading?.(setup?.title)}
@@ -435,6 +492,12 @@ export function ExplanationSetupForm({
         )
       ) : (
         <>
+          {inline && (
+            <div className="explanation-quick-start" data-explanation-quick-start>
+              {footer}
+              {plan && <p className="explanation-setup-plan" data-explanation-plan>{plan}</p>}
+            </div>
+          )}
           <div className="explanation-setup-body">
             {requests.length > 1 && (
               <div className="explanation-bulk-options">
@@ -470,6 +533,9 @@ export function ExplanationSetupForm({
                     Using this explanation’s previous choices. New files follow these filters.
                   </p>
                 )}
+                <PrivacyFiles files={setup.files} options={options} onChange={change} />
+                <Options {...optionsProps}>
+                {inline && <summary><ChevronRight size={14} aria-hidden="true" className="explanation-options-chevron" />Options<span>Style, model, files and what to leave out</span></summary>}
                 <fieldset disabled={requests.length > 1 && useDefaults}>
                   <ExplanationPreferencesFields
                     value={options}
@@ -484,7 +550,6 @@ export function ExplanationSetupForm({
                     stack.
                   </p>
                 )}
-                <PrivacyFiles files={setup.files} options={options} onChange={change} />
                 <button
                   type="button"
                   className="explanation-files-disclosure"
@@ -570,11 +635,6 @@ export function ExplanationSetupForm({
                     </p>
                   </div>
                 )}
-                {invalid && (
-                  <p role="status" className="explanation-setup-note">
-                    Include at least one file per explanation and add instructions for Custom style.
-                  </p>
-                )}
                 <label className="explanation-remember">
                   <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
                   Remember for {requests.length > 1 ? 'these repositories' : 'this repository'}
@@ -585,6 +645,12 @@ export function ExplanationSetupForm({
                     explanation.
                   </p>
                 )}
+                </Options>
+                {invalid && (
+                  <p role="status" className="explanation-setup-note">
+                    Include at least one file per explanation and add instructions for Custom style.
+                  </p>
+                )}
               </fieldset>
             )}
             {error && (
@@ -593,34 +659,7 @@ export function ExplanationSetupForm({
               </p>
             )}
           </div>
-          <div className="explanation-setup-footer">
-            {/* Inline, the page already names the repository. */}
-            {(!inline || completed > 0) && (
-              <span>
-                {completed > 0
-                  ? `${completed} of ${requests.length} started`
-                  : setup?.repository.replace(/^local:/, '')}
-              </span>
-            )}
-            {onCancel && (
-              <Button variant="outline" disabled={busy} onClick={() => onCancel(started.current.size > 0)}>
-                Cancel
-              </Button>
-            )}
-            <Button disabled={busy || invalid} onClick={() => void generate()}>
-              {busy
-                ? 'Starting…'
-                : completed
-                  ? 'Retry remaining'
-                  : local
-                    ? local.update
-                      ? 'Update explanation'
-                      : 'Explain'
-                    : requests.length > 1
-                      ? `Generate ${requests.length} explanations`
-                      : 'Generate explanation'}
-            </Button>
-          </div>
+          {!inline && footer}
         </>
       )}
     </>

@@ -1,6 +1,6 @@
 /**
  * Triage (lib/triage.ts): the guided session (#596) as its own page. Covers the sidebar's Triage row and its badge;
- * Overview's "Triage · N" into the page; the list grouped Next up, More to do and To decide beside the card; j and k
+ * Overview's "Triage · N" into the page; the list grouped Next up, the buckets (Ready to merge, To fix) and To decide beside the card; j and k
  * moving the list with the card following; the approve guard (A on a deep step not yet opened opens the approval
  * form, Esc gives the keyboard back); a reply sent from the step; a PR opened from Triage in the same tab with the
  * Triage bar, finished there, and Back restoring the selection; a ready stack's base merged with Enter, its next PR
@@ -115,7 +115,7 @@ void app.whenReady().then(async () => {
 
     step = 'list and card';
     await onStep(321);
-    assert.deepEqual(await js(`[...document.querySelectorAll('${TRIAGE} [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelectorAll('[data-triage-row]').length])`), [['next', 5], ['more', 4], ['decide', 2]]);
+    assert.deepEqual(await js(`[...document.querySelectorAll('${TRIAGE} [data-triage-group]')].map((g) => [g.dataset.triageGroup, g.querySelectorAll('[data-triage-row]').length])`), [['next', 5], ['merge', 3], ['fix', 1], ['decide', 2]]);
     assert.match(await js<string>(`document.querySelector('${STEP} .guided-step-about').textContent`), /^BriefingStreams each build step/, 'The briefing shows under the title');
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     // The card's top line counts the PR's files by kind of work, from the same file list.

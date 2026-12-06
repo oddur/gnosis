@@ -184,7 +184,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Commits');
     await wait(
       "document.querySelectorAll('.commit-row').length===3 && !!document.querySelector('.commit-detail-title')"

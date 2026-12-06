@@ -588,7 +588,7 @@ export function GlobalCommandPalette({
                     <SourceBadges source={`${selectedRemote.repoOwner}/${selectedRemote.repoName} #${selectedRemote.number}`} title={selectedRemote.title} />
                   </p>
                   <Button size="sm" disabled={busy} onClick={openSelected}>
-                    Open PR overview
+                    Open PR
                   </Button>
                 </>
               ) : (

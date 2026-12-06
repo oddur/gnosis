@@ -57,7 +57,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Explanation');
     await wait("!!document.querySelector('.explanation-empty')");
     // The setup form shows in the empty tab; loading it never starts a job.
@@ -65,7 +65,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("!!document.querySelector('.explanation-setup-dialog')"), false);
     assert.equal(await js('window.starts'), 0);
     assert.deepEqual(await js("[...document.querySelectorAll('.pr-overview-tabs button')].map(b=>b.textContent)"), [
-      'Summary',
+      'Conversation',
       'Changes',
       'Commits',
       'Checks',
@@ -784,8 +784,8 @@ void app.whenReady().then(async () => {
     // Let the explicit smooth jump land before testing an unchanged reading position.
     await waitSettled(win.webContents, 'explanation-navigation');
     const readingPosition = await js<number>("document.querySelector('.explanation-document').scrollTop");
-    await click('Summary');
-    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Summary'");
+    await click('Conversation');
+    await wait("document.querySelector('.pr-overview-tabs [data-state=active]')?.textContent==='Conversation'");
     const header = await js("document.querySelector('.pr-overview-heading h1').textContent");
     // Hidden walkthrough shortcuts must not consume navigation in another tab.
     await click('Explanation');

@@ -33,7 +33,7 @@ Press <Kbd keys="⌘ ," /> to open Settings. Settings has eight tabs: **Queue & 
 
 The Repositories tab lists the repositories that you watch. Select **Add repository** to watch one more. Select a repository to give it its own settings:
 
-- <Setting name="Explanations" section="Repositories" />: the default style, Reduce noise level, model and Focused sections.
+- <Setting name="Explanations" section="Repositories" />: the default style, Reduce noise level, model and Split large changes by section.
 - <Setting name="Ignore PRs inactive for" section="Repositories" />, automatic briefings and <Setting name="Daily automatic briefings" section="Repositories" />.
 - <Setting name="Repository notifications" section="Repositories" />.
 - <Setting name="Undo conflict updates" section="Repositories" />. See [Resolving conflicts](/docs/resolving-conflicts/#settings).
@@ -51,7 +51,7 @@ A repository setting that you do not change uses the global default.
 ## Review
 
 - <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web and read GitHub context while it writes. This is more thorough, but slower.
-- <Setting name="Parallel review" section="Review" /> writes several sections at the same time. Large reviews are faster, but use more AI requests at once.
+- <Setting name="Write sections in parallel" section="Review" /> writes several explanation sections at the same time. Large explanations are faster, but use more AI requests at once.
 - <Setting name="Apply project's Claude conventions" section="Review" /> uses the repository's CLAUDE.md and .claude files.
 - <Setting name="Explanation model" section="Review" /> is the default model and effort for explanations, chat and interactive diagrams.
 - <Setting name="Simplify import changes" section="Review" /> condenses changes that touch only imports.
@@ -62,7 +62,7 @@ A repository setting that you do not change uses the global default.
 
 <DocShot
   name="settings-review"
-  alt="The Review tab of Settings, with switches for web search, parallel review, Claude conventions and import changes, the explanation model, and the review instructions field."
+  alt="The Review tab of Settings, with switches for web search, writing sections in parallel, Claude conventions and import changes, the explanation model, and the review instructions field."
   caption="Settings: Review."
 />
 

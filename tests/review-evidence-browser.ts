@@ -49,7 +49,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("document.querySelector('.review-evidence-summary')?.textContent.includes('different commit')");
     // The Conversation page (#418) reads the discussion for its timeline, so evidence finds it already subscribed.
     assert.equal(

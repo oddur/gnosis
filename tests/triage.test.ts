@@ -83,7 +83,7 @@ void test('statuses arriving before the baseline is fixed join their own groups,
   day = mergeTriage(day, later, { settled: false });
   assert.deepEqual(day.fresh, [], 'Nothing is New before the first full status read');
   const groups = (live: readonly SessionStep[]) => triageEntries(day, new Set(live.map((each) => each.id))).map((entry) => entry.group);
-  assert.deepEqual([...new Set(groups(later))], ['next', 'more', 'decide'], 'Quick wins and Decide are their own groups');
+  assert.deepEqual([...new Set(groups(later))], ['next', 'review', 'decide'], 'The rest of the work is under its bucket, and To decide is its own group');
   // The statuses are all read: the baseline holds, and only a step that appears after it is New.
   day = mergeTriage(day, later, { settled: true });
   assert.deepEqual(day.fresh, []);
@@ -93,7 +93,7 @@ void test('statuses arriving before the baseline is fixed join their own groups,
   assert.equal(groups(after).at(-1), 'new');
 });
 
-void test('the badge counts Next up and Quick wins; Decide folds after its first few, for the day', () => {
+void test('the badge counts Next up and the buckets; Decide folds after its first few, for the day', () => {
   const live = [step(1), step(2, 'more'), ...Array.from({ length: 8 }, (_, i) => step(10 + i, 'decide'))];
   let day = seeTriage(mergeTriage(newTriageDay(NOW), live));
   const entries = () => triageEntries(day, new Set(live.map((each) => each.id)));
@@ -194,6 +194,8 @@ void test('a restart keeps the day: the browser check’s saved day survives sav
   assert.ok(after.order.includes(s309.id), '#309 keeps its row');
   const shown = triageEntries(after, new Set(steps.map((each) => each.id)));
   assert.equal(shown.filter((entry) => entry.outcome).length, 12);
+  // The work Next up had no room for is under its bucket: merges under Ready to merge, the failing stack under To fix.
+  assert.deepEqual([...new Set(shown.map((entry) => entry.group))], ['next', 'merge', 'fix', 'decide', 'new']);
 });
 
 void test('the store: per account, a write starts from what is saved, and an unchanged day writes nothing', () => {

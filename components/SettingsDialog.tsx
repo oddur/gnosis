@@ -761,12 +761,12 @@ export function SettingsDialog({
               </SettingRow>
 
               <SettingRow
-                label="Parallel review"
-                description="Generate several review topics at once. This can speed up large reviews and uses concurrent AI requests."
+                label="Write sections in parallel"
+                description="Write several explanation sections at once. This can speed up large explanations and uses concurrent AI requests."
               >
                 <Toggle
                   checked={parallelReview}
-                  ariaLabel="Parallel review"
+                  ariaLabel="Write sections in parallel"
                   onChange={() => {
                     const next = !parallelReview;
                     setParallelReview(next);

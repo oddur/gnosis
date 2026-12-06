@@ -242,7 +242,7 @@ void app.whenReady().then(async () => {
       "void (window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll('*')].flatMap(e=>e.shadowRoot?window.deepAll(selector,e.shadowRoot):[])].filter(e=>root!==document||e.checkVisibility()))"
     );
     await select('Fix reconnect');
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("!!document.querySelector('.pr-changes-tab[data-state=active] .changes-file-tree')");
     const treeRow = (key: string) =>
