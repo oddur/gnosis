@@ -105,12 +105,17 @@ export function PrReadiness({
               <ReadinessBadge readiness={readiness} />
               <ReadinessCheckedAt readiness={readiness} updating={!!status?.stale && !error} />
             </div>
+            {/* Folded, the band shows its reasons on one ellipsized line: the tooltip has them all, and the count says
+                how many there are (#690). */}
             {summaryDetails.length > 0 && (
-              <ul>
+              <ul title={summaryDetails.join('\n')}>
                 {summaryDetails.map((detail) => (
                   <li key={detail}>{detail}</li>
                 ))}
               </ul>
+            )}
+            {summaryDetails.length > 1 && (
+              <span className="pr-merge-detail-count" aria-hidden="true" title={summaryDetails.join('\n')}>{summaryDetails.length} reasons</span>
             )}
             {scopePrompt}
             {failingLine && checkRead && onRetry && (

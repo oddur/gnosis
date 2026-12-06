@@ -226,6 +226,8 @@
   --code-info-strong: #ddcef9; --code-info-number: #f9f7fe;
   /* A line number marked "here" or written by a resolver: --code-ring lifted to keep text contrast on its band (HERE_INK). */
   --code-ring-strong: #c8d8ff;
+  /* The "here" band's deep code-tier blue (lib/diff-here.ts), laid under the text at a share of its strength. */
+  --code-here: rgb(47 85 212);
 }
 .dark {
   --background: #171a20; --foreground: #e3e7ef; --card: #1d2129; --card-foreground: #e3e7ef;

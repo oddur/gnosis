@@ -41,10 +41,10 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, openByGrou
         if (!rows.length) return null;
         return (
           <section key={group} className="triage-group" data-triage-group={group} aria-label={TRIAGE_GROUP_LABEL[group]}>
-            <h3 className="triage-group-heading">
+            <h2 className="triage-group-heading">
               {TRIAGE_GROUP_LABEL[group]}
               <span className="triage-group-count">{(openByGroup?.[group] ?? rows.filter((entry) => entry.open).length) || ''}</span>
-            </h3>
+            </h2>
             <ul>
               {rows.map((entry) => {
                 const outcome = entry.outcome ?? 'open';

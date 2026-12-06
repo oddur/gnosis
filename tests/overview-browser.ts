@@ -427,8 +427,8 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${row('others|person:lena')}').focus(); document.activeElement.blur()`);
     assert.equal(await js(`document.querySelector('${P} [data-overview-announcement]').getAttribute('aria-live')`), 'polite');
     assert.equal(await js(`document.querySelector('${P} [data-overview-announcement]').textContent`), '');
-    soft(await js(`getComputedStyle(document.querySelector('${section('decide')} .morning-actions')).opacity`), '0', 'decisions keep their actions until hover or focus');
-    soft(await js(`getComputedStyle(document.querySelector('${section('others')} [data-overview-row-item="others|you|${url('acme/web', 333)}"] [data-reveal]')).opacity`), '0', 'a You row shows its action on hover or focus');
+    soft(await js(`getComputedStyle(document.querySelector('${section('decide')} .morning-actions')).opacity`), '0.45', 'decisions keep their actions quiet, but visible, until hover or focus');
+    soft(await js(`getComputedStyle(document.querySelector('${section('others')} [data-overview-row-item="others|you|${url('acme/web', 333)}"] [data-reveal]')).opacity`), '0.45', 'a You row shows its action quietly, and fully on hover or focus');
     settle();
 
     step = 'renders';

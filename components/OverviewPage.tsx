@@ -1438,7 +1438,8 @@ function MorningSection({ section, count, empty, quiet = false, note, footer, ac
         {action}
       </div>
       {note}
-      {count === 0 ? <p className="morning-empty" data-overview-empty>{empty}</p> : <ul className="morning-rows" aria-label={label}>{children}</ul>}
+      {/* A div, not a p: an empty section can hold its own paragraph, such as Waiting on you's pointer (#690). */}
+      {count === 0 ? <div className="morning-empty" data-overview-empty>{empty}</div> : <ul className="morning-rows" aria-label={label}>{children}</ul>}
       {footer && <div className="morning-footer">{footer}</div>}
     </section>
   );
