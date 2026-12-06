@@ -6851,12 +6851,14 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .band-readiness { display:flex; align-items:flex-start; gap:4px 12px; }
 .band-readiness > :first-child { flex:1; min-width:0; }
 .band-readiness:not([data-open]) .pr-summary-decision > :not(.pr-merge-detail, .pr-actions), .band-readiness:not([data-open]) .pr-merge-requirements { display:none; }
-.band-readiness:not([data-open]) .pr-merge-detail { display:flex; align-items:baseline; gap:4px 12px; flex:1 1 20rem; min-width:0; }
+.band-readiness:not([data-open]) .pr-merge-detail { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; flex:1 1 20rem; min-width:0; }
 .band-readiness:not([data-open]) .pr-actions .pr-action-note:not([role]) { display:none; }
 .band-readiness .pr-action-controls { gap:6px; }
 .band-readiness:not([data-open]) .pr-summary-decision-heading { flex:none; }
-/* Every reason shows, one per line and wrapping, never cut off by an ellipsis (#690). */
-.band-readiness:not([data-open]) .pr-merge-detail ul { display:grid; gap:2px; flex:1; min-width:0; margin:0; color:var(--muted-foreground); }
+/* Every reason shows, one per line and wrapping, never cut off by an ellipsis (#690). Beside the verdict while there
+   is a 24rem measure for them; narrower, they move under it at the band's full width rather than wrap in a sliver,
+   so the narrow strip's description still starts in view. */
+.band-readiness:not([data-open]) .pr-merge-detail ul { display:grid; gap:2px; flex:1 1 24rem; min-width:0; margin:0; color:var(--muted-foreground); }
 .band-readiness-toggle { flex:none; margin-top:4px; }
 /* The band's rule runs under Details too, the full width of the page, not only under the readiness beside it. */
 .band-readiness { border-bottom:1px solid var(--border); margin-bottom:24px; }
