@@ -58,7 +58,7 @@ const groups: MenubarState['groups'] = [
   },
   {
     group: 'ready',
-    label: 'Ready',
+    label: 'Ready to merge',
     count: 20,
     rows: [
       row('pr91', { title: 'Rename queue filters', kinds: ['ready-to-merge'], repo: 'klanggames/seed-web', own: true, checkedAt: NOW - 3 * 60_000 }),
@@ -113,7 +113,7 @@ const sample: MenubarState = {
     },
     {
       group: 'ready',
-      label: 'Ready',
+      label: 'Ready to merge',
       count: 1,
       rows: [sampleRow('pr150', { title: 'Fix reconnect after transport shutdown', kinds: ['ready-to-merge'], own: true, checkedAt: NOW - 3 * 60_000 })],
     },
