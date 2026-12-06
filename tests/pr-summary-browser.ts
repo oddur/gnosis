@@ -228,6 +228,14 @@ void app.whenReady().then(async () => {
     await wait(`!!document.querySelector('${form} .explanation-files-disclosure')`);
     assert.equal(await js("!!document.querySelector('.explanation-setup-dialog')"), false, 'No dialog opens');
     assert.equal(await js(`document.querySelector('${form}').contains(document.activeElement)`), false, 'The form does not take focus');
+    // One Generate explanation leads, with the repository's defaults and a line on what it will use; the choices fold
+    // under Options, closed, and stay one click away (#690).
+    assert.equal(await js(`[...document.querySelectorAll('${form} button')].filter(b=>b.textContent.trim()==='Generate explanation').length`), 1, 'One Generate explanation');
+    assert.equal(await js(`!!(document.querySelector('${form} [data-explanation-quick-start]').compareDocumentPosition(document.querySelector('${form} [data-explanation-options]')) & Node.DOCUMENT_POSITION_FOLLOWING)`), true, 'Generate comes before the options');
+    assert.match(await js<string>(`document.querySelector('${form} [data-explanation-plan]').textContent`), / of \d+ files\./, 'The plan line names the files it will use');
+    assert.equal(await js(`document.querySelector('${form} [data-explanation-options]').open`), false, 'Options start folded');
+    await js(`document.querySelector('${form} [data-explanation-options] summary').click()`);
+    await wait(`document.querySelector('${form} [data-explanation-options]').open && document.querySelector('${form} input[value=educational]').checkVisibility()`);
     const included = `Number(document.querySelector('${form} .explanation-files-disclosure span').textContent.split(' of ')[0])`;
     const before = await js<number>(included);
     await js(`document.querySelector('${form} input[value=educational]').click()`);

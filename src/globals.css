@@ -3236,6 +3236,19 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .explanation-setup-inline .explanation-setup-note { font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); }
 .explanation-setup-inline .explanation-setup-error { margin-top:0; font-size:var(--type-control); line-height:inherit; color:var(--destructive); }
 .explanation-setup-inline .explanation-setup-footer { border-top:0; padding-top:0; }
+/* The empty Explanation tab (#690): one Generate explanation first, with the line that says what it will use, then the
+   choices folded under Options. Every option stays one click away. */
+.explanation-quick-start { display:grid; gap:8px; justify-items:start; }
+.explanation-setup-inline .explanation-setup-plan { max-width:65ch; font-size:var(--type-caption); line-height:1.5; color:var(--muted-foreground); }
+.explanation-options { border-top:1px solid var(--border); padding-top:12px; }
+.explanation-options > summary { display:flex; align-items:baseline; gap:8px; width:fit-content; cursor:pointer; font-size:var(--type-control); font-weight:600; color:var(--foreground); border-radius:var(--radius-sm); }
+.explanation-options > summary > span { font-weight:400; color:var(--muted-foreground); }
+.explanation-options > summary:hover { color:var(--ring); }
+.explanation-options > summary:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
+.explanation-options[open] { display:grid; gap:20px; }
+.explanation-options-chevron { flex:none; align-self:center; color:var(--muted-foreground); transition:transform 120ms ease-out; }
+.explanation-options[open] .explanation-options-chevron { transform:rotate(90deg); }
+@media (prefers-reduced-motion:reduce) { .explanation-options-chevron { transition:none; } }
 @container (max-width:520px) { .explanation-setup-inline .explanation-style-options { grid-template-columns:1fr; gap:4px; } }
 .pr-explanation-workspace .workbench-overview { max-width:none; }
 .pr-explanation-workspace .review-toolbar > select { flex:1; min-width:160px; max-width:300px; }

@@ -19,21 +19,24 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 
 ## Generate an explanation
 
-1. Open the PR's **Explanation** tab. When the PR has no explanation, the tab shows the options. You can also select **Generate explanation** in the PR's menu. This opens the options in a dialog. To start explanations for more than one PR, select the PRs in the queue and use the selection menu.
-2. Choose a style:
+1. Open the PR's **Explanation** tab. When the PR has no explanation, the tab shows one **Generate explanation** button, with a line that says what it will use: the style, the model and effort, how many files, and that it runs on your AI tool and shows in Activity. An explanation does not use the daily briefing limit.
+2. To start with your repository's defaults, select **Generate explanation**.
+3. To change the defaults first, open **Options** under the button. Choose a style:
    - **Concise**: the main changes, their purpose, and the important code.
    - **In Depth**: also how the parts work together, edge cases and tradeoffs.
    - **Educational**: the ideas and the reasons behind the change.
    - **Custom**: write your own instructions.
-3. Set the other options. See [Options](#options).
-4. Select **Generate explanation**.
+
+   Set the other options. See [Options](#options). Then select **Generate explanation**.
+
+You can also select **Generate explanation** in the PR's menu, or **Generate explanation…** in <Kbd keys="⌘ K" />. These open the options in a dialog. To start explanations for more than one PR, select the PRs in the queue and use the selection menu.
 
 Gnosis shows the progress. You can read other PRs while you wait.
 
 <DocShot
   name="explanation-options"
   alt="The Generate explanation dialog. It shows the four styles, the model picker, the Exclude from the explanation checkboxes, the Reduce noise switch, and the Split large changes by section checkbox, which is selected."
-  caption="Generate explanation: style, noise, focused sections and model."
+  caption="Generate explanation: style, noise, split sections and model."
 />
 
 ### Options
