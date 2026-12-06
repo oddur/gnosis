@@ -101,6 +101,23 @@ function renderClaudeContextSection(ctx: ProjectClaudeContext | null | undefined
   return '<project_claude_context>\n' + parts.join('\n\n') + '\n</project_claude_context>';
 }
 
+/**
+ * Author-written text (the PR description, and commit messages when a caller passes them) as `<author_claims>`. It
+ * states intent and reports results; the prose directive (lib/review-overview.ts AUTHOR_CLAIMS_DIRECTIVE) has writers
+ * attribute what it reports instead of stating it as verified. A closing tag inside the text is defused so the text
+ * cannot end the block early. Empty when there is no author text.
+ */
+export function authorClaimsSection(description: string | undefined, commitMessages: readonly string[] = []): string {
+  const defuse = (text: string) => text.replace(/<\/?author_claims/gi, (tag) => tag.replace('<', '&lt;'));
+  const parts: string[] = [];
+  if (description?.trim()) parts.push(`<pr_description>\n${defuse(description.trim())}\n</pr_description>`);
+  const messages = commitMessages.map((message) => message.trim()).filter(Boolean);
+  if (messages.length)
+    parts.push(`<commit_messages>\n${messages.map((message) => `- ${defuse(message)}`).join('\n')}\n</commit_messages>`);
+  if (!parts.length) return '';
+  return `<author_claims>\nWritten by the PR author. It states intent and reports results such as incidents, benchmarks, test runs and performance numbers. It is not verified: attribute those claims to the author.\n${parts.join('\n')}\n</author_claims>`;
+}
+
 export function buildContextPackage(
   prData: PrMetadata,
   expandedDiff: string,
@@ -115,13 +132,13 @@ export function buildContextPackage(
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
 
+  const claims = authorClaimsSection(prData.description);
   const metaSection = `<pr_metadata>
 Title: ${prData.title}
 Author: ${prData.author}
-Description: ${prData.description || '(no description)'}
 Base branch: ${prData.baseBranch}
 Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines deleted: ${totalDeletions}
-</pr_metadata>`;
+</pr_metadata>${claims ? `\n\n${claims}` : ''}`;
 
   let claudeContextSection = renderClaudeContextSection(claudeContext);
 
@@ -300,13 +317,14 @@ export function buildPlannerContext(
   const totalAdditions = changedFiles.reduce((s, f) => s + f.additions, 0);
   const totalDeletions = changedFiles.reduce((s, f) => s + f.deletions, 0);
 
+  const claims = authorClaimsSection(prData.description);
   let ctx = `<pr_metadata>
 Title: ${prData.title}
 Author: ${prData.author}
-Description: ${prData.description || '(no description)'}
 Base branch: ${prData.baseBranch}
 Files changed: ${changedFiles.length} | Lines added: ${totalAdditions} | Lines deleted: ${totalDeletions}
 </pr_metadata>`;
+  if (claims) ctx += '\n\n' + claims;
 
   const claudeSection = renderClaudeContextSection(claudeContext);
   if (claudeSection) ctx += '\n\n' + claudeSection;
@@ -380,6 +398,7 @@ export function buildTopicContext(
       ];
     });
   const claudeSection = renderClaudeContextSection(claudeContext);
+  const authorClaims = authorClaimsSection(prDescription);
   let ctx = `<story_arc>${storyArc}</story_arc>
 
 <narrative_brief>${topic.narrativeBrief}</narrative_brief>
@@ -391,9 +410,8 @@ Title: ${topic.title}
 Type: ${topic.slideType}
 Importance: ${topic.importance}
 PR: ${prTitle}
-PR Description: ${prDescription || '(none)'}
 </topic>
-
+${authorClaims ? `\n${authorClaims}\n` : ''}
 `;
   const elsewhere = focusedDiff === undefined ? relevantHunks.filter((h) => shownElsewhere.has(h.id)) : [];
   if (focusedDiff !== undefined) ctx += focusedDiff;

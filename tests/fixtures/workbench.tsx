@@ -578,6 +578,43 @@ if (new URLSearchParams(location.search).has('breadcrumb-nav')) {
     d2Diagram: undefined,
   };
 }
+// Review Studio explanations (tests/explanation-parity-browser.ts), with `?explanation-studio` on the parity scenario:
+// the first topic marks two defined terms and one the explanation does not define, which reads as plain text.
+if (parityScenario && new URLSearchParams(location.search).has('explanation-studio')) {
+  // Provenance: the revisions, model and time the explanation saved.
+  review.headSha = '1f3a9c2d4e5b6a7980f1e2d3c4b5a69788796a5b';
+  review.baseSha = '9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d';
+  review.generatedWith = { provider: 'claude', model: 'claude-opus-5-5' };
+  review.generatedAt = '2026-11-19T15:30:00.000Z';
+  review.terms = {
+    'path-name': { name: 'Path name', text: 'One segment that resolvePaths joins onto the root, as the caller passed it.', sectionId: 'slide-1' },
+    'flush-total': { name: 'Flush total', text: 'The sum StoreBridge.flush returns after adding each step.', sectionId: 'slide-2' },
+  };
+  review.slides[0] = {
+    ...review.slides[0],
+    narrative:
+      'Paths now trim each [[path-name|name]] before joining it. The bridge doubles one step of its [[flush-total]].\n\nA [[missing-term]] the explanation does not define reads as plain text.',
+    // Optional depth, collapsed: an excerpt in it renders through the shared diff, as in the narrative.
+    details: [
+      '- Only the 30th step doubles; the [[flush-total]] grows by 30.',
+      `\`\`\`excerpt\n${prefix}src/scope.ts:${scopeAfter.indexOf('    total += 30 * 2;') + 1}\n\`\`\``,
+      '- An excerpt outside the section shows nothing:',
+      '```excerpt\n' + prefix + 'src/scope.ts:900\n```',
+    ].join('\n\n'),
+  };
+  // The optional cross-check marked a claim it could not confirm (lib/narrative-review.ts).
+  review.slides[1] = {
+    ...review.slides[1],
+    narrative: `${review.slides[1].narrative} [Unconfirmed](#gnosis-check:0)`,
+    narrativeChecks: [{ note: 'The import does not change the flush order.' }],
+  };
+}
+// A small fix in one section (lib/explanation-shape.ts, tests/explanation-parity-browser.ts): with `?single-section`,
+// the explanation is the first topic alone, shaped "small-fix", so the reader shows no separate Change overview.
+if (new URLSearchParams(location.search).has('single-section')) {
+  review.shape = 'small-fix';
+  review.slides = [review.slides[0]];
+}
 const history: ReviewHistoryEntry[] = [
   {
     id: 'workbench-review',

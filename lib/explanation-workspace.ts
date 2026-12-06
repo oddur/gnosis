@@ -72,6 +72,11 @@ export function rememberExplanation(review: ReviewGuide) {
   loaded.set(review.reviewId, review);
 }
 export const peekExplanation = (id?: string) => (id ? loaded.get(id) : undefined);
+/** Read a saved explanation again, past the cache: the optional cross-check changed it (lib/narrative-review.ts). */
+export function reloadExplanation(id: string): Promise<ReviewGuide> {
+  loaded.delete(id);
+  return loadExplanation(id);
+}
 /** Explanations held and their estimated size, for the diagnostics export (#355). */
 export const explanationCacheStats = () => ({ entries: loaded.size, bytes: loaded.bytes });
 export function loadExplanation(id: string): Promise<ReviewGuide> {

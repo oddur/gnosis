@@ -166,7 +166,9 @@ const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
 export function normalizeNarrativeExcerpts(
   narrative: string,
   sectionHunks: readonly DiffHunk[],
-  scope: ExcerptScope = {}
+  scope: ExcerptScope = {},
+  /** How many excerpts this text may keep: a section's details get what its narrative left (`normalizeSectionExcerpts`). */
+  limit = EXCERPT_MAX_PER_SECTION
 ): string {
   if (!/excerpt/.test(narrative)) return narrative;
   const lines = narrative.split('\n');
@@ -196,7 +198,7 @@ export function normalizeNarrativeExcerpts(
       continue;
     }
     const resolved =
-      kept < EXCERPT_MAX_PER_SECTION
+      kept < limit
         ? resolveExcerptFence(
             lines
               .slice(i + 1, close)
@@ -220,4 +222,45 @@ export function normalizeNarrativeExcerpts(
   }
   if (!changed) return narrative;
   return out.join('\n').trim();
+}
+
+/** The excerpt fences a text holds, closed or not. */
+export function countExcerpts(text: string): number {
+  return text.split('\n').filter((line) => FENCE_OPEN.exec(line)?.[3] === 'excerpt').length;
+}
+
+/**
+ * A section's narrative and its optional details (`Slide.details`), with their excerpts checked as one section: the
+ * narrative first, then the details with the excerpts the narrative left of EXCERPT_MAX_PER_SECTION. An excerpt in the
+ * details follows every rule an excerpt in the narrative does, and renders through the same shared diff.
+ */
+export function normalizeSectionExcerpts(
+  section: { narrative: string; details?: unknown },
+  sectionHunks: readonly DiffHunk[],
+  scope: ExcerptScope = {}
+): { narrative: string; details?: string } {
+  const narrative = normalizeNarrativeExcerpts(section.narrative, sectionHunks, scope);
+  if (typeof section.details !== 'string') return { narrative };
+  const left = Math.max(0, EXCERPT_MAX_PER_SECTION - countExcerpts(narrative));
+  const details = normalizeNarrativeExcerpts(section.details, sectionHunks, scope, left).trim();
+  return { narrative, ...(details ? { details } : {}) };
+}
+
+/** The writer's directive for a section's optional details. */
+export const DETAILS_DIRECTIVE = `DETAILS — details
+"details" is optional depth, shown collapsed under the narrative: edge cases, other triggers, cleanup or ordering detail, and what the tests assert.
+- Essential qualifications stay in the narrative. A reader who never opens the details must not be misled.
+- Never restate the narrative or the code in other words. Add only what the visible text leaves out.
+- Use short Markdown bullets. Excerpt fences and term markers follow the narrative's rules, and its excerpts count toward the same limit.
+- Return "" when there is nothing worth adding. Most sections need none.
+`;
+
+export const DETAILS_MAX_LENGTH = 6000;
+
+/** A writer's details, trimmed; undefined when empty or not text. Too long is cut at a line, never mid-line. */
+export function normalizeDetails(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  let details = value.trim();
+  if (details.length > DETAILS_MAX_LENGTH) details = details.slice(0, details.lastIndexOf('\n', DETAILS_MAX_LENGTH)).trim();
+  return details || undefined;
 }

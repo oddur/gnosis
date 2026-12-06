@@ -204,7 +204,11 @@ import { normalizeFileSummaries } from '../lib/file-summaries';
 import { normalizeInlineExplanations } from '../lib/inline-explanations';
 import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
-import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
+import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
+import { sectionDiagramEvidence } from '../lib/diagram-evidence';
+import { normalizeExplanationShape } from '../lib/explanation-shape';
+import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
+import { crossCheckNarratives } from '../lib/narrative-review';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
@@ -2957,6 +2961,58 @@ function previousLocalSections(request: GenerateReviewRequest, source: WorktreeD
   return { previous, kept, hunkIds };
 }
 
+/**
+ * The optional prose cross-check (lib/narrative-review.ts), run once an explanation is saved: one model call per
+ * section with code. It respects the provider's usage pause, as briefings do, and stops on one. It changes the saved
+ * explanation only where it applied a correction or marked a claim, and only while those sections are as it read them;
+ * the reader then reloads it (`crossCheckedAt`). Any failure leaves the explanation as it was.
+ */
+async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Provider; model: ModelId; effort?: Effort }) {
+  const file = path.join(getReviewsDir(), `${reviewId}.json`);
+  try {
+    const review = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
+    const result = await crossCheckNarratives({
+      slides: review.slides,
+      model: choice.model,
+      effort: choice.effort,
+      generate: (options) => getProvider(choice.provider).generate(options),
+      paused: () => !!workbench.providerPause(choice.provider),
+      pauseFrom: (error) => {
+        const pause = providerPause(choice.provider, error, Date.now());
+        if (pause) workbench.noteProviderPause(pause);
+        return !!pause;
+      },
+    });
+    if (result.stopped) console.log(`[narrative-review] ${reviewId}: stopped at the provider's usage limit`);
+    if (!result.changed.size) return;
+    // Saved again since the check read it (a regeneration, an explainer): only unchanged sections take the result.
+    const current = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
+    const before = new Map(review.slides.map((slide) => [slide.id, slide.narrative]));
+    let applied = 0;
+    for (const slide of current.slides) {
+      const change = result.changed.get(slide.id);
+      // A running explainer checks the section's text before it saves: leave that section as it was.
+      if (!change || before.get(slide.id) !== slide.narrative || explainerService.isRunning(reviewId, slide.id)) continue;
+      slide.narrative = change.narrative;
+      slide.narrativeChecks = change.narrativeChecks;
+      applied++;
+    }
+    if (!applied) return;
+    // Write beside the file and rename over it, as the explainer does, so no reader sees a partial file.
+    const temp = `${file}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temp, JSON.stringify(current));
+      fs.renameSync(temp, file);
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+    console.log(`[narrative-review] ${reviewId}: ${result.corrected} corrections, ${applied} sections changed`);
+    updateHistoryEntry(reviewId, { crossCheckedAt: new Date().toISOString() });
+  } catch (error) {
+    console.warn('[narrative-review] Cross-check unavailable; the explanation stays as written:', String(error));
+  }
+}
+
 /** How long a finished explanation waits for its symbol notes before it saves the ones that are done. */
 const SYMBOL_NOTES_GRACE_MS = 30_000;
 
@@ -3288,6 +3344,8 @@ async function runBackgroundGeneration(
     let plan: Awaited<ReturnType<typeof planReview>> | null = null;
 
     const hunkMap = new Map(indexedHunks.map((h) => [h.id, h]));
+    // The terms each section's writer defined, by section id; they become the review's map (lib/explanation-terms.ts).
+    const sectionTerms = new Map<string, SectionTerms>();
     // Hunks left out as noise are never placed, in a topic or in "Other changes".
     const assignedIds = new Set<string>(noise.cut.keys());
 
@@ -3313,12 +3371,12 @@ async function runBackgroundGeneration(
       const plannerContext = buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
       // With Focused sections the slices' content hash is part of the key: a different cut is a different plan (#562).
       checkpoint = await openReviewCheckpoint(path.join(getReviewsDir(), 'unfinished'), focusCheckpointKey({
-        version: 9, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
+        version: 10, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel,
       }, focus));
       plan = checkpoint.plan ?? (update && !planningHunks.length ? {
-        summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
+        summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, shape: update.previous.shape, storyArc: '', topics: [],
       } : await planReview(
         plannerIndex,
         plannerContext,
@@ -3348,6 +3406,7 @@ async function runBackgroundGeneration(
       // Sort topics by planner's order
       const sortedTopics = [...noise.topics].sort((a, b) => a.order - b.order);
       const storyArc = plan.storyArc;
+      const plannedShape = normalizeExplanationShape(plan.shape);
       let completedSections = 0;
       // Each hunk is shown by the first topic that lists it, fixed before the writers start (#560). With Focused
       // sections, each unit (a whole hunk or a slice) is.
@@ -3381,6 +3440,7 @@ async function runBackgroundGeneration(
         summary: plan.summary,
         riskLevel: plan.riskLevel,
         riskRationale: plan.riskRationale,
+        shape: plannedShape,
         totalFilesChanged: allChangedFiles.length,
         totalLinesChanged: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
         neighborFileCount: Object.keys(neighborFiles).length,
@@ -3429,6 +3489,7 @@ async function runBackgroundGeneration(
               thinking,
               effort,
               educationMode,
+              shape: plannedShape,
               hasClaudeContext: !!projectClaudeContext,
               cwd: toolCwd,
               allowedTools: toolLocalAllowed,
@@ -3455,6 +3516,7 @@ async function runBackgroundGeneration(
               title: writerOutput.title || topic.title,
               slideType: topic.slideType,
               narrative: writerOutput.narrative,
+              ...(writerOutput.details ? { details: writerOutput.details } : {}),
               reviewFocus: writerOutput.reviewFocus,
               // The planner's reading order (lib/review-planning.ts); SlideView groups consecutive hunks of a file.
               diffHunks,
@@ -3469,11 +3531,11 @@ async function runBackgroundGeneration(
               explainerIdea: normalizeExplainerIdea(writerOutput.explainerIdea),
               fileSummaries: normalizeFileSummaries(writerOutput.fileSummaries, diffHunks),
               reviewChecks: writerOutput.reviewChecks,
-              educationNotes: writerOutput.educationNotes,
               importance: topic.importance,
             } satisfies Slide;
+            if (writerOutput.terms) sectionTerms.set(slide.id, writerOutput.terms);
             // A finished topic can be read at once.
-            explanationBuilds.topicWritten(reviewId, { ...slide, narrative: normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks) });
+            explanationBuilds.topicWritten(reviewId, { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) });
             explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'done' });
             reportReviewPhase({reviewId,phase:'Writing topics',completed:completedSections,total:sortedTopics.length});
             return slide;
@@ -3558,6 +3620,7 @@ async function runBackgroundGeneration(
       resolvedSlides = aiResult.slides.map((aiSlide, index) => {
         const diffHunks = resolveDiffHunks(ownedHunkIds(slideHunkIds[index], owners, index), hunkMap);
         const shownIn = ownerSections(slideHunkIds[index], owners, index);
+        if (aiSlide.terms) sectionTerms.set(aiSlide.id, aiSlide.terms);
 
         return {
           id: aiSlide.id,
@@ -3565,6 +3628,7 @@ async function runBackgroundGeneration(
           title: aiSlide.title,
           slideType: aiSlide.slideType,
           narrative: aiSlide.narrative,
+          ...(aiSlide.details ? { details: aiSlide.details } : {}),
           reviewFocus: aiSlide.reviewFocus,
           diffHunks,
           ...(shownIn.length ? { shownIn } : {}),
@@ -3581,7 +3645,6 @@ async function runBackgroundGeneration(
           explainerIdea: normalizeExplainerIdea(aiSlide.explainerIdea),
           fileSummaries: normalizeFileSummaries(aiSlide.fileSummaries, diffHunks),
           reviewChecks: aiSlide.reviewChecks,
-          educationNotes: aiSlide.educationNotes,
           importance: aiSlide.importance ?? 'important',
         };
       });
@@ -3589,7 +3652,10 @@ async function runBackgroundGeneration(
 
     // Code excerpts in a narrative show only lines of its own hunks (lib/explanation-excerpts.ts); the rest go.
     for (const slide of resolvedSlides) {
-      slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
+      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      slide.narrative = text.narrative;
+      if (text.details) slide.details = text.details;
+      else delete slide.details;
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
     resolvedSlides = await refineExplanationText({
@@ -3599,7 +3665,13 @@ async function runBackgroundGeneration(
     });
     // Kept sections join after the text check, which reads only the sections written now.
     const written = resolvedSlides.length;
+    // Kept sections keep the terms they define or mark, under their new ids; the written ones add theirs after.
+    const keptTerms = update ? carriedTerms(update.previous.terms, update.kept) : undefined;
     if (update) resolvedSlides = numberSections(update.kept, resolvedSlides);
+    const terms = mergeSectionTerms(
+      resolvedSlides.map((slide) => ({ sectionId: slide.id, terms: sectionTerms.get(slide.id) })),
+      keptTerms
+    );
     reportReviewPhase({ reviewId, phase: 'Writing overview' });
     const finalSummary = await finalizeReviewOverview({
       providerName: provider, model, effort, title: prData.title,
@@ -3664,8 +3736,13 @@ async function runBackgroundGeneration(
 
     const fileMetadata = optionalMetadata.finish();
     for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) {
-      // Again after the text edit, which may have changed an excerpt.
-      slide.narrative = normalizeNarrativeExcerpts(slide.narrative, slide.diffHunks);
+      // Again after the text edit, which may have changed an excerpt; the details share the section's limit.
+      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      slide.narrative = text.narrative;
+      if (text.details) slide.details = text.details;
+      else delete slide.details;
+      // Diagram evidence outside the section's own code is dropped, so Show code always lands (lib/diagram-evidence.ts).
+      Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     }
 
     // The notes run beside the sections. Once the text is done they get a short grace, then what is finished is
@@ -3693,6 +3770,8 @@ async function runBackgroundGeneration(
       summary: aiResult?.summary || plan?.summary || '',
       riskLevel: aiResult?.riskLevel || plan?.riskLevel || 'low',
       riskRationale: aiResult?.riskRationale || plan?.riskRationale || '',
+      shape: normalizeExplanationShape(aiResult?.shape ?? plan?.shape),
+      ...(terms ? { terms } : {}),
       totalFilesChanged: allChangedFiles.length,
       totalLinesChanged: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
       neighborFileCount: Object.keys(neighborFiles).length,
@@ -3705,6 +3784,7 @@ async function runBackgroundGeneration(
         : {}),
       generationDurationMs,
       generatedWith: { provider, model },
+      generatedAt: new Date().toISOString(),
       slides: resolvedSlides,
       ...(symbolNotes.length ? { symbolNotes } : {}),
       headSha: prData.headSha,
@@ -3767,6 +3847,8 @@ async function runBackgroundGeneration(
     });
 
     console.log(`[main] Review ${reviewId} completed in ${formatMs(generationDurationMs)}`);
+    // Optional prose cross-check: after the explanation is saved and shown, never before. Not awaited.
+    if (options.crossCheck) void runNarrativeCrossCheck(reviewId, { provider, model, effort });
   } catch (err) {
     const isCancelled = signal.aborted || (err instanceof Error && err.message === 'GNOSIS_CANCELLED');
     const errorMessage = isCancelled ? 'Cancelled' : err instanceof Error ? err.message : 'Unknown error';

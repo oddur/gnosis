@@ -24,7 +24,7 @@ Claude Code and Codex run on your computer, but the models run at Anthropic or O
 3. To change the defaults first, open **Options** under the button. Choose a style:
    - **Concise**: the main changes, their purpose, and the important code.
    - **In Depth**: also how the parts work together, edge cases and tradeoffs.
-   - **Educational**: the ideas and the reasons behind the change.
+   - **Educational**: the ideas and the reasons behind the change. Sections can define more terms. See [Terms](#terms).
    - **Custom**: write your own instructions.
 
    Set the other options. See [Options](#options). Then select **Generate explanation**.
@@ -45,6 +45,7 @@ Gnosis shows the progress. You can read other PRs while you wait.
 - **Reduce noise**: **Off** explains every hunk. **Conservative** leaves out imports, formatting, comments and other clear noise. **Aggressive** also leaves out small edits that are not part of the main change. Changes still shows the left-out code.
 - **Model and reasoning effort**: choose the provider, the model and the effort for this explanation. Claude has Fable 5.2, Opus 5.5, Sonnet 5.5 and Haiku 5.5. Codex has GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra and GPT-6 Luna. Higher effort can take longer. Regenerate uses the same model. If the chosen tool is not installed, generation stops. Gnosis never switches to the other tool.
 - **Split large changes by section**: see [Split large changes by section](#split-large-changes-by-section).
+- **Cross-check text against the code**: off by default. After the explanation opens, Gnosis checks each section's text against the section's code and corrects clear errors. A claim that Gnosis cannot correct gets an **Unconfirmed** label with what the code shows. This uses one more model call for each section, and it stops when the tool reaches its usage limit. The explanation shows first, and updates in place when the check is done.
 
 Set the defaults for each repository in <Setting name="Explanations" section="Repositories" />. The model comes from this explanation's choice, then the repository default, then <Setting name="Explanation model" section="Review" />.
 
@@ -64,6 +65,19 @@ When you change a repository's **Reduce noise** level, the explanations that use
 - Select **Section viewed** under a section's file list to mark all of the section's files as viewed. Select it again to remove the marks. Select **Viewed & next section**, or press <Kbd keys="v" />, to mark the section viewed and go to the next section. Press <Kbd keys="⇧ V" /> to undo the last <Kbd keys="v" />. If you changed those files by hand after it, <Kbd keys="⇧ V" /> does nothing.
 - Press <Kbd keys="c" /> to ask about the section in chat. See [Chat](/docs/chat/).
 - Drag the line between the text and the code to make the text column wider or narrower. You can also move the keyboard focus to the line and press <Kbd keys="←" /> or <Kbd keys="→" />. Double-click the line, or press <Kbd keys="Enter" /> on it, to go back to the default width. Gnosis keeps the width as a share of the window for all explanations on this computer. In a narrow window the text is above the code and there is no line.
+
+### How the explanation is written
+
+- **The kind of change sets the shape.** Gnosis tells a small fix, an API change, a concurrency change, a refactor and a feature apart. A small fix explains the condition that caused the bug, the wrong result, the changed code before and after, and the test that checks it. A small fix can be one section with no change overview: the overview's help, glossary and other notes then follow that section's text.
+- **The PR description is the author's account.** When the text uses the description, for example a reason, an incident, a benchmark or test results, it says that the PR reports them. Gnosis did not run the tests or the benchmarks.
+- **More detail** under a section's text holds optional depth: edge cases, other triggers, and what the tests check. It is closed until you open it. Code that it shows comes from the section's own diff.
+- The foot of the change overview tells you what the explanation explains: "Explains head `abc1234` against base `def5678`", the model and when it was written. A value that Gnosis did not save is left out.
+
+### Terms
+
+A term with a dotted underline has a short definition. Move the pointer onto it, move the keyboard focus to it, or select it, to see the definition. Press <Kbd keys="↓" /> or <Kbd keys="Enter" /> to move into an open definition, and <Kbd keys="Esc" /> to close it. The keyboard focus goes back to the term. If another section defines the term, the definition has a link to that section.
+
+The change overview lists all the terms in **Glossary**. Each section defines at most three terms (five with the **Educational** style). Explanations made before terms keep their **Background** notes.
 
 ### Symbol links
 

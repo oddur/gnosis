@@ -108,6 +108,16 @@ export interface Slide {
   title: string;
   slideType: SlideType;
   narrative: string;
+  /**
+   * Optional depth under the narrative, shown collapsed: edge cases, other triggers, what the tests assert. Markdown;
+   * its excerpts follow the narrative's rules and share its limit (lib/explanation-excerpts.ts `normalizeSectionExcerpts`).
+   */
+  details?: string;
+  /**
+   * The optional prose cross-check's notes (lib/narrative-review.ts): a claim it could not correct in place ends with a
+   * mark naming one of these. Absent when the check did not run or found nothing.
+   */
+  narrativeChecks?: import('./narrative-review').NarrativeCheck[];
   reviewFocus: string | null;
   diffHunks: DiffHunk[];
   /** Sections (1-based) that show hunks this topic lists but an earlier section owns (#560). */
@@ -124,6 +134,7 @@ export interface Slide {
   mechanism?: MechanismScene | null;
   svgIllustration?: SvgIllustration | null;
   reviewChecks?: ReviewCheck[];
+  /** Background notes of explanations saved before terms (lib/explanation-terms.ts); still shown as they were. */
   educationNotes?: EducationNote[];
   // AI-assigned importance. "critical" = auth, data integrity, API
   // contract changes. "important" = core logic, new features.
@@ -145,6 +156,7 @@ export interface AISlide {
   title: string;
   slideType: SlideType;
   narrative: string;
+  details?: string;
   reviewFocus: string | null;
   diffHunkIds: string[];
   contextSnippets: string[];
@@ -158,6 +170,8 @@ export interface AISlide {
   svgIllustration?: SvgIllustration | null;
   reviewChecks?: ReviewCheck[];
   educationNotes?: EducationNote[];
+  /** Terms this slide defines (lib/explanation-terms.ts); they join the review's `terms`. */
+  terms?: import('./explanation-terms').SectionTerms;
   importance?: SlideImportance;
   explainerIdea?: ExplainerIdea | null;
 }
@@ -190,6 +204,8 @@ export interface AIReviewGuide {
   riskRationale: string;
   totalFilesChanged: number;
   totalLinesChanged: number;
+  /** The kind of change (lib/explanation-shape.ts), normalized after parsing. */
+  shape?: import('./explanation-shape').ExplanationShape;
   slides: AISlide[];
   webSources?: WebSource[];
 }
@@ -221,6 +237,8 @@ export interface PlannerOutput {
   riskLevel: 'low' | 'medium' | 'high';
   riskRationale: string;
   storyArc: string; // Overall narrative thread connecting all topics
+  /** The kind of change (lib/explanation-shape.ts), normalized after parsing: "feature" when the planner gave none. */
+  shape?: import('./explanation-shape').ExplanationShape;
   topics: TopicPlan[];
   /** Reduce noise: hunks the planner judged not worth explaining (lib/explanation-noise.ts). Absent when the level is Off. */
   noise?: { hunkId: string; reason: string }[];
@@ -231,6 +249,8 @@ export interface WriterSlideOutput {
   title?: string; // Source-verified title; older writers fall back to the planner title.
   fileSummaries?: FileChangeSummary[];
   narrative: string;
+  /** Optional collapsed depth under the narrative (`Slide.details`). */
+  details?: string;
   reviewFocus: string | null;
   contextSnippets: string[];
   mermaidDiagram?: string | null;
@@ -238,7 +258,10 @@ export interface WriterSlideOutput {
   mechanism?: MechanismScene | null;
   svgIllustration?: SvgIllustration | null;
   reviewChecks?: ReviewCheck[];
+  /** Written before terms replaced Education mode's notes; new writers return `terms`. */
   educationNotes?: EducationNote[];
+  /** Terms this section defines (lib/explanation-terms.ts); they join the review's `terms`. */
+  terms?: import('./explanation-terms').SectionTerms;
   explainerIdea?: ExplainerIdea | null;
 }
 
@@ -288,6 +311,18 @@ export interface ReviewGuide {
    * `explanationOptions`, so this is where its model shows.
    */
   generatedWith?: { provider: Provider; model: ModelId };
+  /** When the explanation was written (ISO), for its provenance line. Absent in older explanations. */
+  generatedAt?: string;
+  /**
+   * The kind of change the planner chose (lib/explanation-shape.ts). Absent in explanations saved before shapes: they
+   * read as "feature". A "small-fix" with one section shows that section alone, without a separate overview.
+   */
+  shape?: import('./explanation-shape').ExplanationShape;
+  /**
+   * Terms the sections define, by id (lib/explanation-terms.ts): the first definition of each, with the section that
+   * gave it. Narratives mark a term as `[[id]]` or `[[id|shown text]]`. Absent in older explanations.
+   */
+  terms?: import('./explanation-terms').ExplanationTerms;
   slides: Slide[];
   /** A short note above each changed symbol, in Explanation diffs and Changes (lib/symbol-notes.ts). */
   symbolNotes?: import('./symbol-notes').SymbolNote[];
@@ -405,6 +440,8 @@ export interface ReviewHistoryEntry {
   autoUpdated?: boolean;
   /** True when the review was imported from a .gr archive rather than generated locally. */
   imported?: boolean;
+  /** When the optional prose cross-check last changed the saved explanation (lib/narrative-review.ts): the reader reloads it. */
+  crossCheckedAt?: string;
 }
 
 export interface StartReviewResult {

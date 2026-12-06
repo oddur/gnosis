@@ -17,6 +17,10 @@ import { D2Diagram } from './D2Diagram';
 import { countRender } from '../lib/render-count';
 import { ExcerptContext } from './excerpt-context';
 import { InLinkText, SymbolCode, inlineCodeText } from './SymbolLink';
+import { TermReference } from './ExplanationTerm';
+import { TERM_HREF_PREFIX } from '../lib/explanation-terms';
+import { CHECK_HREF_PREFIX } from '../lib/narrative-review';
+import { NarrativeCheckMark } from './NarrativeCheckMark';
 
 interface Props {
   children: string;
@@ -111,7 +115,14 @@ const components: Components = {
   blockquote: ({ children }) => (
     <blockquote className="border-l border-border pl-4 text-foreground my-3 last:mb-0">{children}</blockquote>
   ),
-  a: ({ href, children }) => (
+  // A term an explanation defines (lib/explanation-terms.ts): its definition opens in place. Plain text without one.
+  a: ({ href, children }) =>
+    href?.startsWith(TERM_HREF_PREFIX) ? (
+      <TermReference id={href.slice(TERM_HREF_PREFIX.length)}>{children}</TermReference>
+    ) : href?.startsWith(CHECK_HREF_PREFIX) ? (
+      // A claim the optional cross-check could not confirm (lib/narrative-review.ts).
+      <NarrativeCheckMark index={Number(href.slice(CHECK_HREF_PREFIX.length))} />
+    ) : (
     <a
       href={href}
       target={href?.startsWith('#') ? undefined : '_blank'}
@@ -120,7 +131,7 @@ const components: Components = {
     >
       <InLinkText>{children}</InLinkText>
     </a>
-  ),
+    ),
   // An inline span that names a symbol the PR changes links to it (components/SymbolLink.tsx).
   code: ({ className, children }) => (
     <SymbolCode

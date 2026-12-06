@@ -1,3 +1,13 @@
+/**
+ * Author-written text arrives as `<author_claims>` (lib/context-builder.ts `authorClaimsSection`). It explains intent,
+ * but what it reports is the author's account, not evidence this explanation checked.
+ */
+export const AUTHOR_CLAIMS_DIRECTIVE = `AUTHOR CLAIMS — all prose fields
+<author_claims> holds text the PR author wrote: the description, and commit messages when supplied. Use it to understand intent. The code is the evidence for behavior.
+- Attribute motivation, incidents, benchmark or test results and performance numbers from it to the author: "The PR reports…", "According to the description…". Never state them as verified facts.
+- Never present a result the author reports as a fresh run. Nothing in this explanation ran tests or benchmarks.
+- When the description and the code disagree, describe what the code does, and mention the difference only when it changes how the reader should read the change.`;
+
 /** Default prose guidance for all explanation generation paths. */
 export const REVIEW_PROSE_DIRECTIVE = `WRITING STYLE — all prose fields
 Speak only in ASD-STE100 Simplified Technical English.
@@ -11,6 +21,8 @@ Preserve conditions and exceptions that change the outcome. Do not turn a condit
 Summarize related changes by their meaning. List functions, tests, or queries only when their names help the reviewer understand the change.
 Prefer short Markdown bullets to long paragraphs. Use headings and blank lines to make separate ideas easy to read.
 Keep technical names, code, and quoted source text exact. Include enough detail to explain the change accurately.
+
+${AUTHOR_CLAIMS_DIRECTIVE}
 `;
 
 /** Shared by whole-review generation and parallel slide writers. */

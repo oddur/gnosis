@@ -6003,10 +6003,10 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 @media(max-width:620px) { .explanation-noise-setting{grid-template-columns:1fr;}.explanation-noise-switch{justify-self:start;} }
 .explanation-model-setting { display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-model-label { font-size:var(--type-control);font-weight:600;margin-inline-end:auto; }
-.explanation-focused-setting { display:flex;align-items:flex-start;gap:8px;font-size:var(--type-control); }
-.explanation-focused-setting input { margin-top:3px; }
-.explanation-focused-setting span { display:grid;gap:2px; }
-.explanation-focused-setting small { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+.explanation-focused-setting,.explanation-cross-check-setting { display:flex;align-items:flex-start;gap:8px;font-size:var(--type-control); }
+.explanation-focused-setting input,.explanation-cross-check-setting input { margin-top:3px; }
+.explanation-focused-setting span,.explanation-cross-check-setting span { display:grid;gap:2px; }
+.explanation-focused-setting small,.explanation-cross-check-setting small { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 /* The overview's list of hunks left out as noise; each opens its lines in Changes. */
 .explanation-left-out ul { display:grid;gap:2px;margin:8px 0 0;padding:0;list-style:none; }
 .explanation-left-out li button { display:flex;align-items:baseline;gap:10px;width:100%;min-width:0;padding:4px 8px;border-radius:4px;text-align:left;font-size:var(--type-caption); }
@@ -6021,6 +6021,44 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-outside-code li button:hover { background:var(--accent); }
 .explanation-outside-code li button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
 .explanation-outside-counts { flex:none;font-family:var(--font-mono);color:var(--muted-foreground); }
+/* A defined term in an explanation's text (lib/explanation-terms.ts, components/ExplanationTerm.tsx): a dotted
+   underline in the prose's own type, and its definition in a popover on hover, keyboard focus or click. */
+.explanation-term { display:inline;margin:0;padding:0;border:0;background:none;font:inherit;letter-spacing:inherit;color:inherit;text-align:inherit;cursor:help;text-decoration-line:underline;text-decoration-style:dotted;text-decoration-color:var(--muted-foreground);text-decoration-thickness:1.5px;text-underline-offset:.22em;border-radius:var(--radius-sm); }
+.explanation-term:hover,.explanation-term[data-popup-open] { text-decoration-color:var(--ring);color:var(--foreground); }
+.explanation-term:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.explanation-term-positioner { z-index:50; }
+.explanation-term-popup { width:min(340px,calc(100vw - 24px));padding:10px 12px 12px;display:flex;flex-direction:column;gap:6px;border-radius:8px;border:1px solid var(--border);background:var(--popover);color:var(--popover-foreground);font-size:var(--type-control);line-height:1.55;box-shadow:0 8px 24px -12px rgb(15 23 42 / .35);outline:none; }
+.dark .explanation-term-popup { box-shadow:0 10px 28px -12px rgb(0 0 0 / .7); }
+.explanation-term-heading { display:flex;align-items:flex-start;justify-content:space-between;gap:8px; }
+.explanation-term-name { margin:0;font-size:var(--type-control);font-weight:650;line-height:1.4;color:var(--foreground); }
+.explanation-term-text { margin:0;color:var(--foreground); }
+.explanation-term-close { flex:none;display:inline-grid;place-items:center;width:24px;height:24px;margin:-4px -6px 0 0;border-radius:var(--radius-md);color:var(--muted-foreground); }
+.explanation-term-close:hover { background:var(--secondary);color:var(--foreground); }
+.explanation-term-close:focus-visible,.explanation-term-section:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+.explanation-term-section { align-self:flex-start;padding:0;border-radius:var(--radius-sm);font-size:var(--type-caption);color:var(--primary);text-align:left; }
+.explanation-term-section:hover { text-decoration:underline;text-underline-offset:2px; }
+@media (forced-colors: active) { .explanation-term-popup { border-color:CanvasText; } }
+/* The overview's glossary: one compact row per term. */
+.explanation-glossary dl { display:grid;gap:10px;margin:12px 0 0; }
+.explanation-glossary-entry { display:grid;gap:2px; }
+.explanation-glossary dt { font-weight:600;color:var(--foreground); }
+.explanation-glossary dd { margin:0;line-height:1.55;color:var(--foreground); }
+.explanation-glossary dd .explanation-term-section { margin-inline-start:4px; }
+/* A section's optional details (Slide.details): collapsed under its prose, opened on request. */
+.explanation-details { margin-top:4px;font-size:var(--type-control); }
+.explanation-details > summary { width:fit-content;max-width:100%;cursor:pointer;color:var(--muted-foreground);border-radius:var(--radius-sm); }
+.explanation-details > summary:hover { color:var(--foreground); }
+.explanation-details > summary:focus-visible { outline:2px solid var(--ring);outline-offset:4px; }
+.explanation-details > .slide-prose { margin-top:12px; }
+/* Where an explanation comes from: its revisions, model and time, quiet at the overview's foot. */
+.explanation-provenance { margin-top:20px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+.explanation-provenance code { font-family:var(--font-mono);font-size:1em;color:var(--foreground); }
+/* A claim the optional cross-check could not confirm against the code (lib/narrative-review.ts). */
+.narrative-check { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+.narrative-check-label { display:inline-block;padding:0 6px;margin-inline-start:2px;border-radius:var(--radius-sm);background:var(--status-warning-bg);color:var(--color-warning);font-weight:600; }
+/* A small fix in one section has no Change overview (lib/explanation-shape.ts): the overview's context follows its prose. */
+.explanation-single-context { margin-top:24px;padding-top:4px;border-top:1px solid var(--border); }
+.explanation-single-summary { margin-top:16px; }
 /* A moved slice's note on its block (#563), above its code. */
 .review-move-note { padding:6px 12px;font-size:var(--type-caption);color:var(--muted-foreground);border-bottom:1px solid var(--border); }
 .review-move-note-text { display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0; }

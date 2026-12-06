@@ -12,12 +12,20 @@ import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRE
 import { normalizeDiagramBrief } from './diagram-spec';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
 import { numberExplanationDiffs } from './inline-explanations';
-import { EXCERPT_DIRECTIVE } from './explanation-excerpts';
+import { DETAILS_DIRECTIVE, EXCERPT_DIRECTIVE, normalizeDetails } from './explanation-excerpts';
 import { getProvider } from './provider';
 import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
 import { jsonErrorExcerpt, parseModelJson } from './json-repair';
 import { EXPLAINER_IDEA_DIRECTIVE } from './explainer';
+import { EDUCATIONAL_TERMS_PER_SECTION, normalizeSectionTerms, TERMS_PER_SECTION, termsDirective } from './explanation-terms';
+import {
+  normalizeExplanationShape,
+  shapeDirective,
+  SHAPE_PLANNER_DIRECTIVE,
+  SHAPE_RECIPES_DIRECTIVE,
+  type ExplanationShape,
+} from './explanation-shape';
 import type { AIReviewGuide, ModelId, PlannerOutput, Provider, WriterSlideOutput } from './types';
 
 // ── System prompt & schema constants ─────────────────────────────
@@ -35,7 +43,10 @@ ${SLIDE_NARRATIVE_DIRECTIVE}
 
 ${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds. A hunk listed by several slides belongs to the first of them: put its excerpts there.
 
+${DETAILS_DIRECTIVE}
 ${CHAPTER_GROUPING_DIRECTIVE}
+
+${SHAPE_RECIPES_DIRECTIVE}
 
 REVIEW CHECKS: The reviewer has read your narrative. Give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative.
 
@@ -76,6 +87,8 @@ SLIDE IMPORTANCE: Classify each slide's importance for the reviewer:
 - "minor" = config files, documentation, test boilerplate, import reordering, whitespace cleanup, dependency bumps, generated code. These slides may start collapsed so the reviewer can focus on what matters first.
 
 You are given:
+- <pr_metadata>: title, author, base branch and change size
+- <author_claims> (if present): the PR description, written by the author. Use it for intent; attribute what it reports (AUTHOR CLAIMS above)
 - <full_diff>: the complete unified diff with expanded context (up to 15 lines around each change)
 - <hunk_index>: a list of all diff hunks with unique IDs, file paths, and change counts
 - <file_contents_before>: full file contents at base ref (before the PR)
@@ -107,6 +120,7 @@ The JSON must match this schema exactly:
   "summary": string,
   "riskLevel": "low" | "medium" | "high",
   "riskRationale": string,
+  "shape": "small-fix" | "api" | "concurrency" | "refactor" | "feature",
   "totalFilesChanged": number,
   "totalLinesChanged": number,
   "slides": [
@@ -116,6 +130,7 @@ The JSON must match this schema exactly:
       "title": string,
       "slideType": "foundation" | "feature" | "refactor" | "bugfix" | "test" | "config" | "docs",
       "narrative": string,
+      "details": string,
       "reviewFocus": string | null,
       "diffHunkIds": ["hunk-0", "hunk-3", ...],
       "contextSnippets": string[],
@@ -148,18 +163,6 @@ This repo ships its own Claude Code conventions under <project_claude_context>. 
 - Treat <project_instructions> (the repo's CLAUDE.md) as authoritative project norms. Flag diff changes that violate them.
 - If <custom_commands>, <custom_agents>, or <custom_skills> exist, they reveal domain workflows the team has built — weigh risks in light of those workflows (e.g. a repo with a "security-audit" skill probably cares about auth changes more than average).
 - Do NOT invent rules. Only cite conventions that are literally present in <project_claude_context>.
-`;
-
-const EDUCATION_DIRECTIVE = `
-EDUCATION MODE — ACTIVE
-The reviewer may not be familiar with every concept the code assumes knowledge of. Where a slide's narrative references a named pattern, domain concept, or non-obvious library primitive, include a short entry in "educationNotes" for that slide explaining it.
-
-Rules for educationNotes:
-- Include a note ONLY when a concept is genuinely referenced AND would not be obvious to a competent developer new to this area (e.g. "Unit of Work", "CORS preflight", "idempotency key", "backpressure", "tombstone row"). Skip the obvious (variable, for-loop, HTTP 404).
-- "concept" is the term itself, as it would appear in a glossary. 1–4 words. Sentence case.
-- "explanation" is 1–2 plain-English sentences. No prerequisites, no code, no jargon. Tell the reviewer WHAT it is and WHY it matters in this context.
-- At most 3 notes per slide. Prefer 0–1 unless the slide genuinely leans on multiple concepts.
-- Do NOT pad: if nothing in the slide assumes outside knowledge, omit the field (or return an empty array).
 `;
 
 const WEB_RESEARCH_DIRECTIVE = `
@@ -264,10 +267,8 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
   async function attempt(extraInstruction: string = ''): Promise<AIReviewGuide> {
     const customInstructions = instructions?.trim();
     const webSourcesSchema = webResearch ? `,\n  "webSources": [{ "url": string, "title": string }, ...]` : '';
-    const educationNotesSchema = educationMode
-      ? `,\n      "educationNotes": [{ "concept": string, "explanation": string }]`
-      : '';
-    const slideSchema = USER_SUFFIX.replace(/\n {4}}\n/, `${educationNotesSchema}\n    }\n`).replace(
+    const termsSchema = `,\n      "terms": { "<term-id>": { "name": string, "text": string } }`;
+    const slideSchema = USER_SUFFIX.replace(/\n {4}}\n/, `${termsSchema}\n    }\n`).replace(
       '\n}',
       `${webSourcesSchema}\n}`
     );
@@ -281,7 +282,8 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     const reviewSuggestionsDirective = reviewSuggestions ? '' : REVIEW_SUGGESTIONS_DISABLED;
 
     const webResearchDirective = webResearch ? WEB_RESEARCH_DIRECTIVE : '';
-    const educationDirective = educationMode ? EDUCATION_DIRECTIVE : '';
+    // Terms replace Education mode's notes: every style defines the terms a reviewer needs; Educational allows more.
+    const educationDirective = `\n${termsDirective(educationMode)}`;
     const claudeContextDirective = hasClaudeContext ? CLAUDE_CONTEXT_DIRECTIVE : '';
 
     // Signal boost is always on — deprioritize formatting and
@@ -323,8 +325,12 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     }
 
     parsed.prUrl = prUrl;
+    parsed.shape = normalizeExplanationShape(parsed.shape);
     for (const slide of parsed.slides) {
       slide.svgIllustration = normalizeSvgIllustration(slide.svgIllustration);
+      slide.terms = normalizeSectionTerms(slide.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
+      slide.details = normalizeDetails(slide.details);
+      delete slide.educationNotes;
       slide.mechanism = null;
       // Legacy diagrams remain readable, but are not a fallback for new generations.
       slide.d2Diagram = null;
@@ -365,6 +371,8 @@ export const PLANNER_SYSTEM = `You are a code review architect. Given a pull req
 
 ${CHAPTER_GROUPING_DIRECTIVE}
 
+${SHAPE_PLANNER_DIRECTIVE}
+
 ${REVIEW_OVERVIEW_DIRECTIVE}
 
 The summary is a draft based on the supplied evidence. Keep claims within that evidence; the topic writers inspect the actual source.
@@ -393,6 +401,7 @@ Respond with JSON matching this schema exactly:
   "summary": string,
   "riskLevel": "low" | "medium" | "high",
   "riskRationale": string,
+  "shape": "small-fix" | "api" | "concurrency" | "refactor" | "feature",
   "storyArc": string,
   "topics": [
     {
@@ -490,6 +499,8 @@ export async function planReview(
   }
 
   for (const topic of parsed.topics) topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
+  // An unknown or missing shape is a feature: the default recipe, and the overview shows.
+  parsed.shape = normalizeExplanationShape(parsed.shape);
   // Off never cuts, whatever the planner returns. Otherwise the list is cleaned where it is applied (applyNoise).
   if (noiseLevel === 'off') delete parsed.noise;
   return parsed;
@@ -508,6 +519,7 @@ ${REVIEW_PROSE_DIRECTIVE}
 ${SLIDE_NARRATIVE_DIRECTIVE}
 
 ${EXCERPT_DIRECTIVE}
+${DETAILS_DIRECTIVE}
 REVIEW CHECKS: The reviewer has read your narrative — give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative.
 
 Each check must:
@@ -536,6 +548,7 @@ Write the slide content for this topic. Respond with JSON matching this schema e
 {
   "title": string,
   "narrative": string,
+  "details": string,
   "reviewFocus": string | null,
   "contextSnippets": string[],
   "fileSummaries": [{ "filePath": string, "summary": string }],
@@ -549,7 +562,8 @@ Write the slide content for this topic. Respond with JSON matching this schema e
       "filePath": string | null,
       "startLine": number | null
     }
-  ]
+  ],
+  "terms": { "<term-id>": { "name": string, "text": string } }
 }`;
 
 function validateWriterOutput(obj: unknown): obj is WriterSlideOutput {
@@ -567,6 +581,8 @@ export interface GenerateSlideOptions {
   thinking?: boolean;
   effort?: import('./effort').Effort;
   educationMode?: boolean;
+  /** The kind of change the planner chose (lib/explanation-shape.ts): the writer follows its recipe. */
+  shape?: ExplanationShape;
   hasClaudeContext?: boolean;
   cwd?: string;
   mcpConfigPath?: string;
@@ -601,11 +617,13 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
   const provider = getProvider(providerName);
 
   const reviewSuggestionsDirective = reviewSuggestions ? '' : REVIEW_SUGGESTIONS_DISABLED;
-  const educationDirective = educationMode ? EDUCATION_DIRECTIVE : '';
+  // Terms replace Education mode's notes: every style defines the terms a reviewer needs; Educational allows more.
+  const educationDirective = `\n${termsDirective(educationMode)}`;
   const claudeContextDirective = hasClaudeContext ? CLAUDE_CONTEXT_DIRECTIVE : '';
 
   let system =
     WRITER_SYSTEM +
+    (opts.shape ? `\n${shapeDirective(normalizeExplanationShape(opts.shape))}\n` : '') +
     FILE_SUMMARY_DIRECTIVE +
     EXPLAINER_IDEA_DIRECTIVE +
     reviewSuggestionsDirective +
@@ -615,10 +633,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     system += `\n\nCUSTOM REVIEWER INSTRUCTIONS (take precedence over style guidelines):\n${instructions.trim()}`;
   }
 
-  const educationNotesSchema = educationMode
-    ? `,\n  "educationNotes": [{ "concept": string, "explanation": string }]`
-    : '';
-  const suffix = WRITER_USER_SUFFIX.replace('\n}', `${educationNotesSchema}\n}`);
+  const suffix = WRITER_USER_SUFFIX;
   const summarize = (content: string) =>
     provider.generate({
       content,
@@ -668,6 +683,10 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
       parsed.reviewChecks = [];
     }
     parsed.title = typeof parsed.title === 'string' ? parsed.title.trim() || undefined : undefined;
+    // Fail closed: invalid terms are dropped, and a marker without a definition reads as plain text.
+    parsed.terms = normalizeSectionTerms(parsed.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
+    delete parsed.educationNotes;
+    parsed.details = normalizeDetails(parsed.details);
     const rawIllustration = parsed.svgIllustration;
     parsed.svgIllustration = normalizeSvgIllustration(rawIllustration);
     if (rawIllustration != null && !parsed.svgIllustration && !extra)

@@ -21,6 +21,10 @@ import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
+import { singleSection, singleSectionSummary } from '../lib/explanation-shape';
+import { normalizeReviewTerms, termMarkdown } from '../lib/explanation-terms';
+import { ExplanationGlossary, TermContext, type TermSource } from './ExplanationTerm';
+import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import { ExplanationSplit } from './ExplanationSplit';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -82,10 +86,18 @@ export function ExplanationReader({
     },
     [readingRef, columnLayout]
   );
-  const [section, setSection] = useState(0);
+  // A small fix in one section has no separate overview (lib/explanation-shape.ts): its section is the first stop.
+  const single = singleSection(review);
+  const first = single ? 1 : 0;
+  const [section, setSection] = useState(first);
   const frame = useRef(0);
   const navigationFrame = useRef(0);
-  const lastSection = useRef(0);
+  const lastSection = useRef(first);
+  useEffect(() => {
+    if (lastSection.current >= first) return;
+    lastSection.current = first;
+    setSection(first);
+  }, [first]);
   const sectionElements = useRef<HTMLElement[]>([]);
   useEffect(() => {
     sectionElements.current = [
@@ -175,6 +187,19 @@ export function ExplanationReader({
   );
   const outlineHeading = useId();
   const hasOutline = outline.length > 1;
+  // The explanation's terms (lib/explanation-terms.ts): each opens its definition in place; the overview lists them.
+  const terms = useMemo(() => normalizeReviewTerms(review.terms), [review.terms]);
+  const navigateRef = useRef<(index: number) => void>(() => {});
+  const termSource = useMemo<TermSource>(() => {
+    const sections = new Map(review.slides.map((slide, index) => [slide.id, { index: index + 1, title: slide.title }]));
+    return {
+      terms: terms ?? {},
+      section: (sectionId) => sections.get(sectionId),
+      // One section has nowhere else to go.
+      ...(single ? {} : { openSection: (index: number) => navigateRef.current(index) }),
+    };
+  }, [terms, review.slides, single]);
+  const summary = useMemo(() => termMarkdown(review.summary, terms), [review.summary, terms]);
   const overviewContext = (
     <>
       <details className="explanation-context explanation-reading-help">
@@ -192,13 +217,14 @@ export function ExplanationReader({
         </details>
       )}
       <ExplanationLeftOut review={review} onOpen={onOpenChangesFile} />
+      <ExplanationGlossary source={termSource} />
     </>
   );
   const remaining = files.filter((f) => !viewedFiles.has(f));
   const uncovered = files.filter((f) => !covered.has(f));
   const unknownFiles = Math.max(0, review.totalFilesChanged - files.length);
   function navigate(requestedIndex: number) {
-    const index = Math.max(0, Math.min(review.slides.length, Math.trunc(requestedIndex)));
+    const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
     setRevealed(index);
     cancelAnimationFrame(navigationFrame.current);
@@ -229,6 +255,7 @@ export function ExplanationReader({
       reading.onScroll();
     });
   }
+  navigateRef.current = navigate;
   useImperativeHandle(ref, () => ({
     navigate,
     showCode: (index = inspected) => {
@@ -258,7 +285,7 @@ export function ExplanationReader({
         if (sections[middle].getBoundingClientRect().top <= top) low = middle + 1;
         else high = middle;
       }
-      const value = Number(sections[Math.max(0, low - 1)]?.dataset.explanationSection ?? 0);
+      const value = Number(sections[Math.max(0, low - 1)]?.dataset.explanationSection ?? first);
       if (value === lastSection.current) return;
       lastSection.current = value;
       setSection(value);
@@ -283,6 +310,7 @@ export function ExplanationReader({
       aria-label="Explanation document"
       tabIndex={0}
     >
+      {!single && (
       <section
         className="explanation-introduction"
         data-explanation-section="0"
@@ -291,8 +319,9 @@ export function ExplanationReader({
       >
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
-          <Markdown className="reading-prose">{review.summary}</Markdown>
+          <Markdown className="reading-prose">{summary}</Markdown>
           {!hasOutline && overviewContext}
+          <ProvenanceLine review={review} />
         </div>
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
             route through the explanation, so the first screen says what comes next and how much is left. The
@@ -333,6 +362,7 @@ export function ExplanationReader({
           </div>
         )}
       </section>
+      )}
       {review.slides.map((s, i) => (
         <PairedSection
           key={s.id}
@@ -343,6 +373,17 @@ export function ExplanationReader({
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
           tool={inspected === i + 1 ? tool : undefined}
+          after={
+            single ? (
+              <div className="explanation-single-context">
+                {singleSectionSummary(review.summary, s.narrative) && (
+                  <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
+                )}
+                {overviewContext}
+                <ProvenanceLine review={review} />
+              </div>
+            ) : undefined
+          }
           layout={columnLayout}
           reserve={reserves[i]}
         />
@@ -399,7 +440,7 @@ export function ExplanationReader({
             value={String(section)}
             onValueChange={(v) => navigate(Number(v))}
             options={[
-              { value: '0', label: 'Change overview' },
+              ...(single ? [] : [{ value: '0', label: 'Change overview' }]),
               ...review.slides.map((s, i) => ({ value: String(i + 1), label: s.title })),
             ]}
           />
@@ -408,7 +449,7 @@ export function ExplanationReader({
             size="icon-sm"
             aria-label="Previous section"
             title="Previous section (← / K)"
-            disabled={section === 0}
+            disabled={section <= first}
             onClick={() => navigate(section - 1)}
           >
             <ArrowUp size={16} aria-hidden="true" />
@@ -430,8 +471,63 @@ export function ExplanationReader({
         </span>
         {actions}
       </div>
-      <ExplanationSplit>{document}</ExplanationSplit>
+      <TermContext.Provider value={termSource}>
+        <ExplanationSplit>{document}</ExplanationSplit>
+      </TermContext.Provider>
     </div>
+  );
+}
+/**
+ * "Explains head abc1234 against base def5678 · model · when", from what the explanation saved
+ * (lib/explanation-provenance.ts). An unknown value is left out; with none, there is no line.
+ */
+function ProvenanceLine({ review }: { review: ReviewGuide }) {
+  const provenance = useMemo(() => explanationProvenance(review), [review]);
+  const parts: ReactNode[] = [];
+  if (provenance.worktree)
+    parts.push(
+      <span key="revision">
+        Explains the working tree
+        {provenance.base && (
+          <>
+            {' '}
+            against base <code title={provenance.base}>{shortSha(provenance.base)}</code>
+          </>
+        )}
+      </span>
+    );
+  else if (provenance.head)
+    parts.push(
+      <span key="revision">
+        Explains head <code title={provenance.head}>{shortSha(provenance.head)}</code>
+        {provenance.base && (
+          <>
+            {' '}
+            against base <code title={provenance.base}>{shortSha(provenance.base)}</code>
+          </>
+        )}
+      </span>
+    );
+  else if (provenance.base)
+    parts.push(
+      <span key="revision">
+        Explains changes against base <code title={provenance.base}>{shortSha(provenance.base)}</code>
+      </span>
+    );
+  if (provenance.model) parts.push(<span key="model">{provenance.model}</span>);
+  if (provenance.when) {
+    const date = new Date(provenance.when);
+    parts.push(
+      <time key="when" dateTime={provenance.when} title={date.toLocaleString()}>
+        {date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+      </time>
+    );
+  }
+  if (!parts.length) return null;
+  return (
+    <p className="explanation-provenance">
+      {parts.flatMap((part, index) => (index ? [<span key={`sep-${index}`} aria-hidden="true"> · </span>, part] : [part]))}
+    </p>
   );
 }
 /** Mount code shortly before it is reached; keep it mounted to retain comments and expansion. */
@@ -443,9 +539,12 @@ function PairedSection({
   narrative,
   code,
   tool,
+  after,
   layout,
   reserve,
 }: {
+  /** The overview's context under the narrative, for a single-section explanation, which has no overview. */
+  after?: ReactNode;
   layout: ColumnLayout;
   reserve: number;
   index: number;
@@ -496,6 +595,7 @@ function PairedSection({
     >
       <div ref={column} className="explanation-column explanation-section-text">
         {narrative}
+        {after}
       </div>
       {(hasCode || tool) && (
         <div
