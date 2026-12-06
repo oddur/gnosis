@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 
 /** A process Gnosis started, as quitting stops it. */
 export interface TrackedProcess {
-  /** Asks the process to exit: SIGTERM, to its group when it leads one. */
+  /** Asks the process to exit: SIGTERM, to its group when it leads one; `taskkill /T` on Windows. */
   terminate(): void;
   /** Ends it at the quit deadline: SIGKILL, or `taskkill /T /F` on Windows. */
   kill(): void;
@@ -21,8 +21,12 @@ export interface ChildProcessRegistryOptions {
   platform?: NodeJS.Platform;
   /** `process.kill`, for a process group. */
   signal?: (pid: number, signal: NodeJS.Signals) => void;
-  /** Ends a Windows process tree: npm installs CLIs as .cmd shims, and the real process runs behind the shim. */
-  killTree?: (pid: number) => void;
+  /**
+   * `taskkill /PID <pid> /T`, with `/F` when `force`: npm installs CLIs as .cmd shims, and the real process runs behind
+   * the shim, so only a tree stop reaches it. `done(true)` when taskkill confirmed it; "not found" is not an error to
+   * report.
+   */
+  killTree?: (pid: number, force: boolean, done: (confirmed: boolean) => void) => void;
 }
 
 /**
@@ -35,8 +39,10 @@ export interface ChildProcessRegistryOptions {
 export function createChildProcessRegistry({
   platform = process.platform,
   signal = (pid, name) => process.kill(pid, name),
-  killTree = (pid) => {
-    execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
+  killTree = (pid, force, done) => {
+    execFile('taskkill', ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], { windowsHide: true }, (error) =>
+      done(!error)
+    );
   },
 }: ChildProcessRegistryOptions = {}) {
   const live = new Map<TrackedProcess, Promise<void>>();
@@ -57,20 +63,35 @@ export function createChildProcessRegistry({
     },
     /**
      * Tracks a child process until it exits. `group`: it was spawned `detached` on POSIX and leads its own process
-     * group, so Git's network helpers stop with it.
+     * group, so Git's network helpers stop with it. `tree`: on Windows it was started through a .cmd shim or a shell,
+     * and the real process runs behind it.
+     *
+     * On Windows quitting stops the tree: `taskkill /T` first, `taskkill /T /F` at the deadline. A shim can exit while
+     * the process behind it runs on, so a `tree` entry whose `taskkill /T` wasn't confirmed stays tracked after the shim
+     * exits, and still gets the forced tree kill at the deadline.
      */
-    trackChild(child: ChildLike, { group = false }: { group?: boolean } = {}) {
+    trackChild(child: ChildLike, { group = false, tree = false }: { group?: boolean; tree?: boolean } = {}) {
       // Already gone, or never started (a missing binary): there is nothing to stop.
       if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
       const pid = child.pid;
+      const windows = platform === 'win32';
+      let asked = false;
+      let confirmed = false;
+      let gone = false;
+      let release = () => {};
       const exited = new Promise<void>((resolve) => {
-        child.once('exit', resolve);
+        release = resolve;
+        const exit = () => {
+          gone = true;
+          if (!(windows && tree && asked && !confirmed)) resolve();
+        };
+        child.once('exit', exit);
         child.once('error', () => {
-          if (child.exitCode !== null || child.signalCode !== null) resolve();
+          if (child.exitCode !== null || child.signalCode !== null) exit();
         });
       });
       const send = (name: NodeJS.Signals) => {
-        if (group && platform !== 'win32') {
+        if (group && !windows) {
           try {
             signal(-pid, name);
             return;
@@ -81,11 +102,22 @@ export function createChildProcessRegistry({
         child.kill(name);
       };
       registry.track(
-        {
-          // Windows: a plain kill first, so Git isn't cut off mid-write by the tree kill; the whole tree at the deadline.
-          terminate: () => (platform === 'win32' ? child.kill() : send('SIGTERM')),
-          kill: () => (platform === 'win32' ? killTree(pid) : send('SIGKILL')),
-        },
+        windows
+          ? {
+              terminate: () => {
+                asked = true;
+                killTree(pid, false, (ok) => {
+                  confirmed = ok;
+                  if (ok && gone) release();
+                });
+              },
+              kill: () => {
+                // Released at once: the forced kill is the last thing quitting does, and its result changes nothing.
+                killTree(pid, true, () => {});
+                release();
+              },
+            }
+          : { terminate: () => send('SIGTERM'), kill: () => send('SIGKILL') },
         exited
       );
     },

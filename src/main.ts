@@ -221,7 +221,7 @@ import { createUpdateChecks, type UpdateChecks } from './update-checks';
 import type { UpdateChannelInfo, UpdateCheckResult } from '../lib/types';
 import { renderDiffHunk, reRenderAllHunks } from '../lib/highlight';
 import { parseDiffLines } from '../lib/diff-lines';
-import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns } from '../lib/providers/shared';
+import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns, cancelCliRuns } from '../lib/providers/shared';
 import { getProvider } from '../lib/provider';
 import { validateModelRequest } from '../lib/conflict-model';
 import { conflictPauseNotice, providerName, providerPause } from '../lib/provider-limits';
@@ -1274,6 +1274,7 @@ function stopBackgroundWork() {
         workbench.interrupt();
         chatRuns.cancelAll();
         activities.cancelAll();
+        cancelCliRuns();
       },
     },
     { name: 'local work', stop: () => localWork.dispose() },

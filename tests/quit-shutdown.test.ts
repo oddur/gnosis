@@ -292,16 +292,54 @@ void test('a process group is signalled as a group; a process started while quit
   assert.deepEqual(late.signals, ['SIGTERM'], 'refused: asked to exit as it starts');
 });
 
-void test('on Windows a process is asked to exit first, and its tree is ended with taskkill at the deadline', () => {
-  const trees: number[] = [];
-  const processes = createChildProcessRegistry({ platform: 'win32', killTree: (pid) => trees.push(pid) });
+/** A Windows registry whose taskkill calls the test answers. */
+function windowsRegistry() {
+  const calls: { pid: number; force: boolean; done: (confirmed: boolean) => void }[] = [];
+  const processes = createChildProcessRegistry({
+    platform: 'win32',
+    killTree: (pid, force, done) => calls.push({ pid, force, done }),
+  });
+  return { processes, calls, sent: () => calls.map(({ pid, force }) => `${pid}${force ? ' /F' : ''}`) };
+}
+
+void test('on Windows a process tree gets taskkill /T first, and taskkill /T /F at the deadline', () => {
+  const { processes, sent } = windowsRegistry();
   const proc = new FakeChild(42);
   processes.trackChild(proc);
   void processes.stop();
-  assert.deepEqual(proc.signals, [undefined], 'a plain kill first');
-  assert.deepEqual(trees, [], 'no tree kill before the deadline');
+  assert.deepEqual(sent(), ['42'], 'a graceful tree stop first');
+  assert.deepEqual(proc.signals, [], 'never a plain kill, which would stop only a shim');
   processes.kill();
-  assert.deepEqual(trees, [42]);
+  assert.deepEqual(sent(), ['42', '42 /F']);
+});
+
+void test('on Windows a shim that exits before its tree stop is confirmed still gets the forced tree kill', async () => {
+  const { processes, calls, sent } = windowsRegistry();
+  const shim = new FakeChild(7);
+  processes.trackChild(shim, { tree: true });
+  void processes.stop();
+  calls[0].done(false);
+  shim.end();
+  await flush();
+  assert.equal(processes.size(), 1, 'the process behind the shim may still run');
+  processes.kill();
+  assert.deepEqual(sent(), ['7', '7 /F']);
+  await flush();
+  assert.equal(processes.size(), 0);
+});
+
+void test('on Windows a confirmed tree stop, or a process started without a shim, is done when it exits', async () => {
+  const { processes, calls } = windowsRegistry();
+  const shim = new FakeChild(7);
+  const direct = new FakeChild(8);
+  processes.trackChild(shim, { tree: true });
+  processes.trackChild(direct);
+  const stopping = processes.stop();
+  shim.end();
+  calls[0].done(true);
+  direct.end();
+  await stopping;
+  assert.equal(processes.size(), 0);
 });
 
 void test('quitting cancels every active task that can be cancelled, even when one cancel throws', () => {
