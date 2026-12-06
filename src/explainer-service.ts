@@ -7,6 +7,7 @@ import { getProvider } from '../lib/provider';
 import { normalizeModelSelection, PROVIDERS, type Provider } from '../lib/models';
 import { explanationModel } from '../lib/explanation-options';
 import { buildExplainerPrompt, EXPLAINER_SYSTEM, parseExplainer } from '../lib/explainer';
+import { withoutCheckMarks } from '../lib/narrative-review';
 import type { GenerateExplainerRequest, InteractiveExplainer, Preferences, ReviewGuide, Slide } from '../lib/types';
 
 interface Dependencies {
@@ -26,7 +27,8 @@ function fingerprint(review: ReviewGuide, slide: Slide): string {
         review.prUrl,
         review.headSha,
         slide.title,
-        slide.narrative,
+        // The optional cross-check's marks (lib/narrative-review.ts) do not change what the explainer explains.
+        withoutCheckMarks(slide.narrative),
         slide.diffHunks,
         slide.explainerContext,
       ])
@@ -180,6 +182,11 @@ export function createExplainerService(deps: Dependencies) {
         });
       running.set(key, { controller, owner, promise });
       return promise;
+    },
+    /** An explainer is generating for this section: the cross-check leaves its text alone until it is saved. */
+    isRunning(reviewId: string, slideId: string) {
+      const active = running.get(`${reviewId}:${slideId}`);
+      return !!active && !active.controller.signal.aborted;
     },
     cancel(req: GenerateExplainerRequest, owner: number) {
       const active = running.get(keyFor(req));

@@ -21,7 +21,7 @@ import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
-import { singleSection } from '../lib/explanation-shape';
+import { singleSection, singleSectionSummary } from '../lib/explanation-shape';
 import { normalizeReviewTerms, termMarkdown } from '../lib/explanation-terms';
 import { ExplanationGlossary, TermContext, type TermSource } from './ExplanationTerm';
 import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
@@ -376,6 +376,9 @@ export function ExplanationReader({
           after={
             single ? (
               <div className="explanation-single-context">
+                {singleSectionSummary(review.summary, s.narrative) && (
+                  <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
+                )}
                 {overviewContext}
                 <ProvenanceLine review={review} />
               </div>
@@ -481,7 +484,19 @@ export function ExplanationReader({
 function ProvenanceLine({ review }: { review: ReviewGuide }) {
   const provenance = useMemo(() => explanationProvenance(review), [review]);
   const parts: ReactNode[] = [];
-  if (provenance.head)
+  if (provenance.worktree)
+    parts.push(
+      <span key="revision">
+        Explains the working tree
+        {provenance.base && (
+          <>
+            {' '}
+            against base <code title={provenance.base}>{shortSha(provenance.base)}</code>
+          </>
+        )}
+      </span>
+    );
+  else if (provenance.head)
     parts.push(
       <span key="revision">
         Explains head <code title={provenance.head}>{shortSha(provenance.head)}</code>

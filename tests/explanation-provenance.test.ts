@@ -35,3 +35,15 @@ void test('unknown values are left out, never invented', () => {
   // A model this build does not know shows as saved.
   assert.equal(explanationProvenance({ generatedWith: { provider: 'claude', model: 'claude-next' } } as unknown as ReviewGuide).model, 'claude-next');
 });
+
+void test('a working-tree explanation never shows its synthetic head', () => {
+  const worktree = explanationProvenance({
+    prUrl: 'local:/Users/me/repo#worktree',
+    headSha: head,
+    baseSha: base,
+  } as Partial<ReviewGuide> as ReviewGuide);
+  assert.deepEqual(worktree, { worktree: true, base });
+  assert.equal(provenanceText(worktree, when), 'Explains the working tree against base 9e8d7c6');
+  // A committed local range keeps its head.
+  assert.equal(explanationProvenance({ prUrl: 'local:/Users/me/repo#a..b', headSha: head } as ReviewGuide).head, head);
+});

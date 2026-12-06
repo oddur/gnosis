@@ -71,3 +71,11 @@ void test("writers get the planned shape's recipe, and the single-pass writer pi
   for (const shape of EXPLANATION_SHAPES) assert.ok(systems[2].includes(shapeDirective(shape)));
   assert.equal(whole.shape, 'api');
 });
+
+void test('a single section shows the summary unless its first line already says it', async () => {
+  const { singleSectionSummary } = await import('../lib/explanation-shape');
+  assert.equal(singleSectionSummary('Trims names before joining paths.', 'The bridge doubles one flush step.'), 'Trims names before joining paths.');
+  assert.equal(singleSectionSummary('Trims **names** before joining paths.', 'Trims names before joining paths!\n\nMore.'), undefined);
+  assert.equal(singleSectionSummary('Trims the [[path-name|names]].', 'Trims the names, then joins them.'), undefined);
+  assert.equal(singleSectionSummary('  ', 'Anything.'), undefined);
+});

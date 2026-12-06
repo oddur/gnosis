@@ -226,3 +226,9 @@ void test("a section's details share its excerpt limit, and follow the same fail
   assert.equal(normalizeDetails(' - Edge case. '), '- Edge case.');
   assert.ok((normalizeDetails('- line\n'.repeat(2000)) ?? '').length <= 6000);
 });
+
+void test('malformed saved details are ignored, never thrown on', async () => {
+  const { normalizeSectionExcerpts } = await import('../lib/explanation-excerpts');
+  assert.deepEqual(normalizeSectionExcerpts({ narrative: 'N', details: null }, [queue]), { narrative: 'N' });
+  assert.deepEqual(normalizeSectionExcerpts({ narrative: 'N', details: 7 }, [queue]), { narrative: 'N' });
+});

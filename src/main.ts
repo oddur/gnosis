@@ -2991,13 +2991,21 @@ async function runNarrativeCrossCheck(reviewId: string, choice: { provider: Prov
     let applied = 0;
     for (const slide of current.slides) {
       const change = result.changed.get(slide.id);
-      if (!change || before.get(slide.id) !== slide.narrative) continue;
+      // A running explainer checks the section's text before it saves: leave that section as it was.
+      if (!change || before.get(slide.id) !== slide.narrative || explainerService.isRunning(reviewId, slide.id)) continue;
       slide.narrative = change.narrative;
       slide.narrativeChecks = change.narrativeChecks;
       applied++;
     }
     if (!applied) return;
-    fs.writeFileSync(file, JSON.stringify(current));
+    // Write beside the file and rename over it, as the explainer does, so no reader sees a partial file.
+    const temp = `${file}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temp, JSON.stringify(current));
+      fs.renameSync(temp, file);
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
     console.log(`[narrative-review] ${reviewId}: ${result.corrected} corrections, ${applied} sections changed`);
     updateHistoryEntry(reviewId, { crossCheckedAt: new Date().toISOString() });
   } catch (error) {

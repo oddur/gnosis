@@ -153,3 +153,24 @@ void test('the setting is off unless chosen', () => {
   assert.equal(normalizeExplanationPreferences({ crossCheck: 'yes' }).crossCheck, undefined);
   assert.equal(normalizeExplanationPreferences({ crossCheck: true }).crossCheck, true);
 });
+
+void test('a correction patches only a whole, unprotected quote; anything else marks the claim', async () => {
+  const { safeQuoteAt, MIN_QUOTE_LENGTH } = await import('../lib/narrative-review');
+  const line = '- Each worker spends its [[retry-budget]] in `retry(budget)` before ten retries.';
+  assert.equal(safeQuoteAt(line, 'ten'), -1, `shorter than ${MIN_QUOTE_LENGTH} characters`);
+  assert.equal(safeQuoteAt(line, 'ten retries'), line.indexOf('ten retries'));
+  assert.equal(safeQuoteAt(line, 'en retries'), -1, 'not on a word boundary');
+  assert.equal(safeQuoteAt(line, 'retry-budget'), -1, 'inside a term marker');
+  assert.equal(safeQuoteAt(line, 'its [[retry'), -1, 'overlaps a term marker');
+  assert.equal(safeQuoteAt(line, 'retry(budget)'), -1, 'inside a code span');
+  assert.equal(safeQuoteAt('- Two retries and more retries.', 'retries'), -1, 'found more than once');
+  const text = 'Each worker spends its [[retry-budget]] before giving up.';
+  const claims = narrativeClaims(text);
+  const applied = applyNarrativeCorrections(
+    text,
+    [{ claim: 0, quote: 'retry-budget', replacement: 'attempt-budget', note: 'The code calls it attempts.', evidence: [6] }],
+    claims
+  );
+  assert.equal(applied.corrected, 0);
+  assert.match(applied.narrative, /\[\[retry-budget\]\] before giving up\. \[Unconfirmed\]\(#gnosis-check:0\)$/, 'the marker is not split');
+});

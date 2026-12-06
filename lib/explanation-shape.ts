@@ -65,3 +65,26 @@ ${EXPLANATION_SHAPES.map((shape) => RECIPES[shape]).join('\n\n')}`;
 export function singleSection(review: { shape?: unknown; slides: readonly unknown[] }): boolean {
   return normalizeExplanationShape(review.shape) === 'small-fix' && review.slides.length === 1;
 }
+
+/** Words only, for comparing two texts: no Markdown punctuation, term markers or case. */
+function words(text: string): string {
+  return text
+    .replace(/\[\[([a-z][a-z0-9-]*)(?:\|([^\]]*))?\]\]/g, (_, id: string, shown?: string) => shown ?? id.replace(/-/g, ' '))
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * The overview's summary for a single-section explanation, shown above the section's context; undefined when it is
+ * empty or only repeats the section's first line (the section then says it already).
+ */
+export function singleSectionSummary(summary: string, narrative: string): string | undefined {
+  const text = summary.trim();
+  if (!text) return undefined;
+  const first = narrative.split('\n').find((line) => line.trim() && !/^\s*(?:`{3,}|~{3,})/.test(line)) ?? '';
+  const a = words(text);
+  const b = words(first);
+  if (!a || (b && (a === b || b.includes(a) || a.includes(b)))) return undefined;
+  return text;
+}

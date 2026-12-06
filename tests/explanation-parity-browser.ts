@@ -970,6 +970,19 @@ void app.whenReady().then(async () => {
     await press('Escape');
     await wait(`!document.querySelector(${JSON.stringify(popup)})&&document.activeElement===document.querySelector(${JSON.stringify(term)})`);
     assert.equal(await js(`document.querySelector(${JSON.stringify(term)}).getAttribute('aria-expanded')`), 'false');
+    // Tab from an open term moves into its definition, and Tab on from there closes it at the next term.
+    await press('Enter');
+    await wait(`!!document.querySelector(${JSON.stringify(popup)})`);
+    await press('Tab');
+    await wait(`!!document.activeElement?.closest(${JSON.stringify(popup)})`);
+    assert.equal(await js(`document.activeElement.matches('.explanation-term-close')`), true, 'Tab lands on the definition, not the page');
+    await press('Tab');
+    await wait(`!document.querySelector(${JSON.stringify(popup)})&&document.activeElement?.dataset.term==='flush-total'`);
+    await press('Escape');
+    await wait(`!document.querySelector('.explanation-term-popup')`);
+    await js(`document.querySelector(${JSON.stringify(term)}).focus()`);
+    await press('Escape');
+    await wait(`!document.querySelector('.explanation-term-popup')&&document.activeElement===document.querySelector(${JSON.stringify(term)})`);
     // Enter opens it again; the down arrow moves into it; Close returns focus to the term.
     await press('Enter');
     await wait(`!!document.querySelector(${JSON.stringify(popup)})`);
@@ -1033,6 +1046,7 @@ void app.whenReady().then(async () => {
     assert.equal(single.intro, false, 'No separate Change overview');
     assert.deepEqual(single.sections, ['1'], 'One section, numbered 1');
     assert.match(single.context, /How to use this explanation/, "The overview's context follows the section's prose");
+    assert.match(single.context, /^This stack introduces a bounded command queue/, 'The summary leads the context when the section does not already say it');
     assert.equal(single.previous, true, 'Nothing before the only section');
     assert.match(single.picker, /Trim names and double the flush step/, 'The picker starts at the section');
     // With no overview, the provenance line follows the section's context.

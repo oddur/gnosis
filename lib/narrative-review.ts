@@ -45,6 +45,8 @@ export interface NarrativeCheck {
 }
 
 const FENCE = /^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})/;
+/** A quote shorter than this could match the wrong words: it marks its claim instead of patching it. */
+export const MIN_QUOTE_LENGTH = 4;
 const MARK = /\s?\[Unconfirmed\]\(#gnosis-check:\d+\)/g;
 
 /** The narrative's claims: its non-empty lines outside fences and headings, numbered from 0. */
@@ -128,9 +130,33 @@ export function parseNarrativeReview(
   return result;
 }
 
+/** Spans a correction must not cut into: term markers, code spans and earlier marks. */
+function protectedSpans(line: string): [number, number][] {
+  const spans: [number, number][] = [];
+  for (const pattern of [/\[\[[^\]\n]*\]\]/g, /(`+)[^`]*?\1/g, MARK])
+    for (const match of line.matchAll(pattern)) spans.push([match.index, match.index + match[0].length]);
+  return spans;
+}
+const wordChar = (char: string | undefined) => !!char && /[\p{L}\p{N}_]/u.test(char);
+
 /**
- * The narrative with the corrections applied: a quote found once in its claim's line is replaced there; otherwise the
- * line ends with an Unconfirmed mark whose note is `checks[n]`. Marks from an earlier check are kept.
+ * Where a correction may replace its quote in `line`, or -1: the quote is long enough, found exactly once, starts and
+ * ends on word boundaries, and does not overlap a term marker, a code span or a mark.
+ */
+export function safeQuoteAt(line: string, quote: string): number {
+  if (quote.trim().length < MIN_QUOTE_LENGTH) return -1;
+  const at = line.indexOf(quote);
+  if (at < 0 || line.indexOf(quote, at + 1) >= 0) return -1;
+  const end = at + quote.length;
+  if (wordChar(line[at - 1]) && wordChar(quote[0])) return -1;
+  if (wordChar(line[end]) && wordChar(quote[quote.length - 1])) return -1;
+  if (protectedSpans(line).some(([from, to]) => at < to && end > from)) return -1;
+  return at;
+}
+
+/**
+ * The narrative with the corrections applied: a quote `safeQuoteAt` accepts is replaced there; otherwise the line ends
+ * with an Unconfirmed mark whose note is `checks[n]`. Marks from an earlier check are kept.
  */
 export function applyNarrativeCorrections(
   narrative: string,
@@ -145,9 +171,8 @@ export function applyNarrativeCorrections(
     const claim = claims.find((c) => c.id === correction.claim);
     if (!claim) continue;
     const line = lines[claim.line];
-    const at = line.indexOf(correction.quote);
-    const once = at >= 0 && line.indexOf(correction.quote, at + 1) < 0;
-    if (correction.replacement !== null && once) {
+    const at = correction.replacement === null ? -1 : safeQuoteAt(line, correction.quote);
+    if (correction.replacement !== null && at >= 0) {
       lines[claim.line] = line.slice(0, at) + correction.replacement + line.slice(at + correction.quote.length);
       corrected++;
     } else if (!line.match(MARK)) {

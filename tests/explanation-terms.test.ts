@@ -143,3 +143,16 @@ void test('writers return optional details, and the prompt keeps essential quali
   assert.ok(calls[0].systemPrompt.includes(DETAILS_DIRECTIVE));
   assert.match(calls[0].content, /"details": string/);
 });
+
+void test('markers inside code stay code: equal backtick runs and indented blocks', async () => {
+  const { splitCodeSpans } = await import('../lib/explanation-terms');
+  const terms = { 'retry-budget': budget };
+  const link = `[Retry budget](${TERM_HREF_PREFIX}retry-budget)`;
+  assert.deepEqual(splitCodeSpans('a ``x ` [[retry-budget]]`` b'), ['a ', '``x ` [[retry-budget]]``', ' b']);
+  assert.equal(termMarkdown('Code ``x ` [[retry-budget]]`` then [[retry-budget]].', terms), `Code \`\`x \` [[retry-budget]]\`\` then ${link}.`);
+  assert.equal(termMarkdown('An open ` tick then [[retry-budget]].', terms), `An open \` tick then ${link}.`);
+  const block = 'Before.\n\n    const a = [[retry-budget]];\n    more();\n\nAfter [[retry-budget]].';
+  assert.equal(termMarkdown(block, terms), `Before.\n\n    const a = [[retry-budget]];\n    more();\n\nAfter ${link}.`);
+  const list = '- One:\n\n    a nested [[retry-budget]] paragraph';
+  assert.equal(termMarkdown(list, terms), `- One:\n\n    a nested ${link} paragraph`, 'a list item’s indented text is text');
+});

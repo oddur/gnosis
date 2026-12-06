@@ -235,12 +235,12 @@ export function countExcerpts(text: string): number {
  * details follows every rule an excerpt in the narrative does, and renders through the same shared diff.
  */
 export function normalizeSectionExcerpts(
-  section: { narrative: string; details?: string },
+  section: { narrative: string; details?: unknown },
   sectionHunks: readonly DiffHunk[],
   scope: ExcerptScope = {}
 ): { narrative: string; details?: string } {
   const narrative = normalizeNarrativeExcerpts(section.narrative, sectionHunks, scope);
-  if (section.details === undefined) return { narrative };
+  if (typeof section.details !== 'string') return { narrative };
   const left = Math.max(0, EXCERPT_MAX_PER_SECTION - countExcerpts(narrative));
   const details = normalizeNarrativeExcerpts(section.details, sectionHunks, scope, left).trim();
   return { narrative, ...(details ? { details } : {}) };

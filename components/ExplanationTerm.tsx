@@ -60,9 +60,16 @@ export function TermReference({ id, children }: { id: string; children: ReactNod
         }}
         onBlur={(event) => {
           returning.current = false;
-          // Focus moved on, not into the definition: close it, as Escape would.
+          // Focus moved on, not into the definition: close it, as Escape would. Tab from the term passes through Base
+          // UI's focus guard on its way into the definition; that is not leaving.
           const next = event.relatedTarget;
-          if (open && next instanceof Node && !popup.current?.contains(next)) setOpen(false);
+          if (
+            open &&
+            next instanceof Element &&
+            !next.closest('[data-base-ui-focus-guard]') &&
+            !popup.current?.contains(next)
+          )
+            setOpen(false);
         }}
         onKeyDown={(event) => {
           if (!open || (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'ArrowDown')) return;

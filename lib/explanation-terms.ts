@@ -108,13 +108,65 @@ const humanize = (id: string) => id.replace(/-+/g, ' ');
 /** Text placed in Markdown as written, not read as emphasis, code or a link. */
 const literal = (text: string) => text.replace(/([\\`*_{}[\]()#+!<>|~])/g, '\\$1');
 
-/** Runs `replace` on the text outside fenced blocks and inline code spans, line by line. */
+/**
+ * A line split into text and inline code spans: a span opens with a run of backticks and closes at the next run of
+ * the same length (CommonMark), so ``a ` b`` is one span. Odd indexes are code.
+ */
+export function splitCodeSpans(line: string): string[] {
+  const parts: string[] = [];
+  let text = 0;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      i++;
+      continue;
+    }
+    let run = i;
+    while (line[run] === '`') run++;
+    const length = run - i;
+    // The closing run: the next run of exactly `length` backticks.
+    let close = -1;
+    for (let j = run; j < line.length; ) {
+      if (line[j] !== '`') {
+        j++;
+        continue;
+      }
+      let end = j;
+      while (line[end] === '`') end++;
+      if (end - j === length) {
+        close = j;
+        break;
+      }
+      j = end;
+    }
+    if (close < 0) {
+      // No closing run: the backticks are text.
+      i = run;
+      continue;
+    }
+    parts.push(line.slice(text, i), line.slice(i, close + length));
+    i = text = close + length;
+  }
+  parts.push(line.slice(text));
+  return parts;
+}
+
+/**
+ * Runs `replace` on the text outside code, line by line: fenced blocks, indented code blocks (four spaces or a tab
+ * after a blank line, outside a list) and inline code spans.
+ */
 function outsideCode(markdown: string, replace: (text: string) => string): string {
   if (!markdown.includes('[[')) return markdown;
   let fence: string | undefined;
+  let list = false;
+  let indented = false;
+  let previousBlank = true;
   return markdown
     .split('\n')
     .map((line) => {
+      const blank = !line.trim();
+      const wasBlank = previousBlank;
+      previousBlank = blank;
       const open = /^(?:[ \t]*>)*[ \t]*(`{3,}|~{3,})/.exec(line);
       if (fence) {
         if (open && open[1][0] === fence[0] && open[1].length >= fence.length && !line.slice(open[0].length).trim())
@@ -125,8 +177,14 @@ function outsideCode(markdown: string, replace: (text: string) => string): strin
         fence = open[1];
         return line;
       }
-      return line
-        .split(/(`+[^`]*`+)/)
+      const deep = /^(?: {4}|\t)/.test(line);
+      if (blank) return line;
+      // An indented block continues while its lines stay indented; it starts only after a blank line, outside a list.
+      indented = deep && (indented || (wasBlank && !list));
+      if (indented) return line;
+      if (/^[ \t]{0,3}(?:[-*+]|\d+[.)])[ \t]/.test(line)) list = true;
+      else if (!deep && !/^[ \t]/.test(line)) list = false;
+      return splitCodeSpans(line)
         .map((part, index) => (index % 2 ? part : replace(part)))
         .join('');
     })
