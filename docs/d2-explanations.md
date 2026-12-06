@@ -70,7 +70,7 @@ When adjacent views use different boards, “Changes in this step” lists chang
 
 Inserted or replaced words and values receive a persistent underline in the SVG and one 450ms opacity pulse. This treatment preserves compiled coordinates, font metrics, and line breaks. Reduced motion removes the pulse but keeps the underline. Removed text remains available in the collapsed change list. Unsupported SVG labels, including labels drawn as paths, retain the entity outline without guaranteed marks on individual words or values.
 
-“Show supporting code” appears only for an evidence anchor that resolves within the current slide's diff hunks. The link closes the diagram and opens the relevant code location. A path outside those hunks does not produce a link.
+“Show supporting code” appears only for an evidence anchor that resolves within the current slide's diff hunks. The link closes the diagram and opens the relevant code location. A path outside those hunks does not produce a link. Evidence is checked with the excerpt scope ([lib/diagram-evidence.ts](../lib/diagram-evidence.ts)): it must name a new-side line that the section's code column shows. New explanations drop other evidence when they are saved, and the reader drops it again from saved diagrams, so a stale anchor never offers a link.
 
 ## Rendering and recovery
 
