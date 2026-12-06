@@ -396,6 +396,9 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
   // On a review a summary is enough for, Approve is the primary: one press, A.
   const approveFills = canApprove && (step.kind === 'review' || step.kind === 'rereview');
   const approvePrimary = suggestedOpen && depth === 'summary' && approveFills;
+  // On a PR worth a deep review, the recommended action leads (#690): Deep review comes first and filled, before
+  // Approve…, so the card's advice and its first button agree.
+  const deepLeads = !primary && suggestedOpen && depth === 'deep';
   const secondary = renderSecondary?.(step);
   const blockerAction = (blocker: Blocker): ReactNode => {
     if (moved) return null;
@@ -664,9 +667,9 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
         )}
         <div className="guided-step-buttons">
           {/* Move it: the primary, and at most one more way forward. */}
-          {(primary || canApprove || (!moved && secondary)) && (
+          {(primary || deepLeads || canApprove || (!moved && secondary)) && (
             <span className="guided-step-group" data-group="move" role="group" aria-label="Move it">
-              {primary}
+              {primary ?? (deepLeads && openButton('review', true))}
               {canApprove && (
                 <>
                   <span className="pr-action-split session-approve-split">
@@ -705,7 +708,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
           {!moved && (
             <span className="guided-step-group" data-group="read" role="group" aria-label="Read">
               {openButton('summary', suggestedOpen && depth === 'summary' && !approveFills)}
-              {openButton('review', suggestedOpen && depth === 'deep')}
+              {!deepLeads && openButton('review', false)}
             </span>
           )}
           {moved && (

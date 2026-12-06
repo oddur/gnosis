@@ -94,6 +94,7 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
     ? subject.members.reduce((latest, m) => (m.updatedAt > latest ? m.updatedAt : latest), member.updatedAt)
     : member.createdAt;
   const note = rest.length ? `Also: ${rest.join(', ')}.` : undefined;
+  const own = !!account && subject.members.some((m) => m.author.toLowerCase() === account.toLowerCase());
   return (
     <div ref={ref} className="queue-metadata">
       <div className="queue-metadata-line">
@@ -116,8 +117,9 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
           )}
         </div>
         <span className="queue-meta-spacer" aria-hidden="true" />
-        {/* Signals line up down the list: status, checks, comments. */}
-        <div className="queue-signals">
+        {/* Signals line up down the list: status, checks, comments. Red is for what blocks you or others now (#690):
+            on a row with none of your PRs, a failing check or a blocked merge is the author's to fix, in neutral ink. */}
+        <div className="queue-signals" data-severity={own ? 'own' : 'others'}>
           {/* With no lead (only defaults), the cell takes no room: its words are for assistive technology only. */}
           <span className={`queue-status-line${lead ? '' : ' is-quiet'}`} role="group" aria-label={stacked ? 'Stack status' : 'Status'}>
             {lead?.kind === 'review' && <ReviewGroupBadge group={groups[lead.index]} subject={subject} note={note} labelInTitle />}

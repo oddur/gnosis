@@ -2784,6 +2784,11 @@ input::placeholder,textarea::placeholder { color:var(--muted-foreground); opacit
 .queue-checks.is-failure svg { color:var(--color-danger); }
 .queue-checks.is-pending svg { color:var(--color-warning); }
 .queue-checks.is-stale { opacity:.8; }
+/* Quieter severity (#690): a row with none of your PRs keeps its icons' shapes, but its failures and blockers read in
+   neutral ink. Red stays for your own PRs, whose failures block you or the people waiting on you. */
+.queue-signals[data-severity=others] .queue-checks.is-failure, .queue-signals[data-severity=others] .queue-checks.is-failure svg { color:var(--muted-foreground); }
+.queue-signals[data-severity=others] .merge-readiness-badge.is-danger { color:var(--foreground); }
+.queue-signals[data-severity=others] .pr-review-status.is-danger { color:var(--foreground); background:var(--secondary); }
 .queue-comments { flex-shrink:0; }
 .queue-member { align-items:flex-start;padding-top:10px;padding-bottom:10px; }
 .queue-member>.queue-pr-icon { margin-top:2px; }
