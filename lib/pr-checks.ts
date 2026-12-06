@@ -66,8 +66,14 @@ export function checkDuration(
   const seconds = Math.floor((end - start) / 1000);
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m ${seconds % 60}s`;
+  // A check still running after GitHub's own job limit has stopped reporting, not working (#690): say so, in days
+  // once it is that long, rather than "578h 2m 50s".
+  const stuck = value.status === 'in_progress' && seconds >= STUCK_AFTER_S ? ' · looks stuck' : '';
+  if (seconds >= 86_400) return `${Math.floor(seconds / 86_400)}d ${Math.floor((seconds % 86_400) / 3600)}h${stuck}`;
+  return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m${stuck || ` ${seconds % 60}s`}`;
 }
+/** GitHub Actions cancels a job after 6 hours, so a check reported running for longer is stuck. */
+const STUCK_AFTER_S = 6 * 3600;
 export interface CheckLog {
   text: string;
   truncated: boolean;
@@ -191,3 +197,16 @@ export const checkVersion = (check: Pick<PrCheck, 'status' | 'conclusion' | 'sta
   JSON.stringify([check.status, check.conclusion, check.startedAt, check.completedAt]);
 export const checkDetailsKey = (selection: CheckSelection, check: PrCheck) =>
   `${checkKey(selection)}:${selection.id}:${checkVersion(check)}`;
+
+/** "Failing: build (required), lint and 2 more." from the checks read for this head; undefined when they are unread. */
+export function failingChecksLine(checks: PrChecks | undefined, headSha: string): string | undefined {
+  if (!checks || checks.headSha !== headSha) return undefined;
+  const failing = orderedChecks(checks.checks, 'attention');
+  if (!failing.length) return undefined;
+  // Required ones first: they are what blocks the merge.
+  const sorted = [...failing.filter((check) => check.required === true), ...failing.filter((check) => check.required !== true)];
+  const names = sorted.slice(0, 3).map((check) => `${check.name}${check.required === true ? ' (required)' : ''}`);
+  const more = sorted.length - names.length;
+  const list = more > 0 ? `${names.join(', ')} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  return `Failing: ${list}.`;
+}

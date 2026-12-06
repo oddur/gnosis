@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { snapshot, groupSubjects, type ReviewMember, type QueueItem, type WorkbenchQueue } from '../lib/workbench';
 import { normalizeQueueFilters } from '../lib/queue-filters';
 import { emptyReadVersions } from '../lib/pr-read-state';
-import { countWorkspaceListing, isOverviewTab, workspaceListingRequest } from '../lib/workspace-listings';
+import { countWorkspaceListing, isOverviewTab, sectionTotal, workspaceListingRequest } from '../lib/workspace-listings';
 import { newWorkspaceTab } from '../lib/workspace-tabs';
 const member = (n: number, patch: Partial<ReviewMember> = {}): ReviewMember => ({
   number: n,
@@ -36,12 +36,13 @@ const member = (n: number, patch: Partial<ReviewMember> = {}): ReviewMember => (
 });
 const item = (members: ReviewMember[]): QueueItem => ({ subject: groupSubjects(members)[0], attention: 'other' });
 
-void test('counts unique matching PRs, including stack members, without unread context siblings', () => {
+void test('counts matching rows, a stack once, as the sidebar and the list do, without unread context siblings', () => {
   const stack = item([member(1), member(2, { baseBranch: 'pr-1', author: 'bob' })]);
   stack.unreadUrls = [stack.subject.members[1].url];
   const queue: WorkbenchQueue = { items: [stack, item([member(1)])], warnings: [], remaining: 0 };
   const request = { kind: 'queue' as const, query: '', filters: normalizeQueueFilters({ author: 'alice' }) };
-  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 1, unread: false });
+  // Both rows hold a PR by alice; the stack's unread PR is bob's, so the matching rows read as read.
+  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 2, unread: false });
   assert.deepEqual(
     countWorkspaceListing({ ...request, filters: normalizeQueueFilters(undefined) }, queue, [], 'alice'),
     {
@@ -127,7 +128,7 @@ void test('explanation freshness is checked against the whole stack snapshot', (
   };
   const queue: WorkbenchQueue = { items: [stack], warnings: [], remaining: 0 };
   const request = { kind: 'queue' as const, query: '', filters: normalizeQueueFilters({ explanation: 'ready' }) };
-  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 2, unread: false });
+  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 1, unread: false }, 'a stack is one row');
   stack.subject.members[1].headSha = 'new-commit';
   assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 0, unread: false });
 });
@@ -138,4 +139,21 @@ test('the sidebar finds a tab already showing the Overview, and only that', () =
   assert.equal(isOverviewTab(newWorkspaceTab('v', { kind: 'home', viewId: 'hotfix' })), false);
   assert.equal(isOverviewTab(newWorkspaceTab('pr', { kind: 'home', url: member(1).url })), false);
   assert.equal(isOverviewTab(newWorkspaceTab('r', { kind: 'review', reviewId: 'saved' })), false);
+});
+
+void test('a section total counts its rows, a stack once, whatever transient filters the queue has set', () => {
+  const stack = item([member(1), member(2, { baseBranch: 'pr-1', author: 'bob' })]);
+  const requested: QueueItem = { ...item([member(3, { author: 'carol' })]), attention: 'requested' };
+  const queue: WorkbenchQueue = {
+    items: [stack, requested, item([member(4, { repo: 'owner/other' })])],
+    // Search, a repository and unread-only are set: none of them change a badge.
+    filters: normalizeQueueFilters({ query: 'nothing matches', repo: 'owner/other', readStatus: 'unread' }),
+    warnings: [],
+    remaining: 0,
+  };
+  assert.equal(sectionTotal('all', queue, 'alice'), 3, 'three rows, the stack once');
+  assert.equal(sectionTotal('stacks', queue, 'alice'), 1);
+  assert.equal(sectionTotal('requested', queue, 'alice'), 1);
+  assert.equal(sectionTotal('updated', queue, 'alice'), 0);
+  assert.equal(sectionTotal('starred', queue, 'alice'), 0);
 });

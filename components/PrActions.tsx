@@ -128,6 +128,8 @@ export function PrActions({
   notes,
   shortcuts = false,
   refreshKey = 0,
+  settingsSlot,
+  onRevealSettings,
 }: {
   member: ReviewMember;
   stackMembers?: ReviewMember[];
@@ -159,6 +161,13 @@ export function PrActions({
   shortcuts?: boolean;
   /** A new value reads GitHub's permissions and merge options again, as ⋯ › Refresh does. */
   refreshKey?: number;
+  /**
+   * Where the header's Draft and Auto-merge toggles and Update go (#690): the merge-status popover, beside the verdict
+   * they change. Null while the popover is closed.
+   */
+  settingsSlot?: HTMLElement | null;
+  /** Opens the merge-status popover, so ⌘⇧U can open Update inside it. */
+  onRevealSettings?: () => void;
 }) {
   const header = !trigger && !stackMembers;
   const [loaded, setState] = useState<PrActionState>();
@@ -424,12 +433,20 @@ export function PrActions({
   // While either setting is being sent, both wait: each reads GitHub's state before it acts.
   const anySending = sendingChanges.length > 0;
   const mergePrimary = mergeReady && !blocked && !conflicted && active;
+  // The Update menu lives in the merge-status popover: when the popover closes, its menu is closed too, so it never
+  // reopens on its own the next time the popover opens.
+  useEffect(() => {
+    if (header && !settingsSlot) setUpdateOpen(false);
+  }, [header, settingsSlot]);
   // The header's shortcuts read the latest state through a ref, so the listener stays put.
   const shortcut = useRef<(key: 'm' | 'u') => void>(() => {});
   shortcut.current = (key) => {
     if (key === 'u') {
-      // Collapsed into ⋯, Update has no menu of its own to open here.
-      if (!updateBlocked && !busy && collapse < 2) setUpdateOpen(true);
+      // Update lives in the merge-status popover: open it, then the menu inside it.
+      if (!updateBlocked && !busy) {
+        onRevealSettings?.();
+        setUpdateOpen(true);
+      }
     } else if (conflicted) openConflictWorkspace(member.url);
     else if (!blocked && !busy && !loading) void open('merge');
   };
@@ -726,12 +743,12 @@ export function PrActions({
               },
             })
           ) : conflicted ? (
-            <Button size="sm" title={conflictLine ? conflictHeaderLine(conflictLine) : mergeShortcut && `Resolve conflicts (${mergeShortcut})`} onClick={() => openConflictWorkspace(member.url)}>
+            <Button size="sm" variant={header ? 'outline' : 'default'} title={conflictLine ? conflictHeaderLine(conflictLine) : mergeShortcut && `Resolve conflicts (${mergeShortcut})`} onClick={() => openConflictWorkspace(member.url)}>
               <ConflictIcon size={14} aria-hidden="true" />
               {conflictLine?.state === 'ready' && conflictLine.merged ? 'Review and push…' : 'Resolve conflicts…'}
             </Button>
           ) : (
-            <MergeSplit label={mergeLabel} primary={mergePrimary} reason={loading && !state ? CHECKING : blocked} busy={busy && kind === 'merge'}
+            <MergeSplit label={mergeLabel} primary={mergePrimary && !header} reason={loading && !state ? CHECKING : blocked} busy={busy && kind === 'merge'}
               shortcut={mergeShortcut} methods={mergeMethods} current={state?.defaultMethod} icon={<GitMerge size={14} aria-hidden="true" />}
               onMerge={(preferred) => void open('merge', preferred)} />
           )}
@@ -809,7 +826,7 @@ export function PrActions({
       {stackMembers ? (
         <Button
           size="sm"
-          variant={mergeReady ? 'default' : 'outline'}
+          variant="outline"
           data-merge-action
           onClick={() => void open('merge')}
           disabled={busy || stackMembers.every((m) => m.merged || m.state === 'closed')}
@@ -821,22 +838,20 @@ export function PrActions({
         mergeControl
       ) : (
         <>
-          {active && !collapse && (
-            <span className="pr-action-group" data-collapse-at="1">
+          {/* The settings that change how this PR merges sit with its merge status (#690), out of the header row. */}
+          {active && settingsSlot && createPortal(
+            <div className="pr-settings-actions" role="group" aria-label="PR settings">
               <ActionToggle label="Draft" checked={isDraft} reason={draftReason} busy={anySending || busy} onToggle={() => void quick(isDraft ? 'mark-ready' : 'convert-draft')} />
               <ActionToggle label="Auto-merge" checked={!!autoMerge} detail={autoMerge ? methodShort[autoMerge] : undefined} reason={autoReason} busy={anySending || busy}
                 onToggle={() => void quick(autoMerge ? 'disable-auto' : 'enable-auto')}>
                 <MethodMenu label="Auto-merge method" methods={state?.methods ?? []} allowed={state?.methods} current={autoMerge ?? state?.defaultMethod}
                   reason={autoMerge ? 'Turn auto-merge off to change its method.' : (autoReason ?? (busy ? CHECKING : undefined))} onPick={(picked) => void quick('enable-auto', picked)} />
               </ActionToggle>
-            </span>
-          )}
-          {active && collapse < 2 && (
-            <span className="pr-action-group" data-collapse-at="2">
               <UpdateMenu reason={updateBlocked} rebaseReason={rebaseBlocked} baseBranch={state?.baseBranch ?? member.baseBranch} headBranch={state?.headBranch ?? member.headBranch}
                 busy={busy} open={updateOpen} onOpenChange={setUpdateOpen} shortcut={shortcuts ? shortcutLabel('U') : undefined}
                 onUpdate={(next) => void open(next)} />
-            </span>
+            </div>,
+            settingsSlot
           )}
           {merged && state?.headBranchExists !== false && (
             <HeaderAction reason={state ? deleteBranchBlockedReason(state) : CHECKING} busy={busy} onClick={() => void open('delete-branch')}>
@@ -857,7 +872,8 @@ export function PrActions({
             </HeaderAction>
           )}
           {/* Resolve conflicts in Merge's place is the next step, so it is the primary action then. */}
-          {review?.(!mergePrimary && !(conflicted && active))}
+          {/* One filled primary in the header (#690): the review action. Merge and Resolve conflicts are outline. */}
+          {review?.(true)}
           {active && mergeControl}
         </>
       )}

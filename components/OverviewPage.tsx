@@ -11,7 +11,7 @@
  * - **Waiting on you** and **Waiting on others**, full width one above the other: people, and your PRs by blocker,
  *   with Nudge. Stacks are one line each, with the step that moves them; Enter or a click expands the chain in merge
  *   order, base first, and expanded stacks are remembered per account (`overviewStacksKey`).
- * - **Needs a decision:** your PRs failing, never approved or idle for over a week, with Close PR (Snooze in the menu).
+ * - **To decide:** your PRs failing, never approved or idle for over a week, with Close PR (Snooze in the menu).
  * - **Starred**, first, above them all, only when something is starred: the PRs and stacks the user starred as their
  *   top work, most actionable first, each with its state and one action (lib/overview-starred.ts). A starred PR is
  *   listed there and nowhere else on the page. A stack lists its PRs under it in merge order, on the chain the stacks
@@ -48,7 +48,6 @@ import { overviewFreshness, type FreshnessLine, type OverviewFreshness } from '.
 import { useRepositorySettings } from '../lib/use-repository-settings';
 import { repositoryKey } from '../lib/repository-settings';
 import { prTarget, type DeepLinkTarget } from '../lib/deep-link';
-import { publishOverviewCount } from '../lib/overview-count';
 import { actionIcons, checkSummaryIcons, conflictIcon as ConflictIcon, subjectIcons, waitingIcon as WaitingIcon } from '../lib/interface-icons';
 import { githubAvatarUrl } from '../lib/github-profile';
 import type { CheckView } from '../lib/check-summary';
@@ -181,9 +180,9 @@ const SECTION_LABEL: Readonly<Record<Section, string>> = {
   next: 'Next up',
   you: 'Waiting on you',
   others: 'Waiting on others',
-  decide: 'Needs a decision',
+  decide: 'To decide',
 };
-/** Needs a decision lists this many before "Show N more". */
+/** To decide lists this many before "Show N more". */
 const DECIDE_SHOWN = 6;
 /** The section a row id belongs to: ids are `${section}|…`. */
 const sectionOf = (id: string) => id.slice(0, id.indexOf('|')) as Section;
@@ -475,10 +474,6 @@ export function OverviewPage(props: OverviewPageProps) {
   // the row actions, and with them every memoized row, as they were.
   const starKey = (queue.starredPrs ?? []).map((entry) => entry.member.url).sort().join(' ');
   const starredUrls = useMemo(() => new Set(starKey ? starKey.split(' ') : []), [starKey]);
-  // The tab title counts Next up and Waiting on you, each PR once (lib/morning.ts, `morningCount`).
-  useEffect(() => {
-    if (account && !loading) publishOverviewCount(account, morning.count);
-  }, [account, loading, morning.count]);
   // Repositories by their short name, or owner/repo where two share one.
   const repoKey = [...new Set(queue.items.flatMap((item) => item.subject.members.map((member) => member.repo)))].sort().join(',');
   const repoNames = useMemo(() => repositoryNames(repoKey ? repoKey.split(',') : []), [repoKey]);
@@ -1007,7 +1002,7 @@ export function OverviewPage(props: OverviewPageProps) {
             {...(selectedMark?.park ? { park: selectedMark.park } : {})}
             {...(selectedResult ? { result: selectedResult } : {})}
             list={
-              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow}
+              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps}
                 openByGroup={openByGroup}
                 decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined} />
             }
@@ -1443,7 +1438,8 @@ function MorningSection({ section, count, empty, quiet = false, note, footer, ac
         {action}
       </div>
       {note}
-      {count === 0 ? <p className="morning-empty" data-overview-empty>{empty}</p> : <ul className="morning-rows" aria-label={label}>{children}</ul>}
+      {/* A div, not a p: an empty section can hold its own paragraph, such as Waiting on you's pointer (#690). */}
+      {count === 0 ? <div className="morning-empty" data-overview-empty>{empty}</div> : <ul className="morning-rows" aria-label={label}>{children}</ul>}
       {footer && <div className="morning-footer">{footer}</div>}
     </section>
   );
@@ -1639,10 +1635,10 @@ function Words({ text }: { text: string }) {
 
 /** Out of the tab order: Tab moves between sections, and A runs the focused row's action. */
 const SHORTCUT = { 'data-quick-action': true, 'aria-keyshortcuts': 'A', tabIndex: -1 };
-const NEXT_ACTION: Readonly<Record<NextItem['kind'], string>> = { merge: 'Merge', rereview: 'Review again', reply: 'Reply', changes: 'Open', review: 'Review', fix: 'Open' };
+const NEXT_ACTION: Readonly<Record<NextItem['kind'], string>> = { merge: 'Merge', rereview: 'Re-review', reply: 'Reply', changes: 'Open', review: 'Review', fix: 'Open' };
 /**
  * The action column's width, on every row: hidden copies of the widest actions, under the row's own action. One is the
- * longest button label, the other a chain line's widest link to another section ("↓ Needs a decision", `AlsoLink`).
+ * longest button label, the other a chain line's widest link to another section ("↓ To decide", `AlsoLink`).
  * Every row then has the same column, so the ages before it line up down the page. The labels are pseudo-elements
  * (`data-fit`), so a row's text never includes them.
  */
@@ -1831,7 +1827,7 @@ function LineRow({ id, line, now, depth, tabStop, actions, showRepo, qualify = f
 /** The sections above Waiting on others, and the one below it. */
 const ALSO_UP: Readonly<Record<AlsoPlace, boolean>> = { starred: true, next: true, you: true, decide: false };
 /**
- * The end of a chain line whose PR another section lists: "↑ Next up", "↓ Needs a decision". It scrolls to that row
+ * The end of a chain line whose PR another section lists: "↑ Next up", "↓ To decide". It scrolls to that row
  * and focuses it. It is the line's action, so A on the line follows it too.
  */
 function AlsoLink({ url, place, actions }: { url: string; place: AlsoPlace; actions: RowActions }) {
@@ -2108,7 +2104,7 @@ const DecisionRow = memo(
 );
 
 /** A starred line's one action, in Next up's words. */
-const STARRED_ACTION: Readonly<Record<StarredAction, string>> = { merge: 'Merge', review: 'Review', rereview: 'Review again', reply: 'Reply', rerun: 'Rerun', open: 'Open', nudge: 'Remind' };
+const STARRED_ACTION: Readonly<Record<StarredAction, string>> = { merge: 'Merge', review: 'Review', rereview: 'Re-review', reply: 'Reply', rerun: 'Rerun', open: 'Open', nudge: 'Remind' };
 /** The key a starred line's Remind is remembered by once sent: it then says "Reminded". */
 const starredNudgeKey = (line: Pick<StarredLine, 'id'>) => `nudge:starred:${line.id}`;
 /** Where a starred line opens: its lane row's target, else the PR. */
@@ -2279,7 +2275,7 @@ declare global {
     __overviewRenderedRows?: string[];
   }
 }
-const reviewVerb = (row: OverviewRow) => (row.reasons.includes('updated-since-review') ? 'Review again' : 'Review');
+const reviewVerb = (row: OverviewRow) => (row.reasons.includes('updated-since-review') ? 'Re-review' : 'Review');
 const menuFor = (row: OverviewRow) => (row.kind === 'stack' ? `stack ${row.title}` : `PR #${row.focus.number}`);
 /**
  * The menu every PR row shares: open, snooze, mark read, copy, Open on GitHub. `members`: the PRs the row stands for,

@@ -91,7 +91,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js('document.querySelector(".menubar-title .menubar-summary-new").textContent'), '9 new');
     assert.equal(await js('getComputedStyle(document.querySelector(".menubar-summary-dot")).backgroundColor === getComputedStyle(document.querySelector(".menubar-row-dot[data-new]")).backgroundColor'), true);
     assert.equal(await js('document.querySelector(".menubar-state-line").textContent'), 'Updated 1 min ago');
-    assert.deepEqual(await js('[...document.querySelectorAll(".menubar-group-label > span:first-child")].map(e=>e.textContent)'), ['To review', 'To fix', 'Ready', 'In progress']);
+    assert.deepEqual(await js('[...document.querySelectorAll(".menubar-group-label > span:first-child")].map(e=>e.textContent)'), ['To review', 'To fix', 'Ready to merge', 'In progress']);
     assert.equal(await js('document.querySelectorAll("[role=menu],[role=menuitem]").length'), 0, 'A list of buttons, not a menu');
     assert.equal(await js('[...document.querySelectorAll("section.menubar-group")].every(s=>document.getElementById(s.getAttribute("aria-labelledby")))'), true);
     assert.deepEqual(await js('[...document.querySelectorAll(".menubar-more")].map(e=>e.textContent)'), ['1 more in Gnosis', '4 more in Gnosis', '15 more in Gnosis']);

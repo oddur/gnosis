@@ -1,6 +1,6 @@
 /**
  * Triage (lib/triage.ts): the guided session (#596) as its own page. Covers the sidebar's Triage row and its badge;
- * Overview's "Triage · N" into the page; the list grouped Next up, Quick wins and Decide beside the card; j and k
+ * Overview's "Triage · N" into the page; the list grouped Next up, More to do and To decide beside the card; j and k
  * moving the list with the card following; the approve guard (A on a deep step not yet opened opens the approval
  * form, Esc gives the keyboard back); a reply sent from the step; a PR opened from Triage in the same tab with the
  * Triage bar, finished there, and Back restoring the selection; a ready stack's base merged with Enter, its next PR
@@ -119,7 +119,7 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>(`document.querySelector('${STEP} .guided-step-about').textContent`), /^BriefingStreams each build step/, 'The briefing shows under the title');
     await wait(`document.querySelector('${STEP} [data-session-facts] [data-fact=files]')?.textContent === 'src/build/log-stream.ts'`);
     // The card's top line counts the PR's files by kind of work, from the same file list.
-    await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 impl'`);
+    await wait(`document.querySelector('${STEP} [data-session-mix]')?.textContent === '1 implementation file'`);
     assert.match(await js<string>(`document.querySelector('${STEP} [data-session-facts]').textContent`), /^Checks 10 passedWaiting \d+ daysyour review requested/, 'The facts row: checks, wait, reviewers');
     assert.deepEqual(await outcomes(), Array(11).fill(''));
     await capture('triage-list-card');
@@ -296,7 +296,11 @@ void app.whenReady().then(async () => {
     await capture('triage-narrow-popover');
     await js(`document.querySelectorAll('[data-triage-popover] [data-triage-row]')[1].click()`);
     await onStepNarrow(324);
-    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`), '2 of 12');
+    // The strip counts what the heading counts: one number of open steps, never a position among every line.
+    const strip = await js<string>(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`);
+    const summary = await js<string>(`document.querySelector('${P} [data-triage-summary]').textContent`);
+    assert.match(strip, /^(\d+ open|Nothing open)$/);
+    assert.ok(summary.startsWith(strip), `strip "${strip}" vs heading "${summary}"`);
     // Enter on the strip opens the list; it is not the card's primary action.
     const before = (await writes()).length;
     await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').focus()`);

@@ -4,7 +4,7 @@ description: Merge, update, turn on auto-merge, and change a PR's state from the
 order: 6
 ---
 
-The PR header has the actions that change a PR on GitHub. You can merge the PR, turn auto-merge on or off, update its branch, change its draft state, reopen it, and delete its branch. The header also tells you if the PR can merge, and what blocks it.
+The PR header has the actions that change a PR on GitHub. You can merge the PR, turn auto-merge on or off, update its branch, change its draft state, reopen it, and delete its branch. The header also tells you if the PR can merge, and what blocks it, in one sentence that names GitHub as its source, for example **Approved, ready to merge**. Select it to see the reasons and the PR's settings: **Draft**, **Auto-merge** and **Update**.
 
 ## When to use these actions
 
@@ -15,7 +15,7 @@ The PR header has the actions that change a PR on GitHub. You can merge the PR, 
 
 <DocShot
   name="pr-header-actions"
-  alt="The PR header with its actions: the draft toggle, the auto-merge toggle, the Update menu and the Merge split button."
+  alt="The PR header with its actions: Pending comments, the Review PR button and the Merge split button, beside the merge status."
   caption="The PR header actions."
 />
 
@@ -42,7 +42,7 @@ When the PR has merge conflicts, **Resolve conflicts…** shows in place of **Me
 
 When the base branch has new commits, update the PR's branch:
 
-1. Press <Kbd keys="⌘ ⇧ U" />, or open the **Update** menu.
+1. Press <Kbd keys="⌘ ⇧ U" />, or select the merge status in the header and open the **Update** menu.
 2. Choose **Update with merge commit…** or **Update with rebase…**.
 3. Read the confirmation, then confirm.
 
@@ -56,7 +56,7 @@ A merge commit brings the base branch's changes into the PR. A rebase puts the P
 
 ## The Draft and Auto-merge toggles
 
-The header has two toggles. In a narrow window, they are in the ⋯ menu as **Mark ready for review**, **Convert to draft**, **Turn on auto-merge** and **Turn off auto-merge**.
+The two toggles are in the merge-status popover: select the merge status in the header. In a narrow window, they are also in the ⋯ menu as **Mark ready for review**, **Convert to draft**, **Turn on auto-merge** and **Turn off auto-merge**.
 
 - Turn **Draft** off to mark the PR ready for review. Turn it on to convert the PR to a draft.
 - Turn **Auto-merge** on to let GitHub merge the PR when all its requirements pass. To change the auto-merge method, first turn auto-merge off.
@@ -69,7 +69,7 @@ The toggles act at once. Gnosis shows the change before GitHub answers. A messag
 - On a merged PR, **Revert…** opens the PR on GitHub. There, Revert makes a new PR that undoes the merge.
 - On a closed PR, **Reopen** opens the PR again.
 
-To close a PR without a merge, use **Close PR** in the **Needs a decision** section of the [Overview](/docs/queue-and-overview/#the-overview). It opens a confirmation, and you can add a comment.
+To close a PR without a merge, use **Close PR** in the **To decide** section of the [Overview](/docs/queue-and-overview/#the-overview). It opens a confirmation, and you can add a comment.
 
 ## Review the PR
 

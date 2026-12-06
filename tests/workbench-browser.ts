@@ -317,7 +317,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.member-status-error').length === 3");
     await click('Retry status');
     await wait("document.querySelectorAll('.member-status-error').length === 0");
-    match(await js("document.querySelector('.stack-members').textContent"), /CI success/);
+    // The member lines say what each row says: its checks in words, from the same signals.
+    match(await js("document.querySelector('.stack-members').textContent"), /Open · .*check/i);
     await capture('fallback-light');
 
     await click('Manage briefings');
@@ -556,15 +557,19 @@ void app.whenReady().then(async () => {
     await js(chooseWorkspaceMenuItem('[aria-label="Help and terminology"]'));
     await wait("!!document.querySelector('.workbench-help')");
     await capture('help-narrow-dark');
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().right <= innerWidth"));
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().bottom <= innerHeight"));
+    // The help popover places itself after a resize or a zoom: wait for it to settle inside the window. A timeout
+    // prints where it is, the window, and the avatar it hangs from (CI-only on macOS, #689).
+    const helpDump = "JSON.stringify({help:(r=>r&&{left:r.left,right:r.right,bottom:r.bottom})(document.querySelector('.workbench-help')?.getBoundingClientRect()),innerWidth,innerHeight,"
+      + "avatar:(r=>r&&{left:r.left,right:r.right})([...document.querySelectorAll('.workspace-menu-trigger')].find(b=>b.checkVisibility())?.getBoundingClientRect()),titlebar:document.querySelector('.app-titlebar')?.scrollWidth,doc:document.documentElement.scrollWidth})";
+    await wait("(r=>!!r&&r.right<=innerWidth)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
+    await wait("(r=>!!r&&r.bottom<=innerHeight)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
     // At 200% zoom, help remains bounded and internally scrollable.
     window.webContents.setZoomFactor(2);
     await laidOut();
     await capture('help-zoom');
     assert.ok(await js("[...document.querySelectorAll('.app-titlebar button')].filter(b=>b.checkVisibility()).every(b=>b.getBoundingClientRect().right<=innerWidth)"), 'Header controls remain reachable at 200% zoom');
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().right <= innerWidth"));
-    assert.ok(await js("document.querySelector('.workbench-help').getBoundingClientRect().bottom <= innerHeight"));
+    await wait("(r=>!!r&&r.right<=innerWidth)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
+    await wait("(r=>!!r&&r.bottom<=innerHeight)(document.querySelector('.workbench-help')?.getBoundingClientRect())", helpDump);
     window.webContents.setZoomFactor(1);
     await laidOut();
     await js('document.querySelector(\'[aria-label="Close help"]\').click()');
@@ -896,12 +901,14 @@ void app.whenReady().then(async () => {
         `Array.from(document.querySelectorAll('.workbench-sidebar button')).find(b=>b.querySelector('span')?.textContent===${JSON.stringify(name)}).click()`
       );
     };
-    await navigate('Review requests');
+    // To review is a view of the Review queue (#690), chosen above its rows; Stacks is still a sidebar entry.
+    await js("document.querySelector('.queue-views [data-queue-view=requested]').click()");
+    await wait("document.querySelector('.queue-views [data-queue-view=requested]')?.getAttribute('aria-pressed')==='true'");
     await navigate('Stacks');
     await wait("document.querySelectorAll('.queue-item').length === 3");
     assert.deepEqual(
       await js("Array.from(document.querySelectorAll('.queue-section-title')).map(h=>h.childNodes[0].textContent)"),
-      ['Changed since AI explanation', 'Review requested', 'Other changes']
+      ['Changed since explanation', 'To review', 'Other']
     );
     assert.equal(await js("document.body.textContent.includes('Other PRs depend on this')"), false);
     await wait("window.electronAPI.workbenchQueue().then(q=>q.filters.kind==='stack' && q.filters.attention==='all')");

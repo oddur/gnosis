@@ -67,7 +67,9 @@ export function stackMergeStatus(
             ? 'Waiting for GitHub merge queue'
             : 'Waiting for required checks'
           : entries.length
-            ? 'All open PRs meet merge requirements'
+            ? // Requirements met is not the same as green: name the PRs whose checks failed, so the header never reads
+              // as all clear beside a queue row that counts failed checks (#690).
+              `All open PRs meet merge requirements${count('warning') ? ` · ${count('warning')} with failing checks` : ''}`
             : allMerged
               ? 'Stack merged'
               : 'Stack closed',

@@ -1,6 +1,6 @@
 /**
- * What kind of work each changed file is, for Summary's "Files changed" list and Triage's one-line mix ("44 impl ·
- * 7 tests · 2 build"). Pure: it reads paths and the shared file kinds (lib/file-kinds.ts), the same generated and test
+ * What kind of work each changed file is, for Summary's "Files changed" list and Triage's one-line mix ("44
+ * implementation files · 7 test files · 2 build files"). Pure: it reads paths and the shared file kinds (lib/file-kinds.ts), the same generated and test
  * signals Changes' Hide generated and Hide tests filters use, with the reader's overrides applied by the caller.
  *
  * One category per file, the first that matches, in this order:
@@ -18,14 +18,14 @@ import { OVERRIDE_REASON, pathFileKinds, type FileKinds } from './file-kinds';
 
 export type FileCategory = 'generated' | 'agent' | 'tests' | 'build' | 'docs' | 'implementation';
 
-/** The categories in the order Summary lists them, with Triage's short word for each. */
+/** The categories in the order Summary lists them, with the words Triage counts each in (spelled out, #690). */
 export const FILE_CATEGORIES: readonly { key: FileCategory; label: string; short: [one: string, many: string] }[] = [
-  { key: 'implementation', label: 'Implementation', short: ['impl', 'impl'] },
-  { key: 'tests', label: 'Tests', short: ['test', 'tests'] },
-  { key: 'agent', label: 'Agent guidance', short: ['agent', 'agent'] },
-  { key: 'docs', label: 'Documentation', short: ['docs', 'docs'] },
-  { key: 'build', label: 'Build & dependencies', short: ['build', 'build'] },
-  { key: 'generated', label: 'Generated & lockfiles', short: ['generated', 'generated'] },
+  { key: 'implementation', label: 'Implementation', short: ['implementation file', 'implementation files'] },
+  { key: 'tests', label: 'Tests', short: ['test file', 'test files'] },
+  { key: 'agent', label: 'Agent guidance', short: ['agent guidance file', 'agent guidance files'] },
+  { key: 'docs', label: 'Documentation', short: ['documentation file', 'documentation files'] },
+  { key: 'build', label: 'Build & dependencies', short: ['build file', 'build files'] },
+  { key: 'generated', label: 'Generated & lockfiles', short: ['generated file', 'generated files'] },
 ];
 
 const AGENT_NAMES = new Set([
@@ -211,7 +211,10 @@ export function categorizeFiles<F extends CategorizedFile>(files: readonly F[], 
   };
 }
 
-/** Triage's one line: "44 impl · 7 tests · 2 build", empty categories left out; '' when there are no files. */
+/**
+ * Triage's one line: "44 implementation files · 7 test files · 2 build files", empty categories left out; '' when
+ * there are no files.
+ */
 export function categoryLine(summary: Pick<FileCategorySummary, 'groups'>): string {
   return summary.groups
     .map((group) => {

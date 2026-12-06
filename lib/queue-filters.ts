@@ -265,7 +265,7 @@ export function describeQueueFilters(filters: QueueFilters): { key: keyof QueueF
   const labels: Partial<Record<keyof QueueFilters, string>> = {
     starredOnly: 'Starred PRs',
     readStatus: filters.readStatus === 'unread' ? 'Unread PRs' : 'Read PRs',
-    involvement: { all: 'All PRs', mine: 'Involving me', review: 'Needs my review', authored: 'Authored by me', response: 'Needs my response' }[filters.involvement],
+    involvement: { all: 'All PRs', mine: 'Involving me', review: 'Needs my review', authored: 'Authored by me', response: 'To reply' }[filters.involvement],
     ...(filters.repos?.length ? { repos: `Repositories: ${filters.repos.join(', ')}` } : {}),
     ...(filters.urls?.length ? { urls: `From a notification: ${filters.urls.length} ${filters.urls.length === 1 ? 'PR' : 'PRs'}` } : {}),
     ...(filters.lane ? { lane: `Overview: ${OVERVIEW_LANE_LABEL[filters.lane]}` } : {}),
@@ -292,9 +292,9 @@ export function describeQueueFilters(filters: QueueFilters): { key: keyof QueueF
     briefing: `Briefing: ${{ all: 'any state', generating: 'generating', queued: 'queued', ready: 'ready', paused: 'paused', failed: 'failed' }[filters.briefing]}`,
     attention: {
       all: 'All changes',
-      requested: 'Review requested',
-      updated: 'Changed since AI explanation',
-      other: 'Other changes',
+      requested: 'To review',
+      updated: 'Changed since explanation',
+      other: 'Other',
     }[filters.attention],
   };
   return (Object.keys(labels) as (keyof QueueFilters)[])

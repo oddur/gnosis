@@ -3,7 +3,7 @@ import { isAutomationActor } from './github-actors';
 import { isPendingComment, type GitHubReviewThreads } from './review-threads';
 import { isResponseThread } from './response-needed';
 import type { OverviewView } from './use-overview';
-import type { SinceEvent } from './since-log';
+import { parseSinceLog, type SinceEvent } from './since-log';
 import type { RereviewTarget } from './rereview-lines';
 import { viewerReview, type QueueSignals } from './queue-signals';
 import type { QueueItem } from './workbench';
@@ -65,7 +65,8 @@ export function useMorningExtras(view: OverviewView, login: string | null, visib
     const start = from || Date.now() - DAY_MS;
     const read = () =>
       void window.electronAPI.getOverviewSince?.(start).then(
-        (events) => { if (!cancelled) setSince({ from: start, events }); },
+        // Fail closed: a reply that is not a list of events (an older main, a mock) reads as nothing new.
+        (events) => { if (!cancelled) setSince({ from: start, events: parseSinceLog(events) }); },
         () => {}
       );
     read();

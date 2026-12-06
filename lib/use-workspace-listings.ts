@@ -1,5 +1,6 @@
 import { useMemo, useRef, useSyncExternalStore } from 'react';
-import { overviewCount, overviewCountStore } from './overview-count';
+import { subscribeTriage, triageCount } from './triage-store';
+import { triageDayStart } from './triage';
 import { useReviewHistory, useWorkbenchQueue, useWorkbenchStatus } from './workbench-store';
 import {
   countWorkspaceListing,
@@ -26,7 +27,9 @@ export function useWorkspaceListings(tabs: WorkspaceTabEntry[], account?: string
     [mergeNeeded, queue.items, queue.starredItems]
   );
   const merge = useMergeStates(account ?? null, members, mergeNeeded);
-  const overviewVersion = useSyncExternalStore(overviewCountStore.subscribe, overviewCountStore.version);
+  // Triage's open steps for today, as its sidebar badge shows them: the Overview and Triage tabs show the same count.
+  const counted = useSyncExternalStore(subscribeTriage, () => (account ? triageCount(account) : undefined));
+  const openSteps = counted && counted.day === triageDayStart(Date.now()) ? counted.open : undefined;
   const previousCounts = useRef<Record<string, WorkspaceListingCount | undefined>>({});
   return useMemo(() => {
     const results: Record<string, WorkspaceListingCount | undefined> = {};
@@ -36,7 +39,7 @@ export function useWorkspaceListings(tabs: WorkspaceTabEntry[], account?: string
       if (!request) continue;
       const key = JSON.stringify(request);
       if (!cache.has(key))
-        cache.set(key, countWorkspaceListing(request, queue, history, account, undefined, merge, overviewCount(account)));
+        cache.set(key, countWorkspaceListing(request, queue, history, account, undefined, merge, openSteps));
       results[id] = cache.get(key);
     }
     const previous = previousCounts.current;
@@ -50,6 +53,5 @@ export function useWorkspaceListings(tabs: WorkspaceTabEntry[], account?: string
       return previous;
     previousCounts.current = results;
     return results;
-    // overviewVersion: the Overview published a new count.
-  }, [requests, queue, history, account, enabled, loaded, merge, overviewVersion]);
+  }, [requests, queue, history, account, enabled, loaded, merge, openSteps]);
 }

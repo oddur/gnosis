@@ -228,7 +228,15 @@ export function ConversationSidebar({
             ))}
           </ul>
         ) : (
-          <p className="conversation-empty-value">No reviewers yet</p>
+          // Fail closed (#690): an empty list is "no reviewers" only once the reviews are read. "Approved" only when
+          // GitHub's decision says so; approvals that a required review or a request for changes outweighs are a count.
+          <p className="conversation-empty-value">
+            {signal?.readiness?.reviewDecision === 'APPROVED'
+              ? 'Approved on GitHub'
+              : (status?.reviewSummary.approved ?? 0) > 0
+                ? `${status?.reviewSummary.approved} ${status?.reviewSummary.approved === 1 ? 'approval' : 'approvals'}`
+                : snapshot?.feedback ? 'No reviewers yet' : 'Not loaded yet'}
+          </p>
         )}
         <PrPeopleFailure url={m.url} field="reviewers" />
         {reviewers.map(({ login }) => (

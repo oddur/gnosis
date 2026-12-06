@@ -234,7 +234,8 @@ void app.whenReady().then(async () => {
     })()`);
     await js(`${row}.querySelector('.queue-row-main').click()`);
     await wait(
-      "[...document.querySelectorAll('.briefing-panel .stack-member p')].some(p=>p.textContent.includes('CI success · 1 approvals'))"
+      // The member line reads the row's own signals (components/QueueMetadata.tsx, `SubjectSignalWords`).
+      "[...document.querySelectorAll('.briefing-panel .stack-member p')].some(p=>/^Open · .*check/i.test(p.textContent))"
     );
     assert.equal(await js("!!document.querySelector('.briefing-panel .loading-indicator')"), false, 'Status opens without a loading state');
     assert.ok((await js<string[]>('window.liveReads')).includes('status'), 'GitHub had not answered');

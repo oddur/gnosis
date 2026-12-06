@@ -227,7 +227,7 @@ void test('target branch defaults, normalization and removable filter descriptio
 void test('needs my response matches one authored open stack member and survives saved filters', () => {
   const filters = normalizeQueueFilters({ involvement: 'response', labels: normalizeLabelFilter('bug') });
   assert.equal(filters.involvement, 'response');
-  assert.ok(describeQueueFilters(filters).some(value => value.label === 'Needs my response'));
+  assert.ok(describeQueueFilters(filters).some(value => value.label === 'To reply'));
   const a = member(1, { labels: ['bug'] });
   const b = member(2, { baseBranch: 'pr-1', author: 'bob' });
   const stack = item([a, b]);

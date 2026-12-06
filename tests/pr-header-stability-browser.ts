@@ -260,7 +260,7 @@ void app.whenReady().then(async () => {
     await still();
     const checksFrame = await frame();
     await js(
-      "[...document.querySelectorAll('.pr-header-actions button')].find(b=>b.textContent.startsWith('Drafts')).click()"
+      "[...document.querySelectorAll('.pr-header-actions button')].find(b=>b.textContent.startsWith('Pending comments')).click()"
     );
     if (!(await wait("!!document.querySelector('.pr-header-review-panel .changes-drafts')", 60)))
       failures.push('Drafts from the header did not open on Checks');

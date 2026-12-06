@@ -78,7 +78,7 @@ export function stackMemberStatus(
           : policy.behindBy
             ? {
                 label: `${policy.behindBy} behind`,
-                detail: policy.mergeState === 'CLEAN' ? 'Update optional' : 'Requirement unknown',
+                detail: policy.mergeState === 'CLEAN' ? 'Update optional' : 'Update may be required',
                 tone: 'muted',
               }
             : policy.behindBy === 0

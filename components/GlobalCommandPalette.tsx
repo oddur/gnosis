@@ -41,6 +41,19 @@ const icons = {
   view: workbenchIcons.savedView,
   repository: subjectIcons.repository,
 } satisfies Record<SearchDocument['kind'], typeof GitPullRequest>;
+/** Each kind in words, as the rest of the app writes it: "PR", never the CSS-capitalised "Pr" (#690). */
+const KIND_LABEL = {
+  pr: 'PR',
+  stack: 'Stack',
+  briefing: 'Briefing',
+  topic: 'Topic',
+  file: 'File',
+  insight: 'Insight',
+  comment: 'Comment',
+  explainer: 'Interactive diagram',
+  view: 'Saved view',
+  repository: 'Repository',
+} satisfies Record<SearchDocument['kind'], string>;
 const HistoryIcon = workbenchIcons.history;
 function CommandActionIcon({ command, size = 16 }: { command: AppCommand; size?: number }) {
   const Icon = command.icon ?? CommandIcon;
@@ -412,7 +425,7 @@ export function GlobalCommandPalette({
                                 </small>
                               )}
                             </span>
-                            <span className="global-command-kind">{doc.kind === 'pr' ? doc.state : doc.kind}</span>
+                            <span className="global-command-kind">{doc.kind === 'pr' ? doc.state : KIND_LABEL[doc.kind]}</span>
                           </CommandItem>
                         );
                       })}
@@ -506,7 +519,7 @@ export function GlobalCommandPalette({
               {selected ? (
                 <>
                   <div className="global-command-preview-meta">
-                    <span>{selected.document.kind}</span>
+                    <span>{KIND_LABEL[selected.document.kind]}</span>
                     <span>{selected.document.state}</span>
                   </div>
                   <h2>{selected.document.title}</h2>

@@ -8,12 +8,16 @@ import type { ReviewMember } from '../lib/workbench';
 import type { PrStatus } from '../lib/types';
 import { githubFailureMessage } from '../lib/github-feedback';
 import type { QueueSignals } from '../lib/queue-signals';
-import { mergeReadiness } from '../lib/merge-readiness';
+import { FAILING_CHECKS_DETAIL, mergeReadiness } from '../lib/merge-readiness';
 import { ReadinessBadge, ReadinessCheckedAt } from './MergeReadiness';
 import { useStatusNow } from '../lib/status-clock';
 import { useGitHubAccess, startGitHubSignIn } from '../lib/use-github-access';
 import { useWorkflowFiles } from '../lib/use-workflow-files';
 import { GitHubScopePrompt } from './GitHubScopePrompt';
+import { BulkCheckRerun } from './BulkCheckRerun';
+import { failingChecksLine, type PrChecks } from '../lib/pr-checks';
+
+
 
 export function PrReadiness({
   member,
@@ -23,6 +27,7 @@ export function PrReadiness({
   onRetry,
   compact = false,
   evidence,
+  checks: checkRead,
 }: {
   member: ReviewMember;
   status?: PrStatus;
@@ -31,6 +36,8 @@ export function PrReadiness({
   onRetry?: () => void;
   compact?: boolean;
   evidence?: ReactNode;
+  /** The checks read for this PR, so the band names its failing checks and offers to rerun them (#690). */
+  checks?: PrChecks;
 }) {
   const currentSignals =
     signals && (!status?.signals || signals.checkedAt >= status.signals.checkedAt) ? signals : status?.signals;
@@ -83,7 +90,11 @@ export function PrReadiness({
       : currentSignals.readiness.mergeable === 'MERGEABLE'
     : (status ?? member).mergeable;
   // The final ready-state detail restates the verdict. Keep optional-update facts.
-  const summaryDetails = readiness.ready ? readiness.details.slice(0, -1) : readiness.details;
+  // The generic "Open GitHub to see which checks…" gives way to the failing checks by name when Gnosis has read them.
+  const failingLine = failingChecksLine(checkRead, member.headSha);
+  const summaryDetails = (readiness.ready ? readiness.details.slice(0, -1) : readiness.details).map((detail) =>
+    detail === FAILING_CHECKS_DETAIL && failingLine ? failingLine : detail
+  );
   // Summary's readiness is information only: the PR's actions are in the header on every tab (#542).
   if (compact)
     return (
@@ -94,14 +105,22 @@ export function PrReadiness({
               <ReadinessBadge readiness={readiness} />
               <ReadinessCheckedAt readiness={readiness} updating={!!status?.stale && !error} />
             </div>
+            {/* Folded, the band shows its reasons on one ellipsized line: the tooltip has them all, and the count says
+                how many there are (#690). */}
             {summaryDetails.length > 0 && (
-              <ul>
+              <ul title={summaryDetails.join('\n')}>
                 {summaryDetails.map((detail) => (
                   <li key={detail}>{detail}</li>
                 ))}
               </ul>
             )}
+            {summaryDetails.length > 1 && (
+              <span className="pr-merge-detail-count" aria-hidden="true" title={summaryDetails.join('\n')}>{summaryDetails.length} reasons</span>
+            )}
             {scopePrompt}
+            {failingLine && checkRead && onRetry && (
+              <BulkCheckRerun members={[member]} values={{ [member.url]: checkRead }} onChanged={onRetry} />
+            )}
             {(!readiness.ready || readiness.stale) && (
               <a className="pr-merge-requirements" href={member.url} target="_blank" rel="noopener noreferrer">
                 Merge requirements on GitHub

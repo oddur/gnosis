@@ -109,7 +109,7 @@ export function QueueFilterPanel({
             <option value="all">All PRs in your queue</option>
             <option value="mine">Involving me</option>
             <option value="review">Needs my review</option>
-            <option value="response">Needs my response</option>
+            <option value="response">To reply</option>
             <option value="authored">Authored by me</option>
           </select>
         </label>

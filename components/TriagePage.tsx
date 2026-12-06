@@ -5,13 +5,13 @@ import { TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry, type TriageGroup 
 import type { StepKind, StepOutcome } from '../lib/guided-session';
 
 /**
- * Triage's list (lib/triage.ts): one line per step, grouped Next up, Quick wins and Decide, then the steps that joined
+ * Triage's list (lib/triage.ts): one line per step, grouped Next up, More to do and To decide, then the steps that joined
  * later under New. Each line has its outcome mark, the PR's title, its repository and number, and what kind of step
  * it is. The selected line is the card beside it (components/GuidedSession.tsx). Lines are not tab stops: the list
  * moves with j and k from the Triage root, and a click selects.
  *
- * Narrower than `STRIP_WIDTH`, the list folds to one line above the card ("3 of 9 · Next up"), which opens the list as
- * a popover.
+ * Narrower than `STRIP_WIDTH`, the list folds to one line above the card ("8 open · Next up"), which opens the list as
+ * a popover. Its count is the page heading's and the sidebar badge's (`openCount`), never a position among every line.
  */
 export const STRIP_WIDTH = 900;
 const KIND_LABEL: Readonly<Record<StepKind, string>> = { reply: 'Reply', changes: 'Changes', review: 'Review', rereview: 'Re-review', merge: 'Merge', fix: 'Fix', decide: 'Decide' };
@@ -29,6 +29,8 @@ export interface TriageListProps {
   openByGroup?: Partial<Record<TriageGroup, number>>;
   /** Decide is long: it folds after its first few until "Show all N", remembered for the day. */
   decide?: { total: number; open: boolean; toggle: () => void };
+  /** The open steps the page heading and the sidebar badge count (lib/triage.ts, `openCount`). */
+  openSteps?: number;
 }
 
 function TriageRows({ entries, selected, onSelect, repoLabel, decide, openByGroup }: TriageListProps) {
@@ -39,10 +41,10 @@ function TriageRows({ entries, selected, onSelect, repoLabel, decide, openByGrou
         if (!rows.length) return null;
         return (
           <section key={group} className="triage-group" data-triage-group={group} aria-label={TRIAGE_GROUP_LABEL[group]}>
-            <h3 className="triage-group-heading">
+            <h2 className="triage-group-heading">
               {TRIAGE_GROUP_LABEL[group]}
               <span className="triage-group-count">{(openByGroup?.[group] ?? rows.filter((entry) => entry.open).length) || ''}</span>
-            </h3>
+            </h2>
             <ul>
               {rows.map((entry) => {
                 const outcome = entry.outcome ?? 'open';
@@ -109,12 +111,14 @@ export function TriageList(props: TriageListProps & { narrow: boolean }) {
     );
   const at = entries.findIndex((entry) => entry.id === selected);
   const group = at >= 0 ? TRIAGE_GROUP_LABEL[entries[at].group] : 'Done';
+  const openSteps = props.openSteps ?? entries.filter((entry) => entry.open).length;
+  const position = openSteps ? `${openSteps} open` : 'Nothing open';
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <div className="triage-strip" data-triage-strip data-triage-list>
         <Popover.Trigger asChild>
-          <button type="button" className="triage-strip-trigger" aria-label={`Steps: ${at >= 0 ? `${at + 1} of ${entries.length}` : `${entries.length} handled`}, ${group}`}>
-            <span className="triage-strip-position">{at >= 0 ? `${at + 1} of ${entries.length}` : `${entries.length} of ${entries.length}`}</span>
+          <button type="button" className="triage-strip-trigger" aria-label={`Steps: ${position}, ${group}`}>
+            <span className="triage-strip-position">{position}</span>
             <span className="triage-strip-group">{group}</span>
             <ChevronDown size={14} aria-hidden="true" />
           </button>

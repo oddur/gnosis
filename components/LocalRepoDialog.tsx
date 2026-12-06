@@ -240,8 +240,10 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
     [open, repoPath, baseRef, headRef, localTools, supportsTools, onSubmit, onOpenChange]
   );
 
+  // One field style for all three (#690): the app's boxed field on the card surface, with the shared focus ring,
+  // rather than underlines that turned into a box only on focus.
   const inputClass =
-    'min-w-0 w-full bg-transparent border-0 border-b border-border px-0 py-2 text-base placeholder:text-muted-foreground/60 focus:outline-none focus:border-[var(--ring)] transition-colors';
+    'min-w-0 w-full h-9 rounded-md border border-input bg-card px-2.5 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)] transition-colors';
 
   const refOptions = [...new Set([...refs.branches, ...refs.tags])];
 
@@ -256,12 +258,12 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5 pt-2">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4 pt-1">
           <div className="flex flex-col gap-1">
             <label className="slide-meta text-foreground/70" htmlFor="local-repo-path">
               Repository
             </label>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
               <input
                 id="local-repo-path"
                 type="text"
@@ -281,7 +283,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
                 type="button"
                 onClick={() => void handleBrowse()}
                 disabled={validating || browsing}
-                className="slide-meta shrink-0 whitespace-nowrap hover:text-foreground transition-colors flex items-center gap-1 pb-1"
+                className="shrink-0 whitespace-nowrap h-9 px-3 rounded-md border border-input bg-background text-sm text-foreground hover:bg-accent hover:text-accent-foreground transition-colors flex items-center gap-1.5 disabled:opacity-50"
               >
                 <FolderOpen className="h-3.5 w-3.5" />
                 {browsing ? 'Choosing…' : 'Browse'}
@@ -342,7 +344,7 @@ export function LocalRepoDialog({ supportsTools = true, open, onOpenChange, onSu
               doesn't shift layout. Doubles as the error surface and diff
               preview. Errors take priority; otherwise show the file count
               so the user can catch a bad base before kicking off the review. */}
-          <div id="local-repo-status" className="min-h-[2.5rem] slide-meta" aria-live="polite">
+          <div id="local-repo-status" className="min-h-[1.25rem] slide-meta" aria-live="polite">
             {error ? (
               <div className="text-destructive">
                 <p className="text-sm font-medium">{error.title}</p>

@@ -46,7 +46,7 @@ void test('groups files in the listed order with counts and line totals, leaving
     ]
   );
   assert.deepEqual(summary.groups.map((group) => group.label), ['Implementation', 'Tests', 'Build & dependencies', 'Generated & lockfiles']);
-  assert.equal(categoryLine(summary), '2 impl · 1 test · 1 build · 1 generated');
+  assert.equal(categoryLine(summary), '2 implementation files · 1 test file · 1 build file · 1 generated file');
 });
 
 void test('uses the kinds the caller holds for each file', () => {
@@ -61,7 +61,7 @@ void test('the triage line counts each category and is empty without files', () 
   const many = Array.from({ length: 44 }, (_, i) => ({ path: `src/f${i}.ts`, additions: 1, deletions: 0 }));
   const tests = Array.from({ length: 7 }, (_, i) => ({ path: `tests/f${i}.test.ts`, additions: 1, deletions: 0 }));
   const build = [{ path: 'package.json', additions: 1, deletions: 0 }, { path: 'Dockerfile', additions: 1, deletions: 0 }];
-  assert.equal(categoryLine(categorizeFiles([...many, ...tests, ...build])), '44 impl · 7 tests · 2 build');
+  assert.equal(categoryLine(categorizeFiles([...many, ...tests, ...build])), '44 implementation files · 7 test files · 2 build files');
   assert.equal(categoryLine(categorizeFiles([])), '');
 });
 

@@ -149,7 +149,7 @@ void app.whenReady().then(async () => {
       false
     );
     assert.equal(
-      await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Drafts')?.disabled"),
+      await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Pending comments')?.disabled"),
       false
     );
     assert.match(

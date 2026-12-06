@@ -21,6 +21,11 @@ void app.whenReady().then(async () => {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, name + '.png'), image.toPNG());
   };
+  // To reply is a view of the Review queue (#690), chosen above its rows.
+  const toReply = () =>
+    js(
+      `(()=>{const b=document.querySelector('.queue-views [data-queue-view="response"]');if(!b)throw Error('Missing the To reply view');b.click()})()`
+    );
   const sidebar = (label: string) =>
     js(
       `(()=>{const b=[...document.querySelectorAll('.workbench-sidebar button')].find(b=>b.textContent.includes(${JSON.stringify(label)}));if(!b)throw Error('Missing sidebar destination');b.click()})()`
@@ -68,8 +73,8 @@ void app.whenReady().then(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
     })()`);
     await wait("[...document.querySelectorAll('.queue-item')].some(e=>e.textContent.includes('peer'))");
-    await sidebar('Needs my response');
-    await wait("document.querySelector('h1')?.textContent==='Needs my response'");
+    await toReply();
+    await wait("document.querySelector('.queue-views [data-queue-view=response]')?.getAttribute('aria-pressed')==='true'");
     await wait(
       "document.querySelectorAll('.queue-item').length===1 && document.querySelector('.queue-response-reasons')?.textContent.includes('2 threads await your reply')"
     );
@@ -113,7 +118,7 @@ void app.whenReady().then(async () => {
     await capture('complete-light');
     await sidebar('Review queue');
     await wait("document.querySelectorAll('.queue-item').length>1");
-    await sidebar('Needs my response');
+    await toReply();
     await js('window.responseState={changesRequested:true,unresolvedThreads:3,awaitingReply:2,complete:true};window.emitResponse()');
     await wait("!!document.querySelector('.queue-response-reasons button')");
     await js(
@@ -135,7 +140,7 @@ void app.whenReady().then(async () => {
     );
     await capture('review-light');
     await js(
-      "[...document.querySelectorAll('.review-breadcrumbs button')].find(b=>b.textContent.trim()==='Needs my response').click()"
+      "[...document.querySelectorAll('.review-breadcrumbs button')].find(b=>b.textContent.trim()==='To reply').click()"
     );
     await wait("!!document.querySelector('.queue-response-reasons button[aria-label^=Reply]')");
     await js("document.querySelector('.queue-response-reasons button[aria-label^=Reply]').click()");

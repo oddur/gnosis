@@ -23,6 +23,11 @@ export const commentDecorationCSS = `
   ${COMMENT_COUNT} { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 4px; font-variant-numeric: tabular-nums; }
   ${COMMENT_COUNT}::before { content: ""; width: 12px; height: 12px; flex-shrink: 0; background: currentColor; mask: ${commentIcon} center / contain no-repeat; }
 `;
+/**
+ * What "Quiet" means, said where the word shows (#690): the tree's tooltips and the Hide quiet changes control. A quiet
+ * change cannot change behaviour: whitespace, formatting, comments or import order only.
+ */
+export const QUIET_MEANS = 'quiet: every change is whitespace, formatting, comments or imports, so behaviour cannot change';
 /** The tree's short word for a quiet file's label (#396); a file of mixed kinds is "Quiet". */
 export const TREE_WORDS: Record<string, string> = {
   'Whitespace only': 'Spaces',
@@ -98,7 +103,7 @@ export function fileRowDecoration(
           ]
         : []),
     ],
-    title: `${reviewing?.kind === 'changed' ? `${reviewing.text} since you viewed them. ` : ''}${entry.viewed ? 'Viewed' : `${entry.additions} additions, ${entry.deletions} deletions`}${symbols && reviewing && symbols.total ? `. ${symbols.viewed} of ${symbols.total} changed symbols viewed${reviewing.kind === 'all' ? '; right-click to mark the file as viewed' : ''}` : ''}${quiet ? `. ${entry.quiet}: every change is quiet` : ''}${showCommentCount ? `. ${comments}` : ''}`,
+    title: `${reviewing?.kind === 'changed' ? `${reviewing.text} since you viewed them. ` : ''}${entry.viewed ? 'Viewed' : `${entry.additions} additions, ${entry.deletions} deletions`}${symbols && reviewing && symbols.total ? `. ${symbols.viewed} of ${symbols.total} changed symbols viewed${reviewing.kind === 'all' ? '; right-click to mark the file as viewed' : ''}` : ''}${quiet ? `. ${entry.quiet}: ${QUIET_MEANS}` : ''}${showCommentCount ? `. ${comments}` : ''}`,
   };
 }
 export function ChangesFileTree({

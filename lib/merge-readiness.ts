@@ -44,6 +44,9 @@ const MERGE_ALLOWED = ['CLEAN', 'UNSTABLE', 'HAS_HOOKS'];
 export const readinessLabel = (readiness: MergeReadiness, staleLabel = 'Out of date') =>
   `${readiness.label}${readiness.stale && readiness.label !== 'Readiness out of date' ? ` · ${staleLabel}` : ''}`;
 
+/** The detail for failing checks; Summary names them instead once their checks are read (components/PrReadiness.tsx). */
+export const FAILING_CHECKS_DETAIL = 'Some checks are failing. Open GitHub to see which checks are required for merging.';
+
 /** GitHub evaluates merge policy. Counts of approvals or passing checks cannot replace that decision. */
 export function mergeReadiness(
   member: Pick<ReviewMember, 'url' | 'headSha' | 'merged' | 'state' | 'isDraft' | 'baseBranch'>,
@@ -102,7 +105,7 @@ export function mergeReadiness(
   if (status.reviewDecision === 'REVIEW_REQUIRED')
     details.push('Required approvals are missing or no longer apply to the current changes.');
   if (snapshot.checks.state === 'failure')
-    details.push('Some checks are failing. Open GitHub to see which checks are required for merging.');
+    details.push(FAILING_CHECKS_DETAIL);
   if (snapshot.checks.state === 'pending') details.push('Some checks are still running or waiting to start.');
   if (!conflicts && !updateRequired && status.behindBy && status.behindBy > 0) {
     const behind = `Behind ${base} by ${status.behindBy} commit${status.behindBy === 1 ? '' : 's'}`;

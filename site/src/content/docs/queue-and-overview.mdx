@@ -28,20 +28,20 @@ The page has these sections:
 - **Next up**: up to five things to do. People who wait on you come first, then approved merges, then fixes. Its **Triage** button shows how many steps are open in Triage, and opens it.
 - **Waiting on you**: the people who wait for your review or your reply.
 - **Waiting on others**: your PRs, grouped by the person or the check that blocks them.
-- **Needs a decision**: your PRs that fail, have no approval, or did not change for more than a week.
+- **To decide**: your PRs that fail, have no approval, or did not change for more than a week.
 
-Each row has one action, for example **Merge**, **Review**, **Review again**, **Reply** or **Open**. In **Waiting on others**, **Remind** asks a reviewer for a review again. In **Needs a decision**, **Close PR** closes a PR without a merge. **Remind** and **Close PR** open a confirmation before Gnosis writes to GitHub.
+Each row has one action, for example **Merge**, **Review**, **Re-review**, **Reply** or **Open**. In **Waiting on others**, **Remind** asks a reviewer for a review again. In **To decide**, **Close PR** closes a PR without a merge. **Remind** and **Close PR** open a confirmation before Gnosis writes to GitHub.
 
 To move through the rows, press <Kbd keys="j" /> and <Kbd keys="k" />. Press <Kbd keys="a" /> to do the row's action, and <Kbd keys="z" /> to snooze the row.
 
 ## Triage
 
-Triage goes through what needs you, one PR at a time. Select **Triage** at the top of the sidebar, press <Kbd keys="g t" />, or select **Triage** in the Overview's Next up. The sidebar shows how many steps are still open in Next up and Quick wins. The page shows that number, and how many steps you did today.
+Triage goes through what needs you, one PR at a time. It is the place to start. Select **Triage** at the top of the sidebar, press <Kbd keys="g t" />, or select **Triage** in the Overview's Next up. The sidebar shows how many steps are still open in Next up and More to do. The Overview and Triage tabs show the same number. The page shows that number, and how many steps you did today.
 
 The page has two parts:
 
-- **The list**: the steps, in three groups. **Next up** is the Overview's Next up. **Quick wins** are the approved merges and the failing checks to rerun that Next up had no room for. **Decide** has the PRs that need a decision. It shows its first five, and **Show all** shows the rest for the day. A stack is one step. Each line shows the PR's title, its repository and number, the kind of step, and a mark for what you did.
-- **The card**: the selected step. Its top line shows the lines added and removed and, when Gnosis has the PR's file list, the files by kind of work, for example "44 impl · 7 tests · 2 build". It shows the PR's briefing, its checks, what is new since you last looked, and what blocks the merge, each with the action that clears it. The card's main button does the step's next action, for example **Merge**, **Approve**, **Reply** or **Review the update**.
+- **The list**: the steps, in three groups. **Next up** is the Overview's Next up. **More to do** has the approved merges and the failing checks to rerun that Next up had no room for. **To decide** has the PRs that need a decision. It shows its first five, and **Show all** shows the rest for the day. A stack is one step. Each line shows the PR's title, its repository and number, the kind of step, and a mark for what you did.
+- **The card**: the selected step. Its top line shows the lines added and removed and, when Gnosis has the PR's file list, the files by kind of work, for example "44 implementation files · 7 test files · 2 build files". It shows the PR's briefing, its checks, what is new since you last looked, and what blocks the merge, each with the action that clears it. The card's main button does the step's next action, for example **Merge**, **Approve**, **Reply** or **Review the update**.
 
 When you finish a step, the selection moves to the next open step. A step that you merged, reviewed, skipped, snoozed or muted stays in the list with its mark until the next morning, at the same time as a **Tomorrow morning** snooze ends. A step that needs you after Gnosis has read every PR's status shows at the bottom of the list, under **New**. Your marks and your place in the list stay when you restart Gnosis, and every window shows the same list.
 
@@ -61,14 +61,14 @@ A PR that you open from Triage opens in the same tab, with a **Triage** bar abov
 
 When no step is open, Triage shows **Triage done**: what you did today, what is snoozed and until when, and your approved PRs whose checks are running.
 
-In a narrow window, the list becomes one line above the card. Select it to show the list.
+In a narrow window, the list becomes one line above the card, for example "8 open · Next up". Select it to show the list.
 
 ## The Review Queue
 
 The sidebar has the queue's lists:
 
-- **Review queue**: all the PRs that match your filters.
-- **Starred**, **Review requests**, **Needs my response**, **Updated PRs** and **Stacks**.
+- **Review queue**: all the PRs that match your filters. Above the list, choose a view: **All**, **To review** (your review requests), **To reply** (your PRs with changes requested or unresolved feedback) or **Changed since explanation** (PRs that changed after a saved AI explanation). The ⌘K palette has each view too.
+- **Starred** and **Stacks**.
 - **Saved reviews**: the explanations that you generated before.
 - **Saved views**: the views that you saved.
 - **Snoozed** and **Muted PRs**.

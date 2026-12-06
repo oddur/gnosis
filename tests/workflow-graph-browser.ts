@@ -450,11 +450,15 @@ void app
       );
       await capture('routing-focus-dark');
       // A wide fan-out with many skipped jobs must compact, while failed/running jobs remain full size.
+      // The running job started two minutes ago on the page's clock: a job running past GitHub's 6-hour limit reads
+      // "looks stuck" in days and hours (lib/pr-checks.ts), and this check is about the seconds ticking.
+      const pageNow = await js<number>('Date.now()');
       const busyNodes: WorkflowGraph['nodes'] = exampleNodes.map((n) => ({
         ...n,
         jobs: n.jobs.map((j) => ({
           ...j,
           checkId: `check:${j.id}`,
+          ...(n.id === 'build-macos' ? { startedAt: new Date(pageNow - 125_000).toISOString(), completedAt: null } : {}),
           status: n.id === 'build-macos' ? 'in_progress' : j.status,
           conclusion: n.id === 'build-macos' ? null : n.id === 'build-windows' ? 'failure' : j.conclusion,
         })),

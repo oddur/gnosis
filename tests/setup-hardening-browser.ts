@@ -164,7 +164,7 @@ void app.whenReady().then(async () => {
     await wait("!document.querySelector('.settings-dialog')");
     win.setSize(1100, 800);
 
-    await click('Local changes');
+    await click('Review a local diff…');
     await wait("!!document.querySelector('#local-repo-path')");
     await fill('#local-repo-path', '/projects/日本語 repo');
     await wait('window.refs.length===1');

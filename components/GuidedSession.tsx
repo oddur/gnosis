@@ -251,7 +251,7 @@ function KeptCard({ kept, outcome, note, onOpen }: { kept: KeptStep; outcome: St
             <span className="guided-step-number">#{kept.number}</span>
           </span>
         </p>
-        <h3 id={`step-${kept.id}-title`} className="guided-step-title">{kept.title}</h3>
+        <h2 id={`step-${kept.id}-title`} className="guided-step-title">{kept.title}</h2>
       </div>
       <p className="guided-step-status" data-tone={setAside(outcome) ? 'neutral' : 'success'} role="status">
         {outcome === 'snoozed' ? <AlarmClock size={14} aria-hidden="true" /> : outcome === 'muted' ? <VolumeX size={14} aria-hidden="true" /> : <CircleCheck size={14} aria-hidden="true" />}
@@ -388,7 +388,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
     <Button size="sm" data-session-primary data-session-update onClick={() => full('update')}
       title={`Open #${step.member.number} on Changes at the first file not viewed since your review · ↵`}>
       <ScanSearch size={14} aria-hidden="true" />
-      {wholeUpdate(step.member, lines) ? 'Review again' : `Review the update${lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}`}
+      {wholeUpdate(step.member, lines) ? 'Re-review' : `Review the update${lines !== undefined && lines > 0 ? ` · ${lines} line${lines === 1 ? '' : 's'}` : ''}`}
       <kbd>↵</kbd>
     </Button>
   ) : null;
@@ -396,6 +396,9 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
   // On a review a summary is enough for, Approve is the primary: one press, A.
   const approveFills = canApprove && (step.kind === 'review' || step.kind === 'rereview');
   const approvePrimary = suggestedOpen && depth === 'summary' && approveFills;
+  // On a PR worth a deep review, the recommended action leads (#690): Deep review comes first and filled, before
+  // Approve…, so the card's advice and its first button agree.
+  const deepLeads = !primary && suggestedOpen && depth === 'deep';
   const secondary = renderSecondary?.(step);
   const blockerAction = (blocker: Blocker): ReactNode => {
     if (moved) return null;
@@ -448,7 +451,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
             </span>
           )}
         </p>
-        <h3 id={`step-${step.id}-title`} className="guided-step-title">{step.title}</h3>
+        <h2 id={`step-${step.id}-title`} className="guided-step-title">{step.title}</h2>
         {summary && (
           <p className="guided-step-about" data-generated={summary.generated || undefined}>
             {summary.generated && (
@@ -489,7 +492,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
         </p>
       )}
       <div className="guided-step-block">
-        <h4 className="guided-step-heading">{newHeading(digest.lead)}</h4>
+        <h3 className="guided-step-heading">{newHeading(digest.lead)}</h3>
         {others.length === 0 && !waiting ? (
           <p className="guided-step-quiet">{step.kind === 'rereview' ? 'New commits since your review. Gnosis can’t tell yet what they change.' : 'Nothing new that Gnosis can see.'}</p>
         ) : (
@@ -566,7 +569,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
       </div>
       {evidence && !gone && (
         <div className="guided-step-block" data-session-evidence>
-          <h4 className="guided-step-heading">Stuck for over a week</h4>
+          <h3 className="guided-step-heading">Stuck for over a week</h3>
           <ul className="guided-step-digest">
             {evidence.lines.map((text) => (
               <li key={text} data-tone="neutral">
@@ -578,7 +581,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
         </div>
       )}
       {!gone && <div className="guided-step-block">
-        <h4 className="guided-step-heading">{blockers.length ? 'Blocking the merge' : signals?.readiness ? 'Nothing blocks the merge' : 'Merge status'}</h4>
+        <h3 className="guided-step-heading">{blockers.length ? 'Blocking the merge' : signals?.readiness ? 'Nothing blocks the merge' : 'Merge status'}</h3>
         {blockers.length > 0 ? (
           <ul className="guided-step-blockers">
             {blockers.map((blocker) => {
@@ -664,9 +667,9 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
         )}
         <div className="guided-step-buttons">
           {/* Move it: the primary, and at most one more way forward. */}
-          {(primary || canApprove || (!moved && secondary)) && (
+          {(primary || deepLeads || canApprove || (!moved && secondary)) && (
             <span className="guided-step-group" data-group="move" role="group" aria-label="Move it">
-              {primary}
+              {primary ?? (deepLeads && openButton('review', true))}
               {canApprove && (
                 <>
                   <span className="pr-action-split session-approve-split">
@@ -705,7 +708,7 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
           {!moved && (
             <span className="guided-step-group" data-group="read" role="group" aria-label="Read">
               {openButton('summary', suggestedOpen && depth === 'summary' && !approveFills)}
-              {openButton('review', suggestedOpen && depth === 'deep')}
+              {!deepLeads && openButton('review', false)}
             </span>
           )}
           {moved && (
