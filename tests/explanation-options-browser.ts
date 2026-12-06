@@ -89,6 +89,25 @@ void app.whenReady().then(async () => {
     assert.match(await js<string>(`${crossCheck}.closest('label').textContent`), /one\s+extra model call per section/);
     await js(`${crossCheck}.click()`);
     await wait(`${crossCheck}.checked===true`);
+    // Shape (lib/explanation-shape.ts): one choice of Detect (the default), General or one of the eleven shapes.
+    const shape = '[aria-label="Explanation shape"]';
+    assert.equal(await js(`document.querySelector('${shape}')?.textContent`), 'Detect', 'Shape starts on Detect');
+    assert.match(await js<string>("document.querySelector('.explanation-shape-description').textContent"), /picks the shape from the change/);
+    // Opened as a pointer opens it (tests/fixtures/select-option.ts), to read the choices.
+    await js(
+      `(()=>{const b=document.querySelector('${shape}');b.focus();b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerType:'mouse',button:0}));b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));b.dispatchEvent(new MouseEvent('click',{bubbles:true,button:0,detail:1}))})()`
+    );
+    await wait(`document.querySelectorAll('[data-slot="combobox-content"][data-open] [data-slot="combobox-item"]').length===13`);
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('[data-slot="combobox-content"][data-open] [data-slot="combobox-item"]')].map(e=>e.dataset.value)`),
+      ['detect', 'general', 'bugfix', 'refactor', 'performance', 'ui', 'api', 'data', 'dependency', 'mechanical', 'revert', 'concurrency', 'security']
+    );
+    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await wait(`document.querySelector('${shape}').getAttribute('aria-expanded')!=='true'`);
+    await js(`window.selectOption('${shape}', 'bugfix')`);
+    await wait(`document.querySelector('${shape}').textContent==='Bugfix'`);
+    assert.match(await js<string>("document.querySelector('.explanation-shape-description').textContent"), /wrong outcome for a specific input or state/);
+    assert.equal(await js("!!document.querySelector('.explanation-shape-outdated')"), false, 'A new explanation has nothing to regenerate');
     // Model and reasoning effort (#573): Settings' review model by default, from every provider's models.
     const picker = `document.querySelector('.explanation-setup-dialog [aria-label="Explanation model"]')`;
     assert.match(await js<string>(`${picker}?.textContent`), /Opus 5\.5.*High/, 'The review model and effort are the default');
@@ -163,6 +182,7 @@ void app.whenReady().then(async () => {
     assert.equal(attempts[0].explanationOptions.reduceNoise, 'aggressive', 'The level is part of the options');
     assert.equal(attempts[0].explanationOptions.focusedSections, true, 'Focused sections is part of the options');
     assert.equal(attempts[0].explanationOptions.crossCheck, true, 'Cross-check is part of the options');
+    assert.equal(attempts[0].explanationOptions.shape, 'bugfix', 'Shape is part of this explanation’s options');
     assert.deepEqual(attempts[0].explanationOptions.hiddenExtensions, ['.md']);
     assert.equal(attempts[0].explanationOptions.provider, 'codex', 'The chosen provider is part of the options');
     assert.equal(attempts[0].explanationModelChosen, true, 'Remember saves a model chosen here');
@@ -174,6 +194,20 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.querySelector('input[value=educational]').checked"), true);
     await click('Cancel');
     assert.equal(await js("sessionStorage.getItem('attempts')"), null);
+    // "Change" on the shape line opens an explanation's options with Shape focused; the shape the reader set returns.
+    await open('?restore&regenerate&focus-shape');
+    await count(3);
+    await wait(`document.activeElement?.getAttribute('aria-label')==='Explanation shape'`);
+    assert.equal(await js('document.activeElement.textContent'), 'UI', 'Regenerate keeps a shape the reader set');
+    assert.equal(await js("!!document.querySelector('.explanation-shape-outdated')"), false);
+    // Changing it makes the explanation out of date: the setup offers Regenerate. Detect sends no shape, so it detects again.
+    await js(`window.selectOption('[aria-label="Explanation shape"]', 'detect')`);
+    await wait("!!document.querySelector('.explanation-shape-outdated')");
+    await capture('shape-regenerate');
+    await click('Regenerate');
+    await wait("!!document.querySelector('[data-closed]')");
+    const regenerated = await js<GenerateRequest[]>("JSON.parse(sessionStorage.getItem('attempts'))");
+    assert.equal(regenerated[0].explanationOptions.shape, undefined, 'Detect: no shape is sent');
     // Saved data answers at once: no loading state, then GitHub's update for a push replaces it in place.
     await open('?saved');
     await count(3);
@@ -301,6 +335,7 @@ interface GenerateRequest {
     reduceNoise: string;
     focusedSections: boolean;
     crossCheck?: boolean;
+    shape?: string;
     provider?: string;
     model?: string;
     effort?: string;

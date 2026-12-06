@@ -2,6 +2,7 @@
 import './devtools-hook';
 import { DEFAULT_EXPLANATION_PREFERENCES, explanationFile, normalizeExplanationOptions } from '../../lib/explanation-options';
 import { changedRange } from '../../lib/explanation-noise';
+import { writtenShape } from '../../lib/explanation-shape';
 import { applyConflictStats, emptyConflictStats, markChoice, validChoice } from '../../lib/conflict-stats';
 import type { GenerateReviewRequest } from '../../lib/types';
 import { initializeChecksView } from '../../lib/checks-view';
@@ -609,12 +610,26 @@ if (parityScenario && new URLSearchParams(location.search).has('explanation-stud
     narrativeChecks: [{ note: 'The import does not change the flush order.' }],
   };
 }
-// A small fix in one section (lib/explanation-shape.ts, tests/explanation-parity-browser.ts): with `?single-section`,
-// the explanation is the first topic alone, shaped "small-fix", so the reader shows no separate Change overview.
-if (new URLSearchParams(location.search).has('single-section')) {
-  review.shape = 'small-fix';
-  review.slides = [review.slides[0]];
-}
+// One section (lib/explanation-shape.ts, tests/explanation-parity-browser.ts): with `?single-section`, the explanation
+// is the first topic alone, so the reader shows no separate Change overview, whatever its shape.
+if (new URLSearchParams(location.search).has('single-section')) review.slides = [review.slides[0]];
+// Shapes (lib/explanation-shape.ts), with `?shape=`: detected with reasons, set by the reader, detected General, or
+// saved by #691 ("small-fix", read as bugfix). Without it the explanation predates shapes and shows no shape line.
+const shapeScenario = new URLSearchParams(location.search).get('shape');
+if (shapeScenario === 'detected')
+  Object.assign(review, {
+    shape: 'bugfix',
+    shapeExtras: ['concurrency'],
+    shapeReasons: {
+      bugfix: 'resolvePaths joined untrimmed names, so " a" made a wrong path; it now trims each name first.',
+      concurrency: 'StoreBridge.flush now runs its steps under the queue lock.',
+    },
+    shapeConfidence: { bugfix: 'high', concurrency: 'high' },
+    shapeSource: 'detected',
+  });
+if (shapeScenario === 'user') Object.assign(review, { shape: 'bugfix', shapeExtras: [], shapeReasons: {}, shapeConfidence: {}, shapeSource: 'user' });
+if (shapeScenario === 'general') Object.assign(review, { shapeExtras: [], shapeReasons: {}, shapeConfidence: {}, shapeSource: 'detected' });
+if (shapeScenario === 'earlier') review.shape = 'small-fix';
 const history: ReviewHistoryEntry[] = [
   {
     id: 'workbench-review',
@@ -630,6 +645,8 @@ const history: ReviewHistoryEntry[] = [
 ];
 // Changes reads the explanation for its symbol notes.
 if (symbolNotesScenario) history[0].symbolNotes = true;
+// A shape the reader set is among the explanation's options, so Regenerate restores it.
+if (shapeScenario === 'user') history[0].explanationOptions = { ...DEFAULT_EXPLANATION_PREFERENCES, fileOverrides: {}, shape: 'bugfix' };
 const otherTitles = [
   'Fix reconnect handling after transport shutdown',
   'Reduce allocations in snapshot serialization',
@@ -1241,7 +1258,7 @@ const mocks = {
     const targets=selected?.length?selected:[members[0]];
     const repository=request.prUrl.startsWith('local:')?request.prUrl.split('#')[0]:targets[0].repo;
     const saved=request.previousReviewId?history.find(entry=>entry.id===request.previousReviewId)?.explanationOptions:undefined;
-    return {title:item?.subject.title??'Local changes',repository,restored:!!saved,options:normalizeExplanationOptions(saved??prefs.repositorySettings?.[repository]?.explanation),files:targets.flatMap(member=>['src/command-queue.ts','src/queue.test.ts','generated/schema.ts','CHANGELOG.md'].map(displayPath=>explanationFile({filename:(targets.length>1?memberPrefix(member):'')+displayPath,status:'modified',additions:4,deletions:1},displayPath,`#${member.number} ${member.title}`)))};
+    return {title:item?.subject.title??'Local changes',repository,restored:!!saved,...(request.previousReviewId===review.reviewId?{writtenShape:writtenShape(review)}:{}),options:normalizeExplanationOptions(saved??prefs.repositorySettings?.[repository]?.explanation),files:targets.flatMap(member=>['src/command-queue.ts','src/queue.test.ts','generated/schema.ts','CHANGELOG.md'].map(displayPath=>explanationFile({filename:(targets.length>1?memberPrefix(member):'')+displayPath,status:'modified',additions:4,deletions:1},displayPath,`#${member.number} ${member.title}`)))};
   },
   startReview: () => {
     fixtureStarted = true;
