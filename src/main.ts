@@ -206,6 +206,7 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeNarrativeExcerpts } from '../lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '../lib/diagram-evidence';
+import { normalizeExplanationShape } from '../lib/explanation-shape';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
 import { createExplainerService } from './explainer-service';
 import { protectExplainerFrames, validateExplainerInBrowser, validateSvgIllustrationInBrowser } from './explainer-validation';
@@ -3314,12 +3315,12 @@ async function runBackgroundGeneration(
       const plannerContext = buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
       // With Focused sections the slices' content hash is part of the key: a different cut is a different plan (#562).
       checkpoint = await openReviewCheckpoint(path.join(getReviewsDir(), 'unfinished'), focusCheckpointKey({
-        version: 9, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
+        version: 10, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel,
       }, focus));
       plan = checkpoint.plan ?? (update && !planningHunks.length ? {
-        summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
+        summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, shape: update.previous.shape, storyArc: '', topics: [],
       } : await planReview(
         plannerIndex,
         plannerContext,
@@ -3349,6 +3350,7 @@ async function runBackgroundGeneration(
       // Sort topics by planner's order
       const sortedTopics = [...noise.topics].sort((a, b) => a.order - b.order);
       const storyArc = plan.storyArc;
+      const plannedShape = normalizeExplanationShape(plan.shape);
       let completedSections = 0;
       // Each hunk is shown by the first topic that lists it, fixed before the writers start (#560). With Focused
       // sections, each unit (a whole hunk or a slice) is.
@@ -3382,6 +3384,7 @@ async function runBackgroundGeneration(
         summary: plan.summary,
         riskLevel: plan.riskLevel,
         riskRationale: plan.riskRationale,
+        shape: plannedShape,
         totalFilesChanged: allChangedFiles.length,
         totalLinesChanged: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
         neighborFileCount: Object.keys(neighborFiles).length,
@@ -3430,6 +3433,7 @@ async function runBackgroundGeneration(
               thinking,
               effort,
               educationMode,
+              shape: plannedShape,
               hasClaudeContext: !!projectClaudeContext,
               cwd: toolCwd,
               allowedTools: toolLocalAllowed,
@@ -3696,6 +3700,7 @@ async function runBackgroundGeneration(
       summary: aiResult?.summary || plan?.summary || '',
       riskLevel: aiResult?.riskLevel || plan?.riskLevel || 'low',
       riskRationale: aiResult?.riskRationale || plan?.riskRationale || '',
+      shape: normalizeExplanationShape(aiResult?.shape ?? plan?.shape),
       totalFilesChanged: allChangedFiles.length,
       totalLinesChanged: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
       neighborFileCount: Object.keys(neighborFiles).length,

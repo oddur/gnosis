@@ -18,6 +18,13 @@ import { NOISE_SCHEMA_FIELD, noisePlannerDirective } from './explanation-noise';
 import type { NoiseLevel } from './explanation-options';
 import { jsonErrorExcerpt, parseModelJson } from './json-repair';
 import { EXPLAINER_IDEA_DIRECTIVE } from './explainer';
+import {
+  normalizeExplanationShape,
+  shapeDirective,
+  SHAPE_PLANNER_DIRECTIVE,
+  SHAPE_RECIPES_DIRECTIVE,
+  type ExplanationShape,
+} from './explanation-shape';
 import type { AIReviewGuide, ModelId, PlannerOutput, Provider, WriterSlideOutput } from './types';
 
 // ── System prompt & schema constants ─────────────────────────────
@@ -36,6 +43,8 @@ ${SLIDE_NARRATIVE_DIRECTIVE}
 ${EXCERPT_DIRECTIVE}A slide's own hunks are the ones in its diffHunkIds. A hunk listed by several slides belongs to the first of them: put its excerpts there.
 
 ${CHAPTER_GROUPING_DIRECTIVE}
+
+${SHAPE_RECIPES_DIRECTIVE}
 
 REVIEW CHECKS: The reviewer has read your narrative. Give them only the concrete things they STILL need to check to approve with confidence (0–4 checks; no minimum). Use these for unresolved risks; explain established behavior in the narrative.
 
@@ -109,6 +118,7 @@ The JSON must match this schema exactly:
   "summary": string,
   "riskLevel": "low" | "medium" | "high",
   "riskRationale": string,
+  "shape": "small-fix" | "api" | "concurrency" | "refactor" | "feature",
   "totalFilesChanged": number,
   "totalLinesChanged": number,
   "slides": [
@@ -325,6 +335,7 @@ export async function generateReviewGuide(opts: GenerateReviewGuideOptions): Pro
     }
 
     parsed.prUrl = prUrl;
+    parsed.shape = normalizeExplanationShape(parsed.shape);
     for (const slide of parsed.slides) {
       slide.svgIllustration = normalizeSvgIllustration(slide.svgIllustration);
       slide.mechanism = null;
@@ -367,6 +378,8 @@ export const PLANNER_SYSTEM = `You are a code review architect. Given a pull req
 
 ${CHAPTER_GROUPING_DIRECTIVE}
 
+${SHAPE_PLANNER_DIRECTIVE}
+
 ${REVIEW_OVERVIEW_DIRECTIVE}
 
 The summary is a draft based on the supplied evidence. Keep claims within that evidence; the topic writers inspect the actual source.
@@ -395,6 +408,7 @@ Respond with JSON matching this schema exactly:
   "summary": string,
   "riskLevel": "low" | "medium" | "high",
   "riskRationale": string,
+  "shape": "small-fix" | "api" | "concurrency" | "refactor" | "feature",
   "storyArc": string,
   "topics": [
     {
@@ -492,6 +506,8 @@ export async function planReview(
   }
 
   for (const topic of parsed.topics) topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
+  // An unknown or missing shape is a feature: the default recipe, and the overview shows.
+  parsed.shape = normalizeExplanationShape(parsed.shape);
   // Off never cuts, whatever the planner returns. Otherwise the list is cleaned where it is applied (applyNoise).
   if (noiseLevel === 'off') delete parsed.noise;
   return parsed;
@@ -569,6 +585,8 @@ export interface GenerateSlideOptions {
   thinking?: boolean;
   effort?: import('./effort').Effort;
   educationMode?: boolean;
+  /** The kind of change the planner chose (lib/explanation-shape.ts): the writer follows its recipe. */
+  shape?: ExplanationShape;
   hasClaudeContext?: boolean;
   cwd?: string;
   mcpConfigPath?: string;
@@ -608,6 +626,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
 
   let system =
     WRITER_SYSTEM +
+    (opts.shape ? `\n${shapeDirective(normalizeExplanationShape(opts.shape))}\n` : '') +
     FILE_SUMMARY_DIRECTIVE +
     EXPLAINER_IDEA_DIRECTIVE +
     reviewSuggestionsDirective +

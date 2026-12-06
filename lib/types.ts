@@ -190,6 +190,8 @@ export interface AIReviewGuide {
   riskRationale: string;
   totalFilesChanged: number;
   totalLinesChanged: number;
+  /** The kind of change (lib/explanation-shape.ts), normalized after parsing. */
+  shape?: import('./explanation-shape').ExplanationShape;
   slides: AISlide[];
   webSources?: WebSource[];
 }
@@ -221,6 +223,8 @@ export interface PlannerOutput {
   riskLevel: 'low' | 'medium' | 'high';
   riskRationale: string;
   storyArc: string; // Overall narrative thread connecting all topics
+  /** The kind of change (lib/explanation-shape.ts), normalized after parsing: "feature" when the planner gave none. */
+  shape?: import('./explanation-shape').ExplanationShape;
   topics: TopicPlan[];
   /** Reduce noise: hunks the planner judged not worth explaining (lib/explanation-noise.ts). Absent when the level is Off. */
   noise?: { hunkId: string; reason: string }[];
@@ -288,6 +292,11 @@ export interface ReviewGuide {
    * `explanationOptions`, so this is where its model shows.
    */
   generatedWith?: { provider: Provider; model: ModelId };
+  /**
+   * The kind of change the planner chose (lib/explanation-shape.ts). Absent in explanations saved before shapes: they
+   * read as "feature". A "small-fix" with one section shows that section alone, without a separate overview.
+   */
+  shape?: import('./explanation-shape').ExplanationShape;
   slides: Slide[];
   /** A short note above each changed symbol, in Explanation diffs and Changes (lib/symbol-notes.ts). */
   symbolNotes?: import('./symbol-notes').SymbolNote[];

@@ -926,6 +926,26 @@ void app.whenReady().then(async () => {
       'The topic’s Changed since you viewed goes to the changed line'
     );
     await capture('explanation-since-viewed', region('.explanation-document', 0, 460));
+
+    // ── A small fix in one section (lib/explanation-shape.ts): no separate Change overview ──
+    // The section is the first stop: the overview's context follows its prose, and the picker starts at it.
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&single-section`);
+    await waitForWorkbenchQueue(win.webContents);
+    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+    await wait("!!document.querySelector('.briefing-panel')");
+    await click('Open AI explanation');
+    await wait("!!document.querySelector('.explanation-reader [data-explanation-section=\"1\"]')");
+    const single = await js<{ intro: boolean; sections: string[]; context: string; previous: boolean; picker: string }>(`({
+      intro:!!document.querySelector('.explanation-introduction'),
+      sections:[...document.querySelectorAll('.explanation-document [data-explanation-section]')].map(e=>e.dataset.explanationSection),
+      context:document.querySelector('[data-explanation-section="1"] .explanation-single-context')?.textContent??'',
+      previous:document.querySelector('button[aria-label="Previous section"]').disabled,
+      picker:document.querySelector('[aria-label="Explanation section"]').getAttribute('title')})`);
+    assert.equal(single.intro, false, 'No separate Change overview');
+    assert.deepEqual(single.sections, ['1'], 'One section, numbered 1');
+    assert.match(single.context, /How to use this explanation/, "The overview's context follows the section's prose");
+    assert.equal(single.previous, true, 'Nothing before the only section');
+    assert.match(single.picker, /Trim names and double the flush step/, 'The picker starts at the section');
     assert.deepEqual(errors, []);
     if (shots) await sideBySide();
     console.log('Explanation parity checks passed');

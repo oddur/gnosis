@@ -6003,6 +6003,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-outside-code li button:hover { background:var(--accent); }
 .explanation-outside-code li button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
 .explanation-outside-counts { flex:none;font-family:var(--font-mono);color:var(--muted-foreground); }
+/* A small fix in one section has no Change overview (lib/explanation-shape.ts): the overview's context follows its prose. */
+.explanation-single-context { margin-top:24px;padding-top:4px;border-top:1px solid var(--border); }
 /* A moved slice's note on its block (#563), above its code. */
 .review-move-note { padding:6px 12px;font-size:var(--type-caption);color:var(--muted-foreground);border-bottom:1px solid var(--border); }
 .review-move-note-text { display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0; }

@@ -21,6 +21,7 @@ import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
+import { singleSection } from '../lib/explanation-shape';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import { ExplanationSplit } from './ExplanationSplit';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -82,10 +83,18 @@ export function ExplanationReader({
     },
     [readingRef, columnLayout]
   );
-  const [section, setSection] = useState(0);
+  // A small fix in one section has no separate overview (lib/explanation-shape.ts): its section is the first stop.
+  const single = singleSection(review);
+  const first = single ? 1 : 0;
+  const [section, setSection] = useState(first);
   const frame = useRef(0);
   const navigationFrame = useRef(0);
-  const lastSection = useRef(0);
+  const lastSection = useRef(first);
+  useEffect(() => {
+    if (lastSection.current >= first) return;
+    lastSection.current = first;
+    setSection(first);
+  }, [first]);
   const sectionElements = useRef<HTMLElement[]>([]);
   useEffect(() => {
     sectionElements.current = [
@@ -198,7 +207,7 @@ export function ExplanationReader({
   const uncovered = files.filter((f) => !covered.has(f));
   const unknownFiles = Math.max(0, review.totalFilesChanged - files.length);
   function navigate(requestedIndex: number) {
-    const index = Math.max(0, Math.min(review.slides.length, Math.trunc(requestedIndex)));
+    const index = Math.max(first, Math.min(review.slides.length, Math.trunc(requestedIndex)));
     if (!Number.isFinite(index)) return;
     setRevealed(index);
     cancelAnimationFrame(navigationFrame.current);
@@ -258,7 +267,7 @@ export function ExplanationReader({
         if (sections[middle].getBoundingClientRect().top <= top) low = middle + 1;
         else high = middle;
       }
-      const value = Number(sections[Math.max(0, low - 1)]?.dataset.explanationSection ?? 0);
+      const value = Number(sections[Math.max(0, low - 1)]?.dataset.explanationSection ?? first);
       if (value === lastSection.current) return;
       lastSection.current = value;
       setSection(value);
@@ -283,6 +292,7 @@ export function ExplanationReader({
       aria-label="Explanation document"
       tabIndex={0}
     >
+      {!single && (
       <section
         className="explanation-introduction"
         data-explanation-section="0"
@@ -333,6 +343,7 @@ export function ExplanationReader({
           </div>
         )}
       </section>
+      )}
       {review.slides.map((s, i) => (
         <PairedSection
           key={s.id}
@@ -343,6 +354,7 @@ export function ExplanationReader({
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
           tool={inspected === i + 1 ? tool : undefined}
+          after={single ? <div className="explanation-single-context">{overviewContext}</div> : undefined}
           layout={columnLayout}
           reserve={reserves[i]}
         />
@@ -399,7 +411,7 @@ export function ExplanationReader({
             value={String(section)}
             onValueChange={(v) => navigate(Number(v))}
             options={[
-              { value: '0', label: 'Change overview' },
+              ...(single ? [] : [{ value: '0', label: 'Change overview' }]),
               ...review.slides.map((s, i) => ({ value: String(i + 1), label: s.title })),
             ]}
           />
@@ -408,7 +420,7 @@ export function ExplanationReader({
             size="icon-sm"
             aria-label="Previous section"
             title="Previous section (← / K)"
-            disabled={section === 0}
+            disabled={section <= first}
             onClick={() => navigate(section - 1)}
           >
             <ArrowUp size={16} aria-hidden="true" />
@@ -443,9 +455,12 @@ function PairedSection({
   narrative,
   code,
   tool,
+  after,
   layout,
   reserve,
 }: {
+  /** The overview's context under the narrative, for a single-section explanation, which has no overview. */
+  after?: ReactNode;
   layout: ColumnLayout;
   reserve: number;
   index: number;
@@ -496,6 +511,7 @@ function PairedSection({
     >
       <div ref={column} className="explanation-column explanation-section-text">
         {narrative}
+        {after}
       </div>
       {(hasCode || tool) && (
         <div

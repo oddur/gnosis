@@ -578,6 +578,12 @@ if (new URLSearchParams(location.search).has('breadcrumb-nav')) {
     d2Diagram: undefined,
   };
 }
+// A small fix in one section (lib/explanation-shape.ts, tests/explanation-parity-browser.ts): with `?single-section`,
+// the explanation is the first topic alone, shaped "small-fix", so the reader shows no separate Change overview.
+if (new URLSearchParams(location.search).has('single-section')) {
+  review.shape = 'small-fix';
+  review.slides = [review.slides[0]];
+}
 const history: ReviewHistoryEntry[] = [
   {
     id: 'workbench-review',
