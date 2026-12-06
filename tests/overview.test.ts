@@ -366,7 +366,7 @@ void test('the home tab: Overview by default, the last choice remembered, named 
   assert.equal(homeTabPreference({ getItem: () => { throw new Error('no storage'); }, setItem: () => undefined }), 'overview');
 });
 
-void test('the Overview tab title counts only the four action lanes, and nothing when there is no work', () => {
+void test("the Overview and Triage tab titles show Triage's open steps, and nothing when there is no work", () => {
   const home: HomeLocation = { account: LOGIN, filters: DEFAULT_QUEUE_FILTERS, savedView: false, savedQuery: '', viewId: null, muted: false, overview: true, item: null, tab: 'summary', selected: null, scroll: 0 };
   const queue = { items: [item([mine(1)])], warnings: [], remaining: 0 };
   const tab = { id: 't', title: 'Overview', label: 'Queue', detail: '', section: 'queue', location: { page: 'home' as const, home } };
@@ -377,6 +377,11 @@ void test('the Overview tab title counts only the four action lanes, and nothing
   assert.equal(countWorkspaceListing(request, queue, [], LOGIN, T0), undefined, 'unknown until the lanes are built');
   assert.equal(workspaceTabTitle(tab, countWorkspaceListing(request, queue, [], LOGIN, T0, undefined, 0)), 'Overview');
   assert.equal(workspaceTabTitle(tab, countWorkspaceListing(request, queue, [], LOGIN, T0, undefined, 4)), 'Overview (4)');
+  // Triage's tab shows the same count as the Overview's: one number of work, the sidebar badge's.
+  const triageTab = { ...tab, title: 'Triage', location: { page: 'home' as const, home: { ...home, overview: false, triage: true } } };
+  const triageRequest = workspaceListingRequest(triageTab);
+  assert.ok(triageRequest);
+  assert.deepEqual(countWorkspaceListing(triageRequest, queue, [], LOGIN, T0, undefined, 4), { count: 4, unread: false });
   // The queue tab keeps its own count.
   const queueTab = { ...tab, location: { page: 'home' as const, home: { ...home, overview: false } } };
   const queueRequest = workspaceListingRequest(queueTab);

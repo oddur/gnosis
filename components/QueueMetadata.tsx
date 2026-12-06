@@ -7,18 +7,21 @@ import type { ReviewSubject } from '../lib/workbench';
 import { useQueueSignals } from '../lib/use-queue-signals';
 import { prCommentTotal, QUEUE_SIGNALS_TTL } from '../lib/queue-signals';
 import { timeAgo } from '../lib/utils';
-import { subjectReadiness } from '../lib/merge-readiness';
+import { readinessLabel, subjectReadiness } from '../lib/merge-readiness';
 import { subjectReviewStatuses } from '../lib/pr-review-status';
-import { queueStatusLead, queueStatusRest } from '../lib/queue-status';
+import { queueStatusLead, queueStatusRest, reviewStatusLabel } from '../lib/queue-status';
 import { ReadinessBadge } from './MergeReadiness';
 import { ReviewGroupBadge, reviewStaleLabel } from './PrReviewStatus';
 
-export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewSubject; account: string | null; onChecks?: () => void }) {
+/**
+ * A row's signals, derived once (#690): its checks cell, its status lead and the rest. The queue row and the briefing
+ * drawer read this one summary, so a row that says "3 failed" never sits beside a drawer that says "CI success".
+ */
+export function useSubjectSignals(subject: ReviewSubject, account: string | null) {
   const { ref, values, loaded } = useQueueSignals(
     account,
     subject.members.map((m) => ({ url: m.url, headSha: m.headSha }))
   );
-  const member = subject.members[0];
   const stack = subject.kind === 'stack';
   const complete = values.length === subject.members.length;
   const total = values.reduce((n, value) => n + value.checks.total, 0);
@@ -29,9 +32,7 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
     ? timeAgo(new Date(Math.min(...values.map((value) => value.checkedAt))).toISOString())
     : null;
   const state = checkSummaryState(values, complete);
-  const CheckIcon = checkSummaryIcons[state];
   const failed = values.reduce((n, value) => n + (value.checks.failed ?? 0), 0);
-  const CheckControl = onChecks ? 'button' : 'span';
   // The words in the row's fixed-width checks cell (src/globals.css): short, so sync changing them never changes the
   // cell's width. The tooltip and accessible name say it in full.
   const checkLabel = !complete
@@ -46,6 +47,45 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
       ? 'Checks unavailable'
       : 'Checks not loaded'
     : `${passed} of ${total} checks passed${skipped ? `, ${skipped} skipped or neutral` : ''}${state === 'failure' ? ', some checks failed' : state === 'pending' ? ', checks pending' : ''}${stack ? ' across this stack' : ''}. Last checked ${lastChecked}.`;
+  /** The checks in words, for a line of text rather than the row's narrow cell. */
+  const checkWords = !complete
+    ? loaded
+      ? 'Checks unavailable'
+      : 'Checks not loaded'
+    : !total
+      ? 'No checks'
+      : state === 'failure'
+        ? `${failed || 'Some'} ${failed === 1 ? 'check' : 'checks'} failed`
+        : state === 'pending'
+          ? `${passed + skipped} of ${total} checks done`
+          : `${passed + skipped} of ${total} checks passed`;
+  // One status leads (lib/queue-status.ts); the rest are read out after it and end its tooltip.
+  const groups = subjectReviewStatuses(subject, values, !loaded && !!account);
+  const readiness = subjectReadiness(subject, values);
+  const lead = queueStatusLead(groups, readiness);
+  const stacked = stack && subject.members.length > 1;
+  const rest = queueStatusRest(groups, readiness, lead, stacked, reviewStaleLabel(subject));
+  const leadLabel =
+    lead?.kind === 'review'
+      ? reviewStatusLabel(groups[lead.index].status, stacked ? groups[lead.index].members.length : undefined, reviewStaleLabel(subject))
+      : lead?.kind === 'readiness'
+        ? readinessLabel(readiness)
+        : undefined;
+  return { ref, values, loaded, complete, stale, state, checkLabel, checkDescription, checkWords, groups, readiness, lead, leadLabel, rest, stacked };
+}
+
+/** A PR's checks and status in one line of words, as its queue row has them: the briefing drawer's member line. */
+export function SubjectSignalWords({ subject, account }: { subject: ReviewSubject; account: string | null }) {
+  const { ref, checkWords, leadLabel } = useSubjectSignals(subject, account);
+  return <span ref={ref}>{[checkWords, leadLabel].filter(Boolean).join(' · ')}</span>;
+}
+
+export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewSubject; account: string | null; onChecks?: () => void }) {
+  const { ref, values, state, stale, checkLabel, checkDescription, groups, readiness, lead, rest, stacked } = useSubjectSignals(subject, account);
+  const member = subject.members[0];
+  const stack = subject.kind === 'stack';
+  const CheckIcon = checkSummaryIcons[state];
+  const CheckControl = onChecks ? 'button' : 'span';
   const counts = subject.members.map(
     (m) => prCommentTotal(m, values.find((v) => v.url === m.url && v.headSha === m.headSha))
   );
@@ -53,12 +93,6 @@ export function QueueMetadata({ subject, account, onChecks }: { subject: ReviewS
   const timestamp = stack
     ? subject.members.reduce((latest, m) => (m.updatedAt > latest ? m.updatedAt : latest), member.updatedAt)
     : member.createdAt;
-  // One status leads (lib/queue-status.ts); the rest are read out after it and end its tooltip.
-  const groups = subjectReviewStatuses(subject, values, !loaded && !!account);
-  const readiness = subjectReadiness(subject, values);
-  const lead = queueStatusLead(groups, readiness);
-  const stacked = stack && subject.members.length > 1;
-  const rest = queueStatusRest(groups, readiness, lead, stacked, reviewStaleLabel(subject));
   const note = rest.length ? `Also: ${rest.join(', ')}.` : undefined;
   return (
     <div ref={ref} className="queue-metadata">

@@ -50,28 +50,39 @@ export function ReadinessBadge({ readiness, reviewStatusShown = false, staleLabe
  * Merge readiness in the PR header on every tab (#542): a chip with the verdict, such as "Checks running". Its popover
  * has the full sentences, the checks and when Gnosis last checked (`children`).
  */
-export function ReadinessChip({ readiness, staleLabel = 'Out of date', reviewStatusShown = false, children }: {
+export function ReadinessChip({ readiness, staleLabel = 'Out of date', reviewStatusShown = false, review, children }: {
   readiness: MergeReadiness;
   staleLabel?: string;
   reviewStatusShown?: boolean;
+  /**
+   * The PR's review decision, said in the same sentence (#690): "Approved, ready to merge". One chip carries the merge
+   * verdict and the review, both as GitHub reports them, so two pills can never disagree.
+   */
+  review?: { label: string; tone: MergeReadiness['tone'] | 'info' };
   children?: ReactNode;
 }) {
   if (reviewStatusShown && REVIEW_LABELS.includes(readiness.label)) return null;
   const Icon = readinessIcon(readiness);
-  const label = readinessLabel(readiness, staleLabel);
-  return <ReadinessChipPopover readiness={readiness} label={label} Icon={Icon}>{children}</ReadinessChipPopover>;
+  const verdict = readinessLabel(readiness, staleLabel);
+  const label = review && !REVIEW_LABELS.includes(readiness.label) && review.label !== verdict ? `${review.label}, ${lowerFirst(verdict)}` : verdict;
+  const tone = review && review.tone !== 'info' && urgency(review.tone) < urgency(readiness.tone) ? review.tone : readiness.tone;
+  return <ReadinessChipPopover readiness={{ ...readiness, tone }} label={label} Icon={Icon} sourced={!!review}>{children}</ReadinessChipPopover>;
 }
+/** "Ready to merge" reads "ready to merge" after a review; a name such as GitHub keeps its capital. */
+const lowerFirst = (text: string) => (/^[A-Z][a-z]/.test(text) && !text.startsWith('GitHub') ? text[0].toLowerCase() + text.slice(1) : text);
+const urgency = (tone: MergeReadiness['tone']) => ({ danger: 0, warning: 1, success: 2, muted: 4 })[tone];
 
-function ReadinessChipPopover({ readiness, label, Icon, children }: { readiness: MergeReadiness; label: string; Icon: ReturnType<typeof readinessIcon>; children?: ReactNode }) {
+function ReadinessChipPopover({ readiness, label, Icon, sourced = false, children }: { readiness: MergeReadiness; label: string; Icon: ReturnType<typeof readinessIcon>; sourced?: boolean; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const content = useRef<HTMLDivElement>(null);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       <CloseWhenHidden open={open} onClose={() => setOpen(false)} content={content} />
       <Popover.Trigger asChild>
-        <button type="button" className={`merge-readiness-badge merge-readiness-chip is-${readiness.tone}`} aria-label={`${label}. Merge readiness details`}>
+        <button type="button" className={`merge-readiness-badge merge-readiness-chip is-${readiness.tone}`} aria-label={`${label}${sourced ? ', as GitHub reports it' : ''}. Merge readiness details`}>
           <Icon size={14} aria-hidden="true" />
           <span>{label}</span>
+          {sourced && !label.includes('GitHub') && <span className="merge-readiness-source" aria-hidden="true">GitHub</span>}
           {!!readiness.blockedCount && <span className="merge-readiness-blocked">{readiness.blockedCount} blocked</span>}
           <ChevronDown size={12} aria-hidden="true" className="merge-readiness-chevron" />
         </button>

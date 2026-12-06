@@ -85,15 +85,18 @@ export function countWorkspaceListing(
   now = Date.now(),
   /** Loaded merge states, for listings with the merge filter. */
   merge?: MergeStates,
-  /** The Overview's actionable rows (lib/overview-count.ts): Merge, Answer, Review and Fix. Never Waiting. */
-  overviewActions?: number
+  /**
+   * Triage's open steps for today (lib/triage-store.ts, `triageCount`): the one count of work to do, so the Overview
+   * and Triage tabs and the sidebar's Triage badge always agree. Undefined until a page has counted today's steps.
+   */
+  openSteps?: number
 ): WorkspaceListingCount | undefined {
   const listing = resolveListing(request, queue);
   if (!listing) return;
-  // The Overview counts work for you. With none, or before its lanes are built, its title has no count.
-  if (listing.kind === 'overview') return overviewActions ? { count: overviewActions, unread: false } : undefined;
-  // Triage's count is its sidebar badge, not a tab title's.
-  if (listing.kind === 'triage') return undefined;
+  // The Overview and Triage count the same work: Triage's open steps, as the sidebar's Triage badge shows them. With
+  // none, or before a page has counted them, the title has no count.
+  if (listing.kind === 'overview' || listing.kind === 'triage') return openSteps ? { count: openSteps, unread: false } : undefined;
+  // Lists count what they show: one per row, a stack once, as the sidebar and the list's "N of M items" do.
   const urls = new Set<string>();
   const unread = new Set<string>();
   const isUnread = (url: string, fallback = false) => {
@@ -116,9 +119,9 @@ export function countWorkspaceListing(
         !`${entry.prTitle} ${entry.prUrl}`.toLowerCase().includes(listing.query.toLowerCase())
       )
         continue;
-      if (entry.snapshot?.subject.members.length)
-        for (const member of entry.snapshot.subject.members) add(member.url, entry.unread);
-      else add(entry.prUrl, entry.unread);
+      urls.add(entry.id);
+      const members = entry.snapshot?.subject.members.map((member) => member.url) ?? [entry.prUrl];
+      if (members.some((url) => isUnread(url, entry.unread))) unread.add(entry.id);
     }
   } else {
     const filters = listing.filters;
@@ -127,19 +130,20 @@ export function countWorkspaceListing(
         .filter((member) => isUnread(member.url, item.unreadUrls?.includes(member.url)))
         .map((member) => member.url);
       if (!matchesQueueFilters({ ...item, unreadUrls }, filters, now, login, merge)) continue;
-      for (const member of item.subject.members) {
-        // Keep stack-level criteria, but count only members that match all PR filters.
-        if (
-          matchesQueueFilters(
-            { ...item, unreadUrls, subject: { ...item.subject, members: [member] } },
-            { ...filters, explanation: 'all' },
-            now,
-            login,
-            merge
-          )
+      // Keep stack-level criteria, but a row counts only when one of its PRs matches every PR filter; it is unread
+      // when one of those PRs is.
+      const matching = item.subject.members.filter((member) =>
+        matchesQueueFilters(
+          { ...item, unreadUrls, subject: { ...item.subject, members: [member] } },
+          { ...filters, explanation: 'all' },
+          now,
+          login,
+          merge
         )
-          add(member.url, unreadUrls.includes(member.url));
-      }
+      );
+      if (!matching.length) continue;
+      urls.add(item.subject.id);
+      if (matching.some((member) => unreadUrls.includes(member.url))) unread.add(item.subject.id);
     }
   }
   return { count: urls.size, unread: unread.size > 0 };

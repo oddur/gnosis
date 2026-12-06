@@ -74,7 +74,9 @@ import { mergeReadiness } from '../lib/merge-readiness';
 import { useGitHubAccess } from '../lib/use-github-access';
 import { useWorkflowFiles } from '../lib/use-workflow-files';
 import { ReadinessChip, ReadinessCheckedAt } from './MergeReadiness';
-import { SubjectReviewStatus } from './PrReviewStatus';
+import { SubjectReviewStatus, reviewStaleLabel } from './PrReviewStatus';
+import { subjectReviewStatuses } from '../lib/pr-review-status';
+import { reviewStatusLabel } from '../lib/queue-status';
 import { useChangesComments } from './useChangesComments';
 import { ArrivalProbe, contentMarkers, useIntent, usePredictions } from '../lib/use-predictions';
 import { predictableMembers, prOpenPredictions, tabIntent } from '../lib/navigation-graph';
@@ -1054,9 +1056,13 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
     timeAgo(iso(readiness.checkedAt)) === timeAgo(iso(mergePlan.checksCheckedAt))
       ? { requirements: readiness.checkedAt, checks: mergePlan.checksCheckedAt }
       : undefined;
+  // A PR's review decision and merge verdict are one sentence in one chip (#690): "Approved, ready to merge".
+  const chipShown = stacked || !['Merged', 'Closed'].includes(chip.label);
+  const reviewGroup = !stacked ? subjectReviewStatuses(subject, signals, checking, now)[0] : undefined;
+  const review = reviewGroup && reviewGroup.status.kind !== 'unknown' ? { label: reviewStatusLabel(reviewGroup.status, undefined, reviewStaleLabel(subject)), tone: reviewGroup.status.tone } : undefined;
   return <>
-    {!stacked && <SubjectReviewStatus subject={subject} signals={signals} checking={checking} now={now} />}
-    {(stacked || !['Merged', 'Closed'].includes(chip.label)) && <ReadinessChip readiness={chip} reviewStatusShown={stacked} staleLabel={stacked ? 'Status needs refresh' : undefined}>
+    {!stacked && !chipShown && <SubjectReviewStatus subject={subject} signals={signals} checking={checking} now={now} />}
+    {chipShown && <ReadinessChip readiness={chip} review={review} reviewStatusShown={stacked} staleLabel={stacked ? 'Status needs refresh' : undefined}>
       {rollup && rollup.total > 0 && (
         <div className="readiness-popover-checks">
           <p>

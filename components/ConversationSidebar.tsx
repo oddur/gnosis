@@ -228,7 +228,13 @@ export function ConversationSidebar({
             ))}
           </ul>
         ) : (
-          <p className="conversation-empty-value">No reviewers yet</p>
+          // Fail closed (#690): an empty list is "no reviewers" only once the reviews are read. GitHub's decision
+          // comes from the status read, so an approved PR never reads as unreviewed while its reviews load.
+          <p className="conversation-empty-value">
+            {signal?.readiness?.reviewDecision === 'APPROVED' || (status?.reviewSummary.approved ?? 0) > 0
+              ? snapshot?.feedback ? 'Approved on GitHub' : 'Approved on GitHub · names load with the discussion'
+              : snapshot?.feedback ? 'No reviewers yet' : 'Not loaded yet'}
+          </p>
         )}
         <PrPeopleFailure url={m.url} field="reviewers" />
         {reviewers.map(({ login }) => (

@@ -48,7 +48,6 @@ import { overviewFreshness, type FreshnessLine, type OverviewFreshness } from '.
 import { useRepositorySettings } from '../lib/use-repository-settings';
 import { repositoryKey } from '../lib/repository-settings';
 import { prTarget, type DeepLinkTarget } from '../lib/deep-link';
-import { publishOverviewCount } from '../lib/overview-count';
 import { actionIcons, checkSummaryIcons, conflictIcon as ConflictIcon, subjectIcons, waitingIcon as WaitingIcon } from '../lib/interface-icons';
 import { githubAvatarUrl } from '../lib/github-profile';
 import type { CheckView } from '../lib/check-summary';
@@ -475,10 +474,6 @@ export function OverviewPage(props: OverviewPageProps) {
   // the row actions, and with them every memoized row, as they were.
   const starKey = (queue.starredPrs ?? []).map((entry) => entry.member.url).sort().join(' ');
   const starredUrls = useMemo(() => new Set(starKey ? starKey.split(' ') : []), [starKey]);
-  // The tab title counts Next up and Waiting on you, each PR once (lib/morning.ts, `morningCount`).
-  useEffect(() => {
-    if (account && !loading) publishOverviewCount(account, morning.count);
-  }, [account, loading, morning.count]);
   // Repositories by their short name, or owner/repo where two share one.
   const repoKey = [...new Set(queue.items.flatMap((item) => item.subject.members.map((member) => member.repo)))].sort().join(',');
   const repoNames = useMemo(() => repositoryNames(repoKey ? repoKey.split(',') : []), [repoKey]);
@@ -1007,7 +1002,7 @@ export function OverviewPage(props: OverviewPageProps) {
             {...(selectedMark?.park ? { park: selectedMark.park } : {})}
             {...(selectedResult ? { result: selectedResult } : {})}
             list={
-              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow}
+              <TriageList entries={entries} selected={selected?.id} onSelect={select} repoLabel={(repo) => repositoryLabel(repoNames, repo)} narrow={narrow} openSteps={openSteps}
                 openByGroup={openByGroup}
                 decide={decideTotal > TRIAGE_DECIDE_SHOWN ? { total: decideTotal, open: decideOpen, toggle: () => writeDay((value) => showDecide(value, !value.decideOpen)) } : undefined} />
             }

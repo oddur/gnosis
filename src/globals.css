@@ -6925,6 +6925,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .merge-readiness-chip:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
 .merge-readiness-chip[data-state=open] .merge-readiness-chevron { transform:rotate(180deg); }
 .merge-readiness-chip .merge-readiness-blocked { font-weight:500; }
+/* The chip's sentence names where it comes from (#690): a quiet "GitHub" after the verdict. */
+.merge-readiness-chip .merge-readiness-source { color:var(--muted-foreground); font-weight:400; font-size:var(--type-caption); margin-left:2px; }
 .readiness-popover { z-index:60; display:grid; gap:10px; width:min(380px, calc(100vw - 24px)); padding:14px 16px; background:var(--popover); color:var(--popover-foreground); border:1px solid var(--border); border-radius:6px; box-shadow:0 8px 24px -8px rgb(0 0 0 / .25); font-size:var(--type-control); line-height:1.55; }
 .readiness-popover:focus-visible { outline:none; }
 .readiness-popover > .merge-readiness-badge { font-size:var(--type-control); }

@@ -317,7 +317,8 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.member-status-error').length === 3");
     await click('Retry status');
     await wait("document.querySelectorAll('.member-status-error').length === 0");
-    match(await js("document.querySelector('.stack-members').textContent"), /CI success/);
+    // The member lines say what each row says: its checks in words, from the same signals.
+    match(await js("document.querySelector('.stack-members').textContent"), /Open · .*check/i);
     await capture('fallback-light');
 
     await click('Manage briefings');

@@ -122,7 +122,8 @@ void app.whenReady().then(async () => {
     assert.equal(await js("document.body.textContent.includes('No review decision')"), false);
     // The Merge button stays available; GitHub's refusal reaches the dialog once and nothing merges.
     // The header's chip says the same as Summary (#542).
-    assert.equal(await js("document.querySelector('.pr-heading-meta .merge-readiness-chip').textContent"), 'GitHub reports this as blocked');
+    // One sentence carries the review decision and the verdict (#690); the verdict's words stay whole.
+    assert.match(await js<string>("document.querySelector('.pr-heading-meta .merge-readiness-chip').textContent"), /(^|, )GitHub reports this as blocked$/);
     await click('Refresh status');
     const mergeButton = "document.querySelector('.pr-header-actions [data-merge-action]')";
     await wait(`!!${mergeButton} && ${mergeButton}.getAttribute('aria-disabled')!=='true'`);

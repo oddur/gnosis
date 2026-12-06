@@ -36,12 +36,13 @@ const member = (n: number, patch: Partial<ReviewMember> = {}): ReviewMember => (
 });
 const item = (members: ReviewMember[]): QueueItem => ({ subject: groupSubjects(members)[0], attention: 'other' });
 
-void test('counts unique matching PRs, including stack members, without unread context siblings', () => {
+void test('counts matching rows, a stack once, as the sidebar and the list do, without unread context siblings', () => {
   const stack = item([member(1), member(2, { baseBranch: 'pr-1', author: 'bob' })]);
   stack.unreadUrls = [stack.subject.members[1].url];
   const queue: WorkbenchQueue = { items: [stack, item([member(1)])], warnings: [], remaining: 0 };
   const request = { kind: 'queue' as const, query: '', filters: normalizeQueueFilters({ author: 'alice' }) };
-  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 1, unread: false });
+  // Both rows hold a PR by alice; the stack's unread PR is bob's, so the matching rows read as read.
+  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 2, unread: false });
   assert.deepEqual(
     countWorkspaceListing({ ...request, filters: normalizeQueueFilters(undefined) }, queue, [], 'alice'),
     {
@@ -127,7 +128,7 @@ void test('explanation freshness is checked against the whole stack snapshot', (
   };
   const queue: WorkbenchQueue = { items: [stack], warnings: [], remaining: 0 };
   const request = { kind: 'queue' as const, query: '', filters: normalizeQueueFilters({ explanation: 'ready' }) };
-  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 2, unread: false });
+  assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 1, unread: false }, 'a stack is one row');
   stack.subject.members[1].headSha = 'new-commit';
   assert.deepEqual(countWorkspaceListing(request, queue, [], 'alice'), { count: 0, unread: false });
 });

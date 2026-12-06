@@ -144,6 +144,8 @@ import { useKeyboardShortcuts } from '../../lib/use-keyboard-shortcuts';
 import { queueItemFor } from '../../lib/deep-link-routing';
 import { useTriageCount, useTriageDay } from '../../lib/triage-store';
 import { useStatusNow } from '../../lib/status-clock';
+import { countWorkspaceListing } from '../../lib/workspace-listings';
+import { SubjectSignalWords } from '../../components/QueueMetadata';
 import { triageDayStart } from '../../lib/triage';
 import {
   briefingModel,
@@ -1988,13 +1990,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       menuKey={menuKey} bulkMenu={bulk ? bulkMenu : undefined} actions={rowActions} />;
   // Selection keys are compared by content.
   }, [selected, selectionSignature, multiple, fallbackTabStop, expanded, selectedItems.length, statusAccount, filters, starredUrls, readStates, menuKey, bulkMenu, rowActions]);
-  const sidebarCounts = useMemo(() => ({
-    response: queue.items.filter(item => matchesQueueFilters(item, { ...DEFAULT_QUEUE_FILTERS, involvement: 'response' }, clock, login)).length,
-    stacks: queue.items.filter(item => item.subject.kind === 'stack').length,
-    updated: queue.items.filter(item => item.attention === 'updated').length,
-    requested: queue.items.filter(item => item.attention === 'requested').length,
-    other: queue.items.filter(item => item.attention === 'other').length,
-  }), [queue.items, clock, login]);
+  // One count per list, from the same selector as the workspace tab titles (lib/workspace-listings.ts): a sidebar
+  // badge, a tab title and the list's "N of M items" never disagree. Each counts rows, a stack once.
+  const sidebarCounts = useMemo(() => {
+    const count = (section: SidebarSection) =>
+      countWorkspaceListing({ destination: { kind: 'home', section } }, queue, [], login ?? '', clock)?.count ?? 0;
+    return { all: count('all'), starred: count('starred'), requested: count('requested'), response: count('response'), updated: count('updated'), stacks: count('stacks') };
+  }, [queue, clock, login]);
   latestSaved.current = { open, start, entryActions, tabs };
   const savedActions = useMemo<SavedRowActions>(() => ({
     open: entry => void latestSaved.current.open(entry),
@@ -2210,19 +2212,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                     >
                       <I size={16} aria-hidden="true" />
                       <span className="sidebar-label">{label as string}</span>
-                      <NavCount
-                        value={id === 'saved'
-                          ? visibleHistory.length
-                          : id === 'starred'
-                            ? (queue.starredItems?.length ?? 0)
-                            : id === 'response'
-                              ? sidebarCounts.response
-                              : id === 'all'
-                                ? queue.items.length
-                                : id === 'stacks'
-                                  ? sidebarCounts.stacks
-                                  : sidebarCounts[id as QueueItem['attention']]}
-                      />
+                      <NavCount value={id === 'saved' ? visibleHistory.length : sidebarCounts[id as SidebarSection]} />
                     </button>
                   </SidebarDestination>
                 );
@@ -3008,12 +2998,11 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                         </a>
                         <PrLabels members={[m]} />
                         <p>
-                          {m.merged ? 'Merged' : m.isDraft ? 'Draft' : m.state} ·{' '}
-                          {statuses[m.url]
-                            ? `CI ${statuses[m.url]?.ciConclusion} · ${statuses[m.url]?.reviewSummary.approved} approvals`
-                            : statusErrors[m.url]
-                              ? 'Status unavailable'
-                              : <LoadingIndicator>Loading status…</LoadingIndicator>}
+                          {m.merged ? 'Merged' : m.isDraft ? 'Draft' : m.state === 'open' ? 'Open' : 'Closed'} ·{' '}
+                          {/* The row's own words (components/QueueMetadata.tsx), from the same signals as its row. */}
+                          {statusErrors[m.url] && !statuses[m.url]
+                            ? 'Status unavailable'
+                            : <SubjectSignalWords subject={{ id: m.url, kind: 'pr', title: m.title, members: [m], edges: [], warnings: [] }} account={statusAccount} />}
                         </p>
                         {selectedItem.subject.edges
                           .filter((edge) => edge.child === m.url)

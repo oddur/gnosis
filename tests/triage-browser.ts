@@ -296,7 +296,11 @@ void app.whenReady().then(async () => {
     await capture('triage-narrow-popover');
     await js(`document.querySelectorAll('[data-triage-popover] [data-triage-row]')[1].click()`);
     await onStepNarrow(324);
-    assert.equal(await js(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`), '2 of 12');
+    // The strip counts what the heading counts: one number of open steps, never a position among every line.
+    const strip = await js<string>(`document.querySelector('${TRIAGE} [data-triage-strip] .triage-strip-position').textContent`);
+    const summary = await js<string>(`document.querySelector('${TRIAGE} [data-triage-summary]').textContent`);
+    assert.match(strip, /^(\d+ open|Nothing open)$/);
+    assert.ok(summary.startsWith(strip), `strip "${strip}" vs heading "${summary}"`);
     // Enter on the strip opens the list; it is not the card's primary action.
     const before = (await writes()).length;
     await js(`document.querySelector('${TRIAGE} [data-triage-strip] button').focus()`);
