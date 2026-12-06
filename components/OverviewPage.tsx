@@ -1079,7 +1079,7 @@ export function OverviewPage(props: OverviewPageProps) {
         <MorningSection section="others" count={counts.others} empty={morning.starredHolds.others ? 'None of your other PRs are waiting on anyone.' : 'None of your PRs are waiting on anyone.'}>
           {morning.others.map((value) => group('others', value))}
         </MorningSection>
-        <MorningSection section="decide" count={counts.decide} quiet empty={morning.starredHolds.decide ? 'Nothing else to decide.' : 'Nothing to decide. None of your PRs has been stuck for over a week.'}>
+        <MorningSection section="decide" count={counts.decide} empty={morning.starredHolds.decide ? 'Nothing else to decide.' : 'Nothing to decide. None of your PRs has been stuck for over a week.'}>
           {(allDecisions ? morning.decide : morning.decide.slice(0, DECIDE_SHOWN)).map((item) => (
             <DecisionRow key={item.id} item={item} waited={waitingLabel(item.since, now)} tabStop={tabStop('decide') === item.id} actions={actions} />
           ))}
@@ -1418,13 +1418,12 @@ function RepoName({ repos }: { repos: readonly string[] }) {
   );
 }
 
-function MorningSection({ section, count, empty, quiet = false, note, footer, action, children }: {
+function MorningSection({ section, count, empty, note, footer, action, children }: {
   section: Section;
   /** A control at the end of the heading, such as Next up's Start. */
   action?: ReactNode;
   count: number;
   empty: ReactNode;
-  quiet?: boolean;
   /** A quiet line under the heading, such as the team-request note. */
   note?: ReactNode;
   /** A quiet line under the rows, such as "2 more ready, not reviewed". */
@@ -1434,7 +1433,7 @@ function MorningSection({ section, count, empty, quiet = false, note, footer, ac
   const id = useId();
   const label = SECTION_LABEL[section];
   return (
-    <section className={`morning-section${quiet ? ' is-quiet' : ''}`} data-section={section} aria-labelledby={`${id}-heading`}>
+    <section className="morning-section" data-section={section} aria-labelledby={`${id}-heading`}>
       <div className="morning-section-head">
         <h2 id={`${id}-heading`}>
           {label}
@@ -2096,7 +2095,7 @@ const DecisionRow = memo(
         icon={<PrIcon member={member} />}
         quick={
           <>
-            <Button size="xs" variant="outline" {...CLOSE_SHORTCUT} title="Close this PR… · C" onClick={() => actions.close(member)}>
+            <Button size="xs" variant="ghost" {...CLOSE_SHORTCUT} data-reveal title="Close this PR… · C" onClick={() => actions.close(member)}>
               <CloseIcon size={13} aria-hidden="true" />
               Close PR
             </Button>

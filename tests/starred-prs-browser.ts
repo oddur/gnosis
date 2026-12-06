@@ -45,7 +45,9 @@ void app.whenReady().then(async () => {
       prior,
       'Starring selects the menu target without navigating the briefing'
     );
-    assert.equal(await js("document.querySelector('.queue-section-title').textContent.trim()"), 'Starred 1');
+    // Starred first puts it at the top of the one flat list: Group by None has no headings (#690).
+    assert.equal(await js("!!document.querySelector('.queue-item')?.querySelector('[aria-label=\"Actions for PR #152\"]')"), true, 'The starred PR leads the list');
+    assert.equal(await js("document.querySelectorAll('.queue-section-title').length"), 0, 'Group by None shows no headings');
     await capture('queue-pinned');
     await click('Starred');
     await wait("document.querySelectorAll('.queue-item').length===1");

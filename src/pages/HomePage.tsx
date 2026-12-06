@@ -194,12 +194,6 @@ function persistCollapsedGroups(value: Record<string, string[]>) {
   try { localStorage.setItem(QUEUE_COLLAPSED_GROUPS_KEY, JSON.stringify(value)); } catch { /* the session keeps it */ }
   return value;
 }
-const labels = {
-  starred: 'Starred',
-  updated: 'Changed since explanation',
-  requested: 'To review',
-  other: 'Other',
-};
 /**
  * The Review queue's views (#690): the lists that were sidebar entries of their own (Review requests, Needs my response,
  * Updated PRs) are views of the one queue, chosen above its rows. Their routes, deep links, saved tabs and command
@@ -2801,13 +2795,9 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
               ) : items.length ? (
                   <VirtualReviewQueue
                     items={orderedItems}
-                    grouped={filters.sort.key === 'priority'}
                     groups={queueLayout.grouping}
-                    sections={queueLayout.sections}
                     onToggleGroup={toggleGroup}
                     reveal={revealGroup}
-                    starredFirst={filters.sort.starredFirst}
-                    labels={labels}
                     selected={selected}
                     scrollElement={queueScrollElement}
                     onVisibleItemsChange={updateVisibleQueueIds}

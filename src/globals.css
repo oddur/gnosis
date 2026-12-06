@@ -6215,7 +6215,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .triage-row-ref { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:var(--type-caption); line-height:1.45; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
 /* The kind is a quiet word, as the queue's tags are, not a control. */
 .triage-kind { color:var(--muted-foreground); }
-.triage-row[aria-current=true] .triage-row-ref { color:inherit; opacity:.8; }
+/* Selected, the ref and kind take the accent's ink at full strength: no opacity, so they stay above 4.5:1 (#690). */
+.triage-row[aria-current=true] :is(.triage-row-ref, .triage-kind) { color:inherit; }
 .triage-more { margin:4px 0 0 30px; padding:2px 0; font-size:var(--type-caption); color:var(--muted-foreground); text-decoration:underline; text-decoration-color:color-mix(in srgb, currentColor 45%, transparent); text-underline-offset:3px; }
 .triage-more:hover { color:var(--foreground); }
 /* Narrow: one line above the card, "3 of 9 · Next up", that opens the list as a popover. */
@@ -6340,7 +6341,6 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .morning-section-head { display:flex; align-items:baseline; gap:8px; padding-bottom:8px; margin-bottom:4px; border-bottom:1px solid var(--border); }
 .morning-section-head h2 { display:flex; align-items:baseline; gap:8px; font-size:var(--type-section-title); font-weight:600; line-height:1.35; letter-spacing:-0.01em; color:var(--foreground); text-wrap:balance; }
 .morning-section-count { font-size:var(--type-body); font-weight:400; letter-spacing:0; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
-.morning-section.is-quiet .morning-section-head h2 { color:var(--muted-foreground); }
 .morning-empty { padding:8px 0; font-size:var(--type-control); line-height:1.5; color:var(--muted-foreground); }
 .morning-rows { display:flex; flex-direction:column; margin:0 -8px 0 -12px; }
 .morning-row { position:relative; border-radius:5px; }
@@ -6409,15 +6409,12 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .morning-actions .pr-actions { margin:0; }
 .morning-actions .entry-menu-trigger { width:24px; height:24px; opacity:0; transition:opacity 120ms ease-out; }
 .morning-row:hover .entry-menu-trigger, .morning-row:focus-within .entry-menu-trigger { opacity:1; }
-/* Decisions keep their two actions quiet until the row is hovered or focused, but never invisible (#690): a reader
-   who only uses the keyboard, or has no hover, can still see that Close PR is there. */
-.morning-section[data-section=decide] .morning-actions { opacity:.45; transition:opacity 120ms ease-out; }
-.morning-section[data-section=decide] .morning-row:hover .morning-actions, .morning-section[data-section=decide] .morning-row:focus-within .morning-actions { opacity:1; pointer-events:auto; }
+/* Quiet actions (To decide's Close PR, a You row's Open, a stack's PRs) are ghost buttons at full contrast, never
+   faded with opacity (#690): faded, they read as disabled and fell to 3.5:1. Muted ink at rest, foreground ink and the
+   secondary fill on hover or focus, so the row's one filled-or-outlined action still leads. */
 .morning-section[data-section=decide] .morning-title-text { color:var(--foreground); }
-.morning-actions [data-reveal] { opacity:.45; transition:opacity 120ms ease-out; }
-.morning-actions [data-reveal]:focus-visible, .morning-section[data-section=decide] .morning-actions:focus-within { opacity:1; }
-@media (hover: none) { .morning-section[data-section=decide] .morning-actions, .morning-actions [data-reveal] { opacity:1; } }
-.morning-row:hover .morning-actions [data-reveal], .morning-row:focus-within .morning-actions [data-reveal] { opacity:1; }
+.morning-actions [data-reveal] { color:var(--muted-foreground); }
+.morning-row:hover .morning-actions [data-reveal], .morning-row:focus-within .morning-actions [data-reveal], .morning-actions [data-reveal]:focus-visible { color:var(--foreground); }
 .morning-done { font-size:var(--type-caption); font-weight:500; line-height:1.45; color:var(--muted-foreground); padding:0 8px; }
 /* The check state, as the queue row shows it (.queue-checks); unknown reads "checking…". Never truncated. */
 .morning-checks { flex:none; min-width:0; }
@@ -6467,7 +6464,7 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .overview-close-comment textarea:focus-visible { outline:2px solid var(--ring); outline-offset:1px; }
 .overview-state { display:flex; flex-direction:column; align-items:flex-start; gap:12px; padding:28px 24px; font-size:var(--type-body); color:var(--muted-foreground); }
 .overview-state p { max-width:60ch; line-height:1.6; }
-@media (prefers-reduced-motion:reduce) { .morning-chevron, .morning-actions .entry-menu-trigger, .morning-section[data-section=decide] .morning-actions, .morning-actions [data-reveal] { transition:none; } }
+@media (prefers-reduced-motion:reduce) { .morning-chevron, .morning-actions .entry-menu-trigger, .morning-actions [data-reveal] { transition:none; } }
 @container overview (max-width:760px) {
   .morning-stack { --chain-row:44px; }
   /* The repository and the step stay on one line under the name; the step wraps within itself. */

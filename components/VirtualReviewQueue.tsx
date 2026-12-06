@@ -1,6 +1,5 @@
 import { useListScrollAnchor } from '../lib/use-list-order';
 import { useVirtualizerSettled } from '../lib/test-settled';
-import { queueSection, type QueueSection } from '../lib/held-queue-layout';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { EntryActions, type EntryActionGroups } from './EntryActions';
 import { PrStarMarker } from './PrEntryActions';
@@ -50,19 +49,14 @@ function useScrollMargin(scrollElement: HTMLElement | null, container: RefObject
 
 interface Props {
   items: QueueItem[];
-  labels: Record<QueueItem['attention'], string> & { starred?: string };
   selected: string | null;
   scrollElement: HTMLElement | null;
   initialOffset: number;
   measurements: RefObject<VirtualItem[]>;
   renderRow: (item: QueueItem) => ReactNode;
-  grouped?: boolean;
-  starredFirst?: boolean;
   onVisibleItemsChange?: (ids: string[]) => void;
   /** The row under the pointer or keyboard focus, or null when neither rests on a row. */
   onIntent?: (id: string | null) => void;
-  /** Each entry's section while the layout is held (lib/held-queue-layout.ts); otherwise read from the entry. */
-  sections?: ReadonlyMap<string, QueueSection>;
   /** Whether the pointer is over the list. Called with false when the list unmounts. */
   onPointerInside?: (inside: boolean) => void;
   /** Group by Action or Repository: a sticky, collapsible heading before each group. `items` are in group order. */
@@ -89,7 +83,7 @@ function GroupHeading({ group, onToggle }: { group: QueueGroup; onToggle?: (key:
 }
 
 /** Keep expanded stacks measured and the keyboard selection mounted in large queues. */
-export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, labels, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, sections, grouped = true, starredFirst = true, groups, onToggleGroup, reveal }: Props) {
+export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, selected, scrollElement, initialOffset, measurements, renderRow, onVisibleItemsChange, onIntent, onPointerInside, groups, onToggleGroup, reveal }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [focused, setFocused] = useState<string | null>(null);
   // Without groups, one line per entry, as before. Grouped, a heading line before each group's entries.
@@ -114,16 +108,7 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, labe
   }, [items, groups]);
   const virtual = lines.length > QUEUE_VIRTUAL_THRESHOLD;
   const margin = useScrollMargin(scrollElement, container, virtual);
-  const category = useCallback((item: QueueItem) => sections?.get(item.subject.id) ?? queueSection(item, starredFirst), [sections, starredFirst]);
-  const { indexes, counts, ids, headings, positions } = useMemo(() => {
-    // Each section heading counts the entries under it, up to the next heading. A held layout (#549) can show a
-    // section twice, so this is not always the section's total. Keyed by the index of the heading's first entry.
-    const counts = new Map<number, number>();
-    let start = 0;
-    items.forEach((item, index) => {
-      if (index > 0 && category(items[index - 1]) !== category(item)) start = index;
-      counts.set(start, (counts.get(start) ?? 0) + 1);
-    });
+  const { indexes, ids, headings, positions } = useMemo(() => {
     // Entries are numbered among entries only: headings are not list items.
     const headings: number[] = [];
     const positions = new Map<number, number>();
@@ -131,8 +116,8 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, labe
       if (line.kind === 'group') headings.push(index);
       else positions.set(index, positions.size + 1);
     });
-    return { indexes: new Map(lines.map((line, index) => [lineKey(line), index])), counts, ids: items.map(item => item.subject.id), headings, positions };
-  }, [items, lines, category]);
+    return { indexes: new Map(lines.map((line, index) => [lineKey(line), index])), ids: items.map(item => item.subject.id), headings, positions };
+  }, [items, lines]);
   const selectedIndex = selected ? indexes.get(selected) ?? -1 : -1;
   const focusedIndex = focused ? indexes.get(focused) ?? -1 : -1;
   const rowKey = useCallback((index: number) => lineKey(lines[index]), [lines]);
@@ -289,14 +274,8 @@ export const VirtualReviewQueue = memo(function VirtualReviewQueue({ items, labe
   const render = (index: number) => {
     const line = lines[index];
     if (line.kind === 'group') return <GroupHeading group={line.group} onToggle={onToggleGroup} />;
-    const item = line.item;
-    if (groups) return renderRow(item);
-    const group = category(item);
-    const first = index === 0 || category(items[index - 1]) !== group;
-    return <>
-      {grouped && first && <h2 className="queue-section-title">{labels[group] ?? 'Starred'} <span>{counts.get(index)}</span></h2>}
-      {renderRow(item)}
-    </>;
+    // Group by None is one flat list in sort order, with no headings (#690): headings come only from a grouping.
+    return renderRow(line.item);
   };
   return (
     // #248 adds hover and focus intent handlers on this container; keep rows marked with data-queue-id.

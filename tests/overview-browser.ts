@@ -427,8 +427,9 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector('${row('others|person:lena')}').focus(); document.activeElement.blur()`);
     assert.equal(await js(`document.querySelector('${P} [data-overview-announcement]').getAttribute('aria-live')`), 'polite');
     assert.equal(await js(`document.querySelector('${P} [data-overview-announcement]').textContent`), '');
-    soft(await js(`getComputedStyle(document.querySelector('${section('decide')} .morning-actions')).opacity`), '0.45', 'decisions keep their actions quiet, but visible, until hover or focus');
-    soft(await js(`getComputedStyle(document.querySelector('${section('others')} [data-overview-row-item="others|you|${url('acme/web', 333)}"] [data-reveal]')).opacity`), '0.45', 'a You row shows its action quietly, and fully on hover or focus');
+    // Quiet actions are ghost buttons at full contrast, never faded (#690): faded, they read as disabled.
+    soft(await js(`getComputedStyle(document.querySelector('${section('decide')} .morning-actions')).opacity`), '1', 'decisions show their actions at full contrast');
+    soft(await js(`getComputedStyle(document.querySelector('${section('others')} [data-overview-row-item="others|you|${url('acme/web', 333)}"] [data-reveal]')).opacity`), '1', 'a You row shows its action at full contrast');
     settle();
 
     step = 'renders';
@@ -549,7 +550,6 @@ void app.whenReady().then(async () => {
     step = 'close';
     const decide305 = `decide|merge|${url('klang/engine', 305)}`;
     await js(`document.querySelector('${row(decide305)}').focus()`);
-    await wait(`getComputedStyle(document.querySelector('${section('decide')} [data-overview-row-item="${decide305}"] .morning-actions')).opacity === '1'`);
     // Close PR is C, as in Triage; A approves there, so it never closes here.
     assert.equal(await js(`document.querySelector('${section('decide')} [data-overview-row-item="${decide305}"] [data-quick-action]')?.getAttribute('aria-keyshortcuts')`), 'C');
     await key('c');
