@@ -19,6 +19,7 @@ import { isActiveTask, type ActivityTask } from '../lib/activity';
 import { countRender } from '../lib/render-count';
 import { NOISE_LEVELS } from '../lib/explanation-options';
 import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
+import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
 export function PrExplanation({
   item,
@@ -342,6 +343,12 @@ export function PrExplanation({
   const currentNoise = preferences && noiseRepository ? savedNoiseLevel(preferences, noiseRepository) : undefined;
   const noiseChanged = !!review && noiseLevelChanged(review.noiseReduction, currentNoise);
   const noiseLabel = (value?: string) => NOISE_LEVELS.find((level) => level.value === value)?.label ?? value;
+  // The explanation style (#480): the same, for an explanation that used the repository's style.
+  const styleRepository = review?.styleDefault?.repository;
+  const currentStyle = preferences && styleRepository ? savedExplanationStyle(preferences, styleRepository) : undefined;
+  const usedStyle = review?.explanationOptions;
+  const styleChanged = !!review && explanationStyleChanged(usedStyle, review.styleDefault, currentStyle);
+  const outdated = (noiseChanged || styleChanged) && !running && !newer && !changed && !failed && !error && !loadError;
   async function openUpdated() {
     if (!completed) return;
     try {
@@ -511,11 +518,19 @@ export function PrExplanation({
           )}
         </div>
       )}
-      {noiseChanged && !running && !newer && !changed && !failed && !error && !loadError && (
-        <div className="explanation-status explanation-noise-outdated" role="status">
+      {outdated && (
+        <div className="explanation-status explanation-noise-outdated" data-outdated={[noiseChanged && 'noise', styleChanged && 'style'].filter(Boolean).join(' ')} role="status">
           <span>
-            Reduce noise is now {noiseLabel(currentNoise)} for this repository. This explanation used{' '}
-            {noiseLabel(review.noiseReduction?.level)}.
+            {styleChanged && usedStyle && currentStyle && (
+              <span className="explanation-style-outdated">{styleChangeText(usedStyle, currentStyle)}</span>
+            )}
+            {styleChanged && noiseChanged && ' '}
+            {noiseChanged && (
+              <>
+                Reduce noise is now {noiseLabel(currentNoise)} for this repository. This explanation used{' '}
+                {noiseLabel(review.noiseReduction?.level)}.
+              </>
+            )}
           </span>
           <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
             Regenerate

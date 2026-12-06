@@ -297,6 +297,11 @@ export interface ReviewGuide {
    * read when the explanation was written. Files without such changes, or in languages without rules, are not listed.
    */
   publicApi?: import('./public-api').PublicApiFile[];
+  /**
+   * The repository's explanation style when generation started (#480, lib/explanation-style.ts): when the explanation
+   * used it and the repository's style changes later, the explanation is out of date. Absent in older explanations.
+   */
+  styleDefault?: import('./explanation-style').StyleDefault;
   /** Set when the repository's Focused sections setting was on (#562): the code no section shows. */
   focusedSections?: import('./explanation-focus').FocusedSections;
   /** Immutable revisions and eligible image paths for on-demand previews. */
@@ -439,6 +444,8 @@ export interface ReviewHistoryEntry {
   explanationOptions?: import('./explanation-options').ExplanationOptions;
   /** The repository's Reduce noise level when generation started: a later change to it makes this explanation out of date. */
   noiseDefault?: import('./explanation-options').NoiseLevel;
+  /** The repository's explanation style when generation started (#480): Regenerate follows a later change when it did. */
+  styleDefault?: import('./explanation-style').StyleDefault;
   /** The explanation has symbol notes to show: Changes reads it for them (lib/symbol-notes.ts). */
   symbolNotes?: boolean;
   snapshot?: ReviewSnapshot;

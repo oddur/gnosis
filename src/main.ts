@@ -203,6 +203,7 @@ import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../
 import { completeOutline, explanationPublicApi, outlineFiles, readExplanationOutlines, type ExplanationOutline } from '../lib/explanation-outlines';
 import { normalizePublicApi } from '../lib/public-api';
 import { prAffectedSymbols } from '../lib/explanation-context';
+import { normalizeStyleDefault, sameStyle, styleDefault } from '../lib/explanation-style';
 import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview } from '../lib/agent';
 import { buildArchive, parseArchive } from '../lib/review-archive';
 import { normalizeFileSummaries } from '../lib/file-summaries';
@@ -2265,6 +2266,9 @@ ipcMain.handle('load-review', async (_event, id: string) => {
   const publicApi = normalizePublicApi(review.publicApi);
   if (publicApi) review.publicApi = publicApi;
   else delete review.publicApi;
+  const savedStyle = normalizeStyleDefault(review.styleDefault);
+  if (savedStyle) review.styleDefault = savedStyle;
+  else delete review.styleDefault;
   for (const slide of review.slides) {
     slide.fileSummaries = normalizeFileSummaries(slide.fileSummaries, slide.diffHunks);
     slide.inlineExplanations = normalizeInlineExplanations(slide.inlineExplanations, slide.diffHunks, review.changedFiles);
@@ -2922,6 +2926,14 @@ function explanationSetupOptions(request: GenerateReviewRequest, source: SourceI
   // Reduce noise follows the repository's level when the explanation did, so Regenerate after a level change uses it.
   if (!('reduceNoise' in previous.explanationOptions) || (previous.noiseDefault && options.reduceNoise === previous.noiseDefault))
     options.reduceNoise = explanationDefaults(source).reduceNoise;
+  // So does the style (#480): an explanation that used the repository's style regenerates with its new one; one whose
+  // style was chosen for it alone keeps it.
+  const savedStyle = normalizeStyleDefault(previous.styleDefault);
+  if (savedStyle && sameStyle(options, savedStyle)) {
+    const current = explanationDefaults(source);
+    options.style = current.style;
+    options.customInstructions = current.customInstructions;
+  }
   return { options, restored: true, ...shape };
 }
 /** Access and freshness checks for a review scope: one fresh read per PR that also serves as its metadata. */
@@ -3341,6 +3353,8 @@ async function runBackgroundGeneration(
     const noiseLevel = options.reduceNoise;
     // The repository's level now: if it changes later, an explanation that followed it is out of date.
     const noiseDefault = explanationDefaults(source).reduceNoise;
+    // The repository's style now (#480): if it changes later, an explanation that used it is out of date.
+    const repositoryStyle = styleDefault(explanationDefaults(source), explanationRepository(source));
     let ruleCuts = new Map<string, string>();
     if (noiseLevel !== 'off') {
       reportReviewPhase({ reviewId, phase: 'Finding noise' });
@@ -3583,6 +3597,7 @@ async function runBackgroundGeneration(
         explanationOptions: options,
         noiseReduction: noiseReduction(),
         ...(publicApiChanged.length ? { publicApi: publicApiChanged } : {}),
+        styleDefault: repositoryStyle,
         headSha: prData.headSha,
         baseSha: prData.baseSha,
         headRepo: prData.headRepo,
@@ -3919,6 +3934,7 @@ async function runBackgroundGeneration(
       explanationOptions: options,
       noiseReduction: noiseReduction(),
       ...(publicApiChanged.length ? { publicApi: publicApiChanged } : {}),
+      styleDefault: repositoryStyle,
       // Set when the repository's setting was on. The single-shot path slices nothing: saved as not applied.
       ...(options.focusedSections
         ? { focusedSections: focusedSections ?? { repository: explanationRepository(source), outside: [], applied: false as const } }
@@ -4583,7 +4599,7 @@ async function startReview(request: GenerateReviewRequest): Promise<StartReviewR
     prData.headSha
   );
 
-  updateHistoryEntry(reviewId, {snapshot:reviewSnapshot, explanationOptions:options, noiseDefault:explanationDefaults(source).reduceNoise});
+  updateHistoryEntry(reviewId, {snapshot:reviewSnapshot, explanationOptions:options, noiseDefault:explanationDefaults(source).reduceNoise, styleDefault:styleDefault(explanationDefaults(source), explanationRepository(source))});
 
   // Cancel any in-flight generation for this PR
   cancelExistingGenerationForPr(request.prUrl);

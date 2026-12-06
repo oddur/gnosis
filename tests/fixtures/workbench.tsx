@@ -973,6 +973,20 @@ if (new URLSearchParams(location.search).has('noise-outdated')) {
   review.noiseReduction = { level: 'conservative', defaultLevel: 'conservative', repository: members[0].repo, leftOut: [] };
   prefs.repositorySettings = { [members[0].repo]: { explanation: { ...DEFAULT_EXPLANATION_PREFERENCES, reduceNoise: 'aggressive' } } };
 }
+// Explanation style out of date (#480, tests/explanation-options-browser.ts): the explanation used the repository's
+// Concise style, which is now In Depth. `?style-outdated=own`: Concise was chosen for this explanation alone, while the
+// repository's style was Educational, so no style notice shows; its Reduce noise level is out of date instead, so the
+// banner shows for that alone.
+const styleScenario = new URLSearchParams(location.search).get('style-outdated');
+if (styleScenario !== null) {
+  const own = styleScenario === 'own';
+  review.explanationOptions = { ...DEFAULT_EXPLANATION_PREFERENCES, fileOverrides: {}, style: 'concise' };
+  review.styleDefault = { style: own ? 'educational' : 'concise', repository: members[0].repo };
+  if (own) review.noiseReduction = { level: 'conservative', defaultLevel: 'conservative', repository: members[0].repo, leftOut: [] };
+  prefs.repositorySettings = {
+    [members[0].repo]: { explanation: { ...DEFAULT_EXPLANATION_PREFERENCES, style: 'in-depth', ...(own ? { reduceNoise: 'aggressive' as const } : {}) } },
+  };
+}
 let activities: ActivityTask[] = [
   {
     id: 'exploration:ready',

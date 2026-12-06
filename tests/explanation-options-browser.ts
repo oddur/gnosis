@@ -315,6 +315,36 @@ void app.whenReady().then(async () => {
       'Regenerate offers the repository’s new level'
     );
     await click('Cancel');
+    // The explanation style (#480): a style change in the repository's settings marks an explanation that used the old
+    // style out of date, with the same banner and Regenerate.
+    const openExplanation = async (query: string) => {
+      await loadWorkbenchPage(win, `${workbenchUrl}?pr-summary&${query}`);
+      await wait("!!document.querySelector('.queue-row-main')");
+      await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')");
+      await click('Open AI explanation');
+      await wait("!!document.querySelector('.explanation-reader')");
+    };
+    await openExplanation('style-outdated');
+    await wait("!!document.querySelector('.explanation-noise-outdated')");
+    assert.equal(await js("document.querySelector('.explanation-noise-outdated').dataset.outdated"), 'style');
+    assert.equal(
+      await js("document.querySelector('.explanation-style-outdated').textContent"),
+      'Explanation style is now In Depth for this repository. This explanation used Concise.'
+    );
+    await capture('style-outdated');
+    await js(`(()=>{const setup=window.electronAPI.getExplanationSetup;window.electronAPI.getExplanationSetup=async r=>{window.setupRequest=r;return setup(r)}})()`);
+    await click('Regenerate');
+    await wait("!!document.querySelector('.explanation-setup-footer')");
+    assert.equal(await js('window.setupRequest.previousReviewId'), 'workbench-review');
+    await wait("document.querySelector('input[value=in-depth]')?.checked===true");
+    await click('Cancel');
+    // A style chosen for this explanation alone stays: the same banner shows for its Reduce noise level only, so the
+    // style was checked and is not out of date.
+    await openExplanation('style-outdated=own');
+    await wait("!!document.querySelector('.explanation-noise-outdated')");
+    assert.equal(await js("document.querySelector('.explanation-noise-outdated').dataset.outdated"), 'noise', 'No style notice for a style chosen for this explanation');
+    assert.equal(await js("!!document.querySelector('.explanation-style-outdated')"), false);
     console.log(
       'Explanation setup passed: scope, styles, model and effort, Reduce noise, overrides, restore, saved answer and push update, cancel, errors, bulk retry, responsive layout.'
     );
