@@ -28,8 +28,11 @@ function truncateFileContent(content: string, maxLines: number): string {
 }
 
 /** Preserve nearby source with original line numbers instead of always showing the file's first 200 lines. */
+/** Files up to this size go to a writer whole; larger ones as excerpts, or the whole definitions around a change (#399). */
+const WHOLE_FILE_CHARS = 16_000;
+
 function nearbyFileContent(content: string, hunks: IndexedHunk[], side: 'base' | 'head') {
-  if (content.length <= 16_000) return content;
+  if (content.length <= WHOLE_FILE_CHARS) return content;
   const lines = content.split('\n');
   const selected = new Set<number>();
   for (const hunk of hunks) {
@@ -476,8 +479,9 @@ Left out of the explanation as noise. Use them only as context, for example an i
     ctx += '</left_out_hunks>';
   }
 
-  // Whole definitions (#399): for each file with an outline, the definitions around the section's changed lines replace
-  // the fixed windows of source. Focused sections keep their own windows. A file without an outline keeps its excerpts.
+  // Whole definitions (#399): for a file too large to send whole (WHOLE_FILE_CHARS), the definitions around the section's
+  // changed lines replace the fixed windows of source. A smaller file is still sent whole: its imports, constants and
+  // helpers stay in view. Focused sections keep their own windows; a file without an outline keeps its excerpts.
   const shownHunks = relevantHunks.filter((hunk) => !shownElsewhere.has(hunk.id));
   const wholeDefinitions = new Map<string, { before?: string; after?: string }>();
   const sectionSymbols: AffectedSymbol[] = [];
@@ -492,10 +496,11 @@ Left out of the explanation as noise. Use them only as context, for example an i
         hunks,
         hunks.map((hunk) => ({ filePath: hunk.filePath, hunkHeader: hunk.expandedHunkHeader, content: hunk.expandedContent }))
       );
-      if (context) wholeDefinitions.set(filePath, context);
+      if (context?.before !== undefined || context?.after !== undefined) wholeDefinitions.set(filePath, context);
       for (const symbol of changedDefinitions(outline, hunks)) {
         const cited = symbols.find((one) => one.path === symbol.path && one.side === symbol.side && one.start === symbol.start && one.end === symbol.end);
-        sectionSymbols.push(cited ?? withCitations([symbol])[0]);
+        // A symbol missing from the PR's list is cited by the same rule against the whole list, so its name still links.
+        sectionSymbols.push(cited ?? withCitations([...symbols, symbol]).at(-1) ?? withCitations([symbol])[0]);
       }
     }
   const affected = affectedSymbolsSection(sectionSymbols);
@@ -507,10 +512,9 @@ Left out of the explanation as noise. Use them only as context, for example an i
   for (const filePath of affectedFiles) {
     const windows = fileWindows?.get(filePath)?.base;
     if (fileWindows && !windows?.length) continue;
-    const definitions = wholeDefinitions.get(filePath);
-    if (definitions) {
-      if (definitions.before === undefined) continue;
-      beforeSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions.before}\n  </file>\n`;
+    const definitions = wholeDefinitions.get(filePath)?.before;
+    if (definitions !== undefined && !windows && ((fileContents[filePath] as string | undefined)?.length ?? 0) > WHOLE_FILE_CHARS) {
+      beforeSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions}\n  </file>\n`;
       hasBeforeContent = true;
     } else if (fileContents[filePath]) {
       beforeSection += `  <file path="${filePath}">\n${
@@ -533,10 +537,9 @@ Left out of the explanation as noise. Use them only as context, for example an i
   for (const filePath of affectedFiles) {
     const windows = fileWindows?.get(filePath)?.head;
     if (fileWindows && !windows?.length) continue;
-    const definitions = wholeDefinitions.get(filePath);
-    if (definitions) {
-      if (definitions.after === undefined) continue;
-      afterSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions.after}\n  </file>\n`;
+    const definitions = wholeDefinitions.get(filePath)?.after;
+    if (definitions !== undefined && !windows && ((headFileContents[filePath] as string | undefined)?.length ?? 0) > WHOLE_FILE_CHARS) {
+      afterSection += `  <file path="${filePath}">\n${DEFINITIONS_HEADING}\n${definitions}\n  </file>\n`;
       hasAfterContent = true;
     } else if (headFileContents[filePath]) {
       afterSection += `  <file path="${filePath}">\n${

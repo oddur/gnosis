@@ -189,7 +189,7 @@ func helper(a, b int) int { return a + b }
 });
 
 void test('Python: module-level names without an underscore, __all__, dunder methods', async () => {
-  const before = `__all__ = ["_compat"]
+  const before = `__all__ = ["Exporter", "_compat", "export_all"]
 
 class Exporter:
     """Writes rows.
@@ -211,7 +211,7 @@ def _compat(a):
 def _private(a):
     pass
 `;
-  const after = `__all__ = ["_compat"]
+  const after = `__all__ = ["Exporter", "_compat", "export_all"]
 
 class Exporter:
     """Writes rows.
@@ -435,4 +435,68 @@ void test('Saved public API changes are checked when read', () => {
     ]),
     [{ path: 'a.ts', changes: [{ change: 'changed', name: 'a()', kind: 'function', signature: 'a(b)', previous: 'a()' }], partial: true }]
   );
+});
+
+void test('TypeScript type aliases: the whole type is the signature', async () => {
+  const before = 'export type Options = {\n  a: string;\n  b?: number;\n};\ntype Local = { x: number };\nexport type Id = string;\n';
+  const after = 'export type Options = {\n  a: string;\n  b: string;\n};\ntype Local = { x: string };\nexport type Id = string; // unchanged\n';
+  const found = await changes('src/options.ts', before, after);
+  assert.deepEqual(brief(found), ['changed type Options'], 'Unexported Local and an unchanged Id are not listed');
+  assert.equal(found[0].signature, 'export type Options = { a: string; b: string; };');
+});
+
+void test('Python: a field keeps its type, and a one-line def leaves out its body', async () => {
+  const before = 'class Config:\n    retries: int = 1\n    name = "a"\n\ndef ping(a): return a\n';
+  const after = 'class Config:\n    retries: str = "1"\n    name = "b"\n\ndef ping(a): return a + 1\n';
+  assert.deepEqual(brief(await changes('app/config.py', before, after)), ['changed Config.retries'], 'A new value or body is no API change');
+  const typed = await changes('app/config.py', 'def ping(a): return a\n', 'def ping(a, b): return a\n');
+  assert.equal(typed[0]?.signature, 'def ping(a, b)');
+});
+
+void test('Python __all__ decides what the module exports', async () => {
+  const before = '__all__ = ["load", "save"]\n\ndef load(): pass\n\ndef save(): pass\n\ndef helper(): pass\n';
+  const after = '__all__ = ["load"]\n\ndef load(): pass\n\ndef save(): pass\n';
+  assert.deepEqual(brief(await changes('app/io.py', before, after)), ['removed save()'], 'save() left __all__; helper() was never exported');
+});
+
+void test('A global .d.ts: declared functions and classes are public', async () => {
+  const before = 'declare function track(event: string): void;\ndeclare class Tracker {\n  flush(): void;\n}\n';
+  const after = 'declare function track(event: string, data?: object): void;\ndeclare class Tracker {\n  flush(force: boolean): void;\n}\n';
+  assert.deepEqual(brief(await changes('types/global.d.ts', before, after)), ['changed Tracker.flush()', 'changed track()']);
+  assert.deepEqual(await changes('src/track.ts', before, after), [], 'In an ordinary module, `declare` alone is not exported');
+});
+
+void test('From the patch alone, a signature reflowed across lines is not reported as changed', () => {
+  const reflowed = '@@ -1,2 +1,5 @@\n-export function save(order: Order, reason: string) {\n+export function save(\n+  order: Order,\n+  reason: string,\n+) {\n   return 1;';
+  assert.deepEqual(publicApiFromPatch('src/save.ts', 'modified', reflowed)?.changes, []);
+  const python = '@@ -1 +1,3 @@\n-def save(order, reason):\n+def save(\n+    order, reason\n+):';
+  assert.deepEqual(publicApiFromPatch('app/save.py', 'modified', python)?.changes, []);
+  const rust = '@@ -1 +1,3 @@\n-pub fn save(order: u64) {\n+pub fn save(\n+    order: u64,\n+) {';
+  assert.deepEqual(publicApiFromPatch('src/save.rs', 'modified', rust)?.changes, []);
+  const added = publicApiFromPatch('src/save.ts', 'modified', '@@ -0,0 +1,3 @@\n+export function fresh(\n+  a: number,\n+) {}');
+  assert.deepEqual(brief(added?.changes ?? []), ['added fresh()'], 'A new declaration is still added');
+});
+
+void test('Outlines are read in parallel lanes, in file order, up to a limit', async () => {
+  const files = ['a.ts', 'b.ts', 'c.ts', 'd.ts'].map((path) => ({ path, status: 'added' as const }));
+  const texts = Object.fromEntries(files.map(({ path }) => [path, 'export function f() {}\n']));
+  const lanes = new Set<number>();
+  let open = 0,
+    most = 0;
+  const outlines = await readExplanationOutlines(
+    files,
+    {},
+    texts,
+    async (_file, _text, lane) => {
+      lanes.add(lane);
+      most = Math.max(most, ++open);
+      await Promise.resolve();
+      open--;
+      return [];
+    },
+    { concurrency: 2, limit: 3 }
+  );
+  assert.deepEqual([...outlines.keys()], ['a.ts', 'b.ts', 'c.ts'], 'The fourth file is past the limit');
+  assert.deepEqual([...lanes].sort(), [0, 1]);
+  assert.equal(most, 2, 'Two reads at a time');
 });

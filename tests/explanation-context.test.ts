@@ -52,7 +52,7 @@ const filler = (count: number, prefix = 'helper') =>
   Array.from({ length: count }, (_, i) => `export function ${prefix}${i}(value: number): number {\n  return value + ${i};\n}\n`).join('\n');
 /** Lines that put the change far from the function's signature, past the hunk's context. */
 const steps = (name: string) => Array.from({ length: 30 }, (_, i) => `    const ${name}${i} = id.length + ${i};`).join('\n');
-const store = (body: string) => `${filler(40)}
+const store = (body: string, size = 300) => `${filler(size)}
 export class Store {
   save(order: string): boolean {
     const id = order.trim();
@@ -62,17 +62,37 @@ ${steps('after')}
     return true;
   }
 }
-${filler(40, 'tail')}`;
+${filler(size, 'tail')}`;
 
-void test('A writer gets the whole function around a change, not windows of the file', async () => {
+void test('A large file gives the writer the whole function around a change, not windows of the file', async () => {
   const before = store('    log(id);'),
     after = store('    log(id.toUpperCase());');
+  assert.ok(after.length > 16_000, 'Over the whole-file threshold');
   const { old, now } = await context({ 'src/store.ts': [before, after] });
   assert.match(now, /The whole definitions around this section's changed lines/);
   assert.match(now, /\/\/ Store\.save\(\) \(lines \d+-\d+\)\n\d+: {3}save\(order: string\): boolean \{[\s\S]*return true;\n\d+: {3}\}/);
   assert.doesNotMatch(now, /helper3\b/, 'Unrelated functions are left out');
-  assert.match(old, /helper3\b/, 'Before #399 the whole small file went to the writer');
-  assert.ok(now.length < old.length, `Smaller: ${now.length} < ${old.length}`);
+  assert.match(old, /Source excerpts near changed ranges/, 'Before #399 the large file went as windows');
+});
+
+void test('A small file stays whole: its imports, constants and helpers stay in view', async () => {
+  const before = store('    log(id);', 10),
+    after = store('    log(id.toUpperCase());', 10);
+  assert.ok(after.length < 16_000);
+  const { old, now } = await context({ 'src/store.ts': [before, after] });
+  assert.doesNotMatch(now, /The whole definitions around/);
+  assert.match(now, /<file_contents_after>\n {2}<file path="src\/store\.ts">\nexport function helper0/);
+  assert.match(now, /<file_contents_before>\n {2}<file path="src\/store\.ts">\nexport function helper0/, 'The old side too');
+  assert.match(now, /<affected_symbols>/, 'The symbols are listed all the same');
+  assert.equal(old.replace(/\n\n<affected_symbols>[\s\S]*?<\/affected_symbols>/, ''), now.replace(/\n\n<affected_symbols>[\s\S]*?<\/affected_symbols>/, ''));
+});
+
+void test('A large file whose changed definitions the hunks show whole keeps its excerpts, never no source', async () => {
+  const before = `${filler(300)}\nexport function short(a: number) {\n  return a;\n}\n${filler(300, 'tail')}`;
+  const after = before.replace('  return a;\n}', '  return a + 1;\n}');
+  const { now } = await context({ 'src/short.ts': [before, after] });
+  assert.doesNotMatch(now, /The whole definitions around/);
+  assert.match(now, /<file_contents_after>\n {2}<file path="src\/short\.ts">\nSource excerpts near changed ranges/);
 });
 
 void test('The exact symbols the section changes, with names that link to each alone', async () => {
@@ -96,12 +116,12 @@ void test('The exact symbols the section changes, with names that link to each a
 
 void test('Two hunks in one function show it once; code the hunks show whole is not repeated', async () => {
   const lines = Array.from({ length: 60 }, (_, i) => `  total += ${i};`);
-  const before = `export function sum(): number {\n  let total = 0;\n${lines.join('\n')}\n  return total;\n}\n\nexport function gone(a: number) {\n  return a;\n}\n`;
-  const after = before.replace('  total += 2;', '  total += 2 * 2;').replace('  total += 57;', '  total += 57 * 2;').replace(/\nexport function gone[\s\S]*$/, '\n');
+  const before = `export function sum(): number {\n  let total = 0;\n${lines.join('\n')}\n  return total;\n}\n\nexport function gone(a: number) {\n  return a;\n}\n${filler(300)}`;
+  const after = before.replace('  total += 2;', '  total += 2 * 2;').replace('  total += 57;', '  total += 57 * 2;').replace(/\nexport function gone\(a: number\) \{\n {2}return a;\n\}\n/, '\n');
   const { now, symbols } = await context({ 'src/sum.ts': [before, after] });
   assert.equal(now.match(/\/\/ sum\(\) \(lines/g)?.length, 1, 'One copy of sum()');
   assert.doesNotMatch(now, /\/\/ gone\(\)/, 'The removed function is whole in its hunk');
-  assert.doesNotMatch(now, /<file_contents_before>/, 'Nothing more from the old side');
+  assert.match(now, /<file_contents_before>\n {2}<file path="src\/sum\.ts">\nSource excerpts/, 'The old side keeps its excerpts');
   assert.deepEqual(symbols.map((symbol) => `${symbol.change} ${symbol.name}`), ['modified sum', 'removed gone']);
 });
 

@@ -31,28 +31,35 @@ export async function readExplanationOutlines(
   files: readonly { path: string; status: ExplanationOutline['status'] }[],
   before: Record<string, string>,
   after: Record<string, string>,
-  definitions: (path: string, text: string) => Promise<SyntaxDefinition[] | undefined>,
-  options: { skip?: (path: string) => boolean; signal?: AbortSignal } = {}
+  /** `lane` is which of the `concurrency` readers asks: one worker each, so they parse side by side. */
+  definitions: (path: string, text: string, lane: number) => Promise<SyntaxDefinition[] | undefined>,
+  options: { skip?: (path: string) => boolean; signal?: AbortSignal; concurrency?: number; limit?: number } = {}
 ): Promise<Map<string, ExplanationOutline>> {
   const outlines = new Map<string, ExplanationOutline>();
   const text = (record: Record<string, string>, path: string) => (Object.hasOwn(record, path) ? record[path] : undefined);
-  for (const { path, status } of files) {
-    if (options.signal?.aborted) break;
-    if (!syntaxLanguage(path) || options.skip?.(path)) continue;
-    const outline: ExplanationOutline = { path, status };
-    const beforeText = status === 'added' ? undefined : text(before, path);
-    const afterText = status === 'deleted' ? undefined : text(after, path);
-    if (beforeText !== undefined) {
-      const found = await definitions(path, beforeText);
-      if (found) outline.before = { text: beforeText, definitions: found };
+  // Past `limit` files, the rest keep their hunks and excerpts: planning never waits on a huge PR's parses.
+  const wanted = files.filter(({ path }) => syntaxLanguage(path) && !options.skip?.(path)).slice(0, options.limit ?? Infinity);
+  let next = 0;
+  const lane = async (index: number) => {
+    while (next < wanted.length && !options.signal?.aborted) {
+      const { path, status } = wanted[next++];
+      const outline: ExplanationOutline = { path, status };
+      const beforeText = status === 'added' ? undefined : text(before, path);
+      const afterText = status === 'deleted' ? undefined : text(after, path);
+      if (beforeText !== undefined) {
+        const found = await definitions(path, beforeText, index);
+        if (found) outline.before = { text: beforeText, definitions: found };
+      }
+      if (afterText !== undefined) {
+        const found = await definitions(path, afterText, index);
+        if (found) outline.after = { text: afterText, definitions: found };
+      }
+      if (outline.before || outline.after) outlines.set(path, outline);
     }
-    if (afterText !== undefined) {
-      const found = await definitions(path, afterText);
-      if (found) outline.after = { text: afterText, definitions: found };
-    }
-    if (outline.before || outline.after) outlines.set(path, outline);
-  }
-  return outlines;
+  };
+  await Promise.all(Array.from({ length: Math.max(1, options.concurrency ?? 1) }, (_, index) => lane(index)));
+  // In the files' order, whichever lane read each.
+  return new Map(wanted.flatMap(({ path }) => { const outline = outlines.get(path); return outline ? [[path, outline] as const] : []; }));
 }
 
 /** Whether the outline has every side its status needs: the new side of an added file, both of a modified one. */

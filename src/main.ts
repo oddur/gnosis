@@ -3143,6 +3143,9 @@ function previousSymbolNotes(previousReviewId: string | undefined, prUrl: string
  * tree-sitter worker of its own, for public API changes (#397), the writers' whole functions (#399) and symbol notes.
  * Generated files are skipped. Never fails: a file the worker does not answer for has no outline.
  */
+/** Workers that read an explanation's definitions side by side, and the most files read before planning. */
+const OUTLINE_WORKERS = 2;
+const OUTLINE_FILES = 200;
 async function readOutlines(options: {
   hunks: readonly ReturnType<typeof buildIndexedHunks>[number][];
   before: Record<string, string>;
@@ -3150,21 +3153,30 @@ async function readOutlines(options: {
   kinds: ReadonlyMap<string, { test: boolean; generated: boolean }>;
   signal: AbortSignal;
 }): Promise<Map<string, ExplanationOutline>> {
-  const worker = createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000);
-  const stop = () => worker.dispose();
+  // Planning waits for these: two workers parse side by side, and past OUTLINE_FILES files the rest keep their hunks
+  // and excerpts, so a large PR starts planning about as soon as it did before (#399 review).
+  const workers = Array.from({ length: OUTLINE_WORKERS }, () =>
+    createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets, 5_000, 10_000)
+  );
+  const stop = () => {
+    for (const worker of workers) void worker.dispose();
+  };
   options.signal.addEventListener('abort', stop, { once: true });
   try {
     const off = disabledLanguages(codeIntelligenceSettings(loadPreferences()));
-    return await readExplanationOutlines(outlineFiles(options.hunks), options.before, options.after, (file, text) => worker.definitions(file, text, off), {
-      skip: (file) => !!options.kinds.get(file)?.generated,
-      signal: options.signal,
-    });
+    return await readExplanationOutlines(
+      outlineFiles(options.hunks),
+      options.before,
+      options.after,
+      (file, text, lane) => workers[lane % workers.length].definitions(file, text, off),
+      { skip: (file) => !!options.kinds.get(file)?.generated, signal: options.signal, concurrency: OUTLINE_WORKERS, limit: OUTLINE_FILES }
+    );
   } catch (error) {
     if (!options.signal.aborted) console.warn('[main] Reading definitions failed; the explanation uses hunks only:', error);
     return new Map();
   } finally {
     options.signal.removeEventListener('abort', stop);
-    void worker.dispose();
+    stop();
   }
 }
 

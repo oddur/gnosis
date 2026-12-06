@@ -116,14 +116,27 @@ function scan(text: string, visit: (c: string, at: number, depth: number) => unk
   }
 }
 
+/** A field's declaration without its value: `x: int = 1` → `x: int`. Its type is API; its initial value is not. */
+function withoutValue(text: string): string {
+  let cut = -1;
+  scan(text, (c, at, depth) => {
+    if (depth === 0 && c === '=' && !'=!<>'.includes(text[at - 1] ?? '') && text[at + 1] !== '=' && text[at + 1] !== '>') {
+      cut = at;
+      return true;
+    }
+  });
+  return (cut < 0 ? text : text.slice(0, cut)).replace(/[\s;,]+$/, '');
+}
+
 /** A declaration's text up to its body: the last top-level `{…}` (or `:` in Python), and an arrow function's `=>`. */
 function cutBody(text: string, language: SyntaxLanguage, kind: DefinitionKind): string {
   if (language === 'python') {
     let sawParams = !/^[^(]*\(/.test(text);
     let cut = -1;
     scan(text, (c, at, depth) => {
+      // `scan` visits a bracket before it changes the depth: the parameters close at depth 1.
+      if (c === ')' && depth === 1) sawParams = true;
       if (depth !== 0) return;
-      if (c === ')') sawParams = true;
       if (c === ':' && sawParams) {
         cut = at;
         return true;
@@ -221,6 +234,40 @@ function reExports(text: string): Entry[] {
   return out;
 }
 
+/**
+ * A TypeScript file's top-level type aliases (`export type Name = …;`), which the tag query does not list: each whole
+ * declaration, comments stripped, is its signature. Public when exported, listed in an export list, or `declare`d in a
+ * global declaration file.
+ */
+function typeAliases(text: string, exported: ReadonlySet<string> | undefined, ambient: boolean): Entry[] {
+  const out: Entry[] = [];
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const head = /^(export\s+)?(declare\s+)?type\s+([A-Za-z_$][\w$]*)\b[^=]*=/.exec(lines[i]);
+    if (!head) continue;
+    const name = head[3];
+    // The declaration runs to its `;` at depth 0, or to the line before the next top-level statement.
+    let depth = 0,
+      end = i;
+    for (let j = i; j < lines.length; j++) {
+      const line = { done: false };
+      scan(lines[j], (c) => {
+        if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') depth = Math.max(0, depth - 1);
+        else if (c === ';' && depth === 0) line.done = true;
+      });
+      end = j;
+      if (line.done || (depth === 0 && (j + 1 >= lines.length || /^\S/.test(lines[j + 1]) || !lines[j + 1].trim()))) break;
+    }
+    if (head[1] || exported?.has(name) || (ambient && head[2])) {
+      const signature = lines.slice(i, end + 1).join('\n');
+      out.push({ key: `type:${name}`, name: `type ${name}`, kind: 'type', signature: clip(squash(signature)), normalized: normalizeSignature(signature) });
+    }
+    i = end;
+  }
+  return out;
+}
+
 /** Python's `__all__`, when the file lists it in one literal. */
 function pythonAll(text: string): Set<string> | undefined {
   const match = /(?:^|\n)__all__\s*(?::[^=\n]+)?=\s*[[(]([^\])]*)[\])]/.exec(text);
@@ -273,7 +320,7 @@ function memberLine(
 /**
  * A side's public symbols, keyed by where they are (owner and name) and kind: the signature of each, without its body.
  */
-export function publicSymbols(language: SyntaxLanguage, side: ApiSide): Entry[] {
+export function publicSymbols(language: SyntaxLanguage, side: ApiSide, path = ''): Entry[] {
   const text = stripComments(side.text, language);
   const lines = text.split('\n');
   const slice = (start: number, end: number) => lines.slice(start - 1, end).join('\n');
@@ -291,6 +338,8 @@ export function publicSymbols(language: SyntaxLanguage, side: ApiSide): Entry[] 
   }
   const exported = SCRIPT.has(language) ? localExports(text) : undefined;
   const all = language === 'python' ? pythonAll(text) : undefined;
+  // A global declaration file (`.d.ts` without imports or exports): its `declare`d names are public.
+  const ambient = /\.d\.[cm]?ts$/.test(path) && !/^\s*(?:import|export)\b/m.test(text);
   const typeNames = new Map<string, SyntaxDefinition>();
   for (const definition of definitions)
     if (!ownerOf.get(definition) && definition.kind !== 'impl' && definition.kind !== 'module') typeNames.set(definition.name, definition);
@@ -321,7 +370,8 @@ export function publicSymbols(language: SyntaxLanguage, side: ApiSide): Entry[] 
         break;
       }
       case 'python':
-        if (!owner) result = !name.startsWith('_') || !!all?.has(name);
+        // With `__all__`, it alone says what the module exports.
+        if (!owner) result = all ? all.has(name) : !name.startsWith('_');
         else if (owner.kind === 'class') result = isPublic(owner) && (!name.startsWith('_') || /^__\w+__$/.test(name));
         else result = false;
         break;
@@ -333,7 +383,7 @@ export function publicSymbols(language: SyntaxLanguage, side: ApiSide): Entry[] 
         else result = javaLikePublic(header);
         break;
       default:
-        if (!owner) result = /^\s*export\b/.test(header) || !!exported?.has(name);
+        if (!owner) result = /^\s*export\b/.test(header) || !!exported?.has(name) || (ambient && /^\s*declare\b/.test(header));
         else if (owner.kind === 'class' || owner.kind === 'interface')
           result = isPublic(owner) && !/^\s*(?:(?:static|readonly|override|async|abstract)\s+)*private\b/.test(header) && !name.startsWith('#');
         else if (owner.kind === 'module') result = isPublic(owner) && /^\s*export\b/.test(header);
@@ -359,8 +409,8 @@ export function publicSymbols(language: SyntaxLanguage, side: ApiSide): Entry[] 
     const where = pathOf(definition);
     const key = `${group(definition.kind)}:${where ? `${where}.` : ''}${definition.name}`;
     const header = headerOf(definition);
-    if (definition.kind === 'enum') {
-      // An enum's variants are its signature.
+    if (definition.kind === 'enum' || definition.kind === 'type') {
+      // An enum's variants, and a type alias's whole type, are its signature.
       const body = declaration(slice(definition.start, definition.end));
       push(key, definition.label, definition.kind, body);
       continue;
@@ -386,7 +436,8 @@ export function publicSymbols(language: SyntaxLanguage, side: ApiSide): Entry[] 
         const member = memberLine(row, language, definition.kind);
         if (member?.public) {
           const label = `${definition.name}.${member.name}${member.kind === 'method' ? '()' : ''}`;
-          push(`${group(member.kind)}:${where ? `${where}.` : ''}${definition.name}.${member.name}`, label, member.kind, cutBody(row.trim(), language, member.kind === 'method' ? 'method' : 'function'));
+          const signature = member.kind === 'method' ? cutBody(row.trim(), language, 'method') : withoutValue(row.trim());
+          push(`${group(member.kind)}:${where ? `${where}.` : ''}${definition.name}.${member.name}`, label, member.kind, signature);
         }
       }
       if (!inside)
@@ -396,7 +447,7 @@ export function publicSymbols(language: SyntaxLanguage, side: ApiSide): Entry[] 
         });
     }
   }
-  if (SCRIPT.has(language)) out.push(...reExports(text));
+  if (SCRIPT.has(language)) out.push(...reExports(text), ...typeAliases(text, exported, ambient));
   return out;
 }
 
@@ -444,8 +495,8 @@ export function publicApiFromOutlines(
   const added = status === 'added',
     deleted = status === 'deleted' || status === 'removed';
   if ((!added && !before) || (!deleted && !after)) return undefined;
-  const old = added || !before ? [] : publicSymbols(language, before);
-  const now = deleted || !after ? [] : publicSymbols(language, after);
+  const old = added || !before ? [] : publicSymbols(language, before, path);
+  const now = deleted || !after ? [] : publicSymbols(language, after, path);
   return { path, changes: compare(old, now) };
 }
 
@@ -465,6 +516,19 @@ function publicLine(line: string, language: SyntaxLanguage, found: { name: strin
     default:
       return /^\s*export\b/.test(line);
   }
+}
+
+/** Whether a signature's brackets close: one the diff cut off at a line break does not. */
+function balanced(signature: string): boolean {
+  let round = 0,
+    square = 0;
+  scan(signature, (c) => {
+    if (c === '(') round++;
+    else if (c === ')') round--;
+    else if (c === '[') square++;
+    else if (c === ']') square--;
+  });
+  return round === 0 && square === 0;
 }
 
 /**
@@ -496,6 +560,15 @@ export function publicApiFromPatch(path: string, status: string, patch: string |
   }
   const flat = (map: Map<string, Entry[]>) => [...map.values()].flat();
   const deleted = status === 'deleted' || status === 'removed';
+  // A signature the diff cuts off at a line break (`export function f(`) is not the whole signature: a name with one on
+  // either side is not compared, so a reflowed signature is never "changed". Unknown, not changed.
+  for (const key of new Set([...sides['-'].keys(), ...sides['+'].keys()])) {
+    const both = [...(sides['-'].get(key) ?? []), ...(sides['+'].get(key) ?? [])];
+    if (sides['-'].has(key) && sides['+'].has(key) && both.some((entry) => !balanced(entry.normalized))) {
+      sides['-'].delete(key);
+      sides['+'].delete(key);
+    }
+  }
   const changes = compare(status === 'added' ? [] : flat(sides['-']), deleted ? [] : flat(sides['+']));
   return { path, changes, partial: true };
 }
