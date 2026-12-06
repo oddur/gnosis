@@ -101,8 +101,11 @@ function Note({
   );
 }
 
-/** The view's own narrow layout (760px is a shipping size): the key starts as one line there. */
-const NARROW = '(max-width: 899px)';
+/**
+ * The view's own narrow layout (760px is a shipping size), and a short window (a 1024×760 laptop): the key starts as one
+ * line there, so the first conflict's card fits under the band.
+ */
+const NARROW = '(max-width: 899px), (max-height: 799px)';
 function useNarrow() {
   const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches);
   useEffect(() => {
