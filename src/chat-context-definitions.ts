@@ -110,23 +110,25 @@ export function createChatContextWorker(
 ) {
   let worker: Worker | undefined;
   let serial = 0;
+  let disposed = false;
   let idle: ReturnType<typeof setTimeout> | undefined;
   const waiting = new Map<number, (result: ChatContextResult | undefined) => void>();
-  const terminate = () => {
+  /** Settles once the thread has stopped. */
+  const terminate = async () => {
     const previous = worker;
     worker = undefined;
     previous?.removeAllListeners();
-    void previous?.terminate();
+    await previous?.terminate().catch(() => {});
   };
   const fail = () => {
     for (const resolve of waiting.values()) resolve(undefined);
     waiting.clear();
-    terminate();
+    return terminate();
   };
   const scheduleIdle = () => {
     clearTimeout(idle);
     idle = setTimeout(() => {
-      if (!waiting.size) terminate();
+      if (!waiting.size) void terminate();
     }, idleMs);
     idle.unref();
   };
@@ -140,10 +142,10 @@ export function createChatContextWorker(
     });
     started.on('error', (error) => {
       console.warn('[chat] The context worker failed.', error);
-      if (worker === started) fail();
+      if (worker === started) void fail();
     });
     started.on('exit', () => {
-      if (worker === started) fail();
+      if (worker === started) void fail();
     });
     started.unref();
     worker = started;
@@ -152,6 +154,11 @@ export function createChatContextWorker(
   return {
     build: (key: string, input: Omit<ChatContextInput, 'definitions'>) =>
       new Promise<ChatContextResult | undefined>((resolve) => {
+        // After dispose (quitting), no worker starts: the caller builds without definitions.
+        if (disposed) {
+          resolve(undefined);
+          return;
+        }
         clearTimeout(idle);
         const id = ++serial;
         const timer = setTimeout(() => {
@@ -174,9 +181,11 @@ export function createChatContextWorker(
           scheduleIdle();
         }
       }),
-    dispose: () => {
+    /** Stops the worker for good. Settles once its thread has stopped. */
+    dispose: (): Promise<void> => {
+      disposed = true;
       clearTimeout(idle);
-      fail();
+      return fail();
     },
   };
 }

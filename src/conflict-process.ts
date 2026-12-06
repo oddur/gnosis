@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { childProcesses } from '../lib/child-processes';
 
 /** Why `runConflictProcess` stopped a process that ran past its `timeout`. Callers tell a timeout from a failure by it. */
 export const CONFLICT_PROCESS_TIMEOUT = 'The operation timed out. Reopen the workspace to check its saved state.';
@@ -29,6 +30,8 @@ export function runConflictProcess(
       stdio: 'pipe',
       detached: grouped,
     });
+    // Quitting stops its whole group (lib/child-processes.ts).
+    childProcesses.trackChild(child, { group: grouped });
     const out: Buffer[] = [],
       err: Buffer[] = [];
     let size = 0,

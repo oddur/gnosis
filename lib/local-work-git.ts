@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { childProcesses } from './child-processes';
 
 /**
  * Runs Git for Local work (main process only). It never prompts, takes no optional locks (so `git status` does not
@@ -79,6 +80,7 @@ export function runLocalGitBuffer(cwd: string, args: string[], options: LocalGit
         reject(Object.assign(new Error(detail || error.message), { code: error.code, killed: error.killed }));
       }
     );
+    childProcesses.trackChild(child);
     if (options.input !== undefined) child.stdin?.end(options.input);
   });
 }

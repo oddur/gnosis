@@ -1,4 +1,5 @@
 import { utilityProcess } from 'electron';
+import { childProcesses } from '../lib/child-processes';
 import { CRASHED, INCOMPLETE, TypeCheckSkipped, type RunScript } from './conflict-type-check';
 
 /** After the process exits, how long its output may take to arrive in full. */
@@ -26,6 +27,20 @@ export const runUtilityScript: RunScript = (script, args, options) =>
       reject(new TypeCheckSkipped(CRASHED));
       return;
     }
+    // Quitting stops it (lib/child-processes.ts): kill() asks it to exit, and a SIGKILL ends it at the deadline.
+    const started = child;
+    childProcesses.track(
+      {
+        terminate: () => started.kill(),
+        kill: () => {
+          if (started.pid !== undefined) process.kill(started.pid, 'SIGKILL');
+        },
+      },
+      // Tracked until it exits: a fatal error is followed by its exit.
+      new Promise<void>((resolve) => {
+        started.once('exit', () => resolve());
+      })
+    );
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let size = 0;

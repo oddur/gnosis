@@ -255,11 +255,12 @@ export function createConflictCheckWorker(
   let idle: ReturnType<typeof setTimeout> | undefined;
   const queue: Job[] = [];
   let current: Job | undefined;
-  const terminate = () => {
+  /** Settles once the thread has stopped. */
+  const terminate = async () => {
     const previous = worker;
     worker = undefined;
     previous?.removeAllListeners();
-    void previous?.terminate();
+    await previous?.terminate().catch(() => {});
   };
   /** Answers a job: its timer and its signal listener go. */
   const settle = (job: Job, response: CheckResponse | undefined) => {
@@ -272,7 +273,7 @@ export function createConflictCheckWorker(
     if (current !== job) return;
     current = undefined;
     settle(job, response);
-    if (restart) terminate();
+    if (restart) void terminate();
     pump();
   };
   const start = () => {
@@ -286,7 +287,7 @@ export function createConflictCheckWorker(
     started.on('error', (error) => {
       console.warn('[conflicts] The check worker failed.', error);
       if (current) finish(current, undefined, true);
-      else terminate();
+      else void terminate();
     });
     started.on('exit', () => {
       if (worker !== started) return;
@@ -302,7 +303,7 @@ export function createConflictCheckWorker(
     const job = queue.shift();
     if (!job) {
       clearTimeout(idle);
-      idle = setTimeout(terminate, idleMs);
+      idle = setTimeout(() => void terminate(), idleMs);
       return;
     }
     clearTimeout(idle);
@@ -424,12 +425,14 @@ export function createConflictCheckWorker(
         () => disposed || !!signal?.aborted
       );
     },
-    dispose() {
+    /** Stops the worker for good. Settles once its thread has stopped. */
+    dispose(): Promise<void> {
       disposed = true;
       clearTimeout(idle);
-      terminate();
+      const stopped = terminate();
       for (const job of [...(current ? [current] : []), ...queue.splice(0)]) settle(job, undefined);
       current = undefined;
+      return stopped;
     },
   };
 }

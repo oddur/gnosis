@@ -94,6 +94,8 @@ import { normalizeGitHubCacheMB, DEFAULT_GITHUB_CACHE_MB } from '../lib/github-c
 import type { ReviewStateWrite, FileProgressPatch } from '../lib/review-state';
 import { createAppDataStore } from './app-data-store';
 import { createRendererFlush, saveWorkBeforeQuit } from './quit-flush';
+import { createPrepareQuit, createQuitGate, stopForQuit } from './quit-shutdown';
+import { childProcesses } from '../lib/child-processes';
 import { createUpdateController, supportsAutoUpdate, type AppUpdateStatus, type UpdateController, type UpdateMarker } from './update-state';
 import type { MarkPrReadRequest } from '../lib/pr-read-state';
 import { createPrActionsService } from './pr-actions-service';
@@ -219,7 +221,7 @@ import { createUpdateChecks, type UpdateChecks } from './update-checks';
 import type { UpdateChannelInfo, UpdateCheckResult } from '../lib/types';
 import { renderDiffHunk, reRenderAllHunks } from '../lib/highlight';
 import { parseDiffLines } from '../lib/diff-lines';
-import { setBinaryOverride, detectBinaryPath, checkCliInstalled } from '../lib/providers/shared';
+import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns, cancelCliRuns } from '../lib/providers/shared';
 import { getProvider } from '../lib/provider';
 import { validateModelRequest } from '../lib/conflict-model';
 import { conflictPauseNotice, providerName, providerPause } from '../lib/provider-limits';
@@ -941,9 +943,12 @@ const updateMarker: UpdateMarker = {
 };
 
 async function prepareToQuitForUpdate(): Promise<boolean> {
-  if (!confirmQuitDuringGenerations()) return false;
-  failActiveGenerations();
-  return saveBeforeQuit();
+  if (!quitGate.isPreparing()) {
+    if (!confirmQuitDuringGenerations()) return false;
+    failActiveGenerations();
+  }
+  // The update installs and relaunches, even when a Cmd+Q preparation was already running: the gate doesn't quit too.
+  return quitGate.prepare();
 }
 
 function setupAutoUpdater() {
@@ -1198,10 +1203,13 @@ function confirmQuitDuringGenerations(): boolean {
   return true;
 }
 
+/** Generations the quit marked failed; the worker shutdown cancels them once saved work is closed. */
+const generationsToStop: AbortController[] = [];
 /** Marks in-flight generations as failed, because the app is about to quit. */
 function failActiveGenerations() {
-  for (const [id] of activeGenerations) {
+  for (const [id, generation] of activeGenerations) {
     updateHistoryEntry(id, { status: 'failed', error: 'App quit during generation' });
+    if (generation.abortController) generationsToStop.push(generation.abortController);
   }
   activeGenerations.clear();
 }
@@ -1251,18 +1259,66 @@ function saveBeforeQuit(): Promise<boolean> {
   return savingBeforeQuit;
 }
 
+let stoppingBackgroundWork: ReturnType<typeof stopForQuit> | undefined;
+/**
+ * Stops background workers and child processes, once, after saved work is closed (src/quit-shutdown.ts). Each owner
+ * refuses new work and cancels what runs; everything gets 2 seconds in total to exit, and is then ended.
+ */
+function stopBackgroundWork() {
+  stoppingBackgroundWork ??= stopForQuit([
+    {
+      // Their CLI processes are child processes, below: this cancels the work, and they wait for the exits.
+      name: 'AI runs',
+      stop: () => {
+        for (const controller of generationsToStop.splice(0)) controller.abort('App quit');
+        workbench.interrupt();
+        chatRuns.cancelAll();
+        activities.cancelAll();
+        cancelCliRuns();
+      },
+    },
+    { name: 'local work', stop: () => localWork.dispose() },
+    { name: 'conflict preparation', stop: () => { conflictPrecompute.dispose(); return cascadePreviews.dispose(); } },
+    { name: 'conflict check worker', stop: () => conflictChecks.dispose() },
+    { name: 'chat context worker', stop: () => chatContextWorker.dispose() },
+    { name: 'Markdown preview worker', stop: () => markdownReview.dispose() },
+    { name: 'child processes', stop: () => childProcesses.stop(), kill: () => childProcesses.kill() },
+  ]);
+  return stoppingBackgroundWork;
+}
+
+const QUITTING = 'Gnosis is quitting.';
+/** Set while a quit prepares: no new generation, chat or AI run starts. */
+let refusingNewWork = false;
+function refuseWhileQuitting() {
+  if (refusingNewWork) throw new Error(QUITTING);
+}
+const quitGate = createQuitGate({
+  // Saves first, then stops background work (src/quit-shutdown.ts).
+  prepare: createPrepareQuit({
+    refuse: () => { refusingNewWork = true; refuseCliRuns(QUITTING); },
+    allow: () => { refusingNewWork = false; refuseCliRuns(undefined); },
+    save: saveBeforeQuit,
+    stop: stopBackgroundWork,
+  }),
+  quit: () => app.quit(),
+});
+
 app.on('before-quit', (event) => {
-  if (!confirmQuitDuringGenerations()) {
-    event.preventDefault();
+  // The gate's own quit, after saves and the shutdown: nothing may hold it now.
+  if (quitGate.isOpen()) {
+    destroyTray();
     return;
   }
-  failActiveGenerations();
-  if (!cacheFlushed) {
-    event.preventDefault();
-    void saveBeforeQuit().then((quit) => { if (quit) app.quit(); });
-    return;
+  // A quit while one prepares joins it; the generations question was already answered.
+  if (!quitGate.isPreparing()) {
+    if (!confirmQuitDuringGenerations()) {
+      event.preventDefault();
+      return;
+    }
+    failActiveGenerations();
   }
-  destroyTray();
+  quitGate.beforeQuit(event);
 });
 
 /** The last app window closed. Also runs while the hidden menu bar panel exists, which holds back `window-all-closed`. */
@@ -2541,7 +2597,6 @@ ipcMain.handle('local-work-refresh', (_event, reason: unknown) => {
   return localWork.refresh(reason as import('../lib/local-work').LocalWorkRefreshReason);
 });
 app.on('browser-window-focus', () => void localWork.refresh('focus'));
-app.on('will-quit', () => localWork.dispose());
 // A worktree as a `local` subject (phase 2): only folders main listed as a linked clone's worktree are read.
 const localChanges = createLocalWorkChanges({
   // A commit comparison is read again only for a worktree Local work still lists.
@@ -4437,6 +4492,7 @@ ipcMain.handle('workbench-freshness', async (_event, old: ReviewSnapshot) => {
 });
 
 async function startReview(request: GenerateReviewRequest): Promise<StartReviewResult> {
+  refuseWhileQuitting();
   const rememberOptions = request.rememberExplanationOptions === true;
   const token = getResolvedToken();
   workbench.interrupt();
@@ -4542,6 +4598,7 @@ ipcMain.handle('cancel-chat', (event, requestId: string) => {
 });
 function beginChat(event: Electron.IpcMainInvokeEvent, requestId?: string) {
   if (event.senderFrame !== event.sender.mainFrame) throw new Error('Chat is only available in the main frame.');
+  refuseWhileQuitting();
   const run = chatRuns.begin(event.sender.id, requestId ?? crypto.randomUUID());
   const abort = () => run.controller.abort();
   event.sender.once('destroyed', abort);
@@ -5025,14 +5082,12 @@ function treeSitterAssets() {
   return { grammars, runtime };
 }
 const conflictChecks = createConflictCheckWorker(path.join(__dirname, 'conflict-check-worker.js'), treeSitterAssets);
-app.on('will-quit', () => conflictChecks.dispose());
 // Tree-sitter definitions for chat's PR-wide context, in their own worker, cached per PR revision.
 const chatContextWorker = createChatContextWorker(path.join(__dirname, 'chat-context-worker.js'), () => {
   const grammars = MAIN_WINDOW_VITE_DEV_SERVER_URL ? path.join(app.getAppPath(), 'src/assets/tree-sitter') : path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/assets/tree-sitter`);
   const runtime = MAIN_WINDOW_VITE_DEV_SERVER_URL ? path.join(app.getAppPath(), 'node_modules/web-tree-sitter/web-tree-sitter.wasm') : path.join(grammars, 'web-tree-sitter.wasm');
   return { grammars, runtime };
 });
-app.on('will-quit', () => chatContextWorker.dispose());
 /** Builds a chat's PR-wide context in the context worker: parsing, ranking and slicing all happen off this thread. */
 async function chatPrContext({ key, ...input }: Omit<ChatContextInput, 'definitions'> & { key: string }) {
   const started = performance.now();
@@ -5159,7 +5214,6 @@ void app.whenReady().then(() => {
   powerMonitor.on('on-battery', () => { conflictPrecompute.power(); cascadePreviews.power(); });
   powerMonitor.on('on-ac', () => { conflictPrecompute.power(); cascadePreviews.power(); });
 });
-app.on('will-quit', () => { conflictPrecompute.dispose(); void cascadePreviews.dispose(); });
 ipcMain.handle('conflict-cascade', (_event, id: unknown, version: unknown, retry: unknown) => {
   if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id) || !Number.isSafeInteger(version) || Number(version) < 1) return null;
   if (!getResolvedToken() || !cachedLogin) return null;
@@ -6305,11 +6359,13 @@ ipcMain.handle('storage-sizes', async () => {
   const [savedWorkBytes, githubCacheBytes] = await Promise.all([bytes('workbench.sqlite'), bytes('github-cache.sqlite')]);
   return { savedWorkBytes, githubCacheBytes };
 });
-ipcMain.handle('clear-github-cache', () => {
+ipcMain.handle('clear-github-cache', async () => {
   if (activeGenerations.size || activeForegroundChats || workbench.isGenerating() ||
     activities.list().some(task => task.kind !== 'github' && task.status === 'running'))
     throw new Error('Wait for active AI tasks to finish, then clear the cache again.');
   requestGitHubCacheClear(app.getPath('userData'));
+  // `app.exit` skips before-quit: work is saved and background work stopped here. Kept open, the cache clears next launch.
+  if (!(await quitGate.prepare())) throw new Error('Gnosis stayed open. The cache clears the next time it starts.');
   app.relaunch();
   app.exit(0);
 });
@@ -6400,7 +6456,6 @@ const inspectionPrefetchGuard = (mode: { background?: boolean; predicted?: strin
 ipcMain.handle('commit-comparison', (_event, selection: CommitSelection, raw: unknown = false) => { const mode = inspectionMode(raw); return inspectionPriority(mode, async () => { const client = changesClient(); return classifySnapshot(client, await prCommits.comparison(client, selection, inspectionPrefetchGuard(mode))); }); });
 const markdownReview = createMarkdownReviewService(path.join(__dirname, 'markdown-review-worker.js'));
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
-app.on('will-quit', () => void markdownReview.dispose());
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {
   if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: false });
   const mode = inspectionMode(raw);
