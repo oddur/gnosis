@@ -114,7 +114,7 @@ void test('one stubbed model call per section with code; nothing to fix changes 
   assert.equal(calls.length, 2, 'sections with code only, and never a draft');
   assert.equal(calls[0].systemPrompt, NARRATIVE_REVIEW_PROMPT);
   assert.equal(calls[0].isolated, true);
-  assert.deepEqual(JSON.parse(calls[0].content).claims[0], { id: 0, text: 'The queue now allows **ten** slots per worker.' });
+  assert.deepEqual((JSON.parse(calls[0].content) as { claims: unknown[] }).claims[0], { id: 0, text: 'The queue now allows **ten** slots per worker.' });
   assert.deepEqual([...result.changed.keys()], ['slide-1']);
   assert.equal(result.corrected, 1);
   assert.equal(await reviewSectionNarrative({ slide: { narrative: '', diffHunks: [hunk] }, model: 'claude-opus-5-5', generate }), undefined);

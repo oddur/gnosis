@@ -597,7 +597,7 @@ if (parityScenario && new URLSearchParams(location.search).has('explanation-stud
     // Optional depth, collapsed: an excerpt in it renders through the shared diff, as in the narrative.
     details: [
       '- Only the 30th step doubles; the [[flush-total]] grows by 30.',
-      '```excerpt\n' + prefix + 'src/scope.ts:' + (scopeAfter.indexOf('    total += 30 * 2;') + 1) + '\n```',
+      `\`\`\`excerpt\n${prefix}src/scope.ts:${scopeAfter.indexOf('    total += 30 * 2;') + 1}\n\`\`\``,
       '- An excerpt outside the section shows nothing:',
       '```excerpt\n' + prefix + 'src/scope.ts:900\n```',
     ].join('\n\n'),

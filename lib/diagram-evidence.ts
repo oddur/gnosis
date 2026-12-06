@@ -39,7 +39,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
  * is not an object is kept as it is: dropping it could shift a positional caption.
  */
 function withValidEvidence<T>(items: readonly T[], valid: (evidence: unknown) => boolean): T[] {
-  let changed = false;
+  let changed = false as boolean;
   const result = items.map((item) => {
     if (!record(item) || item.evidence == null || valid(item.evidence)) return item;
     changed = true;
@@ -64,7 +64,7 @@ export function sectionDiagramEvidence<T extends Diagrams>(
   let result = slide;
   const svg = slide.svgIllustration;
   if (svg && array(svg.scenarios)) {
-    let changed = false;
+    let changed = false as boolean;
     const scenarios = svg.scenarios.map((scenario) => {
       if (!record(scenario) || !array(scenario.frames)) return scenario;
       const frames = withValidEvidence(scenario.frames, valid);
@@ -85,7 +85,7 @@ export function sectionDiagramEvidence<T extends Diagrams>(
   }
   const mechanism = slide.mechanism;
   if (mechanism && array(mechanism.scenarios)) {
-    let changed = false;
+    let changed = false as boolean;
     const scenarios = mechanism.scenarios.map((scenario) => {
       if (!record(scenario) || !array(scenario.events)) return scenario;
       const events = withValidEvidence(scenario.events, valid);

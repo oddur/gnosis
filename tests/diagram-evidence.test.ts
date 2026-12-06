@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unnecessary-condition -- optional chains read results the types call present */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
