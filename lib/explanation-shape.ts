@@ -102,7 +102,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
   },
   api: {
     entry:
-      'adds or changes an interface that other code or people use: a function signature, endpoint, configuration, command-line option, component properties, or an event or plugin surface.',
+      'exists to add or change an interface that other code or people use: an endpoint, command-line option, configuration, event or plugin surface, or a public function, type or component signature that existing callers must adapt to. A new endpoint or command-line option is an API change on its own. New public functions or types that only serve a new feature in the same change do not make it an API change, even when <public_api_changes> lists them as added.',
     recipe: [
       'Show usage with an excerpt of a real call site, test or definition from the hunks. Never write example code of your own, and do not present an internal helper as a public usage path.',
       'Ownership and lifetime: who creates, holds and releases what the interface hands out, and what the caller must supply.',
@@ -182,7 +182,7 @@ const entryTests = EXPLANATION_SHAPES.map((shape) => `- "${shape}": the change $
 /** The planner's (and the single-pass writer's) detection, when the reader left Shape on Detect. */
 export const SHAPE_DETECTION_DIRECTIVE = `SHAPES: Decide the shape of the whole change. A shape adds required points to the baseline recipe; it never replaces it. Return "shapes" as a list:
 - At most one entry with "role": "primary": the shape of the main change. It sets the order of the explanation.
-- Up to two entries with "role": "extra": other shapes that also apply. They only add their required points.
+- Up to two entries with "role": "extra": other shapes that also apply. They only add their required points. Add an extra only when that part of the change is significant on its own, so a reviewer would check it differently; an entry test that passes only in a minor way is not enough. An "api" extra needs a changed or removed public signature that existing callers use, or a new endpoint, option or configuration. A "bugfix" extra needs a wrong outcome that the change corrects. Most changes have no extras.
 - "reason": one line that cites the change (a file, a symbol or a line) and shows why the entry test is true. Do not repeat the entry test.
 - "confidence": "high" only when the diff clearly passes the entry test; otherwise "low". Only high-confidence shapes are used.
 - Return [] when no shape passes its entry test. The explanation then uses the baseline only. That is a correct answer.
