@@ -2,7 +2,7 @@ diff --git a/internal/thumbs/pool.go b/internal/thumbs/pool.go
 index 21c98b9..8a7e629 100644
 --- a/internal/thumbs/pool.go
 +++ b/internal/thumbs/pool.go
-@@ -1,28 +1,37 @@
+@@ -1,28 +1,42 @@
  package thumbs
  
  import (
@@ -50,6 +50,11 @@ index 21c98b9..8a7e629 100644
 +			break
 +		}
 +		g.Go(func() error {
++			// g.Go may have waited for a free slot while the context ended.
++			if gctx.Err() != nil {
++				errs[i] = context.Cause(gctx)
++				return nil
++			}
 +			err := render.Render(gctx, images[i])
 +			errs[i] = err
 +			if errors.Is(err, ErrFatal) {

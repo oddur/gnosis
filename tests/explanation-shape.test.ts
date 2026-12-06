@@ -294,6 +294,21 @@ void test('the shape eval counts an acceptable primary as right, and the loader 
   assert.match(report, /Primary: 1 of 2 right, 1 of them an acceptable alternative\./);
   assert.match(report, /bugfix → ui: 1/);
   assert.doesNotMatch(report, /performance → concurrency/);
+  const swapped = scoreShapeEval([
+    {
+      name: 'amb-ts-price-cache-single-flight',
+      expectedPrimary: 'performance',
+      expectedExtras: ['concurrency'],
+      acceptablePrimary: ['concurrency'],
+      detected: resolveShapeDetection([entry('concurrency', 'primary'), entry('performance', 'extra')]),
+    },
+  ]);
+  assert.match(swapped, /Primary: 1 of 1 right, 1 of them an acceptable alternative\./);
+  assert.match(swapped, /Extras: 1 found, 0 missed, 0 not expected\./, 'a swapped primary and extra is not penalised twice');
+  const exact = scoreShapeEval([
+    { name: 'x', expectedPrimary: 'performance', expectedExtras: ['concurrency'], detected: resolveShapeDetection([entry('performance', 'primary'), entry('ui', 'extra')]) },
+  ]);
+  assert.match(exact, /Extras: 0 found, 1 missed, 1 not expected\./, 'an exact primary scores extras as listed');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shape-eval-'));
   const load = (cases: unknown[]) => {

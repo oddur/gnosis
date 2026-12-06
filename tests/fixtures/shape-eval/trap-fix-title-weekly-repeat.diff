@@ -50,7 +50,12 @@ diff --git a/reminders/forms.py b/reminders/forms.py
 index d0ce9c0..2fba7ea 100644
 --- a/reminders/forms.py
 +++ b/reminders/forms.py
-@@ -18,7 +18,9 @@ class ReminderForm(Form):
+@@ -1 +1,3 @@
+-from wtforms import ChoiceField, Form
++from wtforms import ChoiceField, Form, MultipleChoiceField
++
++WEEKDAY_CHOICES = [(str(day), name) for day, name in enumerate(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])]
+@@ -18,7 +20,9 @@ class ReminderForm(Form):
      repeat = ChoiceField(
          choices=[
              ("none", "Does not repeat"),

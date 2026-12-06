@@ -89,7 +89,8 @@ export interface ShapeEvalResult {
 
 /**
  * The hits and confusions: primary accuracy, a confusion table (expected → detected) and extras found or missed. A
- * primary from the case's `acceptablePrimary` counts as right, is marked OK, and is not a confusion.
+ * primary from the case's `acceptablePrimary` counts as right, is marked OK, and is not a confusion. Its extras are then
+ * scored against the expected primary and extras, less the detected primary.
  */
 export function scoreShapeEval(results: readonly ShapeEvalResult[]): string {
   const lines: string[] = [];
@@ -113,9 +114,14 @@ export function scoreShapeEval(results: readonly ShapeEvalResult[]): string {
     if (alternative) acceptable++;
     if (!hit) confusions.set(`${result.expectedPrimary} → ${primary}`, (confusions.get(`${result.expectedPrimary} → ${primary}`) ?? 0) + 1);
     const extras = result.detected.extras;
-    extraHits += extras.filter((extra) => result.expectedExtras.includes(extra)).length;
-    extraMissed += result.expectedExtras.filter((extra) => !extras.includes(extra)).length;
-    extraWrong += extras.filter((extra) => !result.expectedExtras.includes(extra)).length;
+    // With an acceptable primary, the expected primary may come back as an extra: a swapped primary and extra is
+    // not a second mistake. General is never an extra.
+    const expectedExtras: ShapeChoice[] = alternative
+      ? [result.expectedPrimary, ...result.expectedExtras].filter((shape) => shape !== primary && shape !== 'general')
+      : result.expectedExtras;
+    extraHits += extras.filter((extra) => expectedExtras.includes(extra)).length;
+    extraMissed += expectedExtras.filter((extra) => !(extras as ShapeChoice[]).includes(extra)).length;
+    extraWrong += extras.filter((extra) => !expectedExtras.includes(extra)).length;
     const reason = result.detected.primary ? result.detected.reasons[result.detected.primary] : undefined;
     lines.push(
       `${exact ? 'HIT  ' : alternative ? 'OK   ' : 'MISS '}  ${result.name}: expected ${result.expectedPrimary}${result.expectedExtras.length ? ` + ${result.expectedExtras.join(', ')}` : ''}, detected ${primary}${extras.length ? ` + ${extras.join(', ')}` : ''}${reason ? ` (${reason})` : ''}`

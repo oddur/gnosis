@@ -56,7 +56,7 @@ index 43c25e9..fc6fc33 100644
 @@ -6,4 +6,4 @@ public sealed record Payment(
      Guid Id,
 -    Guid CustomerId,
-+    Guid AccountId,
++    [property: JsonPropertyName("customerId")] Guid AccountId,
      decimal Amount,
      DateTimeOffset ReceivedAt);
 diff --git a/tests/Billing.Tests/InvoiceServiceTests.cs b/tests/Billing.Tests/InvoiceServiceTests.cs

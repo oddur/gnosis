@@ -23,7 +23,7 @@
     },
     {
       "id": "bugfix-cs-alert-routes-lost-on-save",
-      "kind": "clear",
+      "kind": "ambiguous",
       "diffPath": "shape-eval/bugfix-cs-alert-routes-lost-on-save.diff",
       "title": "Alert routes for the same channel are lost on save",
       "description": "Routing with two pager routes (one per service) came back from a save with only the last one, so one service stopped paging. The DTO kept routes in a dictionary keyed by channel. It is a list now, and keeps the service.",
@@ -69,8 +69,8 @@
       "title": "terrain: reuse mesher buffers between chunks",
       "description": "Profiling the streaming hitch showed most of remesh time in the allocator. The mesher now keeps its scratch vectors and writes into the chunk's existing mesh.\n\nBench `mesh 32^3 chunk`: 412 µs -> 263 µs on my machine. Peak memory goes up by the largest chunk's buffers, which stay allocated.",
       "expectedPrimary": "performance",
-      "expectedExtras": [],
-      "why": "Same meshes with fewer allocations, a stated trade-off in memory, and an author benchmark."
+      "expectedExtras": ["api"],
+      "why": "Same meshes with fewer allocations, a stated memory trade-off and an author benchmark; Mesher::build changes signature, so api is an extra."
     },
     {
       "id": "ui-react-empty-state",
@@ -119,8 +119,8 @@
       "title": "Store when a project was archived",
       "description": "Replaces `projects.archived` (boolean) with `archived_at` (timestamp). Existing archived projects get their `updated_at`, which is the best we have. The API keeps `archived` and adds `archivedAt`. Down migration included.",
       "expectedPrimary": "data",
-      "expectedExtras": [],
-      "why": "A table column changes type with a backfill and a down migration; the API stays compatible."
+      "expectedExtras": ["api"],
+      "why": "A table column changes type with a backfill and a down migration; the API keeps archived and adds archivedAt, so api is an extra."
     },
     {
       "id": "data-ts-settings-file-v2",
@@ -160,7 +160,7 @@
       "description": "`fetchX` read as if it were the global `fetch`. Renamed every helper in src/api to `loadX` and updated the callers. Rename only.",
       "expectedPrimary": "mechanical",
       "expectedExtras": [],
-      "why": "One rename rule applied across seven files with no exceptions."
+      "why": "One rename rule applied across six files with no exceptions."
     },
     {
       "id": "mech-python-fstrings",
@@ -179,8 +179,8 @@
       "title": "Revert \"Show search suggestions under the search box\"",
       "description": "This reverts commit 3f9c2a1.\n\nThe suggest endpoint is not cached yet and doubled the search service's load after release. We will bring it back once the endpoint is ready.",
       "expectedPrimary": "revert",
-      "expectedExtras": [],
-      "why": "A plain revert of an earlier commit, with the reason in the description."
+      "expectedExtras": ["ui"],
+      "why": "A plain revert of an earlier commit, with the reason in the description; what it removes is on screen, so ui is an extra."
     },
     {
       "id": "revert-rust-simd-checksum",
@@ -209,8 +209,8 @@
       "title": "Dispatch the outbox from a background service",
       "description": "Transfers waited for the message bus after commit, so a slow bus slowed every transfer. Commit now only signals a background loop. The loop sends each stream's messages in order and runs up to 8 streams in parallel. A failed message stops its stream until the next pass, so order inside a stream is kept.",
       "expectedPrimary": "concurrency",
-      "expectedExtras": [],
-      "why": "Moves work to a background loop with a wake-up channel, per-stream ordering and parallelism."
+      "expectedExtras": ["performance"],
+      "why": "Moves work to a background loop with a wake-up channel, per-stream ordering and parallelism; the stated aim is faster transfers, so performance is an extra."
     },
     {
       "id": "sec-ts-upload-path-traversal",
@@ -278,10 +278,10 @@
       "diffPath": "shape-eval/general-ts-note-last-editor.diff",
       "title": "Show who last edited a note",
       "description": "The note header now says \"Edited by Robin 3 minutes ago\". The note endpoint returns `lastEdit` from the latest revision; a deleted user shows as \"Deleted user\".",
-      "expectedPrimary": "general",
-      "expectedExtras": [],
-      "acceptablePrimary": ["ui", "api"],
-      "why": "A small end-to-end feature across query, endpoint and header; no single shape leads, so General, though ui or api are defensible."
+      "expectedPrimary": "ui",
+      "expectedExtras": ["api"],
+      "acceptablePrimary": ["api", "general"],
+      "why": "Mostly what the reader sees in the note header, fed by a new field in the note endpoint; a small end-to-end feature, so api or General are defensible primaries."
     },
     {
       "id": "amb-ts-price-cache-single-flight",
@@ -332,7 +332,7 @@
       "kind": "ambiguous",
       "diffPath": "shape-eval/amb-cs-rename-customer-to-account.diff",
       "title": "Rename CustomerId to AccountId in billing",
-      "description": "Billing calls them accounts everywhere else. Renamed `CustomerId` to `AccountId` in Invoice and Payment and the methods that use it.\n\nTwo hand edits: Invoice keeps the JSON name `customerId` so stored documents and the API do not change (with a test), and the route keeps `/customers/`.",
+      "description": "Billing calls them accounts everywhere else. Renamed `CustomerId` to `AccountId` in Invoice and Payment and the methods that use it.\n\nTwo hand edits: Invoice and Payment keep the JSON name `customerId` so stored documents and the API do not change (with a test for Invoice), and the route keeps `/customers/`.",
       "expectedPrimary": "mechanical",
       "expectedExtras": [],
       "acceptablePrimary": ["refactor"],
@@ -389,7 +389,8 @@
       "description": "Users kept asking for weekly reminders. Adds a weekly option, with weekdays and an every-N-weeks interval.",
       "expectedPrimary": "general",
       "expectedExtras": [],
-      "why": "The title says fix, but nothing gave a wrong outcome: it adds a new repeat option, a feature."
+      "acceptablePrimary": ["ui"],
+      "why": "The title says fix, but nothing gave a wrong outcome: it adds a new repeat option, a feature; the new form choice makes ui defensible."
     },
     {
       "id": "trap-revert-of-revert-batch-emails",

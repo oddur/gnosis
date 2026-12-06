@@ -109,11 +109,11 @@ the kinds of change in real work: bug fixes with a test, module splits, query an
 endpoints and CLI options, migrations and file-format versions, package and toolchain bumps, renames and lint fixes,
 reverts, worker pools and background queues, and path, authorization and CI-secret fixes. No code, names, paths,
 URLs or descriptions were copied from any repository. Names are neutral ("widget", "inventory", "tidewatch"), e-mail
-addresses use `example.com`, and lockfile hashes and action SHAs are made up.
+addresses use `example.com`, and lockfile hashes and action SHAs are public, or made up.
 
 The languages are TypeScript and React, Rust, C#, Go and Python, with SQL migrations, YAML, CSS and lockfiles.
 
-- Each shape is the expected primary of at least two cases, and six cases are General.
+- Each shape is the expected primary of at least two cases, and five cases are General.
 - `ambiguous` cases fit two shapes, such as a cache that is both performance and concurrency, or a bug fix done in a
   migration. They list the second reading as an extra or in `acceptablePrimary`.
 - `trap` cases mislead: a description that claims a speed-up for a refactor, a "Fix:" title on a feature, a revert of
@@ -140,7 +140,9 @@ The languages are TypeScript and React, Rust, C#, Go and Python, with SQL migrat
 - `expectedPrimary` is `general` or one shape. `expectedExtras` lists up to two other shapes. A `general` case has no
   extras, because detection drops extras without a primary shape.
 - `acceptablePrimary` is optional: other primaries that reasonable people could pick. The report marks such an answer
-  `OK` and counts it as right, not as a confusion.
+  `OK` and counts it as right, not as a confusion. Its extras are then scored against the expected primary and
+  extras, less the detected primary, so a swapped primary and extra is not counted twice. Otherwise extras are scored
+  exactly as listed.
 - `description` is the PR description that the planner reads for a diff file. `why` is one line on why the labels are
   right, for whoever audits them. `kind` is `clear`, `ambiguous` or `trap`.
 - The planner gets the diff and the title and description, without whole file contents.

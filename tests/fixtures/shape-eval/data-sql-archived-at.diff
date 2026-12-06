@@ -1,6 +1,7 @@
 diff --git a/migrations/20250312101500_projects_archived_at.up.sql b/migrations/20250312101500_projects_archived_at.up.sql
-index 2d163bb..e827192 100644
---- a/migrations/20250312101500_projects_archived_at.up.sql
+new file mode 100644
+index 0000000..73d74c5
+--- /dev/null
 +++ b/migrations/20250312101500_projects_archived_at.up.sql
 @@ -0,0 +1,10 @@
 +-- Replaces the boolean projects.archived with the time it was archived.
@@ -14,8 +15,9 @@ index 2d163bb..e827192 100644
 +
 +ALTER TABLE projects DROP COLUMN archived;
 diff --git a/migrations/20250312101500_projects_archived_at.down.sql b/migrations/20250312101500_projects_archived_at.down.sql
-index 4ca7abe..9b9c2cc 100644
---- a/migrations/20250312101500_projects_archived_at.down.sql
+new file mode 100644
+index 0000000..a5848f5
+--- /dev/null
 +++ b/migrations/20250312101500_projects_archived_at.down.sql
 @@ -0,0 +1,7 @@
 +ALTER TABLE projects ADD COLUMN archived boolean NOT NULL DEFAULT false;
