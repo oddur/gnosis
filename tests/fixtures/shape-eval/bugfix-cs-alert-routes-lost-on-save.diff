@@ -1,0 +1,54 @@
+diff --git a/src/Alerts.Routing/RoutingSerializer.cs b/src/Alerts.Routing/RoutingSerializer.cs
+index 7c30b8b..b205fa5 100644
+--- a/src/Alerts.Routing/RoutingSerializer.cs
++++ b/src/Alerts.Routing/RoutingSerializer.cs
+@@ -14,11 +14,14 @@ public static class RoutingSerializer
+     public static RoutingDto ToDto(AlertRouting routing) => new()
+     {
+-        // One entry per channel: the minimum level sent to each channel.
+-        Routes = routing.Routes.ToDictionary(r => r.Channel, r => r.MinLevel),
++        // A list, not a map: two routes may name the same channel for different services,
++        // and a map keyed by channel kept only the last of them.
++        Routes = routing.Routes
++            .Select(r => new RouteDto(r.Channel, r.ServiceId, r.MinLevel))
++            .ToList(),
+         QuietHoursStart = routing.QuietHoursStart,
+     };
+ 
+     public static AlertRouting FromDto(RoutingDto dto) => new(
+-        dto.Routes.Select(pair => new AlertRoute(pair.Key, ServiceId: null, pair.Value)).ToList(),
++        dto.Routes.Select(r => new AlertRoute(r.Channel, r.ServiceId, r.MinLevel)).ToList(),
+         dto.QuietHoursStart);
+ }
+diff --git a/src/Alerts.Routing/RoutingDto.cs b/src/Alerts.Routing/RoutingDto.cs
+index 9ef1469..af38def 100644
+--- a/src/Alerts.Routing/RoutingDto.cs
++++ b/src/Alerts.Routing/RoutingDto.cs
+@@ -3,5 +3,7 @@ namespace Alerts.Routing;
+ public sealed class RoutingDto
+ {
+-    public Dictionary<Channel, Severity> Routes { get; init; } = new();
++    public List<RouteDto> Routes { get; init; } = new();
+     public TimeOnly QuietHoursStart { get; init; }
+ }
++
++public sealed record RouteDto(Channel Channel, Guid? ServiceId, Severity MinLevel);
+diff --git a/tests/Alerts.Routing.Tests/RoutingSerializerTests.cs b/tests/Alerts.Routing.Tests/RoutingSerializerTests.cs
+index e07aff7..94e487f 100644
+--- a/tests/Alerts.Routing.Tests/RoutingSerializerTests.cs
++++ b/tests/Alerts.Routing.Tests/RoutingSerializerTests.cs
+@@ -11,2 +11,14 @@ public class RoutingSerializerTests
+         Assert.Equal(routing.QuietHoursStart, roundTripped.QuietHoursStart);
+     }
++
++    [Fact]
++    public void Keeps_two_routes_for_the_same_channel()
++    {
++        var routing = new AlertRouting(
++            [new AlertRoute(Channel.Pager, ServiceA, Severity.Critical), new AlertRoute(Channel.Pager, ServiceB, Severity.Warning)],
++            new TimeOnly(22, 0));
++
++        var roundTripped = RoutingSerializer.FromDto(RoutingSerializer.ToDto(routing));
++
++        Assert.Equal(routing.Routes, roundTripped.Routes);
++    }

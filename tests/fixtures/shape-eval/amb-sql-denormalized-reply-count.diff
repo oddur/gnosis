@@ -1,0 +1,61 @@
+diff --git a/db/migrations/20250402_threads_reply_count.sql b/db/migrations/20250402_threads_reply_count.sql
+new file mode 100644
+index 0000000..0e0d11b
+--- /dev/null
++++ b/db/migrations/20250402_threads_reply_count.sql
+@@ -0,0 +1,25 @@
++-- The thread list counted replies with a correlated subquery per row, which scanned
++-- comments for every thread on the page. Keep the count on the thread instead.
++ALTER TABLE threads ADD COLUMN reply_count integer NOT NULL DEFAULT 0;
++
++UPDATE threads t
++SET reply_count = c.n
++FROM (SELECT thread_id, count(*) AS n FROM comments WHERE deleted_at IS NULL GROUP BY thread_id) c
++WHERE c.thread_id = t.id;
++
++CREATE FUNCTION threads_reply_count_sync() RETURNS trigger AS $$
++BEGIN
++  IF TG_OP = 'INSERT' AND NEW.deleted_at IS NULL THEN
++    UPDATE threads SET reply_count = reply_count + 1 WHERE id = NEW.thread_id;
++  ELSIF TG_OP = 'UPDATE' AND OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN
++    UPDATE threads SET reply_count = reply_count - 1 WHERE id = NEW.thread_id;
++  ELSIF TG_OP = 'UPDATE' AND OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL THEN
++    UPDATE threads SET reply_count = reply_count + 1 WHERE id = NEW.thread_id;
++  END IF;
++  RETURN NULL;
++END;
++$$ LANGUAGE plpgsql;
++
++CREATE TRIGGER comments_reply_count
++AFTER INSERT OR UPDATE OF deleted_at ON comments
++FOR EACH ROW EXECUTE FUNCTION threads_reply_count_sync();
+diff --git a/services/forum/threads.py b/services/forum/threads.py
+index 52e49c3..9e9694f 100644
+--- a/services/forum/threads.py
++++ b/services/forum/threads.py
+@@ -30,9 +30,8 @@ def list_threads(conn, board_id: int, page: int, per_page: int = 50) -> list[ThreadRow]:
+     rows = conn.execute(
+         """
+-        SELECT t.id, t.title, t.created_at,
+-               (SELECT count(*) FROM comments c WHERE c.thread_id = t.id AND c.deleted_at IS NULL) AS reply_count
++        SELECT t.id, t.title, t.created_at, t.reply_count
+         FROM threads t
+         WHERE t.board_id = %(board_id)s
+         ORDER BY t.last_activity_at DESC
+         LIMIT %(limit)s OFFSET %(offset)s
+         """,
+diff --git a/tests/forum/test_threads.py b/tests/forum/test_threads.py
+index 9d6776e..8066016 100644
+--- a/tests/forum/test_threads.py
++++ b/tests/forum/test_threads.py
+@@ -51 +51,10 @@ def test_list_threads_orders_by_activity(conn, board):
+     assert [row.id for row in rows] == [newer.id, older.id]
++
++
++def test_reply_count_follows_inserts_and_soft_deletes(conn, board, make_thread, make_comment):
++    thread = make_thread(board)
++    first = make_comment(thread)
++    make_comment(thread)
++    conn.execute("UPDATE comments SET deleted_at = now() WHERE id = %s", (first.id,))
++    (row,) = list_threads(conn, board.id, page=1)
++    assert row.reply_count == 1

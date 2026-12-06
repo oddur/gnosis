@@ -97,20 +97,64 @@ in the diagnostics export (Settings › Diagnostics) as `explanationShapeOverrid
 
 `npm run eval:shapes` runs the planner's detection over a labelled set and prints the hits and the confusions.
 
-- It makes one real model call per case. It asks before it starts. Add `--yes` to run it without asking. Without a
-  terminal and without `--yes`, it calls nothing.
+- It makes one real model call per case, within your usage limits. It asks before it starts. Add `--yes` to run it
+  without asking. Without a terminal and without `--yes`, it calls nothing. Tests never run it.
 - Options: `--set <file>`, `--provider claude|codex`, `--model <id>`, `--effort <level>`.
-- The default set is `tests/fixtures/shape-eval.json`. It is empty. Add cases to it:
+- The default set is `tests/fixtures/shape-eval.json`, with its diffs in `tests/fixtures/shape-eval/`.
+
+### The shipped set
+
+The set has 40 synthetic cases. Every diff, title and description was written for the set. The cases are modelled on
+the kinds of change in real work: bug fixes with a test, module splits, query and allocation fixes, empty states,
+endpoints and CLI options, migrations and file-format versions, package and toolchain bumps, renames and lint fixes,
+reverts, worker pools and background queues, and path, authorization and CI-secret fixes. No code, names, paths,
+URLs or descriptions were copied from any repository. Names are neutral ("widget", "inventory", "tidewatch"), e-mail
+addresses use `example.com`, and lockfile hashes and action SHAs are public, or made up.
+
+The languages are TypeScript and React, Rust, C#, Go and Python, with SQL migrations, YAML, CSS and lockfiles.
+
+- Each shape is the expected primary of at least two cases, and five cases are General.
+- `ambiguous` cases fit two shapes, such as a cache that is both performance and concurrency, or a bug fix done in a
+  migration. They list the second reading as an extra or in `acceptablePrimary`.
+- `trap` cases mislead: a description that claims a speed-up for a refactor, a "Fix:" title on a feature, a revert of
+  a revert, and the project's own version bump.
+
+### A case
 
 ```json
 {
-  "cases": [
-    { "prUrl": "https://github.com/org/repo/pull/123", "expectedPrimary": "bugfix", "expectedExtras": ["concurrency"] },
-    { "diffPath": "shape-eval/rename.diff", "title": "Rename the store", "expectedPrimary": "mechanical", "expectedExtras": [] }
-  ]
+  "id": "amb-sql-unique-email-soft-delete",
+  "kind": "ambiguous",
+  "diffPath": "shape-eval/amb-sql-unique-email-soft-delete.diff",
+  "title": "Let removed members be invited again",
+  "description": "Re-inviting someone who had left a workspace failed ...",
+  "expectedPrimary": "bugfix",
+  "expectedExtras": ["data"],
+  "acceptablePrimary": ["data"],
+  "why": "Fixes a wrong outcome for a specific state, through a schema migration with a down path."
 }
 ```
 
-`prUrl` is read with the GitHub CLI (`gh pr view` and `gh pr diff`). `diffPath` is a unified diff, relative to the set
-file. `expectedPrimary` is `general` or one shape. The planner gets the diff and the PR's title and description, without
-whole file contents.
+- Give one of `diffPath` (a unified diff, relative to the set file) or `prUrl` (read with `gh pr view` and
+  `gh pr diff`). The shipped set uses only `diffPath`.
+- `expectedPrimary` is `general` or one shape. `expectedExtras` lists up to two other shapes. A `general` case has no
+  extras, because detection drops extras without a primary shape.
+- `acceptablePrimary` is optional: other primaries that reasonable people could pick. The report marks such an answer
+  `OK` and counts it as right, not as a confusion. Its extras are then scored against the expected primary and
+  extras, less the detected primary, so a swapped primary and extra is not counted twice. Otherwise extras are scored
+  exactly as listed.
+- `description` is the PR description that the planner reads for a diff file. `why` is one line on why the labels are
+  right, for whoever audits them. `kind` is `clear`, `ambiguous` or `trap`.
+- The planner gets the diff and the title and description, without whole file contents.
+
+### Adding a case
+
+1. Write a new change. Do not paste code, names or descriptions from a real repository, private or public.
+2. Save it as `tests/fixtures/shape-eval/<id>.diff`, in `git diff` format. One way is to write the before and after
+   files in a scratch folder and run `git diff --no-index before after`, then fix the `a/` and `b/` paths. Keep it to
+   10–200 changed lines.
+3. Add the case to `tests/fixtures/shape-eval.json` with an `id`, a `title`, a `description`, the labels, a `why` and
+   a `kind`.
+4. Run `npx tsx --test tests/shape-eval-set.test.ts`. It checks without a model call that each diff parses and its
+   hunk counts match, that the labels are valid, that ids are unique, that every shape has at least two cases, and
+   that there are no keys or e-mail addresses outside `example.com`.

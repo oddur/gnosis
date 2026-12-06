@@ -1,0 +1,75 @@
+diff --git a/src/api/accounts.ts b/src/api/accounts.ts
+index 956501b..0f6a74d 100644
+--- a/src/api/accounts.ts
++++ b/src/api/accounts.ts
+@@ -12,7 +12,7 @@ import { request } from './request';
+-export async function fetchAccount(id: string): Promise<Account> {
++export async function loadAccount(id: string): Promise<Account> {
+   return request<Account>(`/accounts/${encodeURIComponent(id)}`);
+ }
+ 
+-export async function fetchAccountMembers(id: string): Promise<Member[]> {
++export async function loadAccountMembers(id: string): Promise<Member[]> {
+   return request<Member[]>(`/accounts/${encodeURIComponent(id)}/members`);
+ }
+diff --git a/src/api/invoices.ts b/src/api/invoices.ts
+index 8e9746a..a2bfcf5 100644
+--- a/src/api/invoices.ts
++++ b/src/api/invoices.ts
+@@ -8,8 +8,8 @@ import { request } from './request';
+-export async function fetchInvoices(accountId: string, cursor?: string): Promise<InvoicePage> {
++export async function loadInvoices(accountId: string, cursor?: string): Promise<InvoicePage> {
+   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+   return request<InvoicePage>(`/accounts/${encodeURIComponent(accountId)}/invoices${query}`);
+ }
+ 
+-export async function fetchInvoice(id: string): Promise<Invoice> {
++export async function loadInvoice(id: string): Promise<Invoice> {
+   return request<Invoice>(`/invoices/${encodeURIComponent(id)}`);
+ }
+diff --git a/src/pages/AccountPage.tsx b/src/pages/AccountPage.tsx
+index 445d3c1..aba9f04 100644
+--- a/src/pages/AccountPage.tsx
++++ b/src/pages/AccountPage.tsx
+@@ -3,2 +3,2 @@ import { useParams } from 'react-router-dom';
+-import { fetchAccount, fetchAccountMembers } from '../api/accounts';
++import { loadAccount, loadAccountMembers } from '../api/accounts';
+ import { MemberList } from '../components/MemberList';
+@@ -17,2 +17,2 @@ export function AccountPage() {
+-  const account = useQuery(['account', id], () => fetchAccount(id));
+-  const members = useQuery(['account', id, 'members'], () => fetchAccountMembers(id));
++  const account = useQuery(['account', id], () => loadAccount(id));
++  const members = useQuery(['account', id, 'members'], () => loadAccountMembers(id));
+diff --git a/src/pages/InvoicesPage.tsx b/src/pages/InvoicesPage.tsx
+index 1948b27..65479da 100644
+--- a/src/pages/InvoicesPage.tsx
++++ b/src/pages/InvoicesPage.tsx
+@@ -4 +4 @@ import { useInfiniteQuery } from '@tanstack/react-query';
+-import { fetchInvoices } from '../api/invoices';
++import { loadInvoices } from '../api/invoices';
+@@ -14 +14 @@ export function InvoicesPage({ accountId }: { accountId: string }) {
+-    queryFn: ({ pageParam }) => fetchInvoices(accountId, pageParam),
++    queryFn: ({ pageParam }) => loadInvoices(accountId, pageParam),
+diff --git a/src/pages/InvoicePage.tsx b/src/pages/InvoicePage.tsx
+index 48a400e..1538840 100644
+--- a/src/pages/InvoicePage.tsx
++++ b/src/pages/InvoicePage.tsx
+@@ -2 +2 @@ import { useParams } from 'react-router-dom';
+-import { fetchInvoice } from '../api/invoices';
++import { loadInvoice } from '../api/invoices';
+@@ -11 +11 @@ export function InvoicePage() {
+-  const invoice = useQuery(['invoice', id], () => fetchInvoice(id));
++  const invoice = useQuery(['invoice', id], () => loadInvoice(id));
+diff --git a/src/api/accounts.test.ts b/src/api/accounts.test.ts
+index 6e4b4f7..9f657b5 100644
+--- a/src/api/accounts.test.ts
++++ b/src/api/accounts.test.ts
+@@ -1 +1 @@
+-import { fetchAccount, fetchAccountMembers } from './accounts';
++import { loadAccount, loadAccountMembers } from './accounts';
+@@ -9 +9 @@ describe('accounts', () => {
+-    await expect(fetchAccount('a/b')).resolves.toEqual({ id: 'a/b' });
++    await expect(loadAccount('a/b')).resolves.toEqual({ id: 'a/b' });
+@@ -14 +14 @@ describe('accounts', () => {
+-    await expect(fetchAccountMembers('a1')).resolves.toHaveLength(2);
++    await expect(loadAccountMembers('a1')).resolves.toHaveLength(2);

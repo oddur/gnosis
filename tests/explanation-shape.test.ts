@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   appendShapeOverride,
   BASELINE_RECIPE,
@@ -269,7 +272,7 @@ void test('a single section shows the summary unless its first line already says
 
 void test('the shape eval set parses, and the score shows hits and confusions without a model call', async () => {
   const { DEFAULT_SET, loadShapeEvalSet, scoreShapeEval } = await import('../scripts/shape-eval-lib');
-  assert.deepEqual(loadShapeEvalSet(DEFAULT_SET), [], 'the shipped set is empty');
+  assert.ok(loadShapeEvalSet(DEFAULT_SET).length > 0, 'the shipped set loads (tests/shape-eval-set.test.ts checks it)');
   const report = scoreShapeEval([
     { name: 'a', expectedPrimary: 'bugfix', expectedExtras: ['ui'], detected: resolveShapeDetection([entry('bugfix', 'primary'), entry('ui', 'extra')]) },
     { name: 'b', expectedPrimary: 'general', expectedExtras: [], detected: resolveShapeDetection([entry('refactor', 'primary')]) },
@@ -278,6 +281,51 @@ void test('the shape eval set parses, and the score shows hits and confusions wi
   assert.match(report, /Primary: 1 of 2 right \(1 failed\)\./);
   assert.match(report, /general → refactor: 1/);
   assert.match(report, /Extras: 1 found, 0 missed, 0 not expected\./);
+});
+
+void test('the shape eval counts an acceptable primary as right, and the loader refuses bad labels', async () => {
+  const { loadShapeEvalSet, scoreShapeEval } = await import('../scripts/shape-eval-lib');
+  const report = scoreShapeEval([
+    { name: 'a', expectedPrimary: 'performance', expectedExtras: [], acceptablePrimary: ['concurrency'], detected: resolveShapeDetection([entry('concurrency', 'primary')]) },
+    { name: 'b', expectedPrimary: 'bugfix', expectedExtras: [], acceptablePrimary: ['data'], detected: resolveShapeDetection([entry('ui', 'primary')]) },
+  ]);
+  assert.match(report, /^OK {5}a: expected performance/m);
+  assert.match(report, /^MISS {3}b:/m);
+  assert.match(report, /Primary: 1 of 2 right, 1 of them an acceptable alternative\./);
+  assert.match(report, /bugfix → ui: 1/);
+  assert.doesNotMatch(report, /performance → concurrency/);
+  const swapped = scoreShapeEval([
+    {
+      name: 'amb-ts-price-cache-single-flight',
+      expectedPrimary: 'performance',
+      expectedExtras: ['concurrency'],
+      acceptablePrimary: ['concurrency'],
+      detected: resolveShapeDetection([entry('concurrency', 'primary'), entry('performance', 'extra')]),
+    },
+  ]);
+  assert.match(swapped, /Primary: 1 of 1 right, 1 of them an acceptable alternative\./);
+  assert.match(swapped, /Extras: 1 found, 0 missed, 0 not expected\./, 'a swapped primary and extra is not penalised twice');
+  const exact = scoreShapeEval([
+    { name: 'x', expectedPrimary: 'performance', expectedExtras: ['concurrency'], detected: resolveShapeDetection([entry('performance', 'primary'), entry('ui', 'extra')]) },
+  ]);
+  assert.match(exact, /Extras: 0 found, 1 missed, 1 not expected\./, 'an exact primary scores extras as listed');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shape-eval-'));
+  const load = (cases: unknown[]) => {
+    const file = path.join(dir, 'set.json');
+    fs.writeFileSync(file, JSON.stringify({ cases }));
+    return () => loadShapeEvalSet(file);
+  };
+  const base = { diffPath: 'a.diff', expectedPrimary: 'bugfix' };
+  assert.equal(load([{ ...base, id: 'a', acceptablePrimary: ['data', 'general'] }])()[0].acceptablePrimary?.length, 2);
+  assert.throws(load([{ ...base, id: 'a' }, { ...base, id: 'a' }]), /"id" is used twice/);
+  assert.throws(load([{ ...base, expectedExtras: ['ui', 'api', 'data'] }]), /at most 2/);
+  assert.throws(load([{ ...base, expectedExtras: ['bugfix'] }]), /repeats a shape/);
+  assert.throws(load([{ ...base, expectedPrimary: 'general', expectedExtras: ['ui'] }]), /no "expectedExtras"/);
+  assert.throws(load([{ ...base, acceptablePrimary: ['bugfix'] }]), /"acceptablePrimary"/);
+  assert.throws(load([{ ...base, acceptablePrimary: ['feature'] }]), /"acceptablePrimary"/);
+  assert.throws(load([{ ...base, kind: 'easy' }]), /"kind"/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 void test('a local Update with Detect detects again when the reader had set the shape; a detected one is kept', () => {

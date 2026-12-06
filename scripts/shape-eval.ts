@@ -24,7 +24,7 @@ const option = (name: string) => {
 
 /** The case's diff and what the planner reads about it. A PR is read with the GitHub CLI (`gh`). */
 function readCase(item: ShapeEvalCase): { title: string; description: string; diff: string } {
-  if (item.diffPath) return { title: item.title ?? item.diffPath, description: '', diff: fs.readFileSync(item.diffPath, 'utf8') };
+  if (item.diffPath) return { title: item.title ?? item.diffPath, description: item.description ?? '', diff: fs.readFileSync(item.diffPath, 'utf8') };
   const url = item.prUrl ?? '';
   const view = JSON.parse(execFileSync('gh', ['pr', 'view', url, '--json', 'title,body'], { encoding: 'utf8' })) as { title: string; body: string };
   const diff = execFileSync('gh', ['pr', 'diff', url], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
@@ -72,8 +72,13 @@ async function main() {
   if (!(await confirm(cases.length, provider, model))) return;
   const results: ShapeEvalResult[] = [];
   for (const item of cases) {
-    const name = item.title ?? item.prUrl ?? item.diffPath ?? '';
-    const base = { name, expectedPrimary: item.expectedPrimary, expectedExtras: item.expectedExtras ?? [] };
+    const name = item.id ?? item.title ?? item.prUrl ?? item.diffPath ?? '';
+    const base = {
+      name,
+      expectedPrimary: item.expectedPrimary,
+      expectedExtras: item.expectedExtras ?? [],
+      acceptablePrimary: item.acceptablePrimary,
+    };
     try {
       const { title, description, diff } = readCase(item);
       const input = plannerInput(title, description, diff);

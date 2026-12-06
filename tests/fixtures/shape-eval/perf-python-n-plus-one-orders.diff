@@ -1,0 +1,76 @@
+diff --git a/reports/customer_summary.py b/reports/customer_summary.py
+index a57366a..d72fb93 100644
+--- a/reports/customer_summary.py
++++ b/reports/customer_summary.py
+@@ -1,5 +1,6 @@
++from collections import defaultdict
+ from dataclasses import dataclass
+ from decimal import Decimal
+ 
+-from sqlalchemy import select
++from sqlalchemy import func, select
+ from sqlalchemy.orm import Session
+@@ -18,18 +19,34 @@ class CustomerSummary:
+     last_order_at: datetime | None
+ 
+ 
+ def build_summaries(db: Session, customer_ids: list[int]) -> list[CustomerSummary]:
+-    summaries = []
+-    for customer_id in customer_ids:
+-        customer = db.get(Customer, customer_id)
+-        orders = db.scalars(select(Order).where(Order.customer_id == customer_id)).all()
+-        summaries.append(
+-            CustomerSummary(
+-                customer_id=customer.id,
+-                name=customer.name,
+-                order_count=len(orders),
+-                lifetime_value=sum((o.total for o in orders), Decimal("0")),
+-                last_order_at=max((o.placed_at for o in orders), default=None),
+-            )
+-        )
+-    return summaries
++    # One query for the customers and one aggregate for their orders, instead of two queries per customer.
++    customers = db.scalars(select(Customer).where(Customer.id.in_(customer_ids))).all()
++    totals = db.execute(
++        select(
++            Order.customer_id,
++            func.count(Order.id),
++            func.coalesce(func.sum(Order.total), 0),
++            func.max(Order.placed_at),
++        )
++        .where(Order.customer_id.in_(customer_ids))
++        .group_by(Order.customer_id)
++    ).all()
++    by_customer = defaultdict(lambda: (0, Decimal("0"), None))
++    for customer_id, count, total, last in totals:
++        by_customer[customer_id] = (count, Decimal(total), last)
++    by_id = {customer.id: customer for customer in customers}
++    summaries = []
++    for customer_id in customer_ids:
++        customer = by_id[customer_id]
++        count, total, last = by_customer[customer_id]
++        summaries.append(
++            CustomerSummary(
++                customer_id=customer.id,
++                name=customer.name,
++                order_count=count,
++                lifetime_value=total,
++                last_order_at=last,
++            )
++        )
++    return summaries
+diff --git a/tests/reports/test_customer_summary.py b/tests/reports/test_customer_summary.py
+index 8976ce2..be35765 100644
+--- a/tests/reports/test_customer_summary.py
++++ b/tests/reports/test_customer_summary.py
+@@ -40 +40,10 @@ def test_summary_totals(db, make_order):
+     assert summary.lifetime_value == Decimal("42.50")
++
++
++def test_summaries_use_a_fixed_number_of_queries(db, make_customer, make_order, count_queries):
++    customers = [make_customer() for _ in range(25)]
++    for customer in customers:
++        make_order(customer=customer, total=Decimal("10"))
++    with count_queries() as queries:
++        build_summaries(db, [customer.id for customer in customers])
++    assert len(queries) == 2

@@ -1,0 +1,105 @@
+diff --git a/web/src/settings/SettingsPanel.tsx b/web/src/settings/SettingsPanel.tsx
+index 77ffae2..a2b0883 100644
+--- a/web/src/settings/SettingsPanel.tsx
++++ b/web/src/settings/SettingsPanel.tsx
+@@ -1,39 +1,21 @@
+ import { useState } from 'react';
+ import { useSettings } from './useSettings';
++import { NotificationSettings } from './NotificationSettings';
++import { PrivacySettings } from './PrivacySettings';
+ import styles from './SettingsPanel.module.css';
+ 
+ export function SettingsPanel() {
+   const { settings, update } = useSettings();
+   const [saving, setSaving] = useState(false);
+   const save = async (patch: Partial<typeof settings>) => {
+     setSaving(true);
+     await update(patch);
+     setSaving(false);
+   };
+   return (
+     <div className={styles.panel} aria-busy={saving}>
+-      <section>
+-        <h2>Notifications</h2>
+-        <label>
+-          <input type="checkbox" checked={settings.emailDigest} onChange={(e) => save({ emailDigest: e.target.checked })} />
+-          Weekly email digest
+-        </label>
+-        <label>
+-          <input type="checkbox" checked={settings.pushMentions} onChange={(e) => save({ pushMentions: e.target.checked })} />
+-          Push notifications for mentions
+-        </label>
+-      </section>
+-      <section>
+-        <h2>Privacy</h2>
+-        <label>
+-          <input type="checkbox" checked={settings.showOnline} onChange={(e) => save({ showOnline: e.target.checked })} />
+-          Show when I am online
+-        </label>
+-        <label>
+-          <input type="checkbox" checked={settings.searchable} onChange={(e) => save({ searchable: e.target.checked })} />
+-          Let others find me by email
+-        </label>
+-      </section>
++      <NotificationSettings settings={settings} onChange={save} />
++      <PrivacySettings settings={settings} onChange={save} />
+     </div>
+   );
+ }
+diff --git a/web/src/settings/NotificationSettings.tsx b/web/src/settings/NotificationSettings.tsx
+new file mode 100644
+index 0000000..4cfbe5a
+--- /dev/null
++++ b/web/src/settings/NotificationSettings.tsx
+@@ -0,0 +1,17 @@
++import type { Settings } from './useSettings';
++import { Toggle } from '../ui/Toggle';
++
++interface Props {
++  settings: Settings;
++  onChange: (patch: Partial<Settings>) => void;
++}
++
++export function NotificationSettings({ settings, onChange }: Props) {
++  return (
++    <section aria-labelledby="settings-notifications">
++      <h2 id="settings-notifications">Notifications</h2>
++      <Toggle checked={settings.emailDigest} onChange={(on) => onChange({ emailDigest: on })} label="Weekly email digest" />
++      <Toggle checked={settings.pushMentions} onChange={(on) => onChange({ pushMentions: on })} label="Push notifications for mentions" />
++    </section>
++  );
++}
+diff --git a/web/src/settings/PrivacySettings.tsx b/web/src/settings/PrivacySettings.tsx
+new file mode 100644
+index 0000000..73d0d34
+--- /dev/null
++++ b/web/src/settings/PrivacySettings.tsx
+@@ -0,0 +1,17 @@
++import type { Settings } from './useSettings';
++import { Toggle } from '../ui/Toggle';
++
++interface Props {
++  settings: Settings;
++  onChange: (patch: Partial<Settings>) => void;
++}
++
++export function PrivacySettings({ settings, onChange }: Props) {
++  return (
++    <section aria-labelledby="settings-privacy">
++      <h2 id="settings-privacy">Privacy</h2>
++      <Toggle checked={settings.showOnline} onChange={(on) => onChange({ showOnline: on })} label="Show when I am online" />
++      <Toggle checked={settings.searchable} onChange={(on) => onChange({ searchable: on })} label="Let others find me by email" />
++    </section>
++  );
++}
+diff --git a/web/src/settings/SettingsPanel.module.css b/web/src/settings/SettingsPanel.module.css
+index 1385c53..ad01871 100644
+--- a/web/src/settings/SettingsPanel.module.css
++++ b/web/src/settings/SettingsPanel.module.css
+@@ -1,4 +1,5 @@
+ .panel {
+   display: grid;
+-  gap: 1rem;
++  gap: var(--space-6);
++  max-width: 40rem;
+ }
