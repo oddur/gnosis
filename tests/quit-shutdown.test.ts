@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { createQuitGate, stopForQuit, type QuitParticipant, type QuitTimers } from '../src/quit-shutdown';
+import {
+  createPrepareQuit,
+  createQuitGate,
+  stopForQuit,
+  type QuitParticipant,
+  type QuitTimers,
+} from '../src/quit-shutdown';
 import { createChildProcessRegistry } from '../lib/child-processes';
 import { createActivityService } from '../src/activity-service';
 
@@ -122,10 +128,8 @@ void test('the quit gate holds the first quit, prepares once, and quits once; la
   };
   assert.ok(held(), 'the first quit is held');
   assert.ok(held(), 'a second Cmd+Q while preparing is held too');
-  const update = gate.prepare();
   assert.equal(prepared, 1, 'prepare runs once, however many quits ask');
   finish(true);
-  assert.equal(await update, true);
   await flush();
   assert.equal(quits, 1, 'the gate quits again exactly once');
   assert.ok(gate.isOpen());
@@ -158,31 +162,74 @@ void test('a prepare that throws still lets the app quit', async () => {
   assert.equal(quits, 1);
 });
 
-void test('saves finish before any worker is stopped or killed', async () => {
-  const log: string[] = [];
+/** The real preparation, with a save the test finishes and a worker whose stop the deadline ends. */
+function preparation(log: string[]) {
   const timers = fakeTimers();
   const worker = fakeWorker('worker', log);
-  let saved = () => {};
-  const gate = createQuitGate({
-    prepare: async () => {
+  let finishSave: (saved: boolean) => void = () => {};
+  const prepare = createPrepareQuit({
+    refuse: () => log.push('refuse new work'),
+    allow: () => log.push('allow new work'),
+    save: () => {
       log.push('save started');
-      await new Promise<void>((resolve) => {
-        saved = resolve;
+      return new Promise<boolean>((resolve) => {
+        finishSave = (saved) => {
+          log.push(saved ? 'saved' : 'kept open');
+          resolve(saved);
+        };
       });
-      log.push('saved');
+    },
+    stop: () => {
       const stopping = stopForQuit([worker], { timers, log: () => {} });
       timers.fire();
-      await stopping;
-      return true;
+      return stopping;
     },
+  });
+  return { prepare, finishSave: (saved: boolean) => finishSave(saved) };
+}
+
+void test('saves finish before any worker is stopped or killed, and new work is refused from the start', async () => {
+  const log: string[] = [];
+  const { prepare, finishSave } = preparation(log);
+  const gate = createQuitGate({ prepare, quit: () => log.push('quit') });
+  gate.beforeQuit({ preventDefault: () => {} });
+  assert.ok(gate.isPreparing());
+  await flush();
+  assert.deepEqual(log, ['refuse new work', 'save started'], 'no worker is touched while the save runs');
+  finishSave(true);
+  await flush();
+  assert.deepEqual(log, ['refuse new work', 'save started', 'saved', 'stop worker', 'kill worker', 'quit']);
+  assert.ok(!gate.isPreparing() && gate.isOpen());
+});
+
+void test('Keep open: nothing is stopped, new work is allowed again, and the app stays up', async () => {
+  const log: string[] = [];
+  const { prepare, finishSave } = preparation(log);
+  const gate = createQuitGate({ prepare, quit: () => log.push('quit') });
+  gate.beforeQuit({ preventDefault: () => {} });
+  await flush();
+  finishSave(false);
+  await flush();
+  assert.deepEqual(log, ['refuse new work', 'save started', 'kept open', 'allow new work']);
+  assert.ok(!gate.isOpen() && !gate.isPreparing());
+});
+
+void test('an update restart that joins a running quit installs; the gate does not quit as well', async () => {
+  const log: string[] = [];
+  let finish: (proceed: boolean) => void = () => {};
+  const gate = createQuitGate({
+    prepare: () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
     quit: () => log.push('quit'),
   });
   gate.beforeQuit({ preventDefault: () => {} });
+  const update = gate.prepare().then((ready) => ready && log.push('quitAndInstall'));
+  finish(true);
+  await update;
   await flush();
-  assert.deepEqual(log, ['save started'], 'no worker is touched while the save runs');
-  saved();
-  await flush();
-  assert.deepEqual(log, ['save started', 'saved', 'stop worker', 'kill worker', 'quit']);
+  assert.deepEqual(log, ['quitAndInstall']);
 });
 
 /** A child process: `exit` is what the test emits when it ends. */
@@ -245,15 +292,16 @@ void test('a process group is signalled as a group; a process started while quit
   assert.deepEqual(late.signals, ['SIGTERM'], 'refused: asked to exit as it starts');
 });
 
-void test('on Windows a process tree is ended with taskkill', () => {
+void test('on Windows a process is asked to exit first, and its tree is ended with taskkill at the deadline', () => {
   const trees: number[] = [];
   const processes = createChildProcessRegistry({ platform: 'win32', killTree: (pid) => trees.push(pid) });
-  const cli = new FakeChild(42);
-  processes.trackChild(cli);
+  const proc = new FakeChild(42);
+  processes.trackChild(proc);
   void processes.stop();
-  assert.deepEqual(trees, [42]);
+  assert.deepEqual(proc.signals, [undefined], 'a plain kill first');
+  assert.deepEqual(trees, [], 'no tree kill before the deadline');
   processes.kill();
-  assert.deepEqual(cli.signals, [undefined]);
+  assert.deepEqual(trees, [42]);
 });
 
 void test('quitting cancels every active task that can be cancelled, even when one cancel throws', () => {

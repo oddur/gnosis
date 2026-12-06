@@ -71,12 +71,47 @@ export async function stopForQuit(
 }
 
 /**
+ * The preparation a quit runs once: refuse new work, save, then stop background work. A worker is never stopped while
+ * a save it holds runs. When `save` resolves false (the save failed and you chose Keep open), nothing is stopped and
+ * new work is allowed again.
+ */
+export function createPrepareQuit({
+  refuse,
+  allow,
+  save,
+  stop,
+}: {
+  /** From now on, new generations, chats and AI runs are refused. */
+  refuse: () => void;
+  /** Undoes `refuse`, when the app stays open. */
+  allow: () => void;
+  /** Resolves true when the app may quit. */
+  save: () => Promise<boolean>;
+  stop: () => Promise<unknown>;
+}) {
+  return async (): Promise<boolean> => {
+    refuse();
+    let saved = false;
+    try {
+      saved = await save();
+    } finally {
+      if (!saved) allow();
+    }
+    if (saved) await stop();
+    return saved;
+  };
+}
+
+/**
  * Holds Electron's quit until the app is ready to exit. `before-quit` calls `beforeQuit`: the first quit is held
  * (`preventDefault`) while `prepare` runs once (saves, then the worker shutdown); when it resolves true the gate opens
  * and quits again, and that second `before-quit` passes. A quit asked for while `prepare` runs is held and joins it,
- * so `prepare` never runs twice at once and `quit` is called once. `prepare` resolving false (you kept the app open)
+ * so `prepare` never runs twice at once and the app exits once. `prepare` resolving false (you kept the app open)
  * leaves the gate shut, so a later quit prepares again. A `prepare` that throws opens the gate: an app that can't quit
  * is worse than one that quits without its cleanup.
+ *
+ * A caller that exits another way (an update's `quitAndInstall`, a relaunch) calls `prepare` instead, and then exits
+ * itself. It wins over a held quit that joined the same preparation: the gate then doesn't call `quit`.
  */
 export function createQuitGate({
   prepare,
@@ -89,6 +124,8 @@ export function createQuitGate({
 }) {
   let open = false;
   let running: Promise<boolean> | undefined;
+  /** A caller of `prepare` exits the app itself once preparation succeeds. */
+  let handedOff = false;
   const run = () =>
     (running ??= prepare()
       .catch((error: unknown) => {
@@ -98,24 +135,31 @@ export function createQuitGate({
       .then((proceed) => {
         running = undefined;
         if (proceed) open = true;
+        else handedOff = false;
         return proceed;
       }));
   return {
     /** Whether the app may exit now. */
     isOpen: () => open,
+    /** Whether a preparation is running: new work is refused, and a quit joins it. */
+    isPreparing: () => !!running,
     /** For `before-quit`. */
     beforeQuit(event: { preventDefault(): void }) {
       if (open) return;
       event.preventDefault();
       if (running) return;
       void run().then((proceed) => {
-        if (proceed) quit();
+        if (proceed && !handedOff) quit();
       });
     },
     /**
-     * Prepares without quitting, for a caller that exits another way: an update's `quitAndInstall`, or a relaunch.
-     * Resolves true once the app may exit.
+     * Prepares without quitting, for a caller that exits another way. Resolves true once the app may exit; the caller
+     * then exits, and the gate doesn't.
      */
-    prepare: (): Promise<boolean> => (open ? Promise.resolve(true) : run()),
+    prepare(): Promise<boolean> {
+      if (open) return Promise.resolve(true);
+      handedOff = true;
+      return run();
+    },
   };
 }

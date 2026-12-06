@@ -82,8 +82,9 @@ export function createChildProcessRegistry({
       };
       registry.track(
         {
-          terminate: () => (platform === 'win32' ? killTree(pid) : send('SIGTERM')),
-          kill: () => (platform === 'win32' ? child.kill() : send('SIGKILL')),
+          // Windows: a plain kill first, so Git isn't cut off mid-write by the tree kill; the whole tree at the deadline.
+          terminate: () => (platform === 'win32' ? child.kill() : send('SIGTERM')),
+          kill: () => (platform === 'win32' ? killTree(pid) : send('SIGKILL')),
         },
         exited
       );

@@ -36,9 +36,9 @@ export const runUtilityScript: RunScript = (script, args, options) =>
           if (started.pid !== undefined) process.kill(started.pid, 'SIGKILL');
         },
       },
+      // Tracked until it exits: a fatal error is followed by its exit.
       new Promise<void>((resolve) => {
         started.once('exit', () => resolve());
-        started.once('error', () => resolve());
       })
     );
     const out: Buffer[] = [];

@@ -94,7 +94,7 @@ import { normalizeGitHubCacheMB, DEFAULT_GITHUB_CACHE_MB } from '../lib/github-c
 import type { ReviewStateWrite, FileProgressPatch } from '../lib/review-state';
 import { createAppDataStore } from './app-data-store';
 import { createRendererFlush, saveWorkBeforeQuit } from './quit-flush';
-import { createQuitGate, stopForQuit } from './quit-shutdown';
+import { createPrepareQuit, createQuitGate, stopForQuit } from './quit-shutdown';
 import { childProcesses } from '../lib/child-processes';
 import { createUpdateController, supportsAutoUpdate, type AppUpdateStatus, type UpdateController, type UpdateMarker } from './update-state';
 import type { MarkPrReadRequest } from '../lib/pr-read-state';
@@ -221,7 +221,7 @@ import { createUpdateChecks, type UpdateChecks } from './update-checks';
 import type { UpdateChannelInfo, UpdateCheckResult } from '../lib/types';
 import { renderDiffHunk, reRenderAllHunks } from '../lib/highlight';
 import { parseDiffLines } from '../lib/diff-lines';
-import { setBinaryOverride, detectBinaryPath, checkCliInstalled } from '../lib/providers/shared';
+import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns } from '../lib/providers/shared';
 import { getProvider } from '../lib/provider';
 import { validateModelRequest } from '../lib/conflict-model';
 import { conflictPauseNotice, providerName, providerPause } from '../lib/provider-limits';
@@ -943,8 +943,11 @@ const updateMarker: UpdateMarker = {
 };
 
 async function prepareToQuitForUpdate(): Promise<boolean> {
-  if (!confirmQuitDuringGenerations()) return false;
-  failActiveGenerations();
+  if (!quitGate.isPreparing()) {
+    if (!confirmQuitDuringGenerations()) return false;
+    failActiveGenerations();
+  }
+  // The update installs and relaunches, even when a Cmd+Q preparation was already running: the gate doesn't quit too.
   return quitGate.prepare();
 }
 
@@ -1283,22 +1286,38 @@ function stopBackgroundWork() {
   return stoppingBackgroundWork;
 }
 
-/** Saves first, then stops background work: a worker is never ended while a save it holds is running. */
-async function prepareQuit(): Promise<boolean> {
-  if (!(await saveBeforeQuit())) return false;
-  await stopBackgroundWork();
-  return true;
+const QUITTING = 'Gnosis is quitting.';
+/** Set while a quit prepares: no new generation, chat or AI run starts. */
+let refusingNewWork = false;
+function refuseWhileQuitting() {
+  if (refusingNewWork) throw new Error(QUITTING);
 }
-const quitGate = createQuitGate({ prepare: prepareQuit, quit: () => app.quit() });
+const quitGate = createQuitGate({
+  // Saves first, then stops background work (src/quit-shutdown.ts).
+  prepare: createPrepareQuit({
+    refuse: () => { refusingNewWork = true; refuseCliRuns(QUITTING); },
+    allow: () => { refusingNewWork = false; refuseCliRuns(undefined); },
+    save: saveBeforeQuit,
+    stop: stopBackgroundWork,
+  }),
+  quit: () => app.quit(),
+});
 
 app.on('before-quit', (event) => {
-  if (!confirmQuitDuringGenerations()) {
-    event.preventDefault();
+  // The gate's own quit, after saves and the shutdown: nothing may hold it now.
+  if (quitGate.isOpen()) {
+    destroyTray();
     return;
   }
-  failActiveGenerations();
+  // A quit while one prepares joins it; the generations question was already answered.
+  if (!quitGate.isPreparing()) {
+    if (!confirmQuitDuringGenerations()) {
+      event.preventDefault();
+      return;
+    }
+    failActiveGenerations();
+  }
   quitGate.beforeQuit(event);
-  if (quitGate.isOpen()) destroyTray();
 });
 
 /** The last app window closed. Also runs while the hidden menu bar panel exists, which holds back `window-all-closed`. */
@@ -4422,6 +4441,7 @@ ipcMain.handle('workbench-freshness', async (_event, old: ReviewSnapshot) => {
 });
 
 async function startReview(request: GenerateReviewRequest): Promise<StartReviewResult> {
+  refuseWhileQuitting();
   const rememberOptions = request.rememberExplanationOptions === true;
   const token = getResolvedToken();
   workbench.interrupt();
@@ -4526,6 +4546,7 @@ ipcMain.handle('cancel-chat', (event, requestId: string) => {
 });
 function beginChat(event: Electron.IpcMainInvokeEvent, requestId?: string) {
   if (event.senderFrame !== event.sender.mainFrame) throw new Error('Chat is only available in the main frame.');
+  refuseWhileQuitting();
   const run = chatRuns.begin(event.sender.id, requestId ?? crypto.randomUUID());
   const abort = () => run.controller.abort();
   event.sender.once('destroyed', abort);
@@ -6288,8 +6309,8 @@ ipcMain.handle('clear-github-cache', async () => {
     activities.list().some(task => task.kind !== 'github' && task.status === 'running'))
     throw new Error('Wait for active AI tasks to finish, then clear the cache again.');
   requestGitHubCacheClear(app.getPath('userData'));
-  // `app.exit` skips before-quit, so background work is stopped here.
-  await stopBackgroundWork();
+  // `app.exit` skips before-quit: work is saved and background work stopped here. Kept open, the cache clears next launch.
+  if (!(await quitGate.prepare())) throw new Error('Gnosis stayed open. The cache clears the next time it starts.');
   app.relaunch();
   app.exit(0);
 });

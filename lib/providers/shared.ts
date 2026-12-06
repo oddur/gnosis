@@ -144,10 +144,20 @@ function withBinDir(binPath: string, env: NodeJS.ProcessEnv | undefined): NodeJS
   return { ...env, PATH: `${binDir}${path.delimiter}${existing}` };
 }
 
+let refusal: string | undefined;
+/** While Gnosis quits, a new CLI run is refused with `message`. `undefined` allows them again (you kept it open). */
+export function refuseCliRuns(message: string | undefined): void {
+  refusal = message;
+}
+
 export function spawnCliStreaming(opts: StreamingCliOptions): Promise<void> {
   return new Promise((resolve, reject) => {
     if (opts.signal?.aborted) {
       reject(new Error('GNOSIS_CANCELLED'));
+      return;
+    }
+    if (refusal) {
+      reject(new Error(refusal));
       return;
     }
     const proc = spawn(opts.binPath, opts.args, {
@@ -248,6 +258,10 @@ export interface QuickCliOptions {
  */
 export function spawnCliQuick(opts: QuickCliOptions): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (refusal) {
+      reject(new Error(refusal));
+      return;
+    }
     const proc = spawn(opts.binPath, opts.args, {
       env: withBinDir(opts.binPath, opts.env),
       cwd: opts.cwd,
