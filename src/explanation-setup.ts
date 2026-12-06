@@ -100,7 +100,7 @@ export interface ExplanationSetupDeps {
     request: GenerateReviewRequest,
     source: SourceIdentity,
     snapshot?: ReviewSnapshot,
-  ) => { options: ExplanationOptions; restored: boolean };
+  ) => { options: ExplanationOptions; restored: boolean; writtenShape?: import('../lib/explanation-shape').WrittenShape };
 }
 
 export interface LoadedExplanationSetup {

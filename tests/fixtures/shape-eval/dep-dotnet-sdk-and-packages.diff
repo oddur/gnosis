@@ -1,0 +1,69 @@
+diff --git a/global.json b/global.json
+index 045bee3..3fee8fb 100644
+--- a/global.json
++++ b/global.json
+@@ -1,6 +1,6 @@
+ {
+   "sdk": {
+-    "version": "8.0.403",
++    "version": "8.0.404",
+     "rollForward": "latestPatch"
+   }
+ }
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index d2a5118..7722b9c 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -4,14 +4,14 @@
+   </PropertyGroup>
+   <ItemGroup>
+-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="8.0.0" />
+-    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="8.9.1" />
+-    <PackageVersion Include="Npgsql" Version="8.0.4" />
++    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
++    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="8.10.0" />
++    <PackageVersion Include="Npgsql" Version="8.0.5" />
+     <PackageVersion Include="Serilog.AspNetCore" Version="8.0.3" />
+   </ItemGroup>
+   <ItemGroup Label="Tests">
+-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.0" />
+-    <PackageVersion Include="xunit" Version="2.9.0" />
++    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
++    <PackageVersion Include="xunit" Version="2.9.2" />
+     <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
+     <PackageVersion Include="NSubstitute" Version="5.1.0" />
+   </ItemGroup>
+ </Project>
+diff --git a/.github/workflows/build.yml b/.github/workflows/build.yml
+index 62837e7..46ead91 100644
+--- a/.github/workflows/build.yml
++++ b/.github/workflows/build.yml
+@@ -21,4 +21,4 @@ jobs:
+       - uses: actions/setup-dotnet@v4
+         with:
+-          dotnet-version: 8.0.403
++          dotnet-version: 8.0.404
+       - run: dotnet restore --locked-mode
+diff --git a/src/Inventory.Worker/packages.lock.json b/src/Inventory.Worker/packages.lock.json
+index 2571471..dac7dbd 100644
+--- a/src/Inventory.Worker/packages.lock.json
++++ b/src/Inventory.Worker/packages.lock.json
+@@ -14,12 +14,12 @@
+       "Microsoft.Extensions.Hosting": {
+         "type": "Direct",
+-        "requested": "[8.0.0, )",
+-        "resolved": "8.0.0",
+-        "contentHash": "ItYHpdqVp5/oFLT5QqbopnkKlyFG9EW/9nhM6/yfObeKt6Su0wkBio6AizgRHGNwhJuAtlE5VIjow5JOTrip6w=="
++        "requested": "[8.0.1, )",
++        "resolved": "8.0.1",
++        "contentHash": "bP9EEkHBEfjgYiG8nUaXqMk/ujwJrffOkNPP7onpRMO8R+OUSESSP4xHkCAXgYZ1COP2Q9lXlU5gkMFh20gRuw=="
+       },
+       "Npgsql": {
+         "type": "Direct",
+-        "requested": "[8.0.4, )",
+-        "resolved": "8.0.4",
+-        "contentHash": "7UVSbmrB7lG0e4u4G1PbTgpj8V1JL5d4G0b5W4Cc2dX9X0uR2T3EH2Hxx1nM5sYv7m8eG6b5kH0v8yQ7tQx3Ng=="
++        "requested": "[8.0.5, )",
++        "resolved": "8.0.5",
++        "contentHash": "zRG5V8cyeZLpzJlKzFKjEwkRMYIYnHWJvEor2lWXeccS2E1G2nIWYYhnukB51iz5XsWSVEtqg3AxTWM0QJ6vfg=="
+       },

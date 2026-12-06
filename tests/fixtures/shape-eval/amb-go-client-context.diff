@@ -1,0 +1,100 @@
+diff --git a/pkg/storeclient/client.go b/pkg/storeclient/client.go
+index a3a0903..871c38d 100644
+--- a/pkg/storeclient/client.go
++++ b/pkg/storeclient/client.go
+@@ -24,22 +24,27 @@ type Client struct {
+ 	http    *http.Client
+ }
+ 
+-// GetItem fetches one item. It retries a 503 up to three times.
+-func (c *Client) GetItem(id string) (*Item, error) {
++// GetItem fetches one item. It retries a 503 up to three times, waiting between tries,
++// and stops early when ctx is done; the returned error then wraps ctx.Err().
++func (c *Client) GetItem(ctx context.Context, id string) (*Item, error) {
+ 	var lastErr error
+ 	for attempt := 0; attempt < 3; attempt++ {
+-		item, err := c.getItemOnce(id)
++		item, err := c.getItemOnce(ctx, id)
+ 		if !errors.Is(err, errUnavailable) {
+ 			return item, err
+ 		}
+ 		lastErr = err
+-		time.Sleep(backoff(attempt))
++		select {
++		case <-ctx.Done():
++			return nil, fmt.Errorf("get item %s: %w", id, ctx.Err())
++		case <-time.After(backoff(attempt)):
++		}
+ 	}
+ 	return nil, lastErr
+ }
+ 
+-func (c *Client) getItemOnce(id string) (*Item, error) {
+-	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/items/"+url.PathEscape(id), nil)
++func (c *Client) getItemOnce(ctx context.Context, id string) (*Item, error) {
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/items/"+url.PathEscape(id), nil)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+@@ -71,6 +76,6 @@ func (c *Client) getItemOnce(id string) (*Item, error) {
+-// ListItems lists items in a folder.
+-func (c *Client) ListItems(folder string) ([]Item, error) {
+-	req, err := http.NewRequest(http.MethodGet, c.baseURL+"/folders/"+url.PathEscape(folder)+"/items", nil)
++// ListItems lists items in a folder. Cancelling ctx aborts the request.
++func (c *Client) ListItems(ctx context.Context, folder string) ([]Item, error) {
++	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/folders/"+url.PathEscape(folder)+"/items", nil)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+diff --git a/pkg/storeclient/CHANGELOG.md b/pkg/storeclient/CHANGELOG.md
+index 8204371..0c5f2bc 100644
+--- a/pkg/storeclient/CHANGELOG.md
++++ b/pkg/storeclient/CHANGELOG.md
+@@ -1,3 +1,8 @@
+ # Changelog
+ 
++## 2.0.0
++
++- Breaking: `GetItem` and `ListItems` take a `context.Context` first. Cancelling it aborts
++  the request and the retry wait. Callers without one can pass `context.Background()`.
++
+ ## 1.4.0
+diff --git a/cmd/itemctl/main.go b/cmd/itemctl/main.go
+index b13ea46..f0d873d 100644
+--- a/cmd/itemctl/main.go
++++ b/cmd/itemctl/main.go
+@@ -38,9 +38,11 @@ func run(args []string) error {
++	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
++	defer stop()
+ 	switch args[0] {
+ 	case "get":
+-		item, err := client.GetItem(args[1])
++		item, err := client.GetItem(ctx, args[1])
+ 		if err != nil {
+ 			return err
+ 		}
+ 		return printJSON(item)
+ 	case "ls":
+-		items, err := client.ListItems(args[1])
++		items, err := client.ListItems(ctx, args[1])
+diff --git a/pkg/storeclient/client_test.go b/pkg/storeclient/client_test.go
+index 9442c9f..15d261e 100644
+--- a/pkg/storeclient/client_test.go
++++ b/pkg/storeclient/client_test.go
+@@ -47,5 +47,15 @@ func TestGetItemRetriesUnavailable(t *testing.T) {
+-	item, err := c.GetItem("a1")
++	item, err := c.GetItem(context.Background(), "a1")
+ 	if err != nil || item.ID != "a1" {
+ 		t.Fatalf("GetItem = %v, %v", item, err)
+ 	}
+ }
++
++func TestGetItemStopsWaitingWhenCancelled(t *testing.T) {
++	c := newTestClient(t, alwaysStatus(http.StatusServiceUnavailable))
++	ctx, cancel := context.WithCancel(context.Background())
++	cancel()
++	_, err := c.GetItem(ctx, "a1")
++	if !errors.Is(err, context.Canceled) {
++		t.Fatalf("err = %v, want context.Canceled", err)
++	}
++}

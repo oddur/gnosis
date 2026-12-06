@@ -1,0 +1,83 @@
+diff --git a/crates/blobstore/src/checksum.rs b/crates/blobstore/src/checksum.rs
+index f4e7e6c..e6fa948 100644
+--- a/crates/blobstore/src/checksum.rs
++++ b/crates/blobstore/src/checksum.rs
+@@ -1,6 +1,3 @@
+-//! Block checksums. Uses the SIMD path on x86_64 with SSE4.2 and on aarch64, and the
+-//! portable one elsewhere.
+-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+-mod simd;
++//! Block checksums (CRC-32C).
+ 
+ const POLY: u32 = 0x82f6_3b78;
+@@ -24,21 +21,7 @@ const TABLE: [u32; 256] = build_table();
+ pub fn crc32c(data: &[u8]) -> u32 {
+-    #[cfg(target_arch = "x86_64")]
+-    if std::is_x86_feature_detected!("sse4.2") {
+-        // SAFETY: the feature was detected at runtime just above.
+-        return unsafe { simd::crc32c_sse42(data) };
+-    }
+-    #[cfg(target_arch = "aarch64")]
+-    if std::arch::is_aarch64_feature_detected!("crc") {
+-        // SAFETY: the feature was detected at runtime just above.
+-        return unsafe { simd::crc32c_arm(data) };
+-    }
+-    crc32c_portable(data)
+-}
+-
+-fn crc32c_portable(data: &[u8]) -> u32 {
+     let mut crc = !0u32;
+     for &byte in data {
+         crc = TABLE[((crc ^ byte as u32) & 0xff) as usize] ^ (crc >> 8);
+     }
+     !crc
+ }
+@@ -58,12 +41,4 @@ mod tests {
+     fn known_vector() {
+         assert_eq!(crc32c(b"123456789"), 0xe306_9283);
+     }
+-
+-    #[test]
+-    fn simd_matches_portable_on_odd_lengths() {
+-        let data: Vec<u8> = (0..1031u32).map(|i| (i * 31) as u8).collect();
+-        for len in [0, 1, 7, 8, 9, 63, 64, 65, 1031] {
+-            assert_eq!(crc32c(&data[..len]), crc32c_portable(&data[..len]), "len {len}");
+-        }
+-    }
+ }
+diff --git a/crates/blobstore/src/checksum/simd.rs b/crates/blobstore/src/checksum/simd.rs
+deleted file mode 100644
+index 7e56bee..0000000
+--- a/crates/blobstore/src/checksum/simd.rs
++++ /dev/null
+@@ -1,30 +0,0 @@
+-#[cfg(target_arch = "x86_64")]
+-#[target_feature(enable = "sse4.2")]
+-pub(super) unsafe fn crc32c_sse42(data: &[u8]) -> u32 {
+-    use std::arch::x86_64::{_mm_crc32_u64, _mm_crc32_u8};
+-    let mut crc = !0u64;
+-    let (chunks, rest) = data.split_at(data.len() / 8 * 8);
+-    for chunk in chunks.chunks_exact(8) {
+-        crc = _mm_crc32_u64(crc, u64::from_le_bytes(chunk.try_into().unwrap()));
+-    }
+-    let mut crc = crc as u32;
+-    for &byte in rest {
+-        crc = _mm_crc32_u8(crc, byte);
+-    }
+-    !crc
+-}
+-
+-#[cfg(target_arch = "aarch64")]
+-#[target_feature(enable = "crc")]
+-pub(super) unsafe fn crc32c_arm(data: &[u8]) -> u32 {
+-    use std::arch::aarch64::{__crc32cb, __crc32cd};
+-    let mut crc = !0u32;
+-    let (chunks, rest) = data.split_at(data.len() / 8 * 8);
+-    for chunk in chunks.chunks_exact(4) {
+-        crc = __crc32cd(crc, u64::from_le_bytes(chunk.try_into().unwrap()));
+-    }
+-    for &byte in rest {
+-        crc = __crc32cb(crc, byte);
+-    }
+-    !crc
+-}

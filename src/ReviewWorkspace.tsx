@@ -1,3 +1,4 @@
+import type { ExplanationSetupFocus } from '../components/ExplanationSetupDialog';
 import { useRenderSpan } from '../lib/perf-spans';
 import { prMetadataItem } from '../lib/deep-link-routing';
 import type { GitHubSyncStatusProps } from '../components/GitHubSyncStatus';
@@ -162,6 +163,8 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
   const [review, setReview] = useState<ReviewGuide | null>(null);
   const [prefillPrUrl, setPrefillPrUrl] = useState<string | undefined>();
   const [prefillReviewId, setPrefillReviewId] = useState<string>();
+  /** The option the prefilled setup focuses: "Change" on an explanation's shape line focuses Shape. */
+  const [prefillFocus, setPrefillFocus] = useState<ExplanationSetupFocus>();
   useEffect(() => {
     if (page !== 'review' || !review?.reviewId) return;
     const location: AppLocation = { page: 'review', reviewId: review.reviewId };
@@ -192,6 +195,7 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       setReviewCommand(undefined);
       setExplanationDestination(undefined);
       setPrefillPrUrl(undefined);
+      setPrefillFocus(undefined);
       setDestination((d) => ({ nonce: d.nonce + 1 }));
       setActivityOpen(false);
       if (target.page === 'home') {
@@ -234,6 +238,7 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
       setHomeCommand(undefined);
       setDestination((d) => ({ nonce: d.nonce + 1 }));
       setPrefillPrUrl(undefined);
+      setPrefillFocus(undefined);
       rememberExplanation(r);
       if (isLocalUrl(r.prUrl)) {
         setExplanationDestination(undefined);
@@ -287,9 +292,10 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
     setPage('home');
   }
 
-  function handleReReview(prUrl: string, previousReviewId?: string) {
+  function handleReReview(prUrl: string, previousReviewId?: string, focus?: ExplanationSetupFocus) {
     setQueueDeferred(false);
     setPrefillReviewId(previousReviewId);
+    setPrefillFocus(focus);
     navigationVersion.current++;
     cancelHistoryLoad();
     setHomeRestoration(undefined);
@@ -553,6 +559,7 @@ export const ReviewWorkspace = memo(function ReviewWorkspace({
             onReviewOriginChange={setReviewOrigin}
             prefillPrUrl={prefillPrUrl}
             prefillReviewId={prefillReviewId}
+            prefillFocus={prefillFocus}
             initialSubjectId={destination.subjectId}
             deferQueue={queueDeferred}
             hidden={page !== 'home'}

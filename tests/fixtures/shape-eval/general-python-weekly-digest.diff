@@ -1,0 +1,104 @@
+diff --git a/notifier/digest.py b/notifier/digest.py
+new file mode 100644
+index 0000000..f2856b0
+--- /dev/null
++++ b/notifier/digest.py
+@@ -0,0 +1,39 @@
++"""Weekly digest: one email per user with the week's mentions, grouped by board."""
++
++from collections import defaultdict
++from dataclasses import dataclass
++from datetime import datetime, timedelta
++
++from notifier.models import Mention, User
++
++MAX_PER_BOARD = 5
++
++
++@dataclass
++class DigestSection:
++    board_name: str
++    mentions: list[Mention]
++    more: int
++
++
++def build_digest(user: User, mentions: list[Mention], now: datetime) -> list[DigestSection]:
++    """The sections of the user's digest: boards with the most unread mentions first.
++
++    Mentions the user has read, or that are older than a week, are left out. A board shows at
++    most MAX_PER_BOARD mentions, newest first, and counts the rest in `more`.
++    """
++    since = now - timedelta(days=7)
++    by_board: dict[str, list[Mention]] = defaultdict(list)
++    for mention in mentions:
++        if mention.read_at is None and mention.created_at >= since and mention.author_id != user.id:
++            by_board[mention.board_name].append(mention)
++    sections = []
++    for board_name, items in by_board.items():
++        items.sort(key=lambda m: m.created_at, reverse=True)
++        sections.append(DigestSection(board_name, items[:MAX_PER_BOARD], max(0, len(items) - MAX_PER_BOARD)))
++    sections.sort(key=lambda s: (-(len(s.mentions) + s.more), s.board_name))
++    return sections
++
++
++def should_send(user: User, sections: list[DigestSection]) -> bool:
++    return user.digest_enabled and any(section.mentions for section in sections)
+diff --git a/notifier/jobs.py b/notifier/jobs.py
+index 11be2f5..85594b6 100644
+--- a/notifier/jobs.py
++++ b/notifier/jobs.py
+@@ -1 +1,4 @@
++from datetime import timedelta
++
++from notifier.digest import build_digest, should_send
+ from notifier.mailer import send_template
+@@ -12,3 +15,12 @@ from notifier.mailer import send_template
+ def daily_reminders(db, now):
+     for user in db.users_with_reminders_due(now):
+         send_template(user, "reminders", reminders=db.reminders_for(user, now))
++
++
++def weekly_digest(db, now):
++    if now.weekday() != 0:  # Mondays
++        return
++    for user in db.users_with_digest_enabled():
++        sections = build_digest(user, db.mentions_for(user, since=now - timedelta(days=7)), now)
++        if should_send(user, sections):
++            send_template(user, "weekly_digest", sections=sections)
+diff --git a/tests/test_digest.py b/tests/test_digest.py
+new file mode 100644
+index 0000000..20bdc60
+--- /dev/null
++++ b/tests/test_digest.py
+@@ -0,0 +1,31 @@
++from datetime import datetime, timedelta
++
++from notifier.digest import MAX_PER_BOARD, build_digest
++from tests.factories import make_mention, make_user
++
++NOW = datetime(2025, 5, 12, 8, 0)
++
++
++def test_groups_unread_mentions_by_board_busiest_first():
++    user = make_user()
++    mentions = [make_mention(board_name="Ops", created_at=NOW - timedelta(hours=h)) for h in range(3)]
++    mentions += [make_mention(board_name="Design", created_at=NOW - timedelta(days=1))]
++    sections = build_digest(user, mentions, NOW)
++    assert [s.board_name for s in sections] == ["Ops", "Design"]
++
++
++def test_leaves_out_read_old_and_own_mentions():
++    user = make_user()
++    mentions = [
++        make_mention(read_at=NOW),
++        make_mention(created_at=NOW - timedelta(days=8)),
++        make_mention(author_id=user.id),
++    ]
++    assert build_digest(user, mentions, NOW) == []
++
++
++def test_counts_the_mentions_past_the_cap():
++    user = make_user()
++    mentions = [make_mention(board_name="Ops", created_at=NOW - timedelta(minutes=m)) for m in range(8)]
++    (section,) = build_digest(user, mentions, NOW)
++    assert len(section.mentions) == MAX_PER_BOARD and section.more == 3
