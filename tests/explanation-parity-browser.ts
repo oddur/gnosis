@@ -954,6 +954,14 @@ void app.whenReady().then(async () => {
       win.webContents.sendInputEvent({ type: 'keyUp', keyCode: key, modifiers });
       await handled();
     };
+    // On a timeout, where focus is, which definitions are open, and Base UI's focus guards: CI-only failures need the state.
+    const focusDump = async (error: unknown) => {
+      console.log('Term focus state:', JSON.stringify(await js(`(()=>{const a=document.activeElement;return {active:a?a.tagName+'.'+a.className+(a.dataset?.term?'['+a.dataset.term+']':''):null,
+        open:[...document.querySelectorAll('.explanation-term-popup')].map(p=>p.dataset.term),
+        expanded:[...document.querySelectorAll('.explanation-term')].map(t=>t.dataset.term+':'+t.getAttribute('aria-expanded')),
+        guards:[...document.querySelectorAll('[data-base-ui-focus-guard]')].map(g=>g.tagName+':'+g.getAttribute('tabindex'))}})()`)));
+      throw error;
+    };
     const term = `${prose} .explanation-term[data-term="path-name"]`;
     const popup = '.explanation-term-popup[data-term="path-name"]';
     // Tab from the section's title reaches the term, and keyboard focus shows its definition.
@@ -974,7 +982,7 @@ void app.whenReady().then(async () => {
     await press('Enter');
     await wait(`!!document.querySelector(${JSON.stringify(popup)})`);
     await press('Tab');
-    await wait(`!!document.activeElement?.closest(${JSON.stringify(popup)})`);
+    await wait(`!!document.activeElement?.closest(${JSON.stringify(popup)})`).catch(focusDump);
     assert.equal(await js(`document.activeElement.matches('.explanation-term-close')`), true, 'Tab lands on the definition, not the page');
     await press('Tab');
     await wait(`!document.querySelector(${JSON.stringify(popup)})&&document.activeElement?.dataset.term==='flush-total'`);
@@ -986,8 +994,9 @@ void app.whenReady().then(async () => {
     // Enter opens it again; the down arrow moves into it; Close returns focus to the term.
     await press('Enter');
     await wait(`!!document.querySelector(${JSON.stringify(popup)})`);
-    await press('ArrowDown');
-    await wait(`document.activeElement?.matches(${JSON.stringify(popup + ' .explanation-term-close')})`);
+    // Electron names the key Down (an accelerator name); "ArrowDown" sends no key at all.
+    await press('Down');
+    await wait(`document.activeElement?.matches(${JSON.stringify(popup + ' .explanation-term-close')})`).catch(focusDump);
     await press('Enter');
     await wait(`!document.querySelector(${JSON.stringify(popup)})&&document.activeElement===document.querySelector(${JSON.stringify(term)})`);
     // A term defined in another section links there.
