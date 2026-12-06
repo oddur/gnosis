@@ -1,6 +1,6 @@
 import { useRenderSpan } from '../../lib/perf-spans';
 import { useWorkspaceNavigation, activeWorkspaceRoot } from '../../lib/workspace-navigation';
-import { ExplanationSetupDialog } from '../../components/ExplanationSetupDialog';
+import { ExplanationSetupDialog, type ExplanationSetupFocus } from '../../components/ExplanationSetupDialog';
 import type { GenerateReviewRequest } from '../../lib/types';
 import type { FeedbackRequest, ResponseIntent } from '../../lib/feedback';
 import type { PrLanding } from '../../components/PrSummary';
@@ -1134,6 +1134,8 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
   const [explanationSetup, setExplanationSetup] = useState<{
     requests: GenerateReviewRequest[];
     resolve: (started: boolean) => void;
+    /** The option the dialog focuses when it opens: "Change" on an explanation's shape line. */
+    focus?: ExplanationSetupFocus;
   }>();
   const setupOpen = useRef(false);
   const setupResolver = useRef<((started: boolean) => void) | undefined>(undefined);
@@ -1171,12 +1173,12 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       previousReviewId: restore && target === prefillPrUrl && prefillReviewId ? prefillReviewId : previous?.id,
     };
   };
-  const configureExplanations = (requests: GenerateReviewRequest[]): Promise<boolean> => {
+  const configureExplanations = (requests: GenerateReviewRequest[], focus?: ExplanationSetupFocus): Promise<boolean> => {
     if (!requests.length || setupOpen.current) return Promise.resolve(false);
     setupOpen.current = true;
     return new Promise((resolve) => {
       setupResolver.current = resolve;
-      setExplanationSetup({ requests, resolve });
+      setExplanationSetup({ requests, resolve, focus });
     });
   };
   const startRequest = (
@@ -1190,9 +1192,10 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
     if (request && previousReviewId) request.previousReviewId = previousReviewId;
     return request;
   };
-  const start = (...args: Parameters<typeof startRequest>) => {
-    const request = startRequest(...args);
-    return request ? configureExplanations([request]) : Promise.resolve(false);
+  const start = (...args: [...Parameters<typeof startRequest>, focus?: ExplanationSetupFocus]) => {
+    const [target, subject, localTools, standalone, previousReviewId, focus] = args;
+    const request = startRequest(target, subject, localTools, standalone, previousReviewId);
+    return request ? configureExplanations([request], focus) : Promise.resolve(false);
   };
 
   /** `inline`: the empty tab's form shows a failure itself, so the page keeps no error for it. */
@@ -2381,13 +2384,14 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           closeSubject();
           requestAnimationFrame(() => rowButtons.current.get(selected ?? '')?.focus({ preventScroll: true }));
         }}
-          onGenerate={previousReviewId =>
+          onGenerate={(previousReviewId, focus) =>
             void start(
               summaryItem.subject.members[0].url,
               summaryItem.subject,
               undefined,
               summaryItem.subject.scope === 'single',
-              previousReviewId
+              previousReviewId,
+              focus
             )
           }
           inlineSetup={{
@@ -2435,13 +2439,13 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
             );
           }}
           onShowActivity={onShowActivity}
-          onExplain={(subject, localWork, previousReviewId) => {
+          onExplain={(subject, localWork, previousReviewId, focus) => {
             // On demand only (docs/local-work.md, item 6): the Explain dialog lists what is sent before anything is.
             const request = explanationRequest(subject.id, subject, false, true);
             if (!request) return Promise.resolve(false);
             request.localWork = localWork;
             if (previousReviewId) request.previousReviewId = previousReviewId;
-            return configureExplanations([request]);
+            return configureExplanations([request], focus);
           }}
         />
         </Suspense>
@@ -3186,6 +3190,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
       {explanationSetup && (
         <ExplanationSetupDialog
           requests={explanationSetup.requests}
+          focus={explanationSetup.focus}
           onGenerate={async request => { await runExplanation(request); }}
           onClose={started => {
             setupOpen.current = false;

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, Folder, Search, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
@@ -21,6 +21,10 @@ import { fileExtension } from '../lib/file-kinds';
 import { PROVIDERS } from '../lib/models';
 import { effortLabels } from '../lib/effort';
 import type { GenerateReviewRequest } from '../lib/types';
+import type { ShapeChoice } from '../lib/explanation-shape';
+
+/** An option the setup focuses when it opens: "Change" on an explanation's shape line focuses Shape. */
+export type ExplanationSetupFocus = 'shape';
 
 function FileCheckbox({
   checked,
@@ -266,7 +270,10 @@ export function ExplanationSetupForm({
   onStateChange,
   heading,
   inline = false,
+  focus,
 }: {
+  /** The option to focus once the setup loads; inline, the folded Options open for it. */
+  focus?: ExplanationSetupFocus;
   requests: GenerateReviewRequest[];
   onGenerate: (request: GenerateReviewRequest) => Promise<void>;
   /** Every explanation started. */
@@ -300,6 +307,11 @@ export function ExplanationSetupForm({
   // Explanations whose model the reader chose here (#573), by index, or "common" for the shared options. Only a choice
   // made here is saved by "Remember"; a model that came from saved data is used but not pinned.
   const [modelChosen, setModelChosen] = useState<Set<number | 'common'>>(new Set());
+  // Shape (lib/explanation-shape.ts) belongs to one explanation, so only a single setup offers it. The value it loaded
+  // with is the explanation's own: changing it rewrites the explanation, so Generate reads Regenerate.
+  const shapeId = useId();
+  const [loadedShape, setLoadedShape] = useState<ShapeChoice>();
+  const focused = useRef(false);
   useEffect(() => {
     const lifetime = new AbortController();
     setError('');
@@ -338,6 +350,7 @@ export function ExplanationSetupForm({
         loaded = true;
         setSetups(result);
         setCommon(result.at(0)?.options);
+        setLoadedShape(result.at(0)?.options.shape);
         early.forEach(apply);
       }
     })().catch((e: unknown) => {
@@ -386,6 +399,16 @@ export function ExplanationSetupForm({
       )
     );
   }
+  const shapeOffered = requests.length === 1;
+  const shapeChanged = shapeOffered && !!requests[0].previousReviewId && !!options && options.shape !== loadedShape;
+  // "Change" on the shape line: Shape takes focus once the setup shows, after the dialog's own initial focus.
+  useEffect(() => {
+    if (focus !== 'shape' || focused.current || !setup || !shapeOffered) return;
+    focused.current = true;
+    if (inline) setOptionsOpen(true);
+    const frame = requestAnimationFrame(() => document.getElementById(shapeId)?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [focus, setup, shapeOffered]);
   const invalid = setups.some((entry, index) => {
     if (started.current.has(index)) return false;
     const value = resolvedOptions(entry);
@@ -446,7 +469,9 @@ export function ExplanationSetupForm({
           ? 'Starting…'
           : completed
             ? 'Retry remaining'
-            : local
+            : shapeChanged
+              ? 'Regenerate'
+              : local
               ? local.update
                 ? 'Update explanation'
                 : 'Explain'
@@ -535,13 +560,33 @@ export function ExplanationSetupForm({
                 )}
                 <PrivacyFiles files={setup.files} options={options} onChange={change} />
                 <Options {...optionsProps}>
-                {inline && <summary><ChevronRight size={14} aria-hidden="true" className="explanation-options-chevron" />Options<span>Style, model, files and what to leave out</span></summary>}
+                {inline && <summary><ChevronRight size={14} aria-hidden="true" className="explanation-options-chevron" />Options<span>Style, shape, model, files and what to leave out</span></summary>}
                 <fieldset disabled={requests.length > 1 && useDefaults}>
                   <ExplanationPreferencesFields
                     value={options}
                     focusedSections
                     reviewModel={requests[selected] ?? requests[0]}
-                    onChange={(value) => change({ ...value, fileOverrides: options.fileOverrides })}
+                    onChange={(value) => change({ ...value, fileOverrides: options.fileOverrides, shape: options.shape })}
+                    shape={
+                      shapeOffered
+                        ? {
+                            id: shapeId,
+                            value: options.shape,
+                            onChange: (shape) => {
+                              const next = { ...options };
+                              if (shape) next.shape = shape;
+                              else delete next.shape;
+                              change(next);
+                            },
+                            // Changing it makes the explanation out of date: Generate reads Regenerate.
+                            note: shapeChanged && (
+                              <p role="status" className="explanation-setup-note explanation-shape-outdated">
+                                The explanation was written with another shape. Regenerate to write it with this one.
+                              </p>
+                            ),
+                          }
+                        : undefined
+                    }
                   />
                 </fieldset>
                 {requests.length > 1 && !useDefaults && (
@@ -641,8 +686,8 @@ export function ExplanationSetupForm({
                 </label>
                 {remember && (
                   <p className="explanation-setup-note">
-                    Saves the style, model and filters when generation starts. Individual file choices stay with this
-                    explanation.
+                    Saves the style, model and filters when generation starts. Shape and individual file choices stay
+                    with this explanation.
                   </p>
                 )}
                 </Options>
@@ -670,10 +715,13 @@ export function ExplanationSetupDialog({
   requests,
   onGenerate,
   onClose,
+  focus,
 }: {
   requests: GenerateReviewRequest[];
   onGenerate: (request: GenerateReviewRequest) => Promise<void>;
   onClose: (started: boolean) => void;
+  /** The option to focus when the dialog opens: "Change" on an explanation's shape line focuses Shape. */
+  focus?: ExplanationSetupFocus;
 }) {
   const [busy, setBusy] = useState(false);
   const busyNow = useRef(false);
@@ -689,6 +737,7 @@ export function ExplanationSetupDialog({
       <DialogContent className="explanation-setup-dialog" showCloseButton={!busy}>
         <ExplanationSetupForm
           requests={requests}
+          focus={focus}
           onGenerate={onGenerate}
           onDone={() => onClose(true)}
           onCancel={onClose}

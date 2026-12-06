@@ -1009,6 +1009,8 @@ void app.whenReady().then(async () => {
     await wait(`document.querySelector('[aria-label="Explanation section"]').getAttribute('title')===${JSON.stringify('Read the flush, then its import, then the paths')}`);
     // Section 2 ends with the cross-check's mark: a label and what the code shows.
     await wait(`document.querySelector('[data-explanation-section="2"] .narrative-check')?.textContent==='Unconfirmed The import does not change the flush order.'`);
+    // An explanation saved before shapes (lib/explanation-shape.ts) reads as General and shows no shape line.
+    assert.equal(await js(`document.querySelectorAll('[data-explanation-shape]').length`), 0, 'No shape line before shapes');
     // The overview's foot says what the explanation explains and how it was made, from saved data only.
     assert.match(
       await js<string>(`document.querySelector('.explanation-introduction .explanation-provenance')?.textContent??''`),
@@ -1038,31 +1040,83 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector(${JSON.stringify(detailsBox + ' > summary')}).click()`);
     await wait(`!document.querySelector(${JSON.stringify(detailsBox)}).open&&!document.querySelector(${JSON.stringify(detailsBox + ' .slide-prose')})`);
 
-    // ── A small fix in one section (lib/explanation-shape.ts): no separate Change overview ──
+    // ── One section (lib/explanation-shape.ts): no separate Change overview, for any shape, General included ──
     // The section is the first stop: the overview's context follows its prose, and the picker starts at it.
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&explanation-studio&single-section`);
-    await waitForWorkbenchQueue(win.webContents);
-    await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
-    await wait("!!document.querySelector('.briefing-panel')");
-    await click('Open AI explanation');
-    await wait("!!document.querySelector('.explanation-reader [data-explanation-section=\"1\"]')");
+    const openExplanation = async (query: string) => {
+      await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&explanation-studio${query}`);
+      await waitForWorkbenchQueue(win.webContents);
+      await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
+      await wait("!!document.querySelector('.briefing-panel')");
+      await click('Open AI explanation');
+      await wait("!!document.querySelector('.explanation-reader [data-explanation-section=\"1\"]')");
+    };
+    const shapeLine = (root: string) => js<string>(`document.querySelector(${JSON.stringify(root + ' [data-explanation-shape]')})?.textContent??''`);
+    await openExplanation('&single-section&shape=general');
     const single = await js<{ intro: boolean; sections: string[]; context: string; previous: boolean; picker: string }>(`({
       intro:!!document.querySelector('.explanation-introduction'),
       sections:[...document.querySelectorAll('.explanation-document [data-explanation-section]')].map(e=>e.dataset.explanationSection),
       context:document.querySelector('[data-explanation-section="1"] .explanation-single-context')?.textContent??'',
       previous:document.querySelector('button[aria-label="Previous section"]').disabled,
       picker:document.querySelector('[aria-label="Explanation section"]').getAttribute('title')})`);
-    assert.equal(single.intro, false, 'No separate Change overview');
+    assert.equal(single.intro, false, 'No separate Change overview, though the shape is General');
     assert.deepEqual(single.sections, ['1'], 'One section, numbered 1');
     assert.match(single.context, /How to use this explanation/, "The overview's context follows the section's prose");
     assert.match(single.context, /^This stack introduces a bounded command queue/, 'The summary leads the context when the section does not already say it');
     assert.equal(single.previous, true, 'Nothing before the only section');
     assert.match(single.picker, /Trim names and double the flush step/, 'The picker starts at the section');
+    // General, detected: the shape line says nothing matched, beside the provenance line.
+    assert.equal(
+      await shapeLine('[data-explanation-section="1"] .explanation-single-context'),
+      'General — No specific shape matched, so this uses the general explanation. · Change'
+    );
     // With no overview, the provenance line follows the section's context.
     assert.match(
       await js<string>(`document.querySelector('[data-explanation-section="1"] .explanation-single-context .explanation-provenance')?.textContent??''`),
       /^Explains head 1f3a9c2 against base 9e8d7c6 · Opus 5\.5 · /
     );
+    assert.equal(
+      await js(`document.querySelector('.explanation-single-context [data-explanation-shape]').nextElementSibling?.classList.contains('explanation-provenance')`),
+      true,
+      'The shape line sits right above the provenance line'
+    );
+    await capture('explanation-shape-general', region('.explanation-document', 0, 900));
+
+    // ── The shape line in the overview: a detected shape with its reasons, in full ──
+    await openExplanation('&shape=detected');
+    await wait("!!document.querySelector('.explanation-introduction [data-explanation-shape]')");
+    assert.equal(
+      await shapeLine('.explanation-introduction'),
+      'Bugfix · also concurrency — Detected: resolvePaths joined untrimmed names, so " a" made a wrong path; it now trims each name first. Also concurrency: StoreBridge.flush now runs its steps under the queue lock. · Change'
+    );
+    // Muted ink, no badge: the line takes the provenance line's colour and has no background.
+    assert.deepEqual(
+      await js(`(()=>{const l=getComputedStyle(document.querySelector('.explanation-introduction [data-explanation-shape]'));const p=getComputedStyle(document.querySelector('.explanation-introduction .explanation-provenance'));return [l.color===p.color,l.backgroundColor]})()`),
+      [true, 'rgba(0, 0, 0, 0)']
+    );
+    await capture('explanation-shape-detected', region('.explanation-document', 0, 700));
+    // Change opens the explanation's options with Shape focused.
+    await js(`(()=>{const s=window.electronAPI.getExplanationSetup;window.electronAPI.getExplanationSetup=async r=>{window.setupRequest=r;return s(r)}})()`);
+    await click('Change the explanation shape');
+    await wait(`document.activeElement?.getAttribute('aria-label')==='Explanation shape'`);
+    assert.equal(await js('window.setupRequest.previousReviewId'), 'workbench-review', 'The options are this explanation’s');
+    assert.equal(await js(`document.activeElement.textContent`), 'Detect', 'A detected shape leaves the setting on Detect');
+    await click('Cancel');
+    await wait("!document.querySelector('.explanation-setup-dialog')");
+
+    // ── Set by you: the line says so, and Regenerate offers the same shape again ──
+    await openExplanation('&shape=user');
+    await wait("!!document.querySelector('.explanation-introduction [data-explanation-shape]')");
+    assert.equal(await shapeLine('.explanation-introduction'), 'Bugfix — Set by you · Change');
+    await click('Change the explanation shape');
+    await wait(`document.activeElement?.getAttribute('aria-label')==='Explanation shape'`);
+    assert.equal(await js(`document.activeElement.textContent`), 'Bugfix', 'Regenerate keeps a shape the reader set');
+    await click('Cancel');
+    await wait("!document.querySelector('.explanation-setup-dialog')");
+
+    // ── Saved by #691: "small-fix" reads as bugfix, detected earlier, with no reason ──
+    await openExplanation('&shape=earlier');
+    await wait("!!document.querySelector('.explanation-introduction [data-explanation-shape]')");
+    assert.equal(await shapeLine('.explanation-introduction'), 'Bugfix — Detected earlier. · Change');
     assert.deepEqual(errors, []);
     if (shots) await sideBySide();
     console.log('Explanation parity checks passed');

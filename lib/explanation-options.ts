@@ -10,6 +10,7 @@ import {
   type Provider,
 } from './models';
 import { EFFORT_LEVELS, normalizeEffort, type Effort } from './effort';
+import { isShapeChoice, type ShapeChoice } from './explanation-shape';
 
 export const EXPLANATION_STYLES = [
   { value: 'concise', label: 'Concise', description: 'Main changes, their purpose, and essential code.' },
@@ -63,6 +64,11 @@ export interface ExplanationPreferences {
 export interface ExplanationOptions extends ExplanationPreferences {
   /** Source paths (namespaced by PR in a stack). Explicit choices override filter rules. */
   fileOverrides: Partial<Record<string, boolean>>;
+  /**
+   * Shape (lib/explanation-shape.ts): General or one shape, for this explanation alone. Absent means Detect. Not a
+   * preference: `normalizeExplanationPreferences` drops it, so a repository never remembers it.
+   */
+  shape?: ShapeChoice;
 }
 export interface ExplanationFile {
   path: string;
@@ -198,6 +204,7 @@ export function normalizeExplanationOptions(value: unknown): ExplanationOptions 
         ([p, included]) => p.length > 0 && p.length <= 4096 && typeof included === 'boolean'
       )
     ) as Record<string, boolean>,
+    ...(isShapeChoice(v.shape) ? { shape: v.shape } : {}),
   };
 }
 /**

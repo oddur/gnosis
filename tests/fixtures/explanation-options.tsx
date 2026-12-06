@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import '../../src/globals.css';
 import { applyFixtureTheme } from './fixture-theme';
+import './select-option';
 import { ExplanationSetupDialog } from '../../components/ExplanationSetupDialog';
 import { explanationFile, normalizeExplanationOptions } from '../../lib/explanation-options';
 import type { GenerateReviewRequest } from '../../lib/types';
@@ -12,6 +13,8 @@ const requests: GenerateReviewRequest[] = Array.from({ length: params.has('bulk'
   provider: 'claude',
   model: 'claude-opus-5-5',
   instructions: 'Global instructions',
+  // `?regenerate`: the setup of an existing explanation, as Regenerate and "Change" on its shape line open it.
+  ...(params.has('regenerate') ? { previousReviewId: 'saved-review' } : {}),
 }));
 let failedLoad = false;
 // Records whether the loading state ever showed, so a saved answer can prove it never flashed.
@@ -61,7 +64,13 @@ window.electronAPI = {
       restored: params.has('restore'),
       options: normalizeExplanationOptions(
         params.has('restore')
-          ? { style: 'educational', excludeTests: true, fileOverrides: { 'generated/schema.ts': true } }
+          ? {
+              style: 'educational',
+              excludeTests: true,
+              fileOverrides: { 'generated/schema.ts': true },
+              // A shape the reader set for this explanation (lib/explanation-shape.ts) comes back with its options.
+              ...(params.has('regenerate') ? { shape: 'ui' } : {}),
+            }
           : undefined
       ),
       files: ['src/queue.ts', 'src/queue.test.ts', 'generated/schema.ts', 'CHANGELOG.md'].map((path) =>
@@ -82,6 +91,7 @@ function Fixture() {
   ) : (
     <ExplanationSetupDialog
       requests={requests}
+      focus={params.has('focus-shape') ? 'shape' : undefined}
       onGenerate={async (request) => {
         const attempts = JSON.parse(sessionStorage.getItem('attempts') ?? '[]') as GenerateReviewRequest[];
         attempts.push(request);

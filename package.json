@@ -46,7 +46,8 @@
     "premake": "npm run prepare:mergiraf",
     "eval:architecture": "tsx scripts/evaluate-explorable-diagrams.ts",
     "diagrams:architecture": "node scripts/diagram-gallery.mjs --architecture",
-    "explanation-noise-eval": "tsx scripts/explanation-noise-eval.ts"
+    "explanation-noise-eval": "tsx scripts/explanation-noise-eval.ts",
+    "eval:shapes": "tsx scripts/shape-eval.ts"
   },
   "dependencies": {
     "@aptabase/electron": "^0.3.1",

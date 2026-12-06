@@ -206,7 +206,7 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '../lib/diagram-evidence';
-import { normalizeExplanationShape } from '../lib/explanation-shape';
+import { appendShapeOverride, fixedShape, GENERAL_DETECTED, pickShapeFields, shapeFields, shapeOverride, userShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
 import { crossCheckNarratives } from '../lib/narrative-review';
 import { captureExplainerContext, normalizeExplainerIdea, parseExplainer } from '../lib/explainer';
@@ -2961,6 +2961,36 @@ function previousLocalSections(request: GenerateReviewRequest, source: WorktreeD
   return { previous, kept, hunkIds };
 }
 
+/** The local log of detected shapes the reader changed (lib/explanation-shape.ts). Never sent; in the diagnostics export. */
+const SHAPE_OVERRIDES_KEY = 'explanation-shape-overrides';
+/** Logs a regeneration that sets a shape other than the one the explanation it replaces detected. Best effort. */
+function recordShapeOverride(previousReviewId: string | undefined, options: ExplanationOptions, prUrl: string) {
+  if (!previousReviewId || !options.shape) return;
+  try {
+    assertReviewId(previousReviewId);
+    const previous = JSON.parse(fs.readFileSync(path.join(getReviewsDir(), `${previousReviewId}.json`), 'utf-8')) as ReviewGuide;
+    const entry = shapeOverride(previous, options.shape, prUrl, new Date().toISOString());
+    if (entry) appData.write(SHAPE_OVERRIDES_KEY, { entries: appendShapeOverride(appData.read(SHAPE_OVERRIDES_KEY), entry) });
+  } catch (error) {
+    console.warn('[shapes] Could not log the shape change:', error instanceof Error ? error.message : error);
+  }
+}
+
+/**
+ * Update of a local explanation: the previous explanation's shape fields, as saved, so the update keeps its shapes and
+ * does not detect again (lib/explanation-shape.ts). Undefined when this is no update of this worktree's explanation.
+ */
+function previousLocalShape(request: GenerateReviewRequest, source: WorktreeDiffSource): SavedShapeFields | undefined {
+  if (!request.localWork?.update || !request.previousReviewId) return undefined;
+  try {
+    assertReviewId(request.previousReviewId);
+    const previous = JSON.parse(fs.readFileSync(path.join(getReviewsDir(), `${request.previousReviewId}.json`), 'utf-8')) as ReviewGuide;
+    return previous.prUrl === source.key && previous.local ? pickShapeFields(previous) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * The optional prose cross-check (lib/narrative-review.ts), run once an explanation is saved: one model call per
  * section with code. It respects the provider's usage pause, as briefings do, and stops on one. It changes the saved
@@ -3257,6 +3287,12 @@ async function runBackgroundGeneration(
     // Local work Update (item 6): sections of the previous explanation whose code did not change stay as they are.
     // Only the rest is planned and written. The two-phase path only; single-shot regenerates the whole explanation.
     const update = worktree && prefs.parallelReview ? previousLocalSections(request, worktree, indexedHunks) : undefined;
+    // Shapes (lib/explanation-shape.ts): the reader's Shape setting wins. Else an update of a local explanation keeps
+    // the explanation's shapes and does not detect again. Else the planner detects them in the call that plans.
+    const keptShape = !options.shape && worktree ? previousLocalShape(request, worktree) : undefined;
+    const presetShape = fixedShape(options.shape, keptShape);
+    const savedShape = (detected?: ShapeInfo): SavedShapeFields =>
+      options.shape ? shapeFields(userShape(options.shape)) : keptShape ?? shapeFields(detected ?? GENERAL_DETECTED);
     for (const id of update?.hunkIds ?? []) ruleCuts.delete(id);
     // Kept sections come first, so planned sections are numbered after them (shownIn, writer context, draft ids).
     const keptCount = update?.kept.length ?? 0;
@@ -3371,12 +3407,12 @@ async function runBackgroundGeneration(
       const plannerContext = buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
       // With Focused sections the slices' content hash is part of the key: a different cut is a different plan (#562).
       checkpoint = await openReviewCheckpoint(path.join(getReviewsDir(), 'unfinished'), focusCheckpointKey({
-        version: 10, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
+        version: 11, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
-        localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel,
+        localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel, shape: presetShape ?? 'detect',
       }, focus));
       plan = checkpoint.plan ?? (update && !planningHunks.length ? {
-        summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, shape: update.previous.shape, storyArc: '', topics: [],
+        summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
       } : await planReview(
         plannerIndex,
         plannerContext,
@@ -3387,6 +3423,7 @@ async function runBackgroundGeneration(
         signal,
         { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort },
         noiseLevel,
+        presetShape,
       ));
 
       await checkpoint.setPlan(plan);
@@ -3406,7 +3443,8 @@ async function runBackgroundGeneration(
       // Sort topics by planner's order
       const sortedTopics = [...noise.topics].sort((a, b) => a.order - b.order);
       const storyArc = plan.storyArc;
-      const plannedShape = normalizeExplanationShape(plan.shape);
+      // The writers' recipe: the set shapes, or the planner's detection; General when it found none.
+      const writerShape = presetShape ?? plan.shapeInfo ?? GENERAL_DETECTED;
       let completedSections = 0;
       // Each hunk is shown by the first topic that lists it, fixed before the writers start (#560). With Focused
       // sections, each unit (a whole hunk or a slice) is.
@@ -3440,7 +3478,7 @@ async function runBackgroundGeneration(
         summary: plan.summary,
         riskLevel: plan.riskLevel,
         riskRationale: plan.riskRationale,
-        shape: plannedShape,
+        ...savedShape(plan.shapeInfo),
         totalFilesChanged: allChangedFiles.length,
         totalLinesChanged: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
         neighborFileCount: Object.keys(neighborFiles).length,
@@ -3489,7 +3527,7 @@ async function runBackgroundGeneration(
               thinking,
               effort,
               educationMode,
-              shape: plannedShape,
+              shape: writerShape,
               hasClaudeContext: !!projectClaudeContext,
               cwd: toolCwd,
               allowedTools: toolLocalAllowed,
@@ -3578,6 +3616,7 @@ async function runBackgroundGeneration(
           webResearch: provider === 'claude' && webResearch,
           educationMode,
           hasClaudeContext: !!projectClaudeContext,
+          shape: presetShape,
           mcpConfigPath,
           allowedTools,
           cwd: toolCwd,
@@ -3770,7 +3809,7 @@ async function runBackgroundGeneration(
       summary: aiResult?.summary || plan?.summary || '',
       riskLevel: aiResult?.riskLevel || plan?.riskLevel || 'low',
       riskRationale: aiResult?.riskRationale || plan?.riskRationale || '',
-      shape: normalizeExplanationShape(aiResult?.shape ?? plan?.shape),
+      ...savedShape(aiResult?.shapeInfo ?? plan?.shapeInfo),
       ...(terms ? { terms } : {}),
       totalFilesChanged: allChangedFiles.length,
       totalLinesChanged: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
@@ -4419,6 +4458,7 @@ async function startReview(request: GenerateReviewRequest): Promise<StartReviewR
     // Tool mode would let the model read the worktree, secrets included.
     request = { ...request, localTools: false };
   }
+  recordShapeOverride(request.previousReviewId, options, request.prUrl);
   if (rememberOptions) {
     const prefs = loadPreferences();
     Object.assign(prefs, rememberExplanationDefault(prefs, explanationRepository(source), options, modelChosen));
@@ -5831,8 +5871,11 @@ const syncHealth = createSyncHealthService({
     });
     // Input waits in the main process too: each slow input lists the main-process long tasks during its delay.
     const main = mainLoopReport();
+    const shapeOverrides = appData.read(SHAPE_OVERRIDES_KEY) as { entries?: unknown[] } | undefined;
     return {
       ...sections,
+      // Detected explanation shapes the reader changed: kept on this computer only, newest last.
+      explanationShapeOverrides: Array.isArray(shapeOverrides?.entries) ? shapeOverrides.entries : [],
       main: { ...main, memory: process.memoryUsage() },
       renderer: {
         ...sections.renderer,

@@ -6001,6 +6001,11 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-noise-switch button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
 .explanation-noise-description { grid-column:1 / -1;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 @media(max-width:620px) { .explanation-noise-setting{grid-template-columns:1fr;}.explanation-noise-switch{justify-self:start;} }
+.explanation-shape-setting { display:grid;grid-template-columns:auto minmax(0,auto) 1fr;align-items:center;gap:6px 12px;min-width:0; }
+.explanation-shape-label { font-size:var(--type-control);font-weight:600; }
+.explanation-shape-setting > .explanation-shape-outdated { grid-column:1 / -1;margin:0; }
+.explanation-shape-description { grid-column:1 / -1;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+@media(max-width:620px) { .explanation-shape-setting{grid-template-columns:1fr;}.explanation-shape-select{justify-self:start;} }
 .explanation-model-setting { display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-model-label { font-size:var(--type-control);font-weight:600;margin-inline-end:auto; }
 .explanation-focused-setting,.explanation-cross-check-setting { display:flex;align-items:flex-start;gap:8px;font-size:var(--type-control); }
@@ -6052,11 +6057,18 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-details > .slide-prose { margin-top:12px; }
 /* Where an explanation comes from: its revisions, model and time, quiet at the overview's foot. */
 .explanation-provenance { margin-top:20px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+/* The explanation's shape (lib/explanation-shape.ts): one muted line above the provenance line, no badge colour. */
+.explanation-shape-line { margin-top:20px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground);overflow-wrap:anywhere; }
+.explanation-shape-line strong { font-weight:600; }
+.explanation-shape-line + .explanation-provenance { margin-top:4px; }
+.explanation-shape-change { padding:0;border:0;background:none;font:inherit;color:inherit;text-decoration:underline;text-decoration-color:var(--border);text-underline-offset:2px;cursor:pointer;border-radius:var(--radius-sm); }
+.explanation-shape-change:hover { color:var(--foreground);text-decoration-color:currentColor; }
+.explanation-shape-change:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
 .explanation-provenance code { font-family:var(--font-mono);font-size:1em;color:var(--foreground); }
 /* A claim the optional cross-check could not confirm against the code (lib/narrative-review.ts). */
 .narrative-check { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 .narrative-check-label { display:inline-block;padding:0 6px;margin-inline-start:2px;border-radius:var(--radius-sm);background:var(--status-warning-bg);color:var(--color-warning);font-weight:600; }
-/* A small fix in one section has no Change overview (lib/explanation-shape.ts): the overview's context follows its prose. */
+/* One section has no Change overview (lib/explanation-shape.ts), whatever its shape: the overview's context follows its prose. */
 .explanation-single-context { margin-top:24px;padding-top:4px;border-top:1px solid var(--border); }
 .explanation-single-summary { margin-top:16px; }
 /* A moved slice's note on its block (#563), above its code. */
