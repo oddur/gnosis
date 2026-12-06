@@ -29,7 +29,7 @@ void app.whenReady().then(async () => {
   const openRow = async (title: string) => {
     await wait(`[...document.querySelectorAll('.queue-row-main')].some(b=>b.textContent.includes(${JSON.stringify(title)}))`);
     await js(`[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes(${JSON.stringify(title)})).click()`);
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-state')");
   };
   try {

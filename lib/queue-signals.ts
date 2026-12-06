@@ -130,6 +130,23 @@ export function checkSignals(checks: CiCheck[]): QueueSignals['checks'] {
   };
 }
 /**
+ * A status read's check counts from GitHub's rollup (`checkRunCountsByState` and `statusContextCountsByState`), in the
+ * groups `checkCounts` uses for a checks read. A commit status that is EXPECTED (a required status no app has reported
+ * yet) is still to come: it counts as running, so "4 of 5 passed" with one expected never reads as done (#690).
+ */
+export const ROLLUP_FAILED_STATES: readonly string[] = ['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE'];
+export const ROLLUP_RUNNING_STATES: readonly string[] = ['PENDING', 'EXPECTED', 'QUEUED', 'IN_PROGRESS', 'WAITING', 'REQUESTED', 'PENDING_DEPLOYMENT'];
+export function rollupCounts(counts: readonly { state: string; count: number }[]): { failed: number; running: number; skipped: number; passed: number; awaitingApproval: number } {
+  const sum = (states: readonly string[]) => counts.filter((c) => states.includes(c.state)).reduce((n, c) => n + c.count, 0);
+  return {
+    failed: sum(ROLLUP_FAILED_STATES),
+    running: sum(ROLLUP_RUNNING_STATES),
+    skipped: sum(['SKIPPED', 'NEUTRAL']),
+    passed: sum(['SUCCESS']),
+    awaitingApproval: sum(['ACTION_REQUIRED']),
+  };
+}
+/**
  * v4: check counts leave out jobs of superseded workflow runs. v5: entries carry `opinions`. v6: `comments` is
  * GitHub's total, and entries carry recent activity authors, the head commit author and unresolved thread ids.
  */

@@ -1,6 +1,6 @@
 /**
  * Group by in the review queue: None, Action and Repository. Action uses the Overview's lanes in its order, with
- * Parked and Other; Repository goes alphabetically. Group headings stick to the top of the list, collapse, and stay
+ * Mergeable, idle or unapproved, and No action needed; Repository goes alphabetically. Group headings stick to the top of the list, collapse, and stay
  * collapsed per list. j/k move across groups and skip collapsed ones, the briefing panel follows the selection, a deep
  * link can set the grouping, and None restores the plain list. Covers both the plain and the virtualized list (more
  * than 30 lines). Synthetic data only (tests/fixtures/overview.ts).
@@ -140,7 +140,7 @@ void app.whenReady().then(async () => {
     await chooseGroup('action');
     await wait(`document.querySelector('${P} .queue-group-label')?.textContent === 'To reply'`);
     console.log(`Group by action: ${Date.now() - started} ms`);
-    assert.deepEqual(await labels(), ['To reply', 'To review', 'Ready to merge', 'To fix', 'Waiting on others', 'Parked']);
+    assert.deepEqual(await labels(), ['To reply', 'To review', 'Ready to merge', 'To fix', 'Waiting on others', 'Mergeable, idle or unapproved']);
     assert.equal((await counts()).reduce((a, b) => a + b, 0), total);
     await js(`document.querySelector('${P} .queue-list').scrollTop = 0`);
     await both('grouped-action-1280');
@@ -155,9 +155,9 @@ void app.whenReady().then(async () => {
     // The lanes stay live while the Overview is hidden: the heavy load's failures and parked merges find their groups.
     await wait(`Number(document.querySelector('${P} [data-queue-group="action:answer"]')?.parentElement.querySelector('[data-queue-group="action:answer"] .queue-group-count')?.textContent) === 2`);
     await js(`(()=>{const l=document.querySelector('${P} .queue-list');l.scrollTop=l.scrollHeight})()`);
-    await wait(`[...document.querySelectorAll('${P} .queue-group-label')].some(e=>e.textContent==='Parked')`);
-    assert.equal(await js(`[...document.querySelectorAll('${P} .queue-group-label')].some(e=>e.textContent==='Other')`), false, 'every PR of yours is in a lane');
-    assert.equal(await js(`Number([...document.querySelectorAll('${P} .queue-group-heading')].find(h=>h.textContent.startsWith('Parked'))?.querySelector('.queue-group-count').textContent)`), 12);
+    await wait(`[...document.querySelectorAll('${P} .queue-group-label')].some(e=>e.textContent==='Mergeable, idle or unapproved')`);
+    assert.equal(await js(`[...document.querySelectorAll('${P} .queue-group-label')].some(e=>e.textContent==='No action needed')`), false, 'every PR of yours is in a lane');
+    assert.equal(await js(`Number([...document.querySelectorAll('${P} .queue-group-heading')].find(h=>h.textContent.startsWith('Mergeable, idle or unapproved'))?.querySelector('.queue-group-count').textContent)`), 12);
     await js(`(()=>{const l=document.querySelector('${P} .queue-list');l.scrollTop=l.scrollHeight*0.55})()`);
     await wait(`!!document.querySelector('${P} .queue-group-heading[data-sticky]')`);
     await waitSettled(win.webContents, 'queue-list');

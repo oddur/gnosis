@@ -34,7 +34,7 @@ import { chooseWorkspaceMenuItem } from './workspace-menu';
  * #346, returning to Changes took 900-1,100 ms and Checks 300-360 ms; see the numbers this suite prints. */
 const budgets: Record<string, number> = {
   'open PR': 300,
-  'tab Summary': 200,
+  'tab Conversation': 200,
   'tab Changes (first)': 650,
   // Showing kept Changes again re-runs its effects. The diffs keep their rendered lines (#352).
   'tab Changes': 600,
@@ -1132,11 +1132,11 @@ void app.whenReady().then(async () => {
         await queueSettled('short');
       }
       await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR overview')");
+      await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')");
       await still();
       await step(
         'open PR',
-        () => mouse("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR overview')"),
+        () => mouse("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR')"),
         "!!document.querySelector('.pr-summary-page')&&!!document.querySelector('.pr-description')"
       );
       // The page has drawn and nothing is still arriving.
@@ -1147,14 +1147,14 @@ void app.whenReady().then(async () => {
     // ── Tabs ──────────────────────────────────────────────────────
     const selected = (label: string) => `${tab(label)}?.getAttribute('aria-selected')==='true'`;
     for (let round = 0; round < (timingLoops ? 2 : 0); round++)
-      for (const label of ['Changes', 'Checks', 'Summary']) {
-        const first = round === 0 && label !== 'Summary' ? ' (first)' : '';
+      for (const label of ['Changes', 'Checks', 'Conversation']) {
+        const first = round === 0 && label !== 'Conversation' ? ' (first)' : '';
         await measure(`tab ${label}${first}`, () => mouse(tab(label)), selected(label));
         if (label === 'Changes' && round === 0) {
           await wait("window.deepAll('[role=treeitem]').length>10");
           await waitSettled(win.webContents, 'diff-stream');
         }
-        if (label === 'Summary' && round === 0) {
+        if (label === 'Conversation' && round === 0) {
           await wait("document.querySelectorAll('.feedback-entry').length>2");
           await waitSettled(win.webContents, 'feedback-timeline');
         }
@@ -1189,7 +1189,7 @@ void app.whenReady().then(async () => {
     }
 
     // ── Feedback: move through the timeline ──────────────────────
-    await mouse(tab('Summary'));
+    await mouse(tab('Conversation'));
     await wait("document.querySelectorAll('.feedback-entry').length>2");
     const feedbackRows = await js<number>("document.querySelectorAll('.feedback-entry').length");
     assert.ok(feedbackRows < 60, `Feedback with 440 conversations mounts only nearby rows: ${feedbackRows}`);
@@ -1233,7 +1233,7 @@ void app.whenReady().then(async () => {
     // ── Tabs: leave Changes while the 3,000-line file shows, and come back (#352) ──
     const hugeLines = `(${hugeRow}?.querySelector('diffs-container')?.shadowRoot?.querySelectorAll('[data-line]').length??0)>50`;
     for (let i = 0; i < 6; i++) {
-      const label = i % 2 ? 'Summary' : 'Checks';
+      const label = i % 2 ? 'Conversation' : 'Checks';
       await measure('tab away from large diff', () => mouse(tab(label)), `${selected(label)}&&!${hugeRow}.checkVisibility()`);
       await still();
       await measure('tab back to large diff', () => mouse(tab('Changes')), `${selected('Changes')}&&${hugeLines}&&${hugeRow}.checkVisibility()`);

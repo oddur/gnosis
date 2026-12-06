@@ -179,7 +179,7 @@ void app.whenReady().then(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
     })()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     // The PR page declares its predictions when it mounts, and the predictor starts what it allows at once; the
     // navigation's arrival is recorded after that. Once it is recorded, any prediction would have started.

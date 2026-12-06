@@ -124,8 +124,8 @@ void app.whenReady().then(async () => {
       window.electronAPI.createReviewComment=async request=>{window.commentWrites.push(request)};
     })()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR overview')");
-    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR overview').click()");
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')");
+    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR').click()");
     await wait("[...document.querySelectorAll('[role=tab]')].some(e=>e.textContent.startsWith('Changes'))");
     await js(
       "(()=>{const t=[...document.querySelectorAll('[role=tab]')].find(e=>e.textContent.startsWith('Changes'));t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()})()"

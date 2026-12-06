@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Popover } from 'radix-ui';
 import { AlarmClock, Check, ChevronDown, Circle, ExternalLink, Hourglass, SkipForward, VolumeX, type LucideIcon } from 'lucide-react';
-import { TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry, type TriageGroup } from '../lib/triage';
+import { TRIAGE_GROUPS, TRIAGE_GROUP_LABEL, type TallyLine, type TriageEntry, type TriageGroup } from '../lib/triage';
 import type { StepKind, StepOutcome } from '../lib/guided-session';
 
 /**
- * Triage's list (lib/triage.ts): one line per step, grouped Next up, More to do and To decide, then the steps that joined
- * later under New. Each line has its outcome mark, the PR's title, its repository and number, and what kind of step
+ * Triage's list (lib/triage.ts): one line per step, grouped Next up, the buckets (Ready to merge, To reply, To review,
+ * To fix) and To decide, then the steps that joined later under New. Each line has its outcome mark, the PR's title, its repository and number, and what kind of step
  * it is. The selected line is the card beside it (components/GuidedSession.tsx). Lines are not tab stops: the list
  * moves with j and k from the Triage root, and a click selects.
  *
@@ -14,10 +14,9 @@ import type { StepKind, StepOutcome } from '../lib/guided-session';
  * a popover. Its count is the page heading's and the sidebar badge's (`openCount`), never a position among every line.
  */
 export const STRIP_WIDTH = 900;
-const KIND_LABEL: Readonly<Record<StepKind, string>> = { reply: 'Reply', changes: 'Changes', review: 'Review', rereview: 'Re-review', merge: 'Merge', fix: 'Fix', decide: 'Decide' };
+const KIND_LABEL: Readonly<Record<StepKind, string>> = { reply: 'Reply', changes: 'Reply', review: 'Review', rereview: 'Re-review', merge: 'Merge', fix: 'Fix', decide: 'Decide' };
 const MARK: Readonly<Record<StepOutcome, LucideIcon>> = { open: Circle, opened: ExternalLink, done: Check, skipped: SkipForward, snoozed: AlarmClock, muted: VolumeX, parked: Hourglass };
 const SAID: Readonly<Record<StepOutcome, string>> = { open: 'open', opened: 'opened', done: 'moved', skipped: 'skipped', snoozed: 'snoozed', muted: 'muted', parked: 'waiting on checks' };
-const GROUPS: readonly TriageGroup[] = ['next', 'more', 'decide', 'new'];
 
 export interface TriageListProps {
   entries: readonly TriageEntry[];
@@ -36,7 +35,7 @@ export interface TriageListProps {
 function TriageRows({ entries, selected, onSelect, repoLabel, decide, openByGroup }: TriageListProps) {
   return (
     <>
-      {GROUPS.map((group) => {
+      {TRIAGE_GROUPS.map((group) => {
         const rows = entries.filter((entry) => entry.group === group);
         if (!rows.length) return null;
         return (

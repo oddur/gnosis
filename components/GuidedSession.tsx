@@ -33,7 +33,7 @@ export interface GuidedSessionProps {
   outcome: StepOutcome | undefined;
   /** What the step's own write came to, as its card says it once the PR left the list: "Closed #305.", "Merged #301.". */
   note?: string;
-  /** The reader opened the step's PR from Triage (O, D, Summary, Deep review). */
+  /** The reader opened the step's PR from Triage (O, D, Open PR, Deep review). */
   read: boolean;
   /** The step is parked while a slow action runs (a rerun, a branch update). */
   park?: Park;
@@ -144,7 +144,7 @@ const unhandled = (outcome: StepOutcome | undefined) => outcome === undefined ||
  * The card says what the PR is (its summary), what is new since you last looked, and what blocks the merge, each with
  * the action that clears it: reply to the comment waiting on you, approve a small update, merge, rerun, update the
  * branch. The full PR is always one click away. j and k (↑ ↓, and ← → as aliases) move the list and the card
- * follows; Enter takes the primary action; O opens the PR's Summary and D its Changes; S skips, Z snoozes and M
+ * follows; Enter takes the primary action; O opens the PR on Conversation and D on Changes; S skips, Z snoozes and M
  * mutes. After an action the selection moves to the next open step.
  */
 export function GuidedSession(props: GuidedSessionProps) {
@@ -370,8 +370,8 @@ function StepCard(props: GuidedSessionProps & { step: SessionStep; skip: () => v
   // otherwise the step's own action (Merge, Rerun), else the depth Gnosis suggests.
   const openButton = (where: 'summary' | 'review', filled: boolean) => (
     <Button size="sm" variant={filled ? 'default' : 'outline'} data-session-primary={filled || undefined} onClick={() => full(where)}
-      title={where === 'review' ? `Open #${step.member.number} on Changes, for a full read · D` : `Open #${step.member.number} on Summary · O`}>
-      {where === 'review' ? 'Deep review' : 'Summary'}
+      title={where === 'review' ? `Open #${step.member.number} on Changes, for a full read · D` : `Open #${step.member.number} on Conversation · O`}>
+      {where === 'review' ? 'Deep review' : 'Open PR'}
       <kbd>{where === 'review' ? 'D' : 'O'}</kbd>
     </Button>
   );

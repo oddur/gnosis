@@ -430,7 +430,7 @@ void app.whenReady().then(async () => {
     await install();
     sent = await js<number>('window.__inputs');
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='deep.ts')");
   };
@@ -983,8 +983,8 @@ void app.whenReady().then(async () => {
     assert.match(expanded.progress, /^All viewed\s*Mark file viewed$/, 'All ticked, it offers to mark the file');
     assert.equal(await js(`window.q(${JSON.stringify(outline)}).querySelector('.changes-file-actions input[type=checkbox]').checked`), false, 'It does not mark the file by itself');
     // The ticks survive leaving Changes and coming back.
-    await click('Summary');
-    await tabShown('Summary');
+    await click('Conversation');
+    await tabShown('Conversation');
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').length>0");
     await select('outline.ts');

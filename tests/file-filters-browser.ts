@@ -63,7 +63,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-header, .file-filter-hidden')");
   };
@@ -204,7 +204,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack overview');
+    await click('Open stack');
     await click('Changes');
     await wait("document.querySelector('.file-filter-group')?.textContent.includes('PR #120')");
     assert.match(await js<string>("document.querySelector('.file-filter-group').textContent"), /1 file hidden/);
@@ -290,7 +290,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack overview');
+    await click('Open stack');
     await click('Commits');
     await wait("!!document.querySelector('.commit-row')");
     await pop();

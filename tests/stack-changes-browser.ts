@@ -48,8 +48,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('bounded command queue')).click()"
     );
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack overview')");
-    await click('Open stack overview');
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack')");
+    await click('Open stack');
     await wait("!!document.querySelector('.pr-overview-tabs')");
     await click('Changes');
     await wait('window.stackRequests.some(r=>r.background)');

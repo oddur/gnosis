@@ -45,7 +45,9 @@ void app.whenReady().then(async () => {
       prior,
       'Starring selects the menu target without navigating the briefing'
     );
-    assert.equal(await js("document.querySelector('.queue-section-title').textContent.trim()"), 'Starred 1');
+    // Starred first puts it at the top of the one flat list: Group by None has no headings (#690).
+    assert.equal(await js("!!document.querySelector('.queue-item')?.querySelector('[aria-label=\"Actions for PR #152\"]')"), true, 'The starred PR leads the list');
+    assert.equal(await js("document.querySelectorAll('.queue-section-title').length"), 0, 'Group by None shows no headings');
     await capture('queue-pinned');
     await click('Starred');
     await wait("document.querySelectorAll('.queue-item').length===1");
@@ -75,13 +77,13 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length===2");
     await capture('starred-stack');
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Add trace')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait('!!document.querySelector(\'.pr-overview-heading .entry-star-marker\')');
     await capture('pr-header');
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-header, .commit-stream-row, .file-filter-hidden')");
     assert.ok(await js('!!document.querySelector(\'.pr-overview-heading .entry-star-marker\')'));
-    await click('Summary');
+    await click('Conversation');
     await js("window.electronAPI.workbenchStarPrs=async()=>{throw Error('Disk is full')};void 0");
     await click('Unstar PR #152');
     await wait("document.querySelector('.pr-overview-heading [role=alert]')?.textContent.includes('Disk is full')");

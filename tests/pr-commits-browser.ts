@@ -23,8 +23,8 @@ void app.whenReady().then(async () => {
   };
   /** Leaves for Summary and comes back, once Summary has shown: a round trip, not two clicks in one render. */
   const summaryAndBack = async () => {
-    await click('Summary');
-    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.textContent.trim().startsWith('Summary')");
+    await click('Conversation');
+    await wait("document.querySelector('[role=tab]:not(.workspace-tab-select)[data-state=active]')?.textContent.trim().startsWith('Conversation')");
     await click('Commits');
   };
   /** Clicks the first "Viewed & next" in the stream and waits until its file is viewed or gone. False when none is left. */
@@ -71,7 +71,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     assert.equal(await js('window.commitReads.length'), 0);
     const initialThreads = await js<number>('window.threadReads');
@@ -274,8 +274,8 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack overview'&&b.checkVisibility())");
-    await click('Open stack overview');
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open stack'&&b.checkVisibility())");
+    await click('Open stack');
     await wait("[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].some(t=>t.textContent.trim()==='Commits'&&t.checkVisibility())");
     await click('Commits');
     await wait(

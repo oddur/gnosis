@@ -39,11 +39,12 @@ void test('current checks distinguish failure, running, skipped, and no checks',
       check('completed', 'skipped'),
     ]),
   }).rows[0];
-  assert.equal(row.label, '1 check needs attention · 1 running');
-  assert.equal(row.detail, '1 passed · 1 skipped or neutral');
+  // The one checks model (#690): skipped and neutral checks are listed, never counted against the PR.
+  assert.equal(row.label, '1 of 3 passed · 1 failing · 1 running · 1 skipped or neutral');
+  assert.equal(row.detail, '');
   assert.deepEqual(
     row.labelParts?.map((part) => part.tone),
-    ['danger', 'warning']
+    ['muted', 'danger', 'warning', 'muted']
   );
   assert.equal(row.action, 'Inspect check:2');
   assert.equal(row.checkId, 'check:2');
@@ -71,7 +72,7 @@ void test('a newer rollup wins over a passing check list from the previous attem
     signals,
     checks: { ...checks([check('completed', 'success')]), checkedAt: now - 1 },
   });
-  assert.equal(value.rows[0].label, '1 running');
+  assert.equal(value.rows[0].label, '0 of 1 passed · 1 running');
   assert.equal(value.rows[0].tone, 'warning');
 });
 void test('latest approval is attributed to its actual revision without claiming GitHub dismissed it', () => {
@@ -206,7 +207,7 @@ void test('discussion freshness permits the scheduler cadence; stale failures st
   const row = reviewEvidence(member, { now: now + 270_000, checks: checks([check('completed', 'failure')]) }).rows[0];
   assert.equal(row.freshness, 'saved');
   assert.equal(row.tone, 'danger');
-  assert.equal(row.label, '1 check needs attention');
+  assert.equal(row.label, '0 of 1 passed · 1 failing');
 });
 void test('delayed discussion retains its result, source, and retry time without exposing diagnostics in prose', () => {
   const row = reviewEvidence(member, {

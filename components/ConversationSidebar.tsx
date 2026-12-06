@@ -1,10 +1,9 @@
-import { CircleAlert, CircleCheck, Clock3, MessageSquare, Milestone, MinusCircle, Tag, UserRound, Users, type LucideIcon } from 'lucide-react';
+import { ChevronRight, CircleAlert, CircleCheck, Clock3, MessageSquare, Milestone, MinusCircle, Tag, UserRound, Users, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import { BranchBadge, CommitBadge, RepositoryBadge } from './EntityBadge';
 import { GitHubAuthor } from './GitHubAuthor';
 import { PrLabels } from './PrLabels';
-import { Button } from './ui/button';
-import { checkCounts, checkSummary, orderedChecks, type PrChecks } from '../lib/pr-checks';
+import { checkTallyText, checkTallyTone, tallyChecks, tallyRollup, type PrChecks } from '../lib/pr-checks';
 import type { QueueSignals } from '../lib/queue-signals';
 import type { GitHubReviewThreads } from '../lib/review-threads';
 import type { PrStatus } from '../lib/types';
@@ -44,39 +43,24 @@ export function reviewerVerdicts(snapshot: Pick<GitHubReviewThreads, 'feedback'>
 }
 
 /**
- * The checks block's lead: how many passed out of those that count ("52 of 54 passed"), then only the failing checks,
- * each opening Checks at it. Skipped and neutral checks are not counted against the PR. Nothing until the shown
- * head's checks are loaded.
+ * The sidebar's checks: one compact link into the Checks tab, never a summary of its own (#690). Its words are the one
+ * checks model (`checkTallyText`): "1 of 5 passed · 3 failing · 1 running", from the shown head's checks read, else
+ * the status read's rollup, so it says what the header's popover and the Checks tab's badge say. Skipped and neutral
+ * checks are not counted against the PR. Unread, it says so: fail closed, never green.
  */
-function ChecksTally({ member, checks, onCheck }: { member: ReviewMember; checks?: PrChecks; onCheck?: (id: string) => void }) {
-  if (!checks || checks.url !== member.url || checks.headSha !== member.headSha || !checks.checks.length) return null;
-  const counts = checkCounts(checks.checks);
-  const counted = checks.checks.length - counts.skipped;
-  const failing = orderedChecks(checks.checks, 'attention');
-  const extra = [counts.running && `${counts.running} running`, counts.skipped && `${counts.skipped} skipped`].filter(Boolean).join(' · ');
+function ChecksLink({ member, checks, signal, onChecks }: { member: ReviewMember; checks?: PrChecks; signal?: QueueSignals; onChecks: () => void }) {
+  const read = checks?.url === member.url && checks.headSha === member.headSha ? checks : undefined;
+  const rollup = signal?.url === member.url && signal.headSha === member.headSha ? signal.checks : undefined;
+  const tally = read ? tallyChecks(read.checks) : rollup ? tallyRollup(rollup) : undefined;
+  const tone = tally ? checkTallyTone(tally) : 'neutral';
+  const Icon = tone === 'danger' ? CircleAlert : tone === 'warning' ? Clock3 : tone === 'success' ? CircleCheck : MinusCircle;
+  const text = tally ? checkTallyText(tally) : 'Checks not loaded';
   return (
-    <div className="checks-tally" data-checks-tally>
-      {/* Only skipped or neutral checks: nothing passed, so neither green nor a check mark. */}
-      <p className="checks-tally-lead" data-tone={counts.attention ? 'danger' : counts.running ? 'warning' : counted ? 'success' : 'neutral'}>
-        {counts.attention ? <CircleAlert size={13} aria-hidden="true" /> : counts.running ? <Clock3 size={13} aria-hidden="true" /> : counted ? <CircleCheck size={13} aria-hidden="true" /> : <MinusCircle size={13} aria-hidden="true" />}
-        <span>
-          {counted ? `${counts.passed} of ${counted} passed` : 'No checks counted'}
-          {extra && <span className="checks-tally-extra"> · {extra}</span>}
-        </span>
-      </p>
-      {failing.length > 0 && (
-        <ul className="checks-tally-failing" aria-label="Failing checks">
-          {failing.map((check) => (
-            <li key={check.id}>
-              <button type="button" title={`Open ${check.name} in Checks`} onClick={() => onCheck?.(check.id)}>
-                <CircleAlert size={12} aria-hidden="true" />
-                <span>{check.name}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <button type="button" className="checks-link" data-checks-tally data-tone={tone} title="Open the Checks tab" onClick={onChecks}>
+      <Icon size={13} aria-hidden="true" />
+      <span>{text}</span>
+      <ChevronRight size={13} aria-hidden="true" className="checks-link-chevron" />
+    </button>
   );
 }
 
@@ -105,7 +89,6 @@ export function ConversationSidebar({
   snapshot,
   checks,
   onChecks,
-  onCheck,
   signal,
   context,
   files,
@@ -113,8 +96,6 @@ export function ConversationSidebar({
 }: {
   /** The shown head's status read, for how far the branch is behind its base. */
   signal?: QueueSignals;
-  /** Opens Checks at one check. */
-  onCheck?: (id: string) => void;
   /** The changed files by category (components/FileCategories.tsx), after the checks. */
   files?: ReactNode;
   /** Review evidence: check failures and what they block, with About these results. */
@@ -291,11 +272,8 @@ export function ConversationSidebar({
       )}
       <section>
         <h2>Checks</h2>
-        <ChecksTally member={m} checks={checks} onCheck={onCheck} />
-        {evidence ?? <p>{checks ? checkSummary(checks.checks) : 'Checks not loaded'}</p>}
-        <Button variant="link" size="sm" onClick={onChecks}>
-          Open Checks
-        </Button>
+        <ChecksLink member={m} checks={checks} signal={signal} onChecks={onChecks} />
+        {evidence}
       </section>
       {files}
       <section>

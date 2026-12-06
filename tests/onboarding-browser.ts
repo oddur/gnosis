@@ -58,7 +58,7 @@ void app.whenReady().then(async () => {
     await js(
       `(()=>{const i=document.querySelector('[aria-label="Pull request URL"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'https://github.com/klang/engine/pull/120');i.dispatchEvent(new Event('input',{bubbles:true}));})()`
     );
-    await click('Open PR overview');
+    await click('Open this PR');
     await wait("!!document.querySelector('.pr-summary-page')");
     assert.equal(await js('window.generationCalls'), 0);
     assert.equal(await js('window.electronAPI.loadPreferences().then(p=>p.firstRunSeen)'), false);

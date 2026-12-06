@@ -518,7 +518,7 @@ void app.whenReady().then(async () => {
     const step = await js<string>("document.querySelector('[aria-label=\"Next change\"]:not(:disabled)') ? 'Next change' : 'Previous change'");
     await js(`document.querySelector('[aria-label="${step}"]').click()`);
     await wait(
-      "!document.querySelector('.conflict-workspace') && document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Summary'"
+      "!document.querySelector('.conflict-workspace') && document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Conversation'"
     );
     assert.equal(await calls('open'), opens, 'No conflict session is prepared for the other PR');
     assert.equal(await js("[...document.querySelectorAll('.pr-overview-tabs [role=tab]')].some(t=>t.textContent==='Conflicts')"), false);
@@ -3376,7 +3376,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js("!!document.querySelector('.conflict-model-line svg.lucide-bot')"), true, 'AI uses the Bot icon');
     await capture('model-asking');
     // Another PR tab only hides the view: nothing is cancelled, and a proposal that arrives meanwhile is used.
-    await showTab('Summary');
+    await showTab('Conversation');
     assert.equal(await js('window.modelCancels.length'), 0, 'Leaving the tab cancels nothing');
     await answer(0, "{status:'proposal'}");
     await showTab('Conflicts');

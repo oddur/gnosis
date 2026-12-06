@@ -108,7 +108,7 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
   };
   /** Opens a file of the stream from the tree and waits until it has rendered its diff. */
@@ -190,7 +190,7 @@ void app.whenReady().then(async () => {
     await js(threadScript);
     await js(`window.deepAll=(s,r=document)=>r?[...r.querySelectorAll(s),...[...r.querySelectorAll('*')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(s,e.shadowRoot))]:[];void 0`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
 
     // ── Defaults: whitespace and formatting hidden, comments shown ──
@@ -280,7 +280,7 @@ void app.whenReady().then(async () => {
     await wait(`!!document.querySelector('[data-quiet-summary]')`);
     const chip = await js<{ count: string; kinds: string[]; summary: string }>(`({count:document.querySelector('[data-quiet-chip] .quiet-chip-count').textContent,kinds:[...document.querySelectorAll('[data-quiet-kind]')].map(e=>e.dataset.quietKind),summary:document.querySelector('[data-quiet-summary]').textContent})`);
     console.log('Quiet chip:', JSON.stringify(chip));
-    assert.match(chip.count, /^\d+ lines?$/, 'The chip counts the hidden lines');
+    assert.match(chip.count, /^\d+ lines? hidden$/, 'The chip counts the hidden lines');
     assert.ok(chip.kinds.includes('whitespace') && chip.kinds.includes('formatting'), 'The breakdown names whitespace and formatting');
     await capture('quiet-summary', box('.quiet-popover', 6));
     // Comments, from the chip.

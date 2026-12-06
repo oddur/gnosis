@@ -60,7 +60,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("document.querySelector('.changes-code') && document.body.textContent.includes('Git LFS resource')");
     assert.equal(await js('window.lfsCalls.length'), 0);
@@ -98,7 +98,7 @@ void app.whenReady().then(async () => {
     assert.ok(await js("document.body.textContent.includes('GitHub line comments refer to the pointer file')"));
     assert.ok(await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Comment').disabled"));
     await capture('text-dark');
-    await click('Summary');
+    await click('Conversation');
     await wait("![...document.querySelectorAll('.changes-code')].some(e=>e.checkVisibility())");
     await click('Changes');
     // The file shows its downloaded contents again before the count is read: reopening must not download again.

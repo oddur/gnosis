@@ -86,7 +86,7 @@ export interface MenubarState {
 
 export const MENUBAR_GROUP_LIMIT = 5;
 export const MENUBAR_TASK_LIMIT = 5;
-export const MENUBAR_GROUP_LABEL: Readonly<Record<AttentionGroup, string>> = { review: 'To review', fix: 'To fix', ready: 'Ready to merge' };
+export const MENUBAR_GROUP_LABEL: Readonly<Record<AttentionGroup, string>> = { review: 'To review', reply: 'To reply', fix: 'To fix', ready: 'Ready to merge' };
 
 export interface MenubarInput {
   login?: string | null;

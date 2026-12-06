@@ -127,6 +127,59 @@ export function checkSummary(checks: CiCheck[]) {
     .join(' · ');
 }
 
+/**
+ * One checks model for every place a PR's checks are counted (#690): the header's merge-status popover, the Checks
+ * tab's badge, the Conversation sidebar's link and the Checks list. Skipped and neutral checks are listed but never
+ * counted against the PR: "1 of 5 passed" of six checks, one of them neutral. `failing` is every check that needs
+ * attention (failed, timed out, cancelled, errored, action required), which the Checks tab's badge shows.
+ */
+export interface CheckTally {
+  /** Every check reported for the head, as the Checks list shows them. */
+  total: number;
+  /** The checks that count: `total` less skipped and neutral ones. */
+  counted: number;
+  passed: number;
+  failing: number;
+  running: number;
+  /** Skipped or neutral: listed, never counted. */
+  skipped: number;
+}
+/** The tally of a full checks read (the Checks tab's list). */
+export function tallyChecks(checks: readonly CiCheck[]): CheckTally {
+  const counts = checkCounts([...checks]);
+  return { total: checks.length, counted: checks.length - counts.skipped, passed: counts.passed, failing: counts.attention, running: counts.running, skipped: counts.skipped };
+}
+/**
+ * The tally of a status read's rollup (`QueueSignals['checks']`, built by `checkSignals` from the same groups), for a
+ * PR whose checks list is not read yet. Typed by shape, so this module needs nothing from lib/queue-signals.ts.
+ */
+export function tallyRollup(rollup: { passed: number; failed?: number; running?: number; skipped?: number; total: number }): CheckTally {
+  const skipped = rollup.skipped ?? 0;
+  return { total: rollup.total, counted: rollup.total - skipped, passed: rollup.passed, failing: rollup.failed ?? 0, running: rollup.running ?? 0, skipped };
+}
+/**
+ * The tally in words, the same everywhere: "1 of 5 passed · 3 failing · 1 running · 1 skipped or neutral". No checks
+ * reported says so; only skipped or neutral checks pass nothing, so the line never reads as green.
+ */
+export function checkTallyText(tally: CheckTally): string {
+  if (!tally.total) return 'No checks reported';
+  const lead = tally.counted ? `${tally.passed} of ${tally.counted} passed` : 'No checks counted';
+  return [
+    lead,
+    tally.failing ? `${tally.failing} failing` : '',
+    tally.running ? `${tally.running} running` : '',
+    tally.skipped ? `${tally.skipped} skipped or neutral` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+/**
+ * The tally's tone: failing first, then running. Green only when every check that counts passed (fail closed, #690):
+ * a check the tally cannot place, such as a state GitHub added later, leaves it neutral, never green.
+ */
+export const checkTallyTone = (tally: CheckTally): 'danger' | 'warning' | 'success' | 'neutral' =>
+  tally.failing ? 'danger' : tally.running ? 'warning' : tally.counted > 0 && tally.passed === tally.counted ? 'success' : 'neutral';
+
 export function orderedChecks(checks: PrCheck[], filter: CheckFilter) {
   const rank = { attention: 0, running: 1, passed: 2, skipped: 3 };
   return checks

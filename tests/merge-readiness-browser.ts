@@ -53,7 +53,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("/Update required to merge/i.test((document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent ?? '')");
     assert.match(
       await js<string>("document.querySelector('.pr-merge-detail').textContent"),
@@ -66,7 +66,7 @@ void app.whenReady().then(async () => {
     // The header's one chip carries the review decision before the verdict (#690).
     assert.equal(await js("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent"), 'Approved, update required to merge');
     await capture('desktop-update-required');
-    for (const tab of ['Changes', 'Commits', 'Explanation', 'Summary']) {
+    for (const tab of ['Changes', 'Commits', 'Explanation', 'Conversation']) {
       await click(tab);
       await wait(`document.querySelector('[role=tab]:not(.workspace-tab-select)[aria-selected=true]')?.textContent.includes(${JSON.stringify(tab)})`);
       await expectValue("document.querySelector('.pr-heading-meta .merge-readiness-chip > span').textContent", 'Approved, update required to merge');
@@ -224,7 +224,7 @@ void app.whenReady().then(async () => {
     );
     await capture('queue');
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
-    await click('Open stack overview');
+    await click('Open stack');
     await wait("(document.querySelector('.pr-summary-content[data-state=active] .pr-merge-detail') ?? document.querySelector('.pr-heading-meta'))?.textContent.includes('Not ready to merge')");
     await js("document.querySelector('.stack-overview-member[data-pr-url$=\"/121\"] .stack-member-title > button:not(.entity-badge)').click()");
     await wait("!!document.querySelector('.pr-merge-detail')?.textContent.includes('Rebase onto queue-0, or merge queue-0')");

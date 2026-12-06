@@ -1,6 +1,6 @@
 /**
- * Triage: the guided session (#596) as its own page. One list of what needs you now, grouped Next up, More to do and
- * Decide, beside the selected step's card (components/GuidedSession.tsx). Pure: the steps come from
+ * Triage: the guided session (#596) as its own page. One list of what needs you now, grouped Next up, then the rest of
+ * the work by bucket (Ready to merge, To reply, To review, To fix), then To decide, beside the selected step's card (components/GuidedSession.tsx). Pure: the steps come from
  * `sessionSteps(page, { caps: false })`, `now` is an argument, and nothing here reads the clock, storage or the network.
  * lib/triage-store.ts keeps the day on disk and shares it between windows.
  *
@@ -13,7 +13,7 @@
  *   baseline is fixed once Triage was shown today and the first full status read since launch has finished (`settled`):
  *   steps that only appear because their status arrived late are not New.
  * - **Snoozed and muted** steps leave the page. One that comes back the same day (its snooze woke) is open again.
- * - **Open steps** are on the page and not handled: never acted on, or only opened. Those in Next up and More to do are
+ * - **Open steps** are on the page and not handled: never acted on, or only opened. Those in Next up and the buckets are
  *   the sidebar's badge and the page's "N open"; Decide's count is on its own group heading only, as a long backlog
  *   of decisions is a list to work through, not a count of what needs you now.
  */
@@ -151,9 +151,25 @@ export function mergeTriage(day: TriageDay, live: readonly SessionStep[], { sett
   return { ...day, order, fresh, steps, marks, open };
 }
 
-export type TriageGroup = SessionStep['source'] | 'new';
-export const TRIAGE_GROUP_LABEL: Readonly<Record<TriageGroup, string>> = { next: 'Next up', more: 'More to do', decide: 'To decide', new: 'New' };
-const GROUPS: readonly TriageGroup[] = ['next', 'more', 'decide', 'new'];
+/**
+ * Triage's groups, in the buckets every surface names (DESIGN.md, One vocabulary): Next up, then the work Next up had no
+ * room for under its bucket, then To decide, then the steps that joined later.
+ */
+export type TriageGroup = 'next' | 'merge' | 'reply' | 'review' | 'fix' | 'decide' | 'new';
+export const TRIAGE_GROUP_LABEL: Readonly<Record<TriageGroup, string>> = {
+  next: 'Next up',
+  merge: 'Ready to merge',
+  reply: 'To reply',
+  review: 'To review',
+  fix: 'To fix',
+  decide: 'To decide',
+  new: 'New',
+};
+export const TRIAGE_GROUPS: readonly TriageGroup[] = ['next', 'merge', 'reply', 'review', 'fix', 'decide', 'new'];
+/** The bucket a step's kind belongs to: a change request is answered under To reply, as on the Overview. */
+const KIND_GROUP: Readonly<Record<KeptStep['kind'], TriageGroup>> = { merge: 'merge', reply: 'reply', changes: 'reply', review: 'review', rereview: 'review', fix: 'fix', decide: 'decide' };
+/** A kept step's group: its source, with the work Next up had no room for (`more`) under its bucket. */
+export const triageGroup = (kept: Pick<KeptStep, 'source' | 'kind'>): TriageGroup => (kept.source === 'more' ? KIND_GROUP[kept.kind] : kept.source);
 export interface TriageEntry {
   id: string;
   kept: KeptStep;
@@ -166,7 +182,7 @@ export interface TriageEntry {
   fresh: boolean;
   group: TriageGroup;
 }
-/** The list as it shows: Next up, More to do, To decide, then the steps that joined later, each group in joining order. */
+/** The list as it shows: Next up, the buckets, To decide, then the steps that joined later, each group in joining order. */
 export function triageEntries(day: TriageDay, live: ReadonlySet<string>): TriageEntry[] {
   const fresh = new Set(day.fresh);
   const entries = day.order.flatMap((id): TriageEntry[] => {
@@ -175,11 +191,11 @@ export function triageEntries(day: TriageDay, live: ReadonlySet<string>): Triage
     const here = live.has(id);
     const mark = day.marks[id];
     const outcome = shownOutcome(mark, here);
-    return [{ id, kept, live: here, ...(outcome ? { outcome } : {}), open: isOpen(mark, here), fresh: fresh.has(id), group: fresh.has(id) ? 'new' : kept.source }];
+    return [{ id, kept, live: here, ...(outcome ? { outcome } : {}), open: isOpen(mark, here), fresh: fresh.has(id), group: fresh.has(id) ? 'new' : triageGroup(kept) }];
   });
-  return GROUPS.flatMap((group) => entries.filter((entry) => entry.group === group));
+  return TRIAGE_GROUPS.flatMap((group) => entries.filter((entry) => entry.group === group));
 }
-/** The open steps the badge and "N open" count: Next up and More to do, New included, never decisions. */
+/** The open steps the badge and "N open" count: Next up and the buckets, New included, never decisions. */
 export const openCount = (entries: readonly Pick<TriageEntry, 'open' | 'kept'>[]) => entries.filter(counts).length;
 /** Steps handled today: they have an outcome other than only opened. */
 export const doneCount = (entries: readonly Pick<TriageEntry, 'outcome'>[]) => entries.filter((entry) => entry.outcome !== undefined && entry.outcome !== 'opened').length;
@@ -212,8 +228,8 @@ export function selectedEntry(day: Pick<TriageDay, 'selected'>, entries: readonl
   return entries.find((entry) => entry.id === day.selected) ?? entries.find((entry) => entry.open);
 }
 /**
- * The open steps the sidebar's badge counts, straight from the page's steps and the day's marks: Next up and Quick
- * wins not handled. It needs no merged list, so a page that is not on screen can count.
+ * The open steps the sidebar's badge counts, straight from the page's steps and the day's marks: Next up and the
+ * buckets not handled. It needs no merged list, so a page that is not on screen can count.
  */
 export function liveOpenCount(day: Pick<TriageDay, 'marks'>, live: readonly Pick<SessionStep, 'id' | 'source'>[]): number {
   return live.filter((step) => {

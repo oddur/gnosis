@@ -20,7 +20,7 @@ import { stackScopeChoices } from '../lib/stack-workspace';
 import { Button } from './ui/button';
 import { PrChecksView, type CheckFocus } from './PrChecksView';
 import { usePrChecks } from '../lib/use-pr-checks';
-import { checkCounts, checkGroup, checkLabel, type PrChecks } from '../lib/pr-checks';
+import { checkCounts, checkGroup, checkLabel, checkTallyText, tallyChecks, tallyRollup, type PrChecks } from '../lib/pr-checks';
 import { RepositoryBadge, PrBadge } from './EntityBadge';
 import { usePrReadVisit } from '../lib/pr-read-context';
 import { PrActions, isShortcut, shortcutLabel } from './PrActions';
@@ -70,7 +70,7 @@ import { timeAgo } from '../lib/utils';
 import { useQueueSignals } from '../lib/use-queue-signals';
 import { conflictStateFrom } from '../lib/merge-conflicts';
 import { stackMergeStatus } from '../lib/stack-merge-status';
-import { mergeReadiness } from '../lib/merge-readiness';
+import { mergeReadiness, readinessDetails } from '../lib/merge-readiness';
 import { useGitHubAccess } from '../lib/use-github-access';
 import { useWorkflowFiles } from '../lib/use-workflow-files';
 import { ReadinessChip, ReadinessCheckedAt } from './MergeReadiness';
@@ -751,7 +751,7 @@ function PrSummaryContent({
                 title: item.subject.title, navigate: () => { remember(); onTabChange('summary'); },
                 pickerLabel: parentStack ? 'PR in stack' : 'PR or stack', value: item.subject.id, options: parentStack ? stackScopeChoices(parentStack).slice(1) : navigation.choices,
                 select: id => { remember(); if (parentStack) changeScope(id); else navigation.select(id); } },
-              { id: 'tab', workspaceTab: tab, label: tabs.find(t => t.value === tab)?.label ?? 'Summary',
+              { id: 'tab', workspaceTab: tab, label: tabs.find(t => t.value === tab)?.label ?? 'Conversation',
                 pickerLabel: 'Review tab', value: tab, options: tabs,
                 select: value => { remember(); onTabChange(value as typeof tab); } },
             ]} />
@@ -838,11 +838,11 @@ function PrSummaryContent({
           {parentStack ? <Button variant="ghost" size="sm" className="stack-back" aria-label="Back to stack" onClick={() => changeScope(parentStack.id)}><ChevronLeft size={15} aria-hidden="true" /><SubjectIcon kind="stack" />Stack</Button> : null}
           <SearchableSelect label="Review scope" value={item.subject.id} triggerLabel={stacked ? 'Whole stack' : `#${first.number} · ${scopeStack.members.findIndex(m => m.url === first.url) + 1} of ${scopeStack.members.length}`} options={stackScopeChoices(scopeStack)} onValueChange={changeScope} popupBoundary="viewport" popupClassName="stack-scope-popup" />
         </nav>}
-        <Tabs.List className="pr-overview-tabs" aria-label="PR overview">
-          <Tabs.Trigger value="summary"><WorkspaceIcon tab="summary" /><PrTabLabel>Summary</PrTabLabel></Tabs.Trigger>
+        <Tabs.List className="pr-overview-tabs" aria-label="PR tabs">
+          <Tabs.Trigger value="summary"><WorkspaceIcon tab="summary" /><PrTabLabel>Conversation</PrTabLabel></Tabs.Trigger>
           <Tabs.Trigger value="changes" data-tour="changes" {...tabIntentHandlers('changes')}><WorkspaceIcon tab="changes" /><PrTabLabel>Changes</PrTabLabel></Tabs.Trigger>
           <Tabs.Trigger value="commits" {...tabIntentHandlers('commits')}><WorkspaceIcon tab="commits" /><PrTabLabel>Commits</PrTabLabel></Tabs.Trigger>
-          <Tabs.Trigger value="checks" {...tabIntentHandlers('checks')}><WorkspaceIcon tab="checks" /><PrTabLabel>Checks</PrTabLabel>{checkTotals.attention > 0 && <span className="checks-tab-count">{checkTotals.attention}</span>}</Tabs.Trigger>
+          <Tabs.Trigger value="checks" {...tabIntentHandlers('checks')}><WorkspaceIcon tab="checks" /><PrTabLabel>Checks</PrTabLabel>{checkTotals.attention > 0 && <span className="checks-tab-count" title={`${checkTotals.attention} failing`}>{checkTotals.attention}</span>}</Tabs.Trigger>
           <Tabs.Trigger value="explanation" data-tour="explanation"><WorkspaceIcon tab="explanation" /><PrTabLabel>Explanation</PrTabLabel></Tabs.Trigger>
           <Tabs.Trigger value="brief"><WorkspaceIcon tab="brief" /><PrTabLabel>Local notes</PrTabLabel>{brief.comments.length > 0 && <span className="brief-tab-count">{brief.comments.length}</span>}</Tabs.Trigger>
           {conflictsOpen && <Tabs.Trigger value="conflicts"><WorkspaceIcon tab="conflicts" /><PrTabLabel>Conflicts</PrTabLabel></Tabs.Trigger>}
@@ -998,7 +998,7 @@ function PrSummaryContent({
                   files={<FileCategories member={activeMember} onOpenFile={(path) => { setInitialFile({ url: activeMember.url, path }); onTabChange('changes'); }} />}
                   member={activeMember} status={statuses[activeMember.url]} snapshot={values[activeMember.url]} checks={checks.values[activeMember.url]}
                   signal={[...signals, statuses[activeMember.url]?.signals].filter((value): value is QueueSignals => !!value && value.url === activeMember.url && value.headSha === activeMember.headSha).sort((a, b) => b.checkedAt - a.checkedAt)[0]}
-                  onChecks={() => openChecks(activeMember.url)} onCheck={(id) => openChecks(activeMember.url, id)} />
+                  onChecks={() => openChecks(activeMember.url)} />
               )}
             />
           </div>
@@ -1065,9 +1065,13 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
   const readiness = stackStatus?.summary ?? prReadiness;
   const delayed = Object.values(checkErrors).some(Boolean);
   const iso = (time: number) => new Date(time).toISOString();
+  // One checks model (#690): the checks read for this head when Gnosis has them, as the Checks tab lists and badges
+  // them and the sidebar links to them; else the status read's rollup, counted the same way.
+  const read = !stacked && checks[member.url]?.headSha === member.headSha ? checks[member.url] : undefined;
   const rollup = !stacked && signal?.headSha === member.headSha ? signal.checks : undefined;
-  const chip = stackStatus?.blocked ? { ...readiness, label: 'Not ready to merge' } : readiness;
-  const unfinished = (checks[member.url]?.checks ?? []).filter((check) => ['attention', 'running'].includes(checkGroup(check)));
+  const tally = read?.checks.length ? tallyChecks(read.checks) : rollup?.total ? tallyRollup(rollup) : undefined;
+  const chip = stackStatus?.blocked ? { ...readiness, label: 'Not ready to merge' } : { ...readiness, details: stacked ? readiness.details : readinessDetails(readiness, read, member.headSha) };
+  const unfinished = (read?.checks ?? []).filter((check) => ['attention', 'running'].includes(checkGroup(check)));
   // When merge requirements and check results were read at the same time, one freshness note says so.
   const together =
     mergePlan && readiness.checkedAt !== undefined && mergePlan.checksCheckedAt !== undefined &&
@@ -1083,17 +1087,13 @@ function PrStatusLine({ subject, signals, statusSignals, checking, checks, check
     {!stacked && !chipShown && <SubjectReviewStatus subject={subject} signals={signals} checking={checking} now={now} />}
     {chipShown && <ReadinessChip readiness={chip} review={review} reviewStatusShown={stacked} staleLabel={stacked ? 'Status needs refresh' : undefined} open={open} onOpenChange={onOpenChange}>
       {settings && <div className="readiness-popover-settings" ref={settings} />}
-      {rollup && rollup.total > 0 && (
-        <div className="readiness-popover-checks">
-          <p>
-            {rollup.passed} of {rollup.total} checks passed
-            {rollup.running ? ` · ${rollup.running} running` : ''}
-            {rollup.failed ? ` · ${rollup.failed} failed` : ''}
-          </p>
+      {tally && (
+        <div className="readiness-popover-checks" data-checks-tally-text>
+          <p>Checks: {checkTallyText(tally)}</p>
           {unfinished.length > 0 && (
             <ul>
               {unfinished.slice(0, 5).map((check) => (
-                <li key={check.id}><span>{check.name}</span><span>{checkLabel(check)}</span></li>
+                <li key={check.id}><span>{check.name}{check.required === true ? ' (required)' : ''}</span><span>{checkLabel(check)}</span></li>
               ))}
               {unfinished.length > 5 && <li>{unfinished.length - 5} more</li>}
             </ul>
