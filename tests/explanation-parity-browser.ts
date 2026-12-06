@@ -985,6 +985,11 @@ void app.whenReady().then(async () => {
     await js(`document.querySelector(${JSON.stringify(termSection)}).click()`);
     await waitSettled(win.webContents, 'explanation-navigation');
     await wait(`document.querySelector('[aria-label="Explanation section"]').getAttribute('title')===${JSON.stringify('Read the flush, then its import, then the paths')}`);
+    // The overview's foot says what the explanation explains and how it was made, from saved data only.
+    assert.match(
+      await js<string>(`document.querySelector('.explanation-introduction .explanation-provenance')?.textContent??''`),
+      /^Explains head 1f3a9c2 against base 9e8d7c6 · Opus 5\.5 · .*2026/
+    );
     // The overview's glossary lists both terms by name.
     assert.deepEqual(
       await js(`[...document.querySelectorAll('.explanation-introduction .explanation-glossary dt')].map(e=>e.textContent)`),
@@ -1011,7 +1016,7 @@ void app.whenReady().then(async () => {
 
     // ── A small fix in one section (lib/explanation-shape.ts): no separate Change overview ──
     // The section is the first stop: the overview's context follows its prose, and the picker starts at it.
-    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&single-section`);
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary&syntax-scope&explanation-parity&explanation-studio&single-section`);
     await waitForWorkbenchQueue(win.webContents);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()");
     await wait("!!document.querySelector('.briefing-panel')");
@@ -1028,6 +1033,11 @@ void app.whenReady().then(async () => {
     assert.match(single.context, /How to use this explanation/, "The overview's context follows the section's prose");
     assert.equal(single.previous, true, 'Nothing before the only section');
     assert.match(single.picker, /Trim names and double the flush step/, 'The picker starts at the section');
+    // With no overview, the provenance line follows the section's context.
+    assert.match(
+      await js<string>(`document.querySelector('[data-explanation-section="1"] .explanation-single-context .explanation-provenance')?.textContent??''`),
+      /^Explains head 1f3a9c2 against base 9e8d7c6 · Opus 5\.5 · /
+    );
     assert.deepEqual(errors, []);
     if (shots) await sideBySide();
     console.log('Explanation parity checks passed');

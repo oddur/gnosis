@@ -3731,6 +3731,7 @@ async function runBackgroundGeneration(
         : {}),
       generationDurationMs,
       generatedWith: { provider, model },
+      generatedAt: new Date().toISOString(),
       slides: resolvedSlides,
       ...(symbolNotes.length ? { symbolNotes } : {}),
       headSha: prData.headSha,

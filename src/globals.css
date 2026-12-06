@@ -6032,6 +6032,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-details > summary:hover { color:var(--foreground); }
 .explanation-details > summary:focus-visible { outline:2px solid var(--ring);outline-offset:4px; }
 .explanation-details > .slide-prose { margin-top:12px; }
+/* Where an explanation comes from: its revisions, model and time, quiet at the overview's foot. */
+.explanation-provenance { margin-top:20px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+.explanation-provenance code { font-family:var(--font-mono);font-size:1em;color:var(--foreground); }
 /* A small fix in one section has no Change overview (lib/explanation-shape.ts): the overview's context follows its prose. */
 .explanation-single-context { margin-top:24px;padding-top:4px;border-top:1px solid var(--border); }
 /* A moved slice's note on its block (#563), above its code. */

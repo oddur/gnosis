@@ -24,6 +24,7 @@ import type { ReviewGuide, Slide } from '../lib/types';
 import { singleSection } from '../lib/explanation-shape';
 import { normalizeReviewTerms, termMarkdown } from '../lib/explanation-terms';
 import { ExplanationGlossary, TermContext, type TermSource } from './ExplanationTerm';
+import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import { ExplanationSplit } from './ExplanationSplit';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
@@ -194,9 +195,10 @@ export function ExplanationReader({
     return {
       terms: terms ?? {},
       section: (sectionId) => sections.get(sectionId),
-      openSection: (index) => navigateRef.current(index),
+      // One section has nowhere else to go.
+      ...(single ? {} : { openSection: (index: number) => navigateRef.current(index) }),
     };
-  }, [terms, review.slides]);
+  }, [terms, review.slides, single]);
   const summary = useMemo(() => termMarkdown(review.summary, terms), [review.summary, terms]);
   const overviewContext = (
     <>
@@ -319,6 +321,7 @@ export function ExplanationReader({
           <h2>Change overview</h2>
           <Markdown className="reading-prose">{summary}</Markdown>
           {!hasOutline && overviewContext}
+          <ProvenanceLine review={review} />
         </div>
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
             route through the explanation, so the first screen says what comes next and how much is left. The
@@ -370,7 +373,14 @@ export function ExplanationReader({
           narrative={renderSection(s, i + 1)}
           code={renderCode(s, i + 1)}
           tool={inspected === i + 1 ? tool : undefined}
-          after={single ? <div className="explanation-single-context">{overviewContext}</div> : undefined}
+          after={
+            single ? (
+              <div className="explanation-single-context">
+                {overviewContext}
+                <ProvenanceLine review={review} />
+              </div>
+            ) : undefined
+          }
           layout={columnLayout}
           reserve={reserves[i]}
         />
@@ -462,6 +472,47 @@ export function ExplanationReader({
         <ExplanationSplit>{document}</ExplanationSplit>
       </TermContext.Provider>
     </div>
+  );
+}
+/**
+ * "Explains head abc1234 against base def5678 · model · when", from what the explanation saved
+ * (lib/explanation-provenance.ts). An unknown value is left out; with none, there is no line.
+ */
+function ProvenanceLine({ review }: { review: ReviewGuide }) {
+  const provenance = useMemo(() => explanationProvenance(review), [review]);
+  const parts: ReactNode[] = [];
+  if (provenance.head)
+    parts.push(
+      <span key="revision">
+        Explains head <code title={provenance.head}>{shortSha(provenance.head)}</code>
+        {provenance.base && (
+          <>
+            {' '}
+            against base <code title={provenance.base}>{shortSha(provenance.base)}</code>
+          </>
+        )}
+      </span>
+    );
+  else if (provenance.base)
+    parts.push(
+      <span key="revision">
+        Explains changes against base <code title={provenance.base}>{shortSha(provenance.base)}</code>
+      </span>
+    );
+  if (provenance.model) parts.push(<span key="model">{provenance.model}</span>);
+  if (provenance.when) {
+    const date = new Date(provenance.when);
+    parts.push(
+      <time key="when" dateTime={provenance.when} title={date.toLocaleString()}>
+        {date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+      </time>
+    );
+  }
+  if (!parts.length) return null;
+  return (
+    <p className="explanation-provenance">
+      {parts.flatMap((part, index) => (index ? [<span key={`sep-${index}`} aria-hidden="true"> · </span>, part] : [part]))}
+    </p>
   );
 }
 /** Mount code shortly before it is reached; keep it mounted to retain comments and expansion. */

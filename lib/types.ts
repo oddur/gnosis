@@ -306,6 +306,8 @@ export interface ReviewGuide {
    * `explanationOptions`, so this is where its model shows.
    */
   generatedWith?: { provider: Provider; model: ModelId };
+  /** When the explanation was written (ISO), for its provenance line. Absent in older explanations. */
+  generatedAt?: string;
   /**
    * The kind of change the planner chose (lib/explanation-shape.ts). Absent in explanations saved before shapes: they
    * read as "feature". A "small-fix" with one section shows that section alone, without a separate overview.
