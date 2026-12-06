@@ -168,10 +168,10 @@ export function ExplanationPreferencesFields({
             onChange={(event) => onChange({ ...value, focusedSections: event.target.checked })}
           />
           <span>
-            <strong>Focused sections</strong>
+            <strong>Split large changes by section</strong>
             <small>
-              Each section shows only the parts of large changes it explains. Code no section needs is listed
-              separately. Changes still shows every line. Needs parallel review.
+              Each section shows only the part of a large change it explains, and code no section needs is listed on its
+              own. Changes still shows every line. Works when Write sections in parallel is on in Settings.
             </small>
           </span>
         </label>

@@ -106,7 +106,7 @@ void app.whenReady().then(async () => {
     })()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
     await wait("!!document.querySelector('.feedback-entry[data-feedback-id=\"t-1\"]') || !!document.querySelector('.feedback-entry[data-entry-type=description]')");
-    await wait("[...document.querySelectorAll('.pr-overview-tabs [role=tab] .pr-tab-label')].map(t=>t.dataset.label).join()==='Summary,Changes,Commits,Checks,Explanation,Local notes'");
+    await wait("[...document.querySelectorAll('.pr-overview-tabs [role=tab] .pr-tab-label')].map(t=>t.dataset.label).join()==='Conversation,Changes,Commits,Checks,Explanation,Local notes'");
     if (summaryShots) {
       await wait("!!document.querySelector('.conversation-sidebar') && !!document.querySelector('.feedback-entry[data-entry-type=day]')");
       const settle = async (width: number, height: number) => {
@@ -196,8 +196,8 @@ void app.whenReady().then(async () => {
     assert.deepEqual(await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-path')].map(e=>e.textContent)`), ['.cursorrules', '.claude/settings.json']);
     await js(`[...document.querySelectorAll('${CATEGORIES} [data-category=agent] .file-category-file')].find(b=>b.textContent==='.cursorrules').click()`);
     await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Changes' && (()=>{const s=document.querySelector('${ACTIVE} .commit-diff-stream'),r=document.querySelector('${ACTIVE} .commit-stream-row[data-file=".cursorrules"]');if(!s||!r)return false;const a=s.getBoundingClientRect(),b=r.getBoundingClientRect();return b.top<a.bottom&&b.bottom>a.top})()`);
-    await click('Summary');
-    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Summary' && !!document.querySelector('${CATEGORIES}')`);
+    await click('Conversation');
+    await wait(`document.querySelector('${ACTIVE} .pr-overview-tabs [data-state=active]')?.textContent==='Conversation' && !!document.querySelector('${CATEGORIES}')`);
     // The checks block leads with the tally and names only the failing checks; the branch says how far behind its base it is.
     await wait(`!!document.querySelector('${ACTIVE} [data-checks-tally]')`);
     assert.match(await js<string>(`document.querySelector('${ACTIVE} .checks-tally-lead').textContent`), /^\d+ of \d+ passed/);
@@ -222,7 +222,7 @@ void app.whenReady().then(async () => {
     await resize(1280, 800);
     // An old Feedback link opens Conversation at its thread.
     await js(`window.dispatchEvent(new CustomEvent('fixture-deep-link',{detail:{kind:'pr',pr:{host:'github.com',owner:'klang',repo:'engine',number:Number(window.singleUrl.split('/').pop())},tab:'feedback',threadId:'t-1'}}))`);
-    await wait("document.querySelector('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [aria-selected=true]')?.textContent==='Summary' && document.querySelector('.workspace-panel[data-workspace-active=true] .feedback-entry[aria-current=true]')?.dataset.feedbackId==='t-1'");
+    await wait("document.querySelector('.workspace-panel[data-workspace-active=true] .pr-overview-tabs [aria-selected=true]')?.textContent==='Conversation' && document.querySelector('.workspace-panel[data-workspace-active=true] .feedback-entry[aria-current=true]')?.dataset.feedbackId==='t-1'");
     // A stack: its merge plan and PRs above the timeline.
     await click('Review queue');
     await wait("!!document.querySelector('.queue-list')");

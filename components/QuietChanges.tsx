@@ -56,7 +56,7 @@ export function QuietChangesOptions({ filter, onChange }: { filter: NoiseFilter;
 }
 
 /**
- * How much the filter quiets in this view, beside the toolbar's other controls: "Quiet · 312 lines". It opens the
+ * How much the filter quiets in this view, beside the toolbar's other controls: "Quiet changes · 312 lines hidden". It opens the
  * breakdown by kind, how many files are only quiet changes, how far the comparison has got, and the toggles. Off, it
  * says so, and opens the same toggles.
  */
@@ -91,8 +91,9 @@ export function QuietChangesChip({
           aria-label={`Quiet changes: ${title}`}
         >
           <Pilcrow className="size-3.5" aria-hidden="true" />
-          <span className="toolbar-label">Quiet</span>
-          <span className="quiet-chip-count toolbar-label is-secondary">{on ? (hidden ? lines(hidden) : '0') : 'off'}</span>
+          {/* Spelled out (#690): "Quiet changes 312 lines hidden", never a bare "Quiet 0". */}
+          <span className="toolbar-label">Quiet changes</span>
+          <span className="quiet-chip-count toolbar-label is-secondary">{on ? (hidden ? `${lines(hidden)} hidden` : 'none hidden') : 'shown'}</span>
         </Button>
       </Popover.Trigger>
       <Popover.Portal>

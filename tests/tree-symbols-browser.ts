@@ -89,8 +89,8 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await install();
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR overview')");
-    await clickButton('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR')");
+    await clickButton('Open PR');
     await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Changes')");
     await clickButton('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");
@@ -618,8 +618,8 @@ void app.whenReady().then(async () => {
       });
     const target = () => js<{ key?: string; id?: string } | undefined>('window.__review.target()');
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR overview')");
-    await clickButton('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR')");
+    await clickButton('Open PR');
     await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Changes')");
     await clickButton('Changes');
     await wait(`!!window.treeRow(${JSON.stringify(name)})`);
@@ -804,8 +804,8 @@ void app.whenReady().then(async () => {
     await js(linkHelpers);
     await js(diffHelpers);
     await js("[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()");
-    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR overview')");
-    await clickButton('Open PR overview');
+    await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Open PR')");
+    await clickButton('Open PR');
     await wait("[...document.querySelectorAll('button')].some(e=>e.textContent.trim()==='Explanation')");
     await clickButton('Explanation');
     await waitLinks(prose, 5);

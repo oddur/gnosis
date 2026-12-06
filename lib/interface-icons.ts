@@ -17,12 +17,13 @@ export const subjectIcons = {
 };
 
 export const workspaceSections = {
-  // The PR's description, timeline and details on one page. Feedback is part of it (#418).
-  summary: { label: 'Summary', icon: LayoutList },
+  // The PR's description, timeline and details on one page, named for what it shows: never "Summary", which reads as AI
+  // output. Feedback is part of it (#418).
+  summary: { label: 'Conversation', icon: LayoutList },
   changes: { label: 'Changes', icon: FileDiff },
   commits: { label: 'Commits', icon: subjectIcons.commit },
   checks: { label: 'Checks', icon: ListChecks },
-  feedback: { label: 'Summary', icon: LayoutList },
+  feedback: { label: 'Conversation', icon: LayoutList },
   explanation: { label: 'Explanation', icon: BookOpen },
   brief: { label: 'Local notes', icon: NotebookPen },
   // Resolve conflicts (#445 item 8): GitMergeConflict, as every Resolve conflicts… action.

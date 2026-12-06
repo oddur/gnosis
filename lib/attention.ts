@@ -38,18 +38,22 @@ export const ATTENTION_RANK: readonly AttentionKind[] = [
   'ready-to-merge',
   'explanation-ready',
 ];
-export type AttentionGroup = 'review' | 'fix' | 'ready';
-export const ATTENTION_GROUPS: readonly AttentionGroup[] = ['review', 'fix', 'ready'];
+/**
+ * The menu bar's groups, in the bucket names every surface uses (DESIGN.md, One vocabulary): To review, To reply, To fix
+ * and Ready to merge. An explanation that is ready to read is review work, never a merge.
+ */
+export type AttentionGroup = 'review' | 'reply' | 'fix' | 'ready';
+export const ATTENTION_GROUPS: readonly AttentionGroup[] = ['review', 'reply', 'fix', 'ready'];
 export const ATTENTION_GROUP: Readonly<Record<AttentionKind, AttentionGroup>> = {
   'review-requested': 'review',
   'updated-since-review': 'review',
   'changes-requested': 'fix',
   'checks-failed': 'fix',
   conflicts: 'fix',
-  replies: 'fix',
+  replies: 'reply',
   restack: 'fix',
   'ready-to-merge': 'ready',
-  'explanation-ready': 'ready',
+  'explanation-ready': 'review',
 };
 export const ATTENTION_LABEL: Readonly<Record<AttentionKind, string>> = {
   'review-requested': 'Review requested',
@@ -218,8 +222,8 @@ export function attentionItems(input: {
       const kinds = memberKinds(item, member, fresh, input.login, { teamRequests: input.teamRequests });
       const explanation = explanationFor(item, member.url);
       for (const kind of kinds) if (!input.enabled(kind, member.repo)) kinds.delete(kind);
-      // A fix comes before merging.
-      if ([...kinds].some((kind) => ATTENTION_GROUP[kind] === 'fix')) kinds.delete('ready-to-merge');
+      // A fix or a reply comes before merging.
+      if ([...kinds].some((kind) => ATTENTION_GROUP[kind] === 'fix' || ATTENTION_GROUP[kind] === 'reply')) kinds.delete('ready-to-merge');
       if (!kinds.size) continue;
       const ranked = [...kinds].sort(byAttentionRank);
       const saved = !!item.review && (item.review.status ?? 'completed') === 'completed';

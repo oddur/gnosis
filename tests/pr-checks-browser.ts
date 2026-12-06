@@ -63,7 +63,7 @@ void app.whenReady().then(async () => {
       const read=window.electronAPI.getPrChecks;window.electronAPI.getPrChecks=async(input,options)=>{const value=await read(input,options);
         return value&&input.url.endsWith('/151')?{...value,checks:value.checks.filter(c=>c.kind==='check').map(c=>({...c,status:'completed',conclusion:'success'}))}:value};})()`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Reduce allocations')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     await wait("window.graphWarms.length>0 && window.__gnosisPredict.idle()");
     assert.deepEqual(await js("window.graphWarms.map(w=>[w.urls.map(u=>u.split('/').pop()),w.label])"), [[['151'], 'pr-tab:checks']],
@@ -74,7 +74,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("document.querySelector('.review-evidence-summary')?.textContent.includes('3 checks need attention')");
     await capture('summary-light');
     // Simulate details delivered by the backend preload before opening Checks.
@@ -354,7 +354,7 @@ void app.whenReady().then(async () => {
     );
 
     await js(
-      "(()=>{const b=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent==='Summary');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()"
+      "(()=>{const b=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(b=>b.textContent==='Conversation');b.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));b.click()})()"
     );
     await wait("[...window.syncFixture.subscriptions.values()].some(s=>s.kind==='checks' && s.priority==='visible')");
     // Bulk reruns include cancellations, deduplicate workflows, and preserve partial success.

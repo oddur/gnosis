@@ -74,7 +74,7 @@ void app.whenReady().then(async () => {
     await js(
       "document.documentElement.classList.remove('dark');[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-branches .entity-badge-branch')");
     assert.equal(
       await js("document.querySelectorAll('.pr-description .entity-badge').length"),

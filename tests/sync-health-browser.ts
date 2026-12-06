@@ -74,7 +74,7 @@ void app.whenReady().then(async () => {
 
     // ── Open a PR: one refresh request for it. ──
     await js("document.querySelector('.queue-row-main').click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-summary-context')");
     const url = await js<string>("(async()=>{const title=document.querySelector('.pr-overview-heading h1').title;return (await window.electronAPI.workbenchQueue()).items.flatMap(i=>i.subject.members).find(m=>m.title===title).url})()");
     await wait('window.fixtureFocusRefreshes.length===1');
@@ -92,7 +92,7 @@ void app.whenReady().then(async () => {
       await js("window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
       await wait("!!document.querySelector('.queue-list') && !document.querySelector('.pr-summary-context')");
       await js("document.querySelector('.queue-row-main').click()");
-      await click('Open PR overview');
+      await click('Open PR');
       await wait("!!document.querySelector('.pr-summary-context')");
     };
     await reopen();

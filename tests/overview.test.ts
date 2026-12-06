@@ -577,7 +577,7 @@ void test('rows are flagged by their lane limit, Parked merges never, and headin
   assert.equal(fix?.overWeek, 1);
   assert.deepEqual(overviewLaneSummary(fix!), ['2 checks failed', '1 over a week']);
   const merge = result.lanes.find((state) => state.lane === 'merge');
-  assert.deepEqual(overviewLaneSummary(merge!), ['1 parked'], 'parked rows are not counted as over a week');
+  assert.deepEqual(overviewLaneSummary(merge!), ['1 idle or unapproved'], 'parked rows are not counted as over a week');
   assert.deepEqual(overviewLaneSummary(result.lanes.find((state) => state.lane === 'review')!), []);
 });
 
@@ -610,7 +610,7 @@ void test('at real volume, the flag is rare: only outliers carry it', () => {
   assert.equal(after, 17);
   assert.equal(result.lanes.find((state) => state.lane === 'merge')?.rows.filter((row) => row.stale).length, 0);
   assert.deepEqual(overviewLaneSummary(result.lanes.find((state) => state.lane === 'fix')!), ['18 checks failed', '15 over a week']);
-  assert.deepEqual(overviewLaneSummary(result.lanes.find((state) => state.lane === 'merge')!), ['16 parked']);
+  assert.deepEqual(overviewLaneSummary(result.lanes.find((state) => state.lane === 'merge')!), ['16 idle or unapproved']);
 });
 
 void test('a reason most rows share moves to the heading; rows keep only how they differ', () => {

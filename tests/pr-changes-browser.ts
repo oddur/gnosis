@@ -102,7 +102,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     assert.equal(await js('window.manifestReads.length'), 0);
     await js(
@@ -112,7 +112,7 @@ void app.whenReady().then(async () => {
     // thread below comes from the mocked read, not from a later background refresh.
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");
-    await click('Summary');
+    await click('Conversation');
     await wait('window.threadReads>0');
     await click('Changes');
     await wait("!!document.querySelector('.changes-file-tree')");
@@ -351,7 +351,7 @@ void app.whenReady().then(async () => {
       false,
       'Drafts stay private'
     );
-    await click('Summary');
+    await click('Conversation');
     await click('Changes');
     await wait("!!document.querySelector('.changes-pending-comment')");
     await js("window.openFile('worker.ts')");
@@ -448,7 +448,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelector('.changes-chat .chat-conversation')?.textContent.includes('retry boundary')");
     await capture('chat');
     await click('Close chat');
-    await click('Summary');
+    await click('Conversation');
     await click('Changes');
     await wait(
       "document.querySelector('.commit-stream-row[data-active=true] .changes-file-header h2')?.textContent==='src/new.ts'"
@@ -479,7 +479,7 @@ void app.whenReady().then(async () => {
     window.show();
     window.focus();
     await wait("document.visibilityState==='visible'");
-    await click('Summary');
+    await click('Conversation');
     await wait("!document.querySelector('.pr-changes')?.checkVisibility()");
     await click('Changes');
     // The check has answered, its answer is shown, and the stream has come to rest on what it shows.
@@ -510,7 +510,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Introduce a bounded')).click()"
     );
-    await click('Open stack overview');
+    await click('Open stack');
     await click('Changes');
     await wait("document.querySelector('.changes-progress')?.textContent.includes('/ 15')");
     await assertStreamFollowsTree();

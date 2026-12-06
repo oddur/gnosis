@@ -411,15 +411,15 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`[...document.querySelectorAll('${P} .morning-actions button')].every(b=>b.tabIndex===-1)`), true, 'actions and menus are out of the tab order');
     soft(await description(row(`next|review|${url('klang/engine', 321)}`)), 'Review, 25 lines · explanation ready, engine #321, checks passing, waiting 5 days');
     soft(await description(row(`next|answer|${url('klang/engine', 312)}`)), 'Reply, owen: “Could we keep the old loading order behind a flag until…”, engine #312, checks passing, 1 comment, waiting 3 hours');
-    soft(await description(row('others|person:lena')), 'lena, cli, 1 PR · 4 days, checks passing. A reminds lena');
-    soft(await description(row('others|stacks|stack:acme/web#306')), 'Stack Extract the billing form state · web · 2 PRs · #306 waits on review from lena. Collapsed. A reminds lena');
+    soft(await description(row('others|person:lena')), 'lena, cli, 1 PR · 4 days, checks passing. R reminds lena');
+    soft(await description(row('others|stacks|stack:acme/web#306')), 'Stack Extract the billing form state · web · 2 PRs · #306 waits on review from lena. Collapsed. R reminds lena');
     // Enter (or a click) expands a stack to its chain.
     await js(`document.querySelector('${row('others|stacks|stack:acme/web#306')}').focus()`);
     await key('Enter');
     await wait(`!!document.querySelector('${row(`others|stacks|stack:acme/web#306|${url('acme/web', 307)}`)}')`);
     soft(await description(row(`others|stacks|stack:acme/web#306|${url('acme/web', 307)}`)), '#307, waiting, after #306, checks passing, waiting 9 hours');
     soft(await description(row(`others|you|${url('acme/web', 333)}`)), '#333, conflicts, checks passing, waiting 9 hours');
-    soft(await description(row('decide|merge|' + url('klang/engine', 305))), 'No activity, engine #305, checks passing, waiting 8 days. A closes, Z snoozes');
+    soft(await description(row('decide|merge|' + url('klang/engine', 305))), 'No activity, engine #305, checks passing, waiting 8 days. C closes, Z snoozes');
     soft(await js(`document.querySelector('${P} [data-overview-stack="stack:acme/web#306"] .morning-chain').getAttribute('aria-label')`), 'Stack Extract the billing form state · web · 2 PRs · #306 waits on review from lena');
     await js(`document.querySelector('${row('others|stacks|stack:acme/web#306')}').click()`);
     await wait(`!document.querySelector('${P} [data-overview-stack="stack:acme/web#306"] .morning-chain')`);
@@ -518,7 +518,8 @@ void app.whenReady().then(async () => {
 
     step = 'nudge-failure';
     await js('window.fixtureOverview.failNext()');
-    await key('a');
+    // Remind is R, as in Triage: A never reminds or closes (#690).
+    await key('r');
     await wait(`!!document.querySelector('[data-overview-dialog="nudge"] [data-overview-confirm]')`);
     await js(`document.querySelector('[data-overview-dialog="nudge"] [data-overview-confirm]').click()`);
     await wait(`[...document.querySelectorAll('.app-toast')].some(t=>t.textContent.includes('Could not remind lena') && t.textContent.includes('GitHub refused the request. Try again, or ask for the review on GitHub.'))`);
@@ -528,7 +529,7 @@ void app.whenReady().then(async () => {
     step = 'nudge';
     await js(`document.querySelector('${row('others|person:lena')}').focus()`);
     const nudgesBefore = (await writes()).filter((w) => w.kind.startsWith('nudge')).length;
-    await key('a');
+    await key('r');
     await wait(`!!document.querySelector('[data-overview-dialog="nudge"] [data-overview-confirm]')`);
     assert.equal(await js(`document.querySelector('[data-overview-dialog="nudge"] h2')?.textContent`), 'Remind lena?');
     assert.match(await js<string>(`document.querySelector('[data-overview-dialog="nudge"]').textContent`), /request lena’s review again on PR #341/);
@@ -549,7 +550,9 @@ void app.whenReady().then(async () => {
     const decide305 = `decide|merge|${url('klang/engine', 305)}`;
     await js(`document.querySelector('${row(decide305)}').focus()`);
     await wait(`getComputedStyle(document.querySelector('${section('decide')} [data-overview-row-item="${decide305}"] .morning-actions')).opacity === '1'`);
-    await key('a');
+    // Close PR is C, as in Triage; A approves there, so it never closes here.
+    assert.equal(await js(`document.querySelector('${section('decide')} [data-overview-row-item="${decide305}"] [data-quick-action]')?.getAttribute('aria-keyshortcuts')`), 'C');
+    await key('c');
     await wait(`!!document.querySelector('[data-overview-dialog="close"] [data-overview-confirm]:not([disabled])')`);
     assert.equal(await js(`document.querySelector('[data-overview-dialog="close"] h2').textContent`), 'Close #305?');
     assert.match(await js<string>(`document.querySelector('[data-overview-dialog="close"]').textContent`), /You can reopen it on GitHub later/);
@@ -577,7 +580,7 @@ void app.whenReady().then(async () => {
     step = 'open-row';
     const tabs = await tabCount();
     await js(`document.querySelector('${row(`next|answer|${url('klang/engine', 312)}`)}').click()`);
-    await wait(`${activeSection}.startsWith('Summary')`, 400);
+    await wait(`${activeSection}.startsWith('Conversation')`, 400);
     assert.equal(await tabCount(), tabs + 1);
     await firstTab();
 

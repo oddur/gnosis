@@ -5,7 +5,7 @@ import { QUEUE_GROUP_BY, QUEUE_GROUP_BY_LABEL, type QueueGroupBy } from '../lib/
 
 const HINT: Readonly<Record<QueueGroupBy, string>> = {
   none: 'One list, in sort order.',
-  action: 'Answer, Review, Merge, Fix, Waiting on others, Parked, then Other, as on the Overview.',
+  action: 'To reply, To review, Ready to merge, To fix, Waiting on others, then the rest.',
   repository: 'Repositories in alphabetical order.',
 };
 

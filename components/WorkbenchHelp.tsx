@@ -3,6 +3,20 @@ import { Popover } from 'radix-ui';
 import { CircleHelp, X } from 'lucide-react';
 import { isMac } from '../lib/platform';
 
+/**
+ * The buckets every surface names (DESIGN.md, One vocabulary): the Overview, Triage, the queue's views and Group by
+ * Action, and the menu bar. Each bucket's row action is its verb: Review (Re-review), Reply, Fix, Merge, Decide.
+ */
+const buckets = [
+  ['Next up', 'A short list of what to do first, taken from the buckets below.'],
+  ['To review', 'PRs you were asked to review. Row action: Review, or Re-review when the PR changed since your review.'],
+  ['To reply', 'Your PRs with requested changes or comments waiting on your answer. Row action: Reply.'],
+  ['To fix', 'Your PRs with failing checks, merge conflicts, or a base to move onto. Row action: Fix.'],
+  ['Ready to merge', 'Approved PRs that GitHub lets you merge now. Row action: Merge.'],
+  ['Waiting on others', 'Your PRs that wait on a reviewer or on checks. Row action: Remind.'],
+  ['To decide', 'PRs that are failing, never approved, or idle for over a week. Decide whether to keep, snooze or close each one.'],
+] as const;
+
 const terms = [
   [
     'Review queue',
@@ -17,16 +31,24 @@ const terms = [
     'A named set of queue filters, such as your review requests or one author’s recent PRs. Save a view from the filter bar and switch in the sidebar. Views are stored on this computer and share cached GitHub data. Switching views does not refresh GitHub. “Filters changed” means your current filters differ from the saved version; choose Save changes or Restore saved filters.',
   ],
   [
-    'PR overview',
-    'The author’s description, labels, checks, and review status. You can read it before generating anything with AI. A stack overview lets you switch between its PRs.',
+    'Briefing',
+    'Short and automatic: a few lines of AI output on what a PR or stack changes and where to look. Briefings run in the background within a daily limit.',
   ],
   [
-    'AI briefing',
-    'A short AI summary of a PR or stack: what changes, which systems it affects, and where to focus. Automatic briefings use your selected AI tool, within a daily limit.',
+    'Explanation',
+    'Detailed and on demand: an AI walkthrough in sections, each beside its code. You generate one from the Explanation tab. It never submits a review to GitHub.',
   ],
   [
-    'AI explanation',
-    'An AI walkthrough organized into topics, with explanations beside the relevant code changes. Starting one does not submit a review to GitHub.',
+    'Conversation',
+    'A PR’s first tab: the author’s description, the comments and reviews in order, and the PR’s details. It is written by people, not by AI.',
+  ],
+  [
+    'Changed since explanation',
+    'A queue view: PRs whose code or stack changed after their explanation was generated.',
+  ],
+  [
+    'Quiet changes',
+    'Changes that keep the code’s meaning: whitespace, formatting, comments and imports. Changes can hide them; Quiet changes in its toolbar says how many lines are hidden.',
   ],
   [
     'Explanation ready',
@@ -45,7 +67,6 @@ const terms = [
     'Daily briefing limit',
     'The number of automatic briefing attempts allowed each day, including retries. AI explanations do not use this allowance.',
   ],
-  ['Other', 'PRs and stacks that are not in To review or Changed since explanation.'],
   ['Topic', 'One part of an AI explanation. Topics follow the explanation of the change, rather than the file order.'],
   [
     'Interactive explanation',
@@ -57,7 +78,7 @@ const terms = [
   ],
   [
     'Saved review',
-    'A generated walkthrough stored on this computer. Reopen it to continue; check whether it includes the latest changes.',
+    'An explanation stored on this computer. Reopen it to continue; check whether it includes the latest changes.',
   ],
   [
     'Source PR',
@@ -201,6 +222,15 @@ export function WorkbenchHelp({
               a tab to move it or close other tabs. You can also drag tabs to reorder them.
             </p>
           </details>
+          <h3>What needs you</h3>
+          <dl className="workbench-buckets" data-help-buckets>
+            {buckets.map(([term, definition]) => (
+              <div key={term}>
+                <dt>{term}</dt>
+                <dd>{definition}</dd>
+              </div>
+            ))}
+          </dl>
           <h3>Terms you’ll see</h3>
           <div className="workbench-glossary">
             {terms.map(([term, definition]) => (
@@ -214,8 +244,8 @@ export function WorkbenchHelp({
             <summary>Queue filters and keyboard shortcuts</summary>
             <p>
               <strong>To review</strong> shows PRs you were asked to review. If PR content or stack membership
-              changed since a saved AI explanation, they appear under <strong>Changed since explanation</strong> instead.
-              <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each section.
+              changed since its explanation, they appear under <strong>Changed since explanation</strong> instead.
+              <strong> Stacks</strong> shows PRs that build on each other. Other filters still apply to each view.
             </p>
             <p>
               All PR filters must match the same open PR. A matching PR keeps its whole stack visible, including merged
@@ -233,9 +263,14 @@ export function WorkbenchHelp({
             </p>
             <p>
               In the queue: <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>j</kbd>/<kbd>k</kbd> select a change; <kbd>Enter</kbd>{' '}
-              opens the PR overview or a ready AI explanation; <kbd>/</kbd> searches. Double-click a change to read its
-              author description. In the PR overview, <kbd>j</kbd>/<kbd>k</kbd> move through your filtered queue and
-              <kbd>Esc</kbd> returns to it. Generate an AI explanation for a walkthrough alongside the code.
+              opens the PR or its ready explanation; <kbd>/</kbd> searches. Double-click a change to read its author
+              description. In a PR, <kbd>j</kbd>/<kbd>k</kbd> move through your filtered queue and <kbd>Esc</kbd>
+              returns to it. Generate an explanation for a walkthrough alongside the code.
+            </p>
+            <p>
+              On the Overview and in Triage, <kbd>R</kbd> reminds a reviewer, <kbd>C</kbd> closes a PR after you
+              confirm, and <kbd>Z</kbd> snoozes. <kbd>A</kbd> runs the row’s action on the Overview and approves in
+              Triage; it never closes or reminds.
             </p>
             <p>
               <kbd>{isMac() ? '⌘\\' : 'Ctrl+\\'}</kbd> shows or hides the queue sidebar.

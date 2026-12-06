@@ -32,7 +32,7 @@
  * text, with their icon or colour from Settings › Repositories, named once per group when the group has one repository.
  *
  * Each section is a labelled region with one roving tab stop: Tab moves between sections, j/k and the arrows move
- * within one, Enter opens (or expands a group), A runs the row's action and Z snoozes. Rows describe themselves to
+ * within one, Enter opens (or expands a group), A runs the row's action, R reminds, C closes a PR and Z snoozes. Rows describe themselves to
  * assistive technology, and count changes are announced once by a polite live region. Rows are memoized on what they
  * show, so a sync tick that changes nothing renders nothing, and a moved row gets its focus back without scrolling.
  */
@@ -683,18 +683,22 @@ export function OverviewPage(props: OverviewPageProps) {
   useEffect(() => () => window.clearTimeout(marked.current.timer), []);
   const reveal = useCallback((urls: readonly string[], place: AlsoPlace) => showRows(urls, { place }), [showRows]);
   const activeRow = () => document.activeElement?.closest<HTMLElement>('[data-overview-row-item]')?.dataset.overviewRowItem;
+  /** The focused row's action whose shortcut is `letter`; false (not handled) when the row has none. */
+  const rowAction = (event: KeyboardEvent, letter: 'A' | 'R' | 'C') => {
+    const id = activeRow();
+    if (!id || event.repeat) return false;
+    const button = root.current?.querySelector<HTMLElement>(`[data-overview-row-item="${CSS.escape(id)}"] [data-quick-action][aria-keyshortcuts="${letter}"]`);
+    if (!button) return false;
+    button.click();
+  };
   useKeyboardShortcuts(
     {
       j: () => move(1),
       k: () => move(-1),
-      // The row's one action: Merge, Re-review, Reply, Review, Nudge or Close PR.
-      a: (event) => {
-        const id = activeRow();
-        if (!id || event.repeat) return false;
-        const button = root.current?.querySelector<HTMLElement>(`[data-overview-row-item="${CSS.escape(id)}"] [data-quick-action]`);
-        if (!button) return false;
-        button.click();
-      },
+      // The row's one action: Merge, Re-review, Reply, Review, Fix or Rerun. Remind is R and Close PR is C, as in Triage.
+      a: (event) => rowAction(event, 'A'),
+      r: (event) => rowAction(event, 'R'),
+      c: (event) => rowAction(event, 'C'),
       z: (event) => {
         const id = activeRow();
         if (!id || event.repeat || !authenticated) return false;
@@ -1091,7 +1095,8 @@ export function OverviewPage(props: OverviewPageProps) {
       )}
       <p className="sr-only" id="overview-keyboard-help">
         <kbd>Tab</kbd> moves between sections · <kbd>j</kbd> <kbd>k</kbd> or arrows move within a section · <kbd>Enter</kbd> opens or expands ·{' '}
-        <kbd>a</kbd> runs the row's action · <kbd>z</kbd> snoozes · <kbd>Shift</kbd>+<kbd>F10</kbd> opens its menu
+        <kbd>a</kbd> runs the row's action · <kbd>r</kbd> reminds · <kbd>c</kbd> closes a PR · <kbd>z</kbd> snoozes ·{' '}
+        <kbd>Shift</kbd>+<kbd>F10</kbd> opens its menu
       </p>
       <NudgeDialog
         group={nudging}
@@ -1633,9 +1638,14 @@ function Words({ text }: { text: string }) {
   return <>{text.split(/(\s+)/).map((part, i) => (i === 0 || part.length > 24 || !part.trim() ? part : <span key={i} className="morning-word">{part}</span>))}</>;
 }
 
-/** Out of the tab order: Tab moves between sections, and A runs the focused row's action. */
+/**
+ * Out of the tab order: Tab moves between sections, and A runs the focused row's action. A letter means one thing in
+ * Overview and Triage alike: Remind is R and Close PR is C, as in Triage, so A never closes or reminds.
+ */
 const SHORTCUT = { 'data-quick-action': true, 'aria-keyshortcuts': 'A', tabIndex: -1 };
-const NEXT_ACTION: Readonly<Record<NextItem['kind'], string>> = { merge: 'Merge', rereview: 'Re-review', reply: 'Reply', changes: 'Open', review: 'Review', fix: 'Open' };
+const REMIND_SHORTCUT = { 'data-quick-action': true, 'aria-keyshortcuts': 'R', tabIndex: -1 };
+const CLOSE_SHORTCUT = { 'data-quick-action': true, 'aria-keyshortcuts': 'C', tabIndex: -1 };
+const NEXT_ACTION: Readonly<Record<NextItem['kind'], string>> = { merge: 'Merge', rereview: 'Re-review', reply: 'Reply', changes: 'Reply', review: 'Review', fix: 'Fix' };
 /**
  * The action column's width, on every row: hidden copies of the widest actions, under the row's own action. One is the
  * longest button label, the other a chain line's widest link to another section ("↓ To decide", `AlsoLink`).
@@ -1881,7 +1891,7 @@ const GroupRows = memo(
       nudged ? (
         <span className="morning-done">Reminded</span>
       ) : (
-        <Button size="xs" variant="outline" {...SHORTCUT} title={`Remind ${group.nudge.reviewer} to review… · A`} onClick={() => actions.nudge(group)}>
+        <Button size="xs" variant="outline" {...REMIND_SHORTCUT} title={`Remind ${group.nudge.reviewer} to review… · R`} onClick={() => actions.nudge(group)}>
           <NudgeIcon size={13} aria-hidden="true" />
           Remind
         </Button>
@@ -1909,7 +1919,7 @@ const GroupRows = memo(
           check={group.check}
           quick={quick}
           expanded={view.disclosure ? view.expanded : undefined}
-          description={`${spoken}${view.disclosure ? `. ${view.expanded ? 'Expanded' : 'Collapsed'}` : ''}${group.nudge && !nudged ? `. A reminds ${group.nudge.reviewer}` : ''}`}
+          description={`${spoken}${view.disclosure ? `. ${view.expanded ? 'Expanded' : 'Collapsed'}` : ''}${group.nudge && !nudged ? `. R reminds ${group.nudge.reviewer}` : ''}`}
           onActivate={() => (view.disclosure ? actions.toggle(id) : first && actions.open(first.row, first.target))}
         />
         {view.lines.map((line) => {
@@ -2000,7 +2010,7 @@ function StackChain({ id, stack, now, open, tabStop, nudged, actions, qualify }:
     nudged ? (
       <span className="morning-done">Reminded</span>
     ) : (
-      <Button size="xs" variant="outline" {...SHORTCUT} title={`Remind ${step.reviewer} to review #${step.member.number}… · A`}
+      <Button size="xs" variant="outline" {...REMIND_SHORTCUT} title={`Remind ${step.reviewer} to review #${step.member.number}… · R`}
         onClick={() => actions.nudge({ key: `nudge:${stack.key}`, kind: 'person', label: step.reviewer ?? '', detail: '', rows: [], urls: [], repos: [], lines: [], oldest: 0, nudge: { reviewer: step.reviewer ?? '', members: [step.member] } })}>
         <NudgeIcon size={13} aria-hidden="true" />
         Remind
@@ -2017,7 +2027,7 @@ function StackChain({ id, stack, now, open, tabStop, nudged, actions, qualify }:
       <PrStateIcon pr={member} size={14} decorative />
     </span>
   );
-  const what = step.action === 'merge' ? `A merges #${step.member.number}` : step.action === 'review' ? 'A opens the review' : step.action === 'nudge' && !nudged ? `A reminds ${step.reviewer}` : `A opens #${step.member.number}`;
+  const what = step.action === 'merge' ? `A merges #${step.member.number}` : step.action === 'review' ? 'A opens the review' : step.action === 'nudge' && !nudged ? `R reminds ${step.reviewer}` : `A opens #${step.member.number}`;
   return (
     <li className={`morning-stack depth-1${expanded ? ' is-expanded' : ''}`} data-overview-stack={stack.key}>
       <RowShell
@@ -2086,7 +2096,7 @@ const DecisionRow = memo(
         icon={<PrIcon member={member} />}
         quick={
           <>
-            <Button size="xs" variant="outline" {...SHORTCUT} title="Close this PR… · A" onClick={() => actions.close(member)}>
+            <Button size="xs" variant="outline" {...CLOSE_SHORTCUT} title="Close this PR… · C" onClick={() => actions.close(member)}>
               <CloseIcon size={13} aria-hidden="true" />
               Close PR
             </Button>
@@ -2094,7 +2104,7 @@ const DecisionRow = memo(
         }
         menu={prMenu(item.id, row, actions, unread([member]), member, [member], prTarget(member.url) ?? row.target)}
         menuLabel={`PR #${member.number}`}
-        description={`${item.label}${item.conflicts ? ', conflicts' : ''}, ${label(member.repo)} #${member.number}, ${item.check.spoken}, ${extrasSpoken(item.comments, waited)}. A closes, Z snoozes`}
+        description={`${item.label}${item.conflicts ? ', conflicts' : ''}, ${label(member.repo)} #${member.number}, ${item.check.spoken}, ${extrasSpoken(item.comments, waited)}. C closes, Z snoozes`}
         onActivate={() => actions.open(row)}
       />
     );
@@ -2122,7 +2132,7 @@ function StarredQuick({ line, item, actions, reveal = false }: { line: StarredLi
     const key = starredNudgeKey(line);
     if (nudged.has(key)) return <span className="morning-done">Reminded</span>;
     return (
-      <Button size="xs" variant={reveal ? 'ghost' : 'outline'} {...SHORTCUT} {...(reveal ? { 'data-reveal': true } : {})} title={`Remind ${reviewer} to review #${member.number}… · A`}
+      <Button size="xs" variant={reveal ? 'ghost' : 'outline'} {...REMIND_SHORTCUT} {...(reveal ? { 'data-reveal': true } : {})} title={`Remind ${reviewer} to review #${member.number}… · R`}
         onClick={() => actions.nudge({ key, kind: 'person', label: reviewer, detail: '', rows: [], urls: [], repos: [], lines: [], oldest: 0, nudge: { reviewer, members: [member] } })}>
         <NudgeIcon size={13} aria-hidden="true" />
         Remind

@@ -115,11 +115,11 @@ void app.whenReady().then(async () => {
 
     // 3. Open a PR, then restart: the last open PR is restored from saved state before the snapshot arrives.
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-description')");
     // Its Changes were read once, so main's cache has them for the next launch. Back to Summary, which is restored.
     await timeTo(changesReady, "window.openTab('Changes')");
-    await timeTo("!!document.querySelector('.pr-description')", "window.openTab('Summary')");
+    await timeTo("!!document.querySelector('.pr-description')", "window.openTab('Conversation')");
     // Restart once the reads for this PR have answered and the open tab is saved.
     await wait('window.__gnosisPredict.idle()', 400).catch(() => {});
     await waitSettled(win.webContents, 'review-state');
@@ -139,7 +139,7 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.pr-description')");
 
     // 4. Feedback opens on its saved discussion while GitHub is slow.
-    const feedback = await timeTo("document.body.innerText.includes('Saved discussion for this PR.')", "window.openTab('Summary')");
+    const feedback = await timeTo("document.body.innerText.includes('Saved discussion for this PR.')", "window.openTab('Conversation')");
     metrics.feedbackSavedCopy = feedback;
     check(feedback.ms >= 0 && !feedback.loading.length, 'Feedback shows its saved discussion with no loading state');
 
@@ -208,7 +208,7 @@ void app.whenReady().then(async () => {
 
     // 7. Switching to a prepared PR from the queue shows its summary and Changes at once.
     await js(`${row(hoverTitle)}.querySelector('.queue-row-main').click()`);
-    const open = await timeTo("!!document.querySelector('.pr-description')", "[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Open PR overview').click()");
+    const open = await timeTo("!!document.querySelector('.pr-description')", "[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Open PR').click()");
     metrics.openHoveredPr = open;
     check(open.ms >= 0 && withinPerf('instant-views open hovered PR', open.ms, SWITCH_BUDGET_MS) && !open.loading.length, 'A hovered PR opens with no loading state');
     const changes = await timeTo(changesReady, "window.openTab('Changes')");

@@ -86,7 +86,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
   };
   /** Opens a file of the stream from the tree and waits until it has rendered its diff. */
@@ -423,7 +423,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     // Summary has shown, and the page's background preparation has started and then finished: a view that tracks moves
     // would have mounted by now. Nothing waits on time.
     await wait("!!document.querySelector('.pr-description')");

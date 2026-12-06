@@ -576,14 +576,14 @@ void app.whenReady().then(async () => {
     await js(
       "void (window.electronAPI.checkCliInstalled = () => Promise.resolve({installed:true,resolvedPath:'/fixture/claude'}))"
     );
-    await click('Open PR');
+    await click('Open PR by URL');
     await wait('!!document.querySelector(\'[aria-label="Pull request URL"]\')');
     await js(`(() => {
       const input = document.querySelector('[aria-label="Pull request URL"]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'https://github.com/klang/engine/pull/120');
       input.dispatchEvent(new Event('input', {bubbles:true}));
     })()`);
-    await click('Open PR overview');
+    await click('Open this PR');
     await wait("!!document.querySelector('.pr-summary-page')");
     await js("(()=>{const tab=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(tab => tab.textContent === 'Explanation');tab.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));tab.click()})()");
     await wait("!!document.querySelector('.explanation-empty')");

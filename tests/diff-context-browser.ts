@@ -44,7 +44,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(e=>e.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await click('Changes');
     await wait("window.deepAll('[role=treeitem]').some(e=>e.getAttribute('aria-label')==='worker.ts')");
     await js("window.deepAll('[role=treeitem]').find(e=>e.getAttribute('aria-label')==='worker.ts').click()");
@@ -58,7 +58,7 @@ void app.whenReady().then(async () => {
     await wait('window.contextCount()===6');
     await setContext(5);
     await wait('window.contextCount()===6');
-    await click('Summary');
+    await click('Conversation');
     await click('Changes');
     await wait('window.contextCount()===6');
     assert.deepEqual(await js('window.fileReads.filter(p=>p.endsWith("worker.ts"))'), [], 'More context reads neither side');

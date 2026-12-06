@@ -60,7 +60,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.queue-item').length===7");
     assert.ok(await js('!!document.querySelector(\'[aria-label="Actions for PR #152"]\')'));
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Add trace')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-overview-heading')");
     await menu('Actions for PR #152', 'Mute PR');
     await wait(

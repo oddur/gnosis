@@ -40,7 +40,7 @@ Gnosis follows the order I review in: decide what needs me, understand the chang
 ### Inspect
 
 - **Changes with code intelligence.** The file tree can show the functions and classes each file changes, and <kbd>v</kbd> walks you through the PR one symbol at a time. Breadcrumbs show where you are in the code, **Show whole function** expands a hunk to its function, moved code is found and counted once, and **Quiet** hides changes that only touch whitespace, formatting, comments or imports. [Code intelligence](https://gnosis.to/docs/code-intelligence/)
-- **Summary, Commits and Checks.** The Summary tab has the PR description and one timeline of pushes, reviews and comments. Commits shows each commit's diff, and Checks shows CI runs with their logs. [Reviewing a PR](https://gnosis.to/docs/reviewing-a-pr/)
+- **Conversation, Commits and Checks.** The Conversation tab has the PR description and one timeline of pushes, reviews and comments. Commits shows each commit's diff, and Checks shows CI runs with their logs. [Reviewing a PR](https://gnosis.to/docs/reviewing-a-pr/)
 - **Open in your editor** (beta). Open a PR file at a line in VS Code, Cursor, Zed, a JetBrains IDE or a custom command, from a linked local clone.
 
 <picture>

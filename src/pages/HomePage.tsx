@@ -1723,7 +1723,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
           {
             id: 'context:review',
             icon: workspaceSections.explanation.icon,
-            label: `Generate AI review · ${commandItem.subject.title}`,
+            label: `Generate explanation… · ${commandItem.subject.title}`,
             group: 'Uses your selected model · tracked in Activity',
             perform: async () => {
               await start(
@@ -2551,7 +2551,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} />
               </button>
               <Button size="sm" onClick={() => setShowUrl((v) => !v)}>
-                Open PR <ArrowRight size={14} />
+                Open PR by URL <ArrowRight size={14} />
               </Button>
             </div>
           </div>
@@ -2574,7 +2574,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 />
               </label>
               <Button size="sm" disabled={openingPr || !url.trim()} type="submit">
-                {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open PR overview'}
+                {openingPr ? <LoadingIndicator>Opening…</LoadingIndicator> : 'Open this PR'}
               </Button>
               <button
                 type="button"
@@ -2896,7 +2896,7 @@ export function HomePage({ onAccount, navigationRestoration, homeDefault, onNavi
                 </div>
                 <div className="briefing-actions">
                     <Button size="sm" onClick={() => activate(selectedItem)}>
-                    {selectedItem.subject.kind === 'stack' ? 'Open stack overview' : 'Open PR overview'}
+                    {selectedItem.subject.kind === 'stack' ? 'Open stack' : 'Open PR'}
                     <ArrowRight size={14} />
                   </Button>
                     {selectedItem.review?.status === 'completed' && (

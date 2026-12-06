@@ -36,7 +36,7 @@ void app.whenReady().then(async () => {
   // Milliseconds from the click to the first frame that shows the PR page.
   const openOverview = () => js<number>(`new Promise(resolve => {
     const started = performance.now();
-    [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR overview').click();
+    [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR').click();
     // timing-ok: measure (the first frame that shows the PR page)
     const check = () => document.querySelector('.pr-summary-page') ? resolve(Math.round(performance.now() - started)) : requestAnimationFrame(check);
     check();
@@ -220,7 +220,7 @@ void app.whenReady().then(async () => {
     const onScreen = `(()=>{const list=document.querySelector('.queue-list').getBoundingClientRect();return Object.fromEntries([...document.querySelectorAll('[data-queue-id]')].map(r=>[r.dataset.queueId,r.getBoundingClientRect()]).filter(([,b])=>b.bottom>list.top&&b.top<list.bottom).map(([id,b])=>[id,Math.round(b.top-list.top)]))})()`;
     await js(`window.keptRow=document.querySelector('[data-queue-id="synthetic-525"] .queue-row-main');window.keptRows=${onScreen};window.resetCounts();`);
     const secondOpen = await openOverview();
-    console.log('Open PR overview to PR page (ms):', JSON.stringify({ cold: coldOpen, second: secondOpen }));
+    console.log('Open PR to PR page (ms):', JSON.stringify({ cold: coldOpen, second: secondOpen }));
     await js("document.querySelector('.pr-summary-page button').click()");
     await wait("!document.querySelector('.pr-summary-page')&&!!document.querySelector('.queue-list')?.checkVisibility()");
     // Settled: any read returning started has landed in the counts, and the rows are drawn where they will stay.
@@ -252,7 +252,7 @@ void app.whenReady().then(async () => {
     await js('window.__countRenders=false;window.electronAPI.workbenchQueue=window.originalQueue;document.querySelector(\'.queue-toolbar button[aria-label]\').click()');
     await wait(`!document.querySelector('[data-queue-id^="synthetic-"]')&&!!document.querySelector('.queue-row-main')`);
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
-    await click('Open PR overview');
+    await click('Open PR');
     await wait("!!document.querySelector('.pr-summary-page')");
     const tab = (name: string) =>
       js(`(()=>{const t=[...document.querySelectorAll('[role=tab]:not(.workspace-tab-select)')].find(t=>t.textContent.trim().startsWith(${JSON.stringify(name)}));t.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));t.click()})()`);

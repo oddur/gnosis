@@ -60,7 +60,7 @@ void app.whenReady().then(async () => {
     await js(
       "[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()"
     );
-    await click('Open PR overview');
+    await click('Open PR');
     await wait('!!document.querySelector(\'[aria-label="Review location"]\')');
     const rootLabel = () => js<string>("document.querySelector('[data-slot=breadcrumb-list] button').textContent");
     assert.equal(await rootLabel(), 'Review queue');
@@ -168,7 +168,7 @@ void app.whenReady().then(async () => {
     );
     await wait("document.querySelectorAll('.queue-item').length===1");
     await js("document.querySelector('.queue-row-main').click()");
-    await click('Open stack overview');
+    await click('Open stack');
     await waitForValue(win.webContents, "document.querySelector('[data-slot=breadcrumb-list] button')?.textContent", 'Stacks');
     await click('Stacks');
     await wait("!!document.querySelector('.queue-row-main')");

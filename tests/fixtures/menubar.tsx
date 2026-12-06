@@ -23,7 +23,7 @@ const row = (id: string, extra: Partial<MenubarRow> & Pick<MenubarRow, 'title' |
   labels: extra.kinds.slice(0, 2).map((kind) => ATTENTION_LABEL[kind]),
   ...extra,
 });
-// Like the user's queue: one 9-PR stack with several rows under To review and To fix, long titles, many items.
+// Like the user's queue: one 9-PR stack with several rows under To review and To fix, a reply, long titles, many items.
 const agents = { stackId: 'stack-agents', stackSize: 9, author: 'ivaremilsson' };
 const economy = { stackId: 'stack-economy', stackSize: 4, own: true };
 const groups: MenubarState['groups'] = [
@@ -40,9 +40,15 @@ const groups: MenubarState['groups'] = [
     ],
   },
   {
+    group: 'reply',
+    label: 'To reply',
+    count: 1,
+    rows: [row('pr36120', { title: 'chore: bump the protocol buffers toolchain and regenerate the client bindings', kinds: ['replies'], own: true })],
+  },
+  {
     group: 'fix',
     label: 'To fix',
-    count: 9,
+    count: 8,
     rows: [
       row('pr36160', { title: 'fix: refuse a long-running command when the sandbox is already busy', kinds: ['changes-requested'], own: true, isNew: true, isDraft: true }),
       row('pr36144', {
@@ -53,7 +59,6 @@ const groups: MenubarState['groups'] = [
       }),
       row('pr36175', { title: 'feat: add the market and create_settlement tools to the economy server', kinds: ['checks-failed'], ...economy }),
       row('pr36176', { title: 'feat: add the trade route planner', kinds: ['conflicts'], ...economy }),
-      row('pr36120', { title: 'chore: bump the protocol buffers toolchain and regenerate the client bindings', kinds: ['replies'], own: true }),
     ],
   },
   {

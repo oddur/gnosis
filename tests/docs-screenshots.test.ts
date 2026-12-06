@@ -31,10 +31,10 @@ void test('parseStep reads each kind of step', () => {
     target: { kind: 'selector', selector: '.queue-filter-toggle' },
     raw: 'click .queue-filter-toggle',
   });
-  assert.deepEqual(parseStep('click text:Open PR overview'), {
+  assert.deepEqual(parseStep('click text:Open PR'), {
     type: 'click',
-    target: { kind: 'text', text: 'Open PR overview' },
-    raw: 'click text:Open PR overview',
+    target: { kind: 'text', text: 'Open PR' },
+    raw: 'click text:Open PR',
   });
   assert.deepEqual(parseStep('dblclick text:Introduce').type, 'dblclick');
   assert.deepEqual(parseStep('pointerdown .workspace-menu-trigger').type, 'pointerdown');

@@ -2279,6 +2279,11 @@ button.diff-gap-since::after { content:''; position:absolute; inset:-4px -2px; }
 .workbench-help-steps { list-style:decimal; padding-left:20px; margin:12px 0; }
 .workbench-help-steps li+li { margin-top:8px; }
 .workbench-glossary details { border-top:1px solid var(--border); padding:8px 0; }
+/* What needs you: the buckets and their verbs, always open, one hairline per bucket (DESIGN.md, One vocabulary). */
+.workbench-buckets { margin:0; }
+.workbench-buckets > div { border-top:1px solid var(--border); padding:6px 0; }
+.workbench-buckets dt { font-weight:600; }
+.workbench-buckets dd { margin:2px 0 0; color:var(--muted-foreground); }
 .workbench-help summary { cursor:pointer; font-weight:600; }
 .workbench-help summary:hover { color:var(--ring); }
 .workbench-help details p { margin:8px 0 4px; color:var(--muted-foreground); }
