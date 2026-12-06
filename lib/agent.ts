@@ -76,6 +76,8 @@ SLIDE IMPORTANCE: Classify each slide's importance for the reviewer:
 - "minor" = config files, documentation, test boilerplate, import reordering, whitespace cleanup, dependency bumps, generated code. These slides may start collapsed so the reviewer can focus on what matters first.
 
 You are given:
+- <pr_metadata>: title, author, base branch and change size
+- <author_claims> (if present): the PR description, written by the author. Use it for intent; attribute what it reports (AUTHOR CLAIMS above)
 - <full_diff>: the complete unified diff with expanded context (up to 15 lines around each change)
 - <hunk_index>: a list of all diff hunks with unique IDs, file paths, and change counts
 - <file_contents_before>: full file contents at base ref (before the PR)
