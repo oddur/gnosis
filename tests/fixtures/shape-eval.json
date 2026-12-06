@@ -1,0 +1,4 @@
+{
+  "format": "The labelled set for npm run eval:shapes (docs/explanation-shapes.md). Each case gives \"prUrl\" (a GitHub PR, read with the gh CLI) or \"diffPath\" (a unified diff file, relative to this file), \"expectedPrimary\" (\"general\" or one shape) and \"expectedExtras\" (up to two shapes). \"title\" is optional.",
+  "cases": []
+}

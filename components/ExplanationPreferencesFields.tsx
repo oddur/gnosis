@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import {
   EXPLANATION_STYLES,
   NOISE_LEVELS,
@@ -11,6 +11,8 @@ import {
 import { PROVIDERS } from '../lib/models';
 import { effortLabels } from '../lib/effort';
 import { ModelEffortSelect } from './ModelEffortSelect';
+import { SearchableSelect } from './SearchableSelect';
+import { SHAPE_CHOICES, type ShapeChoice } from '../lib/explanation-shape';
 
 export function ExplanationPreferencesFields({
   value,
@@ -19,7 +21,13 @@ export function ExplanationPreferencesFields({
   focusedSections = false,
   reviewModel,
   modelDefault = false,
+  shape,
 }: {
+  /**
+   * The Shape choice (lib/explanation-shape.ts), for one explanation: Detect (undefined), General or a shape. Only
+   * Generate explanation shows it; repository settings never remember it.
+   */
+  shape?: { value?: ShapeChoice; onChange: (value: ShapeChoice | undefined) => void; id?: string; note?: ReactNode };
   value: ExplanationPreferences;
   onChange: (value: ExplanationPreferences) => void;
   extensions?: boolean;
@@ -61,6 +69,27 @@ export function ExplanationPreferencesFields({
           </label>
         ))}
       </fieldset>
+      {shape && (
+        <div className="explanation-shape-setting">
+          <span id={`${id}-shape`} className="explanation-shape-label">
+            Shape
+          </span>
+          <SearchableSelect
+            id={shape.id}
+            label="Explanation shape"
+            describedBy={`${id}-shape-description`}
+            className="explanation-shape-select"
+            value={shape.value ?? 'detect'}
+            options={SHAPE_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))}
+            onValueChange={(next) => shape.onChange(next === 'detect' ? undefined : (next as ShapeChoice))}
+          />
+          <small id={`${id}-shape-description`} className="explanation-shape-description">
+            {SHAPE_CHOICES.find((choice) => choice.value === (shape.value ?? 'detect'))?.description} For this
+            explanation only.
+          </small>
+          {shape.note}
+        </div>
+      )}
       {value.style === 'custom' && (
         <label className="explanation-custom-label" htmlFor={`${id}-instructions`}>
           Custom instructions

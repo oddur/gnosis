@@ -1,3 +1,4 @@
+import type { ExplanationSetupFocus } from './ExplanationSetupDialog';
 import { Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, FolderGit2, GitBranch, RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
@@ -55,7 +56,9 @@ import { useMovesPrefetch, type SyntaxFile } from '../lib/use-syntax-contents';
 export type LocalExplainRequest = (
   subject: ReviewSubject,
   localWork: NonNullable<GenerateReviewRequest['localWork']>,
-  previousReviewId?: string
+  previousReviewId?: string,
+  /** Opens the dialog with this option focused: "Change" on the shape line. */
+  focus?: ExplanationSetupFocus
 ) => Promise<boolean>;
 /** How often an open worktree checks whether its changes on disk moved, while the window is visible. */
 const DISK_CHECK_MS = 60_000;
@@ -399,7 +402,7 @@ export function LocalWorkspace({
     if (next === 'explanation') setExplanationVisited(true);
     if (next === 'commits') setCommitsVisited(true);
   }
-  function explain(previousReviewId?: string) {
+  function explain(previousReviewId?: string, focus?: ExplanationSetupFocus) {
     const subject = explanationSubject;
     if (!subject || !onExplain) return;
     // Update keeps the sections whose code did not change; a first explanation (or a retry of one) writes them all.
@@ -407,7 +410,8 @@ export function LocalWorkspace({
     void onExplain(
       subject,
       { repo: target.repo, path: target.path, base, ...(update ? { update: true } : {}) },
-      update ? completedId : undefined
+      update ? completedId : undefined,
+      focus
     );
   }
   const heading = useRef<HTMLHeadingElement>(null);

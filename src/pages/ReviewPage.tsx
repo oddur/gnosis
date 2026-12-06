@@ -98,7 +98,8 @@ interface Props {
   onBack: () => void;
   /** Opens a queue destination in this workspace; the title bar uses it for home, setup and account actions. */
   onNavigateHome?: (target: Extract<SearchDestination, { kind: 'home' }>) => void;
-  onReReview: (prUrl: string, previousReviewId?: string) => void;
+  /** Regenerate: opens the explanation's options. `focus`: the option to focus, as "Change" on the shape line does. */
+  onReReview: (prUrl: string, previousReviewId?: string, focus?: import('../../components/ExplanationSetupDialog').ExplanationSetupFocus) => void;
   regenerating?: boolean;
   /** While reading a draft: reveals the build's progress rows. */
   onShowDraftProgress?: () => void;
@@ -1255,6 +1256,7 @@ function ReviewPageContent({
             onOpenChanges={onOpenChanges}
             onOpenChangesFile={onOpenChangesFile}
             onReview={isLocal ? undefined : () => setShowSubmitDialog(true)}
+            onChangeShape={review.draft || regenerating ? undefined : () => onReReview(review.prUrl, review.reviewId, 'shape')}
             renderSection={(slide, index) =>
               slide.draftStatus ? (
                 <DraftTopic slide={slide} onShowProgress={onShowDraftProgress} />
