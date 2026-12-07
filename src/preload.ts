@@ -211,6 +211,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('commit-comparison', selection, background),
   renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest): Promise<MarkdownReview> =>
     ipcRenderer.invoke('markdown-review', request),
+  /** Schema diff for a PR's Postgres migrations (src/schema-diff-service.ts). */
+  schemaReport: (request: import('../lib/schema-diff').SchemaReportRequest): Promise<import('../lib/schema-diff').SchemaReport> =>
+    ipcRenderer.invoke('schema-report', request),
   getStackChanges: (subject: ReviewSubject, refresh = false, options?: InspectionLoadOptions): Promise<PrChanges> =>
     ipcRenderer.invoke('stack-changes', subject, refresh, options),
   getPrChanges: (url: string, refresh = false, options?: InspectionLoadOptions): Promise<PrChanges> =>

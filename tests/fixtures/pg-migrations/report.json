@@ -1,0 +1,649 @@
+{
+  "files": [
+    {
+      "path": "services/wallet/migrations/Ledger/2026-10-05-00001-SealRanges.sql",
+      "status": "added",
+      "summary": [
+        "Adds columns `sealed_at`, `range_id` to `wallet.entry`",
+        "Sets `wallet.entry.note` type to `varchar(100)`",
+        "Drops column `legacy_ref` from `wallet.entry`",
+        "Renames `wallet.entry.amount` to `amount_minor`",
+        "Adds index `entry_unsealed_idx` on `wallet.entry` (CONCURRENTLY)",
+        "Adds check `entry_account_currency_check` on `wallet.entry` (NOT VALID)",
+        "Adds value 'reversal' to enum `wallet.entry_kind`",
+        "Creates table `wallet.seal` (4 columns)",
+        "Adds index `seal_entry_idx` on `wallet.seal`",
+        "Drops table `wallet.legacy_balance`"
+      ],
+      "risks": [
+        {
+          "rule": "alter-column-type",
+          "severity": "warning",
+          "message": "Narrows `wallet.entry.note` from `varchar(200)` to `varchar(100)`: fails if a value doesn't fit.",
+          "line": 4,
+          "table": "wallet.entry"
+        },
+        {
+          "rule": "alter-column-type",
+          "severity": "warning",
+          "message": "Changes `wallet.entry.note` from `varchar(200)` to `varchar(100)`: rewrites `wallet.entry` under an exclusive lock.",
+          "line": 4,
+          "table": "wallet.entry"
+        },
+        {
+          "rule": "drop-column",
+          "severity": "warning",
+          "message": "Drops `wallet.entry.legacy_ref`: its data is lost.",
+          "line": 5,
+          "table": "wallet.entry"
+        },
+        {
+          "rule": "rename",
+          "severity": "warning",
+          "message": "Renames `wallet.entry.amount` to `amount_minor`: code that still uses the old name breaks.",
+          "line": 6,
+          "table": "wallet.entry"
+        },
+        {
+          "rule": "drop-table",
+          "severity": "warning",
+          "message": "Drops `wallet.legacy_balance`: its data is lost.",
+          "line": 23,
+          "table": "wallet.legacy_balance"
+        }
+      ],
+      "tables": [
+        {
+          "key": "wallet.entry",
+          "schema": "wallet",
+          "name": "entry",
+          "change": "changed",
+          "known": "full",
+          "columns": [
+            {
+              "kind": "column",
+              "name": "id",
+              "type": "bigint",
+              "notNull": true,
+              "default": "nextval('entry_id_seq')",
+              "primaryKey": true,
+              "change": "same"
+            },
+            {
+              "kind": "column",
+              "name": "account_id",
+              "type": "bigint",
+              "notNull": true,
+              "references": {
+                "table": "wallet.account",
+                "columns": [
+                  "id"
+                ]
+              },
+              "change": "same"
+            },
+            {
+              "kind": "column",
+              "name": "kind",
+              "type": "wallet.entry_kind",
+              "notNull": true,
+              "change": "same"
+            },
+            {
+              "kind": "column",
+              "name": "amount_minor",
+              "type": "numeric(12, 2)",
+              "notNull": true,
+              "line": 6,
+              "change": "renamed",
+              "previousName": "amount"
+            },
+            {
+              "kind": "column",
+              "name": "note",
+              "type": "varchar(100)",
+              "notNull": false,
+              "line": 4,
+              "change": "changed",
+              "fields": [
+                {
+                  "field": "type",
+                  "before": "varchar(200)",
+                  "after": "varchar(100)"
+                }
+              ]
+            },
+            {
+              "kind": "column",
+              "name": "created_at",
+              "type": "timestamptz",
+              "notNull": true,
+              "default": "now()",
+              "change": "same"
+            },
+            {
+              "kind": "column",
+              "name": "legacy_ref",
+              "type": "text",
+              "notNull": false,
+              "line": 5,
+              "change": "removed"
+            },
+            {
+              "kind": "column",
+              "name": "sealed_at",
+              "type": "timestamptz",
+              "notNull": false,
+              "line": 2,
+              "change": "added"
+            },
+            {
+              "kind": "column",
+              "name": "range_id",
+              "type": "bigint",
+              "notNull": false,
+              "line": 3,
+              "change": "added"
+            }
+          ],
+          "objects": [
+            {
+              "kind": "primary",
+              "name": "entry_pkey",
+              "label": "PRIMARY KEY (id)",
+              "change": "same"
+            },
+            {
+              "kind": "foreign",
+              "name": "entry_account_id_fkey",
+              "label": "(account_id) → wallet.account (id)",
+              "references": "wallet.account",
+              "change": "same"
+            },
+            {
+              "kind": "index",
+              "name": "entry_account_idx",
+              "label": "(account_id)",
+              "change": "same"
+            },
+            {
+              "kind": "check",
+              "name": "entry_account_currency_check",
+              "label": "CHECK (amount_minor <> 0)",
+              "flags": [
+                "NOT VALID"
+              ],
+              "change": "added",
+              "line": 10
+            },
+            {
+              "kind": "index",
+              "name": "entry_unsealed_idx",
+              "label": "(created_at) WHERE sealed_at IS NULL",
+              "flags": [
+                "CONCURRENTLY"
+              ],
+              "change": "added",
+              "line": 8
+            }
+          ],
+          "line": 2
+        },
+        {
+          "key": "wallet.legacy_balance",
+          "schema": "wallet",
+          "name": "legacy_balance",
+          "change": "removed",
+          "known": "full",
+          "columns": [
+            {
+              "kind": "column",
+              "name": "account_id",
+              "type": "bigint",
+              "notNull": true,
+              "primaryKey": true,
+              "references": {
+                "table": "wallet.account",
+                "columns": [
+                  "id"
+                ]
+              },
+              "change": "removed"
+            },
+            {
+              "kind": "column",
+              "name": "balance",
+              "type": "numeric(14, 2)",
+              "notNull": true,
+              "change": "removed"
+            }
+          ],
+          "objects": [
+            {
+              "kind": "primary",
+              "name": "legacy_balance_pkey",
+              "label": "PRIMARY KEY (account_id)",
+              "change": "removed"
+            },
+            {
+              "kind": "foreign",
+              "name": "legacy_balance_account_id_fkey",
+              "label": "(account_id) → wallet.account (id)",
+              "references": "wallet.account",
+              "change": "removed"
+            }
+          ],
+          "line": 23
+        },
+        {
+          "key": "wallet.seal",
+          "schema": "wallet",
+          "name": "seal",
+          "change": "added",
+          "known": "full",
+          "columns": [
+            {
+              "kind": "column",
+              "name": "id",
+              "type": "bigint",
+              "notNull": true,
+              "identity": "always",
+              "primaryKey": true,
+              "line": 15,
+              "change": "added"
+            },
+            {
+              "kind": "column",
+              "name": "entry_id",
+              "type": "bigint",
+              "notNull": true,
+              "references": {
+                "table": "wallet.entry",
+                "columns": [
+                  "id"
+                ]
+              },
+              "line": 15,
+              "change": "added"
+            },
+            {
+              "kind": "column",
+              "name": "sealed_by",
+              "type": "uuid",
+              "notNull": true,
+              "line": 15,
+              "change": "added"
+            },
+            {
+              "kind": "column",
+              "name": "sealed_at",
+              "type": "timestamptz",
+              "notNull": true,
+              "default": "now()",
+              "line": 15,
+              "change": "added"
+            }
+          ],
+          "objects": [
+            {
+              "kind": "primary",
+              "name": "seal_pkey",
+              "label": "PRIMARY KEY (id)",
+              "change": "added",
+              "line": 15
+            },
+            {
+              "kind": "foreign",
+              "name": "seal_entry_id_fkey",
+              "label": "(entry_id) → wallet.entry (id)",
+              "references": "wallet.entry",
+              "change": "added",
+              "line": 15
+            },
+            {
+              "kind": "index",
+              "name": "seal_entry_idx",
+              "label": "(entry_id)",
+              "change": "added",
+              "line": 21
+            }
+          ],
+          "line": 15
+        }
+      ],
+      "context": [
+        {
+          "key": "wallet.account",
+          "schema": "wallet",
+          "name": "account",
+          "columns": [
+            {
+              "name": "id",
+              "type": "bigint"
+            }
+          ],
+          "role": "referenced"
+        }
+      ],
+      "edges": [
+        {
+          "from": "wallet.entry",
+          "fromColumns": [
+            "account_id"
+          ],
+          "to": "wallet.account",
+          "toColumns": [
+            "id"
+          ],
+          "change": "same",
+          "name": "entry_account_id_fkey"
+        },
+        {
+          "from": "wallet.seal",
+          "fromColumns": [
+            "entry_id"
+          ],
+          "to": "wallet.entry",
+          "toColumns": [
+            "id"
+          ],
+          "change": "added",
+          "name": "seal_entry_id_fkey"
+        },
+        {
+          "from": "wallet.legacy_balance",
+          "fromColumns": [
+            "account_id"
+          ],
+          "to": "wallet.account",
+          "toColumns": [
+            "id"
+          ],
+          "change": "removed",
+          "name": "legacy_balance_account_id_fkey"
+        }
+      ],
+      "enums": [
+        {
+          "key": "wallet.entry_kind",
+          "change": "changed",
+          "values": [
+            {
+              "value": "credit",
+              "change": "same"
+            },
+            {
+              "value": "debit",
+              "change": "same"
+            },
+            {
+              "value": "reversal",
+              "change": "added"
+            }
+          ],
+          "line": 13
+        }
+      ],
+      "operations": [
+        {
+          "kind": "procedure",
+          "label": "wallet.seal_ranges(p_sealed integer)",
+          "line": 25
+        },
+        {
+          "kind": "update",
+          "label": "wallet.entry",
+          "target": "wallet.entry",
+          "line": 31
+        },
+        {
+          "kind": "update",
+          "label": "wallet.entry",
+          "target": "wallet.entry",
+          "line": 32
+        },
+        {
+          "kind": "do",
+          "label": "DO block",
+          "line": 34
+        }
+      ],
+      "notes": [],
+      "parseErrors": [],
+      "reader": "postgres",
+      "dialect": {
+        "dialect": "postgres",
+        "confidence": "high",
+        "signals": [
+          "postgres: `$$` body",
+          "postgres: `SERIAL`",
+          "postgres: `CONCURRENTLY`",
+          "postgres: `CREATE EXTENSION`",
+          "postgres: `plpgsql`",
+          "postgres: `timestamptz`/`jsonb`",
+          "postgres: `GENERATED … AS IDENTITY`",
+          "postgres: `CREATE TYPE … AS ENUM`",
+          "postgres: `PARTITION OF`"
+        ]
+      }
+    },
+    {
+      "path": "services/shop/db/migrations/20261005_order_totals.sql",
+      "status": "added",
+      "summary": [
+        "Adds column `total_cents` to `orders`",
+        "Sets `orders.note` type to `VARCHAR(100)`, nullable",
+        "Drops column `status` from `orders`",
+        "Adds index `orders_total_idx` on `orders`"
+      ],
+      "risks": [
+        {
+          "rule": "add-column-not-null",
+          "severity": "warning",
+          "message": "Adds `orders.total_cents` NOT NULL with no default: fails if `orders` has rows.",
+          "line": 2,
+          "table": "orders"
+        },
+        {
+          "rule": "alter-column-type",
+          "severity": "warning",
+          "message": "Narrows `orders.note` from `VARCHAR(500)` to `VARCHAR(100)`: fails if a value doesn't fit.",
+          "line": 3,
+          "table": "orders"
+        },
+        {
+          "rule": "engine-note",
+          "severity": "note",
+          "message": "MODIFY COLUMN that shortens a VARCHAR copies the whole table in MySQL (ALGORITHM=COPY).",
+          "line": 3,
+          "source": "engine"
+        },
+        {
+          "rule": "drop-column",
+          "severity": "warning",
+          "message": "Drops `orders.status`: its data is lost.",
+          "line": 4,
+          "table": "orders"
+        },
+        {
+          "rule": "unbatched-update",
+          "severity": "warning",
+          "message": "Updates every row of `orders` in one statement: long locks and bloat on a big table. Batch it.",
+          "line": 6,
+          "table": "orders"
+        }
+      ],
+      "tables": [
+        {
+          "key": "orders",
+          "schema": "",
+          "name": "orders",
+          "change": "changed",
+          "known": "full",
+          "columns": [
+            {
+              "kind": "column",
+              "name": "id",
+              "type": "BIGINT UNSIGNED",
+              "notNull": true,
+              "primaryKey": true,
+              "change": "same"
+            },
+            {
+              "kind": "column",
+              "name": "customer_id",
+              "type": "BIGINT UNSIGNED",
+              "notNull": true,
+              "references": {
+                "table": "customers",
+                "columns": [
+                  "id"
+                ]
+              },
+              "change": "same"
+            },
+            {
+              "kind": "column",
+              "name": "note",
+              "type": "VARCHAR(100)",
+              "notNull": false,
+              "line": 3,
+              "change": "changed",
+              "fields": [
+                {
+                  "field": "type",
+                  "before": "VARCHAR(500)",
+                  "after": "VARCHAR(100)"
+                }
+              ]
+            },
+            {
+              "kind": "column",
+              "name": "status",
+              "type": "VARCHAR(32)",
+              "notNull": true,
+              "default": "'new'",
+              "line": 4,
+              "change": "removed"
+            },
+            {
+              "kind": "column",
+              "name": "total_cents",
+              "type": "INT",
+              "notNull": true,
+              "line": 2,
+              "change": "added"
+            }
+          ],
+          "objects": [
+            {
+              "kind": "primary",
+              "name": "orders_pkey",
+              "label": "PRIMARY KEY (id)",
+              "change": "same"
+            },
+            {
+              "kind": "foreign",
+              "name": "orders_customer_fk",
+              "label": "(customer_id) → customers (id)",
+              "references": "customers",
+              "change": "same"
+            },
+            {
+              "kind": "index",
+              "name": "orders_total_idx",
+              "label": "(total_cents)",
+              "change": "added",
+              "line": 5
+            }
+          ],
+          "line": 2
+        }
+      ],
+      "context": [
+        {
+          "key": "customers",
+          "schema": "",
+          "name": "customers",
+          "columns": [
+            {
+              "name": "id",
+              "type": "BIGINT UNSIGNED"
+            }
+          ],
+          "role": "referenced"
+        }
+      ],
+      "edges": [
+        {
+          "from": "orders",
+          "fromColumns": [
+            "customer_id"
+          ],
+          "to": "customers",
+          "toColumns": [
+            "id"
+          ],
+          "change": "same",
+          "name": "orders_customer_fk"
+        }
+      ],
+      "enums": [],
+      "operations": [
+        {
+          "kind": "update",
+          "label": "orders",
+          "target": "orders",
+          "line": 6
+        }
+      ],
+      "notes": [],
+      "parseErrors": [],
+      "unverified": [
+        {
+          "line": 2,
+          "reason": "`discount_cents` is not in lines 2–2"
+        },
+        {
+          "line": 1,
+          "reason": "an engine note that cites no statement"
+        }
+      ],
+      "reader": "model",
+      "dialect": {
+        "dialect": "mysql",
+        "confidence": "high",
+        "signals": [
+          "mysql: backtick names",
+          "mysql: `ENGINE=`",
+          "mysql: `AUTO_INCREMENT`",
+          "mysql: `UNSIGNED`",
+          "mysql: `CHARSET`/`COLLATE=`"
+        ]
+      }
+    },
+    {
+      "path": "services/billing/migrations/V12__add_invoice_due.sql",
+      "status": "added",
+      "unsupported": "Schema view needs an AI provider for this database.",
+      "dialect": {
+        "dialect": "sqlserver",
+        "confidence": "high",
+        "signals": [
+          "sqlserver: `[bracket]` names",
+          "sqlserver: `GO` batches"
+        ]
+      },
+      "summary": [],
+      "risks": [],
+      "tables": [],
+      "context": [],
+      "edges": [],
+      "enums": [],
+      "operations": [],
+      "notes": [],
+      "parseErrors": [],
+      "retryable": true
+    }
+  ]
+}

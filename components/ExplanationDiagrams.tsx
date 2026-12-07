@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, Maximize2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -120,11 +120,16 @@ export interface DiagramStackProps {
   onShowCode?: (link: DiagramLink) => void;
   /** Opens a link elsewhere in the PR in Changes. */
   onOpenInChanges?: (link: DiagramLink) => void;
+  /**
+   * The section's schema diff (components/SchemaDiffCards.tsx), first in the stack: drawn by code from its migrations,
+   * never by the diagram pipeline. The stack shows for it alone.
+   */
+  schema?: ReactNode;
 }
 
 type PlacedIntent = DiagramIntent & { placeId: string; key: string };
 
-export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges }: DiagramStackProps) {
+export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCode, onOpenInChanges, schema }: DiagramStackProps) {
   const collapsed = useDiagramsCollapsed();
   const headingId = useId();
   const [drawing, setDrawing] = useState<Set<string>>(new Set());
@@ -185,7 +190,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
   );
   const pending = [...placeholders, ...drawable.filter((intent) => drawing.has(intent.key))];
   const offered = drawable.filter((intent) => !drawing.has(intent.key));
-  const count = shown.length + pending.length + offered.length;
+  const count = (schema ? 1 : 0) + shown.length + pending.length + offered.length;
   if (!count && !notice) return null;
   return (
     <section
@@ -205,7 +210,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
         >
           <ChevronDown aria-hidden="true" size={14} className="explanation-diagrams-chevron" />
           <span id={headingId}>{count === 1 ? 'Diagram' : 'Diagrams'}</span>
-          {collapsed && <span className="explanation-diagrams-count">{shown.map((d) => d.title).join(' · ') || `${count}`}</span>}
+          {collapsed && <span className="explanation-diagrams-count">{[...(schema ? ['Schema'] : []), ...shown.map((d) => d.title)].join(' · ') || `${count}`}</span>}
         </button>
       </div>
       {notice && (
@@ -215,6 +220,7 @@ export function DiagramStack({ places, reviewId, variant, canShowCode, onShowCod
       )}
       {!collapsed && (
         <div className="explanation-diagrams-list">
+          {schema}
           {shown.map((diagram) => (
             <DiagramCard
               key={diagram.id}

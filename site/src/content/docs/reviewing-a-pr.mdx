@@ -71,6 +71,23 @@ Changes shows the diff of the PR. A file tree is on the left.
 - For a Markdown file, choose **Preview** to read the rendered page, or **Source** to read the text.
 - For an image, Gnosis compares the old image with the new image.
 
+### Read a database migration as a schema change
+
+A `.sql` file in a migrations or schema folder gets a **Diff** | **Schema** switch. **Schema** shows what the migration does to the tables:
+
+- **Risk notes** come first. They tell you about lost data, locks, table rewrites, renames that break code, and statements that fail on existing rows. Each note names its line.
+- **Summary**: one line for each change.
+- **Table cards** show each table that the migration changes. The card shows the table before this PR, read from the earlier migrations in the same folder, with the changes marked: new columns, dropped columns (struck through), and changed types, nullability and defaults as `old → new`. Indexes, unique keys and foreign keys are under the columns. Tables that a foreign key connects show in grey, with lines between them.
+- **Also runs** lists the statements that do not change tables, such as functions, backfills and `DO` blocks.
+
+Select a row or a line number to open the statement in the diff. Select **Diff** to see the raw diff.
+
+Postgres migrations are read by Postgres's own parser, with no AI. For other databases, Gnosis asks your AI provider to read the migration after you select **Read schema changes**. Code then checks each change against the lines it cites. A change that the check does not confirm is not shown. Instead, a line tells you how many statements could not be verified. Notes from the AI about the database engine have the **Engine note** label.
+
+When Gnosis cannot know something, the card tells you, for example "columns before this PR unknown" or "state uncertain after a dynamic SQL statement". Gnosis reads up to 300 earlier migrations (5 MB) for the state before the PR.
+
+In an explanation, a section that changes a migration shows the same schema card above its code.
+
 ### Go to a changed symbol from the diff
 
 To go from a call to the function, method or class that it names, press <Kbd keys="⌘ Click" /> on the name in the diff. On Windows and Linux, use Ctrl-click. A name that has a target shows a dotted underline when the pointer is on it. While you hold ⌘ (or Ctrl), the underline is solid. Without the key, a click and a drag select text as usual.

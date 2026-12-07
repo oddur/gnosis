@@ -22,12 +22,14 @@ const kindLabels = {
   preload: 'Preloading',
   'file-chat': 'File question',
   'pr-action': 'GitHub action',
+  schema: 'Schema',
 };
 const completedLabels = {
   review: 'Explanation ready',
   briefing: 'Briefing ready',
   exploration: 'Interactive explanation ready',
   'file-chat': 'Answer ready',
+  schema: 'Schema changes read',
 };
 const openLabels = {
   review: 'Open guided review',
@@ -410,7 +412,8 @@ export const ActivityDrawer = memo(function ActivityDrawer({
               task.kind !== 'github' &&
               task.kind !== 'file-chat' &&
               task.kind !== 'pr-action' &&
-              task.kind !== 'preload' && (
+              task.kind !== 'preload' &&
+              task.kind !== 'schema' && (
                 <button disabled={pending.has(task.id)} onClick={() => void act(task, 'open')}
                   {...openIntentHandlers.handlers(task.reviewId && task.kind !== 'exploration' ? reviewIntent(task.reviewId) : null)}>
                   {openLabels[task.kind]}
