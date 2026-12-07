@@ -2,6 +2,7 @@ import {
   buildGroundingMaterial,
   checkGrounding,
   fencedBlocks,
+  markdownHeadings,
   removeUngroundedSentences,
   termMarkers,
   ungroundedInSpan,
@@ -151,13 +152,16 @@ async function rewriteSection(
  * the caller removes instead.
  */
 function keepsFencesAndTerms(before: Rewritable, after: Rewritable) {
-  const all = (text: Rewritable) => [text.title ?? '', text.narrative, text.details ?? ''].join('\n\n');
-  const fences = fencedBlocks(all(before));
-  for (const fence of fencedBlocks(all(after))) {
-    const at = fences.indexOf(fence);
-    if (at < 0) throw new Error('The rewrite added or changed a fenced block');
-    fences.splice(at, 1);
+  // Per field: an excerpt never moves from the narrative into the details, or back.
+  for (const field of ['title', 'narrative', 'details'] as const) {
+    const fences = fencedBlocks(before[field] ?? '');
+    for (const fence of fencedBlocks(after[field] ?? '')) {
+      const at = fences.indexOf(fence);
+      if (at < 0) throw new Error('The rewrite added or changed a fenced block');
+      fences.splice(at, 1);
+    }
   }
+  const all = (text: Rewritable) => [text.title ?? '', text.narrative, text.details ?? ''].join('\n\n');
   const markers = new Set(termMarkers(all(before)));
   if (termMarkers(all(after)).some((marker) => !markers.has(marker)))
     throw new Error('The rewrite added or changed a term marker');
@@ -198,42 +202,28 @@ const FUNCTION_WORDS = new Set(
 );
 /** A title with its ungrounded spans cut out, or undefined when what is left would not read as a title. */
 function strippedTitle(title: string, material: GroundingMaterial): string | undefined {
-  const stripped = title
-    .replace(/(`+)([^`]*)\1/g, (span: string, _ticks: string, content: string) =>
-      ungroundedInSpan(content, material).length ? ' ' : span
-    )
-    .replace(/\s+([,.;:)])/g, '$1')
-    .replace(/\(\s*\)/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  // Only a name at the very end, or one inside brackets or parentheses, can go without breaking the sentence.
+  let out = title;
+  for (const match of [...title.matchAll(/(`+)([^`]*)\1/g)].reverse()) {
+    if (!ungroundedInSpan(match[2], material).length) continue;
+    const before = out.slice(0, match.index);
+    const after = out.slice(match.index + match[0].length);
+    const open = /[([]\s*$/.exec(before);
+    const close = /^\s*[)\]]/.exec(after);
+    if (open && close) out = before.slice(0, open.index).trimEnd() + after.slice(close[0].length);
+    else if (/^[\s.!?:]*$/.test(after)) out = before.trimEnd();
+    else return undefined;
+  }
+  const stripped = out.replace(/\s{2,}/g, ' ').trim();
   const words = stripped.split(/\s+/).filter((word) => /[A-Za-z0-9]/.test(word));
-  const last =
-    words
-      .at(-1)
-      ?.toLowerCase()
-      .replace(/[^a-z]/g, '') ?? '';
-  const first =
-    words
-      .at(0)
-      ?.toLowerCase()
-      .replace(/[^a-z]/g, '') ?? '';
-  if (
-    words.length < 3 ||
-    FUNCTION_WORDS.has(last) ||
-    ['and', 'or', 'of', 'to'].includes(first) ||
-    /[,;:]$/.test(stripped)
-  )
-    return undefined;
+  const last = (words.at(-1) ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  if (words.length < 2 || FUNCTION_WORDS.has(last) || /[,;:]$/.test(stripped)) return undefined;
   return stripped;
 }
 
-/** The first heading in Markdown that names only grounded code. */
+/** The first heading in Markdown that names only grounded code. Fenced blocks are code: `# install` there is no heading. */
 function firstHeading(markdown: string, material: GroundingMaterial): string | undefined {
-  for (const line of markdown.split('\n')) {
-    const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line)?.[1];
-    if (heading && !checkGrounding(heading, material).length) return heading;
-  }
-  return undefined;
+  return markdownHeadings(markdown).find((heading) => heading && !checkGrounding(heading, material).length);
 }
 
 /** What is shown when a narrative loses every sentence. */
@@ -350,7 +340,10 @@ export async function groundExplanationSections<T extends GroundedText>(
   const worker = async () => {
     while (next < sections.length) {
       const index = next++;
-      results[index] = await groundSection({ position: index + 1, ...sections[index] }, options);
+      results[index] = await groundSection(
+        { ...sections[index], position: sections[index].position ?? index + 1 },
+        options
+      );
     }
   };
   await Promise.all(Array.from({ length: Math.min(options.concurrency ?? 4, sections.length) }, worker));

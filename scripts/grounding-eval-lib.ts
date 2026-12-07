@@ -7,6 +7,7 @@ import {
   checkGrounding,
   creditsAuthor,
   splitSentences,
+  withoutFences,
   type UngroundedItem,
 } from '../lib/explanation-grounding';
 import type { TopicPlan } from '../lib/types';
@@ -110,7 +111,10 @@ export function scoreGroundingProse(
   forbidden: readonly ForbiddenClaim[]
 ): GroundingScore {
   const material = buildGroundingMaterial({ context: [context] });
-  const sentences = prose.split('\n').flatMap((line) => splitSentences(line));
+  // Forbidden claims are prose claims: code in fenced blocks is not read for them.
+  const sentences = withoutFences(prose)
+    .split('\n')
+    .flatMap((line) => splitSentences(line));
   return {
     ungrounded: checkGrounding(prose, material),
     forbidden: forbidden.flatMap((claim) =>

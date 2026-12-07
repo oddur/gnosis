@@ -11,7 +11,7 @@ import {
 } from '../lib/explanation-grounding-pass';
 import { checkGrounding, buildGroundingMaterial } from '../lib/explanation-grounding';
 import { explanationSteps, initialExplanationProgress, reduceExplanationProgress } from '../lib/explanation-progress';
-import { readVerification, verificationNote } from '../lib/explanation-verification';
+import { readVerification, verificationNote, writerAccess } from '../lib/explanation-verification';
 import type { GenerateOptions } from '../lib/provider';
 
 const DIFF = `--- src/cache/price-cache.ts (modified) [h1]
@@ -294,4 +294,66 @@ void test('verification note says what the writer could consult, and claims no u
   assert.doesNotMatch(verificationNote(base), /web|GitHub|local tools/);
   assert.equal(readVerification({ ...base, tools: true })?.tools, true);
   assert.equal(readVerification({ ...base, web: 'yes' })?.web, undefined);
+});
+
+void test('a title keeps its words only when the cut name was at the end or in brackets', async () => {
+  const title = async (text: string, extra: { fallbackTitle?: string; position?: number } = {}) => {
+    const { options } = stub([new Error('down')]);
+    return (await groundExplanationSections([{ draft: { title: text, narrative: 'x' }, sources, ...extra }], options))
+      .sections[0].title;
+  };
+  for (const text of [
+    'Why `retryLimit` moved to config',
+    'How `parseEnv` reads the file',
+    '`cacheKey` now includes the SKU',
+  ]) {
+    assert.equal(await title(text, { position: 2 }), 'Section 2', text);
+    assert.equal(await title(text, { fallbackTitle: 'Reads share a fetch' }), 'Reads share a fetch', text);
+  }
+  assert.equal(await title('Reads share one fetch [`warmAll`]'), 'Reads share one fetch');
+  assert.equal(await title('Reads share one fetch via `PriceCache` and `warmAll`'), 'Section 1');
+});
+
+void test('the first heading for a title is a real heading, never a comment in a fenced block', async () => {
+  const { options } = stub([new Error('down')]);
+  const result = await groundExplanationSections(
+    [{ draft: { title: 'How `warmAll` retries', narrative: '```sh\n# install deps\n```\n\n## Use C#\n\nx' }, sources }],
+    options
+  );
+  assert.equal(result.sections[0].title, 'Use C#');
+});
+
+void test("a section's own position wins; otherwise its place in the list", async () => {
+  const { options } = stub([new Error('a'), new Error('b')]);
+  const draftOf = () => ({ title: '`warmAll`', narrative: 'x' });
+  const result = await groundExplanationSections(
+    [
+      { draft: draftOf(), sources, position: 5 },
+      { draft: draftOf(), sources },
+    ],
+    options
+  );
+  assert.deepEqual(
+    result.sections.map((section) => section.title),
+    ['Section 5', 'Section 2']
+  );
+});
+
+void test('a rewrite may not move an excerpt between the narrative and the details', async () => {
+  const excerpt = '```excerpt\nsrc/cache/price-cache.ts:3-5\n```';
+  const draft = { narrative: `\`PriceCache\` keeps requests. It calls \`warmAll\`.\n\n${excerpt}`, details: 'More.' };
+  const { options } = stub([
+    JSON.stringify({ narrative: '`PriceCache` keeps requests.', details: `More.\n\n${excerpt}` }),
+  ]);
+  const result = await groundExplanationSections([{ draft, sources }], options);
+  assert.equal(result.sections[0].narrative, `\`PriceCache\` keeps requests.\n\n${excerpt}`);
+  assert.equal(result.sections[0].details, 'More.');
+});
+
+void test('local tool mode counts as web access too; tools and sources are reported as they ran', () => {
+  const none = { localTools: false, webTools: false, githubTools: false, webSources: 0 };
+  assert.deepEqual(writerAccess(none), {});
+  assert.deepEqual(writerAccess({ ...none, localTools: true }), { web: true, tools: true });
+  assert.deepEqual(writerAccess({ ...none, webTools: true, githubTools: true }), { web: true, github: true });
+  assert.deepEqual(writerAccess({ ...none, webSources: 2 }), { web: true });
 });

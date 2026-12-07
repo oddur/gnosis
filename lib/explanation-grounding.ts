@@ -95,7 +95,7 @@ function canonicalNumber(text: string): string | undefined {
 }
 
 /** A float as compared: rounded to 12 significant digits, so `2.3 * 1000` and `0.1 * 3` compare as written. */
-const numberKey = (value: number) => String(Number(value.toPrecision(12)));
+const numberKey = (value: number) => (Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(12))));
 
 /** Lines that frame the material rather than hold code: hunk headers and file markers carry line numbers, not values. */
 const FRAME_LINE = /^(?:@@|--- |\+\+\+ |diff --git |\s*<\/?file\b|index [0-9a-f]+\.\.)/;
@@ -496,15 +496,15 @@ function parseBlocks(markdown: string): Block[] {
   for (let i = 0; i < lines.length; ) {
     const line = lines[i];
     const fence = FENCE.exec(line);
-    if (fence) {
-      const close = new RegExp(`^\\s*${fence[1][0] === '`' ? '`' : '~'}{${fence[1].length},}\\s*$`);
-      const body = [line];
+    const close = fence && new RegExp(`^\\s*${fence[1][0] === '`' ? '`' : '~'}{${fence[1].length},}\\s*$`);
+    const end = close ? lines.findIndex((next, at) => at > i && close.test(next)) : -1;
+    if (fence && end < 0) {
+      // An opener with no closing fence is prose: the lines after it are read as usual.
+      blocks.push({ type: 'paragraph', lines: [line] });
       i++;
-      while (i < lines.length) {
-        body.push(lines[i]);
-        if (close.test(lines[i++])) break;
-      }
-      blocks.push({ type: 'raw', lines: body });
+    } else if (fence) {
+      blocks.push({ type: 'raw', lines: lines.slice(i, end + 1) });
+      i = end + 1;
     } else if (!line.trim()) {
       blocks.push({ type: 'blank', lines: [line] });
       i++;
@@ -538,7 +538,26 @@ function parseBlocks(markdown: string): Block[] {
 export function fencedBlocks(markdown: string): string[] {
   return parseBlocks(markdown)
     .filter((block) => block.type === 'raw')
-    .map((block) => block.lines.map((line) => line.trim()).join('\n'));
+    .map((block) => {
+      // Dedented by the opener's indent only: relative indentation inside is part of the block.
+      const indent = /^\s*/.exec(block.lines[0])?.[0].length ?? 0;
+      return block.lines.map((line) => line.slice(Math.min(indent, line.length - line.trimStart().length))).join('\n');
+    });
+}
+
+/** Markdown without its fenced blocks: the prose only. */
+export function withoutFences(markdown: string): string {
+  return parseBlocks(markdown)
+    .filter((block) => block.type !== 'raw')
+    .map((block) => block.lines.join('\n'))
+    .join('\n');
+}
+
+/** The text of every heading in Markdown, outside fenced blocks, without a closing `#` sequence. */
+export function markdownHeadings(markdown: string): string[] {
+  return parseBlocks(markdown)
+    .filter((block) => block.type === 'heading')
+    .map((block) => headingText(block.lines[0]).trim());
 }
 
 /** Term markers, `[[term-id]]` or `[[term-id|shown text]]` (lib/explanation-terms.ts), as written. */

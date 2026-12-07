@@ -43,3 +43,11 @@ void test('the report totals ungrounded claims against the target of 0', () => {
   assert.match(report, /^ERROR {2}c: timed out/m);
   assert.match(report, /Ungrounded claims: [1-9]\d* \(target 0\) · clean cases: 1\/2 · errors: 1/);
 });
+
+void test('forbidden claims are read from prose only, never from fenced code', () => {
+  const item = cases.find((one) => one.id === 'stale-comment-batch-limit');
+  assert.ok(item);
+  const { context } = groundingCaseContext(item);
+  const score = scoreGroundingProse('`MAX_BATCH_ROWS` is `50`.\n\n```py\n# 32\n```', context, item.forbidden);
+  assert.deepEqual(score.forbidden, []);
+});

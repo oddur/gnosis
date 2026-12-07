@@ -212,6 +212,7 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
+import { writerAccess } from '../lib/explanation-verification';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
@@ -4058,11 +4059,12 @@ async function runBackgroundGeneration(
     // and the source the text edit read). One rewrite for a section that fails, then its unsupported sentences go.
     const groundingOptions = { model, effort, instructions, signal, generate: (options: GenerateOptions) => getProvider(provider).generate(options) };
     const groundedSections = await groundExplanationSections(
-      resolvedSlides.map((slide) => ({
+      resolvedSlides.map((slide, index) => ({
         draft: slide,
         sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource] },
         fallbackTitle: plannerTitles.get(slide.id),
-        position: slide.slideNumber,
+        // Its number once kept sections join (numberSections).
+        position: (update?.kept.length ?? 0) + index + 1,
       })),
       groundingOptions
     );
@@ -4252,9 +4254,12 @@ async function runBackgroundGeneration(
           importedFiles: Object.keys(neighborFiles).length,
         },
         grounding: groundingStats,
-        ...(consulted.web || aiResult?.webSources?.length ? { web: true } : {}),
-        ...(consulted.github ? { github: true } : {}),
-        ...(localToolsOn ? { tools: true } : {}),
+        ...writerAccess({
+          localTools: localToolsOn,
+          webTools: consulted.web,
+          githubTools: consulted.github,
+          webSources: aiResult?.webSources?.length ?? 0,
+        }),
       },
       projectClaudeContext: projectClaudeContext ?? undefined,
       changedFiles: fileMetadata,

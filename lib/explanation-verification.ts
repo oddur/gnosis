@@ -23,6 +23,23 @@ export interface ExplanationVerification {
   tools?: boolean;
 }
 
+/**
+ * What the writers could reach beyond their sources, from the tools they ran with. Local tool mode allows WebFetch and
+ * WebSearch too (src/main.ts LOCAL_REVIEW_TOOLS), on both the planned and the single-pass path.
+ */
+export function writerAccess(run: {
+  localTools: boolean;
+  webTools: boolean;
+  githubTools: boolean;
+  webSources: number;
+}): Pick<ExplanationVerification, 'web' | 'github' | 'tools'> {
+  return {
+    ...(run.webTools || run.localTools || run.webSources > 0 ? { web: true } : {}),
+    ...(run.githubTools ? { github: true } : {}),
+    ...(run.localTools ? { tools: true } : {}),
+  };
+}
+
 const short = (sha: string) => sha.slice(0, 7);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 

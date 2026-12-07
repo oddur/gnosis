@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildGroundingMaterial,
   checkGrounding,
+  fencedBlocks,
   removeUngroundedSentences,
   splitSentences,
   ungroundedInSpan,
@@ -247,4 +248,26 @@ void test('a heading left over a table that loses its header goes with it', () =
   );
   assert.equal(text, '## Limits\n\nThe limit is `64`.');
   assert.equal(removed, 2);
+});
+
+void test('an opener with no closing fence is prose: the lines after it are still checked', () => {
+  assert.deepEqual(
+    checkGrounding('```\nIt calls `drainBacklog`.', material).map((item) => item.text),
+    ['drainBacklog']
+  );
+});
+
+void test('fenced blocks keep their relative indentation, dedented by the opener only', () => {
+  assert.deepEqual(fencedBlocks('- a\n\n    ```ts\n    if (x) {\n      y();\n    }\n    ```'), [
+    '```ts\nif (x) {\n  y();\n}\n```',
+  ]);
+});
+
+void test('large integers compare exactly, without rounding', () => {
+  const big = buildGroundingMaterial({ diff: ['--- src/a.ts\n+const id = 1234567890123456;\n'] });
+  assert.deepEqual(checkGrounding('It is `1234567890123456`.', big), []);
+  assert.deepEqual(
+    checkGrounding('It is `1234567890123999`.', big).map((item) => item.text),
+    ['1234567890123999']
+  );
 });

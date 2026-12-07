@@ -1,6 +1,6 @@
 import readline from 'node:readline/promises';
 import { generateSlide } from '../lib/agent';
-import { DEFAULT_CLAUDE_MODEL, type ModelId, type Provider } from '../lib/models';
+import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider } from '../lib/models';
 import {
   DEFAULT_GROUNDING_SET,
   formatGroundingReport,
@@ -43,7 +43,7 @@ async function confirm(count: number, provider: string, model: string): Promise<
 async function main() {
   const set = option('--set') ?? DEFAULT_GROUNDING_SET;
   const provider = (option('--provider') ?? 'claude') as Provider;
-  const model = (option('--model') ?? DEFAULT_CLAUDE_MODEL) as ModelId;
+  const model = (option('--model') ?? (provider === 'codex' ? DEFAULT_CODEX_MODEL : DEFAULT_CLAUDE_MODEL)) as ModelId;
   const effort = option('--effort') as import('../lib/effort').Effort | undefined;
   const cases = loadGroundingEvalSet(set);
   if (!(await confirm(cases.length, provider, model))) return;
