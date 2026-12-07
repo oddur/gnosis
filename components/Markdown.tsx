@@ -123,7 +123,7 @@ const components: Components = {
       <TermReference id={href.slice(TERM_HREF_PREFIX.length)}>{children}</TermReference>
     ) : href?.startsWith(FINDING_HREF_PREFIX) ? (
       // A research finding the text cites (lib/finding-chips.ts): a chip that opens the cited lines.
-      <FindingChip id={href.slice(FINDING_HREF_PREFIX.length)} />
+      <FindingChip id={href.slice(FINDING_HREF_PREFIX.length)}>{children}</FindingChip>
     ) : href?.startsWith(CHECK_HREF_PREFIX) ? (
       // A claim the optional cross-check could not confirm (lib/narrative-review.ts).
       <NarrativeCheckMark index={Number(href.slice(CHECK_HREF_PREFIX.length))} />

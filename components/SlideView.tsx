@@ -38,9 +38,8 @@ import { ExplanationExcerpt } from './ExplanationExcerpt';
 import { ExcerptContext } from './excerpt-context';
 import { normalizeSectionExcerpts } from '@/lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '@/lib/diagram-evidence';
-import { normalizeReviewTerms, termMarkdown } from '@/lib/explanation-terms';
-import { findingMarkdown } from '@/lib/finding-chips';
-import { readSavedFindings } from '@/lib/research-findings';
+import { normalizeReviewTerms } from '@/lib/explanation-terms';
+import { explanationMarkdown } from '@/lib/finding-chips';
 import { TermSectionContext } from './ExplanationTerm';
 import { NarrativeCheckContext } from './NarrativeCheckMark';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
@@ -769,13 +768,13 @@ function SlideViewContent({
     [slide.narrative, slide.details, slide.diffHunks, excerptScope]
   );
   // Finding references become citation chips; one the explanation did not save is removed (lib/finding-chips.ts).
-  const findings = useMemo(() => readSavedFindings(review?.findings), [review?.findings]);
+  const findings = review?.findings;
   const narrative = useMemo(
-    () => findingMarkdown(termMarkdown(sectionText.narrative, terms), findings),
+    () => explanationMarkdown(sectionText.narrative, { findings }, terms),
     [sectionText.narrative, terms, findings]
   );
   const details = useMemo(
-    () => (sectionText.details ? findingMarkdown(termMarkdown(sectionText.details, terms), findings) : undefined),
+    () => (sectionText.details ? explanationMarkdown(sectionText.details, { findings }, terms) : undefined),
     [sectionText.details, terms, findings]
   );
   // Details render their Markdown, and any excerpt's diff, only once opened; closed, the section stays light.

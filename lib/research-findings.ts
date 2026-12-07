@@ -1,4 +1,4 @@
-import { splitSentences } from './explanation-grounding';
+import { findingRefs, splitSentences } from './explanation-grounding';
 
 /**
  * Research findings (docs: research design Q3): the claim ledger a per-topic researcher returns, and the citation check
@@ -337,9 +337,10 @@ export async function checkFindings(
  * researcher's own ids are only unique per topic.
  */
 export function renumberFindings(
-  topics: readonly { findings: readonly Finding[]; sources: readonly FindingSource[] }[]
+  topics: readonly { findings: readonly Finding[]; sources: readonly FindingSource[] }[],
+  first = 1
 ): { findings: Finding[]; sources: FindingSource[] }[] {
-  let next = 1;
+  let next = first;
   return topics.map((topic) => {
     const ids = new Map<string, string>();
     const findings = topic.findings.map((finding) => {
@@ -380,3 +381,25 @@ export function readSavedFindings(value: unknown): SavedFinding[] {
 }
 
 export { FINDING_REF, findingRefs } from './explanation-grounding';
+
+/**
+ * A local Update keeps sections whose code did not change (src/main.ts `previousLocalSections`). The findings their text
+ * references come with them under the same ids, so their chips still open the same lines; new findings are numbered
+ * after the highest carried id (`nextFindingNumber`).
+ */
+export function carriedFindings(
+  previous: unknown,
+  kept: readonly { title?: string; narrative: string; details?: string; reviewFocus?: string | null }[]
+): SavedFinding[] {
+  const used = new Set(
+    kept.flatMap((slide) =>
+      findingRefs([slide.title ?? '', slide.narrative, slide.details ?? '', slide.reviewFocus ?? ''].join('\n'))
+    )
+  );
+  return readSavedFindings(previous).filter((finding) => used.has(finding.id));
+}
+
+/** The number the next new finding gets: one past the highest id kept. */
+export function nextFindingNumber(kept: readonly { id: string }[]): number {
+  return kept.reduce((most, finding) => Math.max(most, Number(finding.id.slice(1)) || 0), 0) + 1;
+}

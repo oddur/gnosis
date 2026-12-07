@@ -12,6 +12,7 @@ import {
   researchActivityNote,
   researchBudget,
   researchMode,
+  RESEARCH_TIMEOUT_MS,
   runTopicResearch,
   type ResearchTopicInput,
 } from '../lib/research-pipeline';
@@ -323,20 +324,36 @@ void test('research runs per topic with questions, checks findings and numbers t
   assert.equal(researchActivityNote(outcome.summary), '2 topics · 8 lookups · 4 findings · 1 dropped');
 });
 
-void test('research that runs past the limit is skipped; finished topics are kept', async () => {
+void test('research that runs past the limit is skipped; finished topics are kept', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const runResearch: RunResearch = (topic, _questions, options) =>
     topic.id === 'slide-1'
       ? Promise.resolve(answer([fact]))
       : new Promise((_, reject) =>
           options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
         );
-  const partial = await runTopicResearch({ topics, pr: PR, deps: { runResearch, readAtRev }, timeoutMs: 30 });
+  // The limit passes once the first topic is checked, while the other still runs.
+  let firstDone = () => {};
+  const checked = new Promise<void>((resolve) => (firstDone = resolve));
+  const running = runTopicResearch({
+    topics,
+    pr: PR,
+    deps: { runResearch, readAtRev },
+    onEvent: (event) => {
+      if (event.type === 'progress') firstDone();
+    },
+  });
+  await checked;
+  t.mock.timers.tick(RESEARCH_TIMEOUT_MS);
+  const partial = await running;
   assert.equal(partial.summary.skipped, 'timeout');
   assert.deepEqual([partial.summary.topics, partial.summary.planned], [1, 2]);
   assert.equal(partial.findings.get('slide-1')?.length, 1);
   // A call that ignores the signal does not hold writing either.
   const never: RunResearch = () => new Promise(() => {});
-  const none = await runTopicResearch({ topics, pr: PR, deps: { runResearch: never, readAtRev }, timeoutMs: 30 });
+  const pending = runTopicResearch({ topics, pr: PR, deps: { runResearch: never, readAtRev } });
+  t.mock.timers.tick(RESEARCH_TIMEOUT_MS);
+  const none = await pending;
   assert.equal(none.summary.skipped, 'timeout');
   assert.equal(none.findings.size, 0);
   assert.equal(researchActivityNote(none.summary), 'Timed out; written without research');
@@ -407,4 +424,22 @@ void test('the setting is Off unless Automatic, and Activity shows a research ro
   });
   assert.equal(explanationSteps(state).find((step) => step.id === 'research')?.status, 'cancelled');
   assert.ok(!explanationSteps(initialExplanationProgress()).some((step) => step.id === 'research'));
+});
+
+void test('a reference right after the punctuation belongs to the sentence before it', () => {
+  // Credited in the sentence it follows, so the author claim passes.
+  assert.deepEqual(checkGrounding('The description says the change fixes stale prices. [F2]', material), []);
+  assert.deepEqual(checkGrounding('A nightly job calls `warmPrices`. [F1] The TTL is five minutes.', material), []);
+  // Removal takes the reference with its sentence.
+  const result = removeUngroundedSentences('The TTL is five minutes. A job refreshes it. [F7] It is cached.', material);
+  assert.equal(result.text, 'The TTL is five minutes. It is cached.');
+});
+
+void test('without findings, [F5] is text: never flagged or removed', () => {
+  const plain = buildGroundingMaterial({ diff: [DIFF] });
+  const text = 'Pressing [F5] now reloads the page.';
+  assert.deepEqual(checkGrounding(text, plain), []);
+  assert.deepEqual(removeUngroundedSentences(text, plain), { text, removed: 0 });
+  // A link is never a reference, findings or not.
+  assert.deepEqual(checkGrounding('See [F7](https://example.com).', material), []);
 });

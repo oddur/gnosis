@@ -348,7 +348,7 @@ export function reviewDocuments(
       kind: 'topic',
       title: slide.title,
       text: [
-        plainTermText(slide.narrative, terms),
+        plainTermText(slide.narrative, terms, review.findings),
         ...Object.values(terms ?? {})
           .filter((term) => term.sectionId === slide.id)
           .map((term) => `${term.name}: ${term.text}`),

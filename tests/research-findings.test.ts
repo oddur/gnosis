@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  carriedFindings,
   checkFindings,
+  nextFindingNumber,
   parseFindings,
   readSavedFindings,
   renumberFindings,
@@ -18,7 +20,8 @@ import {
   researcherSystem,
 } from '../lib/research-prompt';
 import { plannerUserSuffix } from '../lib/agent';
-import { citationUrl, findingMarkdown } from '../lib/finding-chips';
+import { citationUrl, explanationMarkdown, findingMarkdown } from '../lib/finding-chips';
+import { plainTermText } from '../lib/explanation-terms';
 
 const BASE = 'a'.repeat(40);
 const HEAD = 'b'.repeat(40);
@@ -296,4 +299,56 @@ void test('finding references become citation chips; unknown ones are removed', 
     `https://github.com/acme/shop/blob/${HEAD}/src/cache.ts#L2-L4`
   );
   assert.equal(citationUrl(findings[0].citations[0], undefined), undefined);
+});
+
+void test('a local Update keeps the findings its kept sections cite, under the same ids', () => {
+  const previous = [
+    { id: 'F1', kind: 'fact', claim: 'Unused.', citations: [cite('src/other.ts', 1, 1)] },
+    { id: 'F3', kind: 'fact', claim: 'The TTL is five minutes.', citations: [cite('src/cache.ts', 2, 2)] },
+  ];
+  const kept = carriedFindings(previous, [{ narrative: 'The TTL is five minutes [F3].' }]);
+  assert.deepEqual(
+    kept.map((f) => f.id),
+    ['F3']
+  );
+  // The kept section's chip still opens the same file and line.
+  assert.equal(
+    findingMarkdown('The TTL is five minutes [F3].', kept),
+    'The TTL is five minutes [cache.ts:2](#gnosis-finding:F3).'
+  );
+  assert.equal(
+    citationUrl(kept[0].citations[0], 'https://github.com/acme/shop/pull/7'),
+    `https://github.com/acme/shop/blob/${HEAD}/src/cache.ts#L2`
+  );
+  // New findings are numbered after the highest carried id.
+  assert.equal(nextFindingNumber(kept), 4);
+  assert.equal(nextFindingNumber([]), 1);
+  const numbered = renumberFindings([{ findings: [finding()], sources: [] }], nextFindingNumber(kept));
+  assert.equal(numbered[0].findings[0].id, 'F4');
+});
+
+void test('a chip after sentence punctuation moves before it', () => {
+  const findings = [{ id: 'F1', kind: 'fact' as const, claim: 'c', citations: [cite('src/cache.ts', 2, 2)] }];
+  assert.equal(
+    findingMarkdown('The TTL is five minutes. [F1] Next.', findings),
+    'The TTL is five minutes [cache.ts:2](#gnosis-finding:F1). Next.'
+  );
+  // A Markdown link whose text looks like a reference is a link.
+  assert.equal(findingMarkdown('See [F1](https://example.com).', findings), 'See [F1](https://example.com).');
+});
+
+void test('without findings, [F5] is plain text everywhere', () => {
+  const text = 'Pressing [F5] now reloads the page.';
+  assert.equal(findingMarkdown(text, []), text);
+  assert.equal(findingMarkdown(text, undefined), text);
+  assert.equal(explanationMarkdown(text, {}), text);
+  assert.equal(plainTermText(text), text);
+  // With findings, references go from plain text (chat, search, the explainer).
+  assert.equal(plainTermText('Five minutes [F1].', undefined, [{ id: 'F1' }]), 'Five minutes.');
+  assert.equal(
+    explanationMarkdown('Five minutes [F1].', {
+      findings: [{ id: 'F1', kind: 'fact', claim: 'c', citations: [cite('src/cache.ts', 2, 2)] }],
+    }),
+    'Five minutes [cache.ts:2](#gnosis-finding:F1).'
+  );
 });

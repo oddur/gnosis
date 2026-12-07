@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Markdown } from '@/components/Markdown';
+import { explanationMarkdown } from '@/lib/finding-chips';
 import { CopyAllChecksButton } from '@/components/CopyAllChecksButton';
 import { riskConfig, safeConfigLookup } from '@/lib/constants';
 import type { PrStatus, ProjectClaudeContext, ReviewGuide } from '@/lib/types';
@@ -229,7 +230,7 @@ export function OverviewSlide({ review, prStatus, onNavigate }: Props) {
       <div className="max-w-3xl mx-auto w-full flex flex-col gap-8">
         {/* Summary — no label, the prose stands on its own. */}
         <section className="animate-fade-in-up">
-          <Markdown className="slide-prose">{review.summary}</Markdown>
+          <Markdown className="slide-prose">{explanationMarkdown(review.summary, review)}</Markdown>
           {(review.neighborFileCount ?? 0) > 0 && (
             <p className="slide-meta mt-3">
               {review.neighborFileCount} additional {review.neighborFileCount === 1 ? 'file' : 'files'} included for

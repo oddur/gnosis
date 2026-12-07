@@ -43,7 +43,7 @@ export function buildExplainerPrompt(review: ReviewGuide, slide: Slide, refineme
     prTitle: review.prTitle,
     summary: review.summary.slice(0, 8000),
     topic: slide.title,
-    narrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms)),
+    narrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms), review.findings),
     idea: slide.explainerIdea,
     contextSnippets: slide.contextSnippets,
     diffs: slide.diffHunks.map(({ filePath, hunkHeader, content }) => ({ filePath, hunkHeader, content })),

@@ -62,6 +62,8 @@ export interface ResearchRequest {
   signal?: AbortSignal;
   timeoutMs?: number;
   concurrency?: number;
+  /** The first new finding's number: past the ids that kept sections carry (lib/research-findings.ts `nextFindingNumber`). */
+  firstNumber?: number;
   onEvent?: (event: ResearchEvent) => void;
 }
 
@@ -195,7 +197,10 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     const result = results.get(topic.id);
     return result ? [{ topic, result }] : [];
   });
-  const numbered = renumberFindings(done.map(({ result }) => result));
+  const numbered = renumberFindings(
+    done.map(({ result }) => result),
+    request.firstNumber
+  );
   const outcome = emptyOutcome({ ...base, topics: done.length, lookups });
   const timedOut = done.length < topics.length && unavailable + failed + done.length < topics.length;
   done.forEach(({ topic, result }, index) => {

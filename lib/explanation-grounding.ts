@@ -640,8 +640,11 @@ export function splitSentences(text: string): string[] {
   const sentences: string[] = [];
   let start = 0;
   for (const match of masked.matchAll(/[.!?]["')\]*_]*\s+(?=[A-Z0-9`*_[("'])/g)) {
-    const end = match.index + match[0].length;
+    let end = match.index + match[0].length;
     if (ABBREVIATIONS.test(masked.slice(start, match.index + 1))) continue;
+    // A finding reference right after the punctuation (`Claim. [F1]`) belongs to the sentence before it.
+    const ref = new RegExp(`^${FINDING_REF.source}[ \\t]*`).exec(masked.slice(end));
+    if (ref) end += ref[0].length;
     const sentence = text.slice(start, end).trim();
     if (sentence) sentences.push(sentence);
     start = end;
@@ -651,8 +654,8 @@ export function splitSentences(text: string): string[] {
   return sentences;
 }
 
-/** `[F3]` and `[F3, F5]` references to research findings in prose. */
-export const FINDING_REF = /\[(F\d+(?:\s*,\s*F\d+)*)\]/g;
+/** `[F3]` and `[F3, F5]` references to research findings in prose; never a Markdown link's text (`[F3](…)`). */
+export const FINDING_REF = /\[(F\d+(?:\s*,\s*F\d+)*)\](?!\()/g;
 
 /** The finding ids a piece of prose references outside inline code, in order. */
 export function findingRefs(text: string): string[] {
@@ -664,6 +667,8 @@ export function findingRefs(text: string): string[] {
 /** Finding references that fail: an unknown id, an open question, or an author claim stated as fact. */
 function findingItems(sentence: string, refs: readonly string[], material: GroundingMaterial): UngroundedItem[] {
   const items: UngroundedItem[] = [];
+  // Without findings, `[F5]` is just text (a key name, a label): nothing is enforced.
+  if (!material.findings.size) return items;
   const credited = creditsAuthor(sentence);
   for (const id of new Set(refs)) {
     const kind = material.findings.get(id);

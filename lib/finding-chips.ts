@@ -1,4 +1,6 @@
-import { replaceOutsideCode } from './explanation-terms';
+import { FINDING_REF } from './explanation-grounding';
+import { normalizeReviewTerms, replaceOutsideCode, termMarkdown, type ExplanationTerms } from './explanation-terms';
+import { readSavedFindings } from './research-findings';
 import type { FindingCitation, SavedFinding } from './research-findings';
 
 /**
@@ -9,7 +11,8 @@ import type { FindingCitation, SavedFinding } from './research-findings';
 
 export const FINDING_HREF_PREFIX = '#gnosis-finding:';
 
-const REF = /\s?\[(F\d+(?:\s*,\s*F\d+)*)\](?!\()/g;
+/** A reference with the space and any sentence punctuation before it: `Claim. [F1]` cites the sentence before it. */
+const REF = new RegExp(`([.!?])?(\\s?)${FINDING_REF.source}`, 'g');
 
 /** What a chip shows: the first citation's file name and line, or "PR description" for an uncited author claim. */
 export function findingChipLabel(finding: SavedFinding): string {
@@ -18,12 +21,15 @@ export function findingChipLabel(finding: SavedFinding): string {
   return `${citation.path.split('/').pop()}:${citation.startLine}`;
 }
 
-/** Markdown with each `[F3]` as a chip link, or removed when no saved finding has that id. */
+/**
+ * Markdown with each `[F3]` as a chip link, or removed when no saved finding has that id. A chip after sentence
+ * punctuation moves before it (`Claim [chip].`). Without saved findings the text is left alone: `[F5]` is then text.
+ */
 export function findingMarkdown(markdown: string, findings: readonly SavedFinding[] | undefined): string {
-  if (!/\[F\d/.test(markdown)) return markdown;
-  const byId = new Map((findings ?? []).map((finding) => [finding.id, finding]));
+  if (!findings?.length || !/\[F\d/.test(markdown)) return markdown;
+  const byId = new Map(findings.map((finding) => [finding.id, finding]));
   return replaceOutsideCode(markdown, (text) =>
-    text.replace(REF, (whole: string, ids: string) => {
+    text.replace(REF, (_whole: string, punctuation: string | undefined, space: string, ids: string) => {
       const chips = ids.split(/\s*,\s*/).flatMap((id) => {
         const finding = byId.get(id);
         // The label is a file name and a number: brackets and backslashes cannot occur, but are escaped anyway.
@@ -31,7 +37,8 @@ export function findingMarkdown(markdown: string, findings: readonly SavedFindin
           ? [`[${findingChipLabel(finding).replace(/[[\]\\]/g, '\\$&')}](${FINDING_HREF_PREFIX}${id})`]
           : [];
       });
-      return chips.length ? `${whole.startsWith(' ') ? ' ' : ''}${chips.join(' ')}` : '';
+      if (!chips.length) return punctuation ?? '';
+      return punctuation ? ` ${chips.join(' ')}${punctuation}` : `${space}${chips.join(' ')}`;
     })
   );
 }
@@ -53,4 +60,16 @@ export function citationUrl(citation: FindingCitation, prUrl: string | undefined
   const lines =
     citation.endLine > citation.startLine ? `#L${citation.startLine}-L${citation.endLine}` : `#L${citation.startLine}`;
   return `${origin}/${citation.repo}/blob/${citation.rev}/${path}${lines}`;
+}
+
+/**
+ * Explanation prose as every view renders it: term markers resolved, finding references as chips. One helper, so no
+ * view shows raw `[[term]]` or `[F3]` markers. `terms` may be normalized already or as saved.
+ */
+export function explanationMarkdown(
+  markdown: string,
+  review: { terms?: unknown; findings?: unknown },
+  terms: ExplanationTerms | undefined = normalizeReviewTerms(review.terms)
+): string {
+  return findingMarkdown(termMarkdown(markdown, terms), readSavedFindings(review.findings));
 }

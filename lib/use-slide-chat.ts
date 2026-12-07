@@ -226,7 +226,7 @@ export function useSlideChat(
         summary: review.summary,
         slideTitle: slide.title,
         // Chat reads each diagram beside the section as its text version (lib/explanation-diagrams.ts).
-        slideNarrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms)) + diagramsChatText(readExplanationDiagrams(slide)),
+        slideNarrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms), review.findings) + diagramsChatText(readExplanationDiagrams(slide)),
         slideReviewFocus: slide.reviewFocus,
         affectedFiles: slide.affectedFiles,
         diffContent,

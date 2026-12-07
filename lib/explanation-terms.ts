@@ -1,3 +1,5 @@
+import { FINDING_REF } from './explanation-grounding';
+
 /**
  * Inline term definitions (the Review Studio's dotted-underline terms). A section writer returns the few terms a
  * reviewer needs, keyed by a lowercase hyphenated id, and marks a term's first use in its text:
@@ -211,10 +213,14 @@ export function termMarkdown(markdown: string, terms: ExplanationTerms | undefin
 
 /**
  * Text with its markers as plain words, for chat, search and other places that are not the reader. The cross-check's
- * Unconfirmed marks (lib/narrative-review.ts) go too.
+ * Unconfirmed marks (lib/narrative-review.ts) go too, and so do finding references (`[F3]`) when the explanation saved
+ * findings; without findings, `[F3]` is just text.
  */
-export function plainTermText(markdown: string, terms?: ExplanationTerms): string {
-  return outsideCode(markdown.replace(/\s?\[Unconfirmed\]\(#gnosis-check:\d+\)/g, ''), (text) =>
+export function plainTermText(markdown: string, terms?: ExplanationTerms, findings?: readonly unknown[]): string {
+  let plain = markdown.replace(/\s?\[Unconfirmed\]\(#gnosis-check:\d+\)/g, '');
+  if (findings?.length && /\[F\d/.test(plain))
+    plain = replaceOutsideCode(plain, (text) => text.replace(new RegExp(`\\s?${FINDING_REF.source}`, 'g'), ''));
+  return outsideCode(plain, (text) =>
     text.replace(MARKER, (_, id: string, shown?: string) => {
       const definition = terms && Object.hasOwn(terms, id) ? terms[id] : undefined;
       return shown?.trim() || definition?.name || humanize(id);

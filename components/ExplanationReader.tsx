@@ -22,14 +22,14 @@ import { registerSettled } from '../lib/test-settled';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
-import { normalizeReviewTerms, termMarkdown } from '../lib/explanation-terms';
+import { normalizeReviewTerms } from '../lib/explanation-terms';
 import { ExplanationGlossary, TermContext, type TermSource } from './ExplanationTerm';
 import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import { ExplanationVerificationLine } from './ExplanationVerificationLine';
 import { ExplanationOpenPoints } from './ExplanationOpenPoints';
 import { FindingContext } from './FindingChip';
-import { findingMarkdown } from '../lib/finding-chips';
+import { explanationMarkdown } from '../lib/finding-chips';
 import { readSavedFindings } from '../lib/research-findings';
 import { ExplanationSplit } from './ExplanationSplit';
 import { DiagramStack } from './ExplanationDiagrams';
@@ -213,8 +213,8 @@ export function ExplanationReader({
   const findings = useMemo(() => readSavedFindings(review.findings), [review.findings]);
   const findingSource = useMemo(() => ({ findings, prUrl: review.prUrl }), [findings, review.prUrl]);
   const summary = useMemo(
-    () => findingMarkdown(termMarkdown(review.summary, terms), findings),
-    [review.summary, terms, findings]
+    () => explanationMarkdown(review.summary, { findings: review.findings }, terms),
+    [review.summary, terms, review.findings]
   );
   // The overview's diagrams, full width under the summary (docs/diagrams.md). Its links open in Changes.
   const overviewDiagrams = useMemo(

@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { citationUrl, findingChipLabel } from '../lib/finding-chips';
 import type { SavedFinding } from '../lib/research-findings';
 
@@ -7,15 +7,22 @@ export const FindingContext = createContext<{ findings: readonly SavedFinding[];
 
 /**
  * A finding reference in the text: a small mono chip with the cited `File.ts:31` that opens those lines at their commit
- * on GitHub. Its title carries the claim. Fail closed: an id the explanation did not save shows nothing.
+ * on GitHub. Its title carries the claim. Outside the reader (no FindingContext) it shows its label only: the Markdown
+ * made a chip only for a saved finding. In the reader, an id the explanation did not save shows nothing.
  */
-export function FindingChip({ id }: { id: string }) {
+export function FindingChip({ id, children }: { id: string; children?: ReactNode }) {
   const source = useContext(FindingContext);
-  const finding = source?.findings.find((candidate) => candidate.id === id);
+  if (!source)
+    return (
+      <span className="finding-chip" data-finding={id}>
+        {children}
+      </span>
+    );
+  const finding = source.findings.find((candidate) => candidate.id === id);
   if (!finding) return null;
   const label = findingChipLabel(finding);
   const citation = finding.citations.at(0);
-  const url = citation ? citationUrl(citation, source?.prUrl) : undefined;
+  const url = citation ? citationUrl(citation, source.prUrl) : undefined;
   const where = citation
     ? `${citation.path}:${citation.startLine}${citation.endLine > citation.startLine ? `-${citation.endLine}` : ''} at ${citation.rev.slice(0, 7)}`
     : 'the PR description';

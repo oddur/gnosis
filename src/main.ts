@@ -214,7 +214,7 @@ import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { writerAccess, type ResearchSummary } from '../lib/explanation-verification';
 import { findingMaterial, openPoints, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
-import { savedFinding } from '../lib/research-findings';
+import { carriedFindings, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
@@ -3648,6 +3648,8 @@ async function runBackgroundGeneration(
     const researchOn = prefs.parallelReview && researchMode(prefs.researchBeforeWriting) === 'automatic';
     let research: ResearchOutcome | undefined;
     let researchSummary: ResearchSummary | undefined;
+    // A local Update's kept sections keep the findings they cite, under the same ids; new ones are numbered after.
+    const keptFindings = update ? carriedFindings(update.previous.findings, update.kept) : [];
 
     if (prefs.parallelReview) {
       // ── Two-phase: planner → parallel writers ──
@@ -3766,6 +3768,7 @@ async function runBackgroundGeneration(
             // A local working tree has no pinned commits to research at.
             deps: !worktree && prData.baseRepo && prData.baseSha && prData.headSha ? registeredResearchDeps() : undefined,
             signal,
+            firstNumber: nextFindingNumber(keptFindings),
             onEvent: (event) => {
               if (event.type === 'start') reportReviewPhase({ reviewId, phase: 'Researching topics' });
               const summary: ResearchSummary =
@@ -3780,6 +3783,8 @@ async function runBackgroundGeneration(
             },
           })
         : undefined;
+      // Awaited before the writers; observed now so a cancellation during the diagram plan never leaves it unhandled.
+      void researchWork?.catch(() => undefined);
       // Diagram intents (lib/diagram-intents.ts): one focused call once the plan exists. The writers wait for it, since
       // they are told their section's diagrams; it is short. A failed call means no diagrams, never a failed explanation.
       let intents: DiagramIntentsResult | undefined;
@@ -3894,7 +3899,7 @@ async function runBackgroundGeneration(
       if (researchWork) {
         research = await researchWork;
         researchSummary = research.summary;
-        const saved = [...research.findings.values()].flat().map(savedFinding);
+        const saved = [...keptFindings, ...[...research.findings.values()].flat().map(savedFinding)];
         if (saved.length) explanationBuilds.draftBase(reviewId, { ...draftBase, findings: saved });
       }
       reportReviewPhase({reviewId,phase:'Writing topics',completed:0,total:sortedTopics.length});
@@ -4151,7 +4156,12 @@ async function runBackgroundGeneration(
       const groundedOverview = await groundExplanationSections(
         [{
           draft: { narrative: finalSummary },
-          sources: { diff: resolvedSlides.flatMap((slide) => slide.diffHunks), context: [explanationSource, ...writerSources.values()], findings: findingMaterial([...(research?.sources.values() ?? [])].flat()) },
+          sources: {
+            diff: resolvedSlides.flatMap((slide) => slide.diffHunks),
+            context: [explanationSource, ...writerSources.values()],
+            // Kept sections' findings: their ids stay valid, though their lines are not saved to ground names.
+            findings: [...keptFindings.map((finding) => ({ id: finding.id, kind: finding.kind, text: '' })), ...findingMaterial([...(research?.sources.values() ?? [])].flat()) ?? []],
+          },
         }],
         groundingOptions
       );
@@ -4170,7 +4180,7 @@ async function runBackgroundGeneration(
           findings: findingMaterial([...research.sources.values()].flat()),
         })
       : [];
-    const savedFindings = [...(research?.findings.values() ?? [])].flat().map(savedFinding);
+    const savedFindings = [...keptFindings, ...[...(research?.findings.values() ?? [])].flat().map(savedFinding)];
 
     const generationDurationMs = Date.now() - generationStart;
 
