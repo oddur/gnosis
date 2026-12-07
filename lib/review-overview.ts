@@ -21,6 +21,7 @@ Preserve conditions and exceptions that change the outcome. Do not turn a condit
 Summarize related changes by their meaning. List functions, tests, or queries only when their names help the reviewer understand the change.
 Prefer short Markdown bullets to long paragraphs. Use headings and blank lines to make separate ideas easy to read.
 Keep technical names, code, and quoted source text exact. Include enough detail to explain the change accurately.
+Introduce an illustrative value that is not in the code with "for example" or "e.g."; never present it as a value from the code.
 
 ${AUTHOR_CLAIMS_DIRECTIVE}
 `;

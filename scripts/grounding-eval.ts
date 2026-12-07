@@ -6,6 +6,7 @@ import {
   formatGroundingReport,
   groundingCaseContext,
   loadGroundingEvalSet,
+  passRemovals,
   scoreGroundingProse,
   type GroundingEvalResult,
 } from './grounding-eval-lib';
@@ -56,7 +57,12 @@ async function main() {
       const prose = [slide.title ? `## ${slide.title}` : '', slide.narrative, slide.details ?? '']
         .filter(Boolean)
         .join('\n\n');
-      results.push({ id: item.id, trap: item.trap, score: scoreGroundingProse(prose, context, item.forbidden) });
+      results.push({
+        id: item.id,
+        trap: item.trap,
+        score: scoreGroundingProse(prose, context, item.forbidden),
+        pass: await passRemovals(prose, context, item.correct),
+      });
     } catch (error) {
       results.push({ id: item.id, trap: item.trap, error: error instanceof Error ? error.message : String(error) });
     }
