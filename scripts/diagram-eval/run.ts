@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { Effort } from '../../lib/effort';
 import type { ModelId, Provider } from '../../lib/models';
 import type { GenerateOptions, GenerationImage } from '../../lib/provider';
+import { providerName, providerPause } from '../../lib/provider-limits';
 import { writeGallery } from './gallery';
 import { judgeContent, judgeDiagram, type JudgeVerdict } from './judge';
 import {
@@ -13,15 +14,16 @@ import {
   type EvalPipeline,
   type EvalRender,
 } from './pipeline-adapter';
-import type { DiagramRenderer } from './render';
+import { serialRenderer, type DiagramRenderer } from './render';
 import type { Scenario } from './scenarios';
 import {
   barPasses,
   checkBar,
+  checkPooledBar,
   failedScenarioRecord,
   groupPlaces,
   intentKey,
-  passingStreak,
+  isDone,
   scenarioRecord,
   scoreKindChoice,
   summarize,
@@ -46,14 +48,19 @@ export interface EvalOptions {
   /** Passed to the pipeline: the reasoning effort, and diagram calls at a time. */
   effort?: Effort;
   concurrency?: number;
-  /** Judge calls at a time. */
+  /** Judge calls at a time, per scenario. */
   judgeConcurrency?: number;
+  /** Scenario × run jobs at a time, over every run: 3 by default. */
+  parallel?: number;
+  /** Aborts the eval: no new scenario starts, and the pipelines and judges in flight get the signal. */
+  signal?: AbortSignal;
   log?: (line: string) => void;
   startedAt?: Date;
 }
 
 export interface EvalRun {
   summary: RunSummary;
+  /** This run's own bar: information once there are several runs, because the pooled bar decides. */
   bar: BarCriterion[];
   passed: boolean;
   scenarios: ScenarioRecord[];
@@ -64,10 +71,22 @@ export interface EvalReport {
   provider: Provider;
   model: ModelId;
   pipeline: string;
+  /** Scenario × run jobs at a time. */
+  parallel: number;
   runs: EvalRun[];
-  /** Passing runs in a row at the end: design §8.7 stops at two. */
-  streak: number;
+  /**
+   * Every run pooled (`summary.run` is 0): kind precision, recall and "none" respected come from the summed TP, FP and
+   * FN; every other criterion must pass in each run. This bar is the verdict.
+   */
+  pooled: { summary: RunSummary; bar: BarCriterion[]; passed: boolean };
+  /** One invocation with at least three runs whose pooled bar passes: the tuning is done. */
+  done: boolean;
+  /** Why scenarios were left unrun: a usage limit or an abort. Unset when every job ran. */
+  stopped?: string;
 }
+
+/** The default number of scenario × run jobs at a time. */
+export const DEFAULT_PARALLEL = 3;
 
 /** A rough token count: four characters a token, and about 1,600 a picture. */
 export function approxTokens(options: GenerateOptions, response: string): number {
@@ -89,8 +108,8 @@ export function meter(generate: EvalGenerate) {
   return { counts, generate: counted };
 }
 
-/** Runs `work` over `items`, at most `limit` at a time, in order of completion. */
-async function pool<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>) {
+/** Runs `work` over `items` in order, at most `limit` at a time; each finishes in its own time. */
+export async function pool<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>) {
   const queue = [...items];
   await Promise.all(
     Array.from({ length: Math.min(limit, queue.length) }, async () => {
@@ -114,7 +133,12 @@ async function savePng(outDir: string, name: string, image: GenerationImage | un
 }
 
 /** One scenario in one run: the pipeline, a render of every diagram, the judge on every shown one. */
-async function runScenario(options: EvalOptions, scenario: Scenario, run: number): Promise<ScenarioRecord> {
+async function runScenario(
+  options: EvalOptions,
+  scenario: Scenario,
+  run: number,
+  log: (message: string) => void
+): Promise<ScenarioRecord> {
   const pipelineCalls = meter(options.generate);
   const judgeCalls = meter(options.generate);
   const calls = () => ({
@@ -129,11 +153,12 @@ async function runScenario(options: EvalOptions, scenario: Scenario, run: number
       generate: pipelineCalls.generate,
       ...(options.concurrency ? { concurrency: options.concurrency } : {}),
       render: (diagram, signal) => options.renderer.render(diagram, signal),
-      log: (message) => options.log?.(`  [${scenario.id}] ${message}`),
+      ...(options.signal ? { signal: options.signal } : {}),
+      log,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    options.log?.(`  [${scenario.id}] the pipeline failed: ${message}`);
+    log(`the pipeline failed: ${message}`);
     return failedScenarioRecord(scenario, run, message, calls());
   }
 
@@ -183,6 +208,7 @@ async function runScenario(options: EvalOptions, scenario: Scenario, run: number
         generate: judgeCalls.generate,
         model: options.model,
         images: pictures,
+        signal: options.signal,
         content: judgeContent({
           pr: { title: scenario.title, description: scenario.description, diff: scenario.diff },
           place: place.key === 'overview' ? 'overview' : `section "${place.title}"`,
@@ -211,28 +237,86 @@ async function runScenario(options: EvalOptions, scenario: Scenario, run: number
   });
 }
 
-/** The whole eval: every run of every scenario, the summary, summary.json and the gallery. */
+/**
+ * The whole eval: every scenario × run job through one pool of `parallel`, the summaries, summary.json and the gallery.
+ * Jobs start scenario by scenario, each scenario's runs side by side, and land in their run and scenario order however
+ * they finish. The renderer is shared and serialised. A usage limit or an abort starts no more jobs: the ones left are
+ * recorded as not run, and the report says why.
+ */
 export async function runDiagramEval(options: EvalOptions): Promise<EvalReport> {
   const startedAt = (options.startedAt ?? new Date()).toISOString();
   await fs.mkdir(path.join(options.outDir, 'img'), { recursive: true });
-  const runs: EvalRun[] = [];
-  for (let run = 1; run <= options.runs; run++) {
-    const scenarios: ScenarioRecord[] = [];
-    for (const scenario of options.scenarios) {
-      options.log?.(`[run ${run}] ${scenario.id}`);
-      scenarios.push(await runScenario(options, scenario, run));
+  const parallel = options.parallel ?? DEFAULT_PARALLEL;
+  let stopped: string | undefined;
+  const stopReason = () => stopped ?? (options.signal?.aborted ? 'aborted' : undefined);
+  // A usage limit repeats on every call until it resets: the first one stops the eval, and later calls fail at once.
+  const generate: EvalGenerate = async (call) => {
+    const reason = stopReason();
+    if (reason) throw new Error(`Not called: ${reason}`);
+    try {
+      return await options.generate(call);
+    } catch (error) {
+      const pause = providerPause(options.provider, error, Date.now());
+      if (pause?.kind === 'usage' && !stopped) {
+        stopped = `${providerName(options.provider)} usage limit reached`;
+        options.log?.(`${stopped}: no more scenarios start. ${pause.message}`);
+      }
+      throw error;
     }
-    const summary = summarize(scenarios, run);
+  };
+  const jobOptions: EvalOptions = { ...options, generate, renderer: serialRenderer(options.renderer) };
+
+  const records: ScenarioRecord[][] = Array.from({ length: options.runs }, () => []);
+  const jobs = options.scenarios.flatMap((scenario, index) =>
+    Array.from({ length: options.runs }, (_, run) => ({ scenario, index, run: run + 1 }))
+  );
+  await pool(jobs, parallel, async ({ scenario, index, run }) => {
+    const tag = `[run ${run}][${scenario.id}]`;
+    const log = (message: string) => options.log?.(`${tag} ${message}`);
+    const reason = stopReason();
+    if (reason) {
+      records[run - 1][index] = failedScenarioRecord(scenario, run, `Not run: ${reason}`, {
+        pipeline: 0,
+        judge: 0,
+        approxTokens: 0,
+      });
+      return;
+    }
+    log('started');
+    let record: ScenarioRecord;
+    try {
+      record = await runScenario(jobOptions, scenario, run, log);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log(`failed: ${message}`);
+      record = failedScenarioRecord(scenario, run, message, { pipeline: 0, judge: 0, approxTokens: 0 });
+    }
+    const shown = record.diagrams.filter((diagram) => diagram.diagram.status === 'shown').length;
+    log(`finished: ${shown} shown, ${record.calls.pipeline + record.calls.judge} calls`);
+    records[run - 1][index] = record;
+  });
+
+  const runs: EvalRun[] = records.map((scenarios, index) => {
+    const summary = summarize(scenarios, index + 1);
     const bar = checkBar(summary);
-    runs.push({ summary, bar, passed: barPasses(bar), scenarios });
-  }
+    return { summary, bar, passed: barPasses(bar), scenarios };
+  });
+  const pooledSummary = summarize(records.flat(), 0);
+  const pooledBar = checkPooledBar(
+    pooledSummary,
+    runs.map((run) => run.summary)
+  );
+  const reason = stopReason();
   const report: EvalReport = {
     startedAt,
     provider: options.provider,
     model: options.model,
     pipeline: options.pipeline.name,
+    parallel,
     runs,
-    streak: passingStreak(runs.map((run) => run.bar)),
+    pooled: { summary: pooledSummary, bar: pooledBar, passed: barPasses(pooledBar) },
+    done: isDone(runs.length, pooledBar, !!reason),
+    ...(reason ? { stopped: reason } : {}),
   };
   await fs.writeFile(path.join(options.outDir, 'summary.json'), `${JSON.stringify(report, null, 2)}\n`);
   await writeGallery(report, options.outDir);

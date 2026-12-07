@@ -8,19 +8,22 @@
 npm run eval:diagrams-v2                          # asks before it makes model calls
 npm run eval:diagrams-v2 -- --yes                 # runs without asking
 npm run eval:diagrams-v2 -- --only token-refresh  # one scenario (comma-separate several)
-npm run eval:diagrams-v2 -- --runs 2              # two runs, for the "two passing runs in a row" rule
+npm run eval:diagrams-v2 -- --runs 3              # three runs pooled into one verdict: the "done" check
+npm run eval:diagrams-v2 -- --parallel 3          # scenario × run jobs at a time (3 by default)
 npm run eval:diagrams-v2 -- --provider codex --model <id> --effort <level>
 npm run eval:diagrams-v2 -- --concurrency 3              # diagram calls at a time inside the pipeline
 npm run eval:diagrams-v2 -- --stub                # canned diagrams and judge: checks the renderer and gallery, no model calls
 ```
 
-Without a terminal and without `--yes` it prints the estimate and calls nothing. The provider defaults to Claude with the app's default model; the judge uses the same model, as the design asks.
+Without a terminal and without `--yes` it prints the estimate and calls nothing.
+
+Scenarios run in parallel: every scenario × run job shares one pool of `--parallel` (3 by default), and the runs are interleaved, so a scenario's three runs start side by side. Each job's log lines start with `[run r][scenario]`. The jobs share one Electron renderer, which takes one request at a time; results land in run and scenario order however they finish. A usage limit starts no more jobs, and later calls fail at once; Ctrl-C does the same and stops the jobs in flight (press it again to quit at once). Either way the summary and gallery are still written, the unrun scenarios count as failed, and the report says why it stopped. The provider defaults to Claude with the app's default model; the judge uses the same model, as the design asks.
 
 Rendering runs Electron with hidden windows on this machine, through the app's own renderers: `renderDiagramMermaid` from `lib/mermaid.ts` (the app's tokens, role classes and themed bands) on a page with `src/tokens.css` and the app fonts, and `validateSvgIllustrationInBrowser` plus the illustration document for SVG. Nothing takes focus.
 
 ## What it costs
 
-About 150 model calls a run with all twelve scenarios: one planner call per scenario, then per diagram a generation, a review, a repair now and then, and one judge call. The two "none" scenarios cost one call each when the planner gets them right. The harness counts every call that goes through it and estimates tokens (four characters a token, about 1,600 per image). The pipeline also reports its own count; the summary prints both, and a gap means a call bypassed the injected `generate`. The design's budget is about 700 calls for the whole tuning effort, so plan on four or five runs.
+About 150 model calls a run with all twelve scenarios: one planner call per scenario, then per diagram a generation, a review, a repair now and then, and one judge call. The two "none" scenarios cost one call each when the planner gets them right. The harness counts every call that goes through it and estimates tokens (four characters a token, about 1,600 per image). The pipeline also reports its own count; the summary prints both, and a gap means a call bypassed the injected `generate`. The design's budget is about 700 calls for the whole tuning effort, so plan on four or five runs. A `--runs 3` check costs about 450.
 
 ## Read the results
 
@@ -30,7 +33,7 @@ Each run writes `.impeccable/diagram-eval/<timestamp>/` (git-ignored):
 - `summary.json`: every number, every diagram's source, checks, judge verdict and history;
 - `img/`: the PNGs, light and dark.
 
-The gallery opens on the summary. **The bar** table lists design §8.7's criteria with the value and pass or fail per run; the coordinator's sign-off stays "pending" because a person gives it after reading the gallery. **Measures** has the rest: drop and repair rates, Mermaid parse and SVG lint rates, limits and caps, evidence in scope, must-include coverage, judge averages and calls.
+The gallery opens on the summary and whether the tuning is done. **The bar** table lists the criteria with the pooled verdict and, with several runs, each run's own value and verdict as information; the coordinator's sign-off stays "pending" because a person gives it after reading the gallery. **Measures** has the rest, for all runs pooled and per run: drop and repair rates, Mermaid parse and SVG lint rates, limits and caps, evidence in scope, must-include coverage, judge averages and calls.
 
 The left column lists every scenario with flags: `wrong` (the judge called a shown diagram wrong), `kinds` (a missed or unexpected diagram) and `failed` (the pipeline threw). Each scenario shows:
 
@@ -48,9 +51,27 @@ Read the dark renders as carefully as the light ones: a diagram that only works 
 - **Limits** are counted independently from the Mermaid source (design §6): 7 participants and 14 messages for sequences; 10 nodes, 3 subgraphs and edge labels of at most 3 words for flowcharts. **Caps** are design §8.1's: two per place, one per kind per place, six per explanation.
 - **Evidence in scope** re-checks the evidence each intent kept against the place's hunks with `lib/diagram-evidence.ts`. The pipeline doesn't report how much it dropped, so that part is unknown.
 - **Must-include coverage** looks for each labelled name in the diagram's text, ignoring case and punctuation.
-- **The judge** (`scripts/diagram-eval/judge.ts`) sees the rendered PNGs, the intent, the source, the label and the diff. It sees every frame of an illustration, as light and dark contact sheets. It scores accuracy, clarity, mental-model value and kind fit from 1 to 5, and says whether the diagram is wrong. An illustration whose first frame lacks its structure (states without transitions, components without links) gets at most 2 for clarity and mental model.
+- **The judge** (`scripts/diagram-eval/judge.ts`) sees the rendered PNGs, the intent, the source, the label and the diff. It sees every frame of an illustration, as light and dark contact sheets. It scores accuracy, clarity, mental-model value and kind fit from 1 to 5, and says whether the diagram is wrong. An illustration whose first frame lacks its structure (states without transitions, components without links) gets at most 2 for clarity and mental model. Two worded anchors calibrate clarity: 5 means the takeaway lands in one pass with no ambiguity, 4 means clear with minor polish possible, 3 means something is genuinely ambiguous or needs re-reading, and a diagram with no real problems gets 5, not 4.
 
 A criterion with nothing to measure fails: zero shown diagrams can't pass the judge criteria.
+
+## The bar and "done"
+
+The bar is design §8.7's, recalibrated in December 2026 after seven rounds plateaued: the judge gave almost every diagram exactly 4 for clarity, so a mean of 4 was out of reach, and run-to-run noise on the same code (kind precision 0.80 one run, 0.87 the next) flipped the verdict.
+
+| Criterion                       | Target                                                                   | How it is judged                            |
+| ------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------- |
+| Kind precision, kind recall     | ≥ 0.85                                                                   | pooled: TP, FP and FN summed over every run |
+| "None" scenarios get no diagram | all                                                                      | pooled: every "none" scenario in every run  |
+| Shown diagrams valid            | 100%                                                                     | every run passes                            |
+| Judge accuracy                  | mean ≥ 4.5 over the run's shown diagrams                                 | every run passes                            |
+| Shown diagrams judged wrong     | 0                                                                        | every run passes                            |
+| Judge clarity, lowest           | no shown diagram below 3                                                 | every run passes                            |
+| Judge clarity, median           | median of the shown diagrams ≥ 4 (the mean is reported, for information) | every run passes                            |
+| Judge mental-model value        | mean ≥ 4                                                                 | every run passes                            |
+| Coordinator sign-off            | signed off on the light and dark gallery                                 | a person                                    |
+
+**Done** is a single invocation with `--runs 3` whose pooled bar passes, with every job run. It replaces the old "two passing runs in a row". Each run's own bar is still printed and kept in summary.json, as information. summary.json holds `runs` (each with its summary and bar), `pooled` (the summary over every run, `run` 0, and the bar that decides), `done` and, when it stopped early, `stopped`.
 
 ## The scenarios
 

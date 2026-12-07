@@ -211,7 +211,8 @@ async function renderIllustration(illustration: SvgIllustration) {
   let sheets: Image[] = [];
   let lintIssues: string[] = [];
   try {
-    sheets = (await validateSvgIllustrationInBrowser(illustration, undefined, { strictLayout: true })).images as Image[];
+    sheets = (await validateSvgIllustrationInBrowser(illustration, undefined, { strictLayout: true }))
+      .images as Image[];
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const lint = /^SVG illustration validation: (.*)$/s.exec(message);

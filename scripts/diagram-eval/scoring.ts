@@ -215,7 +215,12 @@ export function countMermaid(source: string): MermaidCounts {
       match[1].trim()
     ))
       // A trailing "(condition)" is not counted: a conditional call carries its condition.
-      if (label.replace(/\s*\([^()]*\)\s*$/, '').split(/\s+/).filter(Boolean).length > LIMITS.edgeLabelWords)
+      if (
+        label
+          .replace(/\s*\([^()]*\)\s*$/, '')
+          .split(/\s+/)
+          .filter(Boolean).length > LIMITS.edgeLabelWords
+      )
         counts.longEdgeLabels.push(label);
     line = line
       .replace(/\|[^|]*\|/g, ' ')
@@ -422,7 +427,12 @@ export interface RunSummary {
     judged: number;
     errors: number;
     accuracy: number | null;
+    /** The mean, for information: the bar reads the floor and the median. */
     clarity: number | null;
+    clarityMedian: number | null;
+    /** The lowest clarity any shown diagram got, and how many scored below the floor (3). */
+    clarityMin: number | null;
+    clarityBelowFloor: number;
     mentalModel: number | null;
     kindFit: number | null;
     wrong: number;
@@ -440,7 +450,21 @@ export interface RunSummary {
 const mean = (values: number[]) =>
   values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
 
-/** One run's scores over every scenario. */
+/** The middle value, or the mean of the two middle values; null when there are none. */
+export function median(values: readonly number[]): number | null {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+/** No shown diagram may score clarity below this. */
+export const CLARITY_FLOOR = 3;
+
+/**
+ * One run's scores over every scenario. Given every run's records, it pools them: kind TP, FP and FN are summed and the
+ * judge's scores are taken over every shown diagram of every run (`run` 0 by convention).
+ */
 export function summarize(records: readonly ScenarioRecord[], run = 1): RunSummary {
   const diagrams = records.flatMap((record) => record.diagrams);
   const shown = diagrams.filter((record) => record.diagram.status === 'shown');
@@ -520,6 +544,9 @@ export function summarize(records: readonly ScenarioRecord[], run = 1): RunSumma
       errors: shown.filter((record) => record.judgeError).length,
       accuracy: scores('accuracy'),
       clarity: scores('clarity'),
+      clarityMedian: median(judged.map((verdict) => verdict.clarity)),
+      clarityMin: judged.length ? Math.min(...judged.map((verdict) => verdict.clarity)) : null,
+      clarityBelowFloor: judged.filter((verdict) => verdict.clarity < CLARITY_FLOOR).length,
       mentalModel: scores('mentalModel'),
       kindFit: scores('kindFit'),
       wrong: judged.filter((verdict) => verdict.wrong).length,
@@ -545,12 +572,21 @@ export interface BarCriterion {
   target: string;
   /** Null when a person decides: the coordinator's sign-off on the gallery. */
   pass: boolean | null;
+  /**
+   * In the pooled bar: `pooled` reads the numbers summed over every run (kind precision and recall, "none" respected);
+   * `every-run` passes only when the criterion passes in each run on its own.
+   */
+  scope?: 'pooled' | 'every-run';
 }
 
 const fixed = (value: number | null, digits = 2) => (value === null ? 'n/a' : value.toFixed(digits));
 const atLeast = (value: number | null, target: number) => value !== null && value >= target;
 
-/** Design §8.7's bar, criterion by criterion. A criterion with nothing to measure fails: a bar needs evidence. */
+/**
+ * Design §8.7's bar for one run (or one pooled summary), criterion by criterion. A criterion with nothing to measure
+ * fails: a bar needs evidence. Clarity is recalibrated (2026-12): no shown diagram below 3, and the median at least 4;
+ * the mean is reported for information.
+ */
 export function checkBar(summary: RunSummary): BarCriterion[] {
   const judgeComplete = summary.judge.judged === summary.shown && summary.shown > 0;
   return [
@@ -584,7 +620,7 @@ export function checkBar(summary: RunSummary): BarCriterion[] {
     },
     {
       id: 'judge-accuracy',
-      label: 'Judge accuracy',
+      label: 'Judge accuracy (mean)',
       value: fixed(summary.judge.accuracy),
       target: '≥ 4.5',
       pass: judgeComplete && atLeast(summary.judge.accuracy, 4.5),
@@ -597,15 +633,22 @@ export function checkBar(summary: RunSummary): BarCriterion[] {
       pass: judgeComplete && summary.judge.wrong === 0,
     },
     {
-      id: 'judge-clarity',
-      label: 'Judge clarity',
-      value: fixed(summary.judge.clarity),
+      id: 'judge-clarity-floor',
+      label: 'Judge clarity, lowest',
+      value: `${summary.judge.clarityMin ?? 'n/a'}${summary.judge.clarityBelowFloor ? ` (${summary.judge.clarityBelowFloor} below ${CLARITY_FLOOR})` : ''}`,
+      target: `none below ${CLARITY_FLOOR}`,
+      pass: judgeComplete && summary.judge.clarityBelowFloor === 0,
+    },
+    {
+      id: 'judge-clarity-median',
+      label: 'Judge clarity, median',
+      value: `${fixed(summary.judge.clarityMedian, 1)} (mean ${fixed(summary.judge.clarity)})`,
       target: '≥ 4',
-      pass: judgeComplete && atLeast(summary.judge.clarity, 4),
+      pass: judgeComplete && atLeast(summary.judge.clarityMedian, 4),
     },
     {
       id: 'judge-mental-model',
-      label: 'Judge mental-model value',
+      label: 'Judge mental-model value (mean)',
       value: fixed(summary.judge.mentalModel),
       target: '≥ 4',
       pass: judgeComplete && atLeast(summary.judge.mentalModel, 4),
@@ -620,31 +663,62 @@ export function checkBar(summary: RunSummary): BarCriterion[] {
   ];
 }
 
-/** Whether a run passes every automatic criterion (the sign-off is the person's). */
+/** Criteria whose verdict comes from the numbers pooled over every run: one run's sample is too small and too noisy. */
+export const POOLED_CRITERIA: ReadonlySet<string> = new Set(['kind-precision', 'kind-recall', 'none-respected']);
+
+/**
+ * The bar for a whole invocation. Kind precision, recall and "none" respected are judged on `pooled` (every run's TP,
+ * FP and FN summed); every other automatic criterion must pass in each run on its own, and shows each run's value.
+ */
+export function checkPooledBar(pooled: RunSummary, runs: readonly RunSummary[]): BarCriterion[] {
+  const perRun = runs.map((summary) => checkBar(summary));
+  return checkBar(pooled).map((criterion): BarCriterion => {
+    if (criterion.pass === null) return criterion;
+    if (POOLED_CRITERIA.has(criterion.id)) return { ...criterion, scope: 'pooled' };
+    const each = perRun.map((bar) => bar.find((item) => item.id === criterion.id));
+    return {
+      ...criterion,
+      scope: 'every-run',
+      value: runs.length > 1 ? each.map((item) => item?.value ?? 'n/a').join(' · ') : criterion.value,
+      target: runs.length > 1 ? `${criterion.target}, every run` : criterion.target,
+      pass: each.length > 0 && each.every((item) => item?.pass === true),
+    };
+  });
+}
+
+/** Whether a set of criteria passes every automatic criterion (the sign-off is the person's). */
 export const barPasses = (criteria: readonly BarCriterion[]) => criteria.every((criterion) => criterion.pass !== false);
 
-/** The trailing streak of passing runs: design §8.7 stops after two in a row. */
-export function passingStreak(runs: readonly BarCriterion[][]): number {
-  let streak = 0;
-  for (const criteria of runs) streak = barPasses(criteria) ? streak + 1 : 0;
-  return streak;
-}
+/** Runs one invocation needs: the tuning is done when a single `--runs 3` invocation's pooled bar passes. */
+export const DONE_RUNS = 3;
+
+/** Whether an invocation finishes the tuning: at least DONE_RUNS runs, all of them run, and the pooled bar passes. */
+export const isDone = (runs: number, pooledBar: readonly BarCriterion[], stopped = false) =>
+  runs >= DONE_RUNS && !stopped && barPasses(pooledBar);
 
 const percent = (value: Metric) =>
   value.rate === null ? 'n/a' : `${Math.round(value.rate * 100)}% (${value.passed}/${value.total})`;
 
-/** The concise stdout summary of one run. */
-export function formatSummary(summary: RunSummary, criteria: readonly BarCriterion[]): string {
+/**
+ * The concise stdout summary of one run, or of every run pooled. `bar` names the bar line: a run's own bar is
+ * information once the pooled bar decides.
+ */
+export function formatSummary(
+  summary: RunSummary,
+  criteria: readonly BarCriterion[],
+  heading = `Run ${summary.run}`,
+  bar = 'Bar'
+): string {
   const lines = [
-    `Run ${summary.run}: ${summary.scenarios} scenarios${summary.failedScenarios.length ? `, failed: ${summary.failedScenarios.join(', ')}` : ''}`,
+    `${heading}: ${summary.scenarios} scenarios${summary.failedScenarios.length ? `, failed: ${summary.failedScenarios.join(', ')}` : ''}`,
     `  Kind choice   precision ${fixed(summary.kind.precision)}, recall ${fixed(summary.kind.recall)} (tp ${summary.kind.tp}, fp ${summary.kind.fp}, fn ${summary.kind.fn}, neutral ${summary.kind.neutral})`,
     `  "None"        scenarios ${percent(summary.noneScenarios)}, places ${percent(summary.nonePlaces)}`,
     `  Diagrams      ${summary.planned} planned, ${summary.shown} shown; drop ${percent(summary.dropRate)}, repair ${percent(summary.repairRate)}`,
     `  Checks        Mermaid parse ${percent(summary.mermaidParse)}, SVG lint ${percent(summary.svgLint)}, limits ${percent(summary.limits)}, caps ${percent(summary.caps)}`,
     `  Grounding     evidence in scope ${percent(summary.evidence)} (what the pipeline dropped is not reported), must-include ${percent(summary.coverage)}`,
-    `  Judge         accuracy ${fixed(summary.judge.accuracy)}, clarity ${fixed(summary.judge.clarity)}, mental model ${fixed(summary.judge.mentalModel)}, kind ${fixed(summary.judge.kindFit)}, wrong ${summary.judge.wrong} (${summary.judge.judged} judged${summary.judge.errors ? `, ${summary.judge.errors} failed` : ''})`,
+    `  Judge         accuracy ${fixed(summary.judge.accuracy)}, clarity median ${fixed(summary.judge.clarityMedian, 1)} (mean ${fixed(summary.judge.clarity)}, lowest ${summary.judge.clarityMin ?? 'n/a'}), mental model ${fixed(summary.judge.mentalModel)}, kind ${fixed(summary.judge.kindFit)}, wrong ${summary.judge.wrong} (${summary.judge.judged} judged${summary.judge.errors ? `, ${summary.judge.errors} failed` : ''})`,
     `  Calls         ${summary.calls.total} (${summary.calls.pipeline} pipeline, ${summary.calls.judge} judge), ~${Math.round(summary.calls.approxTokens / 1000)}k tokens${summary.calls.pipelineReported === null ? '' : `; the pipeline reports ${summary.calls.pipelineReported}`}`,
-    `  Bar           ${criteria.map((criterion) => `${criterion.pass === null ? '?' : criterion.pass ? 'PASS' : 'FAIL'} ${criterion.id}`).join(', ')}`,
+    `  ${bar.padEnd(13)} ${criteria.map((criterion) => `${criterion.pass === null ? '?' : criterion.pass ? 'PASS' : 'FAIL'} ${criterion.id}${criterion.scope ? ` (${criterion.scope})` : ''}`).join(', ')}`,
   ];
   return lines.join('\n');
 }

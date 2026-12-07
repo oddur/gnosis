@@ -1,8 +1,15 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { EvalReport, EvalRun } from './run';
+import type { EvalReport } from './run';
 import type { PlaceLabel } from './scenarios';
-import type { BarCriterion, DiagramRecord, Metric, RunSummary, ScenarioRecord } from './scoring';
+import {
+  CLARITY_FLOOR,
+  DONE_RUNS,
+  type DiagramRecord,
+  type Metric,
+  type RunSummary,
+  type ScenarioRecord,
+} from './scoring';
 
 /**
  * The diagram eval's gallery: `index.html` beside summary.json and the PNGs. One page, no scripts: a sticky scenario
@@ -23,25 +30,43 @@ const chip = (text: string, tone: 'pass' | 'fail' | 'warn' | 'quiet' | 'info') =
 const verdict = (pass: boolean | null) =>
   pass === null ? chip('pending', 'quiet') : pass ? chip('pass', 'pass') : chip('fail', 'fail');
 
-function barTable(runs: readonly EvalRun[]): string {
-  const criteria = runs[0]?.bar ?? [];
-  const head = runs.map((run) => `<th>Run ${run.summary.run}</th>`).join('');
-  const rows = criteria
-    .map(
-      (criterion, index) =>
-        `<tr><th scope="row">${escape(criterion.label)}</th><td class="muted">${escape(criterion.target)}</td>${runs
-          .map((run) => {
-            const value: BarCriterion = run.bar[index];
-            return `<td><span class="value">${escape(value.value)}</span> ${verdict(value.pass)}</td>`;
-          })
-          .join('')}</tr>`
-    )
+const SCOPE_NOTE = { pooled: 'pooled over every run', 'every-run': 'must pass in every run' } as const;
+
+/**
+ * The bar: the verdict column reads the pooled bar (kind precision, recall and "none" over every run summed; the rest
+ * in every run). With several runs, each run's own value and verdict follow, as information.
+ */
+function barTable(report: EvalReport): string {
+  const { runs, pooled } = report;
+  const several = runs.length > 1;
+  const head = several
+    ? runs.map((run) => `<th>Run ${run.summary.run} <span class="muted">(info)</span></th>`).join('')
+    : '';
+  const rows = pooled.bar
+    .map((criterion) => {
+      const scope = criterion.scope && several ? `<div class="small muted">${SCOPE_NOTE[criterion.scope]}</div>` : '';
+      const perRun = several
+        ? runs
+            .map((run) => {
+              const value = run.bar.find((item) => item.id === criterion.id);
+              return `<td class="muted"><span class="value">${escape(value?.value ?? 'n/a')}</span> ${value ? verdict(value.pass) : ''}</td>`;
+            })
+            .join('')
+        : '';
+      return `<tr><th scope="row">${escape(criterion.label)}${scope}</th><td class="muted">${escape(criterion.target)}</td><td><span class="value">${escape(criterion.value)}</span> ${verdict(criterion.pass)}</td>${perRun}</tr>`;
+    })
     .join('');
-  const overall = runs.map((run) => `<td>${run.passed ? chip('passes', 'pass') : chip('fails', 'fail')}</td>`).join('');
-  return `<table class="bar"><thead><tr><th>Criterion (design §8.7)</th><th>Target</th>${head}</tr></thead><tbody>${rows}<tr class="total"><th scope="row">Automatic criteria</th><td></td>${overall}</tr></tbody></table>`;
+  const overall = several
+    ? runs.map((run) => `<td>${run.passed ? chip('passes', 'pass') : chip('fails', 'fail')}</td>`).join('')
+    : '';
+  return `<table class="bar"><thead><tr><th>Criterion (design §8.7, recalibrated)</th><th>Target</th><th>${several ? `All ${runs.length} runs` : 'Verdict'}</th>${head}</tr></thead><tbody>${rows}<tr class="total"><th scope="row">Automatic criteria</th><td></td><td>${pooled.passed ? chip('passes', 'pass') : chip('fails', 'fail')}</td>${overall}</tr></tbody></table>`;
 }
 
-function metricsTable(runs: readonly EvalRun[]): string {
+function metricsTable(report: EvalReport): string {
+  const columns: Array<{ label: string; summary: RunSummary }> = [
+    ...(report.runs.length > 1 ? [{ label: 'All runs', summary: report.pooled.summary }] : []),
+    ...report.runs.map((run) => ({ label: `Run ${run.summary.run}`, summary: run.summary })),
+  ];
   const rows: Array<[string, (summary: RunSummary) => string]> = [
     ['Kind precision / recall', (s) => `${fixed(s.kind.precision)} / ${fixed(s.kind.recall)}`],
     ['TP / FP / FN / neutral', (s) => `${s.kind.tp} / ${s.kind.fp} / ${s.kind.fn} / ${s.kind.neutral}`],
@@ -56,20 +81,21 @@ function metricsTable(runs: readonly EvalRun[]): string {
     ['Evidence in scope', (s) => `${percent(s.evidence)} of what was kept; drops unknown`],
     ['Must-include coverage', (s) => percent(s.coverage)],
     [
-      'Judge accuracy / clarity / model / kind',
+      'Judge accuracy / clarity / model / kind (means)',
       (s) =>
         `${fixed(s.judge.accuracy)} / ${fixed(s.judge.clarity)} / ${fixed(s.judge.mentalModel)} / ${fixed(s.judge.kindFit)}`,
     ],
+    ['Judge clarity median / lowest', (s) => `${fixed(s.judge.clarityMedian, 1)} / ${s.judge.clarityMin ?? 'n/a'}`],
     [
       'Calls (pipeline + judge)',
       (s) =>
         `${s.calls.total} (${s.calls.pipeline} + ${s.calls.judge}), ~${Math.round(s.calls.approxTokens / 1000)}k tokens${s.calls.pipelineReported === null ? '' : `; pipeline reports ${s.calls.pipelineReported}`}`,
     ],
   ];
-  return `<table class="metrics"><thead><tr><th>Measure</th>${runs.map((run) => `<th>Run ${run.summary.run}</th>`).join('')}</tr></thead><tbody>${rows
+  return `<table class="metrics"><thead><tr><th>Measure</th>${columns.map((column) => `<th>${escape(column.label)}</th>`).join('')}</tr></thead><tbody>${rows
     .map(
       ([label, read]) =>
-        `<tr><th scope="row">${escape(label)}</th>${runs.map((run) => `<td>${escape(read(run.summary))}</td>`).join('')}</tr>`
+        `<tr><th scope="row">${escape(label)}</th>${columns.map((column) => `<td>${escape(read(column.summary))}</td>`).join('')}</tr>`
     )
     .join('')}</tbody></table>`;
 }
@@ -126,9 +152,10 @@ function scores(record: DiagramRecord): string {
   const judge = record.judge;
   if (!judge)
     return record.judgeError ? `<p class="small">${chip('judge failed', 'warn')} ${escape(record.judgeError)}</p>` : '';
-  const cell = (label: string, value: number, bar: number) =>
-    `<div class="score ${value >= bar ? 'ok' : 'low'}"><span>${value}</span>${escape(label)}</div>`;
-  return `<div class="scores">${cell('accuracy', judge.accuracy, 4.5)}${cell('clarity', judge.clarity, 4)}${cell('mental model', judge.mentalModel, 4)}${cell('kind fit', judge.kindFit, 4)}</div>
+  // Below `floor` is red; between the floor and the target is amber; at or above the target is green.
+  const cell = (label: string, value: number, bar: number, floor = bar) =>
+    `<div class="score ${value >= bar ? 'ok' : value >= floor ? 'mid' : 'low'}"><span>${value}</span>${escape(label)}</div>`;
+  return `<div class="scores">${cell('accuracy', judge.accuracy, 4.5)}${cell('clarity', judge.clarity, 4, CLARITY_FLOOR)}${cell('mental model', judge.mentalModel, 4)}${cell('kind fit', judge.kindFit, 4)}</div>
   ${judge.wrong ? `<p class="wrong">${chip('wrong', 'fail')} ${escape(judge.wrongReason)}</p>` : ''}
   ${judge.mustShowMissing.length ? `<p class="small"><span class="muted">Not shown:</span> ${judge.mustShowMissing.map(escape).join('; ')}</p>` : ''}
   ${judge.notes.length ? `<ul class="notes">${judge.notes.map((note) => `<li>${escape(note)}</li>`).join('')}</ul>` : ''}`;
@@ -304,6 +331,7 @@ dl.intent dd{margin:0}
 .score{min-width:92px;padding:6px 10px;border-radius:10px;background:var(--quiet-bg);font-size:11.5px;color:var(--muted)}
 .score span{display:block;font-size:20px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
 .score.ok span{color:var(--pass)}
+.score.mid span{color:var(--warn)}
 .score.low span{color:var(--fail)}
 .wrong{margin:8px 0}
 ul.notes,ul.problems{margin:6px 0;padding-left:18px}
@@ -317,7 +345,6 @@ pre{background:var(--quiet-bg);padding:12px;border-radius:8px;overflow:auto;max-
 export function galleryHtml(report: EvalReport): string {
   const ids = [...new Set(report.runs.flatMap((run) => run.scenarios.map((scenario) => scenario.id)))];
   const byId = (id: string) => report.runs.flatMap((run) => run.scenarios.filter((scenario) => scenario.id === id));
-  const last = report.runs.at(-1);
   const nav = ids
     .map((id) => {
       const records = byId(id);
@@ -326,12 +353,14 @@ export function galleryHtml(report: EvalReport): string {
     .join('');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Diagram eval · ${escape(report.startedAt)}</title><style>${STYLE}</style></head><body><div class="layout">
 <nav aria-label="Scenarios"><h1>Diagram eval</h1><p class="small muted">${escape(report.startedAt)}<br>${escape(report.provider)} · ${escape(report.model)}</p><ol><li><a href="#summary"><span class="title">Summary</span>${
-    last ? (last.passed ? chip('passes', 'pass') : chip('fails', 'fail')) : ''
+    report.pooled.passed ? chip('passes', 'pass') : chip('fails', 'fail')
   }</a></li>${nav}</ol></nav>
 <main>
 <section class="panel" id="summary"><p class="eyebrow">Summary</p><h2>${report.runs.length} ${report.runs.length === 1 ? 'run' : 'runs'} of ${ids.length} scenarios</h2>
-<p class="small muted">Pipeline <code>${escape(report.pipeline)}</code>. Passing runs in a row: ${report.streak} (the design stops after two). The sign-off is yours: read every scenario in light and dark.</p>
-<div class="grid2"><div><h3>The bar</h3>${barTable(report.runs)}</div><div><h3>Measures</h3>${metricsTable(report.runs)}</div></div></section>
+<p>${report.done ? chip('done', 'pass') : chip('not done', 'quiet')} <span class="small muted">Done means one invocation with <code>--runs ${DONE_RUNS}</code> whose pooled bar passes.</span></p>
+${report.stopped ? `<p class="wrong">${chip('stopped early', 'warn')} ${escape(report.stopped)}: scenarios that did not run count as failed.</p>` : ''}
+<p class="small muted">Pipeline <code>${escape(report.pipeline)}</code>, ${report.parallel} at a time. Kind precision, recall and "none" are pooled over every run; every other criterion must pass in each run. The sign-off is yours: read every scenario in light and dark.</p>
+<div class="grid2"><div><h3>The bar</h3>${barTable(report)}</div><div><h3>Measures</h3>${metricsTable(report)}</div></div></section>
 ${ids.map((id) => scenarioSection(id, byId(id), report.runs.length > 1)).join('\n')}
 </main></div></body></html>`;
 }
