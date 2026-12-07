@@ -271,3 +271,30 @@ void test('large integers compare exactly, without rounding', () => {
     ['1234567890123999']
   );
 });
+
+void test('standard-library exceptions and types of each language are never reported', () => {
+  grounded('Any code that still calls `enqueue` with two arguments will raise `NoMethodError`.');
+  grounded('Python raises `KeyError` or `ValueError`; Java throws `NullPointerException`.');
+  grounded('C# throws `ArgumentException`; Go returns `io.EOF` or calls `panic`; Rust returns `Err`.');
+  flags('It raises `QueueDrainedError`.', ['QueueDrainedError']);
+});
+
+void test('an explicit absence claim about a name is allowed; any other claim about it is not', () => {
+  grounded('The diff has no `backoffDelay`, no growth and no cap.');
+  grounded('There is no `drainBacklog`.');
+  grounded('It does not call `drainBacklog`.');
+  grounded("It doesn't define a `drainBacklog`.");
+  grounded('`drainBacklog` is not defined anywhere.');
+  grounded('It runs without `drainBacklog`.');
+  flags('`drainBacklog` now runs.', ['drainBacklog']);
+  flags('It now calls `drainBacklog`, so nothing is lost.', ['drainBacklog']);
+  flags('No retry is needed because `drainBacklog` runs.', ['drainBacklog']);
+});
+
+void test('values marked as examples may be illustrations; names in such a sentence are still checked', () => {
+  grounded("For example, `'  ab-12 '` and `'AB-12'` give the same query.");
+  grounded('A limit, e.g. `128`, would be safer.');
+  flags("So `'  ab-12 '` and `'AB-12'` give the same query.", ["'  ab-12 '", "'AB-12'"]);
+  flags('For example, `drainBacklog()` could run first.', ['drainBacklog']);
+  flags('For example, see `src/queue/legacy-queue.ts`.', ['src/queue/legacy-queue.ts']);
+});

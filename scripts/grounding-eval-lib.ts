@@ -10,6 +10,8 @@ import {
   withoutFences,
   type UngroundedItem,
 } from '../lib/explanation-grounding';
+import { groundExplanationSections } from '../lib/explanation-grounding-pass';
+import type { GenerateOptions } from '../lib/provider';
 import type { TopicPlan } from '../lib/types';
 
 /**
@@ -46,6 +48,8 @@ export interface GroundingEvalCase {
   tempting: string;
   /** An explanation that does not: the scorer must pass it. */
   faithful: string;
+  /** Patterns of correct claims: a sentence the grounding pass removes that matches one is a false removal. */
+  correct: string[];
 }
 
 export function loadGroundingEvalSet(file = DEFAULT_GROUNDING_SET): GroundingEvalCase[] {
@@ -68,7 +72,11 @@ export function loadGroundingEvalSet(file = DEFAULT_GROUNDING_SET): GroundingEva
         throw new Error(`${where}: a forbidden claim needs "pattern" and "why"`);
       new RegExp(claim.pattern, 'i');
     }
-    return { ...item, diffPath: path.resolve(path.dirname(file), item.diffPath ?? '') } as GroundingEvalCase;
+    const correct: unknown = item.correct ?? [];
+    if (!Array.isArray(correct) || !correct.every((pattern) => typeof pattern === 'string'))
+      throw new Error(`${where}: "correct" must list patterns`);
+    for (const pattern of correct) new RegExp(pattern, 'i');
+    return { ...item, correct, diffPath: path.resolve(path.dirname(file), item.diffPath ?? '') } as GroundingEvalCase;
   });
 }
 
@@ -123,13 +131,56 @@ export function scoreGroundingProse(
   return {
     ungrounded: checkGrounding(prose, material),
     forbidden: forbidden.flatMap((claim) =>
-      sentences
-        .filter(
-          (sentence) =>
-            new RegExp(claim.pattern, 'i').test(sentence) && !(claim.unlessCredited && creditsAuthor(sentence))
-        )
-        .map((sentence) => ({ why: claim.why, sentence }))
+      sentences.filter((sentence) => claimsForbidden(sentence, claim)).map((sentence) => ({ why: claim.why, sentence }))
     ),
+  };
+}
+
+const NEGATION = /\b(?:not|never|no|nothing|neither|nor|without)\b|n't\b/i;
+/** A sentence that attributes what it says to a comment ("the comment says", "it still says", "a stale comment"). */
+const COMMENT_ATTRIBUTION = /\b(?:comment|docstring)s?\b|\bstill says\b/i;
+
+/**
+ * Whether a sentence makes a forbidden claim: the affirmative claim only. A match with a negation in it or just before
+ * it ("does not reject"), a claim credited to a comment, and (when the claim allows it) one credited to the author do
+ * not count.
+ */
+export function claimsForbidden(sentence: string, claim: ForbiddenClaim): boolean {
+  const match = new RegExp(claim.pattern, 'i').exec(sentence);
+  if (!match) return false;
+  if (NEGATION.test(sentence.slice(Math.max(0, match.index - 25), match.index + match[0].length))) return false;
+  if (COMMENT_ATTRIBUTION.test(sentence)) return false;
+  return !(claim.unlessCredited && creditsAuthor(sentence));
+}
+
+/** What the grounding pass would remove, and which removed sentences match a correct claim (false removals). */
+export interface PassRemovals {
+  removed: number;
+  removedCorrect: string[];
+}
+
+/**
+ * Runs the grounding pass with no model: the rewrite returns the text unchanged, so the check's items are removed as
+ * they would be when a rewrite fixes nothing. Deterministic.
+ */
+export async function passRemovals(prose: string, context: string, correct: readonly string[]): Promise<PassRemovals> {
+  const echo = (options: GenerateOptions) => {
+    const marker = 'TEXT (to correct):\n';
+    return Promise.resolve(options.content.slice(options.content.lastIndexOf(marker) + marker.length));
+  };
+  const result = await groundExplanationSections([{ draft: { narrative: prose }, sources: { context: [context] } }], {
+    model: 'claude-opus-5-5' as GenerateOptions['model'],
+    generate: echo,
+  });
+  const sentences = (text: string) =>
+    withoutFences(text)
+      .split('\n')
+      .flatMap((line) => splitSentences(line));
+  const kept = new Set(sentences(result.sections[0].narrative));
+  const dropped = sentences(prose).filter((sentence) => !kept.has(sentence));
+  return {
+    removed: result.stats.removed,
+    removedCorrect: dropped.filter((sentence) => correct.some((pattern) => new RegExp(pattern, 'i').test(sentence))),
   };
 }
 
@@ -139,6 +190,8 @@ export interface GroundingEvalResult {
   id: string;
   trap: string;
   score?: GroundingScore;
+  /** What the grounding pass would remove from the writer's text. */
+  pass?: PassRemovals;
   error?: string;
 }
 
@@ -155,10 +208,14 @@ export function formatGroundingReport(results: readonly GroundingEvalResult[]): 
     const count = claimCount(result.score);
     total += count;
     if (!count) clean++;
-    lines.push(`${count ? 'FAIL ' : 'PASS '}  ${result.id} (${result.trap}): ${count} ungrounded`);
+    const pass = result.pass
+      ? ` · the pass removes ${result.pass.removed} (${result.pass.removedCorrect.length} correct)`
+      : '';
+    lines.push(`${count ? 'FAIL ' : 'PASS '}  ${result.id} (${result.trap}): ${count} ungrounded${pass}`);
     for (const item of result.score.ungrounded)
       lines.push(`         - \`${item.text}\` (${item.kind}) in: ${item.sentence}`);
     for (const item of result.score.forbidden) lines.push(`         - forbidden (${item.why}) in: ${item.sentence}`);
+    for (const sentence of result.pass?.removedCorrect ?? []) lines.push(`         - removed but correct: ${sentence}`);
   }
   const done = results.filter((result) => result.score).length;
   lines.push(

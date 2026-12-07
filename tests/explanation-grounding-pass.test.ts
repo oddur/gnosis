@@ -13,6 +13,7 @@ import { checkGrounding, buildGroundingMaterial } from '../lib/explanation-groun
 import { explanationSteps, initialExplanationProgress, reduceExplanationProgress } from '../lib/explanation-progress';
 import { readVerification, verificationNote, writerAccess } from '../lib/explanation-verification';
 import type { GenerateOptions } from '../lib/provider';
+import { REVIEW_PROSE_DIRECTIVE } from '../lib/review-overview';
 
 const DIFF = `--- src/cache/price-cache.ts (modified) [h1]
 @@ -1,6 +1,9 @@
@@ -356,4 +357,8 @@ void test('local tool mode counts as web access too; tools and sources are repor
   assert.deepEqual(writerAccess({ ...none, localTools: true }), { web: true, tools: true });
   assert.deepEqual(writerAccess({ ...none, webTools: true, githubTools: true }), { web: true, github: true });
   assert.deepEqual(writerAccess({ ...none, webSources: 2 }), { web: true });
+});
+
+void test('writers are told to mark illustrative values as examples', () => {
+  assert.match(REVIEW_PROSE_DIRECTIVE, /illustrative value[^\n]*"for example" or "e\.g\."/);
 });

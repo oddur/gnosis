@@ -14,6 +14,8 @@
  * author (lib/research-findings.ts).
  */
 
+import { STANDARD_LIBRARY_NAMES } from './grounding-stdlib';
+
 export type GroundingKind = 'identifier' | 'path' | 'literal' | 'finding';
 export type FindingRefKind = 'fact' | 'author-claim' | 'open-question';
 
@@ -281,7 +283,7 @@ const KEYWORDS = new Set(
 );
 
 /** Names from languages, runtimes and common libraries: never checked, nor members of them (`Promise.all`). */
-const BUILTINS = new Set(
+const BUILTINS: Set<string> = new Set(
   `Array ArrayBuffer AbortController AbortSignal Awaited BigInt Blob Boolean Buffer Date Error EventEmitter
   EventTarget Exclude Extract FormData Function Headers Infinity Intl Iterable Iterator JSON Map Math NaN NonNullable
   Number Object Omit Parameters Partial Pick Promise Proxy Readonly ReadonlyArray Record Reflect RegExp Request Required
@@ -297,6 +299,7 @@ const BUILTINS = new Set(
     .split(/\s+/)
     .filter(Boolean)
 );
+for (const name of STANDARD_LIBRARY_NAMES) BUILTINS.add(name);
 
 /**
  * Plain English words a writer puts in backticks as a value or label rather than a name (`pending`, `true`). They are
@@ -684,15 +687,40 @@ function findingItems(sentence: string, refs: readonly string[], material: Groun
   return items;
 }
 
+/**
+ * An explicit absence claim about a span ("no `X`", "without `X`", "does not call `X`", "`X` is not defined"): it
+ * agrees with sources that lack `X`, so the name is not reported. Narrow on purpose: "`X` now runs" is still reported.
+ */
+export function claimsAbsence(sentence: string, span: string): boolean {
+  const code = `\`+${escapeRegExp(span)}\`+`;
+  return [
+    new RegExp(`\\b(?:no|without)\\s+${code}`, 'i'),
+    new RegExp(
+      `\\b(?:does|do|did)(?:\\s+not|n't)\\s+(?:call|define|have|add|use|contain|include|export|declare)\\s+(?:an?\\s+|the\\s+|any\\s+)?${code}`,
+      'i'
+    ),
+    new RegExp(
+      `${code}\\s+(?:is|was|are)(?:\\s+not|n't)\\s+(?:defined|called|present|used|declared|exported|added)\\b`,
+      'i'
+    ),
+  ].some((pattern) => pattern.test(sentence));
+}
+
+/** A sentence that marks its values as illustrations: its literals need not be in the code; its names still do. */
+export const marksExample = (sentence: string) =>
+  /\b(?:for example|for instance|such as|say)\b|\be\.g\./i.test(sentence);
+
 /** Every ungrounded item in one sentence or line of prose. */
 function sentenceItems(sentence: string, material: GroundingMaterial): UngroundedItem[] {
   const refs = findingRefs(sentence);
   const items: UngroundedItem[] = findingItems(sentence, refs, material);
+  const example = marksExample(sentence);
   // Names a finding shows ground only in a sentence that references that finding.
   const own = sentenceMaterial(material, refs.filter((id) => material.findings.get(id) !== 'open-question'));
-  for (const span of codeSpans(sentence))
+  for (const span of codeSpans(sentence)) {
+    if (claimsAbsence(sentence, span.content)) continue;
     for (const item of ungroundedInSpan(span.content, own, sentence))
-      if (!items.some((other) => other.text === item.text)) {
+      if (!(example && item.kind === 'literal') && !items.some((other) => other.text === item.text)) {
         const inFindings = material.findings.size > 0 && !ungroundedInSpan(item.text, allFindingsMaterial(material), sentence).length;
         items.push({
           ...item,
@@ -700,6 +728,7 @@ function sentenceItems(sentence: string, material: GroundingMaterial): Ungrounde
           ...(inFindings ? { reason: 'named only in a research finding: reference the finding whose lines show it' } : {}),
         });
       }
+  }
   return items;
 }
 
