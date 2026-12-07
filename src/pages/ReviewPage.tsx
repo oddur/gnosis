@@ -30,6 +30,8 @@ import { EntryActions } from '../../components/EntryActions';
 import { ExplanationExportDialog, type ExplanationExportActions } from '../../components/ExplanationExportDialog';
 import { Button } from '../../components/ui/button';
 import { Markdown } from '../../components/Markdown';
+import { explanationMarkdown } from '../../lib/finding-chips';
+import { FindingScope } from '../../components/FindingChip';
 import { DiffAppearanceMenu } from '../../components/DiffAppearanceMenu';
 import { WorkbenchIcon } from '../../components/WorkbenchIcon';
 import { workbenchIcons, workspaceSections } from '../../lib/interface-icons';
@@ -1028,7 +1030,11 @@ function ReviewPageContent({
     return (
       <div className="explanation-empty explanation-no-topics">
         <h2>No explanation sections were generated</h2>
-        {review.summary.trim() && <Markdown className="reading-prose">{review.summary}</Markdown>}
+        {review.summary.trim() && (
+          <FindingScope review={review}>
+            <Markdown className="reading-prose">{explanationMarkdown(review.summary, review)}</Markdown>
+          </FindingScope>
+        )}
         <p>
           {onOpenChanges
             ? 'Try generating again, or inspect the files in Changes.'

@@ -36,19 +36,26 @@ export const claudeProvider: LLMProvider = {
     isolated,
     images,
     jsonSchema,
+    researchTools,
   }) {
     const claudePath = resolveClaudePath();
     const events = createClaudeEventHandler({ onChunk, onToolUse, onToolCall, onToolResult });
     const processLine = (line: string) => events.processLine(line);
 
     const toolArgs: string[] = [];
-    if (isolated) {
+    if (researchTools) {
+      // Only the research server's tools: its own MCP config, no built-in tools (src/research-service.ts).
+      toolArgs.push(...researchTools.args);
+      if (isolated) toolArgs.push('--setting-sources', '');
+    } else if (isolated) {
       toolArgs.push('--tools', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}', '--setting-sources', '');
     } else if (mcpConfigPath) {
       toolArgs.push('--mcp-config', mcpConfigPath);
       if (!nonStrictMcp) toolArgs.push('--strict-mcp-config');
     }
-    if (!isolated && allowedTools && allowedTools.length > 0) {
+    if (researchTools) {
+      // Set above.
+    } else if (!isolated && allowedTools && allowedTools.length > 0) {
       toolArgs.push('--allowedTools', allowedTools.join(','));
     } else if (!isolated && !mcpConfigPath && !nonStrictMcp) {
       // No explicit tool set AND no project-local MCP discovery → lock tools off.
@@ -96,7 +103,7 @@ export const claudeProvider: LLMProvider = {
           }) + '\n'
         : content,
       processLine,
-      env: await harnessEnvironment('claude'),
+      env: { ...(await harnessEnvironment('claude')), ...researchTools?.env },
       installHint: INSTALL_HINT,
       signal,
       handleExitError: (stderr: string) => {

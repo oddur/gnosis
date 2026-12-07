@@ -18,7 +18,7 @@ export interface ActivityStep {
 }
 export interface ActivityTask {
   id: string;
-  kind: 'review' | 'briefing' | 'exploration' | 'github' | 'file-chat' | 'pr-action' | 'preload';
+  kind: 'review' | 'briefing' | 'exploration' | 'github' | 'file-chat' | 'pr-action' | 'preload' | 'schema';
   title: string;
   account?: string;
   detail: string;

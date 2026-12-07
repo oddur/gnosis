@@ -1,4 +1,6 @@
 import { DiagramStack } from './ExplanationDiagrams';
+import { SchemaDiagramCard, type SchemaCardGroup } from './SchemaDiagramCard';
+import { isMigrationPath } from '../lib/schema-diff';
 import { MechanismDiagram } from './MechanismDiagram';
 import { isMarkdownFile } from '../lib/markdown-review';
 import { useSessionScroll, useSessionDraft } from '../lib/session-drafts';
@@ -38,7 +40,8 @@ import { ExplanationExcerpt } from './ExplanationExcerpt';
 import { ExcerptContext } from './excerpt-context';
 import { normalizeSectionExcerpts } from '@/lib/explanation-excerpts';
 import { sectionDiagramEvidence } from '@/lib/diagram-evidence';
-import { normalizeReviewTerms, termMarkdown } from '@/lib/explanation-terms';
+import { normalizeReviewTerms } from '@/lib/explanation-terms';
+import { explanationMarkdown } from '@/lib/finding-chips';
 import { TermSectionContext } from './ExplanationTerm';
 import { NarrativeCheckContext } from './NarrativeCheckMark';
 import { rangeBlockHunks, sliceOwners } from '@/lib/explanation-ranges';
@@ -766,10 +769,15 @@ function SlideViewContent({
     () => normalizeSectionExcerpts({ narrative: slide.narrative, details: slide.details }, slide.diffHunks, excerptScope),
     [slide.narrative, slide.details, slide.diffHunks, excerptScope]
   );
-  const narrative = useMemo(() => termMarkdown(sectionText.narrative, terms), [sectionText.narrative, terms]);
+  // Finding references become citation chips; one the explanation did not save is removed (lib/finding-chips.ts).
+  const findings = review?.findings;
+  const narrative = useMemo(
+    () => explanationMarkdown(sectionText.narrative, { findings }, terms),
+    [sectionText.narrative, terms, findings]
+  );
   const details = useMemo(
-    () => (sectionText.details ? termMarkdown(sectionText.details, terms) : undefined),
-    [sectionText.details, terms]
+    () => (sectionText.details ? explanationMarkdown(sectionText.details, { findings }, terms) : undefined),
+    [sectionText.details, terms, findings]
   );
   // Details render their Markdown, and any excerpt's diff, only once opened; closed, the section stays light.
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -815,8 +823,62 @@ function SlideViewContent({
         : undefined,
     [onOpenChangesFile, review, prUrl]
   );
-  const diagramStack = diagramPlaces.some((place) => place.diagrams.length > 0 || !!place.plan) && (
+  // The section's Postgres migrations: a schema card drawn by code (components/SchemaDiagramCard.tsx), the same cards
+  // as Changes shows. Grouped by PR, since a stack's members each have their own revisions.
+  const schemaGroups = useMemo((): SchemaCardGroup[] => {
+    const own = slide.affectedFiles.filter(isMigrationPath);
+    if (!own.length || !review) return [];
+    const changed = review.changedFiles?.length
+      ? review.changedFiles.map((file) => ({ path: file.filename, previousPath: file.previousFilename, status: file.status }))
+      : slide.affectedFiles.map((path) => ({ path, previousPath: undefined, status: 'modified' }));
+    const groups = new Map<string, SchemaCardGroup>();
+    for (const reviewPath of own) {
+      const { member, path } = sourceForPath(review, reviewPath);
+      const url = member?.url ?? prUrl;
+      const baseSha = member?.baseSha ?? review.baseSha;
+      const headSha = member?.headSha ?? review.headSha;
+      if (!baseSha || !headSha) continue;
+      let group = groups.get(url);
+      if (!group) {
+        const files = changed.flatMap((file) => {
+          const source = sourceForPath(review, file.path);
+          if ((source.member?.url ?? prUrl) !== url || !isMigrationPath(source.path)) return [];
+          const previous = file.previousPath && sourceForPath(review, file.previousPath).path;
+          return [{ path: source.path, ...(previous ? { previousPath: previous } : {}), status: file.status }];
+        });
+        group = {
+          request: {
+            url,
+            baseRepo: member?.baseRepo ?? review.baseRepo,
+            headRepo: member?.headRepo ?? review.headRepo,
+            baseSha,
+            headSha,
+            files,
+          },
+          files: [],
+        };
+        groups.set(url, group);
+      }
+      group.files.push({ reportPath: path, reviewPath });
+    }
+    return [...groups.values()];
+  }, [slide.affectedFiles, review, prUrl]);
+  const schemaCard = schemaGroups.length > 0 && (
+    <SchemaDiagramCard
+      groups={schemaGroups}
+      onJump={(filePath, line, side) => {
+        if (side === 'after' && isAnchorable({ filePath, startLine: line, text: '' }, anchorable))
+          handleCheckClick({ filePath, startLine: line, text: '' });
+        else if (onOpenChangesFile) {
+          const { member, path } = review ? sourceForPath(review, filePath) : { member: undefined, path: filePath };
+          onOpenChangesFile({ url: member?.url ?? prUrl, headSha: member?.headSha ?? review?.headSha, path, line, side });
+        }
+      }}
+    />
+  );
+  const diagramStack = (schemaCard || diagramPlaces.some((place) => place.diagrams.length > 0 || !!place.plan)) && (
     <DiagramStack
+      schema={schemaCard || undefined}
       places={diagramPlaces}
       reviewId={review?.draft ? undefined : review?.reviewId}
       variant="section"

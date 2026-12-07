@@ -10,6 +10,7 @@ import {
   definitionsOf,
   moveProposer,
   noiseAnswer,
+  referencesOf,
   type CheckRequest,
   type CheckResponse,
   type TreeSitterFiles,
@@ -71,6 +72,12 @@ port.on('message', (message: CheckRequest) => {
   if (message.kind === 'definitions') {
     void definitionsOf(engine, message.path, message.text, message.disabled).then((definitions) =>
       port.postMessage({ id: message.id, definitions } satisfies CheckResponse)
+    );
+    return;
+  }
+  if (message.kind === 'references') {
+    void referencesOf(engine, message.path, message.text, message.name, message.disabled).then((references) =>
+      port.postMessage({ id: message.id, references } satisfies CheckResponse)
     );
     return;
   }

@@ -20,6 +20,8 @@ import { imageMimeType } from './review-images';
 import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
 import { readVerification, verificationNote } from './explanation-verification';
+import { exportFindingMarkdown } from './finding-chips';
+import { capOpenPoint } from './open-points';
 import { showHiddenCharacters } from './visible-characters';
 import {
   SNAPSHOT_FORMAT,
@@ -308,6 +310,8 @@ export async function buildExplanationSnapshot(
   const terms = normalizeReviewTerms(review.terms);
   const prs = prsOf(review);
   if (!prs.length) throw new Error('Only a GitHub PR’s explanation can be exported.');
+  // Finding links may point only into the repositories the export already names.
+  const repos = prs.map((pr) => pr.repo);
   const kind = review.snapshot?.subject.kind === 'stack' ? 'stack' : 'pr';
   const themes = new Set<string>();
   // Pierre puts its stylesheets and icon sprite in every hunk: kept once, for every diff (lib/explanation-snapshot.ts).
@@ -319,8 +323,11 @@ export async function buildExplanationSnapshot(
     const number = review.slides.indexOf(slide) + 1;
     const scope: ExcerptScope = { context, owners, section: number };
     const text = normalizeSectionExcerpts({ narrative: slide.narrative, details: slide.details }, slide.diffHunks, scope);
-    const narrative = resolveExcerptFences(withoutCheckMarks(text.narrative), slide.diffHunks, scope, code);
-    const details = text.details ? resolveExcerptFences(withoutCheckMarks(text.details), slide.diffHunks, scope, code) : '';
+    // Finding references become plain `File.ts:31` links to the cited lines on GitHub (lib/finding-chips.ts).
+    const narrative = exportFindingMarkdown(resolveExcerptFences(withoutCheckMarks(text.narrative), slide.diffHunks, scope, code), review.findings, repos);
+    const details = text.details
+      ? exportFindingMarkdown(resolveExcerptFences(withoutCheckMarks(text.details), slide.diffHunks, scope, code), review.findings, repos)
+      : '';
     // Saved D2 diagrams and mechanisms keep their stale click-to-code out, as the tab does (lib/diagram-evidence.ts).
     const legacy = sectionDiagramEvidence({ mechanism: slide.mechanism, d2Diagram: slide.d2Diagram }, slide.diffHunks, scope);
     const mechanism = !slide.svgIllustration && legacy.mechanism ? normalizeMechanism(withDisplayPaths(legacy.mechanism, review)) : null;
@@ -372,7 +379,7 @@ export async function buildExplanationSnapshot(
   const overview = single
     ? undefined
     : {
-        summary: showHiddenCharacters(withoutCodeBlocks(review.summary, code)),
+        summary: showHiddenCharacters(withoutCodeBlocks(exportFindingMarkdown(review.summary, review.findings, repos), code)),
         diagrams: await snapshotDiagrams(review, readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), code, renderers),
       };
   const theme = [...themes][0];
@@ -382,6 +389,12 @@ export async function buildExplanationSnapshot(
   const first = prs[0];
   // Built from saved facts by code, as the tab builds it; a malformed saved note reads as none.
   const verification = readVerification(review.verification);
+  // Research's open points, as the tab shows them: questions, never facts.
+  // Transformed first, then cut to the shared length, so it always validates.
+  const openPoints = (Array.isArray(review.openPoints) ? review.openPoints : [])
+    .filter((point): point is string => typeof point === 'string' && !!point.trim())
+    .slice(0, 6)
+    .map((point) => capOpenPoint(showHiddenCharacters(withoutCodeBlocks(point, code))));
   return {
     format: SNAPSHOT_FORMAT,
     version: SNAPSHOT_VERSION,
@@ -400,6 +413,7 @@ export async function buildExplanationSnapshot(
     },
     ...(overview ? { overview } : {}),
     ...(verification ? { verification: showHiddenCharacters(verificationNote(verification)) } : {}),
+    ...(openPoints.length ? { openPoints } : {}),
     ...(terms && Object.keys(terms).length
       ? { terms: Object.fromEntries(Object.entries(terms).map(([id, term]) => [id, { ...term, text: withoutCodeBlocks(term.text, code) }])) }
       : {}),

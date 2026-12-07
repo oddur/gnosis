@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { runConflictProcess } from './conflict-process';
 
 const hash = (value: string) => crypto.createHash('sha256').update(value).digest('hex');
 
@@ -90,3 +91,100 @@ export function createStoreLocks() {
     }
   };
 }
+
+/**
+ * Git with an isolated configuration, for the stores and everything that borrows from them (conflict sessions and
+ * research clones). No user or system configuration, credential helper, hook or custom driver can run. `token` adds
+ * GitHub credentials for network commands, including the on-demand fetches of a partial clone, and is redacted from
+ * errors. `lazyFetch: false` stops a partial clone from fetching a missing object.
+ */
+export async function runStoreGit(
+  cwd: string,
+  args: string[],
+  signal: AbortSignal,
+  options: {
+    token?: string;
+    input?: string | Buffer;
+    allowed?: number[];
+    lazyFetch?: boolean;
+    /** Tests fetch from a local `file://` remote; GitHub never needs it. */
+    allowFile?: boolean;
+    timeout?: number;
+    maxBytes?: number;
+    records?: { separator: number; count: number };
+  } = {}
+) {
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  const env: NodeJS.ProcessEnv = {
+    ...inherited,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    GIT_TERMINAL_PROMPT: '0',
+    ...(options.lazyFetch === false ? { GIT_NO_LAZY_FETCH: '1' } : {}),
+    ...(options.token
+      ? {
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+          GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${options.token}`).toString('base64')}`,
+        }
+      : {}),
+  };
+  const result = await runConflictProcess(
+    'git',
+    [
+      '--literal-pathspecs',
+      '-c',
+      'core.longpaths=true',
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'credential.helper=',
+      '-c',
+      'protocol.ext.allow=never',
+      '-c',
+      `protocol.file.allow=${options.allowFile ? 'always' : 'never'}`,
+      ...args,
+    ],
+    {
+      cwd,
+      env,
+      input: options.input,
+      signal,
+      timeout: options.timeout ?? 180_000,
+      maxBytes: options.maxBytes,
+      records: options.records,
+    }
+  );
+  if (!(options.allowed ?? [0]).includes(result.code)) {
+    let safe = result.stderr.replace(/AUTHORIZATION:[^\r\n]*/gi, '[redacted]');
+    if (options.token) safe = safe.replaceAll(options.token, '[redacted]');
+    throw new Error(`Git could not complete this operation. ${safe.slice(0, 1500)}`);
+  }
+  return result;
+}
+
+/** A new store's configuration: nothing repacks or rewrites it in the background. */
+export const STORE_CONFIG: readonly (readonly [string, string])[] = [
+  ['gc.auto', '0'],
+  ['maintenance.auto', 'false'],
+  ['fetch.writeCommitGraph', 'false'],
+];
+
+/** A remote whose file contents arrive on demand: a partial clone without blobs. */
+export const promisorRemoteConfig = (name: string, url: string): [string, string][] => [
+  [`remote.${name}.url`, url],
+  [`remote.${name}.promisor`, 'true'],
+  [`remote.${name}.partialclonefilter`, 'blob:none'],
+];
+
+/** Fetches commits and their trees, without history or file contents, from a configured promisor remote. */
+export const shallowFetchArgs = (name: string, shas: readonly string[]) => [
+  'fetch',
+  '--no-tags',
+  '--no-write-fetch-head',
+  '--recurse-submodules=no',
+  '--depth=1',
+  '--filter=blob:none',
+  name,
+  ...shas,
+];

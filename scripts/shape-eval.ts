@@ -7,6 +7,7 @@ import { buildIndexedHunks, formatHunkIndexForPrompt } from '../lib/diff-parse';
 import { explanationPublicApi } from '../lib/explanation-outlines';
 import { DEFAULT_CLAUDE_MODEL, type ModelId, type Provider } from '../lib/models';
 import type { ChangedFile, PrMetadata } from '../lib/types';
+import { formatProseStyleReport, type ProseStyleItem } from './prose-style-eval-lib';
 import { DEFAULT_SET, loadShapeEvalSet, scoreShapeEval, type ShapeEvalCase, type ShapeEvalResult } from './shape-eval-lib';
 
 /**
@@ -15,6 +16,7 @@ import { DEFAULT_SET, loadShapeEvalSet, scoreShapeEval, type ShapeEvalCase, type
  *                                          It makes one real model call per case, so it asks first.
  * npm run eval:shapes -- --yes             Runs without asking.
  * Options: --set <file>, --provider claude|codex, --model <id>, --effort <level>.
+ * It also prints the prose-style check of each overview summary (scripts/prose-style-eval-lib.ts), with no extra call.
  * See docs/explanation-shapes.md.
  */
 const args = process.argv.slice(2);
@@ -74,6 +76,7 @@ async function main() {
   }
   if (!(await confirm(cases.length, provider, model))) return;
   const results: ShapeEvalResult[] = [];
+  const style: ProseStyleItem[] = [];
   for (const item of cases) {
     const name = item.id ?? item.title ?? item.prUrl ?? item.diffPath ?? '';
     const base = {
@@ -89,11 +92,14 @@ async function main() {
       console.log(`[eval:shapes] ${name}`);
       const plan = await planReview(input.hunkIndex, input.context, provider, model, undefined, false, undefined, { effort });
       results.push({ ...base, detected: plan.shapeInfo });
+      style.push({ id: name, text: plan.summary });
     } catch (error) {
       results.push({ ...base, error: error instanceof Error ? error.message : String(error) });
     }
   }
   console.log(`\n${scoreShapeEval(results)}`);
+  // The planner's overview summary, checked for the prose style with no extra call.
+  console.log(`\n${formatProseStyleReport(style)}`);
 }
 void main().catch((error: unknown) => {
   console.error(error);

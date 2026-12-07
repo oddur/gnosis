@@ -211,6 +211,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('commit-comparison', selection, background),
   renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest): Promise<MarkdownReview> =>
     ipcRenderer.invoke('markdown-review', request),
+  /** Schema diff for a PR's Postgres migrations (src/schema-diff-service.ts). */
+  schemaReport: (request: import('../lib/schema-diff').SchemaReportRequest): Promise<import('../lib/schema-diff').SchemaReport> =>
+    ipcRenderer.invoke('schema-report', request),
   getStackChanges: (subject: ReviewSubject, refresh = false, options?: InspectionLoadOptions): Promise<PrChanges> =>
     ipcRenderer.invoke('stack-changes', subject, refresh, options),
   getPrChanges: (url: string, refresh = false, options?: InspectionLoadOptions): Promise<PrChanges> =>
@@ -494,6 +497,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   conflictStats: (): Promise<import('../lib/conflict-stats').ConflictStats> => ipcRenderer.invoke('conflict-stats'),
   resetConflictStats: (): Promise<import('../lib/conflict-stats').ConflictStats> => ipcRenderer.invoke('conflict-stats-reset'),
+  // Settings › Review › Research clones: their disk use, and Clear.
+  researchClonesSize: (): Promise<number> => ipcRenderer.invoke('research-clones-size'),
+  clearResearchClones: (): Promise<number> => ipcRenderer.invoke('research-clones-clear'),
   onConflictHeaderChanged: (callback: (url: string) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, url: string) => callback(url);
     ipcRenderer.on('conflict-header-changed', handler);

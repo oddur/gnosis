@@ -36,7 +36,18 @@ export interface GenerateOptions {
    * answer's JSON text. A CLI without the flag fails with `unsupportedSchemaFlag`; callers fall back to plain JSON.
    */
   jsonSchema?: Record<string, unknown>;
+  /**
+   * The research tools for this run (src/research-service.ts `researchToolConfig`): the CLI's tool arguments, which
+   * replace every other tool setting, and the environment the MCP server needs. Only these tools are available.
+   */
+  researchTools?: ResearchToolArgs;
   signal?: AbortSignal;
+}
+
+/** A provider's arguments and environment for the `gnosis_research` MCP server. */
+export interface ResearchToolArgs {
+  args: string[];
+  env: Record<string, string>;
 }
 
 /** Whether an error says the CLI does not know its structured-output flag (an older Claude or Codex). */

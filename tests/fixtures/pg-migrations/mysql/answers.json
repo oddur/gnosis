@@ -1,0 +1,61 @@
+{
+  "20260101_create_orders.sql": {
+    "dialect": "mysql",
+    "operations": [
+      {
+        "op": "create-table",
+        "lines": { "start": 2, "end": 6 },
+        "table": "customers",
+        "columns": [
+          { "name": "id", "type": "BIGINT UNSIGNED", "notNull": true, "primaryKey": true },
+          { "name": "email", "type": "VARCHAR(255)", "notNull": true }
+        ]
+      },
+      {
+        "op": "create-table",
+        "lines": { "start": 8, "end": 15 },
+        "table": "orders",
+        "columns": [
+          { "name": "id", "type": "BIGINT UNSIGNED", "notNull": true, "primaryKey": true },
+          { "name": "customer_id", "type": "BIGINT UNSIGNED", "notNull": true },
+          { "name": "status", "type": "VARCHAR(32)", "notNull": true, "default": "'new'" },
+          { "name": "note", "type": "VARCHAR(500)" }
+        ],
+        "constraints": [
+          { "kind": "foreign", "name": "orders_customer_fk", "columns": ["customer_id"], "references": { "table": "customers", "columns": ["id"] } }
+        ]
+      }
+    ],
+    "nonSchema": [],
+    "engineNotes": []
+  },
+  "20261005_order_totals.sql": {
+    "dialect": "mysql",
+    "operations": [
+      {
+        "op": "add-column",
+        "lines": { "start": 2, "end": 2 },
+        "table": "orders",
+        "definition": { "name": "total_cents", "type": "INT", "notNull": true }
+      },
+      {
+        "op": "add-column",
+        "lines": { "start": 2, "end": 2 },
+        "table": "orders",
+        "definition": { "name": "discount_cents", "type": "INT", "notNull": true }
+      },
+      { "op": "alter-column", "lines": { "start": 3, "end": 3 }, "table": "orders", "column": "note", "newType": "VARCHAR(100)", "notNull": false },
+      { "op": "drop-column", "lines": { "start": 4, "end": 4 }, "table": "orders", "column": "status" },
+      {
+        "op": "create-index",
+        "lines": { "start": 5, "end": 5 },
+        "index": { "name": "orders_total_idx", "table": "orders", "columns": ["total_cents"] }
+      }
+    ],
+    "nonSchema": [{ "kind": "update", "label": "orders", "target": "orders", "wholeTable": true, "lines": { "start": 6, "end": 6 } }],
+    "engineNotes": [
+      { "statementLines": { "start": 3, "end": 3 }, "message": "MODIFY COLUMN that shortens a VARCHAR copies the whole table in MySQL (ALGORITHM=COPY)." },
+      { "statementLines": { "start": 40, "end": 41 }, "message": "A note citing lines that do not exist." }
+    ]
+  }
+}

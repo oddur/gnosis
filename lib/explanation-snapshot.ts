@@ -1,3 +1,4 @@
+import { MAX_OPEN_POINT_LENGTH } from './open-points';
 import { DIAGRAM_KINDS, normalizeExplanationDiagram, type DiagramKind, type DiagramLink } from './explanation-diagrams';
 import type { SvgIllustration } from './svg-illustration';
 import { normalizeMechanism, type MechanismScene } from './mechanism';
@@ -134,6 +135,8 @@ export interface ExplanationSnapshot {
   terms?: Record<string, { name: string; text: string; sectionId?: string }>;
   /** The verification note, as text (lib/explanation-verification.ts): what the explanation read and checked. */
   verification?: string;
+  /** "Open points a reviewer may want to raise" (lib/research-pipeline.ts): Markdown questions, shown under the overview. */
+  openPoints?: string[];
   sections: SnapshotSection[];
   /** The diffs' syntax theme and the palette its file headers and gap bars take (lib/code-palette.ts). */
   codeTheme?: {
@@ -522,6 +525,10 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       overview,
       terms,
       verification: optionalString(root.verification, 'verification note', 2000),
+      openPoints:
+        root.openPoints === undefined
+          ? undefined
+          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', MAX_OPEN_POINT_LENGTH)),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });
@@ -632,4 +639,16 @@ export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: Snaps
               : `This file describes changes in ${repo}. Anyone with the file can read it.`,
           ]
   );
+}
+
+/**
+ * What closes a section's prose in the reader: with no overview (one section), the first section carries the
+ * verification note and the open points, as the tab does.
+ */
+export function sectionCloser(
+  snapshot: Pick<ExplanationSnapshot, 'overview' | 'verification' | 'openPoints'>,
+  index: number
+): { note?: string; openPoints?: string[] } {
+  if (snapshot.overview || index !== 0) return {};
+  return { note: snapshot.verification, openPoints: snapshot.openPoints };
 }

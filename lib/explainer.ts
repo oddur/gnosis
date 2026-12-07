@@ -1,5 +1,6 @@
 import type { ExplainerIdea, InteractiveExplainer, ReviewGuide, Slide } from './types';
 import { normalizeReviewTerms, plainTermText } from './explanation-terms';
+import { PROSE_STYLE_RULES } from './prose-style';
 
 export const EXPLAINER_IDEA_DIRECTIVE = `
 INTERACTIVE EXPLAINER (optional): Identify topics where manipulating an example would help explain an algorithm, queue, concurrency rule, protocol, state transition, or data flow in this change.
@@ -36,14 +37,17 @@ REQUIRED API: assign window.explainer = { reset(), step(), tick(deltaMs) }.
 - Reaching the end must remain safe for repeated step/tick calls; optionally loop only after a visible finished state.
 - Bind custom controls once. Handle their minimum/maximum values, empty queues, and completed scenarios. Re-rendering must not multiply event listeners.
 The host smoke-tests reset, step, tick and control changes before displaying the result. A smoke test checks execution, not semantic correctness.
-Keep the entire response below 120 KB. Prefer one clear teaching point over a complete system simulator.`;
+Keep the entire response below 120 KB. Prefer one clear teaching point over a complete system simulator.
+
+TEXT: write the title, description, assumptions, source explanations and step captions by these rules.
+${PROSE_STYLE_RULES}`;
 
 export function buildExplainerPrompt(review: ReviewGuide, slide: Slide, refinement?: string): string {
   const context = {
     prTitle: review.prTitle,
-    summary: review.summary.slice(0, 8000),
+    summary: plainTermText(review.summary, normalizeReviewTerms(review.terms), review.findings).slice(0, 8000),
     topic: slide.title,
-    narrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms)),
+    narrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms), review.findings),
     idea: slide.explainerIdea,
     contextSnippets: slide.contextSnippets,
     diffs: slide.diffHunks.map(({ filePath, hunkHeader, content }) => ({ filePath, hunkHeader, content })),

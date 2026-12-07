@@ -77,6 +77,7 @@ declare global {
       getPrCommits: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrCommits>;
       getCommitComparison: (selection: CommitSelection, background?: import('../lib/pr-changes').InspectionMode) => Promise<PrChanges>;
       renderMarkdownReview: (request: MarkdownReviewRequest | ExplanationMarkdownRequest) => Promise<MarkdownReview>;
+      schemaReport: (request: import('../lib/schema-diff').SchemaReportRequest) => Promise<import('../lib/schema-diff').SchemaReport>;
       getStackChanges: (subject: ReviewSubject, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrChanges>;
       getPrChanges: (url: string, refresh?: boolean, options?: InspectionLoadOptions) => Promise<PrChanges>;
       cancelInspection: (requestId: string) => Promise<void>;
@@ -243,6 +244,9 @@ declare global {
       recordConflictChoice?: (choice: import('../lib/conflict-stats').ConflictChoice) => void;
       conflictStats?: () => Promise<import('../lib/conflict-stats').ConflictStats>;
       resetConflictStats?: () => Promise<import('../lib/conflict-stats').ConflictStats>;
+      /** Bytes the research clones use (src/research-repo.ts), and Clear, which returns the size after. */
+      researchClonesSize?: () => Promise<number>;
+      clearResearchClones?: () => Promise<number>;
       onConflictHeaderChanged: (callback: (url: string) => void) => () => void;
       /** The cascade preview before a push (lib/conflict-cascade.ts); asking starts it once per draft version. */
       conflictCascade?: (id: string, version: number, retry?: boolean) => Promise<import('../lib/conflict-cascade').CascadeState | null>;

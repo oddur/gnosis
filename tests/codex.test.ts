@@ -38,6 +38,18 @@ void test('runs Codex with isolated context and returns only the final answer', 
   ]);
 });
 
+void test('a research run adds the research server to Codex’s configuration, before the prompt', async () => {
+  const result = await codexProvider.generate({
+    ...options,
+    content: JSON.stringify({ mode: 'success', diff: '+hello' }),
+    researchTools: { args: ['-c', 'mcp_servers.gnosis_research.command="/x"'], env: { GNOSIS_RESEARCH_TOKEN: 't' } },
+  });
+  const { args } = JSON.parse(result) as { args: string[] };
+  const at = args.indexOf('mcp_servers.gnosis_research.command="/x"');
+  assert.ok(at > 0 && args[at - 1] === '-c' && args.at(-1) === '-');
+  assert.ok(args.includes('shell_tool'), 'the shell stays off');
+});
+
 void test('quick requests use low effort and parallel writers use separate directories', async () => {
   const results = await Promise.all(
     [1, 2].map((id) =>

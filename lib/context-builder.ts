@@ -407,7 +407,12 @@ export function buildTopicContext(
    * The diagrams drawn beside this section (lib/explanation-diagrams.ts): the writer is told their titles and
    * takeaways. Unset: a plan saved before diagram intents, with its older diagram brief.
    */
-  sectionDiagrams?: readonly { kind: string; title: string; takeaway: string }[]
+  sectionDiagrams?: readonly { kind: string; title: string; takeaway: string }[],
+  /**
+   * The schema diff of the section's migrations (lib/schema-diff.ts `schemaReportText`): derived by code from the SQL,
+   * so the grounding check accepts its names.
+   */
+  schemaDiff?: string
 ): string {
   const relevantHunks = [...new Set(topic.hunkIds)].map((id) => hunkMap.get(id)).filter((h): h is IndexedHunk => h !== undefined);
 
@@ -462,6 +467,8 @@ ${authorClaims ? `\n${authorClaims}\n` : ''}
 `;
   const api = publicApiPromptSection(publicApi.filter((file) => affectedFiles.has(file.path)));
   if (api) ctx += `${api}\n\n`;
+  if (schemaDiff)
+    ctx += `<schema_diff>\nWhat the section's migrations do to the schema, read from the SQL by code. Refer to it for tables, columns and risks; do not restate it as a list.\n${schemaDiff}\n</schema_diff>\n\n`;
   const elsewhere = focusedDiff === undefined ? relevantHunks.filter((h) => shownElsewhere.has(h.id)) : [];
   if (focusedDiff !== undefined) ctx += focusedDiff;
   else {

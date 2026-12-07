@@ -85,6 +85,11 @@ import { createChatRuns, waitForChatContext } from './chat-runs';
 import { readPrChecks, readCurrentPrChecks, readPrChecksBatch, readCheckDetails, cachedCheckDetails, withCachedCheckDetails, readCheckLog, prefetchCheckLog, failingRunJobs, rerunChecks, savedPrChecks } from './pr-checks-service';
 import { checkGroup, prChecksCacheKey, type CheckTarget, type CheckSelection, type ChecksOptions } from '../lib/pr-checks';
 import { createMarkdownReviewService } from './markdown-review-service';
+import { createPgSchemaWorker, createSchemaDiffService, withinBudget, type SchemaModel } from './schema-diff-service';
+import { createExtractionCache } from './schema-extraction-cache';
+import { schemaSourcesFor } from './schema-sources';
+import { extractWithModel } from '../lib/schema-dialects/model';
+import { isMigrationPath, readSchemaReportRequest, schemaReportText, type SchemaReport } from '../lib/schema-diff';
 import type { MarkdownReviewRequest } from '../lib/markdown-review';
 import { fileClassifications, onClassificationUpdate } from './file-classification-service';
 import { createFileFilterState, type FileFilterAction } from './file-filter-state';
@@ -212,7 +217,10 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
-import { writerAccess } from '../lib/explanation-verification';
+import { writerAccess, type ResearchSummary } from '../lib/explanation-verification';
+import { findingMaterial, openPoints, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
+import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
@@ -259,6 +267,10 @@ import { editorPreference } from '../lib/editor-preference';
 import { createCommandApprovals, createOpenInEditor, createProgramResolver, launchCommand, readCloneHead } from './open-in-editor';
 import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
+import { createResearchRepos } from './research-repo';
+import { createResearchService } from './research-service';
+import { createResearchRunner } from './research-runner';
+import { RESEARCH_MCP_FLAG } from './research-mcp-start';
 import { createConflictPrecompute } from './conflict-precompute';
 import { runUtilityScript } from './utility-script';
 import { createCascadePreviews } from './conflict-cascade';
@@ -1292,9 +1304,11 @@ function stopBackgroundWork() {
     },
     { name: 'local work', stop: () => localWork.dispose() },
     { name: 'conflict preparation', stop: () => { conflictPrecompute.dispose(); return cascadePreviews.dispose(); } },
+    { name: 'research runs', stop: () => research.dispose() },
     { name: 'conflict check worker', stop: () => conflictChecks.dispose() },
     { name: 'chat context worker', stop: () => chatContextWorker.dispose() },
     { name: 'Markdown preview worker', stop: () => markdownReview.dispose() },
+    { name: 'schema worker', stop: () => pgSchemaWorker.dispose() },
     { name: 'child processes', stop: () => childProcesses.stop(), kill: () => childProcesses.kill() },
   ]);
   return stoppingBackgroundWork;
@@ -3423,6 +3437,8 @@ async function runBackgroundGeneration(
     const normalFiles = allChangedFiles.filter((file) => !excludedPaths.has(file.filename));
     const changedFiles = normalFiles;
     if (!normalFiles.length) throw new Error('No files are included. Change the explanation file filters and try again.');
+    // The schema diff of the PR's migrations, for the writers (src/schema-diff-service.ts): read meanwhile, never fatal.
+    const schemaWork = explanationSchema(prUrl, prData, normalFiles, signal);
     // Local work (item 7): files left out for privacy are never read, not even as context, and the prompt does not name them.
     const withheld = new Set(excluded.filter((file) => file.privacy).map((file) => file.path));
     const worktree = source instanceof WorktreeDiffSource ? source : undefined;
@@ -3657,6 +3673,20 @@ async function runBackgroundGeneration(
     const explanationSource = contextPackage || buildExplanationSource(indexedHunks);
     // What the single-pass writer could consult beyond its sources, for the verification note.
     const consulted = { web: false, github: false };
+    // Research before writing (lib/research-pipeline.ts): Off by default; on the two-phase path only.
+    const researchOn = prefs.parallelReview && researchMode(prefs.researchBeforeWriting) === 'automatic';
+    let research: ResearchOutcome | undefined;
+    let researchSummary: ResearchSummary | undefined;
+    // A local Update's kept sections keep the findings they cite, under the same ids; new ones are numbered after.
+    // The reused summary counts too.
+    const keptTexts = update ? [...update.kept, { narrative: update.previous.summary }] : [];
+    const keptFindings = update ? carriedFindings(update.previous.findings, keptTexts) : [];
+    // Every checked finding id in the explanation, with its kind: each section's check knows them all.
+    const allFindingIds = () => [
+      ...keptFindings,
+      ...[...(research?.findings.values() ?? [])].flat(),
+      ...(research?.openQuestions ?? []),
+    ].map((finding) => ({ id: finding.id, kind: finding.kind }));
 
     if (prefs.parallelReview) {
       // ── Two-phase: planner → parallel writers ──
@@ -3668,7 +3698,7 @@ async function runBackgroundGeneration(
         version: 13, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel, shape: presetShape ?? 'detect',
-        diagrams: diagramsMode,
+        diagrams: diagramsMode, ...(researchOn ? { research: 1 } : {}),
       }, focus));
       plan = checkpoint.plan ?? (update && !planningHunks.length ? {
         summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
@@ -3680,7 +3710,7 @@ async function runBackgroundGeneration(
         (chunk, isThinking) => broadcastToAllWindows('review-progress', { reviewId, chunk, isThinking }),
         thinking ?? false,
         signal,
-        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort },
+        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, openQuestions: researchOn },
         noiseLevel,
         presetShape,
       ));
@@ -3728,7 +3758,7 @@ async function runBackgroundGeneration(
       } else for (const id of owners.keys()) assignedIds.add(id);
       for (const id of update?.hunkIds ?? []) assignedIds.add(id);
       explanationBuilds.event(reviewId, { type: 'plan', topics: sortedTopics.map((topic, idx) => ({ id: `slide-${keptCount + idx + 1}`, title: topic.title })) });
-      explanationBuilds.draftBase(reviewId, {
+      const draftBase: Parameters<typeof explanationBuilds.draftBase>[1] = {
         snapshot: reviewSnapshot,
         prTitle: prData.title,
         prDescription: prData.description,
@@ -3751,7 +3781,51 @@ async function runBackgroundGeneration(
         headRepo: prData.headRepo,
         baseRepo: prData.baseRepo,
         imageFiles: changedFiles.filter((f) => imageMimeType(f.filename)).map((f) => f.filename),
-      });
+      };
+      explanationBuilds.draftBase(reviewId, draftBase);
+      // Research (lib/research-pipeline.ts) runs beside the diagram plan, within its own 2-minute limit; the writers
+      // wait for it. Unavailable, failed or timed out, they write without findings and the note says so.
+      const researchWork = researchOn
+        ? runTopicResearch({
+            topics: sortedTopics.map((topic, idx) => ({
+              id: `slide-${keptCount + idx + 1}`,
+              title: topic.title,
+              narrativeBrief: topic.narrativeBrief,
+              openQuestions: topic.openQuestions,
+              files: [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))],
+            })),
+            pr: {
+              repo: prData.baseRepo ?? '',
+              baseSha: prData.baseSha,
+              headSha: prData.headSha,
+              title: prData.title,
+              description: prData.description,
+              url: prUrl,
+              ...(prNumber ? { number: Number(prNumber) } : {}),
+              ...(prData.headRepo ? { headRepo: prData.headRepo } : {}),
+              touchedPaths: allChangedFiles.map((file) => file.filename),
+            },
+            model: { provider, model, effort },
+            // A local working tree has no pinned commits to research at.
+            deps: !worktree && prData.baseRepo && prData.baseSha && prData.headSha ? registeredResearchDeps() : undefined,
+            signal,
+            firstNumber: nextFindingNumber(update?.previous.findings, keptTexts.map(keptText)),
+            onEvent: (event) => {
+              if (event.type === 'start') reportReviewPhase({ reviewId, phase: 'Researching topics' });
+              const summary: ResearchSummary =
+                event.type === 'finish'
+                  ? event.summary
+                  : { topics: event.type === 'progress' ? event.done : 0, planned: event.topics, lookups: event.type === 'progress' ? event.lookups : 0, kept: 0, dropped: 0, downgraded: 0 };
+              explanationBuilds.event(reviewId, {
+                type: 'research',
+                status: event.type !== 'finish' ? 'running' : summary.skipped && !summary.topics ? 'skipped' : 'done',
+                note: researchActivityNote(summary, event.type !== 'finish'),
+              });
+            },
+          })
+        : undefined;
+      // Awaited before the writers; observed now so a cancellation during the diagram plan never leaves it unhandled.
+      void researchWork?.catch(() => undefined);
       // Diagram intents (lib/diagram-intents.ts): one focused call once the plan exists. The writers wait for it, since
       // they are told their section's diagrams; it is short. A failed call means no diagrams, never a failed explanation.
       let intents: DiagramIntentsResult | undefined;
@@ -3786,6 +3860,13 @@ async function runBackgroundGeneration(
         diagramsMode === 'automatic'
           ? (plannedPlaces[idx + 1]?.diagrams ?? []).map((d) => ({ kind: d.kind, title: d.title, takeaway: d.takeaway }))
           : [];
+      // A section with migrations tells its writer what they do to the schema, as code read it.
+      const schemaReports = await schemaWork;
+      const schemaFor = (hunkIds: readonly string[]) => {
+        const files = new Set(hunkIds.map((id) => hunkMap.get(id)?.filePath));
+        const reports = schemaReports?.files.filter((file) => files.has(file.path)) ?? [];
+        return reports.length ? schemaReportText(reports) || undefined : undefined;
+      };
       // Each topic's context, built once: its writer and its diagram calls read the same code (#399).
       const topicContexts = sortedTopics.map((topic, idx) => {
         // With Focused sections the writer gets its owned units, the units other sections show as read-only
@@ -3804,6 +3885,7 @@ async function runBackgroundGeneration(
           outlines,
           affectedSymbols,
           sectionDiagrams(idx),
+          schemaFor(topicHunkIds),
         );
       });
       const topicHunks = sortedTopics.map((topic, idx) =>
@@ -3863,13 +3945,20 @@ async function runBackgroundGeneration(
           void diagramWork.catch(() => undefined);
         }
       }
+      if (researchWork) {
+        research = await researchWork;
+        researchSummary = research.summary;
+        const saved = [...keptFindings, ...[...research.findings.values()].flat().map(savedFinding)];
+        if (saved.length) explanationBuilds.draftBase(reviewId, { ...draftBase, findings: saved });
+      }
       reportReviewPhase({reviewId,phase:'Writing topics',completed:0,total:sortedTopics.length});
 
       // Fire all writers in parallel — the CLI/API handles its own rate limiting
       const slideResults: Slide[] = await collectReviewTopics(
         sortedTopics.map((topic, idx) => async () => {
             const slideNum = keptCount + idx + 1;
-            const topicCtx = topicContexts[idx];
+            // Checked findings sit beside the diff; the writer must cite them as [F3] (lib/research-prompt.ts).
+            const topicCtx = topicContexts[idx] + findingsBlock(research?.findings.get(`slide-${slideNum}`) ?? [], research?.sources.get(`slide-${slideNum}`) ?? []);
 
             const topicKey = reviewFingerprint(writerCheckpointKey({ topicCtx, topic }, { provider, model, effort }, focus));
             const topicId = `slide-${slideNum}`;
@@ -3934,7 +4023,7 @@ async function runBackgroundGeneration(
               reviewId,
               groundedDraft(
                 { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) },
-                { diff: slide.diffHunks, context: [topicCtx, explanationSource] },
+                { diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
                 { fallbackTitle: topic.title, position: slideNum }
               )
             );
@@ -4077,7 +4166,7 @@ async function runBackgroundGeneration(
     const groundedSections = await groundExplanationSections(
       resolvedSlides.map((slide, index) => ({
         draft: slide,
-        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource] },
+        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
         fallbackTitle: plannerTitles.get(slide.id),
         // Its number once kept sections join (numberSections).
         position: (update?.kept.length ?? 0) + index + 1,
@@ -4116,7 +4205,12 @@ async function runBackgroundGeneration(
       const groundedOverview = await groundExplanationSections(
         [{
           draft: { narrative: finalSummary },
-          sources: { diff: resolvedSlides.flatMap((slide) => slide.diffHunks), context: [explanationSource, ...writerSources.values()] },
+          sources: {
+            diff: resolvedSlides.flatMap((slide) => slide.diffHunks),
+            context: [explanationSource, ...writerSources.values()],
+            // Kept sections' findings: their ids stay valid, though their lines are not saved to ground names.
+            findings: sectionFindingMaterial(allFindingIds(), [...(research?.sources.values() ?? [])].flat()),
+          },
         }],
         groundingOptions
       );
@@ -4127,6 +4221,15 @@ async function runBackgroundGeneration(
     }
     if (aiResult) aiResult.summary = finalSummary;
     else if (plan) plan.summary = finalSummary;
+    // Research's open questions become the overview's open points, never prose facts; their names are checked too.
+    const reviewOpenPoints = research?.openQuestions.length
+      ? openPoints(research.openQuestions, {
+          diff: resolvedSlides.flatMap((slide) => slide.diffHunks),
+          context: [explanationSource, ...writerSources.values()],
+          findings: findingMaterial([...research.sources.values()].flat()),
+        })
+      : [];
+    const savedFindings = [...keptFindings, ...[...(research?.findings.values() ?? [])].flat().map(savedFinding)];
 
     const generationDurationMs = Date.now() - generationStart;
 
@@ -4259,6 +4362,8 @@ async function runBackgroundGeneration(
       baseRepo: prData.baseRepo,
       imageFiles: changedFiles.filter((f) => imageMimeType(f.filename)).map((f) => f.filename),
       webSources: aiResult?.webSources,
+      ...(savedFindings.length ? { findings: savedFindings } : {}),
+      ...(reviewOpenPoints.length ? { openPoints: reviewOpenPoints } : {}),
       // The verification note (lib/explanation-verification.ts), built from what was read and checked.
       verification: {
         ...(worktree ? { worktree: true } : {}),
@@ -4270,6 +4375,7 @@ async function runBackgroundGeneration(
           importedFiles: Object.keys(neighborFiles).length,
         },
         grounding: groundingStats,
+        ...(researchOn ? { research: true, ...(researchSummary ? { researchRun: researchSummary } : {}) } : {}),
         ...writerAccess({
           localTools: localToolsOn,
           webTools: consulted.web,
@@ -5477,6 +5583,35 @@ async function chatPrContext({ key, ...input }: Omit<ChatContextInput, 'definiti
   console.log(`[chat] PR context: ${context.items.length} items, ${context.tokens} of ${context.budget} tokens, ${context.leftOut.length} left out, ${Math.round(performance.now() - started)} ms`);
   return context;
 }
+// Research before writing (the grounded-explanations design): clones pinned to a PR's two commits, under a 5 GB cap,
+// and the gnosis_research MCP server's channel. The server is this executable in research mode (research-mcp-start.ts).
+const researchRepos = createResearchRepos({
+  directory: () => path.join(app.getPath('userData'), 'research-objects'),
+  context: () => ({ account: cachedLogin ?? '', token: getResolvedToken() ?? '' }),
+});
+const research = createResearchService({
+  repos: researchRepos,
+  github: () => getGitHubClient(getResolvedToken() ?? ''),
+  references: (file, text, symbol) =>
+    conflictChecks.references(file, text, symbol, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
+  server: () => ({ command: process.execPath, args: app.isPackaged ? [RESEARCH_MCP_FLAG] : [app.getAppPath(), RESEARCH_MCP_FLAG] }),
+});
+// The research step's runner and citation reads (src/research-runner.ts). "Research before writing" stays Off until
+// the user turns it on in Settings.
+registerResearchDeps(createResearchRunner({
+  service: research,
+  repos: researchRepos,
+  github: () => getGitHubClient(getResolvedToken() ?? ''),
+  generate: (name) => {
+    const chosen = getProvider(name) as ReturnType<typeof getProvider> | undefined;
+    return chosen ? (options) => chosen.generate(options) : undefined;
+  },
+}));
+ipcMain.handle('research-clones-size', () => researchRepos.size());
+ipcMain.handle('research-clones-clear', async () => {
+  await researchRepos.clear();
+  return researchRepos.size();
+});
 // Settings › Diagnostics › Conflict resolution stats: counts only, on this computer (#445 item 2).
 const conflictStats = createConflictStatsStore(appData);
 /** The opt-in type check (#445 item 24): only a linked clone whose type check is on in Settings › Local clones. */
@@ -6837,6 +6972,81 @@ const inspectionPrefetchGuard = (mode: { background?: boolean; predicted?: strin
 };
 ipcMain.handle('commit-comparison', (_event, selection: CommitSelection, raw: unknown = false) => { const mode = inspectionMode(raw); return inspectionPriority(mode, async () => { const client = changesClient(); return classifySnapshot(client, await prCommits.comparison(client, selection, inspectionPrefetchGuard(mode))); }); });
 const markdownReview = createMarkdownReviewService(path.join(__dirname, 'markdown-review-worker.js'));
+// The schema diff for migrations (src/schema-diff-service.ts): Postgres's parser in a worker, and for other databases a
+// model whose answer code verifies. The parser's WebAssembly ships in Resources (forge.config.ts).
+const pgSchemaWorker = createPgSchemaWorker(path.join(__dirname, 'pg-schema-worker.js'), () =>
+  app.isPackaged ? path.join(process.resourcesPath, 'libpg-query.wasm') : path.join(app.getAppPath(), 'node_modules/libpg-query/wasm/libpg-query.wasm'));
+const schemaDiff = createSchemaDiffService({
+  analyzer: pgSchemaWorker,
+  cache: createExtractionCache(path.join(app.getPath('userData'), 'schema-extractions')),
+  onModelRead: (stats, request) => {
+    const id = `schema:${crypto.randomUUID()}`;
+    const files = `${stats.files} ${stats.files === 1 ? 'file' : 'files'}`;
+    activities.start({ id, kind: 'schema', title: `Read schema changes · ${files} · ${stats.calls} model ${stats.calls === 1 ? 'call' : 'calls'} (${stats.cached} cached)`, detail: request.url }, {});
+    activities.finish(id, 'completed', `${files} read`);
+  },
+});
+/** The model reader for databases Postgres's parser cannot read: the explanation's model, or the one in Settings. */
+function schemaModel(choice?: { provider: Provider; model: ModelId; effort?: Effort }): SchemaModel {
+  const pick = () => {
+    if (choice) return choice;
+    const preferences = loadPreferences();
+    return { provider: preferences.provider, model: preferences.model, effort: preferences.effort };
+  };
+  return {
+    problem: () => (workbench.providerPause(pick().provider) ? 'paused' : undefined),
+    identity: () => `${pick().provider}:${pick().model}`,
+    label: () => {
+      const { provider, model } = pick();
+      const models = PROVIDERS[provider === 'codex' ? 'codex' : 'claude'].models as readonly { id: string; label: string }[];
+      return models.find((m) => m.id === model)?.label ?? providerName(provider);
+    },
+    extract: (file, text, signal) => {
+      const { provider, model, effort } = pick();
+      return extractWithModel(file, text, { generate: (options) => getProvider(provider).generate(options), model, effort, signal }).catch((error: unknown) => {
+        const pause = providerPause(provider, error, Date.now());
+        if (pause) workbench.noteProviderPause(pause);
+        throw error;
+      });
+    },
+  };
+}
+ipcMain.handle('schema-report', (_event, raw: unknown) => {
+  const request = readSchemaReportRequest(raw);
+  return withGitHubPriority('foreground', () => schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(), allowModel: request.allowModel === true }), { automatic: false });
+});
+/**
+ * The schema diff of an explanation's migrations, for its writers. Never holds them back: it is undefined without
+ * migrations, on any failure, or once SCHEMA_WRITER_BUDGET_MS has passed (the read then stops). It makes no model calls.
+ * When its report shows files that need the model reader, they are read as a side task for the cards (generating an
+ * explanation counts as the reader's go-ahead), with the model the cards use, so both share the cache. The side task
+ * stops with the explanation.
+ */
+const SCHEMA_WRITER_BUDGET_MS = 10_000;
+function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile[], signal: AbortSignal): Promise<SchemaReport | undefined> {
+  const migrations = files.filter((file) => isMigrationPath(file.filename) || (!!file.previous_filename && isMigrationPath(file.previous_filename)));
+  if (!migrations.length || !(prUrl.startsWith('local:') || /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(prUrl))) return Promise.resolve(undefined);
+  let request: ReturnType<typeof readSchemaReportRequest> | undefined;
+  return withinBudget(
+    (stop) => {
+      // Inside the budget: a bad request is a failed read, never a failed explanation.
+      request = readSchemaReportRequest({
+        url: prUrl, baseRepo: prData.baseRepo, headRepo: prData.headRepo, baseSha: prData.baseSha, headSha: prData.headSha,
+        files: migrations.map((file) => ({ path: file.filename, ...(file.previous_filename ? { previousPath: file.previous_filename } : {}), status: file.status })),
+      });
+      return schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(), allowModel: false, signal: stop });
+    },
+    SCHEMA_WRITER_BUDGET_MS,
+    signal
+  ).then((report) => {
+    // Only files the writers' report says need the model reader: read for the cards, cached by blob.
+    if (request && !signal.aborted && report?.files.some((file) => file.needsModel)) {
+      const side = request;
+      void schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(), allowModel: true, signal }).catch(() => undefined);
+    }
+    return report;
+  });
+}
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {
   if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: false });

@@ -7,6 +7,8 @@ import { useState } from 'react';
 import { PrSubjectDetails } from './PrSubjectDetails';
 import { ArrowRight, GitPullRequest, Layers, Check, ExternalLink } from 'lucide-react';
 import { Markdown } from './Markdown';
+import { explanationMarkdown } from '../lib/finding-chips';
+import { FindingScope } from './FindingChip';
 import { Button } from './ui/button';
 import type { ReviewGuide } from '../lib/types';
 import { explanationModelLabel } from '../lib/explanation-options';
@@ -75,7 +77,9 @@ export function WorkbenchOverview({
         </>
       ) : (
         <>
-          <Markdown className="overview-summary">{review.summary}</Markdown>
+          <FindingScope review={review}>
+            <Markdown className="overview-summary">{explanationMarkdown(review.summary, review)}</Markdown>
+          </FindingScope>
           <div className="flex items-center gap-3 mt-5">
             <Button
               size="sm"

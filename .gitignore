@@ -52,6 +52,7 @@ yarn-error.log*
 /.impeccable/review/
 /.impeccable/critique/
 /.impeccable/diagram-eval/
+/.impeccable/research-eval/
 
 /resources/mergiraf/runtime/
 /resources/.mergiraf-runtime.tmp-*

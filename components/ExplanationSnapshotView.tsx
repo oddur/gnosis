@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
+import { ExplanationOpenPoints } from './ExplanationOpenPoints';
 import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
@@ -14,7 +15,7 @@ import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, parseReaderFragment, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotFile, type SnapshotSection } from '../lib/explanation-snapshot';
+import { formatReaderFragment, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotFile, type SnapshotSection } from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
@@ -313,6 +314,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                     Change overview
                   </h2>
                   <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                  <ExplanationOpenPoints points={snapshot.openPoints} />
                   {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   {sections.length > 1 && (
                     <nav className="explanation-outline snapshot-outline" aria-labelledby={`${outlineId}-outline`}>
@@ -363,8 +365,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                 styles={snapshot.codeTheme?.styles}
                 codeTheme={snapshot.codeTheme?.name}
                 terms={snapshot.terms}
-                // One section has no overview: the note closes its prose, as in the tab.
-                note={!snapshot.overview && index === 0 ? snapshot.verification : undefined}
+                // One section has no overview: the note and open points close its prose, as in the tab.
+                {...sectionCloser(snapshot, index)}
               />
             ))}
           </main>
@@ -393,8 +395,10 @@ function SnapshotSectionView({
   codeTheme,
   terms,
   note,
+  openPoints,
 }: {
   note?: string;
+  openPoints?: string[];
   section: SnapshotSection;
   index: number;
   desktop: boolean;
@@ -486,6 +490,7 @@ function SnapshotSectionView({
         {section.d2 && (
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
+        <ExplanationOpenPoints points={openPoints} />
         {note && <p className="explanation-verification">{note}</p>}
         {section.checks.length > 0 && (
           <div className="editorial-callout snapshot-checks">

@@ -7,8 +7,10 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Explanation diagrams | `npm run eval:diagrams-v2 -- --yes --runs 3 --parallel 3` | `tests/fixtures/diagram-eval/` (14) | `docs/diagram-evals.md` |
 | Explanation shapes | `npm run eval:shapes -- --yes` | `tests/fixtures/shape-eval.json` (63) | `docs/explanation-shapes.md` |
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
+| Research before writing | `npm run eval:research -- --yes` | `tests/fixtures/research-eval.json` (3) | below |
+| Schema model reader | `npm run eval:schema-model -- --yes` | `tests/fixtures/schema-model-eval/` (5) | below |
 
-All three make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+All five make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
 ## Hallucinations (grounding)
 
@@ -22,6 +24,31 @@ All three make real model calls and ask before they start. A diagram run of 3 ×
 **The metric is ungrounded claims, with a target of 0.** The scorer (`scripts/grounding-eval-lib.ts`) runs the grounding check (`lib/explanation-grounding.ts`) on the writer's own text, before the grounding pass removes anything. Every backticked name or value that is not in the writer's sources counts. Each case also lists forbidden claims that the check cannot see because the value is somewhere in the code, such as the stale comment's number. Each case also reports what the grounding pass would remove, run with no model (the rewrite returns the text unchanged), and how many removed sentences match the case's `correct` patterns: those are false removals. Forbidden claims count only when affirmative, not when negated or credited to a comment. The unit tests (`tests/grounding-eval-set.test.ts`) check, with no model call, that the scorer flags each case's tempting answer and passes its faithful one.
 
 **Cost:** one writer call per case, so 5 calls, plus a retry only when a reply does not parse. Each call is about 10k input tokens (the writer's system prompt and a small diff) and 1–2k output tokens: about 50k input and 10k output tokens in all. A run takes a few minutes. No baseline has been run yet.
+
+## Research before writing
+
+`npm run eval:research` checks that research brings in a fact the diff cannot show, and that the writer states it with a valid finding reference. Each case is a small repository that the script makes with Git at a base and a head commit. The cases need:
+- reachability: only a test calls the changed function, though the description says customers get the fix;
+- a caller assumption: the only caller adds 1 to a result that can now be `undefined`;
+- the old design at base: the replaced session store wrote files to disk with a 24-hour expiry, and that code is outside the diff.
+
+For each case, the script runs the research step (`lib/research-pipeline.ts`) with the real research service, clone and MCP server (`src/research-runner.ts`), with the case's open questions. The MCP server runs under Node (`scripts/research-mcp-stdio.ts`). GitHub reads are off, so the `gh_*` tools answer "not found". A section writer then explains the PR with the checked findings beside the diff.
+
+**The bar:** in every case, the needed fact is stated with an `[F#]` that names a checked fact, and the text has 0 ungrounded claims. Ungrounded claims are names that no source holds, references to unknown findings or to open questions, and the case's forbidden claims. The scorer is `scripts/research-eval-lib.ts`. The unit tests (`tests/research-eval-set.test.ts`) check, with no model call, that each case's repository builds, that its example finding passes the citation check, and that the scorer passes the faithful answer and flags the tempting one. They also check that without the finding, the faithful answer fails.
+
+**Diagnostics:** each run writes one JSON file per case to `.impeccable/research-eval/<timestamp>/<case>.json` (gitignored) and prints the folder. A file holds:
+- the topic and its open questions;
+- the researcher's raw answer;
+- every tool call with its input, and its result (cut to 2,000 characters) or error;
+- each finding's citation verdict: kept, dropped or downgraded, and why;
+- the writer's full context, with the `<research_findings>` block, and its raw answer;
+- the scorer's verdict per check: the needed-fact pattern and the sentences that match it with their finding references, and each ungrounded item with its reason.
+
+**Cost:** two calls per case, so 6 calls:
+- a researcher with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens and 2–4k output tokens.
+- a writer, about 10k input tokens and 1–2k output tokens.
+
+In all, about 200–350k input tokens and 10–20k output tokens. A run takes a few minutes. Options are `--provider claude|codex`, `--model <id>` and `--effort <level>`. No baseline has been run yet.
 
 ## Explanation diagrams, 2026-12-07
 
@@ -83,6 +110,17 @@ The gallery images are not committed (about 7 MB). Rerun to regenerate them.
 | run1 | #703 + #704 | 62/63 | 6 | 4/5 |
 | run2 | + #707 (a refactor needs evidence in the diff) | 63/63 | 7 | 4/5 |
 
+## Prose style
+
+The grounding eval and the shape eval also print a `PROSE STYLE` block after their own report. It checks the model's text against the writing rules in `lib/prose-style.ts` (connected paragraphs, Simple English). The checker is `lib/prose-style-check.ts`, and the report is `scripts/prose-style-eval-lib.ts`. Both are pure code: the block adds no model call and no cost to either eval.
+
+- `npm run eval:grounding -- --yes` checks each case's section narrative (with its title) and, apart, its details: 5 calls, as above.
+- `npm run eval:shapes -- --yes` checks each case's overview summary from the planner: 63 calls, one per case, as above.
+
+Each text gets one line: bullet lines out of prose lines, sections that are only bullets (and how many of them are not a real list), sentences over 25 words, banned modals (should, would, may, might, could), semicolons, and "e.g.", "i.e." or "etc.". Fenced code and inline code are not read. The findings follow under the line.
+
+**The bar**, over the whole run: bullet lines under 40% of prose lines, 0 all-bullet sections that are not a list, 0 banned modals and 0 semicolons. A section that is only bullets counts as a list when it is a numbered list, a single item, or one-sentence items where no item continues the one before with a reasoning connector ("So…", "Then…", "As a result…"). Long sentences and "e.g." are reported but are not in the bar. No baseline has been run yet.
+
 ## Comparing a new run
 
 1. Run the eval on the same scenarios, with the same model.
@@ -92,3 +130,11 @@ The gallery images are not committed (about 7 MB). Rerun to regenerate them.
    - for any scenario that changed, compare the `planned` intents and the shown diagrams' sources and judge notes with the baseline file.
 3. Shapes: diff the HIT, OK and MISS lines with `shapes/<date>/run*.txt`.
 4. When a change is accepted, add a dated folder here and a row to the history tables.
+
+## Schema model reader
+
+`npm run eval:schema-model` asks the schema diff's model reader (`lib/schema-dialects/model.ts`) to read five synthetic migrations: MySQL alters, a SQLite table rebuild, SQL Server with a conditional change, Postgres with a procedure that builds DDL at run time, and MySQL with a prepared statement. Code verifies each answer as the app does, and `scripts/schema-model-eval-lib.ts` scores the verified operations against the hand-written ones in `cases.json`, by operation, table and subject.
+
+**The metrics are verified-operation precision and recall.** Unverified operations are dropped before anything is shown, so the app shows 0 of them; the report counts them, and they lower recall. A conditional or dynamic statement is expected as one `uncertain` operation on its line, whatever tables it names.
+
+**Cost:** one call per case, 5 calls, each about 1.5k tokens in and up to 1.5k out: a few cents and a minute or two. No baseline has been recorded yet. The unit tests (`tests/schema-diff.test.ts`) check, with no model call, that every expected answer passes verification and scores 100% against itself.
