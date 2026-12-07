@@ -41,7 +41,7 @@ Keep the entire response below 120 KB. Prefer one clear teaching point over a co
 export function buildExplainerPrompt(review: ReviewGuide, slide: Slide, refinement?: string): string {
   const context = {
     prTitle: review.prTitle,
-    summary: review.summary.slice(0, 8000),
+    summary: plainTermText(review.summary, normalizeReviewTerms(review.terms), review.findings).slice(0, 8000),
     topic: slide.title,
     narrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms), review.findings),
     idea: slide.explainerIdea,

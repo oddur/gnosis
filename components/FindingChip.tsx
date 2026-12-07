@@ -1,6 +1,6 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { citationUrl, findingChipLabel } from '../lib/finding-chips';
-import type { SavedFinding } from '../lib/research-findings';
+import { readSavedFindings, type SavedFinding } from '../lib/research-findings';
 
 /** The explanation's checked findings and its PR address, for the citation chips (lib/finding-chips.ts). */
 export const FindingContext = createContext<{ findings: readonly SavedFinding[]; prUrl?: string } | null>(null);
@@ -48,4 +48,19 @@ export function FindingChip({ id, children }: { id: string; children?: ReactNode
       {label}
     </a>
   );
+}
+
+/** Gives the chips inside it a review's saved findings and PR address, for views outside the reader. */
+export function FindingScope({
+  review,
+  children,
+}: {
+  review: { findings?: unknown; prUrl?: string };
+  children: ReactNode;
+}) {
+  const value = useMemo(
+    () => ({ findings: readSavedFindings(review.findings), prUrl: review.prUrl }),
+    [review.findings, review.prUrl]
+  );
+  return <FindingContext.Provider value={value}>{children}</FindingContext.Provider>;
 }

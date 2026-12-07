@@ -213,8 +213,8 @@ import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { writerAccess, type ResearchSummary } from '../lib/explanation-verification';
-import { findingMaterial, openPoints, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
-import { carriedFindings, nextFindingNumber, savedFinding } from '../lib/research-findings';
+import { findingMaterial, openPoints, sectionFindingMaterial, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
@@ -3649,7 +3649,15 @@ async function runBackgroundGeneration(
     let research: ResearchOutcome | undefined;
     let researchSummary: ResearchSummary | undefined;
     // A local Update's kept sections keep the findings they cite, under the same ids; new ones are numbered after.
-    const keptFindings = update ? carriedFindings(update.previous.findings, update.kept) : [];
+    // The reused summary counts too.
+    const keptTexts = update ? [...update.kept, { narrative: update.previous.summary }] : [];
+    const keptFindings = update ? carriedFindings(update.previous.findings, keptTexts) : [];
+    // Every checked finding id in the explanation, with its kind: each section's check knows them all.
+    const allFindingIds = () => [
+      ...keptFindings,
+      ...[...(research?.findings.values() ?? [])].flat(),
+      ...(research?.openQuestions ?? []),
+    ].map((finding) => ({ id: finding.id, kind: finding.kind }));
 
     if (prefs.parallelReview) {
       // ── Two-phase: planner → parallel writers ──
@@ -3768,7 +3776,7 @@ async function runBackgroundGeneration(
             // A local working tree has no pinned commits to research at.
             deps: !worktree && prData.baseRepo && prData.baseSha && prData.headSha ? registeredResearchDeps() : undefined,
             signal,
-            firstNumber: nextFindingNumber(keptFindings),
+            firstNumber: nextFindingNumber(update?.previous.findings, keptTexts.map(keptText)),
             onEvent: (event) => {
               if (event.type === 'start') reportReviewPhase({ reviewId, phase: 'Researching topics' });
               const summary: ResearchSummary =
@@ -3974,7 +3982,7 @@ async function runBackgroundGeneration(
               reviewId,
               groundedDraft(
                 { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) },
-                { diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: findingMaterial(research?.sources.get(slide.id)) },
+                { diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
                 { fallbackTitle: topic.title, position: slideNum }
               )
             );
@@ -4117,7 +4125,7 @@ async function runBackgroundGeneration(
     const groundedSections = await groundExplanationSections(
       resolvedSlides.map((slide, index) => ({
         draft: slide,
-        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: findingMaterial(research?.sources.get(slide.id)) },
+        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
         fallbackTitle: plannerTitles.get(slide.id),
         // Its number once kept sections join (numberSections).
         position: (update?.kept.length ?? 0) + index + 1,
@@ -4160,7 +4168,7 @@ async function runBackgroundGeneration(
             diff: resolvedSlides.flatMap((slide) => slide.diffHunks),
             context: [explanationSource, ...writerSources.values()],
             // Kept sections' findings: their ids stay valid, though their lines are not saved to ground names.
-            findings: [...keptFindings.map((finding) => ({ id: finding.id, kind: finding.kind, text: '' })), ...findingMaterial([...(research?.sources.values() ?? [])].flat()) ?? []],
+            findings: sectionFindingMaterial(allFindingIds(), [...(research?.sources.values() ?? [])].flat()),
           },
         }],
         groundingOptions

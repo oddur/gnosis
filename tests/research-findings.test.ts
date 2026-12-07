@@ -352,3 +352,37 @@ void test('without findings, [F5] is plain text everywhere', () => {
     'Five minutes [cache.ts:2](#gnosis-finding:F1).'
   );
 });
+
+void test('a run of chips moves as a group, only after a sentence ends', () => {
+  const findings = [
+    { id: 'F1', kind: 'fact' as const, claim: 'c', citations: [cite('src/cache.ts', 2, 2)] },
+    { id: 'F2', kind: 'fact' as const, claim: 'c', citations: [cite('src/jobs.ts', 7, 7)] },
+  ];
+  assert.equal(
+    findingMarkdown('Five minutes. [F1] [F2] Next.', findings),
+    'Five minutes [cache.ts:2](#gnosis-finding:F1) [jobs.ts:7](#gnosis-finding:F2). Next.'
+  );
+  // A list marker and an abbreviation are not sentence ends: the chip stays where it is.
+  assert.equal(findingMarkdown('1. [F1] first', findings), '1. [cache.ts:2](#gnosis-finding:F1) first');
+  assert.equal(findingMarkdown('Some, e.g. [F1] this.', findings), 'Some, e.g. [cache.ts:2](#gnosis-finding:F1) this.');
+  assert.equal(findingMarkdown('(see above). [F1]', findings), '(see above). [cache.ts:2](#gnosis-finding:F1)');
+});
+
+void test('an Update numbers new findings past every previous id and kept reference', () => {
+  const previous = [
+    { id: 'F2', kind: 'fact', claim: 'One.', citations: [cite('src/cache.ts', 2, 2)] },
+    { id: 'F6', kind: 'open-question', claim: 'Who calls it?', citations: [] },
+  ];
+  assert.equal(nextFindingNumber(previous), 7);
+  assert.equal(nextFindingNumber(previous, ['Kept text cites [F9].']), 10);
+  assert.equal(nextFindingNumber('junk', []), 1);
+  // A reused summary carries the findings it cites.
+  const kept = carriedFindings(previous, [
+    { narrative: 'Unrelated.' },
+    { narrative: 'The summary says five minutes [F2].' },
+  ]);
+  assert.deepEqual(
+    kept.map((f) => f.id),
+    ['F2']
+  );
+});

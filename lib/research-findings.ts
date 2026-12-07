@@ -391,15 +391,26 @@ export function carriedFindings(
   previous: unknown,
   kept: readonly { title?: string; narrative: string; details?: string; reviewFocus?: string | null }[]
 ): SavedFinding[] {
-  const used = new Set(
-    kept.flatMap((slide) =>
-      findingRefs([slide.title ?? '', slide.narrative, slide.details ?? '', slide.reviewFocus ?? ''].join('\n'))
-    )
-  );
+  const used = new Set(kept.flatMap((slide) => findingRefs(keptText(slide))));
   return readSavedFindings(previous).filter((finding) => used.has(finding.id));
 }
 
-/** The number the next new finding gets: one past the highest id kept. */
-export function nextFindingNumber(kept: readonly { id: string }[]): number {
-  return kept.reduce((most, finding) => Math.max(most, Number(finding.id.slice(1)) || 0), 0) + 1;
+/**
+ * The number the next new finding gets: one past the highest id the previous explanation used, among its saved
+ * findings (any kind) and every `[F#]` in the text it keeps, so a new finding never takes a kept reference's id.
+ */
+export function nextFindingNumber(previous: unknown, keptTexts: readonly string[] = []): number {
+  const ids = [
+    ...(Array.isArray(previous) ? previous : []).flatMap((item: unknown) =>
+      item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string'
+        ? [(item as { id: string }).id]
+        : []
+    ),
+    ...keptTexts.flatMap((text) => findingRefs(text)),
+  ];
+  return ids.reduce((most, id) => Math.max(most, /^F\d+$/.test(id) ? Number(id.slice(1)) : 0), 0) + 1;
 }
+
+/** The text of kept sections (and a reused summary) that may reference findings. */
+export const keptText = (slide: { title?: string; narrative: string; details?: string; reviewFocus?: string | null }) =>
+  [slide.title ?? '', slide.narrative, slide.details ?? '', slide.reviewFocus ?? ''].join('\n');

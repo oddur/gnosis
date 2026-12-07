@@ -13,6 +13,7 @@ import {
   researchBudget,
   researchMode,
   RESEARCH_TIMEOUT_MS,
+  sectionFindingMaterial,
   runTopicResearch,
   type ResearchTopicInput,
 } from '../lib/research-pipeline';
@@ -442,4 +443,44 @@ void test('without findings, [F5] is text: never flagged or removed', () => {
   assert.deepEqual(removeUngroundedSentences(text, plain), { text, removed: 0 });
   // A link is never a reference, findings or not.
   assert.deepEqual(checkGrounding('See [F7](https://example.com).', material), []);
+});
+
+void test('every section checks references against every finding in the explanation', () => {
+  const all = [
+    { id: 'F1', kind: 'fact' as const },
+    { id: 'F2', kind: 'open-question' as const },
+  ];
+  // A section research found nothing for: no lines of its own, but the ids are known.
+  const bare = buildGroundingMaterial({ diff: [DIFF], findings: sectionFindingMaterial(all, undefined) });
+  assert.deepEqual(
+    checkGrounding('A job refreshes it [F9].', bare).map((item) => item.text),
+    ['[F9]']
+  );
+  assert.match(checkGrounding('Nothing else reads it [F2].', bare)[0].reason ?? '', /open question/);
+  assert.deepEqual(checkGrounding('The TTL is five minutes [F1].', bare), []);
+  // Another section's lines never ground names here, referenced or not.
+  const own = sectionFindingMaterial(all, [
+    { id: 'F1', kind: 'fact', path: 'src/jobs/warm.ts', text: 'warmPrices();' },
+  ]);
+  assert.deepEqual(
+    own.map((finding) => [finding.id, finding.text]),
+    [
+      ['F1', 'warmPrices();'],
+      ['F2', ''],
+    ]
+  );
+  assert.equal(checkGrounding('A job calls `warmPrices` [F1].', bare).length, 1);
+  assert.deepEqual(
+    checkGrounding('A job calls `warmPrices` [F1].', buildGroundingMaterial({ diff: [DIFF], findings: own })),
+    []
+  );
+});
+
+void test('a run of references after the punctuation stays with the sentence before it', () => {
+  const result = removeUngroundedSentences(
+    'The TTL is five minutes. A job refreshes it. [F1] [F7] It is cached.',
+    material
+  );
+  assert.equal(result.text, 'The TTL is five minutes. It is cached.');
+  assert.deepEqual(checkGrounding('The description says it fixes stale prices. [F1] [F2]', material), []);
 });

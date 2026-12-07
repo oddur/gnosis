@@ -326,7 +326,7 @@ export function reviewDocuments(
       id: `review:${entry.id}`,
       kind: subject?.kind === 'stack' ? 'stack' : 'pr',
       title: entry.prTitle,
-      text: `${review.prDescription}\n${review.summary}`,
+      text: `${review.prDescription}\n${plainTermText(review.summary, normalizeReviewTerms(review.terms), review.findings)}`,
       destination: subject
         ? { kind: 'home', subjectId: subject.id, url: entry.prUrl }
         : { kind: 'review', reviewId: entry.id, slideId: 'overview' },
@@ -336,7 +336,7 @@ export function reviewDocuments(
     id: `summary:${entry.id}`,
     kind: 'topic',
     title: `Overview · ${entry.prTitle}`,
-    text: `${review.summary}\n${review.riskRationale}`,
+    text: `${plainTermText(review.summary, normalizeReviewTerms(review.terms), review.findings)}\n${review.riskRationale}`,
     destination: { kind: 'review', reviewId: entry.id, slideId: 'overview' },
   });
   const terms = normalizeReviewTerms(review.terms);

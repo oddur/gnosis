@@ -1,4 +1,4 @@
-import { FINDING_REF } from './explanation-grounding';
+import { ABBREVIATIONS, FINDING_REF } from './explanation-grounding';
 import { normalizeReviewTerms, replaceOutsideCode, termMarkdown, type ExplanationTerms } from './explanation-terms';
 import { readSavedFindings } from './research-findings';
 import type { FindingCitation, SavedFinding } from './research-findings';
@@ -11,8 +11,22 @@ import type { FindingCitation, SavedFinding } from './research-findings';
 
 export const FINDING_HREF_PREFIX = '#gnosis-finding:';
 
-/** A reference with the space and any sentence punctuation before it: `Claim. [F1]` cites the sentence before it. */
-const REF = new RegExp(`([.!?])?(\\s?)${FINDING_REF.source}`, 'g');
+/**
+ * A run of references (`[F1] [F2]`) with the space and any sentence punctuation before it: `Claim. [F1] [F2]` cites the
+ * sentence before it.
+ */
+const REF_RUN = new RegExp(`([.!?])?(\\s?)((?:${FINDING_REF.source})(?:[ \\t]*${FINDING_REF.source})*)`, 'g');
+
+/**
+ * Whether punctuation before a reference ends a sentence the chip can move into: after a word character, not a list
+ * marker (`1. [F1]` at a line's start), not an abbreviation (`e.g. [F1]`).
+ */
+function endsSentence(text: string, at: number): boolean {
+  const before = text.slice(0, at);
+  if (!/\w$/.test(before)) return false;
+  if (/(?:^|\n)[ \t]*\d{1,9}$/.test(before)) return false;
+  return !ABBREVIATIONS.test(text.slice(0, at + 1));
+}
 
 /** What a chip shows: the first citation's file name and line, or "PR description" for an uncited author claim. */
 export function findingChipLabel(finding: SavedFinding): string {
@@ -29,17 +43,23 @@ export function findingMarkdown(markdown: string, findings: readonly SavedFindin
   if (!findings?.length || !/\[F\d/.test(markdown)) return markdown;
   const byId = new Map(findings.map((finding) => [finding.id, finding]));
   return replaceOutsideCode(markdown, (text) =>
-    text.replace(REF, (_whole: string, punctuation: string | undefined, space: string, ids: string) => {
-      const chips = ids.split(/\s*,\s*/).flatMap((id) => {
-        const finding = byId.get(id);
-        // The label is a file name and a number: brackets and backslashes cannot occur, but are escaped anyway.
-        return finding
-          ? [`[${findingChipLabel(finding).replace(/[[\]\\]/g, '\\$&')}](${FINDING_HREF_PREFIX}${id})`]
-          : [];
-      });
-      if (!chips.length) return punctuation ?? '';
-      return punctuation ? ` ${chips.join(' ')}${punctuation}` : `${space}${chips.join(' ')}`;
-    })
+    text.replace(
+      REF_RUN,
+      (_whole: string, punctuation: string | undefined, space: string, run: string, ...rest: unknown[]) => {
+        const at = rest.find((value): value is number => typeof value === 'number') ?? 0;
+        const ids = [...run.matchAll(FINDING_REF)].flatMap((match) => match[1].split(/\s*,\s*/));
+        const chips = ids.flatMap((id) => {
+          const finding = byId.get(id);
+          // The label is a file name and a number: brackets and backslashes cannot occur, but are escaped anyway.
+          return finding
+            ? [`[${findingChipLabel(finding).replace(/[[\]\\]/g, '\\$&')}](${FINDING_HREF_PREFIX}${id})`]
+            : [];
+        });
+        if (!chips.length) return punctuation ?? '';
+        if (punctuation && endsSentence(text, at)) return ` ${chips.join(' ')}${punctuation}`;
+        return `${punctuation ?? ''}${space}${chips.join(' ')}`;
+      }
+    )
   );
 }
 

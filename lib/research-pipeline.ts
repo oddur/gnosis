@@ -253,3 +253,22 @@ export function openPoints(questions: readonly Finding[], sources: GroundingSour
   }
   return out;
 }
+
+/**
+ * The findings material for one section: every checked finding id in the explanation with its kind, so a reference in
+ * any section is checked (an unknown id or an open question fails), plus this section's own cited lines, which ground
+ * names only in sentences that reference them. Other sections' lines are not given.
+ */
+export function sectionFindingMaterial(
+  all: readonly { id: string; kind: FindingSource['kind'] }[],
+  own: readonly FindingSource[] | undefined
+): NonNullable<GroundingSources['findings']> {
+  const lines = findingMaterial(own) ?? [];
+  const seen = new Set(lines.map((line) => line.id));
+  return [
+    ...lines,
+    ...all
+      .filter((finding) => !seen.has(finding.id))
+      .map((finding) => ({ id: finding.id, kind: finding.kind, text: '' })),
+  ];
+}

@@ -630,7 +630,7 @@ function codeSpans(text: string): { start: number; end: number; content: string 
   return spans;
 }
 
-const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|resp|Mr|Ms|Dr|No|Fig)\.)$/i;
+export const ABBREVIATIONS = /(?:\b(?:e\.g|i\.e|etc|vs|cf|approx|incl|resp|Mr|Ms|Dr|No|Fig)\.)$/i;
 
 /** Sentences of a prose unit. Inline code is masked first, so `Foo.bar` or `a. b` in code never splits. */
 export function splitSentences(text: string): string[] {
@@ -642,8 +642,8 @@ export function splitSentences(text: string): string[] {
   for (const match of masked.matchAll(/[.!?]["')\]*_]*\s+(?=[A-Z0-9`*_[("'])/g)) {
     let end = match.index + match[0].length;
     if (ABBREVIATIONS.test(masked.slice(start, match.index + 1))) continue;
-    // A finding reference right after the punctuation (`Claim. [F1]`) belongs to the sentence before it.
-    const ref = new RegExp(`^${FINDING_REF.source}[ \\t]*`).exec(masked.slice(end));
+    // Finding references right after the punctuation (`Claim. [F1] [F2]`) belong to the sentence before them.
+    const ref = new RegExp(`^(?:${FINDING_REF.source}[ \\t]*)+`).exec(masked.slice(end));
     if (ref) end += ref[0].length;
     const sentence = text.slice(start, end).trim();
     if (sentence) sentences.push(sentence);
