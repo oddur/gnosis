@@ -1,0 +1,146 @@
+diff --git a/src/tickets/ticket-lifecycle.ts b/src/tickets/ticket-lifecycle.ts
+new file mode 100644
+--- /dev/null
++++ b/src/tickets/ticket-lifecycle.ts
+@@ -0,0 +1,37 @@
++export type TicketStatus = 'open' | 'assigned' | 'waiting_on_requester' | 'resolved' | 'closed';
++
++export type TicketEvent =
++  | { type: 'assign'; agentId: string }
++  | { type: 'ask_requester' }
++  | { type: 'requester_replied' }
++  | { type: 'resolve' }
++  | { type: 'reopen' }
++  | { type: 'close' };
++
++/** Which events each status accepts, and the status they lead to. Closed is terminal. */
++const TRANSITIONS: Record<TicketStatus, Partial<Record<TicketEvent['type'], TicketStatus>>> = {
++  open: { assign: 'assigned', close: 'closed' },
++  assigned: { assign: 'assigned', ask_requester: 'waiting_on_requester', resolve: 'resolved', close: 'closed' },
++  waiting_on_requester: { requester_replied: 'assigned', close: 'closed' },
++  resolved: { reopen: 'assigned', close: 'closed' },
++  closed: {},
++};
++
++export class InvalidTransitionError extends Error {
++  constructor(
++    readonly from: TicketStatus,
++    readonly event: TicketEvent['type']
++  ) {
++    super(`A ${from} ticket cannot ${event.replace(/_/g, ' ')}`);
++  }
++}
++
++export function nextStatus(from: TicketStatus, event: TicketEvent): TicketStatus {
++  const to = TRANSITIONS[from][event.type];
++  if (!to) throw new InvalidTransitionError(from, event.type);
++  return to;
++}
++
++export function allowedEvents(from: TicketStatus): Array<TicketEvent['type']> {
++  return Object.keys(TRANSITIONS[from]) as Array<TicketEvent['type']>;
++}
+diff --git a/src/tickets/ticket-repository.ts b/src/tickets/ticket-repository.ts
+--- a/src/tickets/ticket-repository.ts
++++ b/src/tickets/ticket-repository.ts
+@@ -1,8 +1,18 @@
++import type { TicketEvent, TicketStatus } from './ticket-lifecycle';
++
++export interface StatusChange {
++  from: TicketStatus;
++  to: TicketStatus;
++  event: TicketEvent['type'];
++}
++
+ export interface Ticket {
+   id: string;
+   subject: string;
+-  status: string;
++  status: TicketStatus;
+   assigneeId?: string;
++  /** Every status change, oldest first. */
++  history: StatusChange[];
+ }
+ 
+ export interface TicketRepository {
+diff --git a/src/tickets/ticket-service.ts b/src/tickets/ticket-service.ts
+--- a/src/tickets/ticket-service.ts
++++ b/src/tickets/ticket-service.ts
+@@ -1,24 +1,31 @@
+ import type { TicketRepository, Ticket } from './ticket-repository';
++import { nextStatus, type TicketEvent } from './ticket-lifecycle';
+ 
+ export class TicketService {
+   constructor(private readonly tickets: TicketRepository) {}
+ 
+-  async assign(ticketId: string, agentId: string): Promise<Ticket> {
++  /** Every status change goes through the lifecycle table, so an invalid change throws before anything is saved. */
++  async apply(ticketId: string, event: TicketEvent): Promise<Ticket> {
+     const ticket = await this.tickets.get(ticketId);
+-    ticket.status = 'assigned';
+-    ticket.assigneeId = agentId;
+-    return this.tickets.save(ticket);
++    const status = nextStatus(ticket.status, event);
++    const history = [...ticket.history, { from: ticket.status, to: status, event: event.type }];
++    const assigneeId = event.type === 'assign' ? event.agentId : ticket.assigneeId;
++    return this.tickets.save({ ...ticket, status, assigneeId, history });
+   }
+ 
+-  async resolve(ticketId: string): Promise<Ticket> {
+-    const ticket = await this.tickets.get(ticketId);
+-    ticket.status = 'resolved';
+-    return this.tickets.save(ticket);
++  assign(ticketId: string, agentId: string): Promise<Ticket> {
++    return this.apply(ticketId, { type: 'assign', agentId });
+   }
+ 
+-  async close(ticketId: string): Promise<Ticket> {
+-    const ticket = await this.tickets.get(ticketId);
+-    ticket.status = 'closed';
+-    return this.tickets.save(ticket);
++  resolve(ticketId: string): Promise<Ticket> {
++    return this.apply(ticketId, { type: 'resolve' });
++  }
++
++  reopen(ticketId: string): Promise<Ticket> {
++    return this.apply(ticketId, { type: 'reopen' });
++  }
++
++  close(ticketId: string): Promise<Ticket> {
++    return this.apply(ticketId, { type: 'close' });
+   }
+ }
+diff --git a/test/ticket-lifecycle.test.ts b/test/ticket-lifecycle.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/ticket-lifecycle.test.ts
+@@ -0,0 +1,29 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { allowedEvents, InvalidTransitionError, nextStatus } from '../src/tickets/ticket-lifecycle';
++import type { Ticket, TicketRepository } from '../src/tickets/ticket-repository';
++import { TicketService } from '../src/tickets/ticket-service';
++
++function memoryRepository(ticket: Ticket): TicketRepository {
++  let saved = ticket;
++  return { get: async () => saved, save: async (next) => (saved = next) };
++}
++
++test('a ticket waits on the requester and comes back to its agent', () => {
++  assert.equal(nextStatus('assigned', { type: 'ask_requester' }), 'waiting_on_requester');
++  assert.equal(nextStatus('waiting_on_requester', { type: 'requester_replied' }), 'assigned');
++});
++
++test('a resolved ticket can be reopened, a closed one cannot', () => {
++  assert.equal(nextStatus('resolved', { type: 'reopen' }), 'assigned');
++  assert.throws(() => nextStatus('closed', { type: 'reopen' }), InvalidTransitionError);
++  assert.deepEqual(allowedEvents('closed'), []);
++});
++
++test('an open ticket cannot be resolved before it is assigned', async () => {
++  const service = new TicketService(memoryRepository({ id: 't1', subject: 'Printer jam', status: 'open', history: [] }));
++  await assert.rejects(service.resolve('t1'), /cannot resolve/);
++  const assigned = await service.assign('t1', 'agent-7');
++  assert.equal(assigned.status, 'assigned');
++  assert.deepEqual(assigned.history, [{ from: 'open', to: 'assigned', event: 'assign' }]);
++});

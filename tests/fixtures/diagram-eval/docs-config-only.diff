@@ -1,0 +1,89 @@
+diff --git a/.env.example b/.env.example
+new file mode 100644
+--- /dev/null
++++ b/.env.example
+@@ -0,0 +1,4 @@
++# Copy to .env and adjust. Every value here is optional.
++SERVER_PORT=8080
++LOG_LEVEL=info
++# CONFIG_FILE=./config/local.yaml
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -9,4 +9,14 @@
+ npm start
+ ```
+ 
+-The server listens on port 8080.
++The server listens on port 8080. To change the port, the upload limit or the log format, see
++[Configuration](docs/configuration.md).
++
++## Running in a container
++
++```sh
++docker build -t file-drop .
++docker run -p 8080:8080 -v "$PWD/data:/app/data" file-drop
++```
++
++Uploads are kept in `/app/data`, so mount a volume there to keep them across restarts.
+diff --git a/config/defaults.yaml b/config/defaults.yaml
+--- a/config/defaults.yaml
++++ b/config/defaults.yaml
+@@ -1,11 +1,14 @@
+ server:
+   port: 8080
+-  request_timeout_seconds: 30
++  # Long enough for a large upload on a slow connection; reverse proxies should allow at least this much.
++  request_timeout_seconds: 60
++  shutdown_grace_seconds: 15
+ 
+ storage:
+   directory: ./data
+-  max_upload_megabytes: 10
++  max_upload_megabytes: 25
+ 
+ logging:
+   level: info
+-  format: text
++  # json is easier for log collectors; use text when reading logs by hand.
++  format: json
+diff --git a/docs/configuration.md b/docs/configuration.md
+--- a/docs/configuration.md
++++ b/docs/configuration.md
+@@ -1,13 +1,31 @@
+ # Configuration
+ 
+-The server reads `config/defaults.yaml` and then any file named in `CONFIG_FILE`.
++The server reads `config/defaults.yaml` and then any file named in `CONFIG_FILE`. A value in the later file wins.
++Environment variables win over both: `SERVER_PORT` sets `server.port`, `LOG_LEVEL` sets `logging.level`.
+ 
+ ## Server
+ 
+-- `server.port`: the port to listen on.
+-- `server.request_timeout_seconds`: how long a request may take.
++| Setting | Default | Meaning |
++|---|---|---|
++| `server.port` | 8080 | The port to listen on. |
++| `server.request_timeout_seconds` | 60 | How long a request may take before the server answers 503. |
++| `server.shutdown_grace_seconds` | 15 | How long requests in progress may finish after a stop signal. |
+ 
+ ## Storage
+ 
+-- `storage.directory`: where uploads are kept.
+-- `storage.max_upload_megabytes`: the largest upload accepted.
++| Setting | Default | Meaning |
++|---|---|---|
++| `storage.directory` | `./data` | Where uploads are kept. The server creates it when it is missing. |
++| `storage.max_upload_megabytes` | 25 | The largest upload accepted; larger ones get 413. |
++
++## Logging
++
++| Setting | Default | Meaning |
++|---|---|---|
++| `logging.level` | `info` | One of `debug`, `info`, `warn`, `error`. |
++| `logging.format` | `json` | `json` for log collectors, `text` for reading by hand. |
++
++## Upgrading from 1.x
++
++- The request timeout doubled to 60 seconds. If a proxy sits in front of the server, raise its timeout too.
++- Logs are JSON by default. Set `logging.format: text` to keep the old format.

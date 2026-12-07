@@ -1,0 +1,32 @@
+{
+  "id": "state-machine",
+  "change": "A state machine for an order or job lifecycle",
+  "title": "Enforce the help desk ticket lifecycle",
+  "description": "Ticket status was set freely, so a closed ticket could be resolved again. A transition table now says which events each status accepts. TicketService applies every change through it, records a history entry, and rejects invalid changes before saving.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The lifecycle is the PR; a states-and-transitions picture is the fastest way to read the table.",
+      "diagrams": [
+        {
+          "kind": "illustration",
+          "acceptableKinds": ["architecture"],
+          "mustInclude": ["open", "assigned", "waiting_on_requester", "resolved", "closed"],
+          "mustShow": [
+            "resolved can be reopened to assigned",
+            "closed is terminal",
+            "waiting_on_requester returns to assigned when the requester replies"
+          ],
+          "why": "States with labelled transitions are the mental model; a flowchart of states is an acceptable alternative."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "TicketService applies events",
+      "files": ["src/tickets/ticket-service.ts", "src/tickets/ticket-repository.ts"],
+      "why": "One method that reads, checks and saves; the code is clearer than a diagram.",
+      "diagrams": "none"
+    }
+  ]
+}

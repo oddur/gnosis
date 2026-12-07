@@ -1,0 +1,722 @@
+import { evidenceInSection } from '../../lib/diagram-evidence';
+import type { IndexedHunk } from '../../lib/diff-parse';
+import type { DiffHunk } from '../../lib/types';
+import type { EvalDiagram, EvalDiagramIntent, EvalPipelineResult, EvalPlace } from './pipeline-adapter';
+import { isNoneScenario, type DiagramKind, type DiagramLabel, type PlaceLabel, type Scenario } from './scenarios';
+import type { JudgeVerdict } from './judge';
+
+/**
+ * The diagram eval's automatic scores and the quality bar (design §7 and §8.7). Everything here is pure: the harness
+ * (run.ts) feeds it the pipeline's result, the renders and the judge's verdicts.
+ */
+
+// ── Places: which planned section is which labelled topic ───────────────────────────────────────────────────────────
+
+/** Labelled places and the planned places that landed on them. A group without labels is "other sections": none. */
+export interface PlaceGroup {
+  name: string;
+  labels: PlaceLabel[];
+  places: EvalPlace[];
+}
+
+const overlap = (a: readonly string[], b: readonly string[]) => a.filter((file) => b.includes(file)).length;
+
+/**
+ * Matches planned places to labelled ones. The overview matches the overview. A section matches the labelled topic that
+ * shares the most files with it (the first on a tie); a section that shares none goes to "other sections", which should
+ * have no diagram. With a single section the explanation has no separate overview (design §2: the single-section
+ * context is the overview), so every label and every planned place is pooled into one group.
+ */
+export function groupPlaces(scenario: Pick<Scenario, 'places'>, result: EvalPipelineResult): PlaceGroup[] {
+  const sections = result.places.filter((place) => place.key !== 'overview');
+  if (sections.length <= 1) return [{ name: 'whole explanation', labels: scenario.places, places: result.places }];
+  const groups: PlaceGroup[] = scenario.places.map((label) => ({
+    name: label.place === 'overview' ? 'overview' : (label.hint ?? 'topic'),
+    labels: [label],
+    places: [],
+  }));
+  const other: PlaceGroup = { name: 'other sections', labels: [], places: [] };
+  for (const place of result.places) {
+    if (place.key === 'overview') {
+      groups[0].places.push(place);
+      continue;
+    }
+    let best: PlaceGroup | undefined;
+    let bestOverlap = 0;
+    for (const [index, label] of scenario.places.entries()) {
+      const shared = label.place === 'topic' ? overlap(place.files, label.files ?? []) : 0;
+      if (shared > bestOverlap) {
+        best = groups[index];
+        bestOverlap = shared;
+      }
+    }
+    (best ?? other).places.push(place);
+  }
+  return other.places.length ? [...groups, other] : groups;
+}
+
+// ── Kind choice ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type KindResult = 'hit' | 'acceptable' | 'neutral' | 'unexpected';
+
+export interface KindChoice {
+  /** Planned intents that match a label: true positives. */
+  tp: number;
+  /** Planned intents that match no label and no `alsoAcceptable` kind: false positives. */
+  fp: number;
+  /** Labels no planned intent matched: false negatives. */
+  fn: number;
+  /** Planned intents of an `alsoAcceptable` kind: neither. */
+  neutral: number;
+  /** Per planned intent (by place key and intent id): how it scored, and the label it matched. */
+  intents: Map<string, { result: KindResult; label?: DiagramLabel; group: string }>;
+  missed: Array<{ group: string; kind: DiagramKind }>;
+  /** Groups labelled "none" (or other sections), and how many of them got no unexpected intent. */
+  noneGroups: number;
+  noneRespected: number;
+}
+
+export const intentKey = (placeKey: string, intentId: string) => `${placeKey}::${intentId}`;
+
+/**
+ * Kind precision and recall per place (design §7). Within a group, an intent of a label's kind matches it first; then
+ * one of the label's `acceptableKinds`. Each label and each intent matches at most once, so a second intent of a kind
+ * is a false positive: redundancy counts against the plan.
+ */
+export function scoreKindChoice(groups: readonly PlaceGroup[]): KindChoice {
+  const score: KindChoice = {
+    tp: 0,
+    fp: 0,
+    fn: 0,
+    neutral: 0,
+    intents: new Map(),
+    missed: [],
+    noneGroups: 0,
+    noneRespected: 0,
+  };
+  for (const group of groups) {
+    const labels = group.labels.flatMap((place) => (place.diagrams === 'none' ? [] : place.diagrams));
+    const neutralKinds = new Set(group.labels.flatMap((place) => place.alsoAcceptable ?? []));
+    const intents = group.places.flatMap((place) => place.intents.map((intent) => ({ place, intent })));
+    const free = new Set(intents.map((_, index) => index));
+    const matched = new Set<DiagramLabel>();
+    for (const pass of ['hit', 'acceptable'] as const)
+      for (const label of labels) {
+        if (matched.has(label)) continue;
+        const index = [...free].find((i) =>
+          pass === 'hit'
+            ? intents[i].intent.kind === label.kind
+            : (label.acceptableKinds ?? []).includes(intents[i].intent.kind)
+        );
+        if (index === undefined) continue;
+        free.delete(index);
+        matched.add(label);
+        score.tp++;
+        const { place, intent } = intents[index];
+        score.intents.set(intentKey(place.key, intent.id), { result: pass, label, group: group.name });
+      }
+    let unexpected = 0;
+    for (const index of free) {
+      const { place, intent } = intents[index];
+      const neutral = neutralKinds.has(intent.kind);
+      if (neutral) score.neutral++;
+      else unexpected++;
+      score.intents.set(intentKey(place.key, intent.id), {
+        result: neutral ? 'neutral' : 'unexpected',
+        group: group.name,
+      });
+    }
+    score.fp += unexpected;
+    for (const label of labels)
+      if (!matched.has(label)) {
+        score.fn++;
+        score.missed.push({ group: group.name, kind: label.kind });
+      }
+    if (!labels.length) {
+      score.noneGroups++;
+      if (!unexpected) score.noneRespected++;
+    }
+  }
+  return score;
+}
+
+/** A ratio, or null when there is nothing to count. Precision with no planned intent, or recall with no label, is 1. */
+export const ratio = (part: number, total: number): number | null => (total ? part / total : null);
+export const precision = (tp: number, fp: number) => (tp + fp ? tp / (tp + fp) : 1);
+export const recall = (tp: number, fn: number) => (tp + fn ? tp / (tp + fn) : 1);
+
+// ── Limits and caps ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Design §6's hard limits. */
+export const LIMITS = { participants: 7, messages: 14, nodes: 10, subgraphs: 3, edgeLabelWords: 3 };
+/** Design §8.1's caps: per place, and per explanation. */
+export const CAPS = { perPlace: 2, perKindPerPlace: 1, perExplanation: 6 };
+
+export interface MermaidCounts {
+  type: 'sequence' | 'flowchart' | 'other';
+  participants: number;
+  messages: number;
+  nodes: number;
+  subgraphs: number;
+  /** Edge labels longer than the limit. */
+  longEdgeLabels: string[];
+}
+
+const SEQUENCE_MESSAGE = /^\s*([^\s:]+?)\s*(?:<<)?-{1,2}(?:>>|>|x|\))\s*[+-]?\s*([^\s:]+?)\s*:/;
+
+/**
+ * An independent count of a Mermaid diagram's participants, messages, nodes, subgraphs and edge labels. It is a rough
+ * reading, not Mermaid's parser: enough to tell a diagram over the limits from one within them.
+ */
+export function countMermaid(source: string): MermaidCounts {
+  const lines = source
+    .split('\n')
+    .map((line) => line.replace(/%%.*$/, '').trim())
+    .filter(Boolean);
+  const header = lines[0] ?? '';
+  const counts: MermaidCounts = {
+    type: 'other',
+    participants: 0,
+    messages: 0,
+    nodes: 0,
+    subgraphs: 0,
+    longEdgeLabels: [],
+  };
+  if (/^sequenceDiagram\b/.test(header)) {
+    counts.type = 'sequence';
+    const participants = new Set<string>();
+    for (const line of lines.slice(1)) {
+      const declared = /^(?:participant|actor)\s+(\S+)/.exec(line);
+      if (declared) participants.add(declared[1]);
+      const message = SEQUENCE_MESSAGE.exec(line);
+      if (message) {
+        counts.messages++;
+        participants.add(message[1]);
+        participants.add(message[2]);
+      }
+    }
+    counts.participants = participants.size;
+    return counts;
+  }
+  if (!/^(?:flowchart|graph)\b/.test(header)) return counts;
+  counts.type = 'flowchart';
+  const nodes = new Set<string>();
+  const subgraphs = new Set<string>();
+  for (const raw of lines.slice(1)) {
+    if (/^subgraph\b/.test(raw)) {
+      counts.subgraphs++;
+      const id = /^subgraph\s+([A-Za-z_][\w-]*)/.exec(raw);
+      if (id) subgraphs.add(id[1]);
+      continue;
+    }
+    if (/^(?:end|direction|classDef|class|style|linkStyle|click)\b/.test(raw)) continue;
+    let line = raw.replace(/"[^"]*"/g, '');
+    for (const label of [...line.matchAll(/\|([^|]*)\|/g), ...line.matchAll(/--\s+([^-][^>]*?)\s+-->/g)].map((match) =>
+      match[1].trim()
+    ))
+      if (label.split(/\s+/).filter(Boolean).length > LIMITS.edgeLabelWords) counts.longEdgeLabels.push(label);
+    line = line
+      .replace(/\|[^|]*\|/g, ' ')
+      .replace(/--\s+[^-][^>]*?\s+-->/g, ' --> ')
+      .replace(/:::[\w-]+/g, '');
+    // Drop node shapes and their labels, innermost first: A[Label], B((Label)), C{Label}, D[(Label)].
+    for (let previous = ''; previous !== line; ) {
+      previous = line;
+      line = line.replace(/\[[^[\]]*\]|\([^()]*\)|\{[^{}]*\}|>[^\]]*\]/g, ' ');
+    }
+    for (const token of line.split(/\s*(?:<?[-=.]{2,}[->ox]?|&|;)\s*|\s+/))
+      if (/^[A-Za-z_][\w-]*$/.test(token)) nodes.add(token);
+  }
+  for (const id of subgraphs) nodes.delete(id);
+  counts.nodes = nodes.size;
+  return counts;
+}
+
+/** Whether a diagram keeps design §6's limits. Illustrations have none here: their layout lint is scored apart. */
+export function checkLimits(diagram: Pick<EvalDiagram, 'kind' | 'mermaid'>): { ok: boolean; problems: string[] } {
+  if (diagram.kind === 'illustration') return { ok: true, problems: [] };
+  if (!diagram.mermaid) return { ok: false, problems: ['no Mermaid source'] };
+  const counts = countMermaid(diagram.mermaid);
+  const problems: string[] = [];
+  if (diagram.kind === 'sequence') {
+    if (counts.type !== 'sequence') problems.push('not a sequenceDiagram');
+    if (counts.participants > LIMITS.participants)
+      problems.push(`${counts.participants} participants (max ${LIMITS.participants})`);
+    if (counts.messages > LIMITS.messages) problems.push(`${counts.messages} messages (max ${LIMITS.messages})`);
+  } else {
+    if (counts.type !== 'flowchart') problems.push('not a flowchart');
+    if (counts.nodes > LIMITS.nodes) problems.push(`${counts.nodes} nodes (max ${LIMITS.nodes})`);
+    if (counts.subgraphs > LIMITS.subgraphs) problems.push(`${counts.subgraphs} subgraphs (max ${LIMITS.subgraphs})`);
+    for (const label of counts.longEdgeLabels)
+      problems.push(`edge label over ${LIMITS.edgeLabelWords} words: "${label}"`);
+  }
+  return { ok: !problems.length, problems };
+}
+
+/** Design §8.1's caps on the plan: two per place, one per kind per place, six per explanation. */
+export function checkCaps(result: EvalPipelineResult): { ok: boolean; problems: string[] } {
+  const problems: string[] = [];
+  let total = 0;
+  for (const place of result.places) {
+    total += place.intents.length;
+    if (place.intents.length > CAPS.perPlace)
+      problems.push(`${place.title || place.key}: ${place.intents.length} diagrams (max ${CAPS.perPlace})`);
+    const kinds = place.intents.map((intent) => intent.kind);
+    for (const kind of new Set(kinds))
+      if (kinds.filter((other) => other === kind).length > CAPS.perKindPerPlace)
+        problems.push(`${place.title || place.key}: more than one ${kind}`);
+  }
+  if (total > CAPS.perExplanation) problems.push(`${total} diagrams in the explanation (max ${CAPS.perExplanation})`);
+  return { ok: !problems.length, problems };
+}
+
+// ── Coverage and evidence ───────────────────────────────────────────────────────────────────────────────────────────
+
+const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** The words a reader sees in a diagram: the Mermaid source, or an illustration's titles, frame text and entity labels. */
+export function diagramText(diagram: Pick<EvalDiagram, 'mermaid' | 'svgIllustration' | 'title'>): string {
+  if (diagram.mermaid) return diagram.mermaid;
+  const svg = diagram.svgIllustration;
+  if (!svg) return diagram.title;
+  const parts = [svg.title, svg.takeaway];
+  for (const scenario of svg.scenarios)
+    for (const frame of scenario.frames) parts.push(frame.title, frame.caption, frame.svg.replace(/<[^>]*>/g, ' '));
+  for (const entity of svg.exploration?.entities ?? []) parts.push(entity.label);
+  return parts.join(' ');
+}
+
+/** Which names a diagram shows. A name matches ignoring case and punctuation: "RecipeCache.set" matches "recipeCache set". */
+export function nameCoverage(names: readonly string[], text: string): { found: string[]; missing: string[] } {
+  const haystack = normalize(text);
+  const found: string[] = [];
+  const missing: string[] = [];
+  for (const name of names) {
+    const plain = normalize(name);
+    const withoutExtension = normalize(name.replace(/\.[a-z]+$/i, ''));
+    (plain && (haystack.includes(plain) || haystack.includes(withoutExtension)) ? found : missing).push(name);
+  }
+  return { found, missing };
+}
+
+/** The hunks a place's evidence may point into: the place's files, or every hunk for the overview. */
+export function placeHunks(place: EvalPlace, hunks: readonly IndexedHunk[]): DiffHunk[] {
+  const inPlace =
+    place.key === 'overview' || !place.files.length
+      ? hunks
+      : hunks.filter((hunk) => place.files.includes(hunk.filePath));
+  return inPlace.map((hunk) => ({ ...hunk, renderedHtml: '' }) as DiffHunk);
+}
+
+/** Evidence the pipeline kept, checked again against the place's code (lib/diagram-evidence.ts). */
+export function checkEvidence(intent: EvalDiagramIntent | undefined, hunks: DiffHunk[]) {
+  const evidence = intent?.evidence ?? [];
+  return {
+    total: evidence.length,
+    inScope: evidence.filter((item) => evidenceInSection(item, hunks)).length,
+    droppedByPipeline: intent?.evidenceDropped ?? 0,
+  };
+}
+
+// ── Records and the summary ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** Paths of a diagram's PNGs, relative to the gallery. */
+export interface RenderFiles {
+  light?: string;
+  dark?: string;
+  error?: string;
+  lintIssues?: string[];
+}
+
+export interface DiagramRecord {
+  placeKey: string;
+  placeTitle: string;
+  group: string;
+  diagram: EvalDiagram;
+  intent?: EvalDiagramIntent;
+  kindResult: KindResult;
+  label?: DiagramLabel;
+  coverage?: { found: string[]; missing: string[] };
+  limits: { ok: boolean; problems: string[] };
+  evidence: { total: number; inScope: number; droppedByPipeline: number };
+  render: RenderFiles;
+  /** Shown and valid: Mermaid parsed and rendered in both themes, or the SVG passed its checks. */
+  valid: boolean;
+  repaired: boolean;
+  judge?: JudgeVerdict;
+  judgeError?: string;
+}
+
+export interface ScenarioRecord {
+  id: string;
+  title: string;
+  change: string;
+  description: string;
+  none: boolean;
+  places: PlaceLabel[];
+  run: number;
+  error?: string;
+  planned: Array<{ key: string; title: string; files: string[]; group: string; intents: EvalDiagramIntent[] }>;
+  kinds: {
+    tp: number;
+    fp: number;
+    fn: number;
+    neutral: number;
+    missed: Array<{ group: string; kind: DiagramKind }>;
+    noneGroups: number;
+    noneRespected: number;
+  };
+  caps: { ok: boolean; problems: string[] };
+  diagrams: DiagramRecord[];
+  calls: { pipeline: number; judge: number; approxTokens: number };
+}
+
+/** Whether a diagram counts as valid: what the pipeline's last attempt says, and what our own render found. */
+export function isValid(diagram: EvalDiagram, render: RenderFiles): boolean {
+  const last = diagram.attempts.at(-1);
+  if (render.error || !render.light || !render.dark) return false;
+  if (diagram.kind === 'illustration') return !(render.lintIssues?.length ?? 0) && last?.svgLintPassed !== false;
+  return last?.mermaidParsed !== false;
+}
+
+export interface Metric {
+  passed: number;
+  total: number;
+  rate: number | null;
+}
+const metric = (passed: number, total: number): Metric => ({ passed, total, rate: ratio(passed, total) });
+
+export interface RunSummary {
+  run: number;
+  scenarios: number;
+  failedScenarios: string[];
+  kind: { tp: number; fp: number; fn: number; neutral: number; precision: number; recall: number };
+  noneScenarios: Metric;
+  nonePlaces: Metric;
+  planned: number;
+  shown: number;
+  dropRate: Metric;
+  repairRate: Metric;
+  mermaidParse: Metric;
+  svgLint: Metric;
+  limits: Metric;
+  caps: Metric;
+  evidence: Metric & { droppedByPipeline: number };
+  coverage: Metric;
+  shownValid: Metric;
+  judge: {
+    judged: number;
+    errors: number;
+    accuracy: number | null;
+    clarity: number | null;
+    mentalModel: number | null;
+    kindFit: number | null;
+    wrong: number;
+  };
+  calls: { pipeline: number; judge: number; total: number; approxTokens: number };
+}
+
+const mean = (values: number[]) =>
+  values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+
+/** One run's scores over every scenario. */
+export function summarize(records: readonly ScenarioRecord[], run = 1): RunSummary {
+  const diagrams = records.flatMap((record) => record.diagrams);
+  const shown = diagrams.filter((record) => record.diagram.status === 'shown');
+  const attempts = diagrams.flatMap((record) => record.diagram.attempts.map((attempt) => ({ attempt, record })));
+  // Parse and lint rates count every attempt the pipeline reports. A pipeline that reports none is scored on our own
+  // render of what it returned, one per diagram.
+  const parse = (kind: 'mermaid' | 'svg') => {
+    const reported = attempts.filter(
+      ({ attempt }) => (kind === 'mermaid' ? attempt.mermaidParsed : attempt.svgLintPassed) !== undefined
+    );
+    if (reported.length)
+      return metric(
+        reported.filter(({ attempt }) => (kind === 'mermaid' ? attempt.mermaidParsed : attempt.svgLintPassed)).length,
+        reported.length
+      );
+    const own = diagrams.filter((record) =>
+      kind === 'mermaid' ? record.diagram.kind !== 'illustration' : record.diagram.kind === 'illustration'
+    );
+    const rendered = own.filter((record) => record.diagram.mermaid || record.diagram.svgIllustration);
+    return metric(
+      rendered.filter((record) => !record.render.error && !(record.render.lintIssues?.length ?? 0)).length,
+      rendered.length
+    );
+  };
+  const tp = records.reduce((sum, record) => sum + record.kinds.tp, 0);
+  const fp = records.reduce((sum, record) => sum + record.kinds.fp, 0);
+  const fn = records.reduce((sum, record) => sum + record.kinds.fn, 0);
+  const none = records.filter((record) => record.none && !record.error);
+  const judged = shown.flatMap((record) => (record.judge ? [record.judge] : []));
+  const scores = (key: 'accuracy' | 'clarity' | 'mentalModel' | 'kindFit') =>
+    mean(judged.map((verdict) => verdict[key]));
+  const withSource = diagrams.filter((record) => record.diagram.mermaid || record.diagram.svgIllustration);
+  const covered = diagrams.flatMap((record) => (record.coverage ? [record.coverage] : []));
+  const pipelineCalls = records.reduce((sum, record) => sum + record.calls.pipeline, 0);
+  const judgeCalls = records.reduce((sum, record) => sum + record.calls.judge, 0);
+  return {
+    run,
+    scenarios: records.length,
+    failedScenarios: records.filter((record) => record.error).map((record) => record.id),
+    kind: {
+      tp,
+      fp,
+      fn,
+      neutral: records.reduce((sum, record) => sum + record.kinds.neutral, 0),
+      precision: precision(tp, fp),
+      recall: recall(tp, fn),
+    },
+    noneScenarios: metric(none.filter((record) => record.kinds.fp === 0).length, none.length),
+    nonePlaces: metric(
+      records.reduce((sum, record) => sum + record.kinds.noneRespected, 0),
+      records.reduce((sum, record) => sum + record.kinds.noneGroups, 0)
+    ),
+    planned: diagrams.length,
+    shown: shown.length,
+    dropRate: metric(diagrams.length - shown.length, diagrams.length),
+    repairRate: metric(diagrams.filter((record) => record.repaired).length, diagrams.length),
+    mermaidParse: parse('mermaid'),
+    svgLint: parse('svg'),
+    limits: metric(withSource.filter((record) => record.limits.ok).length, withSource.length),
+    caps: metric(
+      records.filter((record) => !record.error && record.caps.ok).length,
+      records.filter((record) => !record.error).length
+    ),
+    evidence: {
+      ...metric(
+        diagrams.reduce((sum, record) => sum + record.evidence.inScope, 0),
+        diagrams.reduce((sum, record) => sum + record.evidence.total, 0)
+      ),
+      droppedByPipeline: diagrams.reduce((sum, record) => sum + record.evidence.droppedByPipeline, 0),
+    },
+    coverage: metric(
+      covered.reduce((sum, coverage) => sum + coverage.found.length, 0),
+      covered.reduce((sum, coverage) => sum + coverage.found.length + coverage.missing.length, 0)
+    ),
+    shownValid: metric(shown.filter((record) => record.valid).length, shown.length),
+    judge: {
+      judged: judged.length,
+      errors: shown.filter((record) => record.judgeError).length,
+      accuracy: scores('accuracy'),
+      clarity: scores('clarity'),
+      mentalModel: scores('mentalModel'),
+      kindFit: scores('kindFit'),
+      wrong: judged.filter((verdict) => verdict.wrong).length,
+    },
+    calls: {
+      pipeline: pipelineCalls,
+      judge: judgeCalls,
+      total: pipelineCalls + judgeCalls,
+      approxTokens: records.reduce((sum, record) => sum + record.calls.approxTokens, 0),
+    },
+  };
+}
+
+// ── The bar ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface BarCriterion {
+  id: string;
+  label: string;
+  value: string;
+  target: string;
+  /** Null when a person decides: the coordinator's sign-off on the gallery. */
+  pass: boolean | null;
+}
+
+const fixed = (value: number | null, digits = 2) => (value === null ? 'n/a' : value.toFixed(digits));
+const atLeast = (value: number | null, target: number) => value !== null && value >= target;
+
+/** Design §8.7's bar, criterion by criterion. A criterion with nothing to measure fails: a bar needs evidence. */
+export function checkBar(summary: RunSummary): BarCriterion[] {
+  const judgeComplete = summary.judge.judged === summary.shown && summary.shown > 0;
+  return [
+    {
+      id: 'kind-precision',
+      label: 'Kind precision',
+      value: fixed(summary.kind.precision),
+      target: '≥ 0.85',
+      pass: summary.kind.precision >= 0.85,
+    },
+    {
+      id: 'kind-recall',
+      label: 'Kind recall',
+      value: fixed(summary.kind.recall),
+      target: '≥ 0.85',
+      pass: summary.kind.recall >= 0.85,
+    },
+    {
+      id: 'none-respected',
+      label: '"None" scenarios get no diagram',
+      value: `${summary.noneScenarios.passed} of ${summary.noneScenarios.total}`,
+      target: 'all',
+      pass: summary.noneScenarios.total > 0 && summary.noneScenarios.passed === summary.noneScenarios.total,
+    },
+    {
+      id: 'shown-valid',
+      label: 'Shown diagrams valid',
+      value: `${summary.shownValid.passed} of ${summary.shownValid.total}`,
+      target: '100%',
+      pass: summary.shownValid.total > 0 && summary.shownValid.passed === summary.shownValid.total,
+    },
+    {
+      id: 'judge-accuracy',
+      label: 'Judge accuracy',
+      value: fixed(summary.judge.accuracy),
+      target: '≥ 4.5',
+      pass: judgeComplete && atLeast(summary.judge.accuracy, 4.5),
+    },
+    {
+      id: 'judge-wrong',
+      label: 'Shown diagrams judged wrong',
+      value: String(summary.judge.wrong),
+      target: '0',
+      pass: judgeComplete && summary.judge.wrong === 0,
+    },
+    {
+      id: 'judge-clarity',
+      label: 'Judge clarity',
+      value: fixed(summary.judge.clarity),
+      target: '≥ 4',
+      pass: judgeComplete && atLeast(summary.judge.clarity, 4),
+    },
+    {
+      id: 'judge-mental-model',
+      label: 'Judge mental-model value',
+      value: fixed(summary.judge.mentalModel),
+      target: '≥ 4',
+      pass: judgeComplete && atLeast(summary.judge.mentalModel, 4),
+    },
+    {
+      id: 'sign-off',
+      label: 'Coordinator sign-off on the light and dark gallery',
+      value: 'pending',
+      target: 'signed off',
+      pass: null,
+    },
+  ];
+}
+
+/** Whether a run passes every automatic criterion (the sign-off is the person's). */
+export const barPasses = (criteria: readonly BarCriterion[]) => criteria.every((criterion) => criterion.pass !== false);
+
+/** The trailing streak of passing runs: design §8.7 stops after two in a row. */
+export function passingStreak(runs: readonly BarCriterion[][]): number {
+  let streak = 0;
+  for (const criteria of runs) streak = barPasses(criteria) ? streak + 1 : 0;
+  return streak;
+}
+
+const percent = (value: Metric) =>
+  value.rate === null ? 'n/a' : `${Math.round(value.rate * 100)}% (${value.passed}/${value.total})`;
+
+/** The concise stdout summary of one run. */
+export function formatSummary(summary: RunSummary, criteria: readonly BarCriterion[]): string {
+  const lines = [
+    `Run ${summary.run}: ${summary.scenarios} scenarios${summary.failedScenarios.length ? `, failed: ${summary.failedScenarios.join(', ')}` : ''}`,
+    `  Kind choice   precision ${fixed(summary.kind.precision)}, recall ${fixed(summary.kind.recall)} (tp ${summary.kind.tp}, fp ${summary.kind.fp}, fn ${summary.kind.fn}, neutral ${summary.kind.neutral})`,
+    `  "None"        scenarios ${percent(summary.noneScenarios)}, places ${percent(summary.nonePlaces)}`,
+    `  Diagrams      ${summary.planned} planned, ${summary.shown} shown; drop ${percent(summary.dropRate)}, repair ${percent(summary.repairRate)}`,
+    `  Checks        Mermaid parse ${percent(summary.mermaidParse)}, SVG lint ${percent(summary.svgLint)}, limits ${percent(summary.limits)}, caps ${percent(summary.caps)}`,
+    `  Grounding     evidence in scope ${percent(summary.evidence)} (${summary.evidence.droppedByPipeline} dropped by the pipeline), must-include ${percent(summary.coverage)}`,
+    `  Judge         accuracy ${fixed(summary.judge.accuracy)}, clarity ${fixed(summary.judge.clarity)}, mental model ${fixed(summary.judge.mentalModel)}, kind ${fixed(summary.judge.kindFit)}, wrong ${summary.judge.wrong} (${summary.judge.judged} judged${summary.judge.errors ? `, ${summary.judge.errors} failed` : ''})`,
+    `  Calls         ${summary.calls.total} (${summary.calls.pipeline} pipeline, ${summary.calls.judge} judge), ~${Math.round(summary.calls.approxTokens / 1000)}k tokens`,
+    `  Bar           ${criteria.map((criterion) => `${criterion.pass === null ? '?' : criterion.pass ? 'PASS' : 'FAIL'} ${criterion.id}`).join(', ')}`,
+  ];
+  return lines.join('\n');
+}
+
+/** Builds a scenario's record from the pipeline's result, the renders and the judge's verdicts. */
+export function scenarioRecord(options: {
+  scenario: Scenario;
+  run: number;
+  result: EvalPipelineResult;
+  hunks: readonly IndexedHunk[];
+  renders: Map<EvalDiagram, RenderFiles>;
+  judges: Map<EvalDiagram, { verdict?: JudgeVerdict; error?: string }>;
+  calls: ScenarioRecord['calls'];
+}): ScenarioRecord {
+  const { scenario, result } = options;
+  const groups = groupPlaces(scenario, result);
+  const kinds = scoreKindChoice(groups);
+  const groupOf = new Map(groups.flatMap((group) => group.places.map((place) => [place.key, group.name] as const)));
+  const diagrams: DiagramRecord[] = result.places.flatMap((place) =>
+    place.diagrams.map((diagram) => {
+      const intent = place.intents.find((candidate) => candidate.id === diagram.intentId);
+      const choice = kinds.intents.get(intentKey(place.key, diagram.intentId));
+      const render = options.renders.get(diagram) ?? {};
+      const judge = options.judges.get(diagram);
+      const hasSource = !!(diagram.mermaid || diagram.svgIllustration);
+      return {
+        placeKey: place.key,
+        placeTitle: place.title,
+        group: groupOf.get(place.key) ?? '',
+        diagram,
+        intent,
+        kindResult: choice?.result ?? 'unexpected',
+        label: choice?.label,
+        coverage: choice?.label && hasSource ? nameCoverage(choice.label.mustInclude, diagramText(diagram)) : undefined,
+        limits: hasSource ? checkLimits(diagram) : { ok: false, problems: ['no diagram returned'] },
+        evidence: checkEvidence(intent, placeHunks(place, options.hunks)),
+        render,
+        valid: diagram.status === 'shown' && isValid(diagram, render),
+        repaired: diagram.attempts.some((attempt) => attempt.stage !== 'generate'),
+        ...(judge?.verdict ? { judge: judge.verdict } : {}),
+        ...(judge?.error ? { judgeError: judge.error } : {}),
+      };
+    })
+  );
+  return {
+    id: scenario.id,
+    title: scenario.title,
+    change: scenario.change,
+    description: scenario.description,
+    none: isNoneScenario(scenario),
+    places: scenario.places,
+    run: options.run,
+    planned: result.places.map((place) => ({
+      key: place.key,
+      title: place.title,
+      files: place.files,
+      group: groupOf.get(place.key) ?? '',
+      intents: place.intents,
+    })),
+    kinds: {
+      tp: kinds.tp,
+      fp: kinds.fp,
+      fn: kinds.fn,
+      neutral: kinds.neutral,
+      missed: kinds.missed,
+      noneGroups: kinds.noneGroups,
+      noneRespected: kinds.noneRespected,
+    },
+    caps: checkCaps(result),
+    diagrams,
+    calls: options.calls,
+  };
+}
+
+/** A scenario whose pipeline run failed: every label is missed, and nothing was planned. */
+export function failedScenarioRecord(
+  scenario: Scenario,
+  run: number,
+  error: string,
+  calls: ScenarioRecord['calls']
+): ScenarioRecord {
+  const fn = scenario.places.reduce((sum, place) => sum + (place.diagrams === 'none' ? 0 : place.diagrams.length), 0);
+  return {
+    id: scenario.id,
+    title: scenario.title,
+    change: scenario.change,
+    description: scenario.description,
+    none: isNoneScenario(scenario),
+    places: scenario.places,
+    run,
+    error,
+    planned: [],
+    kinds: { tp: 0, fp: 0, fn, neutral: 0, missed: [], noneGroups: 0, noneRespected: 0 },
+    caps: { ok: false, problems: ['the pipeline failed'] },
+    diagrams: [],
+    calls,
+  };
+}

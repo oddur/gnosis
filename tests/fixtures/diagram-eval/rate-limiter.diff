@@ -1,0 +1,127 @@
+diff --git a/src/limits/rate-limit-middleware.ts b/src/limits/rate-limit-middleware.ts
+new file mode 100644
+--- /dev/null
++++ b/src/limits/rate-limit-middleware.ts
+@@ -0,0 +1,21 @@
++import type { Handler, Request } from '../http/types';
++import type { SlidingWindowLimiter } from './sliding-window';
++
++/** The caller's API key, or its address for anonymous calls. */
++const clientKey = (request: Request) => request.headers['x-api-key'] ?? `ip:${request.remoteAddress}`;
++
++/** Answers 429 with Retry-After once a client is over its limit; otherwise passes the request on. */
++export function rateLimited(limiter: SlidingWindowLimiter, next: Handler): Handler {
++  return async (request) => {
++    const decision = limiter.take(clientKey(request));
++    if (!decision.allowed) {
++      return {
++        status: 429,
++        headers: { 'retry-after': String(Math.ceil(decision.retryAfterMs / 1000)) },
++        body: { error: 'too many requests' },
++      };
++    }
++    const response = await next(request);
++    return { ...response, headers: { ...response.headers, 'x-ratelimit-remaining': String(decision.remaining) } };
++  };
++}
+diff --git a/src/limits/sliding-window.ts b/src/limits/sliding-window.ts
+new file mode 100644
+--- /dev/null
++++ b/src/limits/sliding-window.ts
+@@ -0,0 +1,36 @@
++export interface SlidingWindowOptions {
++  /** Requests allowed per key within any window of `windowMs`. */
++  limit: number;
++  windowMs: number;
++  now?: () => number;
++}
++
++export type Decision = { allowed: true; remaining: number } | { allowed: false; retryAfterMs: number };
++
++/**
++ * A sliding-window log: each key keeps the times of its recent allowed requests. A request is allowed while fewer
++ * than `limit` of them fall inside the last `windowMs`. Unlike a fixed window, a burst at the end of one minute and
++ * the start of the next cannot double the limit.
++ */
++export class SlidingWindowLimiter {
++  private readonly log = new Map<string, number[]>();
++  private readonly now: () => number;
++
++  constructor(private readonly options: SlidingWindowOptions) {
++    this.now = options.now ?? Date.now;
++  }
++
++  take(key: string): Decision {
++    const now = this.now();
++    const since = now - this.options.windowMs;
++    const recent = (this.log.get(key) ?? []).filter((time) => time > since);
++    if (recent.length >= this.options.limit) {
++      this.log.set(key, recent);
++      // The oldest request in the window is the first to fall out of it.
++      return { allowed: false, retryAfterMs: recent[0] + this.options.windowMs - now };
++    }
++    recent.push(now);
++    this.log.set(key, recent);
++    return { allowed: true, remaining: this.options.limit - recent.length };
++  }
++}
+diff --git a/src/server.ts b/src/server.ts
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -1,10 +1,13 @@
+ import { createServer } from './http/server';
++import { rateLimited } from './limits/rate-limit-middleware';
++import { SlidingWindowLimiter } from './limits/sliding-window';
+ import { searchHandler } from './search/search-handler';
+ import { openIndex } from './search/index';
+ 
+ export async function start(port: number) {
+   const index = await openIndex(process.env.INDEX_DIR ?? './index');
++  const limiter = new SlidingWindowLimiter({ limit: Number(process.env.SEARCH_LIMIT ?? 60), windowMs: 60_000 });
+   const server = createServer();
+-  server.route('GET', '/search', searchHandler(index));
++  server.route('GET', '/search', rateLimited(limiter, searchHandler(index)));
+   return server.listen(port);
+ }
+diff --git a/test/sliding-window.test.ts b/test/sliding-window.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/sliding-window.test.ts
+@@ -0,0 +1,37 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { rateLimited } from '../src/limits/rate-limit-middleware';
++import { SlidingWindowLimiter } from '../src/limits/sliding-window';
++import type { Request } from '../src/http/types';
++
++test('the fourth request inside the window is refused until the oldest one leaves it', () => {
++  let now = 0;
++  const limiter = new SlidingWindowLimiter({ limit: 3, windowMs: 1000, now: () => now });
++  for (const time of [0, 200, 400]) {
++    now = time;
++    assert.equal(limiter.take('k').allowed, true);
++  }
++  now = 600;
++  assert.deepEqual(limiter.take('k'), { allowed: false, retryAfterMs: 400 });
++  now = 1001;
++  assert.deepEqual(limiter.take('k'), { allowed: true, remaining: 0 });
++});
++
++test('a burst across a minute boundary does not double the limit', () => {
++  let now = 59_000;
++  const limiter = new SlidingWindowLimiter({ limit: 2, windowMs: 60_000, now: () => now });
++  limiter.take('k');
++  limiter.take('k');
++  now = 61_000;
++  assert.equal(limiter.take('k').allowed, false);
++});
++
++test('the middleware answers 429 with Retry-After in seconds', async () => {
++  const limiter = new SlidingWindowLimiter({ limit: 1, windowMs: 30_000, now: () => 0 });
++  const handler = rateLimited(limiter, async () => ({ status: 200, headers: {}, body: [] }));
++  const request = { headers: { 'x-api-key': 'demo' }, remoteAddress: '192.0.2.1' } as unknown as Request;
++  assert.equal((await handler(request)).headers?.['x-ratelimit-remaining'], '0');
++  const refused = await handler(request);
++  assert.equal(refused.status, 429);
++  assert.equal(refused.headers?.['retry-after'], '30');
++});

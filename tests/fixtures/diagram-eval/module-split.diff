@@ -1,0 +1,143 @@
+diff --git a/src/notes/notes-format.ts b/src/notes/notes-format.ts
+new file mode 100644
+--- /dev/null
++++ b/src/notes/notes-format.ts
+@@ -0,0 +1,15 @@
++import type { Note } from './notes-store';
++
++export function noteExcerpt(note: Note, length = 80): string {
++  const flat = note.body.replace(/\s+/g, ' ').trim();
++  return flat.length <= length ? flat : `${flat.slice(0, length - 1)}…`;
++}
++
++export function formatUpdated(note: Note, now = Date.now()): string {
++  const minutes = Math.round((now - note.updatedAt) / 60_000);
++  if (minutes < 1) return 'just now';
++  if (minutes < 60) return `${minutes} min ago`;
++  const hours = Math.round(minutes / 60);
++  if (hours < 24) return `${hours} h ago`;
++  return new Date(note.updatedAt).toISOString().slice(0, 10);
++}
+diff --git a/src/notes/notes-search.ts b/src/notes/notes-search.ts
+new file mode 100644
+--- /dev/null
++++ b/src/notes/notes-search.ts
+@@ -0,0 +1,15 @@
++import { allNotes, type Note } from './notes-store';
++
++/** Notes whose title, body or tags contain every word of the query, newest first. */
++export function searchNotes(query: string): Note[] {
++  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
++  if (!words.length) return allNotes();
++  return allNotes().filter((note) => {
++    const text = `${note.title} ${note.body} ${note.tags.join(' ')}`.toLowerCase();
++    return words.every((word) => text.includes(word));
++  });
++}
++
++export function notesTagged(tag: string): Note[] {
++  return allNotes().filter((note) => note.tags.includes(tag.toLowerCase()));
++}
+diff --git a/src/notes/notes-store.ts b/src/notes/notes-store.ts
+new file mode 100644
+--- /dev/null
++++ b/src/notes/notes-store.ts
+@@ -0,0 +1,26 @@
++export interface Note {
++  id: string;
++  title: string;
++  body: string;
++  tags: string[];
++  updatedAt: number;
++}
++
++const notes = new Map<string, Note>();
++
++/** Tags are stored lower-case and without repeats, so search and filters compare them directly. */
++export function saveNote(note: Note): void {
++  notes.set(note.id, { ...note, tags: [...new Set(note.tags.map((tag) => tag.toLowerCase()))] });
++}
++
++export function deleteNote(id: string): boolean {
++  return notes.delete(id);
++}
++
++export function getNote(id: string): Note | undefined {
++  return notes.get(id);
++}
++
++export function allNotes(): Note[] {
++  return [...notes.values()].sort((a, b) => b.updatedAt - a.updatedAt);
++}
+diff --git a/src/notes/notes.ts b/src/notes/notes.ts
+--- a/src/notes/notes.ts
++++ b/src/notes/notes.ts
+@@ -1,52 +1,5 @@
+-export interface Note {
+-  id: string;
+-  title: string;
+-  body: string;
+-  tags: string[];
+-  updatedAt: number;
+-}
+-
+-const notes = new Map<string, Note>();
+-
+-export function saveNote(note: Note): void {
+-  notes.set(note.id, { ...note, tags: [...new Set(note.tags.map((tag) => tag.toLowerCase()))] });
+-}
+-
+-export function deleteNote(id: string): boolean {
+-  return notes.delete(id);
+-}
+-
+-export function getNote(id: string): Note | undefined {
+-  return notes.get(id);
+-}
+-
+-export function allNotes(): Note[] {
+-  return [...notes.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+-}
+-
+-export function searchNotes(query: string): Note[] {
+-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+-  if (!words.length) return allNotes();
+-  return allNotes().filter((note) => {
+-    const text = `${note.title} ${note.body} ${note.tags.join(' ')}`.toLowerCase();
+-    return words.every((word) => text.includes(word));
+-  });
+-}
+-
+-export function notesTagged(tag: string): Note[] {
+-  return allNotes().filter((note) => note.tags.includes(tag.toLowerCase()));
+-}
+-
+-export function noteExcerpt(note: Note, length = 80): string {
+-  const flat = note.body.replace(/\s+/g, ' ').trim();
+-  return flat.length <= length ? flat : `${flat.slice(0, length - 1)}…`;
+-}
+-
+-export function formatUpdated(note: Note, now = Date.now()): string {
+-  const minutes = Math.round((now - note.updatedAt) / 60_000);
+-  if (minutes < 1) return 'just now';
+-  if (minutes < 60) return `${minutes} min ago`;
+-  const hours = Math.round(minutes / 60);
+-  if (hours < 24) return `${hours} h ago`;
+-  return new Date(note.updatedAt).toISOString().slice(0, 10);
+-}
++// The notes module is split by responsibility. Callers keep importing from here.
++export type { Note } from './notes-store';
++export { saveNote, deleteNote, getNote, allNotes } from './notes-store';
++export { searchNotes, notesTagged } from './notes-search';
++export { noteExcerpt, formatUpdated } from './notes-format';
+diff --git a/src/ui/note-list.ts b/src/ui/note-list.ts
+--- a/src/ui/note-list.ts
++++ b/src/ui/note-list.ts
+@@ -1,4 +1,6 @@
+-import { formatUpdated, noteExcerpt, searchNotes, type Note } from '../notes/notes';
++import { formatUpdated, noteExcerpt } from '../notes/notes-format';
++import { searchNotes } from '../notes/notes-search';
++import type { Note } from '../notes/notes-store';
+ 
+ export interface NoteRow {
+   id: string;
