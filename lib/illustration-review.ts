@@ -142,6 +142,10 @@ Check, in this order:
    - Guards: each guard label states the actual condition, with the code's names ("attempts < maxAttempts", "retryable = status ≥ 500 or 429"), not a value one caller passes.
    - Edges: in an architecture diagram every arrow means "calls or depends on", from caller to callee; a passive edge ("looked up by", "re-exported by") is a finding.
    - Change marks: at most one band, its note states the point (not a bare "new"), and it covers only what the PR adds or changes; a modified handler is "changed".
+   - Values: the configured values the code sets (maxAttempts, delays, thresholds) appear where they decide behaviour.
+   - Waits: sleeps, waits and backoff are explicit steps, not implied.
+   - Before and after: when the PR replaces a call or path, the old one shows as removed.
+   - Names: participants and nodes have concrete names (the route, the class), not "Caller" or "Service".
 4. Kind. The kind fits the question: a sequence for order over time, architecture for structure and boundaries, an illustration only for what those two cannot show.
 For an illustration, also apply:
 ${VISUAL_COMPREHENSION_DIRECTIVE}

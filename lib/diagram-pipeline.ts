@@ -2,13 +2,14 @@ import type { GenerateOptions, GenerationImage } from './provider';
 import type { ModelId, PlannerOutput, Provider, TopicPlan } from './types';
 import type { Effort } from './effort';
 import type { IllustrationRender } from './illustration-review';
-import { critiqueDiagram, type DiagramCritique, type DiagramFinding } from './illustration-review';
+import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique, type DiagramCritique, type DiagramFinding } from './illustration-review';
 import { parseModelJson } from './json-repair';
 import { prioritizeDiff } from './prompt-budget';
 import type { SvgIllustration } from './svg-illustration';
 import { mermaidWithinLimits, outlineMermaid, type MermaidKind } from './mermaid-diagram';
 import type { IndexedHunk } from './diff-parse';
 import { buildTopicContext } from './context-builder';
+import { extractDiagramIntents } from './diagram-intents';
 import { evidenceInSection } from './diagram-evidence';
 import {
   capDiagramIntents,
@@ -88,7 +89,7 @@ export interface DiagramPipelineDeps {
 /** One generation, automatic fix or reviewer repair of a diagram, with its checks and the review it got. */
 export interface DiagramAttempt {
   /** `format`: one retry that only corrects an answer that was not valid JSON. */
-  stage: 'generate' | 'fix' | 'repair' | 'format';
+  stage: 'generate' | 'fix' | 'repair' | 'format' | 'review-format' | 'review';
   /** Mermaid only: Mermaid's parser accepted it. Unset when it never reached the parser. */
   mermaidParsed?: boolean;
   /** Illustration only: the sanitize, render and layout lint passed. */
@@ -166,6 +167,9 @@ const previousBlock = (diagram: ExplanationDiagram) =>
   )}\n</previous_diagram>`;
 
 const VERDICTS = { accept: 'ok', repair: 'fix', omit: 'reject' } as const;
+
+/** History note for a diagram shown without a review: it passed every free check, and the reviewer was unavailable. */
+export const UNREVIEWED = 'The review was unavailable; shown because the diagram passed every free check.';
 
 class Dropped extends Error {}
 
@@ -321,25 +325,60 @@ export async function drawDiagram(
     const review = async (candidate: typeof checked, previous?: DiagramFinding[]) => {
       const diagram = candidate.diagram;
       if (!diagram || !candidate.images.length) throw new Dropped('It could not be rendered for review.');
-      outcome.calls++;
-      const critique = await critiqueDiagram({
-        content: JSON.stringify({
-          intent: { kind: intent.kind, question: intent.question, takeaway: intent.takeaway, focus: intent.focus, needs: intent.needs ?? [] },
-          diagram: diagram.mermaid ? { title: diagram.title, mermaid: diagram.mermaid } : { svgIllustration: diagram.svgIllustration },
-          outline: diagramTextAlternative(diagram),
-          code: place.context,
-          ...(previous ? { previous_findings: previous } : {}),
-        }),
-        images: candidate.images,
-        model: deps.model,
-        effort: deps.effort,
-        generate: deps.generate,
-        signal,
-      }).catch((error: unknown) => {
+      const ask = (content: string, images?: GenerationImage[]) => {
+        outcome.calls++;
+        return deps.generate({
+          content,
+          systemPrompt: DIAGRAM_CRITIC_PROMPT,
+          model: deps.model,
+          effort: deps.effort,
+          thinking: true,
+          isolated: true,
+          signal,
+          ...(images ? { images } : {}),
+        });
+      };
+      const parse = (raw: string): { critique?: DiagramCritique; error?: string } => {
+        try {
+          return { critique: parseDiagramCritique(raw) };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message.slice(0, 300) : 'invalid review' };
+        }
+      };
+      let critique: DiagramCritique | undefined;
+      try {
+        const raw = await ask(
+          JSON.stringify({
+            intent: { kind: intent.kind, question: intent.question, takeaway: intent.takeaway, focus: intent.focus, needs: intent.needs ?? [] },
+            diagram: diagram.mermaid ? { title: diagram.title, mermaid: diagram.mermaid } : { svgIllustration: diagram.svgIllustration },
+            outline: diagramTextAlternative(diagram),
+            code: place.context,
+            ...(previous ? { previous_findings: previous } : {}),
+          }),
+          candidate.images
+        );
+        let parsed = parse(raw);
+        if (!parsed.critique) {
+          // The reviewer's reply gets the same one format-only retry as a drawing (stage `review-format`).
+          const format: DiagramAttempt = { stage: 'review-format', issues: [`The review was not valid JSON: ${parsed.error ?? ''}`] };
+          outcome.attempts.push(format);
+          parsed = parse(
+            await ask(
+              `<previous_answer>\n${raw.slice(0, 60_000)}\n</previous_answer>\n\nThat review was not valid JSON (${parsed.error ?? 'not the expected shape'}). Return only the corrected JSON object, with no other change.`
+            )
+          );
+        }
+        critique = parsed.critique;
+      } catch (error) {
         signal?.throwIfAborted();
         if (deps.pauseFrom?.(error)) throw error;
-        throw new Dropped(`The review was unavailable: ${error instanceof Error ? error.message : String(error)}`);
-      });
+        outcome.attempts.push({ stage: 'review', issues: [`The review call failed: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`] });
+      }
+      if (!critique) {
+        // No review: a diagram that passed every free check is shown, and the history says it went unreviewed.
+        outcome.attempts.push({ stage: 'review', issues: [UNREVIEWED] });
+        return { diagram, critique: undefined };
+      }
       candidate.attempt.review = {
         verdict: VERDICTS[critique.verdict],
         findings: critique.findings.map((finding) => finding.text),
@@ -354,7 +393,7 @@ export async function drawDiagram(
       return outcome;
     };
     const first = await review(checked);
-    if (first.critique.verdict === 'accept') return show(first.diagram);
+    if (!first.critique || first.critique.verdict === 'accept') return show(first.diagram);
     if (first.critique.verdict === 'omit')
       throw new Dropped(`The reviewer rejected it: ${first.critique.findings[0]?.text ?? 'no faithful diagram'}`);
     // One repair for every finding at once.
@@ -370,6 +409,7 @@ export async function drawDiagram(
       return show(first.diagram);
     }
     const second = await review(repaired, first.critique.findings);
+    if (!second.critique) return show(second.diagram);
     if (second.critique.verdict === 'omit')
       throw new Dropped(`The reviewer rejected the repair: ${second.critique.findings[0]?.text ?? 'no faithful diagram'}`);
     // Only what is still wrong drops a diagram; a remaining clarity finding does not.
@@ -508,8 +548,21 @@ export async function generateExplanationDiagrams(
     effort: input.effort,
     generate: deps.generate,
   });
-  deps.onEvent?.({ type: 'plan', overview: plan.overviewDiagrams?.length ?? 0, topics: plan.topics.length });
   const hunkMap = new Map(input.hunks.map((hunk) => [hunk.id, hunk]));
+  // The intent call, as the app makes it once the plan exists (lib/diagram-intents.ts).
+  const ordered = [...plan.topics].sort((a, b) => a.order - b.order);
+  const intents = await extractDiagramIntents(
+    {
+      plan,
+      plannerContext: input.plannerContext,
+      hunkIndex: input.hunkIndex,
+      files: ordered.map((topic) => [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]),
+    },
+    { generate: deps.generate, model: input.model, effort: input.effort, signal: deps.signal }
+  );
+  plan.overviewDiagrams = intents.overview;
+  ordered.forEach((topic, index) => (topic.diagrams = intents.sections[index] ?? []));
+  deps.onEvent?.({ type: 'plan', overview: intents.overview.length, topics: plan.topics.length, ...(intents.error ? { intentsError: intents.error } : {}) });
   const prFiles = new Set(input.hunks.map((hunk) => hunk.filePath));
   const topics = [...plan.topics].sort((a, b) => a.order - b.order);
   // As the reader's hunks (DiffHunk): the evidence check reads their headers and lines only.

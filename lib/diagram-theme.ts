@@ -5,7 +5,7 @@ import { CANONICAL_BAND, outlineFlowchart, type MermaidKind } from './mermaid-di
  * model assigns roles; everything here decides how they look, in light and dark, the same in the reader and in the
  * offscreen render the reviewer sees (src/diagram-render.ts).
  *
- * - changed: accent outline, thicker border.
+ * - changed: accent outline, thicker border, a "changed" marker.
  * - added: accent tint, a "new" marker.
  * - removed: muted, dashed, struck label.
  * - context: normal ink, a thin neutral border, no fill (it is part of the picture, not disabled).
@@ -141,7 +141,8 @@ export function mermaidThemeVariables(tokens: DiagramTokens, dark: boolean): Rec
     labelBoxBkgColor: tokens.secondary,
     labelBoxBorderColor: tokens.input,
     labelTextColor: tokens.foreground,
-    loopTextColor: tokens.mutedForeground,
+    // Guards and section labels (alt, else, loop) carry the conditions: full ink, like the messages.
+    loopTextColor: tokens.foreground,
     noteBkgColor: tokens.secondary,
     noteBorderColor: tokens.border,
     noteTextColor: tokens.mutedForeground,
@@ -171,6 +172,7 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
   return [
     `.nodeLabel,.edgeLabel,.cluster-label,.messageText,.noteText,.labelText,.loopText,.actor{font-family:${tokens.fontSans};}`,
     `.dg-ident{font-family:${tokens.fontMono};font-size:.92em;font-weight:500;letter-spacing:0;background:none;padding:0;}`,
+    `.dg-changed{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.foreground};background:transparent;}`,
     `.dg-new{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.accentForeground};}`,
     `.dg-role{font-size:11px;font-weight:500;color:${tokens.mutedForeground};}`,
     `.node.removed .nodeLabel{text-decoration:line-through;text-decoration-thickness:1px;}`,
@@ -186,7 +188,8 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `rect.note.dg-band-note{fill:${tokens.accent} !important;stroke:${tokens.ring} !important;stroke-width:1px !important;}`,
     `text.noteText.dg-band-note-text,text.noteText.dg-band-note-text>tspan{fill:${tokens.accentForeground} !important;font-weight:600 !important;letter-spacing:.02em;}`,
     `.noteText,.noteText>tspan{font-size:12px !important;color:${tokens.mutedForeground};}`,
-    `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px !important;font-weight:600;}`,
+    // Every guard and section label (the first branch and each else) at one weight and full ink, in both themes.
+    `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px !important;font-weight:600 !important;fill:${tokens.foreground} !important;opacity:1 !important;}`,
     `text.actor,text.actor>tspan{font-size:13px !important;font-weight:600;}`,
   ].join('\n');
 }
@@ -255,9 +258,12 @@ export function mermaidConfig(tokens: DiagramTokens, dark: boolean, layout: Diag
       useMaxWidth: false,
       mirrorActors: false,
       actorMargin: 44,
-      messageMargin: 30,
-      boxMargin: 8,
-      noteMargin: 8,
+      // Mermaid 11 spaces messages and a guard's first message by boxMargin and boxTextMargin (messageMargin is unused):
+      // tight enough that a guard sits just above its first message, loose enough that labels never touch.
+      messageMargin: 24,
+      boxMargin: 6,
+      boxTextMargin: 3,
+      noteMargin: 6,
       diagramMarginX: 12,
       diagramMarginY: 12,
       width: 140,
@@ -305,7 +311,7 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
   for (const node of outline.nodes) {
     const lines = node.label.split('\n');
     const identifier = looksLikeIdentifier(lines[0]);
-    if (!identifier && node.role !== 'added') continue;
+    if (!identifier && node.role !== 'added' && node.role !== 'changed') continue;
     const [open, close] = node.shape ?? ['[', ']'];
     const parts = lines.map((line, index) =>
       index === 0 && identifier
@@ -315,6 +321,7 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
           : `<span class='dg-role'>${escapeLabel(line)}</span>`
     );
     if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
+    if (node.role === 'changed') parts.push(`<span class='dg-changed'>changed</span>`);
     const label = `"${parts.join('<br/>')}"`;
     prepared = node.shape
       ? replaceNodeLabel(prepared, node.id, open, close, label)

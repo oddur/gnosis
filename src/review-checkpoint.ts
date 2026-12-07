@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { PlannerOutput, WriterSlideOutput } from '../lib/types';
 import type { ExplanationDiagram } from '../lib/explanation-diagrams';
+import type { DiagramIntentsResult } from '../lib/diagram-intents';
 
 /** A finished diagram, kept so a retried generation does not draw it again. Skipped diagrams are not kept. */
 export interface SavedDiagram {
@@ -15,7 +16,12 @@ export const reviewFingerprint = (value: unknown) => createHash('sha256').update
 /** Only unfinished generations are reused. Keys include account, exact input, model and instructions. */
 export async function openReviewCheckpoint(directory: string, identity: unknown) {
   const file = path.join(directory, `${reviewFingerprint(identity)}.json`);
-  let data: { plan?: PlannerOutput; slides: Record<string, WriterSlideOutput>; diagrams?: Record<string, SavedDiagram> } = { slides: {} };
+  let data: {
+    plan?: PlannerOutput;
+    slides: Record<string, WriterSlideOutput>;
+    diagrams?: Record<string, SavedDiagram>;
+    intents?: Record<string, DiagramIntentsResult>;
+  } = { slides: {} };
   try {
     const saved = JSON.parse(await readFile(file, 'utf8')) as Partial<typeof data>;
     if (
@@ -24,7 +30,12 @@ export async function openReviewCheckpoint(directory: string, identity: unknown)
       saved.slides &&
       Object.values(saved.slides).every((slide) => typeof slide.narrative === 'string')
     )
-      data = { plan: saved.plan, slides: saved.slides, diagrams: saved.diagrams && typeof saved.diagrams === 'object' ? saved.diagrams : {} };
+      data = {
+        plan: saved.plan,
+        slides: saved.slides,
+        diagrams: saved.diagrams && typeof saved.diagrams === 'object' ? saved.diagrams : {},
+        intents: saved.intents && typeof saved.intents === 'object' ? saved.intents : {},
+      };
   } catch {
     /* Missing/corrupt checkpoints regenerate without affecting saved reviews. */
   }
@@ -59,6 +70,12 @@ export async function openReviewCheckpoint(directory: string, identity: unknown)
       await save();
     },
     diagram: (key: string): SavedDiagram | undefined => data.diagrams?.[key],
+    /** The diagram intent call's answer (lib/diagram-intents.ts), so a retry plans the same diagrams. */
+    intents: (key: string): DiagramIntentsResult | undefined => data.intents?.[key],
+    async setIntents(key: string, value: DiagramIntentsResult) {
+      (data.intents ??= {})[key] = value;
+      await save();
+    },
     async setDiagram(key: string, diagram: SavedDiagram) {
       (data.diagrams ??= {})[key] = diagram;
       await save();

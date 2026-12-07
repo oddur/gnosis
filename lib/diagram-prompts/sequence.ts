@@ -1,5 +1,5 @@
 import { MERMAID_LIMITS } from '../mermaid-diagram';
-import { DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
+import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
 
 /** The prompt for one sequence diagram (Mermaid `sequenceDiagram`). */
 export const SEQUENCE_DIAGRAM_PROMPT = `You draw ONE Mermaid sequence diagram for a code review explanation. It answers the question in <diagram_intent> so the reader can predict the takeaway.
@@ -55,5 +55,7 @@ HARD LIMITS
 ${DIAGRAM_NO_STYLE_RULE}
 
 ${DIAGRAM_SYNTAX_RULE}
+
+${DIAGRAM_CONTENT_RULES}
 
 ${DIAGRAM_FAITHFUL_RULES}`;

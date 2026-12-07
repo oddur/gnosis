@@ -7,6 +7,12 @@ export const DIAGRAM_FAITHFUL_RULES = `FAITHFUL
 
 export const DIAGRAM_NO_STYLE_RULE = `NO STYLING: never write style, classDef, linkStyle, click, %%{init}%% directives, front matter, @{ } node data, link or links lines, URLs, themes, colours, fonts or HTML. The one markup allowed is <br/> for a line break in a label. The host styles every diagram from the app's theme; anything else is removed or rejected.`;
 
+export const DIAGRAM_CONTENT_RULES = `CONTENT THE READER NEEDS
+- Configured values: state the values the code sets, so the reader can predict behaviour ("maxAttempts: 3", "retryDelayMs 5 s", "threshold 5"), in a guard, a note or a label.
+- Waits, sleeps and backoff are explicit steps ("sleep(backoffDelay(attempt)) 200 ms → 400 ms"), never implied.
+- When the PR replaces a call or a path, show the old one too, as a removed edge or node ("before"), so the change itself is visible.
+- Concrete names: the route, handler or class ("GET /recipes/:id", "RecipeService"), never "Caller", "Client" or "Service".`;
+
 export const DIAGRAM_SYNTAX_RULE = `SAFE LABELS: Mermaid reads ";" as the end of a statement and "#" as the start of an entity code. Do not put them in labels, guards or messages; write "#59;" or "#35;" when the character matters. Quote a node label that holds brackets or quotes, with "#quot;" for a quote inside. Example: write "loop until a job is claimed", not "loop for (;;)", and "ApiClient.get() #35;1", not "ApiClient.get() #1".`;
 
 export const DIAGRAM_OMIT_RULE = `If the code does not support the intended diagram, return {"omit": "<one-sentence reason>"} instead. That is better than a wrong picture.`;

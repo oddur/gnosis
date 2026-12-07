@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawDiagram, drawDiagrams, generateExplanationDiagrams, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
+import { drawDiagram, drawDiagrams, generateExplanationDiagrams, UNREVIEWED, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
 import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique } from '../lib/illustration-review';
 import { normalizeDiagramIntent, type DiagramIntent } from '../lib/explanation-diagrams';
 import type { GenerateOptions } from '../lib/provider';
@@ -8,6 +8,7 @@ import { SEQUENCE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/sequence';
 import { ARCHITECTURE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/architecture';
 import { ILLUSTRATION_DIAGRAM_PROMPT } from '../lib/diagram-prompts/illustration';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
+import { DIAGRAM_INTENT_PROMPT } from '../lib/diagram-prompts/intents';
 import type { IndexedHunk } from '../lib/diff-parse';
 
 const intent = (id: string, kind: 'sequence' | 'architecture' = 'architecture') =>
@@ -147,10 +148,23 @@ void test('the reviewer gets one repair round; a second rejection or an omit dro
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'dropped');
   assert.match(outcome.reason ?? '', /rejected/);
-  // An unreadable review is not an acceptance.
-  run = stub([ARCH], ['looks fine']);
+  // A review that is not valid JSON gets one format-only retry.
+  run = stub([ARCH], ['{"verdict":"accept","findings":[]}\n{"extra":1}', accept]);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
-  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'review-format']);
+  assert.match(run.calls[2].content, /<previous_answer>[\s\S]*not valid JSON/);
+  assert.equal(run.calls[2].systemPrompt, DIAGRAM_CRITIC_PROMPT);
+  // Still unreadable, or the call fails: the diagram passed every free check, so it is shown, and history says so.
+  run = stub([ARCH], ['looks fine', 'still fine']);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'review-format', 'review']);
+  assert.deepEqual(outcome.attempts.at(-1)?.issues, [UNREVIEWED]);
+  run = stub([ARCH], []);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.match(outcome.attempts[1].issues[0], /review call failed/);
   // The model may decline.
   run = stub([JSON.stringify({ omit: 'No such flow in this code.' })], []);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
@@ -285,13 +299,15 @@ void test('the eval hook plans with the injected model, then draws, checks and r
     summary: 's',
     riskLevel: 'low',
     storyArc: '',
-    overviewDiagrams: [{ ...intent('overview-arch'), evidence: [{ filePath: 'src/cache.ts', startLine: 2 }] }],
-    topics: [
-      { title: 'Cache', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '', diagrams: [intent('t1-seq', 'sequence')] },
-    ],
+    topics: [{ title: 'Cache', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '' }],
+  };
+  // The intent call comes right after the plan, then the diagrams.
+  const intents = {
+    overview: [{ ...intent('overview-arch'), evidence: [{ filePath: 'src/cache.ts', startLine: 2 }] }],
+    sections: [{ section: 1, diagrams: [intent('t1-seq', 'sequence')] }],
   };
   const bad = JSON.stringify({ title: 'x', mermaid: 'flowchart LR\n  A[One] --> B[Two]' });
-  const draws = [JSON.stringify(plan), bad, ARCH, SEQ];
+  const draws = [JSON.stringify(plan), JSON.stringify(intents), bad, ARCH, SEQ];
   const calls: GenerateOptions[] = [];
   const events: string[] = [];
   const rendered: string[] = [];
@@ -322,14 +338,16 @@ void test('the eval hook plans with the injected model, then draws, checks and r
   assert.ok(result.history[0].issues.some((issue) => /:::changed/.test(issue)));
   assert.deepEqual(result.dropped, []);
   assert.deepEqual(rendered, ['architecture', 'architecture', 'sequence']);
-  assert.match(calls[1].content, /<diagram_intent>[\s\S]*src\/cache\.ts/);
+  assert.equal(calls[1].systemPrompt, DIAGRAM_INTENT_PROMPT, 'the intent call follows the plan');
+  assert.match(calls[1].content, /<plan>[\s\S]*"files":\["src\/cache\.ts"\]/);
+  assert.match(calls[2].content, /<diagram_intent>[\s\S]*src\/cache\.ts/);
   assert.deepEqual(events, ['plan', 'start', 'result', 'start', 'result']);
   // A render that throws is a failed parse, fixed once, then dropped.
   const broken = await generateExplanationDiagrams(
     { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
     {
       generate: (() => {
-        const answers = [JSON.stringify({ ...plan, topics: [{ ...plan.topics[0], diagrams: [] }] }), ARCH, ARCH];
+        const answers = [JSON.stringify(plan), JSON.stringify({ overview: intents.overview, sections: [] }), ARCH, ARCH];
         return () => Promise.resolve(answers.shift() ?? accept);
       })(),
       renderDiagram: () => Promise.reject(new Error('Parse error on line 2')),

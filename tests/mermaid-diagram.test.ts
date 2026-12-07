@@ -12,7 +12,17 @@ import {
   outlineSequence,
   sanitizeMermaid,
 } from '../lib/mermaid-diagram';
-import { DIAGRAM_TOKENS, ELK_OPTIONS, looksLikeIdentifier, mermaidConfig, prepareMermaid, roleClassDefs, withLayoutFallback } from '../lib/diagram-theme';
+import {
+  DIAGRAM_TOKENS,
+  diagramThemeCss,
+  ELK_OPTIONS,
+  looksLikeIdentifier,
+  mermaidConfig,
+  mermaidThemeVariables,
+  prepareMermaid,
+  roleClassDefs,
+  withLayoutFallback,
+} from '../lib/diagram-theme';
 import { DIAGRAM_INTENT_DIRECTIVE } from '../lib/diagram-prompts/intents';
 import { normalizeExplanationDiagram } from '../lib/explanation-diagrams';
 import { renderDiagramMermaid } from '../lib/mermaid';
@@ -291,4 +301,18 @@ void test('the planner maps the overview when a component is inserted between ot
     'Return [] for small, local or obvious changes',
   ])
     assert.ok(DIAGRAM_INTENT_DIRECTIVE.includes(directive), directive);
+});
+
+void test('changed nodes get a "changed" marker; guards and section labels read in full ink at one weight', () => {
+  const prepared = prepareMermaid('flowchart LR\n  A[Router]:::changed --> B[Cache]:::added', 'architecture', DIAGRAM_TOKENS.light, false);
+  assert.match(prepared, /A\["Router<br\/><span class='dg-changed'>changed<\/span>"\]:::changed/);
+  assert.match(prepared, /B\["Cache<br\/><span class='dg-new'>new<\/span>"\]:::added/);
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens = DIAGRAM_TOKENS[theme];
+    const css = diagramThemeCss(tokens);
+    assert.match(css, new RegExp(`\\.loopText,\\.loopText>tspan,\\.labelText,\\.labelText>tspan\\{[^}]*font-weight:600 !important;fill:${tokens.foreground} !important`));
+    assert.equal(mermaidThemeVariables(tokens, theme === 'dark').loopTextColor, tokens.foreground);
+  }
+  const sequence = mermaidConfig(DIAGRAM_TOKENS.light, false).sequence;
+  assert.ok(sequence.boxMargin <= 6 && sequence.messageMargin <= 26, 'a guard sits close to its first message');
 });

@@ -25,6 +25,8 @@ import { DIAGRAM_TOKENS, TOKEN_VARIABLES } from '../lib/diagram-theme';
 import { normalizeSvgIllustration } from '../lib/svg-illustration';
 import { normalizeExplanationPreferences } from '../lib/explanation-options';
 import { planReview } from '../lib/agent';
+import { extractDiagramIntents } from '../lib/diagram-intents';
+import { DIAGRAM_INTENT_PROMPT } from '../lib/diagram-prompts/intents';
 import { buildTopicContext } from '../lib/context-builder';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 import type { GenerateOptions } from '../lib/provider';
@@ -188,27 +190,51 @@ void test('the diagram theme mirrors the workbench tokens in src/tokens.css', ()
   }
 });
 
-void test('the planner returns capped intents per place, and writers are told their section diagrams', async () => {
-  const answer = {
+void test('the planner no longer plans diagrams; the intent call returns capped intents per place', async () => {
+  const plannerAnswer = {
     summary: 's',
     riskLevel: 'low',
     storyArc: 'arc',
-    overviewDiagrams: [intent('architecture'), intent('architecture', { id: 'dup' }), intent('illustration')],
+    overviewDiagrams: [intent('architecture')],
     topics: [
       { title: 'T', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: 'b', diagrams: [intent('sequence')] },
+      { title: 'U', slideType: 'test', importance: 'minor', hunkIds: ['hunk-1'], dependsOn: [], order: 2, narrativeBrief: 'c' },
     ],
   };
-  const prompts: string[] = [];
-  const generate = (options: GenerateOptions) => (prompts.push(options.systemPrompt), Promise.resolve(JSON.stringify(answer)));
-  const plan = await planReview('hunk-0', 'PR', 'codex', DEFAULT_CODEX_MODEL, undefined, false, undefined, { generate });
-  assert.deepEqual(plan.overviewDiagrams?.map((d) => d.kind), ['architecture'], 'one per kind; an illustration without needs is dropped');
-  assert.equal(plan.topics[0].diagrams?.[0].kind, 'sequence');
-  assert.match(prompts[0], /Never repeat a component map/);
-  const off = await planReview('hunk-0', 'PR', 'codex', DEFAULT_CODEX_MODEL, undefined, false, undefined, { diagrams: false, generate });
-  assert.deepEqual(off.overviewDiagrams, []);
-  assert.deepEqual(off.topics[0].diagrams, []);
-  assert.match(prompts[1], /Diagrams are off/);
-  const topic = plan.topics[0];
+  const calls: GenerateOptions[] = [];
+  const plan = await planReview('hunk-0', 'PR', 'codex', DEFAULT_CODEX_MODEL, undefined, false, undefined, {
+    generate: (options) => (calls.push(options), Promise.resolve(JSON.stringify(plannerAnswer))),
+  });
+  assert.doesNotMatch(calls[0].systemPrompt, /DIAGRAMS:/, 'the planner prompt has no diagram directive');
+  assert.doesNotMatch(calls[0].content, /"overviewDiagrams"|"diagrams"/, 'nor diagram fields in its schema');
+  assert.equal(plan.overviewDiagrams, undefined, 'diagram fields a planner still returns are dropped');
+  assert.equal(plan.topics[0].diagrams, undefined);
+  const answer = {
+    overview: [intent('architecture'), intent('architecture', { id: 'dup' }), intent('illustration')],
+    sections: [{ section: 1, diagrams: [intent('sequence')] }, { section: 9, diagrams: [intent('sequence')] }],
+  };
+  const intentCalls: GenerateOptions[] = [];
+  const result = await extractDiagramIntents(
+    { plan, plannerContext: '<pr_metadata>PR</pr_metadata>\nhunk-0 hunk-1', affectedSymbols: '<affected_symbols>loadRecipe</affected_symbols>', files: [['src/a.ts'], ['test/a.test.ts']] },
+    { generate: (options) => (intentCalls.push(options), Promise.resolve(JSON.stringify(answer))), model: DEFAULT_CODEX_MODEL }
+  );
+  assert.equal(intentCalls[0].systemPrompt, DIAGRAM_INTENT_PROMPT);
+  assert.match(intentCalls[0].content, /<pr_metadata>[\s\S]*<affected_symbols>loadRecipe[\s\S]*<plan>[\s\S]*"section":1,"title":"T"[\s\S]*"files":\["src\/a\.ts"\]/);
+  assert.deepEqual(result.overview.map((d) => d.kind), ['architecture'], 'one per kind; an illustration without needs is dropped');
+  assert.deepEqual(result.sections.map((s) => s.map((d) => d.kind)), [['sequence'], []], 'an unknown section number is ignored');
+  // Not valid JSON: one format-only retry, then no diagrams rather than a failed explanation.
+  const replies = ['not json', JSON.stringify(answer)];
+  const retried = await extractDiagramIntents({ plan, plannerContext: 'PR' }, { generate: () => Promise.resolve(replies.shift() ?? ''), model: DEFAULT_CODEX_MODEL });
+  assert.equal(retried.overview.length, 1);
+  const failed = await extractDiagramIntents({ plan, plannerContext: 'PR' }, { generate: () => Promise.resolve('still not json'), model: DEFAULT_CODEX_MODEL });
+  assert.deepEqual([failed.overview, failed.sections], [[], [[], []]]);
+  assert.match(failed.error ?? '', /not valid JSON/);
+  for (const directive of ['Never repeat a component map', 'WORKED EXAMPLES', 'A small local change', 'Return [] for small, local or obvious changes'])
+    assert.ok(DIAGRAM_INTENT_PROMPT.includes(directive), directive);
+});
+
+void test('writers are told their section diagrams', () => {
+  const topic = { title: 'T', slideType: 'feature' as const, importance: 'important' as const, hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: 'b' };
   const context = (diagrams: { kind: string; title: string; takeaway: string }[]) =>
     buildTopicContext(topic, new Map(), {}, {}, {}, 'PR', '', 'arc', [topic], undefined, [], undefined, undefined, undefined, [], undefined, [], diagrams);
   const withDiagrams = context([{ kind: 'sequence', title: 'Fetch order', takeaway: 'The cache answers first.' }]);
@@ -309,4 +335,16 @@ void test('the prompts and the reviewer carry the clarity rules; diagrams get th
   assert.match(strict, /"strictLayout":true/);
   assert.match(strict, /A shape edge crosses the label/);
   assert.match(buildSvgIllustrationDocument(svgFixture, 'token'), /"strictLayout":false/, 'saved illustrations keep the older checks');
+});
+
+void test('the drawing prompts and the reviewer ask for values, waits, the old path and concrete names', async () => {
+  const { SEQUENCE_DIAGRAM_PROMPT } = await import('../lib/diagram-prompts/sequence');
+  const { ARCHITECTURE_DIAGRAM_PROMPT } = await import('../lib/diagram-prompts/architecture');
+  const { DIAGRAM_CRITIC_PROMPT } = await import('../lib/illustration-review');
+  for (const prompt of [SEQUENCE_DIAGRAM_PROMPT, ARCHITECTURE_DIAGRAM_PROMPT])
+    for (const directive of ['Configured values', 'Waits, sleeps and backoff', 'show the old one too', 'never "Caller"'])
+      assert.ok(prompt.includes(directive), directive);
+  for (const directive of ['An overview map has 6–8 nodes', '"flowchart TB" so it stacks', "the target node's second line"])
+    assert.ok(ARCHITECTURE_DIAGRAM_PROMPT.includes(directive), directive);
+  for (const directive of ['Values:', 'Waits:', 'Before and after:', 'Names:']) assert.ok(DIAGRAM_CRITIC_PROMPT.includes(directive), directive);
 });

@@ -1,5 +1,5 @@
 import { MERMAID_LIMITS } from '../mermaid-diagram';
-import { DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
+import { DIAGRAM_CONTENT_RULES, DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
 
 /** The prompt for one architecture diagram (a Mermaid flowchart with role classes and subgraph boundaries). */
 export const ARCHITECTURE_DIAGRAM_PROMPT = `You draw ONE Mermaid architecture diagram (a flowchart) for a code review explanation. It answers the question in <diagram_intent>: which components exist, how they relate, what this change adds or changes, and where the boundaries are.
@@ -36,7 +36,10 @@ EDGES
 - Leave out wiring and construction edges ("creates", "registers at startup") unless the change is about wiring: the request path must dominate.
 - Dynamic dispatch goes to the interface, registry or map the code looks up, not to the implementations behind it: exportResults --> ExporterRegistry, and the registry does not call each exporter.
 - About 10 edges at most. Leave out edges that repeat what another edge implies.
-- Label only edges whose meaning isn't obvious, with 1–3 words: calls, reads, writes, emits, owns. Use -.-> for asynchronous or indirect effects, --> for direct calls.
+- Label an edge only when its verb isn't obvious, with 1–3 words: reads, writes, emits, owns. A plain call needs no label. Rather than a label on a long edge that crosses others, put the verb in the target node's second line ("ImageStore<br/>originals and thumbnails"). Use -.-> for asynchronous or indirect effects, --> for direct calls.
+
+SIZE
+- An overview map has 6–8 nodes; a section map fewer. A wide layout makes text small: when a chain runs longer than four nodes, use "flowchart TB" so it stacks.
 
 HARD LIMITS
 - ${MERMAID_LIMITS.architecture.nodes} nodes at most, ${MERMAID_LIMITS.architecture.subgraphs} subgraphs at most, ${MERMAID_LIMITS.architecture.edges} edges at most. A label line fits in ${MERMAID_LIMITS.labelLine} characters.
@@ -47,5 +50,7 @@ HARD LIMITS
 ${DIAGRAM_NO_STYLE_RULE}
 
 ${DIAGRAM_SYNTAX_RULE}
+
+${DIAGRAM_CONTENT_RULES}
 
 ${DIAGRAM_FAITHFUL_RULES}`;
