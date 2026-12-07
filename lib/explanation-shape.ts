@@ -107,6 +107,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
       'Show usage with an excerpt of a real call site, test or definition from the hunks. Never write example code of your own, and do not present an internal helper as a public usage path.',
       'Ownership and lifetime: who creates, holds and releases what the interface hands out, and what the caller must supply.',
       'What existing callers must change. Say so when they need no change.',
+      'Required: what is guaranteed and what is not (baseline point 4), and before vs after (baseline point 6).',
     ],
   },
   data: {
@@ -150,6 +151,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
       'Failure boundaries: what blocks, retries, times out, queues, keeps memory or loses work, and where a failure stops.',
       'Costs: the waiting, memory or extra work that the change adds.',
       'Never imply a synchronous call, an ordering guarantee or durability that the code does not give.',
+      'Required: what is guaranteed and what is not (baseline point 4), and before vs after (baseline point 6).',
     ],
   },
   security: {
@@ -165,14 +167,18 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
 
 /** The recipe every explanation follows, General or shaped. Shapes add to it; they never replace it. */
 export const BASELINE_RECIPE = `EXPLANATION RECIPE (the baseline for every explanation)
-Cover these points in this order:
-1. What changes, for whom: the behavior difference in one or two concrete sentences. Write "before X, now Y" when there is a before.
-2. Why: when the reason comes from the PR description, credit it to the author. State a reason plainly only when the code shows it.
-3. How: the mechanism, with real excerpts. Split it by reader question, not by file.
-4. Consequences: side effects, failure behavior and compatibility.
-5. Evidence: what the tests set up and assert. Do not claim that they passed. When no test covers the new behavior, say so.
-6. Open questions: what the code leaves uncertain, written as a question.
-Points 1–3 are always required. Write points 4–6 only when the code shows something for them; never add filler. In a section, apply the points to that section's question, and do not repeat a point that another section covers.`;
+Explain the mechanism. Cover these points in this order, only where they are relevant:
+1. Outcome: what changes, for whom, in one or two concrete sentences.
+2. Needed context: only what the reader must know first to follow the change. When the reason comes from the PR description, credit it to the author. State a reason plainly only when the code shows it.
+3. How it works: the mechanism, with real excerpts. Split it by reader question, not by file.
+4. Guaranteed and not guaranteed: what the change now ensures, which component ensures it, and what it does not ensure.
+5. What callers must now do: what code or people that use this must change. Say so when they need no change.
+6. Before vs after: the behavior before the change and after it, when there is a before.
+7. Costs or failure modes: what the change adds in waiting, memory or work, and how it fails.
+8. Evidence: what the tests set up and assert. Do not claim that they passed. When no test covers the new behavior, say so.
+9. Open questions: what the code leaves uncertain, written as a question.
+Points 1 and 3 are always required. Write the other points only when the code shows something for them; never add filler. In a section, apply the points to that section's question, and do not repeat a point that another section covers.
+HEADINGS: when you use a heading, it states a mechanism or a consequence as a claim ("Retries stop at the deadline"), never a topic label ("Changes to retry.ts").`;
 
 /** One section when one reader question covers the change: for the planner and the single-pass writer. */
 export const SINGLE_SECTION_DIRECTIVE = `SECTIONS FOR A SMALL CHANGE: If the whole change answers one reader question, write one section; do not split a small change to fill an overview. Such a change is usually under about 80 changed lines in 1–3 files. This is guidance, not a limit. Do not aim for a chapter count.`;
