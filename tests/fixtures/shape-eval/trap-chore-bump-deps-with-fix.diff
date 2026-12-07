@@ -1,0 +1,62 @@
+diff --git a/package.json b/package.json
+index 30c22f7b..b77a3552 100644
+--- a/package.json
++++ b/package.json
+@@ -8,11 +8,11 @@
+     "test": "vitest run"
+   },
+   "dependencies": {
+-    "date-fns": "^3.6.0",
++    "date-fns": "^4.1.0",
+     "fastify": "^4.28.1"
+   },
+   "devDependencies": {
+-    "typescript": "^5.5.4",
+-    "vitest": "^2.0.5"
++    "typescript": "^5.6.3",
++    "vitest": "^2.1.4"
+   }
+ }
+diff --git a/src/stock/reservations.test.ts b/src/stock/reservations.test.ts
+index 4d4983ee..d36684f1 100644
+--- a/src/stock/reservations.test.ts
++++ b/src/stock/reservations.test.ts
+@@ -18,4 +18,20 @@ describe('Reservations', () => {
+     reservations.release('r1', 2, 'WID-1');
+     expect(available(level)).toBe(5);
+   });
++
++  it('gives the units back only once when a reservation is released twice', () => {
++    const { level, reservations } = setup(5);
++    reservations.reserve({ id: 'r1', sku: 'WID-1', quantity: 2 });
++    reservations.reserve({ id: 'r2', sku: 'WID-1', quantity: 1 });
++    reservations.release('r1', 2, 'WID-1');
++    reservations.release('r1', 2, 'WID-1');
++    expect(level.reserved).toBe(1);
++    expect(available(level)).toBe(4);
++  });
++
++  it('ignores a release for a reservation it never made', () => {
++    const { level, reservations } = setup(5);
++    reservations.release('unknown', 3, 'WID-1');
++    expect(available(level)).toBe(5);
++  });
+ });
+diff --git a/src/stock/reservations.ts b/src/stock/reservations.ts
+index 7cb66b6d..6cbd8ae7 100644
+--- a/src/stock/reservations.ts
++++ b/src/stock/reservations.ts
+@@ -28,9 +28,11 @@ export class Reservations {
+ 
+   /** Gives a reservation's units back, when an order is cancelled or its hold times out. */
+   release(id: string, quantity: number, sku: string): void {
++    const reservation = this.open.get(id);
++    if (!reservation) return;
+     const level = this.levels.get(sku);
+-    if (!level) return;
+-    level.reserved -= quantity;
+     this.open.delete(id);
++    if (!level) return;
++    level.reserved = Math.max(0, level.reserved - Math.min(quantity, reservation.quantity));
+   }
+ }

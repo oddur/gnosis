@@ -126,20 +126,53 @@ The cases are diffs only, so their files are rebuilt from the hunks, with blank 
 
 ### The shipped set
 
-The set has 40 synthetic cases. Every diff, title and description was written for the set. The cases are modelled on
-the kinds of change in real work: bug fixes with a test, module splits, query and allocation fixes, empty states,
-endpoints and CLI options, migrations and file-format versions, package and toolchain bumps, renames and lint fixes,
-reverts, worker pools and background queues, and path, authorization and CI-secret fixes. No code, names, paths,
-URLs or descriptions were copied from any repository. Names are neutral ("widget", "inventory", "tidewatch"), e-mail
+The set has 63 synthetic cases: 40 in the first batch and 23 hard cases (below). Every diff, title and description
+was written for the set. The cases are modelled on the kinds of change in real work: bug fixes with a test, module
+splits, query and allocation fixes, empty states, endpoints and CLI options, migrations and file-format versions,
+package and toolchain bumps, renames and lint fixes, reverts, worker pools and background queues, and path,
+authorization and CI-secret fixes. No code, names, paths, URLs or descriptions were copied from any repository. Names are neutral ("widget", "inventory", "tidewatch"), e-mail
 addresses use `example.com`, and lockfile hashes and action SHAs are public, or made up.
 
-The languages are TypeScript and React, Rust, C#, Go and Python, with SQL migrations, YAML, CSS and lockfiles.
+The languages are TypeScript and React, Rust, C#, Go and Python, with SQL migrations, YAML, CSS, Markdown, editor
+config and lockfiles.
 
-- Each shape is the expected primary of at least two cases, and five cases are General.
+- Each shape is the expected primary of at least two cases, and twelve cases are General.
 - `ambiguous` cases fit two shapes, such as a cache that is both performance and concurrency, or a bug fix done in a
   migration. They list the second reading as an extra or in `acceptablePrimary`.
 - `trap` cases mislead: a description that claims a speed-up for a refactor, a "Fix:" title on a feature, a revert of
   a revert, and the project's own version bump.
+
+### Hard cases
+
+The second batch targets what the first eval runs got wrong: features that add public helpers were read as **api**, and
+extras were added where a second entry test passed only in a minor way (mostly api and bugfix). It has five groups:
+
+- **General or api.** Features in TypeScript, Go and Python that export a few functions or types used only by the
+  feature itself: General, not api. And the reverse, real API changes that look small: a public function's return type
+  changes, and an obsolete public overload is removed. Both are api.
+- **No extras.** A second shape passes its entry test, but that part is not significant: a bug fix that adds a tiny
+  exported helper, a UI change with a one-line logic fix, a refactor that renames one method used only inside its
+  package, a dependency bump with a one-line test-config change, and a speed-up that adds a constructor for its one
+  caller. These cases have `"noExtras": true`.
+- **Confusable pairs**: bugfix or concurrency (a cancellation fix, a job-claim race), refactor or mechanical, dependency
+  or api, performance or concurrency, and security or bugfix. `acceptablePrimary` is set only where the pair is
+  genuinely ambiguous.
+- **More General**: docs only, editor and formatter config only, tests only, and a large feature across several modules
+  that no single shape fits.
+- **Misleading descriptions**: "no behaviour change" over a diff that changes behaviour, "chore: bump deps" that also
+  fixes a bug, and a "perf" title on a cache that can serve stale data.
+
+#### Extras precision
+
+The report's `Extras:` line counts every extra over the whole set. A no-extras case (`"noExtras": true`) expects no
+extras, so any extra on it was added where it should not be. The report adds one line for these cases:
+
+```
+Extras precision (no-extras cases): 3 of 5 with no unexpected extra; added: api 2, bugfix 1.
+```
+
+The loader refuses `noExtras` on a case with `expectedExtras`, and the set's test checks that each no-extras case has a
+shaped primary. Their unexpected extras still count in the `Extras:` line too.
 
 ### A case
 
@@ -167,6 +200,7 @@ The languages are TypeScript and React, Rust, C#, Go and Python, with SQL migrat
   exactly as listed.
 - `description` is the PR description that the planner reads for a diff file. `why` is one line on why the labels are
   right, for whoever audits them. `kind` is `clear`, `ambiguous` or `trap`.
+- `noExtras` is optional: `true` marks a case whose second shape must not be added as an extra (see Extras precision).
 - The planner gets the diff and the title and description, without whole file contents.
 
 ### Adding a case
@@ -179,4 +213,5 @@ The languages are TypeScript and React, Rust, C#, Go and Python, with SQL migrat
    a `kind`.
 4. Run `npx tsx --test tests/shape-eval-set.test.ts`. It checks without a model call that each diff parses and its
    hunk counts match, that the labels are valid, that ids are unique, that every shape has at least two cases, and
-   that there are no keys or e-mail addresses outside `example.com`.
+   that there are no keys or e-mail addresses outside `example.com`. It also checks the coverage counts: General cases,
+   ambiguous cases, traps and no-extras cases.

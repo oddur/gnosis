@@ -1,0 +1,136 @@
+diff --git a/internal/inventory/queries.go b/internal/inventory/queries.go
+new file mode 100644
+index 00000000..785f4a66
+--- /dev/null
++++ b/internal/inventory/queries.go
+@@ -0,0 +1,52 @@
++package inventory
++
++import (
++	"context"
++	"database/sql"
++	"fmt"
++)
++
++// ListActive returns every item that is not archived, by SKU.
++func (s *Store) ListActive(ctx context.Context) ([]Item, error) {
++	rows, err := s.db.QueryContext(ctx,
++		`SELECT sku, name, on_hand, reserved, reorder_level, archived
++		   FROM items WHERE NOT archived ORDER BY sku`)
++	if err != nil {
++		return nil, fmt.Errorf("list items: %w", err)
++	}
++	defer rows.Close()
++	return scanItems(rows)
++}
++
++// BySKU returns one item, or sql.ErrNoRows.
++func (s *Store) BySKU(ctx context.Context, sku string) (Item, error) {
++	var it Item
++	err := s.db.QueryRowContext(ctx,
++		`SELECT sku, name, on_hand, reserved, reorder_level, archived FROM items WHERE sku = $1`, sku).
++		Scan(&it.SKU, &it.Name, &it.OnHand, &it.Reserved, &it.Reorder, &it.Archived)
++	return it, err
++}
++
++// BelowReorder returns the items whose free stock is at or under their reorder level.
++func (s *Store) BelowReorder(ctx context.Context) ([]Item, error) {
++	rows, err := s.db.QueryContext(ctx,
++		`SELECT sku, name, on_hand, reserved, reorder_level, archived
++		   FROM items WHERE NOT archived AND on_hand - reserved <= reorder_level ORDER BY sku`)
++	if err != nil {
++		return nil, fmt.Errorf("items below reorder: %w", err)
++	}
++	defer rows.Close()
++	return scanItems(rows)
++}
++
++func scanItems(rows *sql.Rows) ([]Item, error) {
++	var items []Item
++	for rows.Next() {
++		var it Item
++		if err := rows.Scan(&it.SKU, &it.Name, &it.OnHand, &it.Reserved, &it.Reorder, &it.Archived); err != nil {
++			return nil, err
++		}
++		items = append(items, it)
++	}
++	return items, rows.Err()
++}
+diff --git a/internal/inventory/report.go b/internal/inventory/report.go
+index fc1cad76..819d022e 100644
+--- a/internal/inventory/report.go
++++ b/internal/inventory/report.go
+@@ -9,7 +9,7 @@ import (
+ 
+ // WriteStockReport writes one line per active item: SKU, name, free stock and a mark when it needs reordering.
+ func WriteStockReport(ctx context.Context, s *Store, w io.Writer) error {
+-	items, err := s.FetchAll(ctx)
++	items, err := s.ListActive(ctx)
+ 	if err != nil {
+ 		return err
+ 	}
+diff --git a/internal/inventory/store.go b/internal/inventory/store.go
+index 0587c905..e2c9e1d0 100644
+--- a/internal/inventory/store.go
++++ b/internal/inventory/store.go
+@@ -20,7 +20,7 @@ type Item struct {
+ 	Archived bool
+ }
+ 
+-// Store reads and writes stock levels.
++// Store reads and writes stock levels. Reads are in queries.go.
+ type Store struct {
+ 	db *sql.DB
+ }
+@@ -30,51 +30,6 @@ func NewStore(db *sql.DB) *Store {
+ 	return &Store{db: db}
+ }
+ 
+-// FetchAll returns every item that is not archived, by SKU.
+-func (s *Store) FetchAll(ctx context.Context) ([]Item, error) {
+-	rows, err := s.db.QueryContext(ctx,
+-		`SELECT sku, name, on_hand, reserved, reorder_level, archived
+-		   FROM items WHERE NOT archived ORDER BY sku`)
+-	if err != nil {
+-		return nil, fmt.Errorf("list items: %w", err)
+-	}
+-	defer rows.Close()
+-	return scanItems(rows)
+-}
+-
+-// BySKU returns one item, or sql.ErrNoRows.
+-func (s *Store) BySKU(ctx context.Context, sku string) (Item, error) {
+-	var it Item
+-	err := s.db.QueryRowContext(ctx,
+-		`SELECT sku, name, on_hand, reserved, reorder_level, archived FROM items WHERE sku = $1`, sku).
+-		Scan(&it.SKU, &it.Name, &it.OnHand, &it.Reserved, &it.Reorder, &it.Archived)
+-	return it, err
+-}
+-
+-// BelowReorder returns the items whose free stock is at or under their reorder level.
+-func (s *Store) BelowReorder(ctx context.Context) ([]Item, error) {
+-	rows, err := s.db.QueryContext(ctx,
+-		`SELECT sku, name, on_hand, reserved, reorder_level, archived
+-		   FROM items WHERE NOT archived AND on_hand - reserved <= reorder_level ORDER BY sku`)
+-	if err != nil {
+-		return nil, fmt.Errorf("items below reorder: %w", err)
+-	}
+-	defer rows.Close()
+-	return scanItems(rows)
+-}
+-
+-func scanItems(rows *sql.Rows) ([]Item, error) {
+-	var items []Item
+-	for rows.Next() {
+-		var it Item
+-		if err := rows.Scan(&it.SKU, &it.Name, &it.OnHand, &it.Reserved, &it.Reorder, &it.Archived); err != nil {
+-			return nil, err
+-		}
+-		items = append(items, it)
+-	}
+-	return items, rows.Err()
+-}
+-
+ // Reserve holds qty units of sku for an order.
+ func (s *Store) Reserve(ctx context.Context, sku string, qty int) error {
+ 	res, err := s.db.ExecContext(ctx,

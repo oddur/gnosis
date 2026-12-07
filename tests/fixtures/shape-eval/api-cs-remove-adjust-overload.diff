@@ -1,0 +1,78 @@
+diff --git a/src/Inventory.Core/Inventory.Core.csproj b/src/Inventory.Core/Inventory.Core.csproj
+index 426de216..3b7c69d6 100644
+--- a/src/Inventory.Core/Inventory.Core.csproj
++++ b/src/Inventory.Core/Inventory.Core.csproj
+@@ -4,7 +4,7 @@
+     <TargetFramework>net8.0</TargetFramework>
+     <Nullable>enable</Nullable>
+     <PackageId>Inventory.Core</PackageId>
+-    <Version>2.7.0</Version>
++    <Version>3.0.0</Version>
+     <Description>Stock ledger and SKU types shared by the warehouse services.</Description>
+   </PropertyGroup>
+ 
+diff --git a/src/Inventory.Core/StockLedger.cs b/src/Inventory.Core/StockLedger.cs
+index 43c5b695..88444e7c 100644
+--- a/src/Inventory.Core/StockLedger.cs
++++ b/src/Inventory.Core/StockLedger.cs
+@@ -24,7 +24,4 @@ public sealed class StockLedger
+         _onHand[sku] = next;
+         _entries.Add(new LedgerEntry(sku, delta, reason, _clock.GetUtcNow()));
+     }
+-
+-    [Obsolete("Pass a Sku and a reason. This overload will be removed in 3.0.")]
+-    public void Adjust(string sku, int delta) => Adjust(Sku.Parse(sku), delta, "unspecified");
+ }
+diff --git a/src/Receiving/CycleCount.cs b/src/Receiving/CycleCount.cs
+index e1ab6328..52c1799c 100644
+--- a/src/Receiving/CycleCount.cs
++++ b/src/Receiving/CycleCount.cs
+@@ -10,8 +10,6 @@ public static class CycleCount
+         var sku = Sku.Parse(skuCode);
+         var difference = counted - ledger.OnHand(sku);
+         if (difference == 0) return;
+-#pragma warning disable CS0618
+-        ledger.Adjust(skuCode, difference);
+-#pragma warning restore CS0618
++        ledger.Adjust(sku, difference, "cycle count");
+     }
+ }
+diff --git a/src/Receiving/DeliveryHandler.cs b/src/Receiving/DeliveryHandler.cs
+index 5ef8638d..4f2f9560 100644
+--- a/src/Receiving/DeliveryHandler.cs
++++ b/src/Receiving/DeliveryHandler.cs
+@@ -8,9 +8,7 @@ public sealed class DeliveryHandler(StockLedger ledger)
+     {
+         foreach (var line in delivery.Lines)
+         {
+-#pragma warning disable CS0618
+-            ledger.Adjust(line.SkuCode, line.Quantity);
+-#pragma warning restore CS0618
++            ledger.Adjust(Sku.Parse(line.SkuCode), line.Quantity, $"delivery {delivery.Number}");
+         }
+     }
+ }
+diff --git a/tests/Inventory.Core.Tests/StockLedgerTests.cs b/tests/Inventory.Core.Tests/StockLedgerTests.cs
+index 231ce3ef..c281a7e1 100644
+--- a/tests/Inventory.Core.Tests/StockLedgerTests.cs
++++ b/tests/Inventory.Core.Tests/StockLedgerTests.cs
+@@ -1,3 +1,4 @@
++using System;
+ using Inventory.Core;
+ using Microsoft.Extensions.Time.Testing;
+ using Xunit;
+@@ -17,12 +18,9 @@ public class StockLedgerTests
+         Assert.Equal(0, _ledger.OnHand(Bolt));
+     }
+ 
+-#pragma warning disable CS0618
+     [Fact]
+-    public void String_overload_records_an_unspecified_reason()
++    public void Adjust_requires_a_reason()
+     {
+-        _ledger.Adjust("BLT-00412", 3);
+-        Assert.Equal("unspecified", _ledger.Entries[0].Reason);
++        Assert.Throws<ArgumentException>(() => _ledger.Adjust(Bolt, 3, " "));
+     }
+-#pragma warning restore CS0618
+ }

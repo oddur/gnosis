@@ -1,0 +1,123 @@
+diff --git a/src/picking/route.rs b/src/picking/route.rs
+index 9e3293a6..5086f3f7 100644
+--- a/src/picking/route.rs
++++ b/src/picking/route.rs
+@@ -3,13 +3,31 @@ use std::collections::VecDeque;
+ use crate::layout::{Cell, Grid};
+ 
+ /// Plans walking routes through a warehouse grid, visiting pick bins in the given order.
++///
++/// The search buffers are kept between calls. `seen` holds the search number that last visited a cell, so a new
++/// search only bumps `stamp` instead of clearing the whole grid.
+ pub struct RoutePlanner<'a> {
+     grid: &'a Grid,
++    seen: Vec<u32>,
++    prev: Vec<usize>,
++    queue: VecDeque<usize>,
++    stamp: u32,
+ }
+ 
+ impl<'a> RoutePlanner<'a> {
+     pub fn new(grid: &'a Grid) -> Self {
+-        Self { grid }
++        Self::with_capacity(grid, 0)
++    }
++
++    /// A planner whose buffers are sized for `cells` cells up front.
++    pub fn with_capacity(grid: &'a Grid, cells: usize) -> Self {
++        Self {
++            grid,
++            seen: vec![0; cells],
++            prev: vec![usize::MAX; cells],
++            queue: VecDeque::with_capacity(cells),
++            stamp: 0,
++        }
+     }
+ 
+     /// The cells walked from `start` through every bin in `bins`, in order, or `None` when a bin cannot be reached.
+@@ -25,30 +43,39 @@ impl<'a> RoutePlanner<'a> {
+     }
+ 
+     /// Breadth-first search over open cells. The returned leg starts at `from` and ends at `to`.
+-    fn shortest(&self, from: Cell, to: Cell) -> Option<Vec<Cell>> {
+-        let n = self.grid.len();
+-        let mut visited = vec![false; n];
+-        let mut prev = vec![usize::MAX; n];
+-        let mut queue = VecDeque::new();
+-        let (start, goal) = (self.grid.index(from), self.grid.index(to));
+-        visited[start] = true;
+-        queue.push_back(start);
+-        while let Some(i) = queue.pop_front() {
++    fn shortest(&mut self, from: Cell, to: Cell) -> Option<Vec<Cell>> {
++        let grid = self.grid;
++        let n = grid.len();
++        if self.seen.len() < n {
++            self.seen.resize(n, 0);
++            self.prev.resize(n, usize::MAX);
++        }
++        self.stamp = self.stamp.wrapping_add(1);
++        if self.stamp == 0 {
++            // After 2^32 searches the stamps wrap: clear once so an old stamp cannot read as visited.
++            self.seen.fill(0);
++            self.stamp = 1;
++        }
++        self.queue.clear();
++        let (start, goal) = (grid.index(from), grid.index(to));
++        self.seen[start] = self.stamp;
++        self.queue.push_back(start);
++        while let Some(i) = self.queue.pop_front() {
+             if i == goal {
+-                let mut leg = vec![self.grid.cell(goal)];
++                let mut leg = vec![grid.cell(goal)];
+                 let mut j = goal;
+                 while j != start {
+-                    j = prev[j];
+-                    leg.push(self.grid.cell(j));
++                    j = self.prev[j];
++                    leg.push(grid.cell(j));
+                 }
+                 leg.reverse();
+                 return Some(leg);
+             }
+-            for j in self.grid.neighbors(i) {
+-                if !visited[j] && self.grid.is_open(j) {
+-                    visited[j] = true;
+-                    prev[j] = i;
+-                    queue.push_back(j);
++            for j in grid.neighbors(i) {
++                if self.seen[j] != self.stamp && grid.is_open(j) {
++                    self.seen[j] = self.stamp;
++                    self.prev[j] = i;
++                    self.queue.push_back(j);
+                 }
+             }
+         }
+@@ -68,4 +95,14 @@ mod tests {
+         assert_eq!(route.len(), 5);
+         assert!(route.iter().all(|c| *c != Cell::new(1, 1)));
+     }
++
++    #[test]
++    fn a_reused_planner_gives_the_same_routes() {
++        let grid = Grid::parse("....\n.##.\n....");
++        let mut reused = RoutePlanner::with_capacity(&grid, grid.len());
++        for bins in [[Cell::new(3, 2)], [Cell::new(0, 2)], [Cell::new(3, 0)]] {
++            let fresh = RoutePlanner::new(&grid).plan(Cell::new(0, 0), &bins);
++            assert_eq!(reused.plan(Cell::new(0, 0), &bins), fresh);
++        }
++    }
+ }
+diff --git a/src/picking/wave.rs b/src/picking/wave.rs
+index 2f262b1d..d149fda5 100644
+--- a/src/picking/wave.rs
++++ b/src/picking/wave.rs
+@@ -16,8 +16,8 @@ impl Wave {
+     /// One route per order, from the dock through the order's bins. Orders with an unreachable bin get `None`.
+     pub fn routes(&self, orders: &[Order]) -> Vec<Option<Vec<Cell>>> {
+         let mut routes = Vec::with_capacity(orders.len());
++        let mut planner = RoutePlanner::with_capacity(&self.grid, self.grid.len());
+         for order in orders {
+-            let mut planner = RoutePlanner::new(&self.grid);
+             routes.push(planner.plan(self.dock, &order.bins));
+         }
+         routes

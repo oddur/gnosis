@@ -1,5 +1,5 @@
 {
-  "format": "The labelled set for npm run eval:shapes (docs/explanation-shapes.md). Each case gives \"prUrl\" (a GitHub PR, read with the gh CLI) or \"diffPath\" (a unified diff file, relative to this file), \"expectedPrimary\" (\"general\" or one shape) and \"expectedExtras\" (up to two shapes). Optional: \"id\", \"title\", \"description\" (the PR description for a diff file), \"acceptablePrimary\" (other primaries that count as right), \"why\" (one line on the labels) and \"kind\" (clear, ambiguous or trap). Every case here is synthetic: its code, names, title and description were written for this set.",
+  "format": "The labelled set for npm run eval:shapes (docs/explanation-shapes.md). Each case gives \"prUrl\" (a GitHub PR, read with the gh CLI) or \"diffPath\" (a unified diff file, relative to this file), \"expectedPrimary\" (\"general\" or one shape) and \"expectedExtras\" (up to two shapes). Optional: \"id\", \"title\", \"description\" (the PR description for a diff file), \"acceptablePrimary\" (other primaries that count as right), \"why\" (one line on the labels), \"kind\" (clear, ambiguous or trap) and \"noExtras\" (true when a second shape passes only in a minor way, so no extra may be added; the report counts these cases' extras precision). Every case here is synthetic: its code, names, title and description were written for this set.",
   "cases": [
     {
       "id": "bugfix-ts-pagination-last-page",
@@ -414,6 +414,249 @@
       "expectedExtras": [],
       "acceptablePrimary": ["mechanical"],
       "why": "Looks like a dependency bump, but it is the project's own release version and changelog, not a third-party dependency."
+    },
+    {
+      "id": "feature-exports-ts-reorder-report",
+      "kind": "clear",
+      "diffPath": "shape-eval/feature-exports-ts-reorder-report.diff",
+      "title": "Nightly reorder suggestions for purchasing",
+      "description": "Purchasing checks stock by hand every morning. A new weekday job now mails them every item at or below its reorder point, with a quantity that brings it back to the target level, rounded up to whole cases. The reorder point, target level and case size columns are already set in the item editor; this only reads them. Nothing is sent when no item needs reordering.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "A new scheduled job; reorderSuggestions, roundToCase and ReorderLine are exported, but only the new job and its test use them, so no existing caller or outside interface changes and api does not apply."
+    },
+    {
+      "id": "feature-exports-go-keg-conditioning",
+      "kind": "clear",
+      "diffPath": "shape-eval/feature-exports-go-keg-conditioning.diff",
+      "title": "brewery: keg ready batches and carbonate them in the cellar",
+      "description": "Ready batches used to sit in the batch list forever. They now move into kegs, which carbonate a little each hour, faster in a cold cellar, up to 2.4 volumes. The log says when a batch is kegged and when its keg is ready to serve.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "New simulation behaviour; Keg, NewKeg, Carbonate and CarbonationLevel are exported Go names in an internal package, used only by the sim tick in the same change, so they are not an interface others use."
+    },
+    {
+      "id": "feature-exports-python-invoice-reminders",
+      "kind": "clear",
+      "diffPath": "shape-eval/feature-exports-python-invoice-reminders.diff",
+      "title": "Email customers when invoices are a week overdue",
+      "description": "Adds a daily 09:00 task that emails each customer once about their open invoices that became seven days overdue that day, one email per customer with the invoice numbers and the total. Paid invoices and invoices not yet a week late are skipped.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "A new scheduled feature; overdue_invoices and ReminderBatch are public names that only serve the new task and its test, so they do not make it an api change, and nothing gives a wrong outcome before."
+    },
+    {
+      "id": "api-rust-parse-sku-result",
+      "kind": "clear",
+      "diffPath": "shape-eval/api-rust-parse-sku-result.diff",
+      "title": "sku: return a Result from parse_sku",
+      "description": "Scanners and the CSV import could only say \"invalid SKU\". `parse_sku` now returns `Result<Sku, SkuError>` naming the wrong part, the picking station shows it, and the import keeps it as the error source. Bumps the crate to 0.4.0, since every caller has to change.",
+      "expectedPrimary": "api",
+      "expectedExtras": [],
+      "why": "Changes the return type of a public function that other crates call (Option to Result, plus a new public SkuError), and its callers have to adapt; a small diff, but a changed signature existing callers use."
+    },
+    {
+      "id": "api-cs-remove-adjust-overload",
+      "kind": "clear",
+      "diffPath": "shape-eval/api-cs-remove-adjust-overload.diff",
+      "title": "Inventory.Core 3.0: remove the string Adjust overload",
+      "description": "`StockLedger.Adjust(string, int)` has been obsolete since 2.4 and wrote \"unspecified\" as the reason. It is removed in 3.0. Receiving now passes a parsed `Sku` and a real reason for deliveries and cycle counts.",
+      "expectedPrimary": "api",
+      "expectedExtras": [],
+      "why": "Removes a public overload from a shared package (with a major version bump), so any caller still using it breaks; the two in-repo callers are updated, which is the api entry test even though the diff is tiny."
+    },
+    {
+      "id": "noext-ts-tax-rounding-helper",
+      "kind": "clear",
+      "noExtras": true,
+      "diffPath": "shape-eval/noext-ts-tax-rounding-helper.diff",
+      "title": "Fix line tax that came out a cent short",
+      "description": "An invoice line of 1.15 at 10% tax showed 0.11 tax instead of 0.12. `lineTax` rounded a float product, and 1.15 * 0.1 * 100 is 11.4999…. Line tax is now worked out in integer cents and basis points, and exact half cents round to the even cent. The rounding is a small helper in money.ts.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": [],
+      "why": "Corrects a wrong tax for specific inputs, and tests pin them; the exported roundHalfEven helper serves only this fix and no existing caller adapts, so api is not significant."
+    },
+    {
+      "id": "noext-react-order-card-layout",
+      "kind": "clear",
+      "noExtras": true,
+      "diffPath": "shape-eval/noext-react-order-card-layout.diff",
+      "title": "Order cards: status pill and two-column layout",
+      "description": "The order card is now a button with the number and customer on the left, and a status pill, total and item count on the right. Long customer names are cut with an ellipsis, and below 480px the card stacks. Cancelled orders no longer show as overdue.",
+      "expectedPrimary": "ui",
+      "expectedExtras": [],
+      "why": "Almost all of it changes what the user sees and does on the card; the one-line overdue condition that now excludes cancelled orders is a minor part, not a bugfix a reviewer would check on its own."
+    },
+    {
+      "id": "noext-go-split-store-rename",
+      "kind": "clear",
+      "noExtras": true,
+      "diffPath": "shape-eval/noext-go-split-store-rename.diff",
+      "title": "inventory: move the read queries into queries.go",
+      "description": "store.go held both the reads and the writes. The read queries and scanItems move to queries.go unchanged. FetchAll is now ListActive, which says what it returns; its one caller is the stock report in the same package.",
+      "expectedPrimary": "refactor",
+      "expectedExtras": [],
+      "why": "A verbatim move with the same behaviour; the renamed method is in an internal package with one caller in that package, so there is no api change for other code, and one rename is not a mechanical rule applied in many places."
+    },
+    {
+      "id": "noext-python-pytest-bump-config",
+      "kind": "clear",
+      "noExtras": true,
+      "diffPath": "shape-eval/noext-python-pytest-bump-config.diff",
+      "title": "Update pytest to 8.3 and pytest-asyncio to 0.24",
+      "description": "Moves the dev test tools to current versions. pytest 8 removed `pytest.warns(None)`, so that test uses `warnings.catch_warnings` now. pytest-asyncio 0.24 warns about overriding the `event_loop` fixture and wants the loop scope set, so the fixture goes and pyproject sets the scope.",
+      "expectedPrimary": "dependency",
+      "expectedExtras": [],
+      "why": "Updates third-party test tools, with the code changes they force; the one pyproject line configures the test runner, not an interface that users or other code use, so api does not apply."
+    },
+    {
+      "id": "noext-rust-picker-scratch-reuse",
+      "kind": "clear",
+      "noExtras": true,
+      "diffPath": "shape-eval/noext-rust-picker-scratch-reuse.diff",
+      "title": "picking: reuse route search buffers across orders",
+      "description": "Wave::routes built a new planner per order, and every search allocated visited and prev arrays the size of the grid. The planner now keeps its buffers and marks visits with a search counter, so a new search does not clear them. On the 120x80 test layout, `routes` for 500 orders goes from 38 ms to 11 ms on my machine.",
+      "expectedPrimary": "performance",
+      "expectedExtras": [],
+      "why": "The same routes with fewer allocations, a benchmark from the author and a test that compares reused and fresh planners; the new pub with_capacity constructor has one internal caller and plan() is unchanged, so api is not significant."
+    },
+    {
+      "id": "pair-go-export-cancel-status",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/pair-go-export-cancel-status.diff",
+      "title": "export: show a cancelled export as cancelled",
+      "description": "Pressing Cancel while a page was being written marked the export as failed, with \"context canceled\" as the error. writePages wraps the writer's error with the page number, so the `err == context.Canceled` check never matched. It now uses errors.Is, with a test that cancels during the second page.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": [],
+      "acceptablePrimary": ["concurrency"],
+      "why": "A wrong final status for one state (cancel during a page write), fixed by an error comparison; how cancellation flows is unchanged, so concurrency is only a second reading."
+    },
+    {
+      "id": "pair-ts-job-claim-race",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/pair-ts-job-claim-race.diff",
+      "title": "Jobs: claim a queued job in one statement",
+      "description": "Two workers sometimes ran the same restock report: claim() selected the oldest queued job and then updated it, so both could read the same row first. Claiming is now a single UPDATE over a FOR UPDATE SKIP LOCKED subquery, with RETURNING. The new test runs 30 claims against 20 jobs at once and checks that no job is taken twice.",
+      "expectedPrimary": "concurrency",
+      "expectedExtras": ["bugfix"],
+      "acceptablePrimary": ["bugfix"],
+      "why": "Changes how workers take jobs from a queue: row locking and skip-locked ordering. The duplicate processing it ends is a real wrong outcome, so bugfix is the extra and an acceptable primary."
+    },
+    {
+      "id": "pair-ts-parse-json-helper",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/pair-ts-parse-json-helper.diff",
+      "title": "Add parseJsonOr and use it for the try/catch JSON reads",
+      "description": "Five modules had the same try { JSON.parse } catch { return fallback } block. They now call `parseJsonOr(text, fallback)` from src/lib/json.ts, which also treats null and undefined as the fallback. Each caller keeps its own fallback, so nothing should behave differently. The helper has its own tests.",
+      "expectedPrimary": "refactor",
+      "expectedExtras": [],
+      "acceptablePrimary": ["mechanical"],
+      "why": "Extracts a helper and moves five call sites onto it with the same results, a restructure meant to keep behaviour. The same edit repeated in each file makes mechanical a defensible reading."
+    },
+    {
+      "id": "pair-python-pydantic-v2-sdk",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/pair-python-pydantic-v2-sdk.diff",
+      "title": "widget-sdk 2.0: move to pydantic 2",
+      "description": "Moves the SDK from pydantic 1.10 to 2.7: field_validator, ConfigDict, and model_validate / model_dump_json in the client. This is a major release, because the response models we return are now pydantic 2 models: callers using `.dict()`, `.json()` or `.parse_obj()` on them must switch. The CHANGELOG lists the replacements.",
+      "expectedPrimary": "dependency",
+      "expectedExtras": ["api"],
+      "acceptablePrimary": ["api"],
+      "why": "Driven by a third-party major upgrade, but the SDK's public response models change methods that downstream callers use, so api is a significant extra and an acceptable primary."
+    },
+    {
+      "id": "pair-python-parallel-price-lists",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/pair-python-parallel-price-lists.diff",
+      "title": "Fetch supplier price lists four at a time",
+      "description": "The nightly reorder plan spent most of its time waiting on supplier price lists, fetched one after another: about 6 minutes for 40 suppliers. They are now fetched on a thread pool of four, and the results stay in supplier order. A failing supplier still fails the run. Last night's staging run took 1 min 40 s.",
+      "expectedPrimary": "performance",
+      "expectedExtras": ["concurrency"],
+      "acceptablePrimary": ["concurrency"],
+      "why": "The same price lists, faster (timings from the author). It does so by moving the fetches onto a thread pool, which changes when errors surface and what runs at once, so concurrency is an extra and an acceptable primary."
+    },
+    {
+      "id": "pair-cs-role-substring-check",
+      "kind": "ambiguous",
+      "diffPath": "shape-eval/pair-cs-role-substring-check.diff",
+      "title": "RolePolicy: match role names exactly",
+      "description": "IsAllowed searched the comma-separated roles claim with string.Contains, so a user with \"co-owner\" or \"stock-admin-trainee\" passed the checks for \"owner\" and \"stock-admin\". It now splits the claim and compares whole names. The tests cover the near-miss names and lists with spaces.",
+      "expectedPrimary": "security",
+      "expectedExtras": [],
+      "acceptablePrimary": ["bugfix"],
+      "why": "Changes an authorization check, a trust boundary: some users were granted actions they should not have. That is also a wrong outcome for specific inputs, so bugfix is an acceptable primary."
+    },
+    {
+      "id": "general-docs-brewery-guide",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-docs-brewery-guide.diff",
+      "title": "docs: a guide to batch stages and recipe tuning",
+      "description": "New players kept asking why batches spoil. This adds a page that walks through Mashed, Fermenting, Conditioning and Ready, what changes the speed, and a few rules of thumb for tuning a recipe. The README links to it.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "Markdown only: no code, interface, data or dependency changes, so no shape's entry test applies."
+    },
+    {
+      "id": "general-config-editor-tooling",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-config-editor-tooling.diff",
+      "title": "Shared editor settings",
+      "description": "Adds an .editorconfig, a Prettier config and recommended VS Code settings and extensions, so everyone formats the same way. Snapshot fixtures are pinned to LF so they compare the same on Windows. No source files are reformatted in this PR.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "Developer tooling config only: no rule is applied to code (not mechanical), and no configuration that other code or users read changes (not api)."
+    },
+    {
+      "id": "general-rust-reservation-tests",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-rust-reservation-tests.diff",
+      "title": "stockroom: integration tests for reservations",
+      "description": "Reservations only had unit tests for the happy path. This adds a small StockBuilder for tests and covers over-reserving, zero units, releasing twice and expiry at the exact instant. No change to src.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "Tests and a test helper only; the code under test does not change, so no shape's entry test applies."
+    },
+    {
+      "id": "general-rust-seasonal-events",
+      "kind": "clear",
+      "diffPath": "shape-eval/general-rust-seasonal-events.diff",
+      "title": "brewery: seasonal events",
+      "description": "Adds three seasonal events that last a few days: a summer heatwave that heats the cellar, an autumn harvest fair that lifts demand, and a spring hop shortage that raises hop prices. At most one runs at a time, and the day log says when one starts.",
+      "expectedPrimary": "general",
+      "expectedExtras": [],
+      "why": "A new feature spread over weather, market, the tick loop and the log, all crate-internal (pub(crate)), with no stored data, UI, interface or concurrency, so no single shape's entry test is its point."
+    },
+    {
+      "id": "trap-no-behaviour-change-coupon-codes",
+      "kind": "trap",
+      "diffPath": "shape-eval/trap-no-behaviour-change-coupon-codes.diff",
+      "title": "Tidy up coupon lookup",
+      "description": "Replaces the hand-written loop with `find` and pulls the expiry and usage checks into small helpers. No behaviour change.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": [],
+      "acceptablePrimary": ["general"],
+      "why": "The description says no behaviour change, but codes are now trimmed and matched case-insensitively, so a lower-case code that was refused is accepted, and a new test pins it; that corrects a wrong outcome for one input: a bugfix, not a refactor."
+    },
+    {
+      "id": "trap-chore-bump-deps-with-fix",
+      "kind": "trap",
+      "diffPath": "shape-eval/trap-chore-bump-deps-with-fix.diff",
+      "title": "chore: bump deps",
+      "description": "Bumps date-fns to 4.1, TypeScript to 5.6 and Vitest to 2.1.",
+      "expectedPrimary": "bugfix",
+      "expectedExtras": ["dependency"],
+      "why": "Besides the bumps, release() no longer returns units twice for the same reservation (before, available stock could exceed on hand), with tests; that fix is what the reviewer must check, so bugfix leads and dependency is the extra."
+    },
+    {
+      "id": "trap-perf-title-stale-stock-cache",
+      "kind": "trap",
+      "diffPath": "shape-eval/trap-perf-title-stale-stock-cache.diff",
+      "title": "perf: speed up the stock page",
+      "description": "The stock page hit the totals query on every refresh. Totals per warehouse are now cached for 30 seconds, so repeated loads skip the query.",
+      "expectedPrimary": "performance",
+      "expectedExtras": ["concurrency"],
+      "acceptablePrimary": ["concurrency"],
+      "why": "Fewer queries for the same totals is performance, but a cache shared by every request (RWMutex, 30 s TTL) that stock writes never invalidate is caching between actors with a staleness risk the description does not mention."
     }
   ]
 }

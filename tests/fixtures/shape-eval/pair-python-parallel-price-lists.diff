@@ -1,0 +1,67 @@
+diff --git a/purchasing/price_lists.py b/purchasing/price_lists.py
+index 68fd3c28..1cd2b216 100644
+--- a/purchasing/price_lists.py
++++ b/purchasing/price_lists.py
+@@ -1,6 +1,7 @@
+ """Loads every supplier's price list before the nightly reorder plan is built."""
+ 
+ import logging
++from concurrent.futures import ThreadPoolExecutor
+ from dataclasses import dataclass
+ from decimal import Decimal
+ from typing import Dict, List
+@@ -9,6 +10,10 @@ from purchasing.suppliers import Supplier, SupplierClient
+ 
+ log = logging.getLogger(__name__)
+ 
++# Supplier endpoints are slow but independent. Four at a time keeps us well under every supplier's rate limit, as each
++# supplier still gets one request.
++MAX_PARALLEL_FETCHES = 4
++
+ 
+ @dataclass(frozen=True)
+ class PriceList:
+@@ -24,5 +29,12 @@ def fetch_price_list(client: SupplierClient, supplier: Supplier) -> PriceList:
+ 
+ 
+ def fetch_all_price_lists(client: SupplierClient, suppliers: List[Supplier]) -> List[PriceList]:
+-    """Returns the price lists in the order of `suppliers`. Raises the first supplier's error."""
+-    return [fetch_price_list(client, supplier) for supplier in suppliers]
++    """Returns the price lists in the order of `suppliers`. Raises the first supplier's error, in that order.
++
++    The fetches run on a small thread pool. `executor.map` yields results in input order, so a failure is raised when
++    its result is reached; fetches already started still finish before the pool shuts down.
++    """
++    if not suppliers:
++        return []
++    with ThreadPoolExecutor(max_workers=MAX_PARALLEL_FETCHES, thread_name_prefix="price-list") as executor:
++        return list(executor.map(lambda supplier: fetch_price_list(client, supplier), suppliers))
+diff --git a/tests/test_price_lists.py b/tests/test_price_lists.py
+index 54c042fd..5f9190ed 100644
+--- a/tests/test_price_lists.py
++++ b/tests/test_price_lists.py
+@@ -29,3 +29,24 @@ def test_price_lists_keep_supplier_order():
+     lists = fetch_all_price_lists(client, [supplier(1), supplier(2)])
+     assert [pl.supplier_id for pl in lists] == ["s1", "s2"]
+     assert lists[0].prices["HOP-1"] == Decimal("4.20")
++
++
++def test_order_is_kept_with_more_suppliers_than_threads():
++    client = FakeClient({
++        f"https://supplier{n}.example.com/price-list": [{"sku": f"SKU-{n}", "unit_price": "1"}] for n in range(10)
++    })
++    lists = fetch_all_price_lists(client, [supplier(n) for n in range(10)])
++    assert [pl.supplier_id for pl in lists] == [f"s{n}" for n in range(10)]
++
++
++def test_a_failing_supplier_still_raises():
++    client = FakeClient({
++        "https://supplier1.example.com/price-list": [{"sku": "HOP-1", "unit_price": "4.20"}],
++        "https://supplier2.example.com/price-list": TimeoutError("supplier 2 timed out"),
++    })
++    with pytest.raises(TimeoutError, match="supplier 2"):
++        fetch_all_price_lists(client, [supplier(1), supplier(2)])
++
++
++def test_no_suppliers_gives_no_lists():
++    assert fetch_all_price_lists(FakeClient({}), []) == []

@@ -1,0 +1,130 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 7cb12178..5c2a4954 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,14 @@
+ # Changelog
+ 
++## 2.0.0
++
++Breaking: the SDK now requires pydantic 2.
++
++- The models returned by `WidgetClient` are pydantic 2 models. Code that calls `.dict()`, `.json()` or
++  `.parse_obj()` on them must use `.model_dump()`, `.model_dump_json()` and `.model_validate()`.
++- `Widget` is still immutable; assigning a field raises `ValidationError` as before.
++- `Widget.from_orm(...)` becomes `Widget.model_validate(..., from_attributes=True)`.
++
+ ## 1.8.2
+ 
+ - `list_widgets` passes the cursor only when one is given.
+diff --git a/pyproject.toml b/pyproject.toml
+index 024f7d22..64c267c9 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -1,11 +1,11 @@
+ [project]
+ name = "widget-sdk"
+-version = "1.8.2"
++version = "2.0.0"
+ description = "Python client for the widget catalogue service"
+ requires-python = ">=3.9"
+ dependencies = [
+     "httpx>=0.27,<1",
+-    "pydantic>=1.10,<2",
++    "pydantic>=2.7,<3",
+ ]
+ 
+ [project.optional-dependencies]
+diff --git a/src/widget_sdk/client.py b/src/widget_sdk/client.py
+index 1dee547d..cc75189e 100644
+--- a/src/widget_sdk/client.py
++++ b/src/widget_sdk/client.py
+@@ -16,19 +16,22 @@ class WidgetClient:
+     def get_widget(self, sku: str) -> Widget:
+         response = self._http.get(f"/widgets/{sku}")
+         response.raise_for_status()
+-        return Widget.parse_obj(response.json())
++        return Widget.model_validate(response.json())
+ 
+     def list_widgets(self, cursor: Optional[str] = None) -> WidgetPage:
+         params = {"cursor": cursor} if cursor else {}
+         response = self._http.get("/widgets", params=params)
+         response.raise_for_status()
+-        return WidgetPage.parse_obj(response.json())
++        return WidgetPage.model_validate(response.json())
+ 
+     def update_widget(self, widget: Widget) -> Widget:
+-        body = widget.dict(exclude={"discontinued_at"})
+-        response = self._http.put(f"/widgets/{widget.sku}", content=widget.json(exclude={"discontinued_at"}))
++        response = self._http.put(
++            f"/widgets/{widget.sku}",
++            content=widget.model_dump_json(exclude={"discontinued_at"}),
++            headers={"Content-Type": "application/json"},
++        )
+         response.raise_for_status()
+-        return Widget.parse_obj(response.json())
++        return Widget.model_validate(response.json())
+ 
+     def close(self) -> None:
+         self._http.close()
+diff --git a/src/widget_sdk/models.py b/src/widget_sdk/models.py
+index e0191791..8f70d52f 100644
+--- a/src/widget_sdk/models.py
++++ b/src/widget_sdk/models.py
+@@ -4,14 +4,15 @@ from datetime import datetime
+ from decimal import Decimal
+ from typing import List, Optional
+ 
+-from pydantic import BaseModel, validator
++from pydantic import BaseModel, ConfigDict, field_validator
+ 
+ 
+ class Price(BaseModel):
+     amount: Decimal
+     currency: str
+ 
+-    @validator("currency")
++    @field_validator("currency")
++    @classmethod
+     def currency_is_upper(cls, value: str) -> str:
+         if len(value) != 3:
+             raise ValueError("currency must be a three-letter code")
+@@ -19,16 +20,14 @@ class Price(BaseModel):
+ 
+ 
+ class Widget(BaseModel):
++    model_config = ConfigDict(from_attributes=True, frozen=True)
++
+     sku: str
+     name: str
+     price: Price
+     tags: List[str] = []
+     discontinued_at: Optional[datetime] = None
+ 
+-    class Config:
+-        orm_mode = True
+-        allow_mutation = False
+-
+ 
+ class WidgetPage(BaseModel):
+     items: List[Widget]
+diff --git a/tests/test_models.py b/tests/test_models.py
+index 27af9445..f6f9535d 100644
+--- a/tests/test_models.py
++++ b/tests/test_models.py
+@@ -15,6 +15,12 @@ def test_bad_currency_is_refused():
+         Price(amount=Decimal("1"), currency="euro")
+ 
+ 
+-def test_widget_round_trips_through_dict():
+-    widget = Widget.parse_obj({"sku": "W-100", "name": "Sprocket", "price": {"amount": "3.10", "currency": "usd"}})
+-    assert Widget.parse_obj(widget.dict()) == widget
++def test_widget_round_trips_through_model_dump():
++    widget = Widget.model_validate({"sku": "W-100", "name": "Sprocket", "price": {"amount": "3.10", "currency": "usd"}})
++    assert Widget.model_validate(widget.model_dump()) == widget
++
++
++def test_widget_is_frozen():
++    widget = Widget.model_validate({"sku": "W-100", "name": "Sprocket", "price": {"amount": "3.10", "currency": "usd"}})
++    with pytest.raises(ValidationError):
++        widget.name = "Gear"

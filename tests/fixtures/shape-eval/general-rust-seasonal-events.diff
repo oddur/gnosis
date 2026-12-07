@@ -1,0 +1,239 @@
+diff --git a/src/events.rs b/src/events.rs
+new file mode 100644
+index 00000000..29e117ea
+--- /dev/null
++++ b/src/events.rs
+@@ -0,0 +1,116 @@
++use crate::rng::Rng;
++
++/// Events that come with the season and last a few days.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum SeasonalEvent {
++    /// Summer only: the cellar runs hot.
++    Heatwave,
++    /// Autumn only: a fair in town, people buy more.
++    HarvestFair,
++    /// Late spring: hop prices rise.
++    HopShortage,
++}
++
++impl SeasonalEvent {
++    pub(crate) fn name(self) -> &'static str {
++        match self {
++            SeasonalEvent::Heatwave => "heatwave",
++            SeasonalEvent::HarvestFair => "harvest fair",
++            SeasonalEvent::HopShortage => "hop shortage",
++        }
++    }
++
++    pub(crate) fn days(self) -> u32 {
++        match self {
++            SeasonalEvent::Heatwave => 6,
++            SeasonalEvent::HarvestFair => 3,
++            SeasonalEvent::HopShortage => 20,
++        }
++    }
++
++    fn effects(self) -> Effects {
++        match self {
++            SeasonalEvent::Heatwave => Effects { temp_offset: 7.0, ..Effects::NONE },
++            SeasonalEvent::HarvestFair => Effects { demand_factor: 1.6, ..Effects::NONE },
++            SeasonalEvent::HopShortage => Effects { hop_price_factor: 1.8, ..Effects::NONE },
++        }
++    }
++
++    /// The event that can start on `day` of the 360-day year, if any.
++    fn in_season(day: u32) -> Option<SeasonalEvent> {
++        match day % 360 {
++            120..=150 => Some(SeasonalEvent::HopShortage),
++            160..=230 => Some(SeasonalEvent::Heatwave),
++            250..=280 => Some(SeasonalEvent::HarvestFair),
++            _ => None,
++        }
++    }
++}
++
++/// How the active event changes the weather and the market.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct Effects {
++    pub(crate) temp_offset: f32,
++    pub(crate) hop_price_factor: f32,
++    pub(crate) demand_factor: f32,
++}
++
++impl Effects {
++    pub(crate) const NONE: Effects = Effects { temp_offset: 0.0, hop_price_factor: 1.0, demand_factor: 1.0 };
++}
++
++/// At most one event at a time. An event in season starts with a 5% chance per day.
++pub(crate) struct EventCalendar {
++    active: Option<(SeasonalEvent, u32)>,
++}
++
++impl EventCalendar {
++    pub(crate) fn new() -> Self {
++        EventCalendar { active: None }
++    }
++
++    /// Counts down the active event, or maybe starts one. Returns the event that started today.
++    pub(crate) fn update(&mut self, day: u32, rng: &mut Rng) -> Option<SeasonalEvent> {
++        if let Some((event, left)) = self.active {
++            self.active = if left > 1 { Some((event, left - 1)) } else { None };
++            return None;
++        }
++        let event = SeasonalEvent::in_season(day)?;
++        if !rng.chance(0.05) {
++            return None;
++        }
++        self.active = Some((event, event.days()));
++        Some(event)
++    }
++
++    pub(crate) fn effects(&self) -> Effects {
++        self.active.map_or(Effects::NONE, |(event, _)| event.effects())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn no_event_starts_out_of_season() {
++        let mut calendar = EventCalendar::new();
++        let mut rng = Rng::seeded(1);
++        for day in 0..100 {
++            assert_eq!(calendar.update(day, &mut rng), None);
++        }
++        assert_eq!(calendar.effects(), Effects::NONE);
++    }
++
++    #[test]
++    fn an_event_lasts_its_days_then_ends() {
++        let mut calendar = EventCalendar { active: Some((SeasonalEvent::HarvestFair, 3)) };
++        let mut rng = Rng::seeded(1);
++        assert_eq!(calendar.effects().demand_factor, 1.6);
++        calendar.update(0, &mut rng);
++        calendar.update(1, &mut rng);
++        assert_eq!(calendar.effects().demand_factor, 1.6);
++        calendar.update(2, &mut rng);
++        assert_eq!(calendar.effects(), Effects::NONE);
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 5e279f55..968acd78 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,4 +1,5 @@
+ pub mod batch;
++mod events;
+ pub mod market;
+ pub mod recipe;
+ mod rng;
+diff --git a/src/market.rs b/src/market.rs
+index 3d8abff1..a247f2fb 100644
+--- a/src/market.rs
++++ b/src/market.rs
+@@ -1,3 +1,4 @@
++use crate::events::Effects;
+ use crate::rng::Rng;
+ 
+ /// Prices and demand. Hop prices drift; demand follows the weather a little.
+@@ -13,12 +14,13 @@ impl Market {
+         Market { hop_price: BASE_HOP_PRICE, demand: 1.0 }
+     }
+ 
+-    pub(crate) fn step(&mut self, temp_c: f32, rng: &mut Rng) {
+-        // Drift back toward the base price, with noise.
+-        self.hop_price += (BASE_HOP_PRICE - self.hop_price) * 0.1 + rng.range(-0.2, 0.2);
++    pub(crate) fn step(&mut self, temp_c: f32, effects: &Effects, rng: &mut Rng) {
++        // Drift back toward the base price (raised during a shortage), with noise.
++        let target = BASE_HOP_PRICE * effects.hop_price_factor;
++        self.hop_price += (target - self.hop_price) * 0.1 + rng.range(-0.2, 0.2);
+         self.hop_price = self.hop_price.max(1.0);
+-        // People buy more beer when it is warm.
+-        self.demand = 1.0 + (temp_c - 18.0) * 0.02;
++        // People buy more beer when it is warm, and more again at a fair.
++        self.demand = (1.0 + (temp_c - 18.0) * 0.02) * effects.demand_factor;
+     }
+ 
+     /// What a bottled batch of `quality` (0 to 1) sells for, per bottle.
+diff --git a/src/sim.rs b/src/sim.rs
+index 768217d9..423455ac 100644
+--- a/src/sim.rs
++++ b/src/sim.rs
+@@ -1,4 +1,5 @@
+ use crate::batch::Batch;
++use crate::events::EventCalendar;
+ use crate::market::Market;
+ use crate::rng::Rng;
+ use crate::weather::Weather;
+@@ -9,6 +10,7 @@ pub struct Sim {
+     pub batches: Vec<Batch>,
+     pub market: Market,
+     weather: Weather,
++    events: EventCalendar,
+     rng: Rng,
+     log: Vec<String>,
+ }
+@@ -21,16 +23,21 @@ impl Sim {
+             batches: Vec::new(),
+             market: Market::new(),
+             weather: Weather::new(),
++            events: EventCalendar::new(),
+             rng: Rng::seeded(seed),
+             log: Vec::new(),
+         }
+     }
+ 
+-    /// Advances one day: weather, market, then every batch.
++    /// Advances one day: the seasonal event, weather, market, then every batch.
+     pub fn tick(&mut self) {
+         self.day += 1;
+-        self.weather.step(self.day, &mut self.rng);
+-        self.market.step(self.weather.temp_c, &mut self.rng);
++        if let Some(started) = self.events.update(self.day, &mut self.rng) {
++            self.log.push(format!("day {}  event: {} ({} days)", self.day, started.name(), started.days()));
++        }
++        let effects = self.events.effects();
++        self.weather.step(self.day, effects.temp_offset, &mut self.rng);
++        self.market.step(self.weather.temp_c, &effects, &mut self.rng);
+         for batch in &mut self.batches {
+             batch.advance(24, self.weather.temp_c);
+         }
+@@ -44,3 +51,19 @@ impl Sim {
+         &self.log
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_year_logs_at_least_one_event_and_one_line_per_day() {
++        let mut sim = Sim::new(42);
++        for _ in 0..360 {
++            sim.tick();
++        }
++        let events = sim.log().iter().filter(|line| line.contains("event:")).count();
++        assert!(events >= 1, "a year has at least one seasonal event");
++        assert_eq!(sim.log().len(), 360 + events);
++    }
++}
+diff --git a/src/weather.rs b/src/weather.rs
+index b4af12a1..9c976a24 100644
+--- a/src/weather.rs
++++ b/src/weather.rs
+@@ -11,8 +11,9 @@ impl Weather {
+     }
+ 
+     /// Moves the temperature a third of the way to the season's mean, plus up to a degree of noise.
+-    pub(crate) fn step(&mut self, day: u32, rng: &mut Rng) {
+-        let mean = season_mean(day);
++    /// `offset` shifts the mean, for a seasonal event such as a heatwave.
++    pub(crate) fn step(&mut self, day: u32, offset: f32, rng: &mut Rng) {
++        let mean = season_mean(day) + offset;
+         self.temp_c += (mean - self.temp_c) * 0.3 + rng.range(-1.0, 1.0);
+     }
+ }
