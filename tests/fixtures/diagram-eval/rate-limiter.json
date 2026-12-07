@@ -6,9 +6,9 @@
   "places": [
     {
       "place": "overview",
-      "why": "One middleware in front of one route; the mechanism is the interesting part, in the topic.",
+      "why": "One middleware in front of one route; the mechanism is the interesting part, in the topic. An overview map of the middleware inserted before the handler is also fine: it matches the insertion rule.",
       "diagrams": "none",
-      "alsoAcceptable": ["sequence"]
+      "alsoAcceptable": ["sequence", "architecture"]
     },
     {
       "place": "topic",
