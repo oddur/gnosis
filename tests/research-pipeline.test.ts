@@ -590,3 +590,13 @@ void test('the writer is told to end each finding-backed group with its referenc
   assert.ok(FINDINGS_SCOPE_RULE.trim());
   assert.ok(FINDINGS_WRITER_DIRECTIVE.includes(FINDINGS_SCOPE_RULE));
 });
+
+void test('open points are cut to the length the export uses', () => {
+  const claim = `Does any caller rely on it ${'y'.repeat(700)}?`;
+  const [point] = openPoints(
+    [{ id: 'F1', topicId: 'slide-1', claim, kind: 'open-question', citations: [], checked: '' }],
+    { diff: [DIFF] }
+  );
+  assert.equal(point.length, 600);
+  assert.ok(point.endsWith('…'));
+});

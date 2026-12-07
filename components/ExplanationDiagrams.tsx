@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { ChevronDown, Maximize2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -21,6 +21,7 @@ import {
   type ExplanationDiagram,
 } from '../lib/explanation-diagrams';
 import { registerSettled } from '../lib/test-settled';
+import { DiagramSourceContext } from '../lib/diagram-sources';
 import type { DiagramPlan } from '../lib/types';
 
 /**
@@ -394,16 +395,20 @@ function remember<T>(map: Map<string, T>, key: string, value: T): T {
   while (map.size > CACHE_LIMIT) map.delete(map.keys().next().value as string);
   return value;
 }
-function renderTopToBottom(source: string, dark: boolean): Promise<string | undefined> {
+type MermaidRender = (source: string, dark: boolean, kind: 'sequence' | 'architecture') => Promise<string>;
+const appMermaid: MermaidRender = (source, dark, kind) => renderDiagramMermaid(source, dark, kind);
+function renderTopToBottom(source: string, dark: boolean, render: MermaidRender = appMermaid): Promise<string | undefined> {
   const turned = topToBottomSource(source);
   if (!turned) return Promise.resolve(undefined);
+  // An exported reader draws from its snapshot (lib/diagram-sources.ts), never from this page's renders.
+  if (render !== appMermaid) return render(turned, dark, 'architecture').catch(() => undefined);
   const key = `${dark ? 'dark' : 'light'}\u0000${source}`;
   return (
     topToBottomRenders.get(key) ??
     remember(
       topToBottomRenders,
       key,
-      renderDiagramMermaid(turned, dark, 'architecture').catch(() => undefined)
+      appMermaid(turned, dark, 'architecture').catch(() => undefined)
     )
   );
 }
@@ -445,6 +450,7 @@ function MermaidArt({
   onExpandedChange: (open: boolean) => void;
 }) {
   const dark = useDarkTheme();
+  const render = useContext(DiagramSourceContext).mermaid ?? appMermaid;
   const host = useRef<HTMLDivElement>(null);
   const art = useRef<HTMLDivElement>(null);
   const kind = diagram.kind === 'sequence' ? 'sequence' : 'architecture';
@@ -459,7 +465,7 @@ function MermaidArt({
   useEffect(() => {
     let cancelled = false;
     trackRendering(trackId, true);
-    void renderDiagramMermaid(source, dark, kind).then(
+    void render(source, dark, kind).then(
       (svg) => {
         if (!cancelled) setResult({ key, svg });
       },
@@ -501,7 +507,7 @@ function MermaidArt({
     }
     let cancelled = false;
     trackRendering(directionTrackId, true);
-    void renderTopToBottom(source, dark).then((turned) => {
+    void renderTopToBottom(source, dark, render).then((turned) => {
       if (cancelled) return;
       const turnedSize = turned ? svgNaturalSize(turned) : undefined;
       choose(
@@ -515,7 +521,7 @@ function MermaidArt({
       cancelled = true;
       trackRendering(directionTrackId, false);
     };
-  }, [kind, inlineKey, originalSvg, column, source, dark, directionTrackId]);
+  }, [kind, inlineKey, originalSvg, column, source, dark, directionTrackId, render]);
   useEffect(() => () => trackRendering(directionTrackId, false), [directionTrackId]);
   // Sequences show the drawing as rendered; an architecture diagram shows its inline choice, once there is one.
   const inlineSvg = kind === 'architecture' ? (current?.failed ? undefined : inline?.svg) : display?.svg;

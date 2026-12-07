@@ -453,3 +453,4 @@ export function nextFindingNumber(previous: unknown, keptTexts: readonly string[
 /** The text of kept sections (and a reused summary) that may reference findings. */
 export const keptText = (slide: { title?: string; narrative: string; details?: string; reviewFocus?: string | null }) =>
   [slide.title ?? '', slide.narrative, slide.details ?? '', slide.reviewFocus ?? ''].join('\n');
+

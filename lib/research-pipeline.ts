@@ -1,5 +1,6 @@
 import { buildGroundingMaterial, checkGrounding, type GroundingSources } from './explanation-grounding';
 import { noteCallers, type ResearchSummary } from './explanation-verification';
+import { capOpenPoint } from './open-points';
 import {
   checkFindings,
   parseFindings,
@@ -250,7 +251,7 @@ export function openPoints(questions: readonly Finding[], sources: GroundingSour
   });
   const out: string[] = [];
   for (const question of questions) {
-    const text = question.claim.replace(/\s*\[F\d+(?:\s*,\s*F\d+)*\]/g, '').trim();
+    const text = capOpenPoint(question.claim.replace(/\s*\[F\d+(?:\s*,\s*F\d+)*\]/g, '').trim());
     if (!text || out.includes(text) || checkGrounding(text, material).length) continue;
     out.push(text);
     if (out.length >= MAX_OPEN_POINTS) break;
