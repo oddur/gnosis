@@ -4,12 +4,15 @@ import {
   CANONICAL_BAND,
   checkMermaid,
   lintMermaid,
+  mermaidHazards,
   mermaidOutlineText,
   outlineFlowchart,
   outlineSequence,
   sanitizeMermaid,
 } from '../lib/mermaid-diagram';
 import { DIAGRAM_TOKENS, looksLikeIdentifier, prepareMermaid } from '../lib/diagram-theme';
+import { normalizeExplanationDiagram } from '../lib/explanation-diagrams';
+import { renderDiagramMermaid } from '../lib/mermaid';
 
 const ARCH = `flowchart LR
   subgraph main [Main process]
@@ -139,4 +142,59 @@ void test('the renderer adds our classDefs, identifiers in the code font and a n
   assert.equal(looksLikeIdentifier('cache.get'), true);
   assert.equal(looksLikeIdentifier('Cache'), false);
   assert.equal(looksLikeIdentifier('Model provider'), false);
+});
+
+
+void test('directives, node data, sequence links and URLs are rejected, however they are split', () => {
+  const nested = 'flowchart LR\n%%%%{a}%%{init:{"themeCSS":".node{background:url(https://x)}"}}%%\n  A[One]:::changed --> B[Two]';
+  const kept = sanitizeMermaid(nested, 'architecture');
+  assert.doesNotMatch(kept, /%%\{|\}%%|init|url\(/);
+  const inline = sanitizeMermaid('flowchart LR\n  A[One]:::changed --> B %%{init: {}}%%%%{x}%%', 'architecture');
+  assert.deepEqual(mermaidHazards(inline), []);
+  const bypasses: [string, string][] = [
+    ['flowchart LR\n  A[One]:::changed --> B %%{init: {"theme":"dark"}}%%', 'architecture'],
+    ['flowchart LR\n  C@{ img: "https://example.com/beacon.png", label: "x" }\n  C:::changed --> D', 'architecture'],
+    ['sequenceDiagram\n  participant A\n  link A: Docs @ https://example.com\n  A->>B: hi', 'sequence'],
+    ['sequenceDiagram\n  participant A\n  links A: {"Docs": "https://example.com"}\n  A->>B: hi', 'sequence'],
+    ['sequenceDiagram\n  participant A\n  properties A: {"class": "x"}\n  A->>B: hi', 'sequence'],
+    ['sequenceDiagram\n  participant A\n  details A: {"x": 1}\n  A->>B: hi', 'sequence'],
+    ['---\nconfig:\n  theme: dark\n---\nflowchart LR\n  A[One]:::changed --> B', 'architecture'],
+    ['flowchart LR\n  A["background:url(//x)"]:::changed --> B', 'architecture'],
+    ['flowchart LR\n  A["see http://example.com"]:::changed --> B', 'architecture'],
+  ];
+  for (const [source, kind] of bypasses) {
+    // Rejected before any sanitizing, and still rejected after it: the fix call and the reader never draw it.
+    assert.ok(mermaidHazards(source).length > 0, source);
+    const sanitized = sanitizeMermaid(source, kind as 'sequence' | 'architecture');
+    const checked = checkMermaid(source, kind as 'sequence' | 'architecture');
+    assert.ok(mermaidHazards(sanitized).length > 0 || !/@\{|https?:|url\(|%%\{|^\s*(links?|properties|details)\b|^---/m.test(sanitized), source);
+    assert.ok(checked.issues.length > 0 || !/@\{|https?:|url\(|%%\{/.test(checked.source), source);
+  }
+  // A saved or imported diagram with any of them is not shown, unless sanitizing removed it whole.
+  for (const [source, kind] of bypasses) {
+    const saved = normalizeExplanationDiagram({ id: 'x', kind, title: 'T', question: 'q', takeaway: 't', mermaid: source, status: 'ready' });
+    assert.ok(!saved || !/@\{|https?:|url\(|%%|^\s*(links?|properties|details)\b|^---/m.test(saved.mermaid ?? ''), source);
+  }
+  assert.equal(
+    normalizeExplanationDiagram({ id: 'x', kind: 'sequence', title: 'T', question: 'q', takeaway: 't', mermaid: bypasses[2][0], status: 'ready' }),
+    null
+  );
+  assert.equal(
+    normalizeExplanationDiagram({ id: 'x', kind: 'architecture', title: 'T', question: 'q', takeaway: 't', mermaid: ARCH, status: 'ready' })?.mermaid,
+    ARCH
+  );
+});
+
+void test('the reader refuses to render a source that could configure Mermaid or fetch', async () => {
+  await assert.rejects(renderDiagramMermaid('flowchart LR\n  C@{ img: "https://example.com/x.png" }', false), /not drawn/);
+  await assert.rejects(renderDiagramMermaid('sequenceDiagram\n  link A: x @ https://example.com\n  A->>B: hi', true), /not drawn/);
+});
+
+void test('every sequence band starts with its note, and a sequence marks at least one band', () => {
+  const noBand = 'sequenceDiagram\n  A->>B: get()\n  B-->>A: value';
+  assert.ok(lintMermaid(noBand, 'sequence').issues.some((issue) => /rect band that starts/.test(issue)));
+  const secondUnmarked =
+    'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new\n    A->>B: get()\n  end\n  rect rgb(0,0,0)\n    A->>B: again\n  end';
+  assert.ok(lintMermaid(secondUnmarked, 'sequence').issues.some((issue) => /Each rect band must start/.test(issue)));
+  assert.deepEqual(lintMermaid(SEQ, 'sequence').issues, []);
 });

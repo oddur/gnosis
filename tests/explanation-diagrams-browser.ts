@@ -85,7 +85,8 @@ void app.whenReady().then(async () => {
     );
     await capture('section');
 
-    // Hover lights a node's edges.
+    // Hover lights a node's edges. Nodes become buttons once the drawing is wired.
+    await wait(`!!${section(1)}.querySelector('.dg-linked[data-node=R]')`, 'linked nodes');
     await js(`${section(1)}.querySelector('.dg-linked[data-node=R]').dispatchEvent(new PointerEvent('pointerenter'))`);
     await wait(`${section(1)}.querySelectorAll('[data-diagram-id=t1-arch] path.dg-hot').length===2`, 'edges of the hovered node');
     await js(`${section(1)}.querySelector('.dg-linked[data-node=R]').dispatchEvent(new PointerEvent('pointerleave'))`);
@@ -107,21 +108,33 @@ void app.whenReady().then(async () => {
     await wait(`!!${section(2)}.querySelector('.explanation-diagram-placeholder[data-diagram-id=t2-seq]')`);
     assert.match(await js<string>(`${section(2)}.querySelector('.explanation-diagram-placeholder').textContent`), /Drawing sequence diagram/);
     assert.equal(await js(`!!${section(2)}.querySelector('[data-diagram-id=t2-failed]')`), false, 'no slot for a failed diagram');
+    // Draw: a placeholder while it draws, then the saved diagram in place (main's `diagramsAt` reloads the explanation;
+    // the fixture's Draw saves it the same way). The fixture's answer is held until the placeholder is checked.
     await js(
-      "window.drawCalls=[];window.electronAPI.drawExplanationDiagram=(...args)=>{window.drawCalls.push(args);return new Promise(resolve=>{window.finishDraw=resolve})}"
+      "window.drawCalls=[];window.fixtureDraw=window.electronAPI.drawExplanationDiagram;window.electronAPI.drawExplanationDiagram=(...args)=>{window.drawCalls.push(args);return new Promise(resolve=>{window.finishDraw=()=>resolve(window.fixtureDraw(...args))})};0"
     );
     await js(`${section(2)}.querySelector('[aria-label="Draw Batch size against latency"]').click()`);
     await wait(`!!${section(2)}.querySelector('.explanation-diagram-placeholder[data-diagram-id=t2-ill]')`, 'Draw shows a placeholder');
     assert.deepEqual(await js('window.drawCalls'), [['workbench-review', 'slide-2', 't2-ill']]);
     await capture('drawing');
-    await js("window.finishDraw({status:'dropped',reason:'The reviewer rejected it.'})");
-    await wait(`!${section(2)}.querySelector('[data-diagram-id=t2-ill]')`, 'a dropped draw leaves no slot');
-    assert.match(await js<string>(`${section(2)}.querySelector('.explanation-diagrams-notice').textContent`), /was not drawn/);
+    await js('window.finishDraw()');
+    await wait(
+      `!!${section(2)}.querySelector('.explanation-diagram-card[data-diagram-id=t2-ill]:not(.explanation-diagram-placeholder) .svg-illustration iframe')`,
+      'a successful Draw shows its diagram'
+    );
+    assert.equal(await js(`!!${section(2)}.querySelector('.explanation-diagram-offer[data-diagram-id=t2-ill]')`), false);
+    await js('window.electronAPI.drawExplanationDiagram=window.fixtureDraw;0');
+    // A Draw that ends dropped leaves no slot, and says so.
+    await js(`window.selectOption('[aria-label="Explanation section"]', '3')`);
+    await wait(`!!${section(3)}.querySelector('[aria-label="Draw Who cancels a batch"]')`);
+    await js(`${section(3)}.querySelector('[aria-label="Draw Who cancels a batch"]').click()`);
+    await wait(`!${section(3)}.querySelector('[data-diagram-id=t3-arch]')`, 'a dropped draw leaves no slot');
+    assert.match(await js<string>(`${section(3)}.querySelector('.explanation-diagrams-notice').textContent`), /was not drawn/);
 
     // An older explanation's saved illustration shows in the new slot, above the code.
     await js(`window.selectOption('[aria-label="Explanation section"]', '3')`);
     await wait(`!!${section(3)}.querySelector('.review-code .explanation-diagrams .svg-illustration iframe')`, 'the saved illustration');
-    assert.equal(await js(`${section(3)}.querySelector('.explanation-diagram-card').dataset.kind`), 'illustration');
+    assert.equal(await js(`${section(3)}.querySelector('.explanation-diagram-card:has(.svg-illustration)').dataset.kind`), 'illustration');
 
     // The theme switch renders every Mermaid diagram again with the dark tokens.
     const before = await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML");
@@ -154,7 +167,7 @@ void app.whenReady().then(async () => {
     assert.equal(await js(`${setting}.querySelector('[aria-checked=true]').textContent`), 'Automatic');
     await js(`[...${setting}.querySelectorAll('[role=radio]')].find(b=>b.textContent==='On request').click()`);
     await wait(`${setting}.querySelector('[aria-checked=true]').textContent==='On request'`, 'On request is chosen');
-    assert.match(await js<string>(`${setting}.querySelector('.explanation-noise-description').textContent`), /Draw/);
+    assert.match(await js<string>(`${setting}.querySelector('.explanation-diagrams-description').textContent`), /Draw/);
     await capture('setting');
     console.log('explanation-diagrams: all checks passed');
     app.exit(0);

@@ -619,9 +619,9 @@ Write the slide content for this topic. Respond with JSON matching this schema e
 
 /**
  * Writers no longer draw: each planned diagram gets its own call (lib/diagram-pipeline.ts). A writer is told its
- * section's diagram titles and takeaways (`<section_diagrams>`), so it does not repeat them and can point to them.
+ * section's diagram titles and takeaways (`<section_diagrams>`), so it does not repeat them; it does not cite them.
  */
-export const SECTION_DIAGRAMS_DIRECTIVE = `SECTION DIAGRAMS: <section_diagrams> lists the diagrams the reader sees beside this section's code, drawn separately from the same source. Do not repeat a diagram's takeaway or retell its steps in prose; add what it cannot show (why, edge cases, the code). You may point to one by its title in italics when that helps ("the *Who waits for the lock* diagram"). Do not describe what a diagram looks like, and never claim a diagram exists when <section_diagrams> lists none. Always set svgIllustration, mechanism and d2Diagram to null.`;
+export const SECTION_DIAGRAMS_DIRECTIVE = `SECTION DIAGRAMS: <section_diagrams> lists the diagrams the reader sees beside this section's code, drawn separately from the same source. Do not repeat a diagram's takeaway or retell its steps in prose; add what it cannot show (why, edge cases, the code). Do not refer to the diagrams, by title or otherwise: they sit beside the prose, and one may not be shown. Always set svgIllustration, mechanism and d2Diagram to null.`;
 
 function validateWriterOutput(obj: unknown): obj is WriterSlideOutput {
   if (typeof obj !== 'object' || obj === null) return false;

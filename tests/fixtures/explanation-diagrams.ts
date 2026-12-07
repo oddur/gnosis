@@ -113,7 +113,31 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
                 drawing: ['t2-seq'],
               },
             }
-          : { ...slide, svgIllustration: legacy, diagrams: undefined }
+          : {
+              ...slide,
+              svgIllustration: legacy,
+              diagrams: undefined,
+              // Draw that ends dropped (the fixture's Draw drops anything but t2-ill).
+              diagramPlan: {
+                intents: [intent('t3-arch', 'architecture', 'Who cancels a batch', 'Which parts can cancel a running batch?')],
+                context: '<diff_hunks>fixture</diff_hunks>',
+              },
+            }
     ),
+  };
+}
+
+/** What the fixture's Draw returns: the illustration is drawn; anything else is dropped. */
+export function fixtureDrawnDiagram(intentId: string): ExplanationDiagram | undefined {
+  if (intentId !== 't2-ill') return undefined;
+  const svg = (generated as { slide: { svgIllustration?: unknown } }[])[0].slide.svgIllustration as ExplanationDiagram['svgIllustration'];
+  return {
+    id: 't2-ill',
+    kind: 'illustration',
+    title: 'Batch size against latency',
+    question: 'How far does one slow dispatch move the batch size?',
+    takeaway: 'One slow dispatch halves the next batch; it grows back one step at a time.',
+    svgIllustration: svg,
+    status: 'ready',
   };
 }

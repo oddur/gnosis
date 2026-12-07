@@ -1,6 +1,6 @@
 import { mermaidConfig, prepareMermaid, readDiagramTokens, type DiagramTokens } from './diagram-theme';
 import { legacyMermaidKind } from './explanation-diagrams';
-import type { MermaidKind } from './mermaid-diagram';
+import { mermaidHazards, type MermaidKind } from './mermaid-diagram';
 
 // Mermaid owns global configuration; serialize theme setup with rendering so
 // diagrams rendered together cannot inherit another diagram's theme.
@@ -52,10 +52,14 @@ const documentTokens = (dark: boolean): DiagramTokens | undefined =>
  * is read from the chart when not given. The diagram eval's gallery renders with this too (docs/diagrams.md).
  */
 export function renderDiagramMermaid(chart: string, dark: boolean, kind: MermaidKind = legacyMermaidKind(chart), tokens?: DiagramTokens): Promise<string> {
+  // Never render a source that could configure Mermaid or make it fetch, whatever path it came by.
+  const hazards = mermaidHazards(chart);
+  if (hazards.length) return Promise.reject(new Error(`Diagram not drawn: ${hazards.join(' ')}`));
   return serialized(async (mermaid) => {
     const theme = tokens ?? documentTokens(dark) ?? (await import('./diagram-theme')).DIAGRAM_TOKENS[dark ? 'dark' : 'light'];
     mermaid.initialize(mermaidConfig(theme, dark));
     const { svg } = await mermaid.render(`gnosis-diagram-${++nextId}`, prepareMermaid(chart, kind, theme, dark));
-    return svg;
+    // Only references inside the drawing (markers, clip paths) may load: any other url() goes.
+    return svg.replace(/url\(\s*(?!['"]?#)[^)]*\)/gi, 'none');
   });
 }

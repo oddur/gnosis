@@ -73,7 +73,10 @@ export interface DiagramPipelineDeps {
   renderDiagram?: (diagram: RenderableDiagram, signal?: AbortSignal) => Promise<{ images: GenerationImage[] }>;
   /** Diagrams drawn at once. 3 by default. */
   concurrency?: number;
+  /** Cancellation: every diagram stops and the run rejects. */
   signal?: AbortSignal;
+  /** A soft stop (the grace after the writers ran out): diagrams in flight and not started resolve as skipped. */
+  stop?: AbortSignal;
   /** The provider is paused at a usage limit: start no more diagrams. */
   paused?: () => boolean;
   /** Whether an error is a usage limit; records the pause. Stops new diagrams when true. */
@@ -116,6 +119,12 @@ export interface DiagramOutcome {
 }
 
 export const DIAGRAM_CONCURRENCY = 3;
+
+/** How long diagrams may keep drawing after the section writers finish; the rest are kept as not drawn. */
+export const DIAGRAM_GRACE_MS = 3 * 60_000;
+
+/** Characters of code a saved plan keeps for a later Draw (smaller than a live call's budget). */
+export const DRAW_CONTEXT_BUDGET = 60_000;
 
 /** Characters of code a diagram call reads. A diagram needs the shape of the code, not every neighbour. */
 export const DIAGRAM_CONTEXT_BUDGET = 160_000;
@@ -174,7 +183,8 @@ export async function drawDiagram(
   deps: DiagramPipelineDeps
 ): Promise<DiagramOutcome> {
   const outcome: DiagramOutcome = { placeId: place.placeId, intent, status: 'dropped', calls: 0, fixed: false, repaired: false, attempts: [] };
-  const signal = deps.signal;
+  const signals = [deps.signal, deps.stop].filter((s): s is AbortSignal => !!s);
+  const signal = signals.length > 1 ? AbortSignal.any(signals) : signals.at(0);
   const system = promptFor(intent);
   const mermaidKind: MermaidKind = intent.kind === 'sequence' ? 'sequence' : 'architecture';
   const base = `${intentBlock(intent)}\n\n${place.context}`;
@@ -344,11 +354,17 @@ export async function drawDiagrams(places: DiagramPlace[], deps: DiagramPipeline
   let cursor = 0;
   let stopped = false;
   const PAUSED = 'The provider is paused at its usage limit.';
+  const LATE = 'Not finished in time; it can be drawn from the explanation.';
   const worker = async () => {
     while (cursor < queue.length) {
       const index = cursor++;
       deps.signal?.throwIfAborted();
       const { place, intent } = queue[index];
+      if (deps.stop?.aborted) {
+        results[index] = skippedOutcome(place.placeId, intent, LATE);
+        deps.onResult?.(results[index]);
+        continue;
+      }
       if (stopped || deps.paused?.()) {
         stopped = true;
         results[index] = skippedOutcome(place.placeId, intent, PAUSED);
@@ -360,7 +376,8 @@ export async function drawDiagrams(places: DiagramPlace[], deps: DiagramPipeline
         results[index] = await drawDiagram(place, intent, deps);
       } catch (error) {
         deps.signal?.throwIfAborted();
-        if (deps.pauseFrom?.(error)) {
+        if (deps.stop?.aborted) results[index] = skippedOutcome(place.placeId, intent, LATE);
+        else if (deps.pauseFrom?.(error)) {
           stopped = true;
           results[index] = skippedOutcome(place.placeId, intent, PAUSED);
         } else

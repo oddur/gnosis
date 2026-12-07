@@ -11,7 +11,8 @@ Return only JSON:
 {"svgIllustration": {"version": 1, "title": string, "takeaway": string, "assumptions": string,
   "plan": {"question": string, "visualApproach": string, "whyThisForm": string, "encodings": string, "motion": string, "prediction": string, "restingState": string},
   "scenarios": [{"id": string, "title": string, "input": string, "frames": [{"title": string, "caption": string, "svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 560 320\\">…</svg>", "evidence": {"filePath": string, "startLine": number} | null}]}],
-  "exploration": {...} only for "interactive"}}
+  "exploration": {…}}}
+Include "exploration" only when the intent needs "interactive" (see 3); leave it out otherwise.
 ${DIAGRAM_OMIT_RULE}
 
 1. WHEN
@@ -30,7 +31,7 @@ Use the skeleton for the intent's need. If the picture would only be boxes and a
 - proportion (scale bar): one bar from x=40 to x=520 at y=160 is the whole; segments are drawn to scale, with the scale labelled ("0", "max = 64"). Lengths must match the numbers.
 - before-after: two panels, before at x 20–270 and after at x 290–540, with "Before" and "After" labels at y=40, the same layout in both, the difference marked in var(--accent) and named.
 - timeline: time runs left to right on an axis at y=280; one lane per actor at y=80, 160, 240 with its name at x=40; events are marks on their lane, labelled once.
-- interactive (explorable map): each component is <g data-entity-id="cache"> (shape plus label), each connection <g data-relationship-id="read-cache">, and "exploration" lists them: {"kind": "architecture"|"component"|"sequence"|"dataflow", "entities": [{"id","label","summary","change": "changed"|"context","evidence"|null}], "relationships": [{"id","from","to","label","summary","evidence"|null}]}. IDs start with a letter (letters, digits, - and _). Every declared id has exactly one group in every frame; groups never nest. Mark changed components with visible text as well as var(--accent).
+- interactive (explorable map): each component is <g data-entity-id="cache"> (shape plus label), each connection <g data-relationship-id="read-cache">, and "exploration" lists them: {"kind": "architecture"|"component"|"sequence"|"dataflow", "entities": [{"id","label","summary","change": "changed"|"added"|"removed"|"context","evidence"|null}], "relationships": [{"id","from","to","label","summary","evidence"|null}]}. IDs start with a letter (letters, digits, - and _). Every declared id has exactly one group in every frame; groups never nest. Mark changed, added and removed components with visible text as well as var(--accent) (removed: dashed, muted).
 
 4. SAFETY (the host rejects anything else)
 - Only svg, g, path, rect, circle, ellipse, line, polyline, polygon, text, tspan, defs, marker, clipPath, linearGradient, radialGradient, stop, title, desc.

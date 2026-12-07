@@ -190,11 +190,11 @@ export function ExplanationPreferencesFields({
           Changes.
         </small>
       </div>
-      <div className="explanation-noise-setting explanation-diagrams-setting">
-        <span id={`${id}-diagrams`} className="explanation-noise-label">
+      <div className="explanation-diagrams-setting">
+        <span id={`${id}-diagrams`} className="explanation-diagrams-label">
           Diagrams
         </span>
-        <div className="explanation-noise-switch" role="radiogroup" aria-labelledby={`${id}-diagrams`}>
+        <div className="explanation-diagrams-switch" role="radiogroup" aria-labelledby={`${id}-diagrams`}>
           {DIAGRAM_MODES.map((mode) => {
             const current = value.diagrams ?? 'automatic';
             const choose = (next: DiagramsMode) => onChange({ ...value, diagrams: next === 'automatic' ? undefined : next });
@@ -222,7 +222,7 @@ export function ExplanationPreferencesFields({
             );
           })}
         </div>
-        <small className="explanation-noise-description">
+        <small className="explanation-diagrams-description">
           {DIAGRAM_MODES.find((mode) => mode.value === (value.diagrams ?? 'automatic'))?.description}
           {value.diagrams !== 'off' && ' Each diagram uses a few model calls, within your usage limits.'}
         </small>

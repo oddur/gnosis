@@ -14,9 +14,11 @@ import {
   applyDiagramOutcome,
   drawableIntents,
   plannedIntent,
+  withoutDrawContext,
   type DiagramIntent,
 } from '../lib/explanation-diagrams';
 import type { ReviewGuide } from '../lib/types';
+import { EXPLORATION_CHANGE_LABEL, normalizeDiagramExploration } from '../lib/diagram-exploration';
 import { DIAGRAM_TOKENS, TOKEN_VARIABLES } from '../lib/diagram-theme';
 import { normalizeSvgIllustration } from '../lib/svg-illustration';
 import { normalizeExplanationPreferences } from '../lib/explanation-options';
@@ -230,4 +232,30 @@ void test('Draw finds a planned intent and saves its outcome: a drawn diagram jo
   assert.equal(applyDiagramOutcome(review, 'slide-9', 'x', { status: 'dropped' }), false);
   // A diagram being drawn is not offered again.
   assert.deepEqual(drawableIntents({ intents: planned, context: 'c', drawing: ['sequence-1'] }, []).map((i) => i.id), ['architecture-1']);
+});
+
+void test('Draw only saves an intent its plan holds; the reader gets plans without their code', () => {
+  const planned = [normalizeDiagramIntent(intent('sequence'), 'x')] as DiagramIntent[];
+  const review = { slides: [{ id: 'slide-1', diagramPlan: { intents: planned, context: '<code/>' } }] } as unknown as ReviewGuide;
+  const forged = { id: 'other', kind: 'sequence' as const, title: 'T', question: 'q', takeaway: 't', mermaid: 'sequenceDiagram\n A->>B: x', status: 'ready' as const };
+  assert.equal(applyDiagramOutcome(review, 'slide-1', 'other', { status: 'ready', diagram: forged }), false);
+  assert.equal(applyDiagramOutcome(review, 'slide-1', 'sequence-1', { status: 'ready', diagram: forged }), false, 'the diagram must be the intent’s');
+  withoutDrawContext(review);
+  assert.equal(review.slides[0].diagramPlan?.context, undefined);
+  assert.equal(review.slides[0].diagramPlan?.canDraw, true);
+  assert.deepEqual(drawableIntents(review.slides[0].diagramPlan, []).map((i) => i.id), ['sequence-1']);
+});
+
+void test('explorable maps name added and removed parts', () => {
+  const exploration = normalizeDiagramExploration({
+    kind: 'architecture',
+    entities: [
+      { id: 'a', label: 'Cache', summary: 'New cache.', change: 'added' },
+      { id: 'b', label: 'Buffer', summary: 'Gone.', change: 'removed' },
+      { id: 'c', label: 'Service', summary: 'Reads it.', change: 'context' },
+    ],
+    relationships: [],
+  });
+  assert.deepEqual(exploration?.entities.map((e) => EXPLORATION_CHANGE_LABEL[e.change].short), ['New', 'Removed', 'Context']);
+  assert.equal(normalizeDiagramExploration({ kind: 'architecture', entities: [{ id: 'a', label: 'A', summary: 's', change: 'moved' }], relationships: [] }), null);
 });

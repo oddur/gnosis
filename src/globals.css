@@ -6012,15 +6012,15 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-file-rules { display:flex;gap:24px;flex-wrap:wrap; }
 .explanation-file-rules label,.explanation-remember,.explanation-bulk-options label { display:flex;align-items:center;gap:8px;font-size:var(--type-control); }
 /* Reduce noise: a segmented control beside the file rules, as Markdown's Source/Preview switch. */
-.explanation-noise-setting { display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:6px 12px;min-width:0; }
-.explanation-noise-label { font-size:var(--type-control);font-weight:600; }
-.explanation-noise-switch { display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:6px;padding:2px;gap:2px; }
-.explanation-noise-switch button { height:28px;padding:0 10px;border-radius:4px;font-size:var(--type-control);color:var(--muted-foreground); }
-.explanation-noise-switch button:hover { color:var(--foreground); }
-.explanation-noise-switch button[aria-checked=true] { background:var(--secondary);color:var(--secondary-foreground);font-weight:600; }
-.explanation-noise-switch button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
-.explanation-noise-description { grid-column:1 / -1;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
-@media(max-width:620px) { .explanation-noise-setting{grid-template-columns:1fr;}.explanation-noise-switch{justify-self:start;} }
+.explanation-noise-setting,.explanation-diagrams-setting { display:grid;grid-template-columns:auto auto 1fr;align-items:center;gap:6px 12px;min-width:0; }
+.explanation-noise-label,.explanation-diagrams-label { font-size:var(--type-control);font-weight:600; }
+.explanation-noise-switch,.explanation-diagrams-switch { display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:6px;padding:2px;gap:2px; }
+.explanation-noise-switch button,.explanation-diagrams-switch button { height:28px;padding:0 10px;border-radius:4px;font-size:var(--type-control);color:var(--muted-foreground); }
+.explanation-noise-switch button:hover,.explanation-diagrams-switch button:hover { color:var(--foreground); }
+.explanation-noise-switch button[aria-checked=true],.explanation-diagrams-switch button[aria-checked=true] { background:var(--secondary);color:var(--secondary-foreground);font-weight:600; }
+.explanation-noise-switch button:focus-visible,.explanation-diagrams-switch button:focus-visible { outline:2px solid var(--ring);outline-offset:1px; }
+.explanation-noise-description,.explanation-diagrams-description { grid-column:1 / -1;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+@media(max-width:620px) { .explanation-noise-setting,.explanation-diagrams-setting{grid-template-columns:1fr;}.explanation-noise-switch,.explanation-diagrams-switch{justify-self:start;} }
 .explanation-shape-setting { display:grid;grid-template-columns:auto minmax(0,auto) 1fr;align-items:center;gap:6px 12px;min-width:0; }
 .explanation-shape-label { font-size:var(--type-control);font-weight:600; }
 .explanation-shape-setting > .explanation-shape-outdated { grid-column:1 / -1;margin:0; }

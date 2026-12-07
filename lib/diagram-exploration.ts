@@ -1,5 +1,15 @@
 import type { MechanismEvidence } from './mechanism';
 
+export const EXPLORATION_CHANGES = ['changed', 'added', 'removed', 'context'] as const;
+export type ExplorationChange = (typeof EXPLORATION_CHANGES)[number];
+/** How the inspector names each change. */
+export const EXPLORATION_CHANGE_LABEL: Record<ExplorationChange, { short: string; long: string }> = {
+  changed: { short: 'Changed', long: 'Changed in this review' },
+  added: { short: 'New', long: 'Added in this review' },
+  removed: { short: 'Removed', long: 'Removed in this review' },
+  context: { short: 'Context', long: 'Existing context' },
+};
+
 /** Semantics accompany authored SVG geometry; they do not prescribe a node layout. */
 export interface DiagramExploration {
   kind: 'architecture' | 'component' | 'sequence' | 'dataflow';
@@ -7,7 +17,8 @@ export interface DiagramExploration {
     id: string;
     label: string;
     summary: string;
-    change: 'changed' | 'context';
+    /** What the change did to it: the same roles as architecture diagrams (lib/diagram-theme.ts). */
+    change: ExplorationChange;
     evidence?: MechanismEvidence;
   }[];
   relationships: {
@@ -58,7 +69,7 @@ export function normalizeDiagramExploration(value: unknown): DiagramExploration 
       ids.has(e.id) ||
       !text(e.label, 80) ||
       !text(e.summary, 500) ||
-      !['changed', 'context'].includes(String(e.change))
+      !(EXPLORATION_CHANGES as readonly string[]).includes(String(e.change))
     )
       return null;
     const source = evidence(e.evidence);
@@ -68,7 +79,7 @@ export function normalizeDiagramExploration(value: unknown): DiagramExploration 
       id: e.id,
       label: e.label,
       summary: e.summary,
-      change: e.change as 'changed' | 'context',
+      change: e.change as ExplorationChange,
       ...(source ? { evidence: source } : {}),
     });
   }

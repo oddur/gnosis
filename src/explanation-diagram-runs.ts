@@ -1,5 +1,14 @@
-import { drawDiagrams, type DiagramOutcome, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
-import type { DiagramIntent, ExplanationDiagram } from '../lib/explanation-diagrams';
+import {
+  capDiagramContext,
+  DIAGRAM_GRACE_MS,
+  DRAW_CONTEXT_BUDGET,
+  drawDiagrams,
+  type DiagramOutcome,
+  type DiagramPipelineDeps,
+  type DiagramPlace,
+} from '../lib/diagram-pipeline';
+import { orderDiagrams, type DiagramIntent, type DiagramsMode, type ExplanationDiagram } from '../lib/explanation-diagrams';
+import type { DiagramPlan, Slide } from '../lib/types';
 import type { ExplanationBuilds } from './explanation-builds';
 import type { SavedDiagram } from './review-checkpoint';
 
@@ -81,4 +90,54 @@ export function startExplanationDiagrams(options: {
           .catch((error: unknown) => console.warn('[diagrams] Could not save a diagram to the checkpoint:', error));
     },
   }).then(() => result);
+}
+
+/**
+ * The grace after the section writers: once it runs out, `stop` aborts and the diagrams still drawing resolve as not
+ * drawn. Returns the function that clears the timer. The timer functions are injectable for tests.
+ */
+export function startDiagramGrace(
+  stop: AbortController,
+  ms = DIAGRAM_GRACE_MS,
+  timers: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: unknown) => void } = {
+    setTimeout: (fn, delay) => setTimeout(fn, delay),
+    clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  }
+): () => void {
+  const timer = timers.setTimeout(() => stop.abort(), ms);
+  return () => timers.clearTimeout(timer);
+}
+
+/**
+ * A run's outcomes on the explanation: each section keeps its drawn diagrams, and a plan with the code for what can
+ * still be drawn (On request; or not drawn at a usage pause or the grace). Every written section saves a list, even
+ * an empty one, so it never falls back to an older field; sections not in `written` (single-shot ones) keep theirs.
+ */
+export function placeDiagramResults(options: {
+  slides: Slide[];
+  places: readonly (DiagramPlace & { title?: string })[];
+  run?: DiagramRunResult;
+  mode: DiagramsMode;
+  written: readonly Slide[];
+}): { overviewDiagrams?: ExplanationDiagram[]; overviewDiagramPlan?: DiagramPlan } {
+  const result: { overviewDiagrams?: ExplanationDiagram[]; overviewDiagramPlan?: DiagramPlan } = {};
+  for (const place of options.places) {
+    const ready = options.run?.ready.get(place.placeId) ?? [];
+    const drawable = options.mode === 'on-request' ? place.intents : (options.run?.skipped.get(place.placeId) ?? []);
+    const dropped = options.run?.dropped.get(place.placeId) ?? [];
+    const planned: DiagramPlan | undefined = drawable.length
+      ? { intents: place.intents, context: capDiagramContext(place.context, DRAW_CONTEXT_BUDGET), ...(dropped.length ? { dropped } : {}) }
+      : undefined;
+    if (place.placeId === 'overview') {
+      if (ready.length) result.overviewDiagrams = orderDiagrams(ready);
+      if (planned) result.overviewDiagramPlan = planned;
+      continue;
+    }
+    const slide = options.slides.find((s) => s.id === place.placeId);
+    if (!slide) continue;
+    if (ready.length) slide.diagrams = orderDiagrams(ready);
+    if (planned) slide.diagramPlan = planned;
+  }
+  for (const slide of options.written) slide.diagrams ??= [];
+  return result;
 }

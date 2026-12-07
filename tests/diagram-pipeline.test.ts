@@ -25,7 +25,10 @@ const ARCH = JSON.stringify({
     { node: 'Z', filePath: 'src/cache.ts', startLine: 4 },
   ],
 });
-const SEQ = JSON.stringify({ title: 'Fetch', mermaid: 'sequenceDiagram\n  A->>B: get()\n  B-->>A: value' });
+const SEQ = JSON.stringify({
+  title: 'Fetch',
+  mermaid: 'sequenceDiagram\n  A->>B: get()\n  rect rgb(0, 0, 0)\n    Note over A,B: new\n    B-->>A: value\n  end',
+});
 const accept = JSON.stringify({ verdict: 'accept', findings: [] });
 const repair = JSON.stringify({ verdict: 'repair', findings: ['Label the edge from H to C with the call.'] });
 const omit = JSON.stringify({ verdict: 'omit', findings: ['The code does not show this call.'] });

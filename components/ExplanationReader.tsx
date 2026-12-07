@@ -218,12 +218,14 @@ export function ExplanationReader({
         : undefined,
     [onOpenChangesFile, review.prUrl, review.headSha]
   );
+  const overviewPlaces = useMemo(
+    () => [{ placeId: 'overview', diagrams: overviewDiagrams, plan: review.overviewDiagramPlan }],
+    [overviewDiagrams, review.overviewDiagramPlan]
+  );
   const overviewStack = (overviewDiagrams.length > 0 || !!review.overviewDiagramPlan) && (
     <div className="explanation-overview-diagrams">
       <DiagramStack
-        placeId="overview"
-        diagrams={overviewDiagrams}
-        plan={review.overviewDiagramPlan}
+        places={overviewPlaces}
         reviewId={review.draft ? undefined : review.reviewId}
         variant="overview"
         onOpenInChanges={openOverviewLink}

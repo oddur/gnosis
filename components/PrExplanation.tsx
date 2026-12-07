@@ -118,7 +118,7 @@ export function PrExplanation({
   const diagramsAt = item.review?.id === review?.reviewId ? item.review?.diagramsAt : undefined;
   useEffect(() => {
     const id = review?.reviewId;
-    if (!crossCheckedAt || !id) return;
+    if (!(crossCheckedAt || diagramsAt) || !id) return;
     let cancelled = false;
     void reloadExplanation(id)
       .then((next) => {

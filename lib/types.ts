@@ -224,8 +224,10 @@ export interface AIReviewGuide {
 /** Planned diagrams a place has not drawn: their intents and the code a later Draw reads. */
 export interface DiagramPlan {
   intents: import('./explanation-diagrams').DiagramIntent[];
-  /** The diagram calls' context, kept so Draw works after the explanation is saved. */
+  /** The diagram calls' context, kept so Draw works after the explanation is saved. Main keeps it to itself. */
   context?: string;
+  /** Set in place of `context` on what the reader gets: the saved explanation has the code to draw from. */
+  canDraw?: true;
   /** Intents that were drawn and dropped: no Draw button for them. */
   dropped?: string[];
   /** Only in an explanation that is still generating: the intents being drawn now (a placeholder holds their place). */

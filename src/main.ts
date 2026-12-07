@@ -138,7 +138,7 @@ import { LOCAL_VIEWED_MAX_BLOB, createLocalViewedStore } from './local-viewed-st
 import { localSubject, validBase, type LocalChangesRequest } from '../lib/local-work-base';
 import { isWorktreeUrl, worktreeUrl } from '../lib/local-url';
 import { WorktreeDiffSource } from './worktree-diff-source';
-import { runLocalGit } from '../lib/local-work-git';
+import { createLimiter, runLocalGit } from '../lib/local-work-git';
 import { chatContextKey, chatFileReason, chatPrivacy, explainedFiles, explanationChatFiles, explanationListing, keptSections, numberSections, unchangedPaths, type LocalExplanationInfo } from '../lib/local-explanation';
 import { pathFileKinds } from '../lib/file-kinds';
 import { createConflictStatsStore } from './conflict-stats-store';
@@ -212,9 +212,9 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
-import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, orderDiagrams, plannedIntent, type ExplanationDiagram } from '../lib/explanation-diagrams';
+import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
-import { startExplanationDiagrams, type DiagramRunResult } from './explanation-diagram-runs';
+import { placeDiagramResults, startDiagramGrace, startExplanationDiagrams, type DiagramRunResult } from './explanation-diagram-runs';
 import { renderMermaidInBrowser } from './diagram-render';
 import { loadMermaidScript } from './mermaid-script';
 import { appendShapeOverride, GENERAL_DETECTED, localUpdateShape, shapeFields, shapeOverride, userShape, writtenShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
@@ -2284,6 +2284,8 @@ ipcMain.handle('load-review', async (_event, id: string) => {
     }
   }
   const prefs = loadPreferences();
+  // A Draw's code stays in main, which reads the saved file; the reader only needs to know it can draw.
+  withoutDrawContext(review);
   await reRenderAllHunks(review, prefs.codeTheme);
   return review;
 });
@@ -2295,6 +2297,15 @@ ipcMain.handle('load-review', async (_event, id: string) => {
  * `diagramsAt`. Respects the provider's usage pause.
  */
 const drawingDiagrams = new Set<string>();
+// Draws share one limit, as generation does (DIAGRAM_CONCURRENCY), and stop when their explanation is regenerated or
+// deleted.
+const drawLimit = createLimiter(DIAGRAM_CONCURRENCY);
+const drawControllers = new Map<string, Set<AbortController>>();
+function abortDiagramDraws(reviewId: string | undefined) {
+  if (!reviewId) return;
+  for (const controller of drawControllers.get(reviewId) ?? []) controller.abort();
+  drawControllers.delete(reviewId);
+}
 handleInteractive('draw-explanation-diagram', async (_event, reviewId: unknown, placeId: unknown, intentId: unknown) => {
   if (!isReviewId(reviewId) || typeof placeId !== 'string' || typeof intentId !== 'string') throw new Error('Invalid diagram.');
   const file = path.join(getReviewsDir(), `${reviewId}.json`);
@@ -2313,16 +2324,36 @@ handleInteractive('draw-explanation-diagram', async (_event, reviewId: unknown, 
   drawingDiagrams.add(key);
   const taskId = `diagram:${reviewId}:${placeId}:${intentId}`;
   const controller = new AbortController();
+  const controllers = drawControllers.get(reviewId) ?? new Set<AbortController>();
+  drawControllers.set(reviewId, controllers.add(controller));
+  // Evidence and links land in the place's own code, as in generation; a link elsewhere in the PR opens in Changes.
+  const placeHunks = placeId === 'overview' ? review.slides.flatMap((slide) => slide.diffHunks) : (review.slides.find((slide) => slide.id === placeId)?.diffHunks ?? []);
+  const prFiles = new Set([...review.slides.flatMap((slide) => slide.diffHunks.map((hunk) => hunk.filePath)), ...(review.changedFiles?.map((file) => file.filename) ?? [])]);
   activities.start({ id: taskId, kind: 'review', title: `Draw “${planned.intent.title}”`, detail: 'Drawing diagram', model, reviewId }, { cancel: () => controller.abort() });
   try {
-    const outcome = await drawDiagram({ placeId, context: planned.context }, planned.intent, {
-      generate: (options) => getProvider(provider).generate(options),
-      model,
-      effort,
-      signal: controller.signal,
-      renderMermaid: (source, kind, signal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal }),
-      renderSvg: validateSvgIllustrationInBrowser,
+    const outcome = await drawLimit(() => {
+      controller.signal.throwIfAborted();
+      return drawDiagram(
+        {
+          placeId,
+          context: planned.context,
+          inScope: (evidence) => evidenceInSection(evidence, placeHunks),
+          linkable: (evidence) => prFiles.has(evidence.filePath),
+        },
+        planned.intent,
+        {
+          generate: (options) => getProvider(provider).generate(options),
+          model,
+          effort,
+          signal: controller.signal,
+          renderMermaid: (source, kind, signal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal }),
+          renderSvg: validateSvgIllustrationInBrowser,
+        }
+      );
     });
+    controller.signal.throwIfAborted();
+    // Deleted since the Draw started: nothing to save into.
+    if (!fs.existsSync(file)) throw new Error('This explanation was deleted.');
     // Saved again since this read it (a cross-check, another Draw): apply to the current file.
     const current = JSON.parse(fs.readFileSync(file, 'utf-8')) as ReviewGuide;
     if (applyDiagramOutcome(current, placeId, intentId, outcome)) {
@@ -2346,6 +2377,8 @@ handleInteractive('draw-explanation-diagram', async (_event, reviewId: unknown, 
     throw error;
   } finally {
     drawingDiagrams.delete(key);
+    controllers.delete(controller);
+    if (!controllers.size) drawControllers.delete(reviewId);
   }
 });
 
@@ -2388,6 +2421,7 @@ ipcMain.handle('mark-review-read', (_event, id: string) => {
 
 ipcMain.handle('delete-review', (_event, id: string) => {
   assertReviewId(id);
+  abortDiagramDraws(id);
   const reviewPath = path.join(getReviewsDir(), `${id}.json`);
   const promptPath = path.join(getReviewsDir(), `${id}-prompt.md`);
   if (fs.existsSync(reviewPath)) fs.unlinkSync(reviewPath);
@@ -3593,6 +3627,9 @@ async function runBackgroundGeneration(
     const diagramsMode = normalizeDiagramsMode(options.diagrams);
     signal.addEventListener('abort', () => diagramStop.abort(), { once: true });
     let diagramWork: Promise<DiagramRunResult> | undefined;
+    // Stops diagrams still drawing once the grace after the writers runs out; they are kept as not drawn.
+    const diagramGrace = new AbortController();
+    let clearDiagramGrace = () => {};
     let diagramPlaces: (DiagramPlace & { title: string })[] = [];
 
     if (prefs.parallelReview) {
@@ -3726,10 +3763,11 @@ async function runBackgroundGeneration(
         const prFiles = new Set(indexedHunks.map((hunk) => hunk.filePath));
         const allHunks = topicHunks.flat();
         // The overview's diagrams read every planned topic's code, without the optional context that does not fit.
+        const planSummary = plan.summary;
         const overviewContext = () => {
           const ids = [...new Set(sortedTopics.flatMap((topic) => (focus ? unitHunkIds(topic.hunkIds, focus) : topic.hunkIds)))];
           return capDiagramContext(buildTopicContext(
-            { title: 'Change overview', slideType: 'feature', importance: 'important', hunkIds: ids, dependsOn: [], order: 0, narrativeBrief: plan!.summary },
+            { title: 'Change overview', slideType: 'feature', importance: 'important', hunkIds: ids, dependsOn: [], order: 0, narrativeBrief: planSummary },
             hunkMap, fileContents, headFileContents, neighborFiles, prData.title, prData.description, storyArc, sortedTopics,
             projectClaudeContext, [], new Map(), undefined, undefined, publicApi, outlines, affectedSymbols, [],
           ));
@@ -3759,6 +3797,7 @@ async function runBackgroundGeneration(
               model,
               effort,
               signal: diagramStop.signal,
+              stop: diagramGrace.signal,
               concurrency: DIAGRAM_CONCURRENCY,
               renderMermaid: (source, kind, renderSignal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal: renderSignal }),
               renderSvg: validateSvgIllustrationInBrowser,
@@ -3847,6 +3886,8 @@ async function runBackgroundGeneration(
       );
 
       resolvedSlides = slideResults;
+      // The writers are done: diagrams still drawing get a grace, then stop as not drawn (a Draw button remains).
+      clearDiagramGrace = startDiagramGrace(diagramGrace);
     } else {
       // ── Single-shot: existing approach ──
       reportReviewPhase( { reviewId, phase: 'Generating review' });
@@ -4050,32 +4091,21 @@ async function runBackgroundGeneration(
       Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     }
 
-    // Diagrams (docs/diagrams.md): the ones still drawing are awaited, then each place keeps what was drawn, and a
-    // plan for what can still be drawn (On request, or not drawn at a usage pause) with the code its Draw reads.
+    // Diagrams (docs/diagrams.md): the ones still drawing get a grace after the writers (DIAGRAM_GRACE_MS), then stop
+    // as not drawn. Each place keeps what was drawn, and a plan for what can still be drawn (On request, a usage
+    // pause, or the grace) for Draw. A slow diagram never fails the explanation.
     if (diagramWork) reportReviewPhase({ reviewId, phase: 'Drawing diagrams' });
     const diagramRun = diagramWork ? await diagramWork : undefined;
+    clearDiagramGrace();
     signal.throwIfAborted();
-    let overviewDiagrams: ExplanationDiagram[] | undefined;
-    let overviewDiagramPlan: DiagramPlan | undefined;
-    for (const place of diagramPlaces) {
-      const ready = diagramRun?.ready.get(place.placeId) ?? [];
-      const drawable = diagramsMode === 'on-request' ? place.intents : (diagramRun?.skipped.get(place.placeId) ?? []);
-      const dropped = diagramRun?.dropped.get(place.placeId) ?? [];
-      const planned: DiagramPlan | undefined = drawable.length
-        ? { intents: place.intents, context: place.context, ...(dropped.length ? { dropped } : {}) }
-        : undefined;
-      if (place.placeId === 'overview') {
-        if (ready.length) overviewDiagrams = orderDiagrams(ready);
-        overviewDiagramPlan = planned;
-        continue;
-      }
-      const slide = resolvedSlides.find((s) => s.id === place.placeId);
-      if (!slide) continue;
-      if (ready.length) slide.diagrams = orderDiagrams(ready);
-      if (planned) slide.diagramPlan = planned;
-    }
-    // Every new section saves its diagrams, even none: an empty list never falls back to an older field.
-    for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) slide.diagrams ??= [];
+    const { overviewDiagrams, overviewDiagramPlan } = placeDiagramResults({
+      slides: resolvedSlides,
+      places: diagramPlaces,
+      run: diagramRun,
+      mode: diagramsMode,
+      // Only sections written by the planned path save diagrams; single-shot sections keep their own fields.
+      written: prefs.parallelReview ? resolvedSlides.slice(update?.kept.length ?? 0).filter((slide) => slide.id !== 'other-changes') : [],
+    });
 
     // The notes run beside the sections. Once the text is done they get a short grace, then what is finished is
     // saved: notes never hold an explanation back for long.
@@ -4782,8 +4812,9 @@ async function startReview(request: GenerateReviewRequest): Promise<StartReviewR
 
   updateHistoryEntry(reviewId, {snapshot:reviewSnapshot, explanationOptions:options, noiseDefault:explanationDefaults(source).reduceNoise, styleDefault:styleDefault(explanationDefaults(source), explanationRepository(source))});
 
-  // Cancel any in-flight generation for this PR
+  // Cancel any in-flight generation for this PR, and Draws on the explanation this one replaces.
   cancelExistingGenerationForPr(request.prUrl);
+  abortDiagramDraws(request.previousReviewId);
 
   // Track and fire off background generation (no await)
   const abortController = new AbortController();

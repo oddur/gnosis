@@ -360,9 +360,13 @@ export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
     .replace(/\r\n?/g, '\n')
     .trim()
     .replace(/^```(?:mermaid)?\s*\n([\s\S]*?)\n?```$/i, '$1')
-    // Init and front-matter configuration: the renderer owns every setting.
-    .replace(/%%\{[\s\S]*?\}%%/g, '')
     .replace(/^---\n[\s\S]*?\n---\n/, '');
+  // Init directives: the renderer owns every setting. Removed until none is left, since removing one can join the
+  // pieces around it into another ("%%%%{a}%%{init:…}%%"). Whatever survives is rejected (mermaidHazards).
+  for (let previous = ''; previous !== source; ) {
+    previous = source;
+    source = source.replace(/%%\{[\s\S]*?\}%%/g, '');
+  }
   const lines: string[] = [];
   for (const rawLine of source.split('\n')) {
     let line = rawLine.replace(/\s+$/, '');
@@ -388,11 +392,31 @@ export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
 
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
+/**
+ * Syntax that can configure the renderer or make it fetch: init directives, front matter, node data (`@{ img: … }`),
+ * sequence `link`/`links`/`properties`/`details` lines, CSS `url(…)`, script URLs and styling lines. The renderer
+ * never draws a source with any of them (lib/mermaid.ts), and a saved or imported diagram with one is not shown
+ * (lib/explanation-diagrams.ts). Each entry names the problem, for a fix call.
+ */
+export function mermaidHazards(source: string): string[] {
+  const hazards: string[] = [];
+  if (/%%\{|\}%%/.test(source)) hazards.push('Remove every %%{ … }%% directive.');
+  if (/@\{/.test(source)) hazards.push('Remove node data (@{ … }).');
+  if (/^\s*---/m.test(source)) hazards.push('Remove front matter (--- lines).');
+  if (/^\s*(?:links?|properties|details)\b/m.test(source)) hazards.push('Remove link, links, properties and details lines.');
+  if (/^\s*(?:style|classDef|linkStyle|click|callback)\b/m.test(source)) hazards.push('Remove style, classDef, linkStyle and click lines.');
+  if (/url\s*\(/i.test(source)) hazards.push('Remove url(…).');
+  if (/\b(?:https?|ftp|file|javascript):|\bdata:[\w.+-]+\//i.test(source)) hazards.push('Remove URLs from labels.');
+  if (/<\s*(?:img|image|script|iframe|object|embed|a|link|style)\b/i.test(source)) hazards.push('Remove HTML other than <br/>.');
+  return hazards;
+}
+
 /** The free checks for a kept source: header, limits, label lengths, band notes. Mermaid's parser runs separately. */
 export function lintMermaid(source: string, kind: MermaidKind): { outline: MermaidOutline; issues: string[] } {
   const issues: string[] = [];
   const first = source.split('\n').find((line) => line.trim())?.trim() ?? '';
   if (source.length > MERMAID_LIMITS.source) issues.push(`Source too long (${source.length} characters, limit ${MERMAID_LIMITS.source}).`);
+  issues.push(...mermaidHazards(source));
   const outline = outlineMermaid(source, kind);
   if (outline.kind === 'sequence') {
     if (!/^sequenceDiagram\b/.test(first)) issues.push('A sequence diagram must start with "sequenceDiagram".');
@@ -411,10 +435,12 @@ export function lintMermaid(source: string, kind: MermaidKind): { outline: Merma
       if (m.text.length > MERMAID_LIMITS.message) issues.push(`Message text too long: "${m.text.slice(0, 50)}…".`);
     }
     for (const n of outline.notes) if (n.length > MERMAID_LIMITS.note) issues.push(`Note too long: "${n.slice(0, 50)}…".`);
-    // Every band says what it marks, so colour is never the only signal.
-    const bands = source.split('\n').filter((line) => /^\s*rect\b/.test(line)).length;
-    const marked = new Set(outline.messages.filter((m) => m.band).map((m) => m.band));
-    if (bands && !marked.size)
+    // Every band says what it marks, so colour is never the only signal: its first line is the note. A sequence
+    // here explains a change, so it has at least one band, as an architecture diagram has a changed node.
+    const lines = source.split('\n').map((line) => line.trim()).filter(Boolean);
+    const bands = lines.flatMap((line, index) => (/^rect\b/.test(line) ? [lines[index + 1] ?? ''] : []));
+    if (!bands.length) issues.push('Mark the new or changed messages with a rect band that starts with "Note over A,B: new" (or "changed").');
+    if (bands.some((first) => !/^note\s+over\s+[^:]+:\s*(?:new|changed)\b/i.test(first)))
       issues.push('Each rect band must start with a note "new" or "changed" (Note over A,B: new …).');
     if (/^\s*box\b/m.test(source)) issues.push('Do not use box groups; use participant order instead.');
   } else {

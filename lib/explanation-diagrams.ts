@@ -1,5 +1,5 @@
 import { normalizeSvgIllustration, type SvgIllustration } from './svg-illustration';
-import { checkMermaid, mermaidOutlineText, outlineMermaid, type MermaidKind } from './mermaid-diagram';
+import { checkMermaid, mermaidHazards, mermaidOutlineText, outlineMermaid, sanitizeMermaid, type MermaidKind } from './mermaid-diagram';
 import type { DiagramPlan, ReviewGuide } from './types';
 
 /**
@@ -216,7 +216,11 @@ export function normalizeExplanationDiagram(value: unknown): ExplanationDiagram 
   const links = linkList(value.links);
   if (typeof value.mermaid === 'string' && value.mermaid.trim() && value.kind !== 'illustration') {
     if (value.mermaid.length > 12000) return null;
-    return { ...base, mermaid: value.mermaid, ...(links.length ? { links } : {}) };
+    // Saved and imported explanations can carry anything: kept as drawing allows, and never shown when it could
+    // configure the renderer or make it fetch (lib/mermaid-diagram.ts mermaidHazards).
+    const mermaid = sanitizeMermaid(value.mermaid, value.kind === 'sequence' ? 'sequence' : 'architecture');
+    if (mermaidHazards(mermaid).length) return null;
+    return { ...base, mermaid, ...(links.length ? { links } : {}) };
   }
   const svg = normalizeSvgIllustration(value.svgIllustration);
   if (svg) return { ...base, svgIllustration: svg, ...(links.length ? { links } : {}) };
@@ -262,7 +266,7 @@ export function readExplanationDiagrams(place: {
       },
     ];
   const chart = typeof place.mermaidDiagram === 'string' ? place.mermaidDiagram.trim() : '';
-  if (chart)
+  if (chart && !mermaidHazards(chart).length)
     return [
       {
         id: `${place.id ?? 'section'}-saved`,
@@ -350,12 +354,21 @@ export function draftDiagram(
 
 /** A place's planned diagrams that can still be drawn: not drawn yet, not dropped, with the code to draw from. */
 export function drawableIntents(plan: DiagramPlan | undefined, drawn: readonly { id: string }[]): DiagramIntent[] {
-  if (!plan?.context) return [];
+  if (!plan?.context && !plan?.canDraw) return [];
   const dropped = new Set([...(plan.dropped ?? []), ...(plan.drawing ?? [])]);
   const done = new Set(drawn.map((d) => d.id));
   return (Array.isArray(plan.intents) ? plan.intents : [])
     .map((intent, index) => normalizeDiagramIntent(intent, `planned-${index + 1}`))
     .filter((intent): intent is DiagramIntent => !!intent && !dropped.has(intent.id) && !done.has(intent.id));
+}
+
+/** The explanation as the reader gets it: each plan says it can draw, without the code (up to 60k characters a place). */
+export function withoutDrawContext(review: Pick<ReviewGuide, 'slides' | 'overviewDiagramPlan'>): void {
+  for (const plan of [review.overviewDiagramPlan, ...review.slides.map((slide) => slide.diagramPlan)]) {
+    if (!plan?.context) continue;
+    delete plan.context;
+    plan.canDraw = true;
+  }
 }
 
 /** Where a place keeps its diagrams in a saved explanation: the overview's fields, or a section's. */
@@ -408,6 +421,9 @@ export function applyDiagramOutcome(
   const place = placeFields(review, placeId);
   const plan = place?.plan();
   if (!place || !plan || outcome.status === 'skipped') return false;
+  // Only an intent the plan holds: a stale or forged id changes nothing.
+  if (!Array.isArray(plan.intents) || !plan.intents.some((intent) => intent.id === intentId)) return false;
+  if (outcome.diagram && outcome.diagram.id !== intentId) return false;
   const diagram = outcome.status === 'ready' ? outcome.diagram : undefined;
   if (diagram) place.setDiagrams(orderDiagrams([...place.diagrams().filter((d) => d.id !== diagram.id), diagram]));
   const dropped = outcome.status === 'dropped' ? [...new Set([...(plan.dropped ?? []), intentId])] : (plan.dropped ?? []);

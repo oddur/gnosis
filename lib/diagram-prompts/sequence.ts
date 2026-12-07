@@ -33,6 +33,7 @@ CHANGE MARKING (fixed convention, use it exactly)
 - Wrap each run of messages this change adds in one block: "rect rgb(0, 0, 0)" then, as its first line, "Note over <first participant>,<last participant>: new", the messages, then "end".
 - For messages that exist before the change but now behave differently, the note says "changed" instead, followed by at most 5 words saying how ("changed: retries twice").
 - Unchanged messages stay outside bands; keep only the ones the reader needs for context. The band colour you write is replaced by the host.
+- Every diagram has at least one band: it explains this change. Every band starts with its note.
 
 HARD LIMITS
 - ${MERMAID_LIMITS.sequence.participants} participants at most, ${MERMAID_LIMITS.sequence.messages} messages at most. A participant label fits in ${MERMAID_LIMITS.labelLine} characters, a message in ${MERMAID_LIMITS.message}, a note in ${MERMAID_LIMITS.note}.

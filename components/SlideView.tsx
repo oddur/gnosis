@@ -51,7 +51,7 @@ import { OPEN_FILE_LIST_LIMIT, commonDirectory, fileListSummary, pathUnder } fro
 import { FilePathLink } from '@/components/FilePathLink';
 import { Markdown } from '@/components/Markdown';
 import { D2Diagram } from '@/components/D2Diagram';
-import { readExplanationDiagrams, orderDiagrams, type DiagramLink } from '@/lib/explanation-diagrams';
+import { readExplanationDiagrams, type DiagramLink } from '@/lib/explanation-diagrams';
 import { singleSection } from '@/lib/explanation-shape';
 import { CODE_THEMES, slideTypeConfig, safeConfigLookup } from '@/lib/constants';
 import {
@@ -787,10 +787,15 @@ function SlideViewContent({
   );
   // The section's diagrams (lib/explanation-diagrams.ts): its own, or one mapped from an older saved diagram. A
   // single-section explanation has no overview, so the overview's diagrams join its stack, architecture first.
-  const sectionDiagrams = useMemo(() => {
-    const own = readExplanationDiagrams(slide);
-    const overview = review && singleSection(review) ? readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }) : [];
-    return orderDiagrams([...overview, ...own]).slice(0, 3);
+  const diagramPlaces = useMemo(() => {
+    const own = { placeId: slide.id, diagrams: readExplanationDiagrams(slide), plan: slide.diagramPlan };
+    if (!review || !singleSection(review)) return [own];
+    const overview = {
+      placeId: 'overview',
+      diagrams: readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }),
+      plan: review.overviewDiagramPlan,
+    };
+    return [overview, own];
   }, [slide, review]);
   const showDiagramCode = useCallback(
     (link: DiagramLink) => handleCheckClick({ filePath: link.filePath, startLine: link.startLine, text: '' }),
@@ -810,11 +815,9 @@ function SlideViewContent({
         : undefined,
     [onOpenChangesFile, review, prUrl]
   );
-  const diagramStack = (sectionDiagrams.length > 0 || !!slide.diagramPlan) && (
+  const diagramStack = diagramPlaces.some((place) => place.diagrams.length > 0 || !!place.plan) && (
     <DiagramStack
-      placeId={slide.id}
-      diagrams={sectionDiagrams}
-      plan={slide.diagramPlan}
+      places={diagramPlaces}
       reviewId={review?.draft ? undefined : review?.reviewId}
       variant="section"
       canShowCode={canShowDiagramCode}
