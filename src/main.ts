@@ -85,6 +85,11 @@ import { createChatRuns, waitForChatContext } from './chat-runs';
 import { readPrChecks, readCurrentPrChecks, readPrChecksBatch, readCheckDetails, cachedCheckDetails, withCachedCheckDetails, readCheckLog, prefetchCheckLog, failingRunJobs, rerunChecks, savedPrChecks } from './pr-checks-service';
 import { checkGroup, prChecksCacheKey, type CheckTarget, type CheckSelection, type ChecksOptions } from '../lib/pr-checks';
 import { createMarkdownReviewService } from './markdown-review-service';
+import { createPgSchemaWorker, createSchemaDiffService, type SchemaModel } from './schema-diff-service';
+import { createExtractionCache } from './schema-extraction-cache';
+import { schemaSourcesFor } from './schema-sources';
+import { extractWithModel } from '../lib/schema-dialects/model';
+import { isMigrationPath, readSchemaReportRequest, schemaReportText, type SchemaReport } from '../lib/schema-diff';
 import type { MarkdownReviewRequest } from '../lib/markdown-review';
 import { fileClassifications, onClassificationUpdate } from './file-classification-service';
 import { createFileFilterState, type FileFilterAction } from './file-filter-state';
@@ -1294,6 +1299,7 @@ function stopBackgroundWork() {
     { name: 'conflict check worker', stop: () => conflictChecks.dispose() },
     { name: 'chat context worker', stop: () => chatContextWorker.dispose() },
     { name: 'Markdown preview worker', stop: () => markdownReview.dispose() },
+    { name: 'schema worker', stop: () => pgSchemaWorker.dispose() },
     { name: 'child processes', stop: () => childProcesses.stop(), kill: () => childProcesses.kill() },
   ]);
   return stoppingBackgroundWork;
@@ -3407,6 +3413,8 @@ async function runBackgroundGeneration(
     const normalFiles = allChangedFiles.filter((file) => !excludedPaths.has(file.filename));
     const changedFiles = normalFiles;
     if (!normalFiles.length) throw new Error('No files are included. Change the explanation file filters and try again.');
+    // The schema diff of the PR's migrations, for the writers (src/schema-diff-service.ts): read meanwhile, never fatal.
+    const schemaWork = explanationSchema(prUrl, prData, normalFiles, { provider, model, effort }, signal);
     // Local work (item 7): files left out for privacy are never read, not even as context, and the prompt does not name them.
     const withheld = new Set(excluded.filter((file) => file.privacy).map((file) => file.path));
     const worktree = source instanceof WorktreeDiffSource ? source : undefined;
@@ -3770,6 +3778,13 @@ async function runBackgroundGeneration(
         diagramsMode === 'automatic'
           ? (plannedPlaces[idx + 1]?.diagrams ?? []).map((d) => ({ kind: d.kind, title: d.title, takeaway: d.takeaway }))
           : [];
+      // A section with migrations tells its writer what they do to the schema, as code read it.
+      const schemaReports = await schemaWork;
+      const schemaFor = (hunkIds: readonly string[]) => {
+        const files = new Set(hunkIds.map((id) => hunkMap.get(id)?.filePath));
+        const reports = schemaReports?.files.filter((file) => files.has(file.path)) ?? [];
+        return reports.length ? schemaReportText(reports) || undefined : undefined;
+      };
       // Each topic's context, built once: its writer and its diagram calls read the same code (#399).
       const topicContexts = sortedTopics.map((topic, idx) => {
         // With Focused sections the writer gets its owned units, the units other sections show as read-only
@@ -3788,6 +3803,7 @@ async function runBackgroundGeneration(
           outlines,
           affectedSymbols,
           sectionDiagrams(idx),
+          schemaFor(topicHunkIds),
         );
       });
       const topicHunks = sortedTopics.map((topic, idx) =>
@@ -6821,6 +6837,67 @@ const inspectionPrefetchGuard = (mode: { background?: boolean; predicted?: strin
 };
 ipcMain.handle('commit-comparison', (_event, selection: CommitSelection, raw: unknown = false) => { const mode = inspectionMode(raw); return inspectionPriority(mode, async () => { const client = changesClient(); return classifySnapshot(client, await prCommits.comparison(client, selection, inspectionPrefetchGuard(mode))); }); });
 const markdownReview = createMarkdownReviewService(path.join(__dirname, 'markdown-review-worker.js'));
+// The schema diff for migrations (src/schema-diff-service.ts): Postgres's parser in a worker, and for other databases a
+// model whose answer code verifies. The parser's WebAssembly ships in Resources (forge.config.ts).
+const pgSchemaWorker = createPgSchemaWorker(path.join(__dirname, 'pg-schema-worker.js'), () =>
+  app.isPackaged ? path.join(process.resourcesPath, 'libpg-query.wasm') : path.join(app.getAppPath(), 'node_modules/libpg-query/wasm/libpg-query.wasm'));
+const schemaDiff = createSchemaDiffService({
+  analyzer: pgSchemaWorker,
+  cache: createExtractionCache(path.join(app.getPath('userData'), 'schema-extractions')),
+  onModelRead: (stats, request) => {
+    const id = `schema:${crypto.randomUUID()}`;
+    const files = `${stats.files} ${stats.files === 1 ? 'file' : 'files'}`;
+    activities.start({ id, kind: 'schema', title: `Read schema changes · ${files} · ${stats.calls} model ${stats.calls === 1 ? 'call' : 'calls'} (${stats.cached} cached)`, detail: request.url }, {});
+    activities.finish(id, 'completed', `${files} read`);
+  },
+});
+/** The model reader for databases Postgres's parser cannot read: the explanation's model, or the one in Settings. */
+function schemaModel(choice?: { provider: Provider; model: ModelId; effort?: Effort }): SchemaModel {
+  const pick = () => {
+    if (choice) return choice;
+    const preferences = loadPreferences();
+    return { provider: preferences.provider, model: preferences.model, effort: preferences.effort };
+  };
+  return {
+    problem: () => (workbench.providerPause(pick().provider) ? 'paused' : undefined),
+    identity: () => `${pick().provider}:${pick().model}`,
+    label: () => {
+      const { provider, model } = pick();
+      const models = PROVIDERS[provider === 'codex' ? 'codex' : 'claude'].models as readonly { id: string; label: string }[];
+      return models.find((m) => m.id === model)?.label ?? providerName(provider);
+    },
+    extract: (file, text, signal) => {
+      const { provider, model, effort } = pick();
+      return extractWithModel(file, text, { generate: (options) => getProvider(provider).generate(options), model, effort, signal }).catch((error: unknown) => {
+        const pause = providerPause(provider, error, Date.now());
+        if (pause) workbench.noteProviderPause(pause);
+        throw error;
+      });
+    },
+  };
+}
+ipcMain.handle('schema-report', (_event, raw: unknown) => {
+  const request = readSchemaReportRequest(raw);
+  return withGitHubPriority('foreground', () => schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(), allowModel: request.allowModel === true }), { automatic: false });
+});
+/** The schema diff of an explanation's migrations, for its writers: undefined without any, on failure, or after 90 s. */
+function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile[], choice: { provider: Provider; model: ModelId; effort?: Effort }, signal: AbortSignal): Promise<SchemaReport | undefined> {
+  const migrations = files.filter((file) => isMigrationPath(file.filename) || (!!file.previous_filename && isMigrationPath(file.previous_filename)));
+  if (!migrations.length || !(prUrl.startsWith('local:') || /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(prUrl))) return Promise.resolve(undefined);
+  const request = readSchemaReportRequest({
+    url: prUrl, baseRepo: prData.baseRepo, headRepo: prData.headRepo, baseSha: prData.baseSha, headSha: prData.headSha,
+    files: migrations.map((file) => ({ path: file.filename, ...(file.previous_filename ? { previousPath: file.previous_filename } : {}), status: file.status })),
+  });
+  const work = schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(choice), allowModel: true, signal }).catch((error: unknown) => {
+    if (!signal.aborted) console.warn('[schema] The explanation has no schema diff:', error instanceof Error ? error.message : error);
+    return undefined;
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), 90_000);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {
   if (isWorktreeUrl(request.url)) return localChanges.file({ ...request, afterOnly: false });

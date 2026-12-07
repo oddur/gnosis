@@ -76,6 +76,7 @@ export const OS_AGNOSTIC_SUITES = [
   // Its heap-MB budgets are report-only and its leak gate has a margin for the macOS runner's GC (#388); the rest is
   // structural. It still runs on macOS and Windows on main.
   'renderer-heap',
+  'schema-diff',
   'sidebar',
   'response-filter',
   'feedback-inline',

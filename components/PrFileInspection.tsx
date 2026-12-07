@@ -7,6 +7,9 @@ import { isMarkdownFile, type MarkdownReview, type MarkdownLocation } from '../l
 import { useMarkdownView } from '../lib/use-markdown-view';
 import { peekMarkdownReview, prepareMarkdownReview } from '../lib/markdown-review-cache';
 import { MarkdownReviewPreview } from './MarkdownReviewPreview';
+import { SchemaDiffCards } from './SchemaDiffCards';
+import { isMigrationPath, type SchemaReportRequest } from '../lib/schema-diff';
+import { readSchemaWithModel, useSchemaReport, useSchemaView } from '../lib/schema-report-cache';
 import { CommitBadge } from './EntityBadge';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { File } from '@pierre/diffs/react';
@@ -329,6 +332,38 @@ export function PrFileInspection({
   const renderedMarkdown =
     peekMarkdownReview(markdownKey) ?? (markdownResult?.key === markdownKey ? markdownResult.value : undefined);
   const showingPreview = wantsPreview && !!renderedMarkdown;
+  // A Postgres migration (lib/schema-diff.ts): Diff | Schema, with the same cards as the Explanation's.
+  const migration = isMigrationPath(entry.file.path) && !compactMove;
+  const [schemaView, setSchemaView] = useSchemaView();
+  const [schemaAttempt, setSchemaAttempt] = useState(0);
+  const schemaRequest = useMemo<SchemaReportRequest | undefined>(
+    () =>
+      migration
+        ? {
+            url: entry.snapshot.url,
+            baseRepo: entry.snapshot.metadata.baseRepo,
+            headRepo: entry.snapshot.metadata.headRepo,
+            baseSha: entry.snapshot.comparisonBase,
+            headSha: entry.snapshot.metadata.headSha,
+            files: entry.snapshot.files
+              .filter((file) => isMigrationPath(file.path))
+              .map((file) => ({ path: file.path, ...(file.previousPath ? { previousPath: file.previousPath } : {}), status: file.status })),
+          }
+        : undefined,
+    [migration, entry.snapshot]
+  );
+  const schemaState = useSchemaReport(migration && !collapsed ? schemaRequest : undefined, schemaAttempt);
+  const schemaReport =
+    schemaState?.status === 'ready' ? schemaState.report.files.find((file) => file.path === entry.file.path) : undefined;
+  // Another or an unclear dialect: the raw diff stays, under one quiet line.
+  const schemaUnsupported = schemaReport?.unsupported;
+  const wantsSchema = migration && !schemaUnsupported && schemaView === 'schema' && sourceOverride !== activeKey;
+  const showingSchema = wantsSchema && !!schemaReport;
+  function chooseSchemaMode(mode: 'diff' | 'schema') {
+    setSourceOverride(undefined);
+    setRange(null);
+    setSchemaView(mode);
+  }
   const [lfsDownload, setLfsDownload] = useState<{ key: string; busy: boolean; error?: string }>();
   const lfsSides = contents ? [contents.before, contents.after].filter((side) => side.kind === 'lfs') : [];
   async function downloadLfs() {
@@ -1027,6 +1062,26 @@ export function PrFileInspection({
               Show file
             </Button>
           )}
+          {migration && !schemaUnsupported && (
+            <div className="markdown-view-switch schema-view-switch" role="group" aria-label="Migration view">
+              <Button
+                variant={!wantsSchema ? 'secondary' : 'ghost'}
+                size="sm"
+                aria-pressed={!wantsSchema}
+                onClick={() => chooseSchemaMode('diff')}
+              >
+                Diff
+              </Button>
+              <Button
+                variant={wantsSchema ? 'secondary' : 'ghost'}
+                size="sm"
+                aria-pressed={wantsSchema}
+                onClick={() => chooseSchemaMode('schema')}
+              >
+                Schema
+              </Button>
+            </div>
+          )}
           {markdown && !compactMove && (
             <div className="markdown-view-switch" role="group" aria-label="Markdown view">
               <Button
@@ -1069,7 +1124,7 @@ export function PrFileInspection({
               <span className="changes-file-action-label">Viewed & next</span>
             </Button>
           )}
-          {!commit && !local && !showingPreview && !compactMove && (
+          {!commit && !local && !showingPreview && !showingSchema && !compactMove && (
             <Button
               variant="ghost"
               size="sm"
@@ -1080,7 +1135,7 @@ export function PrFileInspection({
               <MessageSquare size={14} /> <span className="changes-file-action-label">Comment</span>
             </Button>
           )}
-          {!commit && !combined && !local && !showingPreview && !compactMove && (
+          {!commit && !combined && !local && !showingPreview && !showingSchema && !compactMove && (
             <Button
               variant="ghost"
               size="sm"
@@ -1209,6 +1264,38 @@ export function PrFileInspection({
               <button onClick={() => openMarkdownSource()}>Use source</button>
             </div>
           )}
+          {schemaUnsupported && (
+            <p className="markdown-preview-status schema-unsupported-status">
+              <span>{schemaUnsupported}</span>
+              {schemaReport.needsModel && schemaRequest && (
+                <button onClick={() => readSchemaWithModel(schemaRequest)}>Read schema changes</button>
+              )}
+            </p>
+          )}
+          {wantsSchema && !schemaReport && (
+            <div className="markdown-preview-status" role={schemaState?.status === 'error' ? 'alert' : 'status'}>
+              <span>
+                {schemaState?.status === 'error' ? (
+                  schemaState.message
+                ) : schemaState?.status === 'ready' ? (
+                  'No schema changes were read for this file.'
+                ) : (
+                  <LoadingIndicator announce={false}>Reading the schema… The diff remains available below.</LoadingIndicator>
+                )}
+              </span>
+              {schemaState?.status === 'error' && <button onClick={() => setSchemaAttempt((n) => n + 1)}>Retry</button>}
+              <button onClick={() => chooseSchemaMode('diff')}>Use diff</button>
+            </div>
+          )}
+          {wantsSchema && schemaReport && (
+            <div className="schema-file-view">
+              <SchemaDiffCards
+                report={schemaReport}
+                hideTitle
+                onJump={(line, side) => openMarkdownSource({ side, start: line, end: line })}
+              />
+            </div>
+          )}
           {showingPreview && (
             <MarkdownReviewPreview
               key={markdownKey}
@@ -1225,7 +1312,7 @@ export function PrFileInspection({
               }))}
             />
           )}
-          {!showingPreview && (
+          {!showingPreview && !showingSchema && (
             <EditorLineMenu target={editorTarget}>
             <DiffSymbolLinkContext.Provider value={diffSymbolLinks}>
             <div ref={code} className="changes-code">

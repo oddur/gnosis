@@ -8,6 +8,9 @@
  * plans) never grounds a name. Text the PR author wrote (the description, commit messages) grounds a name only in a
  * sentence that credits it to the author ("According to the description, …"): an author claim is never a fact.
  *
+ * The `<schema_diff>` block (lib/schema-diff.ts `schemaReportText`) is code material too: code derives it from the
+ * migrations' SQL, and it is not a prose tag, so its table and column names ground.
+ *
  * Step B adds research findings as another source (`findings`: each finding's cited lines, with their path); they are
  * code material like the diff.
  */

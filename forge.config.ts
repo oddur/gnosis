@@ -23,7 +23,12 @@ const config: ForgeConfig = {
     // credentials by bundle id: changing it would reset them for every user.
     appBundleId: 'com.electron.gnosis',
     icon: path.resolve(__dirname, 'Icon/macos/AppIcon'),
-    extraResource: [path.resolve(__dirname, 'Icon/tray'), path.resolve(__dirname, 'resources/mergiraf')],
+    extraResource: [
+      path.resolve(__dirname, 'Icon/tray'),
+      path.resolve(__dirname, 'resources/mergiraf'),
+      // Postgres's parser for the schema diff (src/pg-schema-worker.ts), read by path from Resources.
+      path.resolve(__dirname, 'node_modules/libpg-query/wasm/libpg-query.wasm'),
+    ],
     // macOS: CFBundleURLTypes for gnosis:// links (#309). Development builds use gnosis-dev:// and never register it here.
     protocols: [{ name: 'Gnosis', schemes: ['gnosis'] }],
     ...(process.env.APPLE_TEAM_ID
@@ -73,6 +78,8 @@ const config: ForgeConfig = {
         { entry: 'src/conflict-check-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         // Tree-sitter definitions for chat's PR-wide context (src/chat-context-definitions.ts).
         { entry: 'src/chat-context-worker.ts', config: 'vite.main.config.ts', target: 'main' },
+        // The schema diff's Postgres reader (libpg-query), off the main thread (src/schema-diff-service.ts).
+        { entry: 'src/pg-schema-worker.ts', config: 'vite.main.config.ts', target: 'main' },
         { entry: 'src/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
         // The menu bar panel's own small preload (#308), none of the main window's API.
         { entry: 'src/menubar-preload.ts', config: 'vite.preload.config.ts', target: 'preload' },

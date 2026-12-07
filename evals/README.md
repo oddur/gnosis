@@ -7,6 +7,7 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Explanation diagrams | `npm run eval:diagrams-v2 -- --yes --runs 3 --parallel 3` | `tests/fixtures/diagram-eval/` (14) | `docs/diagram-evals.md` |
 | Explanation shapes | `npm run eval:shapes -- --yes` | `tests/fixtures/shape-eval.json` (63) | `docs/explanation-shapes.md` |
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
+| Schema model reader | `npm run eval:schema-model -- --yes` | `tests/fixtures/schema-model-eval/` (5) | below |
 
 All three make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
@@ -92,3 +93,11 @@ The gallery images are not committed (about 7 MB). Rerun to regenerate them.
    - for any scenario that changed, compare the `planned` intents and the shown diagrams' sources and judge notes with the baseline file.
 3. Shapes: diff the HIT, OK and MISS lines with `shapes/<date>/run*.txt`.
 4. When a change is accepted, add a dated folder here and a row to the history tables.
+
+## Schema model reader
+
+`npm run eval:schema-model` asks the schema diff's model reader (`lib/schema-dialects/model.ts`) to read five synthetic migrations: MySQL alters, a SQLite table rebuild, SQL Server with a conditional change, Postgres with a procedure that builds DDL at run time, and MySQL with a prepared statement. Code verifies each answer as the app does, and `scripts/schema-model-eval-lib.ts` scores the verified operations against the hand-written ones in `cases.json`, by operation, table and subject.
+
+**The metrics are verified-operation precision and recall.** Unverified operations are dropped before anything is shown, so the app shows 0 of them; the report counts them, and they lower recall. A conditional or dynamic statement is expected as one `uncertain` operation on its line, whatever tables it names.
+
+**Cost:** one call per case, 5 calls, each about 1.5k tokens in and up to 1.5k out: a few cents and a minute or two. No baseline has been recorded yet. The unit tests (`tests/schema-diff.test.ts`) check, with no model call, that every expected answer passes verification and scores 100% against itself.
