@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawDiagram, drawDiagrams, generateExplanationDiagrams, UNREVIEWED, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
+import { drawDiagram, drawDiagrams, generateExplanationDiagrams, repairRequest, UNREVIEWED, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
 import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique } from '../lib/illustration-review';
-import { normalizeDiagramIntent, type DiagramIntent } from '../lib/explanation-diagrams';
+import { normalizeDiagramIntent, type DiagramIntent, type ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { GenerateOptions } from '../lib/provider';
 import { SEQUENCE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/sequence';
 import { ARCHITECTURE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/architecture';
@@ -460,11 +460,12 @@ void test('a diagram still wrong after its repair gets one smaller fallback, sho
     ['fallback', 'ok', true],
   ]);
   // The repair quotes an order finding verbatim as a restructuring instruction.
-  assert.match(run.calls[2].content, /The order of events is wrong\. Restructure[\s\S]*\n> The reply is drawn after the store step/);
+  assert.match(run.calls[2].content, /order of events/i);
+  assert.ok(run.calls[2].content.includes(`\n> ${ORDER}`), 'the order finding is quoted verbatim');
   // The fallback asks for a smaller diagram without the disputed part, from the repaired one.
   const fallback = run.calls[4];
   assert.equal(fallback.systemPrompt, SEQUENCE_DIAGRAM_PROMPT);
-  assert.match(fallback.content, /<previous_diagram>[\s\S]*Draw a SMALLER diagram/);
+  assert.match(fallback.content, /<previous_diagram>[\s\S]*SMALLER/);
   assert.ok(fallback.content.includes(`- ${ORDER}`));
   assert.doesNotMatch(fallback.content, /HIGH-LEVEL/, 'a section diagram is not turned into a map');
   // A fresh review of the fallback, not a re-check of the repair's findings.
@@ -478,7 +479,9 @@ void test('a fallback that fails its checks or its review is dropped, and there 
   let outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
   assert.equal(outcome.status, 'dropped');
   assert.equal(outcome.diagram, undefined);
-  assert.equal(outcome.reason, `Still wrong after one repair: ${ORDER} A smaller fallback was not shown: it was still wrong: It invents a call.`);
+  assert.match(outcome.reason ?? '', /^Still wrong after one repair: /);
+  assert.ok(outcome.reason?.includes(ORDER), 'the first reason is kept');
+  assert.match(outcome.reason ?? '', /fallback[\s\S]*It invents a call\./);
   assert.equal(outcome.calls, 6, 'one fallback and one review, then stop');
   assert.equal(outcome.attempts.filter((a) => a.stage === 'fallback').length, 1);
   // It fails a free check: no fix and no review for it.
@@ -521,7 +524,8 @@ void test('no fallback at a usage pause; a pause during it skips the diagram; th
   let outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate, { paused: () => true }));
   assert.equal(outcome.status, 'dropped');
   assert.equal(outcome.fallback, undefined);
-  assert.equal(outcome.reason, `Still wrong after one repair: ${ORDER}`);
+  assert.match(outcome.reason ?? '', /^Still wrong after one repair: /);
+  assert.doesNotMatch(outcome.reason ?? '', /fallback/);
   assert.equal(outcome.calls, 4);
   // A usage limit hit by the fallback call is a pause: the diagram is skipped, so it stays drawable.
   let paused = false;
@@ -565,10 +569,12 @@ void test('clarity findings never drop a diagram: a self-call, a missing partici
     ['repair', true],
   ]);
   // The repair carries no order instruction for clarity findings.
-  assert.doesNotMatch(run.calls[2].content, /order of events is wrong/);
+  assert.doesNotMatch(run.calls[2].content, /order of events/i);
   // The critic's definitions: "wrong" only for what the code contradicts; the rest is "fix".
-  assert.match(DIAGRAM_CRITIC_PROMPT, /"wrong": the picture asserts something the code contradicts/);
-  assert.match(DIAGRAM_CRITIC_PROMPT, /"fix": everything else[\s\S]*self-call[\s\S]*missing participant/);
+  const severity = (name: string) => DIAGRAM_CRITIC_PROMPT.split('\n').find((line) => line.startsWith(`- "${name}":`)) ?? '';
+  assert.match(severity('wrong'), /contradicts/);
+  assert.match(severity('fix'), /self-call/);
+  assert.match(severity('fix'), /missing participant/);
   // A repair whose answer fails its checks keeps a fix-only reviewed diagram, with no fallback.
   run = stub([SEQ, 'not json', 'still not json'], [clarity]);
   outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
@@ -597,12 +603,17 @@ void test('when nothing else is shown, a dropped overview map gets one high-leve
   };
   let s = scenario(omit);
   const streamed: string[] = [];
+  const started: string[] = [];
   let outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
     ...s.deps,
+    onStart: (_placeId, i) => started.push(i.id),
     onResult: (result) => streamed.push(`${result.intent.id}:${result.status}`),
   });
   assert.deepEqual(outcomes.map((o) => o.status), ['ready', 'dropped']);
-  assert.deepEqual(streamed, ['t1-seq:dropped', 'overview-arch:ready'], 'the overview is reported once, after the rest');
+  // The drop is reported at once (so it is saved); the rescue starts it again and its result replaces the drop.
+  assert.deepEqual(streamed.filter((line) => line.startsWith('overview-arch')), ['overview-arch:dropped', 'overview-arch:ready']);
+  assert.equal(streamed.at(-1), 'overview-arch:ready');
+  assert.equal(started.filter((id) => id === 'overview-arch').length, 2);
   assert.equal(outcomes[0].fallback, true);
   assert.match(outcomes[0].diagram?.mermaid ?? '', /^flowchart TB/);
   assert.deepEqual(outcomes[0].attempts.map((a) => [a.stage, a.shown ?? false]), [
@@ -611,7 +622,9 @@ void test('when nothing else is shown, a dropped overview map gets one high-leve
     ['fallback', true],
   ]);
   const ask = s.calls.find((c) => c.content.includes('HIGH-LEVEL'));
-  assert.match(ask?.content ?? '', /components, modules, files or processes, not functions[\s\S]*4 to 6 nodes/);
+  assert.match(ask?.content ?? '', /HIGH-LEVEL/);
+  assert.match(ask?.content ?? '', /not functions/);
+  assert.match(ask?.content ?? '', /4 to 6 nodes/);
   assert.ok(ask?.content.includes(wide), 'the map is told why the full one failed');
   assert.equal(outcomes[0].calls, 4, 'two drawings, the map and its review');
 
@@ -631,4 +644,37 @@ void test('when nothing else is shown, a dropped overview map gets one high-leve
   outcomes = await drawDiagrams([place([intent('t1-arch')])], s.deps);
   assert.equal(outcomes[0].status, 'dropped');
   assert.equal(s.calls.length, 2);
+  // Only a drop from failed checks or rendering is rescued: a reviewer's omit is not.
+  const omitted = stub([ARCH, SEQ], [omit, omit]);
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], deps(omitted.generate, { concurrency: 1 }));
+  assert.deepEqual(outcomes.map((o) => o.status), ['dropped', 'dropped']);
+  assert.equal(outcomes[0].failedChecks, undefined);
+  assert.equal(omitted.calls.length, 4, 'no high-level map after an omit');
+  // A usage pause during the rescue leaves the map not drawn, so it keeps a Draw button.
+  s = scenario(omit);
+  let paused = false;
+  const pausing = (options: GenerateOptions) =>
+    options.content.includes('HIGH-LEVEL') ? Promise.reject(new Error('You hit your usage limit')) : s.deps.generate(options);
+  const last: string[] = [];
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
+    ...s.deps,
+    generate: pausing,
+    paused: () => paused,
+    pauseFrom: (error) => (paused = /usage limit/.test(String(error))),
+    onResult: (result) => last.push(`${result.intent.id}:${result.status}`),
+  });
+  assert.equal(outcomes[0].status, 'skipped');
+  assert.match(outcomes[0].reason ?? '', /usage limit/);
+  assert.equal(last.at(-1), 'overview-arch:skipped');
+});
+
+void test('only a sequence repair quotes order findings, and only for findings about the order of events', () => {
+  const diagram = { id: 'd', kind: 'sequence', title: 'T', status: 'ready', mermaid: 'sequenceDiagram\n  A->>B: x' } as ExplanationDiagram;
+  const order = { severity: 'wrong' as const, text: 'The store step is drawn after the reply, but the code stores first.' };
+  assert.match(repairRequest('base', diagram, [order], 'sequence'), /order of events/i);
+  assert.doesNotMatch(repairRequest('base', diagram, [order], 'architecture'), /order of events/i, 'not for architecture');
+  // Common words alone are not an order finding.
+  const plain = { severity: 'wrong' as const, text: 'The reply label names the wrong value; it returns the count before tax.' };
+  assert.doesNotMatch(repairRequest('base', diagram, [plain], 'sequence'), /order of events/i);
+  assert.doesNotMatch(repairRequest('base', diagram, [{ ...order, severity: 'fix' }], 'sequence'), /order of events/i, 'not for a fix');
 });

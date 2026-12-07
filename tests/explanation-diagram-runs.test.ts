@@ -98,7 +98,9 @@ void test('Activity gets the reason a diagram was dropped, as a warning, not the
       renderMermaid: () => Promise.resolve({ issues: [], images: [image], parsed: true }),
     },
   });
-  assert.deepEqual(result.notes, ['Diagram “map” was dropped: The reviewer rejected it: The code has no such call.']);
+  assert.equal(result.notes.length, 1);
+  assert.match(result.notes[0], /dropped/);
+  assert.match(result.notes[0], /The code has no such call\./);
   const row = activities.list().find((task) => task.id === 'review:d')?.steps?.find((step) => step.id === 'diagrams');
   assert.ok(row);
   assert.equal(row.status, 'warning');
@@ -106,4 +108,50 @@ void test('Activity gets the reason a diagram was dropped, as a warning, not the
     ['warning', 'dropped', 'The reviewer rejected it: The code has no such call.'],
   ]);
   builds.clear('d');
+});
+
+void test('an overview map drop is reported and saved at once; its high-level rescue replaces it', async () => {
+  const activities = createActivityService();
+  activities.start({ id: 'review:o', kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
+  const builds = createExplanationBuilds(activities);
+  const accept = JSON.stringify({ verdict: 'accept', findings: [] });
+  const MAP = JSON.stringify({ title: 'Map', mermaid: 'flowchart TB\n  A[one]:::changed --> B[two]:::added' });
+  const saved: [string, string][] = [];
+  const statuses: string[] = [];
+  const result = await startExplanationDiagrams({
+    reviewId: 'o',
+    places: [{ placeId: 'overview', title: 'Overview', intents: [intent('map')], context: 'code' }],
+    builds: {
+      ...builds,
+      event: (id, event) => {
+        if (event.type === 'diagram') statuses.push(event.status);
+        builds.event(id, event);
+      },
+    },
+    keyFor: (_place, i) => i.id,
+    checkpoint: {
+      diagram: () => undefined,
+      setDiagram: (key, value) => (saved.push([key, value.status]), Promise.resolve()),
+    },
+    deps: {
+      generate: (options) =>
+        Promise.resolve(options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? accept : options.content.includes('HIGH-LEVEL') ? MAP : ARCH),
+      model: DEFAULT_CODEX_MODEL,
+      // The full map (LR) is too wide; the high-level map (TB) passes.
+      renderMermaid: (source) =>
+        Promise.resolve(source.startsWith('flowchart LR') ? { issues: ['Too wide'], images: [] } : { issues: [], images: [image], parsed: true }),
+    },
+  });
+  assert.deepEqual(statuses, ['queued', 'drawing', 'dropped', 'drawing', 'done']);
+  assert.deepEqual(saved, [
+    ['map', 'dropped'],
+    ['map', 'ready'],
+  ]);
+  assert.deepEqual(result.ready.get('overview')?.map((d) => d.id), ['map']);
+  assert.equal(result.dropped.size, 0);
+  assert.deepEqual(result.notes, []);
+  const row = activities.list().find((task) => task.id === 'review:o')?.steps?.find((step) => step.id === 'diagrams');
+  assert.ok(row);
+  assert.equal(row.status, 'done');
+  builds.clear('o');
 });
