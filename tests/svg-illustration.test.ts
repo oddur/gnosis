@@ -49,6 +49,7 @@ void test('writer uses visual planning and retries browser feedback without impo
       );
     };
     const result = await generateSlide({
+      legacyIllustration: true,
       providerName: 'codex',
       model: DEFAULT_CODEX_MODEL,
       topicContext: 'Source supplied.',
@@ -72,6 +73,7 @@ void test('a second invalid illustration cannot break the surrounding explanatio
     provider.generate = () =>
       Promise.resolve(JSON.stringify({ narrative: 'Still readable.', svgIllustration: sample }));
     const result = await generateSlide({
+      legacyIllustration: true,
       providerName: 'codex',
       model: DEFAULT_CODEX_MODEL,
       topicContext: 'Source.',
@@ -183,6 +185,7 @@ void test('writer preserves prose when the rendered educational review omits the
           : JSON.stringify({ verdict: 'omit', findings: ['The prose is clearer than this redundant picture.'] })
       );
     const result = await generateSlide({
+      legacyIllustration: true,
       providerName: 'codex',
       model: DEFAULT_CODEX_MODEL,
       topicContext: 'Source.',
@@ -209,6 +212,7 @@ void test('a slide that needs no diagram does not incur rendering or critic call
       );
     };
     const result = await generateSlide({
+      legacyIllustration: true,
       providerName: 'codex',
       model: DEFAULT_CODEX_MODEL,
       topicContext: '-timeout = 10;\n+timeout = 30;',

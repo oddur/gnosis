@@ -1,0 +1,474 @@
+/**
+ * Model-written Mermaid for explanation diagrams (lib/explanation-diagrams.ts): what we keep of it, and the free checks
+ * it passes before a reviewer sees it. Mermaid's own parser runs where a DOM exists (the renderer, or the main
+ * process's offscreen window in src/diagram-render.ts); this module is pure, so it runs anywhere and in unit tests.
+ *
+ * The model only assigns roles. Every `style`, `classDef`, `linkStyle`, `click` and init directive it writes is
+ * stripped, and `rect` bands get one canonical colour that the renderer replaces with the theme's (lib/diagram-theme.ts).
+ */
+
+export type MermaidKind = 'sequence' | 'architecture';
+/** The architecture roles. The renderer owns how each looks (lib/diagram-theme.ts). */
+export const DIAGRAM_ROLES = ['changed', 'added', 'removed', 'context', 'external'] as const;
+export type DiagramRole = (typeof DIAGRAM_ROLES)[number];
+const isRole = (value: string): value is DiagramRole => (DIAGRAM_ROLES as readonly string[]).includes(value);
+
+/** Hard limits. The prompts state them; validation enforces them. */
+export const MERMAID_LIMITS = {
+  sequence: { participants: 7, messages: 16 },
+  architecture: { nodes: 12, subgraphs: 3, edges: 18 },
+  /** Characters on one line of a node or participant label. */
+  labelLine: 36,
+  /** Characters in a whole node label, all lines together. */
+  label: 72,
+  /** Words and characters in an edge label. */
+  edgeWords: 3,
+  edgeChars: 32,
+  /** Characters in a sequence message or note. */
+  message: 64,
+  note: 90,
+  /** Characters of source. */
+  source: 6000,
+} as const;
+
+/** The colour `rect` bands are saved with. The renderer swaps it for the theme's accent tint. */
+export const CANONICAL_BAND = 'rgba(52, 95, 193, 0.08)';
+
+export interface FlowNode {
+  id: string;
+  label: string;
+  role?: DiagramRole;
+  subgraph?: string;
+  /** The opening and closing brackets of the node's shape, as written. */
+  shape?: [string, string];
+}
+export interface FlowEdge {
+  from: string;
+  to: string;
+  label?: string;
+  dashed?: boolean;
+}
+export interface FlowSubgraph {
+  id: string;
+  label: string;
+}
+export interface SequenceMessage {
+  from: string;
+  to: string;
+  text: string;
+  /** Inside a `rect` band: new or changed, by the band's note. */
+  band?: 'new' | 'changed';
+  /** The enclosing `alt`/`opt`/`loop`/… block, as "alt: cache miss". */
+  block?: string;
+  reply?: boolean;
+}
+export interface FlowOutline {
+  kind: 'architecture';
+  direction: string;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  subgraphs: FlowSubgraph[];
+}
+export interface SequenceOutline {
+  kind: 'sequence';
+  participants: { id: string; label: string }[];
+  messages: SequenceMessage[];
+  notes: string[];
+  blocks: string[];
+}
+export type MermaidOutline = FlowOutline | SequenceOutline;
+
+export interface MermaidCheck {
+  /** The kept source: fences, styling and directives removed, bands in the canonical colour. */
+  source: string;
+  outline: MermaidOutline;
+  /** Problems a fix call is told about. Empty means it passed the free checks. */
+  issues: string[];
+}
+
+const SHAPES: [string, string][] = [
+  ['(((', ')))'],
+  ['([', '])'],
+  ['[[', ']]'],
+  ['[(', ')]'],
+  ['((', '))'],
+  ['{{', '}}'],
+  ['[/', '/]'],
+  ['[\\', '\\]'],
+  ['[/', '\\]'],
+  ['[\\', '/]'],
+  ['[', ']'],
+  ['(', ')'],
+  ['{', '}'],
+  ['>', ']'],
+];
+
+/** The visible text of a label: quotes removed, `<br/>` as a line break, other markup dropped. */
+export function labelText(raw: string): string {
+  let text = raw.trim();
+  if (/^".*"$/s.test(text)) text = text.slice(1, -1);
+  if (/^`.*`$/s.test(text)) text = text.slice(1, -1);
+  return text
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/[ \t]+/g, ' ')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+const ID = /^[A-Za-z0-9_][\w]*/;
+const EDGE = /^<?(?:-\.+-|-{2,}|={2,}|~~~)[>ox]?/;
+
+interface Token {
+  ids: string[];
+}
+
+/**
+ * One flowchart statement: nodes (with shapes, labels and roles) joined by edges. Lenient: what it cannot read is
+ * left to Mermaid's parser. Returns the nodes it defined and the edges between them.
+ */
+function readFlowStatement(line: string, nodes: Map<string, FlowNode>, edges: FlowEdge[], subgraph?: string) {
+  let i = 0;
+  const skip = () => {
+    while (i < line.length && /\s/.test(line[i])) i++;
+  };
+  const readNode = (): string | undefined => {
+    skip();
+    const id = ID.exec(line.slice(i))?.[0];
+    if (!id) return undefined;
+    i += id.length;
+    let label: string | undefined;
+    let shape: [string, string] | undefined;
+    for (const [open, close] of SHAPES) {
+      if (!line.startsWith(open, i)) continue;
+      const start = i + open.length;
+      // A quoted label may hold the closing sequence.
+      let end: number;
+      if (line[start] === '"') {
+        const quote = line.indexOf('"', start + 1);
+        end = quote < 0 ? -1 : line.indexOf(close, quote + 1);
+      } else end = line.indexOf(close, start);
+      if (end < 0) continue;
+      label = labelText(line.slice(start, end));
+      shape = [open, close];
+      i = end + close.length;
+      break;
+    }
+    let role: DiagramRole | undefined;
+    const roleMatch = /^:::([\w-]+)/.exec(line.slice(i));
+    if (roleMatch) {
+      if (isRole(roleMatch[1])) role = roleMatch[1];
+      i += roleMatch[0].length;
+    }
+    const existing = nodes.get(id);
+    if (existing) {
+      if (label !== undefined) existing.label = label;
+      if (shape) existing.shape = shape;
+      if (role) existing.role = role;
+      if (subgraph && !existing.subgraph && label !== undefined) existing.subgraph = subgraph;
+    } else
+      nodes.set(id, {
+        id,
+        label: label ?? id,
+        ...(role ? { role } : {}),
+        ...(subgraph ? { subgraph } : {}),
+        ...(shape ? { shape } : {}),
+      });
+    return id;
+  };
+  const readGroup = (): Token | undefined => {
+    const first = readNode();
+    if (!first) return undefined;
+    const ids = [first];
+    for (;;) {
+      skip();
+      if (line[i] !== '&') break;
+      i++;
+      const next = readNode();
+      if (!next) break;
+      ids.push(next);
+    }
+    return { ids };
+  };
+  let left = readGroup();
+  while (left) {
+    skip();
+    const op = EDGE.exec(line.slice(i))?.[0];
+    if (!op) break;
+    i += op.length;
+    let label: string | undefined;
+    const arrowless = !/[>ox]$/.test(op) && /^(?:--|==|-\.)$/.test(op);
+    if (arrowless) {
+      // `A -- text --> B`: the text runs to the closing operator.
+      const rest = line.slice(i);
+      const close = /\s(-{2,}>|={2,}>|\.+->|-{3,}|={3,}|\.-)\s*/.exec(rest);
+      if (!close) break;
+      label = labelText(rest.slice(0, close.index));
+      i += close.index + close[0].length;
+    } else {
+      skip();
+      if (line[i] === '|') {
+        const end = line.indexOf('|', i + 1);
+        if (end < 0) break;
+        label = labelText(line.slice(i + 1, end));
+        i = end + 1;
+      }
+    }
+    const right = readGroup();
+    if (!right) break;
+    for (const from of left.ids)
+      for (const to of right.ids)
+        edges.push({ from, to, ...(label ? { label } : {}), ...(op.includes('.') ? { dashed: true } : {}) });
+    left = right;
+  }
+}
+
+export function outlineFlowchart(source: string): FlowOutline {
+  const nodes = new Map<string, FlowNode>();
+  const edges: FlowEdge[] = [];
+  const subgraphs: FlowSubgraph[] = [];
+  const stack: string[] = [];
+  let direction = 'LR';
+  for (const raw of source.split('\n')) {
+    const line = raw.trim().replace(/;\s*$/, '');
+    if (!line || line.startsWith('%%')) continue;
+    const header = /^(?:flowchart|graph)\s*(TB|TD|BT|RL|LR)?\b/i.exec(line);
+    if (header) {
+      direction = (header[1] ?? 'TB').toUpperCase();
+      continue;
+    }
+    const sub = /^subgraph\s+(.+)$/.exec(line);
+    if (sub) {
+      const body = sub[1].trim();
+      const withLabel = /^([\w-]+)\s*\[(.*)\]$/.exec(body);
+      const id = withLabel ? withLabel[1] : /^[\w-]+$/.test(body) ? body : `subgraph${subgraphs.length + 1}`;
+      subgraphs.push({ id, label: labelText(withLabel ? withLabel[2] : body) });
+      stack.push(id);
+      continue;
+    }
+    if (line === 'end') {
+      stack.pop();
+      continue;
+    }
+    if (/^direction\s/.test(line)) continue;
+    const classLine = /^class\s+([\w,\s]+?)\s+([\w-]+)$/.exec(line);
+    if (classLine) {
+      if (isRole(classLine[2]))
+        for (const id of classLine[1].split(',').map((s) => s.trim())) {
+          const node = nodes.get(id);
+          if (node) node.role = classLine[2];
+        }
+      continue;
+    }
+    if (/^(?:style|classDef|linkStyle|click|accTitle|accDescr)\b/.test(line)) continue;
+    readFlowStatement(line, nodes, edges, stack.at(-1));
+  }
+  // A subgraph's id is not a node.
+  for (const sub of subgraphs) nodes.delete(sub.id);
+  return {
+    kind: 'architecture',
+    direction,
+    nodes: [...nodes.values()],
+    edges: edges.filter((edge) => nodes.has(edge.from) && nodes.has(edge.to)),
+    subgraphs,
+  };
+}
+
+const ARROW = /^(.+?)\s*(-->>|->>|-->|->|--x|-x|--\)|-\))([+-]?)\s*(.+?)\s*:\s*(.*)$/;
+
+export function outlineSequence(source: string): SequenceOutline {
+  const participants = new Map<string, { id: string; label: string }>();
+  const messages: SequenceMessage[] = [];
+  const notes: string[] = [];
+  const blocks: string[] = [];
+  const stack: { kind: string; label: string; band?: 'new' | 'changed' }[] = [];
+  const participant = (id: string) => {
+    if (!participants.has(id)) participants.set(id, { id, label: id });
+  };
+  for (const raw of source.split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('%%') || /^sequenceDiagram\b/.test(line)) continue;
+    const declared = /^(?:participant|actor)\s+(\S+?)(?:\s+as\s+(.+))?$/.exec(line);
+    if (declared) {
+      participants.set(declared[1], { id: declared[1], label: labelText(declared[2] ?? declared[1]) });
+      continue;
+    }
+    const block = /^(alt|else|opt|loop|par|and|critical|option|break|rect|box)\b\s*(.*)$/.exec(line);
+    if (block) {
+      if (block[1] === 'else' || block[1] === 'and' || block[1] === 'option') {
+        const top = stack.at(-1);
+        if (top) top.label = labelText(block[2]) || block[1];
+        if (top) blocks.push(`${block[1]}: ${top.label}`);
+        continue;
+      }
+      const label = block[1] === 'rect' ? '' : labelText(block[2]);
+      stack.push({ kind: block[1], label });
+      if (block[1] !== 'rect' && block[1] !== 'box') blocks.push(`${block[1]}${label ? `: ${label}` : ''}`);
+      continue;
+    }
+    if (line === 'end') {
+      stack.pop();
+      continue;
+    }
+    const note = /^note\s+(?:over|left of|right of)\s+([^:]+):\s*(.*)$/i.exec(line);
+    if (note) {
+      const text = labelText(note[2]);
+      notes.push(text);
+      const band = stack.at(-1);
+      if (band?.kind === 'rect' && !band.band) {
+        const mark = /^(new|changed)\b/i.exec(text)?.[1].toLowerCase();
+        if (mark === 'new' || mark === 'changed') band.band = mark;
+      }
+      continue;
+    }
+    const arrow = ARROW.exec(line);
+    if (arrow) {
+      const from = arrow[1].trim();
+      const to = arrow[4].trim().replace(/^[+-]/, '');
+      participant(from);
+      participant(to);
+      const rect = [...stack].reverse().find((entry) => entry.kind === 'rect');
+      const enclosing = [...stack].reverse().find((entry) => entry.kind !== 'rect' && entry.kind !== 'box');
+      messages.push({
+        from,
+        to,
+        text: labelText(arrow[5]),
+        ...(rect?.band ? { band: rect.band } : {}),
+        ...(enclosing ? { block: `${enclosing.kind}${enclosing.label ? `: ${enclosing.label}` : ''}` } : {}),
+        ...(arrow[2].startsWith('--') ? { reply: true } : {}),
+      });
+    }
+  }
+  return { kind: 'sequence', participants: [...participants.values()], messages, notes, blocks };
+}
+
+export const outlineMermaid = (source: string, kind: MermaidKind): MermaidOutline =>
+  kind === 'sequence' ? outlineSequence(source) : outlineFlowchart(source);
+
+/**
+ * The source we keep: fences, init directives, comments, styling (`style`, `classDef`, `linkStyle`), `click` lines and
+ * unknown roles removed; markup other than `<br/>` dropped from labels; every `rect` band in the canonical colour.
+ */
+export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
+  let source = raw
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .replace(/^```(?:mermaid)?\s*\n([\s\S]*?)\n?```$/i, '$1')
+    // Init and front-matter configuration: the renderer owns every setting.
+    .replace(/%%\{[\s\S]*?\}%%/g, '')
+    .replace(/^---\n[\s\S]*?\n---\n/, '');
+  const lines: string[] = [];
+  for (const rawLine of source.split('\n')) {
+    let line = rawLine.replace(/\s+$/, '');
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('%%')) continue;
+    if (/^(?:style|classDef|linkStyle|click|callback|themeVariables)\b/.test(trimmed)) continue;
+    if (kind === 'architecture') {
+      const classLine = /^class\s+[\w,\s]+?\s+([\w-]+)$/.exec(trimmed);
+      if (classLine && !isRole(classLine[1])) continue;
+      line = line.replace(/:::([\w-]+)/g, (match, role: string) => (isRole(role) ? match : ''));
+    } else {
+      // The band's colour is ours, whatever the model wrote.
+      if (/^rect\b/.test(trimmed)) line = line.replace(/rect\b.*$/, `rect ${CANONICAL_BAND}`);
+    }
+    // Inline styling the model may put in a label.
+    line = line.replace(/<(?!br\s*\/?>)\/?[a-z][^>]*>/gi, '');
+    lines.push(line);
+  }
+  source = lines.join('\n');
+  return source;
+}
+
+const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+
+/** The free checks for a kept source: header, limits, label lengths, band notes. Mermaid's parser runs separately. */
+export function lintMermaid(source: string, kind: MermaidKind): { outline: MermaidOutline; issues: string[] } {
+  const issues: string[] = [];
+  const first = source.split('\n').find((line) => line.trim())?.trim() ?? '';
+  if (source.length > MERMAID_LIMITS.source) issues.push(`Source too long (${source.length} characters, limit ${MERMAID_LIMITS.source}).`);
+  const outline = outlineMermaid(source, kind);
+  if (outline.kind === 'sequence') {
+    if (!/^sequenceDiagram\b/.test(first)) issues.push('A sequence diagram must start with "sequenceDiagram".');
+    const limits = MERMAID_LIMITS.sequence;
+    if (outline.participants.length < 2) issues.push('A sequence needs at least 2 participants.');
+    if (outline.participants.length > limits.participants)
+      issues.push(`Too many participants (${outline.participants.length}, limit ${limits.participants}). Keep the ones the takeaway needs.`);
+    if (!outline.messages.length) issues.push('A sequence needs at least one message.');
+    if (outline.messages.length > limits.messages)
+      issues.push(`Too many messages (${outline.messages.length}, limit ${limits.messages}). Omit what does not serve the takeaway.`);
+    for (const p of outline.participants)
+      for (const line of p.label.split('\n'))
+        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Participant label too long: "${line.slice(0, 50)}".`);
+    for (const m of outline.messages) {
+      if (!m.text) issues.push(`Message ${m.from} → ${m.to} has no text.`);
+      if (m.text.length > MERMAID_LIMITS.message) issues.push(`Message text too long: "${m.text.slice(0, 50)}…".`);
+    }
+    for (const n of outline.notes) if (n.length > MERMAID_LIMITS.note) issues.push(`Note too long: "${n.slice(0, 50)}…".`);
+    // Every band says what it marks, so colour is never the only signal.
+    const bands = source.split('\n').filter((line) => /^\s*rect\b/.test(line)).length;
+    const marked = new Set(outline.messages.filter((m) => m.band).map((m) => m.band));
+    if (bands && !marked.size)
+      issues.push('Each rect band must start with a note "new" or "changed" (Note over A,B: new …).');
+    if (/^\s*box\b/m.test(source)) issues.push('Do not use box groups; use participant order instead.');
+  } else {
+    if (!/^(?:flowchart|graph)\s+(?:LR|TB|TD|RL|BT)\b/.test(first))
+      issues.push('An architecture diagram must start with "flowchart LR" or "flowchart TB".');
+    const limits = MERMAID_LIMITS.architecture;
+    if (outline.nodes.length < 2) issues.push('An architecture diagram needs at least 2 nodes.');
+    if (outline.nodes.length > limits.nodes)
+      issues.push(`Too many nodes (${outline.nodes.length}, limit ${limits.nodes}). Keep the smallest connected slice.`);
+    if (outline.subgraphs.length > limits.subgraphs)
+      issues.push(`Too many subgraphs (${outline.subgraphs.length}, limit ${limits.subgraphs}).`);
+    if (outline.edges.length > limits.edges) issues.push(`Too many edges (${outline.edges.length}, limit ${limits.edges}).`);
+    for (const node of outline.nodes) {
+      if (node.label.length > MERMAID_LIMITS.label) issues.push(`Node label too long: "${node.label.slice(0, 50)}…".`);
+      for (const line of node.label.split('\n'))
+        if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: "${line.slice(0, 50)}".`);
+    }
+    for (const edge of outline.edges)
+      if (edge.label && (words(edge.label) > MERMAID_LIMITS.edgeWords || edge.label.length > MERMAID_LIMITS.edgeChars))
+        issues.push(`Edge label "${edge.label}" must be 1–3 words.`);
+    if (!outline.nodes.some((node) => node.role === 'changed' || node.role === 'added' || node.role === 'removed'))
+      issues.push('Mark the changed, added or removed nodes with :::changed, :::added or :::removed.');
+  }
+  return { outline, issues: [...new Set(issues)] };
+}
+
+/** Sanitize, then lint. */
+export function checkMermaid(raw: string, kind: MermaidKind): MermaidCheck {
+  const source = sanitizeMermaid(raw, kind);
+  const { outline, issues } = lintMermaid(source, kind);
+  return { source, outline, issues };
+}
+
+/** The diagram as text: nodes and edges, or the steps in order. For screen readers, chat and the reviewer. */
+export function mermaidOutlineText(outline: MermaidOutline): string {
+  if (outline.kind === 'sequence') {
+    const name = new Map(outline.participants.map((p) => [p.id, p.label.replace(/\n/g, ' ')]));
+    const lines = [`Participants: ${outline.participants.map((p) => name.get(p.id)).join(', ')}.`];
+    outline.messages.forEach((m, index) => {
+      const marks = [m.band, m.block].filter(Boolean).join(', ');
+      lines.push(
+        `${index + 1}. ${name.get(m.from) ?? m.from} ${m.reply ? 'replies to' : 'to'} ${name.get(m.to) ?? m.to}: ${m.text}${marks ? ` (${marks})` : ''}`
+      );
+    });
+    return lines.join('\n');
+  }
+  const label = new Map(outline.nodes.map((n) => [n.id, n.label.replace(/\n/g, ' — ')]));
+  const groups = new Map(outline.subgraphs.map((s) => [s.id, s.label]));
+  const lines = outline.nodes.map((node) => {
+    const parts = [node.role && node.role !== 'context' ? node.role : undefined, node.subgraph ? `in ${groups.get(node.subgraph) ?? node.subgraph}` : undefined].filter(Boolean);
+    return `- ${label.get(node.id)}${parts.length ? ` (${parts.join(', ')})` : ''}`;
+  });
+  const edges = outline.edges.map(
+    (edge) => `- ${label.get(edge.from)} → ${label.get(edge.to)}${edge.label ? `: ${edge.label}` : ''}`
+  );
+  return [`Components:`, ...lines, ...(edges.length ? ['Connections:', ...edges] : [])].join('\n');
+}

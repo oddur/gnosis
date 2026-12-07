@@ -1,0 +1,348 @@
+import { normalizeSvgIllustration, type SvgIllustration } from './svg-illustration';
+import { checkMermaid, mermaidOutlineText, outlineMermaid, type MermaidKind } from './mermaid-diagram';
+
+/**
+ * Explanation diagrams (docs/diagrams.md): the planner names where a diagram helps a reader build a mental model
+ * (`DiagramIntent`), one dedicated model call draws each, and the reader shows the ones that pass validation and
+ * review (`ExplanationDiagram`) above the code. Pure: the main process, the renderer and the eval share it.
+ */
+export const DIAGRAM_KINDS = ['sequence', 'architecture', 'illustration'] as const;
+export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
+export const DIAGRAM_NEEDS = ['motion', 'concrete-state', 'proportion', 'before-after', 'timeline', 'interactive'] as const;
+export type DiagramNeed = (typeof DIAGRAM_NEEDS)[number];
+
+export interface DiagramEvidence {
+  filePath: string;
+  startLine: number;
+}
+
+/** What the planner asks for: a diagram's question and takeaway, before it is drawn. */
+export interface DiagramIntent {
+  /** Unique in the explanation, e.g. "overview-arch", "t2-seq". */
+  id: string;
+  kind: DiagramKind;
+  /** A short title the writers and the reader see, e.g. "Who waits for the lock". */
+  title: string;
+  /** The reader's question it answers. */
+  question: string;
+  /** What the reader can explain or predict afterwards. */
+  takeaway: string;
+  /** Participants or components to include, named as in the source. At most 8. */
+  focus: string[];
+  /** Required for an illustration: what Mermaid cannot show. `interactive` makes an architecture an explorable map. */
+  needs?: DiagramNeed[];
+  /** Where it comes from, checked against the section's scope. */
+  evidence: DiagramEvidence[];
+}
+
+export interface DiagramLink {
+  /** A flowchart node id or a sequence participant id. */
+  node: string;
+  filePath: string;
+  startLine: number;
+}
+
+export interface ExplanationDiagram {
+  id: string;
+  kind: DiagramKind;
+  title: string;
+  question: string;
+  takeaway: string;
+  /** Sequence or architecture. */
+  mermaid?: string;
+  /** Illustration, or an architecture whose intent needs `interactive` (an explorable map). */
+  svgIllustration?: SvgIllustration;
+  /** Node or participant → source. */
+  links?: DiagramLink[];
+  status: 'ready' | 'failed';
+  /** Mapped from a saved `mermaidDiagram` or `svgIllustration` on read; never saved. */
+  legacy?: true;
+}
+
+/** Diagrams: Automatic, On request (Draw buttons for the planned intents), or Off. */
+export const DIAGRAM_MODES = [
+  { value: 'automatic', label: 'Automatic', description: 'Draw the diagrams the plan asks for while the sections are written.' },
+  { value: 'on-request', label: 'On request', description: 'Plan diagrams, and draw one when you choose Draw.' },
+  { value: 'off', label: 'Off', description: 'No diagrams.' },
+] as const;
+export type DiagramsMode = (typeof DIAGRAM_MODES)[number]['value'];
+export const normalizeDiagramsMode = (value: unknown): DiagramsMode =>
+  value === 'on-request' || value === 'off' ? value : 'automatic';
+
+/** At most one diagram of each kind in a place, two in a place, and about six in an explanation. */
+export const DIAGRAMS_PER_PLACE = 2;
+export const DIAGRAMS_PER_EXPLANATION = 6;
+export const FOCUS_LIMIT = 8;
+/** The order a place shows its diagrams in: architecture first. */
+export const KIND_ORDER: Record<DiagramKind, number> = { architecture: 0, sequence: 1, illustration: 2 };
+
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const text = (v: unknown, limit: number) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, limit) : '');
+const isKind = (v: unknown): v is DiagramKind => (DIAGRAM_KINDS as readonly unknown[]).includes(v);
+const isNeed = (v: unknown): v is DiagramNeed => (DIAGRAM_NEEDS as readonly unknown[]).includes(v);
+
+function evidenceList(value: unknown, limit = 8): DiagramEvidence[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: DiagramEvidence[] = [];
+  for (const item of value) {
+    if (!object(item)) continue;
+    const filePath = text(item.filePath, 500);
+    const startLine = Number(item.startLine);
+    if (!filePath || !Number.isSafeInteger(startLine) || startLine < 1) continue;
+    const key = `${filePath}:${startLine}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ filePath, startLine });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** An id the explanation can use: letters, digits and dashes. */
+const slug = (value: string) =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+
+/**
+ * One intent from the planner, or null. Fail closed: an illustration without a `needs` entry is dropped (SVG has to
+ * earn its place), and so is any intent without a question and takeaway.
+ */
+export function normalizeDiagramIntent(value: unknown, fallbackId: string): DiagramIntent | null {
+  if (!object(value) || !isKind(value.kind)) return null;
+  const question = text(value.question, 300);
+  const takeaway = text(value.takeaway, 400);
+  if (!question || !takeaway) return null;
+  const needs = Array.isArray(value.needs) ? [...new Set(value.needs.filter(isNeed))] : [];
+  if (value.kind === 'illustration' && !needs.length) return null;
+  const title = text(value.title, 80) || question.replace(/\?$/, '').slice(0, 80);
+  const focus = Array.isArray(value.focus)
+    ? [...new Set(value.focus.map((item) => text(item, 80)).filter(Boolean))].slice(0, FOCUS_LIMIT)
+    : [];
+  return {
+    id: slug(text(value.id, 60)) || fallbackId,
+    kind: value.kind,
+    title,
+    question,
+    takeaway,
+    focus,
+    ...(needs.length ? { needs } : {}),
+    evidence: evidenceList(value.evidence),
+  };
+}
+
+/** A place's intents: valid ones, one per kind, at most two, architecture first. */
+export function normalizeDiagramIntents(value: unknown, place: string): DiagramIntent[] {
+  if (!Array.isArray(value)) return [];
+  const out: DiagramIntent[] = [];
+  for (const [index, item] of value.entries()) {
+    const intent = normalizeDiagramIntent(item, `${place}-${index + 1}`);
+    if (!intent || out.some((other) => other.kind === intent.kind)) continue;
+    out.push(intent);
+  }
+  return out.sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]).slice(0, DIAGRAMS_PER_PLACE);
+}
+
+/**
+ * The plan's intents with the explanation-wide caps: unique ids, and at most DIAGRAMS_PER_EXPLANATION, kept in reading
+ * order (overview first). A later architecture map over the same focus as an earlier one is dropped: a component map
+ * belongs once.
+ */
+export function capDiagramIntents<T extends { diagrams: DiagramIntent[] }>(places: T[]): T[] {
+  const ids = new Set<string>();
+  const maps: string[][] = [];
+  let total = 0;
+  return places.map((place, placeIndex) => {
+    const kept: DiagramIntent[] = [];
+    for (const intent of place.diagrams) {
+      if (total >= DIAGRAMS_PER_EXPLANATION) break;
+      if (intent.kind === 'architecture' && !intent.needs?.includes('interactive')) {
+        const focus = intent.focus.map((f) => f.toLowerCase());
+        // The same components again: most of this map was already drawn.
+        if (focus.length >= 2 && maps.some((other) => focus.filter((f) => other.includes(f)).length / focus.length >= 0.75)) continue;
+        maps.push(focus);
+      }
+      let id = intent.id;
+      for (let n = 2; ids.has(id); n++) id = `${intent.id}-${placeIndex}-${n}`;
+      ids.add(id);
+      kept.push(id === intent.id ? intent : { ...intent, id });
+      total++;
+    }
+    return { ...place, diagrams: kept };
+  });
+}
+
+/** Which prompt draws an intent: Mermaid for sequence and architecture, SVG for illustrations and explorable maps. */
+export function diagramFormat(intent: Pick<DiagramIntent, 'kind' | 'needs'>): 'mermaid' | 'svg' {
+  if (intent.kind === 'illustration') return 'svg';
+  if (intent.kind === 'architecture' && intent.needs?.includes('interactive')) return 'svg';
+  return 'mermaid';
+}
+
+function linkList(value: unknown): DiagramLink[] {
+  if (!Array.isArray(value)) return [];
+  const out: DiagramLink[] = [];
+  for (const item of value) {
+    if (!object(item)) continue;
+    const node = text(item.node, 80);
+    const [evidence] = evidenceList([item]);
+    if (!node || !evidence || out.some((link) => link.node === node)) continue;
+    out.push({ node, ...evidence });
+    if (out.length >= 24) break;
+  }
+  return out;
+}
+
+/** A saved diagram, or null. Never throws on malformed saved data. */
+export function normalizeExplanationDiagram(value: unknown): ExplanationDiagram | null {
+  if (!object(value) || !isKind(value.kind)) return null;
+  const id = text(value.id, 60);
+  const title = text(value.title, 120);
+  if (!id || !title) return null;
+  const status = value.status === 'failed' ? 'failed' : 'ready';
+  const base = {
+    id,
+    kind: value.kind,
+    title,
+    question: text(value.question, 300),
+    takeaway: text(value.takeaway, 400),
+    status,
+  } as const;
+  if (status === 'failed') return { ...base };
+  const links = linkList(value.links);
+  if (typeof value.mermaid === 'string' && value.mermaid.trim() && value.kind !== 'illustration') {
+    if (value.mermaid.length > 12000) return null;
+    return { ...base, mermaid: value.mermaid, ...(links.length ? { links } : {}) };
+  }
+  const svg = normalizeSvgIllustration(value.svgIllustration);
+  if (svg) return { ...base, svgIllustration: svg, ...(links.length ? { links } : {}) };
+  return null;
+}
+
+export const normalizeExplanationDiagrams = (value: unknown): ExplanationDiagram[] =>
+  Array.isArray(value)
+    ? value
+        .map(normalizeExplanationDiagram)
+        .filter((d): d is ExplanationDiagram => !!d)
+        .slice(0, 4)
+    : [];
+
+/** "sequenceDiagram" → sequence; any other saved chart reads as architecture. */
+export const legacyMermaidKind = (chart: string): MermaidKind =>
+  /^\s*(?:%%.*\n\s*)*sequenceDiagram\b/.test(chart) ? 'sequence' : 'architecture';
+
+/**
+ * A place's diagrams as the reader shows them: its `diagrams`, or one diagram mapped from an older explanation's
+ * `mermaidDiagram` or `svgIllustration`. The saved file is not rewritten.
+ */
+export function readExplanationDiagrams(place: {
+  id?: string;
+  title?: string;
+  diagrams?: unknown;
+  mermaidDiagram?: string | null;
+  svgIllustration?: SvgIllustration | null;
+}): ExplanationDiagram[] {
+  if (place.diagrams !== undefined) return normalizeExplanationDiagrams(place.diagrams).filter((d) => d.status === 'ready');
+  const svg = place.svgIllustration ? normalizeSvgIllustration(place.svgIllustration) : null;
+  if (svg)
+    return [
+      {
+        id: `${place.id ?? 'section'}-saved`,
+        kind: svg.exploration && ['architecture', 'component'].includes(svg.exploration.kind) ? 'architecture' : 'illustration',
+        title: svg.title,
+        question: svg.plan.question,
+        takeaway: svg.takeaway,
+        svgIllustration: svg,
+        status: 'ready',
+        legacy: true,
+      },
+    ];
+  const chart = typeof place.mermaidDiagram === 'string' ? place.mermaidDiagram.trim() : '';
+  if (chart)
+    return [
+      {
+        id: `${place.id ?? 'section'}-saved`,
+        kind: legacyMermaidKind(chart),
+        title: place.title ? `${place.title}` : 'Diagram',
+        question: '',
+        takeaway: '',
+        mermaid: chart,
+        status: 'ready',
+        legacy: true,
+      },
+    ];
+  return [];
+}
+
+/** The order the stack shows: architecture first, then sequence, then illustration. */
+export const orderDiagrams = <T extends { kind: DiagramKind }>(diagrams: readonly T[]): T[] =>
+  [...diagrams].sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
+
+/**
+ * The diagram as text: its title and takeaway, then the components and connections, the steps in order, or the
+ * illustration's frames. Screen readers, chat and the reviewer read this.
+ */
+export function diagramTextAlternative(diagram: ExplanationDiagram): string {
+  const head = [diagram.title, diagram.takeaway].filter(Boolean).join('. ');
+  let body = '';
+  if (diagram.mermaid) {
+    const kind: MermaidKind = diagram.kind === 'sequence' ? 'sequence' : 'architecture';
+    body = mermaidOutlineText(outlineMermaid(diagram.mermaid, kind));
+  } else if (diagram.svgIllustration) {
+    const svg = diagram.svgIllustration;
+    const lines: string[] = [];
+    if (svg.exploration) {
+      const names = new Map(svg.exploration.entities.map((e) => [e.id, e.label]));
+      lines.push('Components:', ...svg.exploration.entities.map((e) => `- ${e.label}${e.change === 'changed' ? ' (changed)' : ''}: ${e.summary}`));
+      if (svg.exploration.relationships.length)
+        lines.push(
+          'Connections:',
+          ...svg.exploration.relationships.map((r) => `- ${names.get(r.from) ?? r.from} → ${names.get(r.to) ?? r.to}: ${r.label}`)
+        );
+    }
+    for (const scenario of svg.scenarios) {
+      if (svg.scenarios.length > 1) lines.push(`${scenario.title}:`);
+      scenario.frames.forEach((frame, index) =>
+        lines.push(`${scenario.frames.length > 1 ? `${index + 1}. ` : ''}${frame.title}: ${frame.caption}`)
+      );
+    }
+    body = lines.join('\n');
+  }
+  return [head ? `${head}.`.replace(/\.\.$/, '.') : '', body].filter(Boolean).join('\n');
+}
+
+/** The diagrams a chat about a section can read: each one's text version. */
+export function diagramsChatText(diagrams: readonly ExplanationDiagram[]): string {
+  if (!diagrams.length) return '';
+  return `\n\nDiagrams shown beside this section (text versions):\n${diagrams
+    .map((d) => `[${d.kind}] ${diagramTextAlternative(d)}`)
+    .join('\n\n')}`;
+}
+
+/** A diagram the model drew, checked for shape: its Mermaid kept and linted, or its SVG normalized. */
+export function draftDiagram(
+  intent: DiagramIntent,
+  value: unknown
+): { diagram?: ExplanationDiagram; issues: string[] } {
+  if (!object(value)) return { issues: ['Return a JSON object.'] };
+  const title = text(value.title, 80) || intent.title;
+  const links = linkList(value.links);
+  const base = { id: intent.id, kind: intent.kind, title, question: intent.question, takeaway: intent.takeaway, status: 'ready' as const };
+  if (diagramFormat(intent) === 'mermaid') {
+    if (typeof value.mermaid !== 'string' || !value.mermaid.trim()) return { issues: ['"mermaid" must be the diagram source.'] };
+    const kind: MermaidKind = intent.kind === 'sequence' ? 'sequence' : 'architecture';
+    const checked = checkMermaid(value.mermaid, kind);
+    const known = new Set(
+      checked.outline.kind === 'sequence' ? checked.outline.participants.map((p) => p.id) : checked.outline.nodes.map((n) => n.id)
+    );
+    const issues = [...checked.issues];
+    const kept = links.filter((link) => known.has(link.node));
+    return { diagram: { ...base, mermaid: checked.source, ...(kept.length ? { links: kept } : {}) }, issues };
+  }
+  const svg = normalizeSvgIllustration(value.svgIllustration);
+  if (!svg) return { issues: ['"svgIllustration" is missing or invalid: check version, plan, scenarios, frames and size limits.'] };
+  return { diagram: { ...base, svgIllustration: svg }, issues: [] };
+}

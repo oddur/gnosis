@@ -1,0 +1,293 @@
+import { CANONICAL_BAND, outlineFlowchart, type MermaidKind } from './mermaid-diagram';
+
+/**
+ * The fixed visual language of explanation diagrams (docs/diagrams.md), from the app's tokens (src/tokens.css). The
+ * model assigns roles; everything here decides how they look, in light and dark, the same in the reader and in the
+ * offscreen render the reviewer sees (src/diagram-render.ts).
+ *
+ * - changed: accent outline, thicker border.
+ * - added: accent tint, a "new" marker.
+ * - removed: muted, dashed, struck label.
+ * - context: plain and muted.
+ * - external: dashed outline, no fill.
+ * Status colours (green, red) are never used for added or removed, and every role has a mark besides colour.
+ */
+export interface DiagramTokens {
+  background: string;
+  foreground: string;
+  card: string;
+  secondary: string;
+  mutedForeground: string;
+  accent: string;
+  accentForeground: string;
+  border: string;
+  input: string;
+  ring: string;
+  fontSans: string;
+  fontMono: string;
+}
+
+const FONT_SANS = "'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif";
+const FONT_MONO = "'JetBrains Mono', ui-monospace, 'Cascadia Code', 'Fira Code', monospace";
+
+/** The workbench values in src/tokens.css (tests/diagram-theme.test.ts keeps them in step). */
+export const DIAGRAM_TOKENS: Record<'light' | 'dark', DiagramTokens> = {
+  light: {
+    background: '#fcfcfd',
+    foreground: '#242a35',
+    card: '#fff',
+    secondary: '#f0f2f6',
+    mutedForeground: '#626b7b',
+    accent: '#eaf0ff',
+    accentForeground: '#24469c',
+    border: '#e1e5ec',
+    input: '#d5dbe5',
+    ring: '#345fc1',
+    fontSans: FONT_SANS,
+    fontMono: FONT_MONO,
+  },
+  dark: {
+    background: '#171a20',
+    foreground: '#e3e7ef',
+    card: '#1d2129',
+    secondary: '#242a34',
+    mutedForeground: '#a2adbf',
+    accent: '#273957',
+    accentForeground: '#c5d7ff',
+    border: '#343b48',
+    input: '#424b5c',
+    ring: '#9bb8ff',
+    fontSans: FONT_SANS,
+    fontMono: FONT_MONO,
+  },
+};
+
+/** CSS variable for each token, read from the document so the reader follows the live theme. */
+export const TOKEN_VARIABLES: Record<keyof DiagramTokens, string> = {
+  background: '--background',
+  foreground: '--foreground',
+  card: '--card',
+  secondary: '--secondary',
+  mutedForeground: '--muted-foreground',
+  accent: '--accent',
+  accentForeground: '--accent-foreground',
+  border: '--border',
+  input: '--input',
+  ring: '--ring',
+  fontSans: '--font-sans',
+  fontMono: '--font-mono',
+};
+
+/**
+ * The tokens as the document computes them, falling back to the table when a value is not one Mermaid's colour
+ * functions read (hex or rgb). `read` is `getComputedStyle(document.documentElement).getPropertyValue`.
+ */
+export function readDiagramTokens(dark: boolean, read: (name: string) => string): DiagramTokens {
+  const fallback = DIAGRAM_TOKENS[dark ? 'dark' : 'light'];
+  const tokens = { ...fallback };
+  for (const key of Object.keys(TOKEN_VARIABLES) as (keyof DiagramTokens)[]) {
+    const value = read(TOKEN_VARIABLES[key]).trim();
+    if (!value) continue;
+    if (key === 'fontSans' || key === 'fontMono') tokens[key] = value;
+    else if (/^(#[0-9a-f]{3,8}|rgba?\([^)]*\))$/i.test(value)) tokens[key] = value;
+  }
+  return tokens;
+}
+
+/** "#345fc1" → "rgba(52, 95, 193, a)". Other forms come back unchanged. */
+export function withAlpha(color: string, alpha: number): string {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color)?.[1];
+  if (!hex) return color;
+  const full = hex.length === 3 ? [...hex].map((c) => c + c).join('') : hex;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** The band behind new or changed sequence messages. */
+export const bandColor = (tokens: DiagramTokens, dark: boolean) => withAlpha(tokens.ring, dark ? 0.14 : 0.08);
+
+/** Mermaid's `themeVariables` for the base theme. */
+export function mermaidThemeVariables(tokens: DiagramTokens, dark: boolean): Record<string, string | boolean> {
+  return {
+    darkMode: dark,
+    background: tokens.card,
+    fontFamily: tokens.fontSans,
+    fontSize: '14px',
+    primaryColor: tokens.card,
+    primaryTextColor: tokens.foreground,
+    primaryBorderColor: tokens.input,
+    secondaryColor: tokens.secondary,
+    secondaryTextColor: tokens.foreground,
+    secondaryBorderColor: tokens.border,
+    tertiaryColor: tokens.secondary,
+    tertiaryTextColor: tokens.foreground,
+    tertiaryBorderColor: tokens.border,
+    mainBkg: tokens.card,
+    nodeBorder: tokens.input,
+    nodeTextColor: tokens.foreground,
+    lineColor: tokens.mutedForeground,
+    textColor: tokens.foreground,
+    titleColor: tokens.mutedForeground,
+    clusterBkg: withAlpha(tokens.secondary, dark ? 0.55 : 0.7),
+    clusterBorder: tokens.border,
+    edgeLabelBackground: tokens.card,
+    // Sequence.
+    actorBkg: tokens.card,
+    actorBorder: tokens.input,
+    actorTextColor: tokens.foreground,
+    actorLineColor: tokens.border,
+    signalColor: tokens.mutedForeground,
+    signalTextColor: tokens.foreground,
+    labelBoxBkgColor: tokens.secondary,
+    labelBoxBorderColor: tokens.input,
+    labelTextColor: tokens.foreground,
+    loopTextColor: tokens.mutedForeground,
+    noteBkgColor: tokens.secondary,
+    noteBorderColor: tokens.border,
+    noteTextColor: tokens.mutedForeground,
+    activationBkgColor: tokens.accent,
+    activationBorderColor: tokens.ring,
+    sequenceNumberColor: tokens.card,
+  };
+}
+
+/** Our fixed classDefs for the architecture roles. Any the model wrote were stripped. */
+export function roleClassDefs(tokens: DiagramTokens): string {
+  return [
+    `classDef changed fill:${tokens.card},stroke:${tokens.ring},stroke-width:2.5px,color:${tokens.foreground}`,
+    `classDef added fill:${tokens.accent},stroke:${tokens.ring},stroke-width:1.5px,color:${tokens.accentForeground}`,
+    `classDef removed fill:transparent,stroke:${tokens.mutedForeground},stroke-width:1.25px,stroke-dasharray:5 4,color:${tokens.mutedForeground}`,
+    `classDef context fill:${tokens.secondary},stroke:${tokens.border},stroke-width:1px,color:${tokens.mutedForeground}`,
+    `classDef external fill:transparent,stroke:${tokens.mutedForeground},stroke-width:1px,stroke-dasharray:6 4,color:${tokens.mutedForeground}`,
+  ].join('\n');
+}
+
+/**
+ * CSS inside the SVG (Mermaid's `themeCSS`, scoped to the diagram): the marks that are not colour, the code font for
+ * identifiers, and quieter clusters. The reader adds hover and focus states in src/globals.css.
+ */
+export function diagramThemeCss(tokens: DiagramTokens): string {
+  return [
+    `.nodeLabel,.edgeLabel,.cluster-label,.messageText,.noteText,.labelText,.loopText,.actor{font-family:${tokens.fontSans};}`,
+    `.dg-ident{font-family:${tokens.fontMono};font-size:.92em;font-weight:500;letter-spacing:0;background:none;padding:0;}`,
+    `.dg-new{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.accentForeground};}`,
+    `.dg-role{font-size:11px;font-weight:500;color:${tokens.mutedForeground};}`,
+    `.node.removed .nodeLabel{text-decoration:line-through;text-decoration-thickness:1px;}`,
+    `.node.changed .nodeLabel{font-weight:600;}`,
+    `.edgeLabel,.edgeLabel p{color:${tokens.mutedForeground};font-size:12px;}`,
+    `.edgeLabel rect,.labelBkg{background:${tokens.card};}`,
+    `.cluster-label .nodeLabel,.cluster-label span{color:${tokens.mutedForeground};font-size:12px;font-weight:600;letter-spacing:.01em;}`,
+    `.cluster rect{rx:8px;ry:8px;}`,
+    `.node rect{rx:6px;ry:6px;}`,
+    `.messageText{font-size:13px;}`,
+    `.noteText{font-size:12px;}`,
+    `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px;font-weight:600;}`,
+    `text.actor>tspan{font-size:13px;font-weight:600;}`,
+  ].join('\n');
+}
+
+/** The Mermaid configuration for one theme. `securityLevel: 'strict'` keeps labels as text and markup we add. */
+export function mermaidConfig(tokens: DiagramTokens, dark: boolean) {
+  return {
+    startOnLoad: false,
+    securityLevel: 'strict' as const,
+    suppressErrorRendering: true,
+    theme: 'base' as const,
+    darkMode: dark,
+    fontFamily: tokens.fontSans,
+    themeVariables: mermaidThemeVariables(tokens, dark),
+    themeCSS: diagramThemeCss(tokens),
+    flowchart: {
+      htmlLabels: true,
+      curve: 'basis' as const,
+      padding: 14,
+      nodeSpacing: 36,
+      rankSpacing: 48,
+      diagramPadding: 12,
+      useMaxWidth: false,
+    },
+    sequence: {
+      useMaxWidth: false,
+      mirrorActors: false,
+      actorMargin: 44,
+      messageMargin: 30,
+      boxMargin: 8,
+      noteMargin: 8,
+      diagramMarginX: 12,
+      diagramMarginY: 12,
+      width: 132,
+      height: 44,
+      wrap: true,
+    },
+  };
+}
+
+/** A name a reader would type in code: `SnapshotCache`, `loadSnapshot()`, `cache.get`, `snapshot_cache`. */
+export function looksLikeIdentifier(text: string): boolean {
+  const value = text.trim();
+  if (!/^[A-Za-z_$][\w$]*(?:(?:\.|::|#|\/)[A-Za-z_$][\w$]*)*(?:\(\))?$/.test(value)) return false;
+  return (
+    /\(\)$/.test(value) ||
+    /[.#:/_]/.test(value) ||
+    /[a-z][A-Z]/.test(value) ||
+    /^[A-Z][a-z]+[A-Z]/.test(value)
+  );
+}
+
+const escapeLabel = (text: string) =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '#quot;');
+
+/**
+ * The saved source as the renderer draws it: our classDefs added, identifiers in the code font, a "new" marker on
+ * added nodes, and bands in the theme's tint. The saved source itself stays plain Mermaid (exports, Copy source).
+ */
+export function prepareMermaid(source: string, kind: MermaidKind, tokens: DiagramTokens, dark: boolean): string {
+  if (kind === 'sequence') {
+    const band = bandColor(tokens, dark);
+    return source
+      .split('\n')
+      .map((line) => (/^\s*rect\b/.test(line) ? line.replace(/rect\b.*$/, `rect ${band}`) : line))
+      .join('\n');
+  }
+  const outline = outlineFlowchart(source);
+  let prepared = source;
+  for (const node of outline.nodes) {
+    const lines = node.label.split('\n');
+    const identifier = looksLikeIdentifier(lines[0]);
+    if (!identifier && node.role !== 'added') continue;
+    const [open, close] = node.shape ?? ['[', ']'];
+    const parts = lines.map((line, index) =>
+      index === 0 && identifier
+        ? `<code class='dg-ident'>${escapeLabel(line)}</code>`
+        : index === 0
+          ? escapeLabel(line)
+          : `<span class='dg-role'>${escapeLabel(line)}</span>`
+    );
+    if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
+    const label = `"${parts.join('<br/>')}"`;
+    prepared = node.shape
+      ? replaceNodeLabel(prepared, node.id, open, close, label)
+      : // Defined without a label: give it one where it is first used.
+        prepared.replace(new RegExp(`(^|[^\\w])${node.id}(?![\\w\\[({>])`, 'm'), `$1${node.id}${open}${label}${close}`);
+  }
+  return `${prepared}\n${roleClassDefs(tokens)}`;
+}
+
+/** The source with the first labelled definition of `id` given a new label, in place, so it stays in its subgraph. */
+function replaceNodeLabel(source: string, id: string, open: string, close: string, label: string): string {
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(^|[^\\w])${escaped(id)}${escaped(open)}`, 'gm');
+  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+    const start = match.index + match[1].length + id.length + open.length;
+    let end: number;
+    if (source[start] === '"') {
+      const quote = source.indexOf('"', start + 1);
+      end = quote < 0 ? -1 : source.indexOf(close, quote + 1);
+    } else end = source.indexOf(close, start);
+    if (end < 0 || source.slice(start, end).includes('\n')) continue;
+    return source.slice(0, start) + label + source.slice(end);
+  }
+  return source;
+}
+
+export const MERMAID_BAND = CANONICAL_BAND;
