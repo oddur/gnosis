@@ -5,17 +5,23 @@ An explanation's shape tells its writers which questions the reader needs answer
 
 ## Baseline and shapes
 
-Every explanation follows the baseline recipe, in this order:
+Every explanation follows the baseline recipe. It explains the mechanism, with these points in this order, only where
+they are relevant:
 
-1. What changes, for whom: the behaviour difference in one or two sentences, "before X, now Y" when there is a before.
-2. Why: credited to the author when it comes from the PR description, stated plainly only when the code shows it.
-3. How: the mechanism with real excerpts, split by reader question, not by file.
-4. Consequences: side effects, failure behaviour, compatibility.
-5. Evidence: what the tests set up and assert, without a claim that they passed. It says so when no test covers the new
+1. Outcome: what changes, for whom, in one or two sentences.
+2. Needed context: only what the reader must know first. A reason from the PR description is credited to the author.
+3. How it works: the mechanism with real excerpts, split by reader question, not by file.
+4. Guaranteed and not guaranteed: what the change ensures, which component ensures it, and what it does not.
+5. What callers must now do, or that they need no change.
+6. Before vs after.
+7. Costs or failure modes.
+8. Evidence: what the tests set up and assert, without a claim that they passed. It says so when no test covers the new
    behaviour.
-6. Open questions: what the code leaves uncertain, as a question.
+9. Open questions: what the code leaves uncertain, as a question.
 
-Points 1–3 are always required. Points 4–6 appear only when the code shows something for them.
+Points 1 and 3 are always required. The others appear only when the code shows something for them. A heading states a
+mechanism or a consequence as a claim, not a topic label such as "Changes to X". The concurrency and API shapes (a
+protocol change is concurrency) require points 4 and 6.
 
 A shape adds required points to the baseline or changes its order. It never replaces the baseline. An explanation with no
 shape uses the baseline only and is labelled **General**. There are eleven shapes, each with an entry test:

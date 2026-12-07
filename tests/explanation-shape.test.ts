@@ -51,13 +51,29 @@ void test('eleven shapes, each with an entry test and a recipe of 3–5 lines', 
   assert.match(SHAPES.bugfix.entry, /wrong outcome for a specific input or state/);
   assert.match(SHAPES.mechanical.entry, /same rule applied in many places/);
   assert.match(SHAPES.revert.entry, /undoes an earlier commit/);
+  // Concurrency (protocols included) and API changes require guaranteed / not guaranteed and before vs after.
+  for (const shape of ['concurrency', 'api'] as const)
+    assert.ok(SHAPES[shape].recipe.some((line) => /^Required:.*guaranteed.*before vs after/.test(line)), shape);
+  assert.match(SHAPES.concurrency.entry, /protocol/);
 });
 
 void test('the baseline is always given, in order; a shape adds to it and General is the baseline only', () => {
-  const order = ['What changes, for whom', 'Why', 'How', 'Consequences', 'Evidence', 'Open questions'].map((point) => BASELINE_RECIPE.indexOf(point));
-  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), 'the six points, in order');
-  assert.match(BASELINE_RECIPE, /Points 1–3 are always required/);
+  const order = [
+    'Outcome',
+    'Needed context',
+    'How it works',
+    'Guaranteed and not guaranteed',
+    'What callers must now do',
+    'Before vs after',
+    'Costs or failure modes',
+    'Evidence',
+    'Open questions',
+  ].map((point) => BASELINE_RECIPE.indexOf(point));
+  assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), 'the mechanism-shaped points, in order');
+  assert.match(BASELINE_RECIPE, /only where they are relevant/);
+  assert.match(BASELINE_RECIPE, /Points 1 and 3 are always required/);
   assert.match(BASELINE_RECIPE, /never add filler/);
+  assert.match(BASELINE_RECIPE, /HEADINGS:.*claim.*never a topic label/s, 'headings state a mechanism or consequence');
   const general = shapeDirective();
   assert.ok(general.startsWith(BASELINE_RECIPE));
   assert.ok(!general.includes('SHAPE —'), 'General adds no recipe');

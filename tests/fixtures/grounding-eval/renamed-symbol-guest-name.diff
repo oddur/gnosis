@@ -1,0 +1,24 @@
+diff --git a/app/guests/names.rb b/app/guests/names.rb
+index 4d5e6f7..8a9b0c1 100644
+--- a/app/guests/names.rb
++++ b/app/guests/names.rb
+@@ -1,5 +1,7 @@
+ module Guests
+-  def self.format_guest_name(guest)
++  def self.display_name_for(guest)
++    return guest.nickname if guest.nickname.present?
++
+     [guest.first_name, guest.last_name].compact.join(' ')
+   end
+ end
+diff --git a/app/views/guests/card.rb b/app/views/guests/card.rb
+index 4d5e6f7..8a9b0c1 100644
+--- a/app/views/guests/card.rb
++++ b/app/views/guests/card.rb
+@@ -1,5 +1,5 @@
+ class GuestCard
+   def title
+-    Guests.format_guest_name(@guest)
++    Guests.display_name_for(@guest)
+   end
+ end
