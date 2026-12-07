@@ -615,6 +615,8 @@ void test('when nothing else is shown, a dropped overview map gets one high-leve
   assert.equal(streamed.at(-1), 'overview-arch:ready');
   assert.equal(started.filter((id) => id === 'overview-arch').length, 2);
   assert.equal(outcomes[0].fallback, true);
+  assert.equal(outcomes[0].failedChecks, undefined, 'a shown map is not marked as failed');
+  assert.equal(outcomes[0].held, undefined);
   assert.match(outcomes[0].diagram?.mermaid ?? '', /^flowchart TB/);
   assert.deepEqual(outcomes[0].attempts.map((a) => [a.stage, a.shown ?? false]), [
     ['generate', false],
@@ -666,6 +668,39 @@ void test('when nothing else is shown, a dropped overview map gets one high-leve
   assert.equal(outcomes[0].status, 'skipped');
   assert.match(outcomes[0].reason ?? '', /usage limit/);
   assert.equal(last.at(-1), 'overview-arch:skipped');
+  assert.equal(outcomes[0].calls, 2, 'the drawings it used are kept');
+  assert.equal(outcomes[0].attempts.length, 2);
+  // Paused after the drop but before the rescue starts: not drawn, reported, its calls and attempts kept.
+  s = scenario(omit);
+  const held: (string | boolean | undefined)[][] = [];
+  let sectionDone = false;
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
+    ...s.deps,
+    concurrency: 1,
+    paused: () => sectionDone,
+    onResult: (result) => {
+      held.push([result.intent.id, result.status, result.held]);
+      if (result.intent.id === 't1-seq') sectionDone = true;
+    },
+  });
+  assert.deepEqual(held, [
+    ['overview-arch', 'dropped', true],
+    ['t1-seq', 'dropped', undefined],
+    ['overview-arch', 'skipped', undefined],
+  ]);
+  assert.equal(outcomes[0].reason, 'The provider is paused at its usage limit.');
+  assert.equal(outcomes[0].calls, 2);
+  assert.deepEqual(outcomes[0].attempts.map((a) => a.stage), ['generate', 'fix']);
+  assert.equal(outcomes[0].failedChecks, undefined);
+  assert.equal(s.calls.filter((c) => c.content.includes('HIGH-LEVEL')).length, 0);
+  // Something else was shown: the held drop is settled as it was, once.
+  s = scenario(accept);
+  const settled: string[] = [];
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
+    ...s.deps,
+    onResult: (result) => settled.push(`${result.intent.id}:${result.status}:${result.held ?? false}`),
+  });
+  assert.deepEqual(settled.filter((line) => line.startsWith('overview-arch')), ['overview-arch:dropped:true', 'overview-arch:dropped:false']);
 });
 
 void test('only a sequence repair quotes order findings, and only for findings about the order of events', () => {
@@ -677,4 +712,13 @@ void test('only a sequence repair quotes order findings, and only for findings a
   const plain = { severity: 'wrong' as const, text: 'The reply label names the wrong value; it returns the count before tax.' };
   assert.doesNotMatch(repairRequest('base', diagram, [plain], 'sequence'), /order of events/i);
   assert.doesNotMatch(repairRequest('base', diagram, [{ ...order, severity: 'fix' }], 'sequence'), /order of events/i, 'not for a fix');
+  for (const text of [
+    'The release is called before the save, but the code saves first.',
+    'The ack is returned after the write; the code returns it first.',
+    'The event is emitted before the row is stored.',
+    'The row is written after the reply in the diagram.',
+    'The callback fires before the timer is set.',
+    'The store occurs after the release here.',
+  ])
+    assert.match(repairRequest('base', diagram, [{ severity: 'wrong', text }], 'sequence'), /order of events/i, text);
 });

@@ -48,7 +48,9 @@ export function startExplanationDiagrams(options: {
     const note = noted.get(key);
     if (note === undefined) return;
     noted.delete(key);
-    if (note) result.notes = result.notes.filter((line) => line !== note);
+    // Only this diagram's line: another diagram may have the same title and reason.
+    const at = note ? result.notes.indexOf(note) : -1;
+    if (at >= 0) result.notes.splice(at, 1);
     const dropped = result.dropped.get(placeId)?.filter((id) => id !== intent.id) ?? [];
     if (dropped.length) result.dropped.set(placeId, dropped);
     else result.dropped.delete(placeId);
@@ -108,7 +110,8 @@ export function startExplanationDiagrams(options: {
     onResult: (outcome) => {
       finish(outcome.placeId, outcome.intent, outcome);
       const key = keys.get(`${outcome.placeId}\u0000${outcome.intent.id}`);
-      if (key && outcome.status !== 'skipped')
+      // A held drop (the overview map, before its rescue) is saved only once it settles, so a retry can still rescue it.
+      if (key && outcome.status !== 'skipped' && !outcome.held)
         void options.checkpoint
           ?.setDiagram(key, { status: outcome.status, ...(outcome.diagram ? { diagram: outcome.diagram } : {}), ...(outcome.reason ? { reason: outcome.reason } : {}) })
           .catch((error: unknown) => console.warn('[diagrams] Could not save a diagram to the checkpoint:', error));

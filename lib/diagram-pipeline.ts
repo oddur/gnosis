@@ -135,6 +135,11 @@ export interface DiagramOutcome {
   fallback?: boolean;
   /** Dropped because it failed its free checks or could not be rendered, not by the reviewer or the model. */
   failedChecks?: boolean;
+  /**
+   * Reported early: the overview map's drop, which a high-level rescue may still replace. A later `onResult` for the
+   * same diagram settles it; don't save it until then.
+   */
+  held?: boolean;
   /** Each attempt, in order. */
   attempts: DiagramAttempt[];
 }
@@ -276,7 +281,7 @@ const wrongOf = (critique: DiagramCritique) => critique.findings.filter((finding
  * repair must move steps, not relabel them. Bare "before" or "reply" is not enough.
  */
 const ORDER_FINDING =
-  /\b(?:wrong order|out of order|order of (?:events|steps|messages|calls)|(?:drawn|shown|placed|happens?|runs?|returns?|replies|sent|comes?) (?:before|after|later|earlier)|as part of (?:the|its) (?:reply|response))\b/i;
+  /\b(?:wrong order|out of order|order of (?:events|steps|messages|calls)|(?:drawn|shown|placed|happens?|occurs?|runs?|returns?|returned|replies|replied|sent|called|written|stored|emitted|fires?|fired|comes?) (?:before|after|later|earlier)|as part of (?:the|its) (?:reply|response))\b/i;
 
 /** The repair call's content: every finding, and the order findings again, verbatim, as restructuring instructions. */
 export function repairRequest(base: string, diagram: ExplanationDiagram, findings: DiagramFinding[], kind: DiagramIntent['kind']): string {
@@ -515,6 +520,7 @@ function diagramSession(
       throw new Dropped(`It failed its free checks: ${candidate.issues.slice(0, 3).join('; ') || 'not parsed, linted or within limits'}`, true);
     attempt.shown = true;
     outcome.status = 'ready';
+    delete outcome.failedChecks;
     delete outcome.reason;
     outcome.diagram = diagram;
     return outcome;
@@ -607,8 +613,10 @@ export async function drawDiagrams(places: DiagramPlace[], deps: DiagramPipeline
         results[index] = await drawDiagram(place, intent, deps);
         // An overview map that failed its checks is reported now; if nothing else is shown, it is redrawn as a map later.
         const outcome = results[index];
-        if (outcome.status === 'dropped' && outcome.failedChecks && !outcome.fallback && isOverviewMap(place.placeId, intent) && !deps.shownBefore)
+        if (outcome.status === 'dropped' && outcome.failedChecks && !outcome.fallback && isOverviewMap(place.placeId, intent) && !deps.shownBefore) {
           held.push({ index, place });
+          results[index] = { ...outcome, held: true };
+        }
       } catch (error) {
         deps.signal?.throwIfAborted();
         if (deps.stop?.aborted) results[index] = skippedOutcome(place.placeId, intent, LATE);
@@ -631,18 +639,36 @@ export async function drawDiagrams(places: DiagramPlace[], deps: DiagramPipeline
   const failure = settled.find((result) => result.status === 'rejected');
   if (failure) throw failure.reason;
   // The overview rescue: only when no diagram was shown. It starts again and its result replaces the reported drop.
+  // Every held drop gets a final `onResult`: kept (something was shown, or the grace ran out), not drawn (a pause, so
+  // it keeps a Draw button), or the rescue's result.
+  const unheld = (previous: DiagramOutcome): DiagramOutcome => {
+    const outcome = { ...previous };
+    delete outcome.held;
+    return outcome;
+  };
+  const notDrawn = (previous: DiagramOutcome): DiagramOutcome => {
+    const outcome: DiagramOutcome = { ...unheld(previous), status: 'skipped', reason: PAUSED };
+    delete outcome.failedChecks;
+    delete outcome.diagram;
+    return outcome;
+  };
   for (const { index, place } of held) {
-    if (results.some((result) => result.status === 'ready') || stopped || deps.stop?.aborted || deps.paused?.()) break;
-    const { intent } = results[index];
-    deps.onStart?.(place.placeId, intent);
-    try {
-      results[index] = await rescueOverviewMap(place, results[index], deps);
-    } catch (error) {
-      deps.signal?.throwIfAborted();
-      // A pause leaves it not drawn, so it keeps a Draw button; the grace keeps the drop and its first reason.
-      if (deps.pauseFrom?.(error)) {
-        stopped = true;
-        results[index] = skippedOutcome(place.placeId, intent, PAUSED);
+    const shown = results.some((result) => result.status === 'ready');
+    if (shown || deps.stop?.aborted) results[index] = unheld(results[index]);
+    else if (stopped || deps.paused?.()) {
+      stopped = true;
+      results[index] = notDrawn(results[index]);
+    } else {
+      deps.onStart?.(place.placeId, results[index].intent);
+      try {
+        results[index] = await rescueOverviewMap(place, unheld(results[index]), deps);
+      } catch (error) {
+        deps.signal?.throwIfAborted();
+        // A pause leaves it not drawn; the grace keeps the drop and its first reason.
+        if (deps.pauseFrom?.(error)) {
+          stopped = true;
+          results[index] = notDrawn(results[index]);
+        } else results[index] = unheld(results[index]);
       }
     }
     deps.onResult?.(results[index]);
