@@ -22,8 +22,16 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({switches:[...document.querySelectorAll('.schema-view-switch')].map(s=>s.closest('section')?.getAttribute('aria-label')+':'+[...s.querySelectorAll('button')].map(b=>b.textContent+'='+b.getAttribute('aria-pressed')).join(',')),cards:document.querySelectorAll('.schema-table').length,status:[...document.querySelectorAll('.markdown-preview-status')].map(e=>e.textContent),stacks:[...document.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId)})";
+    "({tab:document.querySelector('[role=tab][aria-selected=true]')?.textContent,files:[...document.querySelectorAll('section[aria-label$=\\.sql]')].map(s=>s.getAttribute('aria-label')),switches:[...document.querySelectorAll('.schema-view-switch')].map(s=>s.closest('section')?.getAttribute('aria-label')+':'+[...s.querySelectorAll('button')].map(b=>b.textContent+'='+b.getAttribute('aria-pressed')).join(',')),cards:document.querySelectorAll('.schema-table').length,status:[...document.querySelectorAll('.markdown-preview-status')].map(e=>e.textContent),stacks:[...document.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
+  /**
+   * Presses a visible button by its text, as a pointer does: mousedown, then click. A Radix tab (the PR's Changes tab)
+   * switches on mousedown, so `click()` alone leaves the page on Conversation.
+   */
+  const press = (label: string) =>
+    js(
+      `(()=>{const e=[...document.querySelectorAll('button')].find(b=>b.checkVisibility({visibilityProperty:true})&&b.textContent.trim()===${JSON.stringify(label)});if(!e)throw Error('Missing button '+${JSON.stringify(label)});e.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));e.click()})()`
+    );
   const shots = process.env.GNOSIS_SCREENSHOT_DIR ?? path.resolve('.impeccable/schema/build');
   const capture = async (name: string) => {
     if (!screenshotsEnabled()) return settleStill(win);
@@ -59,9 +67,10 @@ void app.whenReady().then(async () => {
     // ── Changes ──
     await js("[...document.querySelectorAll('.queue-row-main')].find(b=>b.textContent.includes('Fix reconnect')).click()");
     await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open PR')", 'Open PR');
-    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open PR').click()");
+    await press('Open PR');
     await wait("!!document.querySelector('.pr-description')", 'the PR page');
-    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Changes').click()");
+    await press('Changes');
+    await wait("document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes('Changes')", 'the Changes tab');
     // Schema is the default for a migration: the cards replace the diff, risk notes on top.
     await wait(`!!${file(migration)}?.querySelector('.schema-diff .schema-table')`, 'the schema cards');
     assert.equal(await js(pressed('Schema')), true, 'Schema is the default');
@@ -104,7 +113,7 @@ void app.whenReady().then(async () => {
     await waitForWorkbenchQueue(win.webContents);
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
     await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')", 'Open AI explanation');
-    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open AI explanation').click()");
+    await press('Open AI explanation');
     await wait("!!document.querySelector('.explanation-reader')", 'the reader');
     const card = "document.querySelector('[data-explanation-section=\"1\"] [data-diagram-id=schema]')";
     await wait(`!!${card}?.querySelector('.schema-table')`, 'the schema card');
