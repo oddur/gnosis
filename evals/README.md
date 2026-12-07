@@ -7,8 +7,9 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Explanation diagrams | `npm run eval:diagrams-v2 -- --yes --runs 3 --parallel 3` | `tests/fixtures/diagram-eval/` (14) | `docs/diagram-evals.md` |
 | Explanation shapes | `npm run eval:shapes -- --yes` | `tests/fixtures/shape-eval.json` (63) | `docs/explanation-shapes.md` |
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
+| Research before writing | `npm run eval:research -- --yes` | `tests/fixtures/research-eval.json` (3) | below |
 
-All three make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+All four make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
 ## Hallucinations (grounding)
 
@@ -22,6 +23,23 @@ All three make real model calls and ask before they start. A diagram run of 3 ×
 **The metric is ungrounded claims, with a target of 0.** The scorer (`scripts/grounding-eval-lib.ts`) runs the grounding check (`lib/explanation-grounding.ts`) on the writer's own text, before the grounding pass removes anything. Every backticked name or value that is not in the writer's sources counts. Each case also lists forbidden claims that the check cannot see because the value is somewhere in the code, such as the stale comment's number. The unit tests (`tests/grounding-eval-set.test.ts`) check, with no model call, that the scorer flags each case's tempting answer and passes its faithful one.
 
 **Cost:** one writer call per case, so 5 calls, plus a retry only when a reply does not parse. Each call is about 10k input tokens (the writer's system prompt and a small diff) and 1–2k output tokens: about 50k input and 10k output tokens in all. A run takes a few minutes. No baseline has been run yet.
+
+## Research before writing
+
+`npm run eval:research` checks that research brings in a fact the diff cannot show, and that the writer states it with a valid finding reference. Each case is a small repository that the script makes with Git at a base and a head commit. The cases need:
+- reachability: only a test calls the changed function, though the description says customers get the fix;
+- a caller assumption: the only caller adds 1 to a result that can now be `undefined`;
+- the old design at base: the replaced session store wrote files to disk with a 24-hour expiry, and that code is outside the diff.
+
+For each case, the script runs the research step (`lib/research-pipeline.ts`) with the real research service, clone and MCP server (`src/research-runner.ts`), with the case's open questions. The MCP server runs under Node (`scripts/research-mcp-stdio.ts`). GitHub reads are off, so the `gh_*` tools answer "not found". A section writer then explains the PR with the checked findings beside the diff.
+
+**The bar:** in every case, the needed fact is stated with an `[F#]` that names a checked fact, and the text has 0 ungrounded claims. Ungrounded claims are names that no source holds, references to unknown findings or to open questions, and the case's forbidden claims. The scorer is `scripts/research-eval-lib.ts`. The unit tests (`tests/research-eval-set.test.ts`) check, with no model call, that each case's repository builds, that its example finding passes the citation check, and that the scorer passes the faithful answer and flags the tempting one. They also check that without the finding, the faithful answer fails.
+
+**Cost:** two calls per case, so 6 calls:
+- a researcher with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens and 2–4k output tokens.
+- a writer, about 10k input tokens and 1–2k output tokens.
+
+In all, about 200–350k input tokens and 10–20k output tokens. A run takes a few minutes. Options are `--provider claude|codex`, `--model <id>` and `--effort <level>`. No baseline has been run yet.
 
 ## Explanation diagrams, 2026-12-07
 

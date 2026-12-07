@@ -213,7 +213,7 @@ import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { writerAccess, type ResearchSummary } from '../lib/explanation-verification';
-import { findingMaterial, openPoints, sectionFindingMaterial, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { findingMaterial, openPoints, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
@@ -264,6 +264,7 @@ import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
 import { createResearchRepos } from './research-repo';
 import { createResearchService } from './research-service';
+import { createResearchRunner } from './research-runner';
 import { RESEARCH_MCP_FLAG } from './research-mcp-start';
 import { createConflictPrecompute } from './conflict-precompute';
 import { runUtilityScript } from './utility-script';
@@ -3776,7 +3777,11 @@ async function runBackgroundGeneration(
               title: prData.title,
               description: prData.description,
               url: prUrl,
+              ...(prNumber ? { number: Number(prNumber) } : {}),
+              ...(prData.headRepo ? { headRepo: prData.headRepo } : {}),
+              touchedPaths: allChangedFiles.map((file) => file.filename),
             },
+            model: { provider, model, effort },
             // A local working tree has no pinned commits to research at.
             deps: !worktree && prData.baseRepo && prData.baseSha && prData.headSha ? registeredResearchDeps() : undefined,
             signal,
@@ -5558,6 +5563,22 @@ const research = createResearchService({
   references: (file, text, symbol) =>
     conflictChecks.references(file, text, symbol, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
   server: () => ({ command: process.execPath, args: app.isPackaged ? [RESEARCH_MCP_FLAG] : [app.getAppPath(), RESEARCH_MCP_FLAG] }),
+});
+// The research step's runner and citation reads (src/research-runner.ts). "Research before writing" stays Off until
+// the user turns it on in Settings.
+registerResearchDeps(createResearchRunner({
+  service: research,
+  repos: researchRepos,
+  github: () => getGitHubClient(getResolvedToken() ?? ''),
+  generate: (name) => {
+    const chosen = getProvider(name) as ReturnType<typeof getProvider> | undefined;
+    return chosen ? (options) => chosen.generate(options) : undefined;
+  },
+}));
+ipcMain.handle('research-clones-size', () => researchRepos.size());
+ipcMain.handle('research-clones-clear', async () => {
+  await researchRepos.clear();
+  return researchRepos.size();
 });
 // Settings › Diagnostics › Conflict resolution stats: counts only, on this computer (#445 item 2).
 const conflictStats = createConflictStatsStore(appData);

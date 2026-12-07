@@ -74,10 +74,15 @@ export function loadGroundingEvalSet(file = DEFAULT_GROUNDING_SET): GroundingEva
 
 /** What the case's writer is given: one section over every hunk, with the PR's title and description as author text. */
 export function groundingCaseContext(item: GroundingEvalCase): { context: string; hunks: number } {
-  const diff = fs.readFileSync(item.diffPath, 'utf8').replace(/\r\n/g, '\n');
+  return writerTopicContext(fs.readFileSync(item.diffPath, 'utf8'), item.title, item.description);
+}
+
+/** One section over every hunk of a unified diff, with a PR title and description as author text. */
+export function writerTopicContext(text: string, title: string, description: string): { context: string; hunks: number } {
+  const diff = text.replace(/\r\n/g, '\n');
   const hunks = buildIndexedHunks(diff, {}, {});
   const topic: TopicPlan = {
-    title: item.title,
+    title,
     slideType: 'feature',
     importance: 'important',
     hunkIds: hunks.map((hunk) => hunk.id),
@@ -91,8 +96,8 @@ export function groundingCaseContext(item: GroundingEvalCase): { context: string
     {},
     {},
     {},
-    item.title,
-    item.description,
+    title,
+    description,
     '',
     [topic]
   );

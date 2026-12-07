@@ -1,0 +1,87 @@
+import { useEffect, useState } from 'react';
+import { Button } from './ui/button';
+import { SettingRow, Toggle } from './SettingsControls';
+import { formatBytes } from '../lib/utils';
+import type { ResearchMode } from '../lib/research-pipeline';
+
+/** "1.2 GB" from a gigabyte up, else formatBytes' MB or KB. */
+export function cloneSize(bytes: number): string {
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : formatBytes(bytes);
+}
+
+/**
+ * Settings › Review: "Research before writing" (lib/research-pipeline.ts, Off by default) and the research clones'
+ * disk use with Clear (src/research-repo.ts). Research runs on the two-phase path only, so it needs "Write sections in
+ * parallel".
+ */
+export function ResearchSettings({
+  mode,
+  parallel,
+  onChange,
+}: {
+  mode: ResearchMode;
+  parallel: boolean;
+  onChange: (mode: ResearchMode) => void;
+}) {
+  const api = window.electronAPI;
+  const [size, setSize] = useState<number>();
+  const [clearing, setClearing] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    void api.researchClonesSize?.().then(
+      (bytes) => live && setSize(bytes),
+      () => live && setError('Could not read the research clones’ size.')
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  async function clear() {
+    if (!api.clearResearchClones) return;
+    setClearing(true);
+    setError('');
+    try {
+      setSize(await api.clearResearchClones());
+    } catch {
+      setError('Could not clear the research clones. Try again when no explanation is being written.');
+    } finally {
+      setClearing(false);
+    }
+  }
+  const on = mode === 'automatic';
+  return (
+    <>
+      <SettingRow
+        label="Research before writing"
+        description={
+          parallel
+            ? `${on ? 'Automatic' : 'Off'}. Automatic looks up what the diff cannot show (callers, tests, the earlier design) in a read-only copy of the PR’s code before writing, and every fact found this way cites lines Gnosis checks. Uses one extra model call per section with open questions, within your usage limits.`
+            : 'Turn on “Write sections in parallel” to use this.'
+        }
+      >
+        <Toggle
+          checked={parallel && on}
+          disabled={!parallel}
+          ariaLabel="Research before writing"
+          onChange={() => onChange(on ? 'off' : 'automatic')}
+        />
+      </SettingRow>
+      {api.researchClonesSize && (
+        <SettingRow
+          label="Research clones"
+          description={`${size === undefined ? '…' : cloneSize(size)} on disk, up to 5 GB. The least recently used clone is removed first.`}
+        >
+          <Button variant="outline" size="sm" disabled={clearing || !size} onClick={() => void clear()}>
+            {clearing ? 'Clearing…' : 'Clear'}
+          </Button>
+        </SettingRow>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-[var(--color-danger)]">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}

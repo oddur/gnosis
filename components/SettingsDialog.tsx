@@ -17,6 +17,8 @@ import { DEFAULT_CODE_INTELLIGENCE, codeIntelligenceSettings, type CodeIntellige
 import { CodeIntelligenceSettings } from './CodeIntelligenceSettings';
 import { Button } from './ui/button';
 import { Toggle, SettingRow } from './SettingsControls';
+import { ResearchSettings } from './ResearchSettings';
+import { researchMode, type ResearchMode } from '../lib/research-pipeline';
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import { UpdateSettings } from './UpdateSettings';
 import { NotificationSettings } from './NotificationSettings';
@@ -240,6 +242,7 @@ export function SettingsDialog({
   }, [open, section]);
   const [briefingDailyLimit, setBriefingDailyLimit] = useState(10);
   const [parallelReview, setParallelReview] = useState(false);
+  const [research, setResearch] = useState<ResearchMode>('off');
   const [claudeContext, setClaudeContext] = useState(true);
   const [analytics, setAnalytics] = useState(true);
   const [proactiveReviewOverrides, setProactiveReviewOverrides] = useState(false);
@@ -311,6 +314,7 @@ export function SettingsDialog({
         setPreloadBudgetPercent(preloads.budgetPercent);
         setBriefingDailyLimit(prefs.briefingDailyLimit ?? 10);
         setParallelReview(prefs.parallelReview);
+        setResearch(researchMode(prefs.researchBeforeWriting));
         setClaudeContext(prefs.claudeContext);
         setAnalytics(prefs.analytics);
         setProactiveReviewOverrides(prefs.proactiveReviewOverrides);
@@ -774,6 +778,15 @@ export function SettingsDialog({
                   }}
                 />
               </SettingRow>
+
+              <ResearchSettings
+                mode={research}
+                parallel={parallelReview}
+                onChange={(next) => {
+                  setResearch(next);
+                  saveField({ researchBeforeWriting: next });
+                }}
+              />
 
               <SettingRow
                 label="Apply project's Claude conventions"

@@ -489,6 +489,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   conflictStats: (): Promise<import('../lib/conflict-stats').ConflictStats> => ipcRenderer.invoke('conflict-stats'),
   resetConflictStats: (): Promise<import('../lib/conflict-stats').ConflictStats> => ipcRenderer.invoke('conflict-stats-reset'),
+  // Settings › Review › Research clones: their disk use, and Clear.
+  researchClonesSize: (): Promise<number> => ipcRenderer.invoke('research-clones-size'),
+  clearResearchClones: (): Promise<number> => ipcRenderer.invoke('research-clones-clear'),
   onConflictHeaderChanged: (callback: (url: string) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, url: string) => callback(url);
     ipcRenderer.on('conflict-header-changed', handler);

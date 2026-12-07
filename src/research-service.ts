@@ -132,6 +132,8 @@ export async function openResearchChannel(options: {
   budget: ResearchBudget;
   call: (tool: ResearchToolName, input: unknown) => Promise<unknown>;
   onCall?: (tool: ResearchToolName, outcome: 'ok' | 'error' | 'refused') => void;
+  /** Each result the server is sent, with the call's input (src/research-runner.ts collects revisions from them). */
+  onResult?: (tool: ResearchToolName, input: unknown, result: unknown) => void;
   now?: () => number;
 }) {
   const address = channelAddress(options.directory);
@@ -176,6 +178,12 @@ export async function openResearchChannel(options: {
           // The run's result bytes, counted here too: what the server sends the model is this JSON.
           const tooLarge = budget.take(Buffer.byteLength((JSON.stringify(result) as string | undefined) ?? ''));
           options.onCall?.(tool, tooLarge ? 'refused' : 'ok');
+          if (!tooLarge)
+            try {
+              options.onResult?.(tool, input, result);
+            } catch (error) {
+              console.warn('[research] A result observer failed.', error);
+            }
           reply(tooLarge ? { id, error: tooLarge } : { id, result });
         },
         (error: unknown) => {
@@ -243,6 +251,7 @@ export function createResearchService(deps: ResearchServiceDeps) {
     provider: Provider;
     signal?: AbortSignal;
     onCall?: (tool: ResearchToolName, outcome: 'ok' | 'error' | 'refused') => void;
+    onResult?: (tool: ResearchToolName, input: unknown, result: unknown) => void;
   }): Promise<ResearchRun | ResearchUnavailable> {
     const { spec } = options;
     const [owner, repo] = spec.repo.split('/');
@@ -268,6 +277,7 @@ export function createResearchService(deps: ResearchServiceDeps) {
         budget: options.budget,
         call: (tool, input) => tools[tool](input),
         onCall: options.onCall,
+        onResult: options.onResult,
       });
       const config = await researchToolConfig(options.provider, {
         directory,

@@ -8,6 +8,7 @@ import {
   type FindingSource,
   type ReadAtRev,
   type ResearchPr,
+  type ResearchModel,
   type ResearchTopic,
   type RunResearch,
 } from './research-findings';
@@ -59,6 +60,8 @@ export interface ResearchRequest {
   topics: readonly ResearchTopicInput[];
   pr: ResearchPr;
   deps: ResearchDeps | undefined;
+  /** The explanation's provider, model and effort: each researcher runs on them. */
+  model?: ResearchModel;
   signal?: AbortSignal;
   timeoutMs?: number;
   concurrency?: number;
@@ -125,10 +128,9 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
 
   // The limit covers the calls and their checks; the caller's signal still cancels everything.
   const limit = new AbortController();
-  const timer = setTimeout(
-    () => limit.abort(new Error('Research ran past its time limit')),
-    request.timeoutMs ?? RESEARCH_TIMEOUT_MS
-  );
+  const timeoutMs = request.timeoutMs ?? RESEARCH_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
+  const timer = setTimeout(() => limit.abort(new Error('Research ran past its time limit')), timeoutMs);
   const stop = signal ? AbortSignal.any([signal, limit.signal]) : limit.signal;
   const maxLookups = researchBudget(request.topics.length);
   // Read through a function: the limit can pass during any await.
@@ -150,6 +152,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       maxLookups,
       systemPrompt: researcherSystem(maxLookups),
       content: researcherMessage(topic, questions, request.pr),
+      model: request.model,
+      deadline,
     });
     if (stopped()) return;
     lookups += Number.isSafeInteger(raw.lookups) && raw.lookups > 0 ? raw.lookups : 0;

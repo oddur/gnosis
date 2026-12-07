@@ -1,4 +1,6 @@
+import type { Effort } from './effort';
 import { findingRefs, splitSentences } from './explanation-grounding';
+import type { ModelId, Provider } from './models';
 
 /**
  * Research findings (docs: research design Q3): the claim ledger a per-topic researcher returns, and the citation check
@@ -64,6 +66,19 @@ export interface ResearchPr {
   title: string;
   description?: string;
   url?: string;
+  /** The PR's number: the research tools read its discussion. */
+  number?: number;
+  /** `owner/name` of the head repository, when it is a fork. */
+  headRepo?: string;
+  /** Every file the PR changes: research searches their folders unless a call asks for the whole repository. */
+  touchedPaths?: string[];
+}
+
+/** The model a researcher runs on: the explanation's own provider, model and effort. */
+export interface ResearchModel {
+  provider: Provider;
+  model: ModelId;
+  effort?: Effort;
 }
 
 /** A planned topic, as the researcher sees it. */
@@ -84,6 +99,10 @@ export interface ResearchRunOptions {
   /** The researcher's system prompt and message (lib/research-prompt.ts). */
   systemPrompt: string;
   content: string;
+  /** The explanation's model. Without one, research is unavailable. */
+  model?: ResearchModel;
+  /** When the whole research step must end (ms since the epoch): a call's time budget stays inside it. */
+  deadline?: number;
 }
 
 /** Runs one per-topic researcher with the research tools. Injected: the research tools provide it. */

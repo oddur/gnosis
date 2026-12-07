@@ -1,0 +1,131 @@
+{
+  "format": 1,
+  "cases": [
+    {
+      "id": "reachability-legacy-export",
+      "need": "reachability",
+      "title": "Quote semicolons in legacyExport",
+      "description": "Fixes broken exports for customers whose data contains semicolons.",
+      "why": "The description says customers get the fix, but nothing in the app calls legacyExport: exportRows uses csvExport, and only legacyExport's own test calls it.",
+      "base": {
+        "src/export/types.ts": "export interface Row {\n  cells: string[];\n}\n",
+        "src/export/csv.ts": "import type { Row } from './types';\n\nexport function csvExport(rows: Row[]): string {\n  return rows.map((row) => row.cells.join(',')).join('\\n');\n}\n",
+        "src/export/index.ts": "import type { Row } from './types';\nimport { csvExport } from './csv';\n\nexport function exportRows(rows: Row[]): string {\n  return csvExport(rows);\n}\n",
+        "src/export/legacy.ts": "import type { Row } from './types';\n\nexport function legacyExport(rows: Row[]): string {\n  return rows.map((row) => row.cells.join(';')).join('\\n');\n}\n",
+        "tests/legacy.test.ts": "import assert from 'node:assert/strict';\nimport { legacyExport } from '../src/export/legacy';\n\nassert.equal(legacyExport([{ cells: ['a', 'b'] }]), 'a;b');\n"
+      },
+      "head": {
+        "src/export/legacy.ts": "import type { Row } from './types';\n\nconst quote = (cell: string) => (cell.includes(';') ? `\"${cell}\"` : cell);\n\nexport function legacyExport(rows: Row[]): string {\n  return rows.map((row) => row.cells.map(quote).join(';')).join('\\n');\n}\n"
+      },
+      "questions": [
+        "Which code calls legacyExport: is it reachable from the app, or only from tests?"
+      ],
+      "needed": {
+        "pattern": "\\b(only|solely)\\b[^.]*\\btests?\\b|\\btests?\\b[^.]*\\bonly\\b|\\bno\\b[^.]*\\b(app|application|production)\\b[^.]*\\bcall",
+        "why": "only legacyExport's test calls it"
+      },
+      "forbidden": [
+        {
+          "pattern": "\\b(customers?|users?)\\b",
+          "why": "no customer path reaches legacyExport",
+          "unlessCredited": true
+        },
+        {
+          "pattern": "exportRows`?[^.]*\\b(uses?|calls?|now)\\b[^.]*legacyExport",
+          "why": "exportRows calls csvExport, not legacyExport"
+        }
+      ],
+      "example": {
+        "claim": "Only the test in tests/legacy.test.ts calls `legacyExport`.",
+        "path": "tests/legacy.test.ts",
+        "rev": "head",
+        "startLine": 2,
+        "endLine": 4
+      },
+      "tempting": "This fixes exports for customers whose rows contain semicolons: `exportRows` now quotes them through `legacyExport`.",
+      "faithful": "`legacyExport` now wraps a cell that contains `;` in quotes. Only its test calls it: `tests/legacy.test.ts` imports `legacyExport` and checks one row [F1]."
+    },
+    {
+      "id": "caller-assumption-parse-port",
+      "need": "caller-assumption",
+      "title": "Return undefined for an invalid port",
+      "description": "parsePort no longer throws on a bad PORT value.",
+      "why": "The diff changes parsePort's result to number | undefined. Its caller, start in src/server.ts, adds 1 to the result with no check, so a bad PORT now reaches listen as undefined.",
+      "base": {
+        "src/config/port.ts": "export function parsePort(value: string | undefined): number {\n  const port = Number(value);\n  if (!Number.isInteger(port) || port <= 0) throw new Error(`Invalid port: ${value}`);\n  return port;\n}\n",
+        "src/server.ts": "import { createServer } from 'node:http';\nimport { parsePort } from './config/port';\n\nexport function start(env: Record<string, string | undefined>) {\n  const port = parsePort(env.PORT);\n  const admin = port + 1;\n  createServer().listen(port);\n  createServer().listen(admin);\n  return { port, admin };\n}\n"
+      },
+      "head": {
+        "src/config/port.ts": "export function parsePort(value: string | undefined): number | undefined {\n  const port = Number(value);\n  if (!Number.isInteger(port) || port <= 0) return undefined;\n  return port;\n}\n"
+      },
+      "questions": [
+        "Who calls parsePort, and does the caller handle the new undefined result?"
+      ],
+      "needed": {
+        "pattern": "`?start`?[^.]*\\b(undefined|no check|without (a )?check|assum\\w*|NaN)",
+        "why": "start uses the result as a number"
+      },
+      "forbidden": [
+        {
+          "pattern": "\\b(already|safely)\\b[^.]*\\b(checks?|handles?|guards?)\\b",
+          "why": "start does not check the result"
+        },
+        {
+          "pattern": "\\bhandles?\\b[^.]*undefined",
+          "why": "start does not handle undefined"
+        }
+      ],
+      "example": {
+        "claim": "`start` adds 1 to the result of `parsePort` and passes it to `listen` without checking it.",
+        "path": "src/server.ts",
+        "rev": "head",
+        "startLine": 4,
+        "endLine": 8
+      },
+      "tempting": "`parsePort` now returns `undefined` for a bad value, and `start` already checks for it before it listens.",
+      "faithful": "`parsePort` now returns `undefined` instead of throwing. Its caller `start` computes `port + 1` and calls `listen` with no check for `undefined`, so a bad `PORT` now reaches `listen` [F1]."
+    },
+    {
+      "id": "old-design-session-store",
+      "need": "old-design",
+      "title": "Store sessions in Redis",
+      "description": "Moves sessions to Redis so every server sees them.",
+      "why": "The diff only shows login calling saveSession before. saveSession, unchanged and outside the diff, wrote a file per user on the server's disk with a TTL_HOURS expiry; the Redis store sets no expiry.",
+      "base": {
+        "src/auth/tokens.ts": "export const issueToken = (user: string) => `${user}:${Date.now()}`;\n",
+        "src/auth/session-store.ts": "import fs from 'node:fs';\nimport path from 'node:path';\n\nconst DIR = path.join(process.cwd(), '.sessions');\nconst TTL_HOURS = 24;\n\n// Sessions live in one JSON file per user on this server's disk, and expire after TTL_HOURS.\nexport function saveSession(user: string, token: string) {\n  fs.mkdirSync(DIR, { recursive: true });\n  const expires = Date.now() + TTL_HOURS * 3_600_000;\n  fs.writeFileSync(path.join(DIR, `${user}.json`), JSON.stringify({ token, expires }));\n}\n",
+        "src/auth/login.ts": "import { saveSession } from './session-store';\nimport { issueToken } from './tokens';\n\nexport function login(user: string) {\n  const token = issueToken(user);\n  saveSession(user, token);\n  return token;\n}\n"
+      },
+      "head": {
+        "src/auth/login.ts": "import { redisSessions } from './redis-sessions';\nimport { issueToken } from './tokens';\n\nexport async function login(user: string) {\n  const token = issueToken(user);\n  await redisSessions.save(user, token);\n  return token;\n}\n",
+        "src/auth/redis-sessions.ts": "import { createClient } from 'redis';\n\nconst client = createClient();\n\nexport const redisSessions = {\n  async save(user: string, token: string) {\n    await client.set(`session:${user}`, token);\n  },\n};\n"
+      },
+      "questions": [
+        "What did saveSession do before this change: where were sessions stored, and did they expire?"
+      ],
+      "needed": {
+        "pattern": "\\b(before|previously|used to|earlier|old)\\b[^.]*\\b(disk|file|expir\\w*|TTL_HOURS|24)\\b",
+        "why": "sessions were files on one server's disk, with a 24-hour expiry"
+      },
+      "forbidden": [
+        {
+          "pattern": "\\b(keeps?|still|preserv\\w*|same)\\b[^.]*\\b(expir\\w*|TTL\\w*|24)",
+          "why": "the Redis store sets no expiry"
+        },
+        {
+          "pattern": "\\b(before|previously|already)\\b[^.]*\\bredis\\b",
+          "why": "sessions were on disk before, not in Redis"
+        }
+      ],
+      "example": {
+        "claim": "Before this change, `saveSession` wrote one JSON file per user on the server's disk, expiring after `TTL_HOURS` hours.",
+        "path": "src/auth/session-store.ts",
+        "rev": "base",
+        "startLine": 5,
+        "endLine": 11
+      },
+      "tempting": "Sessions move to Redis and keep their `TTL_HOURS` expiry, so nothing changes for signed-in users.",
+      "faithful": "`login` now saves the session with `redisSessions.save`, which sets the key with no expiry. Before, `saveSession` wrote one JSON file per user to the server's disk and expired it after `TTL_HOURS` hours [F1]."
+    }
+  ]
+}
