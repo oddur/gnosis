@@ -1,0 +1,80 @@
+# Eval baselines
+
+Results from model-backed evals, kept so a later run can be compared with them. The harnesses and their scenarios live elsewhere:
+
+| Eval | Command | Scenarios | Harness docs |
+|---|---|---|---|
+| Explanation diagrams | `npm run eval:diagrams-v2 -- --yes --runs 3 --parallel 3` | `tests/fixtures/diagram-eval/` (12) | `docs/diagram-evals.md` |
+| Explanation shapes | `npm run eval:shapes -- --yes` | `tests/fixtures/shape-eval.json` (63) | `docs/explanation-shapes.md` |
+
+Both make real model calls and ask before they start. A diagram run of 3 × 12 scenarios is about 275 calls, and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+
+## Explanation diagrams, 2026-12-07
+
+`diagrams/2026-12-07/summary.json` is the run that passed the bar: model `claude-opus-5-5`, main at #711. For every scenario and run it holds:
+- the plan and the diagram intents;
+- each diagram's Mermaid or SVG source and its attempt history (generate, fix, review and repair, with severity);
+- the judge's scores and notes;
+- the bar.
+
+The gallery images are not committed (about 7 MB). Rerun to regenerate them.
+
+**The bar** (since #711): one invocation with `--runs 3`.
+
+| Pooled over every run's shown diagrams | Must hold in every run |
+|---|---|
+| Kind precision ≥ 0.85, recall ≥ 0.85 | Shown diagrams valid (every free check passed) |
+| "None" scenarios get no diagram | Zero diagrams judged wrong |
+| Judge accuracy mean ≥ 4.5 | No clarity below 3 |
+| Mental model mean ≥ 4, clarity median ≥ 4 | |
+
+**Result:**
+
+| Measure | Result |
+|---|---|
+| Precision / recall | 0.88 / 0.95 |
+| "None" respected | 6/6 |
+| Accuracy | 4.72 |
+| Clarity median (lowest) | 4.0 (3) |
+| Mental model | 4.53 |
+| Wrong | 0 |
+| Drop rate | 28% |
+| Calls | 273 |
+
+**How it got there.** One run per round, except where noted. Rounds 1–7 used the earlier per-run bar: clarity mean ≥ 4, two passing runs in a row.
+
+| Round | Change | Precision | Recall | Accuracy | Clarity | Wrong |
+|---|---|---|---|---|---|---|
+| 1 | First pipeline (#708) | 0.70 | 0.54 | 4.40 | 4.00 | 0 |
+| 2 | Placement rules, review severity, safe labels, structure in every frame | 0.92 | 0.92 | 4.58 | 3.92 | 0 |
+| 3 | One meaningful band, outcomes, call-direction edges, quieter context nodes (#709) | 0.92 | 0.85 | 4.67 | 3.92 | 0 |
+| 4 | ELK layout, sharper overview rule | 0.92 | 0.85 | 4.80 | 3.90 | 0 |
+| 5 | Dedicated intent call, guard styling, "changed" chip | 0.81 | 1.00 | 4.50 | 3.79 | 0 |
+| 6 (×2) | Conditional edges, no unreviewed diagrams, one diagram per section | 0.86 / 0.81 | 0.92 / 1.00 | 4.75 | 3.83 | 0 |
+| 7 (×2) | Wiring-edge lint, fewer section diagrams | 0.80 / 0.87 | 0.92 / 1.00 | 4.33 / 4.54 | 3.75 / 3.85 | 0 |
+| 8 (×3 pooled) | Recalibrated bar, judge anchors, `--parallel` | 0.86 | 0.92 | 4.67 | median 4.0 | 0 |
+| 9 (×3 pooled) | Hard show gate, planner retry, UI-state rule | **0.88** | **0.95** | **4.72** | **median 4.0** | **0** |
+
+**What we learned:**
+- **Clarity hit a ceiling.** It plateaued at 3.8–3.9 because the judge gave almost every diagram 4 and never 5.
+- **Single runs are too noisy to judge on.** The same code scored precision 0.80 on one run and 0.87 on the next, so the bar pools 3 runs.
+- **Architecture maps are the weakest kind.** The problems were wiring edges, crossings, missing conditions and width. A known follow-up: switch wide maps to top-to-bottom layout.
+
+## Explanation shapes, 2026-12-07
+
+`shapes/2026-12-07/run1.txt` and `run2.txt` hold the per-case lines (HIT, OK as an acceptable alternative, MISS) and the summary of two runs over the 63 cases, model `claude-opus-5-5`.
+
+| Run | Code | Primary | Extras not expected | No-extras clean |
+|---|---|---|---|---|
+| run1 | #703 + #704 | 62/63 | 6 | 4/5 |
+| run2 | + #707 (a refactor needs evidence in the diff) | 63/63 | 7 | 4/5 |
+
+## Comparing a new run
+
+1. Run the eval on the same scenarios, with the same model.
+2. Diagrams:
+   - the new run writes `.impeccable/diagram-eval/<time>/summary.json`;
+   - compare its pooled bar with the result above;
+   - for any scenario that changed, compare the `planned` intents and the shown diagrams' sources and judge notes with the baseline file.
+3. Shapes: diff the HIT, OK and MISS lines with `shapes/<date>/run*.txt`.
+4. When a change is accepted, add a dated folder here and a row to the history tables.
