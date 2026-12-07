@@ -37,6 +37,6 @@ export default tseslint.config(
     ...tseslint.configs.disableTypeChecked,
   },
   {
-    ignores: ['.vite/**', 'out/**', 'build/**', 'dist/**', 'dist-extension/**', 'tests/fixtures/conflicts/**'],
+    ignores: ['.vite/**', 'out/**', 'build/**', 'dist/**', 'dist-extension/**', 'tests/fixtures/conflicts/**', 'share/worker/node_modules/**', 'share/worker/src/generated/**'],
   }
 );
