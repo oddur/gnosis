@@ -6085,6 +6085,8 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-shape-change:hover { color:var(--foreground);text-decoration-color:currentColor; }
 .explanation-shape-change:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
 .explanation-provenance code { font-family:var(--font-mono);font-size:1em;color:var(--foreground); }
+/* The verification note (lib/explanation-verification.ts): what was read and checked, quiet under the provenance. */
+.explanation-verification { margin-top:4px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 /* A claim the optional cross-check could not confirm against the code (lib/narrative-review.ts). */
 .narrative-check { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 .narrative-check-label { display:inline-block;padding:0 6px;margin-inline-start:2px;border-radius:var(--radius-sm);background:var(--status-warning-bg);color:var(--color-warning);font-weight:600; }

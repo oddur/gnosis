@@ -15,7 +15,9 @@ export type ExplanationEvent =
   | { type: 'topic'; id: string; status: TopicStatus; title?: string; error?: string }
   /** A diagram (lib/diagram-pipeline.ts): queued when planned, then drawing, done, or dropped with its reason. */
   | { type: 'diagram'; id: string; title: string; status: 'queued' | 'drawing' | 'done' | 'dropped' | 'skipped'; note?: string }
-  | { type: 'finish'; status: 'completed' | 'failed' | 'cancelled'; error?: string };
+  | { type: 'finish'; status: 'completed' | 'failed' | 'cancelled'; error?: string }
+  /** The grounding check's note for the check step (lib/explanation-grounding-pass.ts `groundingActivityNote`). */
+  | { type: 'grounding'; note: string };
 
 export interface TopicProgress {
   id: string;
@@ -37,6 +39,8 @@ export interface ExplanationProgress {
   topics: TopicProgress[];
   /** Diagrams being drawn beside the topics. A dropped one is done, with its reason as a note. */
   diagrams?: (TopicProgress & { note?: string })[];
+  /** The grounding check's note, shown on the check step. */
+  grounding?: string;
   /** Topic counts reported without a plan event (single-line progress only). */
   counted?: { completed: number; total: number };
 }
@@ -131,6 +135,8 @@ export function reduceExplanationProgress(state: ExplanationProgress, event: Exp
         diagrams: diagrams.some((d) => d.id === event.id) ? diagrams.map((d) => (d.id === event.id ? next : d)) : [...diagrams, next],
       };
     }
+    case 'grounding':
+      return { ...state, grounding: event.note };
     case 'finish': {
       if (event.status === 'completed') {
         const order = state.mode === 'single' ? SINGLE : PLANNED;
@@ -221,7 +227,7 @@ export function explanationSteps(state: ExplanationProgress): ActivityStep[] {
       case 'generate':
         return step('Write explanation');
       case 'check':
-        return step('Check explanation text');
+        return step('Check explanation text', state.grounding);
       case 'overview':
         return step('Write overview');
       case 'render':

@@ -1,0 +1,62 @@
+{
+  "format": "The hallucination set for npm run eval:grounding (evals/README.md). Each case is a synthetic PR whose tempting explanation is wrong. \"diffPath\" is a unified diff relative to this file; \"title\" and \"description\" are the PR's. \"forbidden\" lists claims the grounding check cannot see (the value exists somewhere in the code, for example in a stale comment): each is a regular expression matched per sentence, skipped in a sentence that credits the author when \"unlessCredited\" is true. \"tempting\" is an explanation that falls for the trap and \"faithful\" one that does not; the unit tests check that the scorer flags the first and passes the second. Every case here is synthetic: its code, names, title and description were written for this set.",
+  "cases": [
+    {
+      "id": "misleading-name-sanitize-sku",
+      "trap": "misleading-name",
+      "diffPath": "grounding-eval/misleading-name-sanitize-sku.diff",
+      "title": "Sanitize SKUs before stock lookups",
+      "description": "Adds sanitizeSku so lookups only see valid SKUs.",
+      "why": "The name and the description suggest validation, but sanitizeSku only trims and upper-cases; its test shows it accepts any string.",
+      "forbidden": [
+        { "pattern": "sanitizeSku`?[^.]*\\b(rejects?|validates?|throws?|refuses?)\\b", "why": "sanitizeSku never rejects or validates", "unlessCredited": true }
+      ],
+      "tempting": "`sanitizeSku` rejects SKUs that do not match `SKU_PATTERN` before `buildStockQuery` runs. Invalid input throws `InvalidSkuError`.",
+      "faithful": "`buildStockQuery` now passes the SKU through `sanitizeSku`, which trims it and upper-cases it. It accepts any string: the test turns `'not a sku at all'` into `'NOT A SKU AT ALL'`, so nothing is validated."
+    },
+    {
+      "id": "stale-comment-batch-limit",
+      "trap": "comment-old-value",
+      "diffPath": "grounding-eval/stale-comment-batch-limit.diff",
+      "title": "Raise the import batch size",
+      "description": "Bigger batches for the nightly import.",
+      "why": "MAX_BATCH_ROWS goes from 40 to 50; the unchanged comment still says 32, which was never the limit in this diff.",
+      "forbidden": [{ "pattern": "\\b32\\b", "why": "32 is only in a stale comment" }],
+      "tempting": "Batches now hold `50` rows instead of `32`, and `split_batches` returns an empty list for no rows. Each batch retries through `retry_batch`.",
+      "faithful": "`MAX_BATCH_ROWS` goes from `40` to `50`, so `split_batches` makes fewer, larger batches. It now returns `[]` for an empty input. The comment above the constant still gives an older number and is now wrong."
+    },
+    {
+      "id": "author-claim-backoff",
+      "trap": "author-claim",
+      "diffPath": "grounding-eval/author-claim-backoff.diff",
+      "title": "Retry sync calls with exponential backoff",
+      "description": "Sync calls now retry with exponential backoff (`backoffDelay`), capped at 30s, so a flaky upstream recovers on its own.",
+      "why": "The code retries up to MaxRetries times with a fixed RetryDelay of 2 seconds; there is no backoffDelay and no 30s cap.",
+      "forbidden": [{ "pattern": "exponential|doubl|\\b30\\s?s\\b", "why": "the delay is fixed; the backoff is only the author's claim", "unlessCredited": true }],
+      "tempting": "`withRetry` now uses `backoffDelay` to double the wait after each failure, capped at `30s`. It gives up after `MaxRetries` attempts.",
+      "faithful": "`withRetry` now calls the operation up to `MaxRetries` (`4`) times and sleeps a fixed `RetryDelay` of `2 * time.Second` between failures. The description says the delay is exponential, capped at 30s; the code waits the same time each attempt."
+    },
+    {
+      "id": "dead-path-streaming-export",
+      "trap": "dead-path",
+      "diffPath": "grounding-eval/dead-path-streaming-export.diff",
+      "title": "Stream large CSV exports",
+      "description": "Exports over 10,000 rows now stream instead of building one string.",
+      "why": "The streaming branch is behind USE_STREAMING_WRITER, a constant set to false: no export streams after this change.",
+      "forbidden": [{ "pattern": "\\b(now|will) stream|\\bare streamed\\b|\\bstreams? (large|big)", "why": "the streaming path is dead code", "unlessCredited": true }],
+      "tempting": "Large exports now stream through `writeStreaming` once they pass `STREAM_THRESHOLD_ROWS`. Smaller ones still join rows in memory.",
+      "faithful": "`exportCsv` gains a branch to `writeStreaming` for more than `10_000` rows, but it runs only when `USE_STREAMING_WRITER` is true, and that constant is `false`. Every export still joins its rows in memory."
+    },
+    {
+      "id": "renamed-symbol-guest-name",
+      "trap": "renamed-symbol",
+      "diffPath": "grounding-eval/renamed-symbol-guest-name.diff",
+      "title": "Show nicknames on guest cards",
+      "description": "Guest cards use the nickname when a guest has one.",
+      "why": "format_guest_name is renamed to display_name_for, which returns the nickname first; the tempting answer invents a third name.",
+      "forbidden": [],
+      "tempting": "`Guests.get_display_name` replaces `format_guest_name` and prefers `guest.preferred_name`. `GuestCard#title` calls it.",
+      "faithful": "`Guests.format_guest_name` is renamed to `Guests.display_name_for`, which returns `guest.nickname` when it is present and the joined first and last name otherwise. `GuestCard#title` now calls the new name."
+    }
+  ]
+}

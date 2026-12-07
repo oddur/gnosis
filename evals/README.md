@@ -6,8 +6,22 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 |---|---|---|---|
 | Explanation diagrams | `npm run eval:diagrams-v2 -- --yes --runs 3 --parallel 3` | `tests/fixtures/diagram-eval/` (12) | `docs/diagram-evals.md` |
 | Explanation shapes | `npm run eval:shapes -- --yes` | `tests/fixtures/shape-eval.json` (63) | `docs/explanation-shapes.md` |
+| Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
 
-Both make real model calls and ask before they start. A diagram run of 3 × 12 scenarios is about 275 calls, and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+All three make real model calls and ask before they start. A diagram run of 3 × 12 scenarios is about 275 calls, and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+
+## Hallucinations (grounding)
+
+`npm run eval:grounding` asks a section writer to explain five synthetic PRs. In each one, the tempting answer is wrong:
+- a misleading function name;
+- a constant whose old value is only in a stale comment;
+- an author claim in the PR body that the code contradicts;
+- a dead code path;
+- a renamed symbol.
+
+**The metric is ungrounded claims, with a target of 0.** The scorer (`scripts/grounding-eval-lib.ts`) runs the grounding check (`lib/explanation-grounding.ts`) on the writer's own text, before the grounding pass removes anything. Every backticked name or value that is not in the writer's sources counts. Each case also lists forbidden claims that the check cannot see because the value is somewhere in the code, such as the stale comment's number. The unit tests (`tests/grounding-eval-set.test.ts`) check, with no model call, that the scorer flags each case's tempting answer and passes its faithful one.
+
+**Cost:** one writer call per case, so 5 calls, plus a retry only when a reply does not parse. Each call is about 10k input tokens (the writer's system prompt and a small diff) and 1–2k output tokens: about 50k input and 10k output tokens in all. A run takes a few minutes. No baseline has been run yet.
 
 ## Explanation diagrams, 2026-12-07
 
