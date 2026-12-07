@@ -1,0 +1,52 @@
+# The gnosis.to share-link Worker. Read README.md before deploying: every id marked PLACEHOLDER must be replaced.
+name = "gnosis-share"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# The shell page and the API on gnosis.to, and every path on the content domain. Both zones must be on Cloudflare.
+routes = [
+  { pattern = "gnosis.to/e/*", zone_name = "gnosis.to" },
+  { pattern = "gnosis.to/api/*", zone_name = "gnosis.to" },
+  # PLACEHOLDER: the content domain you register (checklist step 4). Must match CONTENT_ORIGIN below.
+  { pattern = "gnosisusercontent.com/*", zone_name = "gnosisusercontent.com" },
+]
+
+# Bundles the content page's script (src/client/content.ts) before `wrangler dev` and `wrangler deploy`.
+[build]
+command = "npm run build"
+
+[vars]
+SHELL_ORIGIN = "https://gnosis.to"
+# PLACEHOLDER: the content domain's origin. It must be a different registrable domain from gnosis.to.
+CONTENT_ORIGIN = "https://gnosisusercontent.com"
+# PLACEHOLDER: the GitHub OAuth app's client id (device flow enabled, no scopes). Not a secret.
+GITHUB_CLIENT_ID = "REPLACE_WITH_GITHUB_CLIENT_ID"
+# Origins allowed to call the API from a browser, comma-separated. Empty: no CORS; the app calls from its main process.
+ALLOWED_ORIGINS = ""
+WRITES_PER_HOUR = "60"
+# Links one cron run (or DELETE /api/me) cleans up, and the D1 + R2 calls one invocation may make. 50 is the free
+# plan's subrequest limit; on the paid plan use SUBREQUEST_LIMIT = "1000" and SWEEP_BATCH = "100".
+SWEEP_BATCH = "10"
+SUBREQUEST_LIMIT = "50"
+# Secrets: set with `npx wrangler secret put <NAME>`, never in this file.
+#   SESSION_SECRET        at least 32 random bytes; signs session tokens. Changing it signs everyone out.
+#   GITHUB_CLIENT_SECRET  optional; lets the Worker revoke each sign-in's GitHub token as soon as it has the user id.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "gnosis-share"
+# PLACEHOLDER: printed by `npx wrangler d1 create gnosis-share`.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BLOBS"
+# A private bucket: no public access and no custom domain. Only this Worker reads it.
+bucket_name = "gnosis-share-blobs"
+
+# Hourly: deletes expired links' blobs and old rate-limit counters. Readers see expiry at once regardless.
+[triggers]
+crons = ["17 * * * *"]
+
+[observability]
+enabled = true

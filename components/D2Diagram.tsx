@@ -1,5 +1,5 @@
 import { LoadingIndicator } from './LoadingState';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, Pause, Play } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -9,6 +9,7 @@ import type { D2DiagramSpec } from '../lib/types';
 import { normalizeD2Diagram } from '../lib/diagram-spec';
 import { namespaceSVG } from '../lib/svg-ids';
 import { diagramViews, focusDiagram } from '../lib/d2-presentation';
+import { DiagramSourceContext } from '../lib/diagram-sources';
 
 /** Rich diagrams in the explanation pane, with optional guided board playback. */
 export function D2Diagram({
@@ -32,6 +33,10 @@ export function D2Diagram({
   /** Open the source when the diagram cannot render, so the reader sees it as code at once. */
   showSourceOnError?: boolean;
 }) {
+  // An exported reader draws from its snapshot (lib/diagram-sources.ts); the app renders with D2 here.
+  const provided = useContext(DiagramSourceContext).d2;
+  const draw = provided ?? renderD2;
+  const cached = provided ? () => undefined : cachedD2;
   const safe = useMemo(() => normalizeD2Diagram(diagram), [diagram]);
   const source = safe?.source ?? '';
   const instanceId = useId().replace(/[^a-zA-Z0-9]/g, '');
@@ -39,7 +44,7 @@ export function D2Diagram({
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
   const key = JSON.stringify([source, dark]);
   const [result, setResult] = useState<{ key: string; rendered?: D2Render; error?: string } | undefined>(() => {
-    const rendered = cachedD2(source, dark);
+    const rendered = cached(source, dark);
     return rendered ? { key, rendered } : undefined;
   });
   const [step, setStep] = useState(0);
@@ -77,9 +82,9 @@ export function D2Diagram({
       setResult({ key, error: 'The saved diagram is incomplete. Regenerate this explanation to replace it.' });
       return;
     }
-    const rendered = cachedD2(source, dark);
+    const rendered = cached(source, dark);
     setResult(rendered ? { key, rendered } : undefined);
-    void renderD2(source, dark).then(
+    void draw(source, dark).then(
       (rendered) => {
         if (!cancelled) setResult({ key, rendered });
       },
