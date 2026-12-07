@@ -5,6 +5,7 @@ import {
   CANONICAL_BAND,
   checkMermaid,
   escapeLabelEntities,
+  isWiringEdge,
   lintMermaid,
   mermaidHazards,
   mermaidOutlineText,
@@ -329,7 +330,7 @@ void test('changed nodes get a "changed" marker; guards and section labels read 
   assert.ok(sequence.boxMargin <= 6 && sequence.messageMargin <= 26, 'a guard sits close to its first message');
 });
 
-test('architecture lint: construction and wiring edges are flagged for removal', () => {
+void test('architecture lint: construction and wiring edges are flagged for removal', () => {
   const { issues } = checkMermaid(
     'flowchart LR\n  S[startServer]:::changed -->|constructs| C[RecipeCache]:::added\n  R[route]:::changed -->|getRecipe| V[RecipeService]:::added\n  V -->|get| C',
     'architecture'
@@ -337,4 +338,10 @@ test('architecture lint: construction and wiring edges are flagged for removal',
   assert.ok(issues.some((issue) => issue.includes('"constructs"') && issue.includes('wiring')), issues.join('\n'));
   const clean = checkMermaid('flowchart LR\n  R[route]:::changed -->|getRecipe| V[RecipeService]:::added\n  V -->|get| C[RecipeCache]:::added', 'architecture');
   assert.ok(!clean.issues.some((issue) => issue.includes('wiring')), clean.issues.join('\n'));
+  // Real calls named build or create are kept; a label with "(" reads as a call or a condition.
+  for (const label of ['build', 'build (each account)', 'create(order)', 'creates'])
+    assert.equal(isWiringEdge(label), false, label);
+  for (const label of ['constructs', 'wires', 'injects', 'instantiates']) assert.equal(isWiringEdge(label), true, label);
+  const call = checkMermaid('flowchart LR\n  J[ClosePeriodJob]:::added -->|build| B[InvoiceBuilder]:::added', 'architecture');
+  assert.ok(!call.issues.some((issue) => issue.includes('wiring')), call.issues.join('\n'));
 });

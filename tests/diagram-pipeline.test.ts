@@ -575,6 +575,17 @@ void test('clarity findings never drop a diagram: a self-call, a missing partici
   assert.match(severity('wrong'), /contradicts/);
   assert.match(severity('fix'), /self-call/);
   assert.match(severity('fix'), /missing participant/);
+  // An omission that makes the picture false (a part looks unreachable) is "wrong"; plain incompleteness is "fix".
+  assert.match(severity('wrong'), /omission/);
+  assert.match(severity('wrong'), /unreachable/);
+  // So a reviewed diagram missing an edge the question depends on is not shown when its repair fails its checks.
+  const missing = findings(['wrong', 'InvoiceBuilder looks unreachable: the edge from ClosePeriodJob (build) is missing.']);
+  run = stub([ARCH, 'not json', 'still not json', 'not json', 'still not json'], [missing]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.diagram, undefined);
+  assert.ok(outcome.attempts.every((a) => !a.shown), 'the reviewed diagram without the edge is never shown');
+  assert.match(outcome.reason ?? '', /unreachable/);
   // A repair whose answer fails its checks keeps a fix-only reviewed diagram, with no fallback.
   run = stub([SEQ, 'not json', 'still not json'], [clarity]);
   outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
