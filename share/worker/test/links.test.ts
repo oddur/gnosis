@@ -277,7 +277,13 @@ void test('a link expires on read at once, and the cleanup deletes its blobs', a
   const { accessToken } = await h.signIn();
   const meta = await h.call('GET', `/api/links/${week.id}`);
   assert.equal(meta.status, 410);
-  assert.deepEqual(await meta.json(), { id: week.id, deleted: true, reason: 'expired' });
+  assert.deepEqual(await meta.json(), {
+    id: week.id,
+    deleted: true,
+    reason: 'expired',
+    error: 'expired',
+    message: 'This link has expired.',
+  });
   assert.equal((await h.call('GET', `/api/links/${week.id}/versions/1`)).status, 410);
   assert.equal(
     (await h.call('PUT', `/api/links/${week.id}/versions`, { token: accessToken, json: { envelope: envelope() } }))
@@ -287,7 +293,7 @@ void test('a link expires on read at once, and the cleanup deletes its blobs', a
   // Not cleaned up yet: the blob is still in R2, but no one can read it.
   assert.equal(h.r2.keys(`links/${week.id}/`).length, 1);
 
-  assert.deepEqual(await cleanup(h.ctx), { expired: 1 });
+  assert.deepEqual(await cleanup(h.ctx), { expired: 1, swept: 0, failed: 0 });
   assert.deepEqual(h.r2.keys(`links/${week.id}/`), []);
   assert.equal(h.r2.keys(`links/${kept.id}/`).length, 1);
   assert.deepEqual(h.db.row('SELECT owner_id, preview_title, deleted_reason FROM links WHERE id = ?', week.id), {
@@ -300,7 +306,7 @@ void test('a link expires on read at once, and the cleanup deletes its blobs', a
     ((await (await h.call('GET', `/api/links/${week.id}`)).json()) as { reason: string }).reason,
     'expired'
   );
-  assert.deepEqual(await cleanup(h.ctx), { expired: 0 });
+  assert.deepEqual(await cleanup(h.ctx), { expired: 0, swept: 0, failed: 0 });
 });
 
 void test('deleting a link removes every version; it then reads "deleted by its owner"', async () => {
@@ -314,7 +320,13 @@ void test('deleting a link removes every version; it then reads "deleted by its 
   assert.deepEqual(h.r2.keys(`links/${id}/`), []);
   const meta = await h.call('GET', `/api/links/${id}`);
   assert.equal(meta.status, 410);
-  assert.deepEqual(await meta.json(), { id, deleted: true, reason: 'owner' });
+  assert.deepEqual(await meta.json(), {
+    id,
+    deleted: true,
+    reason: 'owner',
+    error: 'deleted',
+    message: 'This link was deleted by its owner.',
+  });
   assert.equal((await h.call('GET', `/api/links/${id}/versions/1`)).status, 410);
   assert.equal((await h.call('DELETE', `/api/links/${id}`, { token: session.accessToken })).status, 410);
   assert.equal(bytesUsed(h, session.account.id), 0);
@@ -381,7 +393,12 @@ void test('deleting the account deletes all its links and ends its sessions', as
   assert.equal((await h.call('DELETE', '/api/me', { token: session.accessToken })).status, 204);
   assert.deepEqual(h.r2.keys(), [`links/${c.id}/1`]);
   for (const id of [a.id, b.id]) assert.equal((await h.call('GET', `/api/links/${id}`)).status, 410);
-  assert.equal(h.db.row('SELECT id FROM accounts WHERE id = 5'), undefined);
+  // The row stays as a tombstone: no login, no usage, its session epoch raised.
+  assert.deepEqual(h.db.row('SELECT login, bytes_used, session_epoch FROM accounts WHERE id = 5'), {
+    login: '',
+    bytes_used: 0,
+    session_epoch: 1,
+  });
   assert.ok(!h.db.dump().includes('leaver'));
   assert.equal((await h.call('GET', '/api/me/links', { token: session.accessToken })).status, 401);
   assert.equal(

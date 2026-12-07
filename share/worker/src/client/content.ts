@@ -64,7 +64,16 @@ function renderSnapshot(snapshot: unknown, version: number, metadata: Metadata, 
   parent.postMessage({ type: 'gnosis-title', title: `${title} · Gnosis explanation` }, shellOrigin);
 }
 
-async function open(fragment: string) {
+/** A retryable failure: the server or the network, not the link. */
+class LoadError extends Error {}
+
+/** Each fragment starts a new open; a newer one makes the older one's results stale, and they are dropped. */
+let generation = 0;
+/** The last fragment the shell sent. Section updates build on it, so the key is never dropped. */
+let lastFragment = '';
+
+async function open(fragment: string, mine: number) {
+  const current = () => mine === generation;
   const pairs = parseShareFragment(fragment);
   const keyText = pairs.get('key');
   if (!keyText) {
@@ -77,13 +86,17 @@ async function open(fragment: string) {
     return;
   }
   const response = await fetch(`/api/links/${linkId}`, { credentials: 'omit', referrerPolicy: 'no-referrer' });
+  if (!current()) return;
   if (response.status === 404) {
     show('This link does not exist', 'Check that you have the whole link.');
     return;
   }
+  if (!response.ok && response.status !== 410) throw new LoadError();
   const metadata = (await response.json()) as Metadata;
+  if (!current()) return;
   if (metadata.deleted) {
     if (metadata.reason === 'expired') show('This link has expired', 'Its owner shared it for a limited time.');
+    else if (metadata.reason === 'removed') show('This explanation was removed', 'It was taken down after a report.');
     else show('This explanation was deleted by its owner', 'Ask them for a new link.');
     return;
   }
@@ -97,17 +110,22 @@ async function open(fragment: string) {
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
   });
-  if (!blob.ok) {
+  if (!current()) return;
+  if (blob.status === 404 || blob.status === 410) {
     show('This version is not available', 'Open the link again for the latest version.');
     return;
   }
+  if (!blob.ok) throw new LoadError();
   const snapshot = await decryptPayload(await blob.json(), key);
+  if (!current()) return;
   opened = { key: keyText, version };
   renderSnapshot(snapshot, version, metadata, pairs.get('s') ?? null);
 }
 
 function fail(error: unknown) {
   if (error instanceof ShareCryptoError) show('This explanation can’t be opened', error.message);
+  else if (error instanceof LoadError)
+    show('This explanation didn’t load', 'The server had a problem. Reload the page to try again.');
   else show('This explanation can’t be opened', 'Check your connection and reload the page.');
 }
 
@@ -115,14 +133,23 @@ addEventListener('message', (event: MessageEvent) => {
   if (event.origin !== shellOrigin || event.source !== parent) return;
   const data = event.data as { type?: unknown; fragment?: unknown } | null;
   if (data?.type !== 'gnosis-fragment' || typeof data.fragment !== 'string') return;
-  open(data.fragment).catch(fail);
+  lastFragment = data.fragment;
+  const mine = ++generation;
+  open(data.fragment, mine).catch((error: unknown) => {
+    if (mine === generation) fail(error);
+  });
 });
 
-/** For the reader: keep the shell's address bar in step with the section, without dropping the key. */
+/**
+ * For the reader: keep the shell's address bar in step with the section. It builds on the last fragment the shell
+ * sent, so the key (and `v=`) is always kept.
+ */
 (window as { GNOSIS_SHARE?: unknown }).GNOSIS_SHARE = {
-  updateSection(section: string, current: string) {
-    const pairs = parseShareFragment(current);
+  updateSection(section: string) {
+    const pairs = parseShareFragment(lastFragment);
+    if (!pairs.has('key')) return;
     pairs.set('s', section);
+    lastFragment = `#${formatShareFragment(pairs)}`;
     parent.postMessage({ type: 'gnosis-fragment-update', fragment: formatShareFragment(pairs) }, shellOrigin);
   },
 };

@@ -36,6 +36,7 @@ export interface Account {
   session_epoch: number;
   banned: number;
   bytes_used: number;
+  deleted_at: number | null;
 }
 
 const encoder = new TextEncoder();
@@ -97,7 +98,7 @@ async function issueSession(ctx: Context, account: Pick<Account, 'id' | 'login' 
 }
 
 const loadAccount = (ctx: Context, id: number) =>
-  ctx.env.DB.prepare('SELECT id, login, session_epoch, banned, bytes_used FROM accounts WHERE id = ?')
+  ctx.env.DB.prepare('SELECT id, login, session_epoch, banned, bytes_used, deleted_at FROM accounts WHERE id = ?')
     .bind(id)
     .first<Account>();
 
@@ -108,7 +109,8 @@ export async function authenticate(ctx: Context, request: Request): Promise<Acco
   const payload = match ? await verifyToken(ctx, match[1], 'access') : null;
   if (!payload) throw new HttpError(401, 'unauthorized', 'Sign in to gnosis.to.', { 'WWW-Authenticate': 'Bearer' });
   const account = await loadAccount(ctx, payload.sub);
-  if (!account || account.session_epoch !== payload.ep)
+  // A deleted account's row stays with its epoch raised, so no token from before the deletion matches again.
+  if (!account || account.deleted_at !== null || account.session_epoch !== payload.ep)
     throw new HttpError(401, 'unauthorized', 'Sign in to gnosis.to.', { 'WWW-Authenticate': 'Bearer' });
   if (account.banned) throw new HttpError(403, 'banned', 'This account can’t share links.');
   return account;
@@ -211,8 +213,8 @@ export async function finishDeviceFlow(ctx: Context, request: Request): Promise<
 
   const account = await ctx.env.DB.prepare(
     `INSERT INTO accounts (id, login, created_at) VALUES (?, ?, ?)
-     ON CONFLICT (id) DO UPDATE SET login = excluded.login
-     RETURNING id, login, session_epoch, banned, bytes_used`
+     ON CONFLICT (id) DO UPDATE SET login = excluded.login, deleted_at = NULL
+     RETURNING id, login, session_epoch, banned, bytes_used, deleted_at`
   )
     .bind(id, login, ctx.now())
     .first<Account>();
@@ -247,7 +249,8 @@ export async function refreshSession(ctx: Context, request: Request): Promise<Re
   const payload = token ? await verifyToken(ctx, token, 'refresh') : null;
   if (!payload) throw new HttpError(401, 'unauthorized', 'Sign in to gnosis.to again.');
   const account = await loadAccount(ctx, payload.sub);
-  if (!account || account.session_epoch !== payload.ep)
+  // A deleted account's row stays with its epoch raised, so no token from before the deletion matches again.
+  if (!account || account.deleted_at !== null || account.session_epoch !== payload.ep)
     throw new HttpError(401, 'unauthorized', 'Sign in to gnosis.to again.');
   if (account.banned) throw new HttpError(403, 'banned', 'This account can’t share links.');
   return json(await issueSession(ctx, account));

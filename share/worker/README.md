@@ -121,11 +121,11 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
 | --- | --- | --- |
 | `POST /api/links` | `{envelope, expiresInDays?: 7 \| 30 \| 90 \| null, preview?: {title, summary?} \| null}` | `201 {id, version: 1, deleteToken, expiresAt}` |
 | `PUT /api/links/:id/versions` (owner) | `{envelope, preview?}` | `201 {version, pruned: [n…]}`. Leave out `preview` to keep it. Send `null` to clear it. |
-| `GET /api/links/:id` | none | `200 {id, createdAt, updatedAt, expiresAt, deleted: false, latest, versions: [{n, size, createdAt}], preview}` or `410 {id, deleted: true, reason: "owner" \| "expired" \| "removed"}` |
+| `GET /api/links/:id` | none | `200 {id, createdAt, updatedAt, expiresAt, deleted: false, latest, versions: [{n, size, createdAt}], preview}` or `410 {id, deleted: true, reason: "owner" \| "expired" \| "removed", error, message}`. The error codes are `deleted`, `expired` and `removed`, the same as the blob call returns. |
 | `GET /api/links/:id/versions/:n` | none | `200`: the envelope JSON. Each fetch counts one view. |
 | `DELETE /api/links/:id` (owner, or `X-Delete-Token: <deleteToken>`) | none | `204`. Deletes every version. The link then reads "deleted by its owner". |
 | `GET /api/me/links` | none | `{account, bytesUsed, bytesLimit, links: [{id, createdAt, updatedAt, expiresAt, expired, preview, versions, latest, bytes, views}]}` |
-| `DELETE /api/me` | none | `204`. Deletes every link, then the account. |
+| `DELETE /api/me` | none | `204`. Deletes every link, then the account. The account row stays as a tombstone with its login cleared and its session epoch raised, so no older token works again, even after the same user signs in anew. |
 | `POST /api/report/:id` | `{reason}` (1–2000 characters) | `202 {received: true}` |
 
 - `envelope` is `{v: 1, iv, ct}` from `encryptPayload` in `lib/share-crypto.ts`. The server checks only its shape and
@@ -149,6 +149,10 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
   hourly counter, and the cleanup drops it.
 - **Expiry:** none (until deleted), or 7, 30 or 90 days. A read checks it at once, so an expired link returns `410`. The
   hourly cron deletes the expired link's blobs and leaves a tombstone.
+- **Races and failures:** usage is recounted from the version rows in the same batch as each write. Pruning keeps the
+  newest 20 rows in SQL. A version or link insert happens only while its link or account lives, and its blob is deleted
+  if the records fail. When an R2 delete fails, the link keeps `blobs_pending = 1`. The cron does at most 40 links per
+  run and sweeps flagged links until their blobs are gone.
 
 ## Pages and security headers
 

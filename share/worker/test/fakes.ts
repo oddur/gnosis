@@ -48,6 +48,8 @@ class FakeStatement implements D1PreparedStatement {
 
 export class FakeD1 implements D1Database {
   readonly db = new DatabaseSync(':memory:');
+  /** Fails the next batch, as a D1 outage would. */
+  failNextBatch = false;
   constructor() {
     this.db.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
   }
@@ -55,6 +57,10 @@ export class FakeD1 implements D1Database {
     return new FakeStatement(this.db, query);
   }
   batch(statements: D1PreparedStatement[]) {
+    if (this.failNextBatch) {
+      this.failNextBatch = false;
+      return Promise.reject(new Error('D1 is unavailable'));
+    }
     this.db.exec('BEGIN');
     try {
       const results = statements.map((statement) => (statement as FakeStatement).runSync());
@@ -79,10 +85,17 @@ export class FakeD1 implements D1Database {
 
 export class FakeR2 implements R2Bucket {
   readonly objects = new Map<string, Uint8Array>();
-  put(key: string, value: ArrayBuffer | Uint8Array | string) {
+  /** Runs once, after the next put writes: lets a test run another request at that point (a race). */
+  afterNextPut: (() => Promise<unknown>) | null = null;
+  /** How many of the next deletes fail, as an R2 outage would. */
+  failDeletes = 0;
+  async put(key: string, value: ArrayBuffer | Uint8Array | string) {
     const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
     this.objects.set(key, bytes);
-    return Promise.resolve({ key, size: bytes.length });
+    const hook = this.afterNextPut;
+    this.afterNextPut = null;
+    if (hook) await hook();
+    return { key, size: bytes.length };
   }
   get(key: string): Promise<R2ObjectBody | null> {
     const bytes = this.objects.get(key);
@@ -90,6 +103,10 @@ export class FakeR2 implements R2Bucket {
     return Promise.resolve({ size: bytes.length, body: new Blob([new Uint8Array(bytes)]).stream() });
   }
   delete(keys: string | string[]) {
+    if (this.failDeletes > 0) {
+      this.failDeletes--;
+      return Promise.reject(new Error('R2 is unavailable'));
+    }
     for (const key of Array.isArray(keys) ? keys : [keys]) this.objects.delete(key);
     return Promise.resolve();
   }

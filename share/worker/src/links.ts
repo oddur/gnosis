@@ -1,5 +1,5 @@
 import { authenticate, type Account } from './auth';
-import { LIMITS, writesPerHour, type Context } from './env';
+import { LIMITS, writesPerHour, type Context, type D1Result } from './env';
 import { HttpError, apiHeaders, json, readJson, sha256Base64Url } from './http';
 import { LINK_ID, newLinkId, newSecret } from './ids';
 import { clientKey, rateLimit } from './limits';
@@ -21,6 +21,7 @@ export interface LinkRow {
   preview_summary: string | null;
   view_count: number;
   delete_token_hash: string | null;
+  blobs_pending: number;
 }
 
 interface VersionRow {
@@ -56,18 +57,79 @@ const loadVersions = async (ctx: Context, id: string) =>
 export const isExpired = (ctx: Context, link: LinkRow) => link.expires_at !== null && link.expires_at <= ctx.now();
 export const isLive = (ctx: Context, link: LinkRow) => link.deleted_at === null && !isExpired(ctx, link);
 
+/** Why a link is gone, with the code and message every endpoint uses for it. */
+const GONE = {
+  owner: { code: 'deleted', message: 'This link was deleted by its owner.' },
+  expired: { code: 'expired', message: 'This link has expired.' },
+  removed: { code: 'removed', message: 'This link was removed.' },
+} as const;
+type GoneReason = keyof typeof GONE;
+
+/** Null for a live link; otherwise why it is gone. An expired link reads as expired before the cron purges it. */
+function goneReason(ctx: Context, link: LinkRow): GoneReason | null {
+  if (link.deleted_at === null) return isExpired(ctx, link) ? 'expired' : null;
+  const reason = link.deleted_reason;
+  return reason === 'expired' || reason === 'removed' ? reason : 'owner';
+}
+
 /** A link readers can open: 404 when there is none, 410 when it was deleted or has expired. */
 async function liveLink(ctx: Context, id: string): Promise<LinkRow> {
   const link = await loadLink(ctx, checkLinkId(id));
   if (!link) throw new HttpError(404, 'not_found', 'No such link.');
-  if (link.deleted_at !== null)
-    throw new HttpError(
-      410,
-      'deleted',
-      link.deleted_reason === 'expired' ? 'This link has expired.' : 'This link was deleted by its owner.'
-    );
-  if (isExpired(ctx, link)) throw new HttpError(410, 'expired', 'This link has expired.');
+  const reason = goneReason(ctx, link);
+  if (reason) throw new HttpError(410, GONE[reason].code, GONE[reason].message);
   return link;
+}
+
+/**
+ * Sets an account's usage from its live links' kept versions. Recounting in the same batch as each write, rather than
+ * adding and subtracting, keeps it right when writes race.
+ */
+const recountBytes = (ctx: Context, ownerId: number) =>
+  ctx.env.DB.prepare(
+    `UPDATE accounts SET bytes_used = (
+       SELECT COALESCE(SUM(v.size), 0) FROM versions v JOIN links l ON l.id = v.link_id
+       WHERE l.owner_id = accounts.id AND l.deleted_at IS NULL)
+     WHERE id = ?`
+  ).bind(ownerId);
+
+/** Deletes R2 objects; false when R2 failed. */
+async function deleteBlobs(ctx: Context, keys: string[]): Promise<boolean> {
+  try {
+    if (keys.length) await ctx.env.BLOBS.delete(keys);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Deletes a link's blobs that no version row keeps: all of them once the link is gone; for a live link, only those
+ * older than its oldest kept version (pruned ones), never a newer upload whose row is still being written. Clears
+ * `blobs_pending` when done. False when R2 or D1 failed; the flag stays and the cron tries again.
+ */
+export async function sweepBlobs(ctx: Context, id: string): Promise<boolean> {
+  try {
+    const link = await loadLink(ctx, id);
+    if (!link) return true;
+    let below = Infinity;
+    if (link.deleted_at === null) {
+      const kept = await loadVersions(ctx, id);
+      if (!kept.length) return true;
+      below = kept[0].n;
+    }
+    let cursor: string | undefined;
+    do {
+      const page = await ctx.env.BLOBS.list({ prefix: `links/${id}/`, cursor, limit: 1000 });
+      const stale = page.objects.map((object) => object.key).filter((key) => Number(key.split('/').pop()) < below);
+      if (stale.length) await ctx.env.BLOBS.delete(stale);
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
+    await ctx.env.DB.prepare('UPDATE links SET blobs_pending = 0 WHERE id = ?').bind(id).run();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function ownedLink(ctx: Context, account: Account, id: string): Promise<LinkRow> {
@@ -162,28 +224,40 @@ export async function createLink(ctx: Context, request: Request): Promise<Respon
   const id = newLinkId();
   const deleteToken = newSecret();
   const now = ctx.now();
+  const tokenHash = await sha256Base64Url(deleteToken);
   await ctx.env.BLOBS.put(blobKey(id, 1), stored, { httpMetadata: { contentType: 'application/json' } });
-  await ctx.env.DB.batch([
-    ctx.env.DB.prepare(
-      `INSERT INTO links (id, owner_id, created_at, updated_at, expires_at, preview_title, preview_summary, next_version, delete_token_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 2, ?)`
-    ).bind(
-      id,
-      account.id,
-      now,
-      now,
-      expiresAt,
-      preview?.title ?? null,
-      preview?.summary ?? null,
-      await sha256Base64Url(deleteToken)
-    ),
-    ctx.env.DB.prepare('INSERT INTO versions (link_id, n, size, created_at) VALUES (?, 1, ?, ?)').bind(
-      id,
-      stored.length,
-      now
-    ),
-    ctx.env.DB.prepare('UPDATE accounts SET bytes_used = bytes_used + ? WHERE id = ?').bind(stored.length, account.id),
-  ]);
+  let results: D1Result[];
+  try {
+    results = await ctx.env.DB.batch([
+      // Only for an account that still exists: a create racing DELETE /api/me makes nothing.
+      ctx.env.DB.prepare(
+        `INSERT INTO links (id, owner_id, created_at, updated_at, expires_at, preview_title, preview_summary, next_version, delete_token_hash)
+         SELECT ?, ?, ?, ?, ?, ?, ?, 2, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND deleted_at IS NULL)`
+      ).bind(
+        id,
+        account.id,
+        now,
+        now,
+        expiresAt,
+        preview?.title ?? null,
+        preview?.summary ?? null,
+        tokenHash,
+        account.id
+      ),
+      ctx.env.DB.prepare(
+        'INSERT INTO versions (link_id, n, size, created_at) SELECT ?, 1, ?, ? WHERE EXISTS (SELECT 1 FROM links WHERE id = ?)'
+      ).bind(id, stored.length, now, id),
+      recountBytes(ctx, account.id),
+    ]);
+  } catch (error) {
+    // The records failed: the blob just written would have nothing pointing at it.
+    await deleteBlobs(ctx, [blobKey(id, 1)]);
+    throw error;
+  }
+  if (results[0].meta.changes === 0) {
+    await deleteBlobs(ctx, [blobKey(id, 1)]);
+    throw new HttpError(401, 'unauthorized', 'Sign in to gnosis.to.');
+  }
   return json({ id, version: 1, deleteToken, expiresAt: iso(expiresAt) }, 201);
 }
 
@@ -199,9 +273,11 @@ export async function addVersion(ctx: Context, request: Request, id: string): Pr
   const stored = storedEnvelope(body.envelope);
   const preview = parsePreview(body.preview);
 
+  // The quota check estimates what pruning frees; the batch below prunes and recounts from the rows themselves.
   const versions = await loadVersions(ctx, id);
-  const pruned = versions.slice(0, Math.max(0, versions.length - (LIMITS.versions - 1)));
-  const freed = pruned.reduce((sum, version) => sum + version.size, 0);
+  const freed = versions
+    .slice(0, Math.max(0, versions.length - (LIMITS.versions - 1)))
+    .reduce((sum, version) => sum + version.size, 0);
   checkQuota(account, stored.length, freed);
 
   const now = ctx.now();
@@ -216,64 +292,74 @@ export async function addVersion(ctx: Context, request: Request, id: string): Pr
   const n = allocated.n;
   await ctx.env.BLOBS.put(blobKey(id, n), stored, { httpMetadata: { contentType: 'application/json' } });
 
+  const key = blobKey(id, n);
   const statements = [
-    ctx.env.DB.prepare('INSERT INTO versions (link_id, n, size, created_at) VALUES (?, ?, ?, ?)').bind(
-      id,
-      n,
-      stored.length,
-      now
-    ),
-    ctx.env.DB.prepare('UPDATE accounts SET bytes_used = bytes_used + ? WHERE id = ?').bind(
-      stored.length - freed,
-      account.id
-    ),
-    ...pruned.map((version) =>
-      ctx.env.DB.prepare('DELETE FROM versions WHERE link_id = ? AND n = ?').bind(id, version.n)
-    ),
+    // Only while the link lives: a version racing a delete adds nothing.
+    ctx.env.DB.prepare(
+      `INSERT INTO versions (link_id, n, size, created_at)
+       SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM links WHERE id = ? AND deleted_at IS NULL)`
+    ).bind(id, n, stored.length, now, id),
+    // Flagged before pruning, so a failed R2 delete below is swept by the cron.
+    ctx.env.DB.prepare(
+      'UPDATE links SET blobs_pending = 1 WHERE id = ? AND (SELECT COUNT(*) FROM versions WHERE link_id = ?) > ?'
+    ).bind(id, id, LIMITS.versions),
+    // Keeps the newest 20 rows, whatever other writes did in between.
+    ctx.env.DB.prepare(
+      `DELETE FROM versions WHERE link_id = ?
+         AND n NOT IN (SELECT n FROM versions WHERE link_id = ? ORDER BY n DESC LIMIT ?)
+       RETURNING n`
+    ).bind(id, id, LIMITS.versions),
+    recountBytes(ctx, account.id),
   ];
   if (preview !== undefined)
     statements.push(
-      ctx.env.DB.prepare('UPDATE links SET preview_title = ?, preview_summary = ? WHERE id = ?').bind(
-        preview?.title ?? null,
-        preview?.summary ?? null,
-        id
-      )
+      ctx.env.DB.prepare(
+        'UPDATE links SET preview_title = ?, preview_summary = ? WHERE id = ? AND deleted_at IS NULL'
+      ).bind(preview?.title ?? null, preview?.summary ?? null, id)
     );
-  await ctx.env.DB.batch(statements);
-  // The records go first, so no kept version ever points at a missing blob.
-  if (pruned.length) await ctx.env.BLOBS.delete(pruned.map((version) => blobKey(id, version.n)));
-  return json({ version: n, pruned: pruned.map((version) => version.n) }, 201);
+  let results: D1Result[];
+  try {
+    results = await ctx.env.DB.batch(statements);
+  } catch (error) {
+    await deleteBlobs(ctx, [key]);
+    throw error;
+  }
+  if (results[0].meta.changes === 0) {
+    await deleteBlobs(ctx, [key]);
+    throw new HttpError(410, GONE.owner.code, GONE.owner.message);
+  }
+  const pruned = (results[2].results as { n: number }[]).map((row) => row.n).sort((a, b) => a - b);
+  // The records go first, so no kept version ever points at a missing blob. A failed delete leaves the flag set.
+  if (
+    pruned.length &&
+    (await deleteBlobs(
+      ctx,
+      pruned.map((number) => blobKey(id, number))
+    ))
+  )
+    await sweepBlobs(ctx, id);
+  return json({ version: n, pruned }, 201);
 }
 
 /**
- * Deletes every version's blob and leaves a tombstone: no owner, no preview, no delete token, and the reason, so the
- * link reads "deleted by its owner" (or "expired") instead of not found.
+ * Deletes every version and leaves a tombstone: no owner, no preview, no delete token, and the reason, so the link reads
+ * "deleted by its owner" (or "expired") instead of not found. The tombstone is written only if the link is still live,
+ * so of two racing purges one does the work. Its blobs go after the records; if R2 fails, `blobs_pending` stays set and
+ * the cron sweeps them.
  */
-export async function purgeLink(ctx: Context, link: LinkRow, reason: 'owner' | 'expired' | 'removed'): Promise<void> {
-  const versions = await loadVersions(ctx, link.id);
-  const bytes = versions.reduce((sum, version) => sum + version.size, 0);
+export async function purgeLink(ctx: Context, link: LinkRow, reason: GoneReason): Promise<void> {
   const statements = [
     ctx.env.DB.prepare(
       `UPDATE links SET owner_id = NULL, preview_title = NULL, preview_summary = NULL, delete_token_hash = NULL,
-         deleted_at = ?, deleted_reason = ? WHERE id = ?`
+         deleted_at = ?, deleted_reason = ?, blobs_pending = 1 WHERE id = ? AND deleted_at IS NULL`
     ).bind(ctx.now(), reason, link.id),
     ctx.env.DB.prepare('DELETE FROM versions WHERE link_id = ?').bind(link.id),
   ];
-  if (link.owner_id !== null && bytes)
-    statements.push(
-      ctx.env.DB.prepare('UPDATE accounts SET bytes_used = MAX(0, bytes_used - ?) WHERE id = ?').bind(
-        bytes,
-        link.owner_id
-      )
-    );
-  await ctx.env.DB.batch(statements);
-  // Every object under the link's prefix, so a blob whose record was never written goes too.
-  let cursor: string | undefined;
-  do {
-    const page = await ctx.env.BLOBS.list({ prefix: `links/${link.id}/`, cursor, limit: 1000 });
-    if (page.objects.length) await ctx.env.BLOBS.delete(page.objects.map((object) => object.key));
-    cursor = page.truncated ? page.cursor : undefined;
-  } while (cursor);
+  // A recount, so it is right whether or not this purge wrote the tombstone; with no owner there is nothing to count.
+  if (link.owner_id !== null) statements.push(recountBytes(ctx, link.owner_id));
+  const results = await ctx.env.DB.batch(statements);
+  if (results[0].meta.changes === 0) return;
+  await sweepBlobs(ctx, link.id);
 }
 
 /**
@@ -341,19 +427,34 @@ export async function listMyLinks(ctx: Context, request: Request): Promise<Respo
   });
 }
 
-/** DELETE /api/me: deletes every link of the account, then the account. Every session ends with it. */
+/** Blob sweeps per request or cron run: each is an R2 list and delete, within a Worker's subrequest limit. */
+export const SWEEP_BATCH = 40;
+
+/**
+ * DELETE /api/me: deletes every link of the account, then the account. All the records go in one batch; the first
+ * SWEEP_BATCH links' blobs go now and the cron sweeps the rest (`blobs_pending`). The account row stays as a tombstone
+ * with its login cleared and its session epoch raised, so no token issued before now works again, even if the same
+ * GitHub user signs in anew.
+ */
 export async function deleteAccount(ctx: Context, request: Request): Promise<Response> {
   const account = await authenticate(ctx, request);
-  for (;;) {
-    const { results } = await ctx.env.DB.prepare(
-      'SELECT * FROM links WHERE owner_id = ? AND deleted_at IS NULL LIMIT 50'
-    )
-      .bind(account.id)
-      .all<LinkRow>();
-    if (!results.length) break;
-    for (const link of results) await purgeLink(ctx, link, 'owner');
-  }
-  await ctx.env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(account.id).run();
+  const now = ctx.now();
+  const { results: links } = await ctx.env.DB.prepare('SELECT id FROM links WHERE owner_id = ? AND deleted_at IS NULL')
+    .bind(account.id)
+    .all<{ id: string }>();
+  await ctx.env.DB.batch([
+    ctx.env.DB.prepare(
+      'DELETE FROM versions WHERE link_id IN (SELECT id FROM links WHERE owner_id = ? AND deleted_at IS NULL)'
+    ).bind(account.id),
+    ctx.env.DB.prepare(
+      `UPDATE links SET owner_id = NULL, preview_title = NULL, preview_summary = NULL, delete_token_hash = NULL,
+         deleted_at = ?, deleted_reason = 'owner', blobs_pending = 1 WHERE owner_id = ? AND deleted_at IS NULL`
+    ).bind(now, account.id),
+    ctx.env.DB.prepare(
+      `UPDATE accounts SET login = '', bytes_used = 0, deleted_at = ?, session_epoch = session_epoch + 1 WHERE id = ?`
+    ).bind(now, account.id),
+  ]);
+  for (const link of links.slice(0, SWEEP_BATCH)) await sweepBlobs(ctx, link.id);
   return new Response(null, { status: 204, headers: apiHeaders() });
 }
 
@@ -377,10 +478,9 @@ function linkMetadata(link: LinkRow, versions: VersionRow[]) {
 export async function getLink(ctx: Context, id: string): Promise<Response> {
   const link = await loadLink(ctx, checkLinkId(id));
   if (!link) throw new HttpError(404, 'not_found', 'No such link.');
-  if (link.deleted_at !== null || isExpired(ctx, link)) {
-    const reason = link.deleted_at === null ? 'expired' : (link.deleted_reason ?? 'owner');
-    return json({ id: link.id, deleted: true, reason }, 410);
-  }
+  const reason = goneReason(ctx, link);
+  if (reason)
+    return json({ id: link.id, deleted: true, reason, error: GONE[reason].code, message: GONE[reason].message }, 410);
   return json(linkMetadata(link, await loadVersions(ctx, id)));
 }
 
