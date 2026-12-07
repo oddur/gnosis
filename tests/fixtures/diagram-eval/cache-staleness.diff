@@ -1,0 +1,91 @@
+diff --git a/src/availability/availability-cache.ts b/src/availability/availability-cache.ts
+--- a/src/availability/availability-cache.ts
++++ b/src/availability/availability-cache.ts
+@@ -5,21 +5,34 @@
+ 
+ export type LoadAvailability = (bookId: string) => Promise<Availability>;
+ 
+-/** Caches how many copies of each book are on the shelf. */
++/**
++ * Caches how many copies of each book are on the shelf.
++ *
++ * Each book has a generation that `invalidate` bumps. A load remembers the generation it started in and stores its
++ * result only if no invalidation happened meanwhile: a read that began before a checkout would otherwise put the
++ * pre-checkout count back into the cache after the checkout cleared it.
++ */
+ export class AvailabilityCache {
+   private readonly values = new Map<string, Availability>();
++  private readonly generations = new Map<string, number>();
+ 
+   constructor(private readonly load: LoadAvailability) {}
+ 
+   async get(bookId: string): Promise<Availability> {
+     const cached = this.values.get(bookId);
+     if (cached) return cached;
++    const startedIn = this.generation(bookId);
+     const loaded = await this.load(bookId);
+-    this.values.set(bookId, loaded);
++    if (this.generation(bookId) === startedIn) this.values.set(bookId, loaded);
+     return loaded;
+   }
+ 
+   invalidate(bookId: string): void {
++    this.generations.set(bookId, this.generation(bookId) + 1);
+     this.values.delete(bookId);
+   }
++
++  private generation(bookId: string): number {
++    return this.generations.get(bookId) ?? 0;
++  }
+ }
+diff --git a/src/availability/checkout.ts b/src/availability/checkout.ts
+--- a/src/availability/checkout.ts
++++ b/src/availability/checkout.ts
+@@ -1,9 +1,10 @@
+ import type { AvailabilityCache } from './availability-cache';
+ import type { LoanStore } from '../loans/loan-store';
+ 
++/** Invalidates after the loan is written, so no read can cache the count from before it. */
+ export async function checkOut(loans: LoanStore, cache: AvailabilityCache, bookId: string, memberId: string) {
+-  cache.invalidate(bookId);
+   const loan = await loans.create({ bookId, memberId });
++  cache.invalidate(bookId);
+   return loan;
+ }
+ 
+diff --git a/test/availability-cache.test.ts b/test/availability-cache.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/availability-cache.test.ts
+@@ -0,0 +1,31 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { AvailabilityCache, type Availability } from '../src/availability/availability-cache';
++
++/** A loader whose reads finish only when the test says so, to replay a race step by step. */
++function controlledLoader() {
++  const pending: Array<(value: Availability) => void> = [];
++  const load = (bookId: string) =>
++    new Promise<Availability>((resolve) => pending.push((value) => resolve({ ...value, bookId })));
++  return { load, finish: (copiesOnShelf: number) => pending.shift()!({ bookId: '', copiesOnShelf }) };
++}
++
++test('a read that started before an invalidation does not refill the cache', async () => {
++  const loader = controlledLoader();
++  const cache = new AvailabilityCache(loader.load);
++  const early = cache.get('b1'); // reads 2 copies
++  cache.invalidate('b1'); // a checkout took one
++  loader.finish(2);
++  assert.equal((await early).copiesOnShelf, 2, 'the early caller still gets its answer');
++  const fresh = cache.get('b1');
++  loader.finish(1);
++  assert.equal((await fresh).copiesOnShelf, 1, 'the next read loads again instead of the stale 2');
++});
++
++test('a read with no invalidation is cached', async () => {
++  let loads = 0;
++  const cache = new AvailabilityCache(async (bookId) => (loads++, { bookId, copiesOnShelf: 3 }));
++  await cache.get('b1');
++  await cache.get('b1');
++  assert.equal(loads, 1);
++});

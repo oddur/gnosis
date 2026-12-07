@@ -1,0 +1,25 @@
+{
+  "id": "ui-loading-states",
+  "change": "A UI loading, error and empty state change",
+  "title": "Show loading, error and empty states on the reading list",
+  "description": "The reading list showed nothing while loading, nothing on an error and nothing when empty. The hook now returns a loading, error or ready state with a retry, and the list shows a skeleton, an error with Try again, or an empty message with a link to browse articles.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "Three small view states, each obvious from its component; a diagram would not save reading time.",
+      "diagrams": "none"
+    },
+    {
+      "place": "topic",
+      "hint": "the list's states",
+      "files": [
+        "src/hooks/useReadingList.ts",
+        "src/components/ReadingList.tsx",
+        "src/components/ReadingListStates.tsx"
+      ],
+      "why": "The state union maps one to one onto three components; an illustration of the states is fair but not needed.",
+      "diagrams": "none",
+      "alsoAcceptable": ["illustration"]
+    }
+  ]
+}

@@ -1,0 +1,191 @@
+diff --git a/src/feeds/forecast-client.ts b/src/feeds/forecast-client.ts
+--- a/src/feeds/forecast-client.ts
++++ b/src/feeds/forecast-client.ts
+@@ -1,4 +1,6 @@
+ import type { Forecast } from './forecast';
++import { CircuitBreaker } from '../http/circuit-breaker';
++import { withRetry, type RetryOptions } from '../http/retry';
+ 
+ export class ForecastError extends Error {
+   constructor(readonly status: number) {
+@@ -6,13 +8,27 @@
+   }
+ }
+ 
++/** Server errors and throttling may pass; a bad station id will not. */
++const retryable = (error: unknown) =>
++  !(error instanceof ForecastError) || error.status >= 500 || error.status === 429;
++
+ export class ForecastClient {
+   constructor(
+     private readonly baseUrl: string,
+-    private readonly fetchImpl: typeof fetch = fetch
++    private readonly fetchImpl: typeof fetch = fetch,
++    private readonly breaker = new CircuitBreaker({ failureThreshold: 5, openMs: 30_000 }),
++    private readonly retry: Omit<RetryOptions, 'retryable'> = { attempts: 3, baseDelayMs: 200, maxDelayMs: 2_000 }
+   ) {}
+ 
++  /** Each attempt goes through the breaker, so an open breaker also ends the retries early. */
+   async forecastFor(stationId: string): Promise<Forecast> {
++    return withRetry(
++      () => this.breaker.call(() => this.request(stationId)),
++      { ...this.retry, retryable: (error) => retryable(error) && this.breaker.state !== 'open' }
++    );
++  }
++
++  private async request(stationId: string): Promise<Forecast> {
+     const response = await this.fetchImpl(`${this.baseUrl}/stations/${encodeURIComponent(stationId)}/forecast`);
+     if (!response.ok) throw new ForecastError(response.status);
+     return (await response.json()) as Forecast;
+diff --git a/src/http/circuit-breaker.ts b/src/http/circuit-breaker.ts
+new file mode 100644
+--- /dev/null
++++ b/src/http/circuit-breaker.ts
+@@ -0,0 +1,53 @@
++export type BreakerState = 'closed' | 'open' | 'half-open';
++
++export class BreakerOpenError extends Error {
++  constructor(readonly retryAt: number) {
++    super('The upstream is failing; requests are paused');
++  }
++}
++
++export interface CircuitBreakerOptions {
++  /** Consecutive failures that open the breaker. */
++  failureThreshold: number;
++  /** How long the breaker stays open before it lets one trial request through. */
++  openMs: number;
++  now?: () => number;
++}
++
++/**
++ * Stops calling an upstream that keeps failing. Closed: calls go through and failures are counted. Open: calls fail
++ * at once with BreakerOpenError. After `openMs` one trial call goes through (half-open): success closes the breaker,
++ * failure opens it again.
++ */
++export class CircuitBreaker {
++  private failures = 0;
++  private openedAt = 0;
++  private current: BreakerState = 'closed';
++  private readonly now: () => number;
++
++  constructor(private readonly options: CircuitBreakerOptions) {
++    this.now = options.now ?? Date.now;
++  }
++
++  get state(): BreakerState {
++    if (this.current === 'open' && this.now() - this.openedAt >= this.options.openMs) this.current = 'half-open';
++    return this.current;
++  }
++
++  async call<T>(operation: () => Promise<T>): Promise<T> {
++    if (this.state === 'open') throw new BreakerOpenError(this.openedAt + this.options.openMs);
++    try {
++      const result = await operation();
++      this.failures = 0;
++      this.current = 'closed';
++      return result;
++    } catch (error) {
++      this.failures++;
++      if (this.current === 'half-open' || this.failures >= this.options.failureThreshold) {
++        this.current = 'open';
++        this.openedAt = this.now();
++      }
++      throw error;
++    }
++  }
++}
+diff --git a/src/http/retry.ts b/src/http/retry.ts
+new file mode 100644
+--- /dev/null
++++ b/src/http/retry.ts
+@@ -0,0 +1,37 @@
++export interface RetryOptions {
++  /** Attempts in total, including the first one. */
++  attempts: number;
++  /** The delay before the second attempt, in milliseconds; it doubles after each failure. */
++  baseDelayMs: number;
++  /** The longest delay between two attempts. */
++  maxDelayMs: number;
++  /** Whether a failure is worth another attempt. */
++  retryable: (error: unknown) => boolean;
++  sleep?: (ms: number) => Promise<void>;
++  /** A number in [0, 1) that spreads the delays of callers that failed together. */
++  random?: () => number;
++}
++
++const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
++
++/** The delay before attempt `attempt + 1`: exponential, capped, with up to 20% jitter taken off. */
++export function backoffDelay(attempt: number, options: Pick<RetryOptions, 'baseDelayMs' | 'maxDelayMs'>, random = Math.random): number {
++  const exponential = Math.min(options.maxDelayMs, options.baseDelayMs * 2 ** (attempt - 1));
++  return Math.round(exponential * (1 - 0.2 * random()));
++}
++
++/** Runs `operation` until it succeeds, a failure is not retryable, or the attempts run out. */
++export async function withRetry<T>(operation: (attempt: number) => Promise<T>, options: RetryOptions): Promise<T> {
++  const sleep = options.sleep ?? defaultSleep;
++  let lastError: unknown;
++  for (let attempt = 1; attempt <= options.attempts; attempt++) {
++    try {
++      return await operation(attempt);
++    } catch (error) {
++      lastError = error;
++      if (attempt === options.attempts || !options.retryable(error)) break;
++      await sleep(backoffDelay(attempt, options, options.random));
++    }
++  }
++  throw lastError;
++}
+diff --git a/test/forecast-client.test.ts b/test/forecast-client.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/forecast-client.test.ts
+@@ -0,0 +1,47 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { BreakerOpenError, CircuitBreaker } from '../src/http/circuit-breaker';
++import { backoffDelay } from '../src/http/retry';
++import { ForecastClient, ForecastError } from '../src/feeds/forecast-client';
++
++const reply = (status: number) => new Response(JSON.stringify({ high: 21 }), { status });
++const noWait = { attempts: 3, baseDelayMs: 0, maxDelayMs: 0, sleep: async () => {} };
++
++test('a server error is retried and the second attempt succeeds', async () => {
++  const statuses = [503, 200];
++  const client = new ForecastClient('https://forecast.example.com', async () => reply(statuses.shift()!), undefined, noWait);
++  assert.deepEqual(await client.forecastFor('st-1'), { high: 21 });
++});
++
++test('a not-found station is not retried', async () => {
++  let calls = 0;
++  const client = new ForecastClient('https://forecast.example.com', async () => (calls++, reply(404)), undefined, noWait);
++  await assert.rejects(client.forecastFor('nope'), ForecastError);
++  assert.equal(calls, 1);
++});
++
++test('an open breaker fails fast without calling the upstream', async () => {
++  let calls = 0;
++  const breaker = new CircuitBreaker({ failureThreshold: 2, openMs: 1000, now: () => 0 });
++  const client = new ForecastClient('https://forecast.example.com', async () => (calls++, reply(500)), breaker, noWait);
++  await assert.rejects(client.forecastFor('st-1'));
++  assert.equal(calls, 2);
++  await assert.rejects(client.forecastFor('st-1'), BreakerOpenError);
++  assert.equal(calls, 2);
++});
++
++test('the breaker lets one trial through after the open period', async () => {
++  let now = 0;
++  const breaker = new CircuitBreaker({ failureThreshold: 1, openMs: 1000, now: () => now });
++  await assert.rejects(breaker.call(async () => Promise.reject(new Error('down'))));
++  assert.equal(breaker.state, 'open');
++  now = 1000;
++  assert.equal(breaker.state, 'half-open');
++  assert.equal(await breaker.call(async () => 'ok'), 'ok');
++  assert.equal(breaker.state, 'closed');
++});
++
++test('backoff doubles and is capped', () => {
++  const options = { baseDelayMs: 100, maxDelayMs: 300 };
++  assert.deepEqual([1, 2, 3].map((attempt) => backoffDelay(attempt, options, () => 0)), [100, 200, 300]);
++});

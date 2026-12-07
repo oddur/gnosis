@@ -1,0 +1,33 @@
+{
+  "id": "rate-limiter",
+  "change": "A rate limiter or sliding window",
+  "title": "Limit search requests per client with a sliding window",
+  "description": "A few clients were flooding the search endpoint. Requests now pass a sliding-window limiter, 60 per minute per API key or address by default. Over the limit, the client gets 429 with a Retry-After that says when the oldest request leaves the window.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "One middleware in front of one route; the mechanism is the interesting part, in the topic.",
+      "diagrams": "none",
+      "alsoAcceptable": ["sequence"]
+    },
+    {
+      "place": "topic",
+      "hint": "how the sliding window decides",
+      "files": ["src/limits/sliding-window.ts", "src/limits/rate-limit-middleware.ts"],
+      "why": "Whether a request is allowed depends on which earlier requests still sit inside the window at that moment.",
+      "diagrams": [
+        {
+          "kind": "illustration",
+          "mustInclude": ["windowMs", "limit", "retryAfterMs", "429"],
+          "mustShow": [
+            "requests older than the window stop counting",
+            "the request over the limit is refused, with Retry-After set by the oldest request in the window",
+            "a burst across a minute boundary cannot double the limit"
+          ],
+          "why": "A timeline with the window sliding over concrete request times shows the proportion and the timing at once."
+        }
+      ],
+      "alsoAcceptable": ["sequence"]
+    }
+  ]
+}

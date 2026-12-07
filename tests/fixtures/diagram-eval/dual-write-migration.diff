@@ -1,0 +1,163 @@
+diff --git a/migrations/0007_user_preferences.sql b/migrations/0007_user_preferences.sql
+new file mode 100644
+--- /dev/null
++++ b/migrations/0007_user_preferences.sql
+@@ -0,0 +1,6 @@
++CREATE TABLE user_preferences (
++  user_id TEXT PRIMARY KEY,
++  theme TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system')),
++  week_starts_on INTEGER NOT NULL DEFAULT 1 CHECK (week_starts_on IN (0, 1)),
++  email_digest INTEGER NOT NULL DEFAULT 1
++);
+diff --git a/src/config/flags.ts b/src/config/flags.ts
+--- a/src/config/flags.ts
++++ b/src/config/flags.ts
+@@ -1,7 +1,21 @@
+-export interface Flags {
++/** Switches for the preferences migration; they are turned on in this order, and off in the reverse order. */
++export interface MigrationFlags {
++  /** Save to the prefs table as well as the legacy store. */
++  prefsDualWrite: boolean;
++  /** Load from the prefs table, falling back to the legacy store. Needs prefsDualWrite. */
++  prefsReadFromTable: boolean;
++}
++
++export interface Flags extends MigrationFlags {
+   newCalendarView: boolean;
+ }
+ 
+ export function readFlags(env: Record<string, string | undefined> = process.env): Flags {
+-  return { newCalendarView: env.FLAG_NEW_CALENDAR_VIEW === '1' };
++  const prefsDualWrite = env.FLAG_PREFS_DUAL_WRITE === '1';
++  return {
++    newCalendarView: env.FLAG_NEW_CALENDAR_VIEW === '1',
++    prefsDualWrite,
++    // Reading from the table without writing to it would serve values that saves no longer update.
++    prefsReadFromTable: prefsDualWrite && env.FLAG_PREFS_READ_FROM_TABLE === '1',
++  };
+ }
+diff --git a/src/prefs/prefs-repository.ts b/src/prefs/prefs-repository.ts
+--- a/src/prefs/prefs-repository.ts
++++ b/src/prefs/prefs-repository.ts
+@@ -1,4 +1,6 @@
+ import type { LegacyPrefsStore } from './legacy-prefs-store';
++import type { PrefsTable } from './prefs-table';
++import type { MigrationFlags } from '../config/flags';
+ 
+ export interface Preferences {
+   theme: 'light' | 'dark' | 'system';
+@@ -8,15 +10,36 @@
+ 
+ export const DEFAULT_PREFERENCES: Preferences = { theme: 'system', weekStartsOn: 1, emailDigest: true };
+ 
++/**
++ * Preferences are moving from the legacy key-value store to the prefs table. While `prefsDualWrite` is on, every
++ * save goes to both. While `prefsReadFromTable` is on, loads read the table first; a user the table does not have
++ * yet is read from the legacy store and copied into the table (a lazy backfill).
++ */
+ export class PrefsRepository {
+-  constructor(private readonly legacy: LegacyPrefsStore) {}
++  constructor(
++    private readonly legacy: LegacyPrefsStore,
++    private readonly table: PrefsTable,
++    private readonly flags: MigrationFlags
++  ) {}
+ 
+   async load(userId: string): Promise<Preferences> {
+-    const stored = await this.legacy.get(`prefs:${userId}`);
+-    return { ...DEFAULT_PREFERENCES, ...(stored ? (JSON.parse(stored) as Partial<Preferences>) : {}) };
++    if (this.flags.prefsReadFromTable) {
++      const row = await this.table.find(userId);
++      if (row) return { ...DEFAULT_PREFERENCES, ...row };
++    }
++    const prefs = await this.loadLegacy(userId);
++    if (this.flags.prefsReadFromTable) await this.table.upsert(userId, prefs);
++    return prefs;
+   }
+ 
+   async save(userId: string, prefs: Preferences): Promise<void> {
++    // The legacy store stays the source of truth until reads move over, so it is written first.
+     await this.legacy.set(`prefs:${userId}`, JSON.stringify(prefs));
++    if (this.flags.prefsDualWrite) await this.table.upsert(userId, prefs);
++  }
++
++  private async loadLegacy(userId: string): Promise<Preferences> {
++    const stored = await this.legacy.get(`prefs:${userId}`);
++    return { ...DEFAULT_PREFERENCES, ...(stored ? (JSON.parse(stored) as Partial<Preferences>) : {}) };
+   }
+ }
+diff --git a/src/prefs/prefs-table.ts b/src/prefs/prefs-table.ts
+new file mode 100644
+--- /dev/null
++++ b/src/prefs/prefs-table.ts
+@@ -0,0 +1,25 @@
++import type { Database } from '../db/database';
++import type { Preferences } from './prefs-repository';
++
++/** The user_preferences table: one row per user, one column per preference. */
++export class PrefsTable {
++  constructor(private readonly db: Database) {}
++
++  async find(userId: string): Promise<Preferences | undefined> {
++    const row = await this.db.one<{ theme: Preferences['theme']; week_starts_on: 0 | 1; email_digest: number }>(
++      'SELECT theme, week_starts_on, email_digest FROM user_preferences WHERE user_id = ?',
++      [userId]
++    );
++    if (!row) return undefined;
++    return { theme: row.theme, weekStartsOn: row.week_starts_on, emailDigest: row.email_digest === 1 };
++  }
++
++  async upsert(userId: string, prefs: Preferences): Promise<void> {
++    await this.db.run(
++      `INSERT INTO user_preferences (user_id, theme, week_starts_on, email_digest) VALUES (?, ?, ?, ?)
++       ON CONFLICT (user_id) DO UPDATE SET theme = excluded.theme, week_starts_on = excluded.week_starts_on,
++       email_digest = excluded.email_digest`,
++      [userId, prefs.theme, prefs.weekStartsOn, prefs.emailDigest ? 1 : 0]
++    );
++  }
++}
+diff --git a/test/prefs-repository.test.ts b/test/prefs-repository.test.ts
+new file mode 100644
+--- /dev/null
++++ b/test/prefs-repository.test.ts
+@@ -0,0 +1,40 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { readFlags } from '../src/config/flags';
++import { DEFAULT_PREFERENCES, PrefsRepository, type Preferences } from '../src/prefs/prefs-repository';
++import type { LegacyPrefsStore } from '../src/prefs/legacy-prefs-store';
++import type { PrefsTable } from '../src/prefs/prefs-table';
++
++function stores() {
++  const legacy = new Map<string, string>();
++  const table = new Map<string, Preferences>();
++  return {
++    legacy,
++    table,
++    legacyStore: { get: async (key: string) => legacy.get(key), set: async (key: string, value: string) => void legacy.set(key, value) } as LegacyPrefsStore,
++    prefsTable: { find: async (id: string) => table.get(id), upsert: async (id: string, prefs: Preferences) => void table.set(id, prefs) } as unknown as PrefsTable,
++  };
++}
++
++const dark: Preferences = { ...DEFAULT_PREFERENCES, theme: 'dark' };
++
++test('with dual write on, a save reaches both stores', async () => {
++  const s = stores();
++  const repository = new PrefsRepository(s.legacyStore, s.prefsTable, { prefsDualWrite: true, prefsReadFromTable: false });
++  await repository.save('u1', dark);
++  assert.equal(s.legacy.get('prefs:u1'), JSON.stringify(dark));
++  assert.deepEqual(s.table.get('u1'), dark);
++});
++
++test('reading from the table backfills a user it does not have yet', async () => {
++  const s = stores();
++  s.legacy.set('prefs:u2', JSON.stringify({ theme: 'light' }));
++  const repository = new PrefsRepository(s.legacyStore, s.prefsTable, { prefsDualWrite: true, prefsReadFromTable: true });
++  assert.equal((await repository.load('u2')).theme, 'light');
++  assert.equal(s.table.get('u2')?.theme, 'light');
++});
++
++test('table reads need dual write', () => {
++  assert.equal(readFlags({ FLAG_PREFS_READ_FROM_TABLE: '1' }).prefsReadFromTable, false);
++  assert.equal(readFlags({ FLAG_PREFS_DUAL_WRITE: '1', FLAG_PREFS_READ_FROM_TABLE: '1' }).prefsReadFromTable, true);
++});

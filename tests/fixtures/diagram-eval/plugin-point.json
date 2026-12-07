@@ -1,0 +1,38 @@
+{
+  "id": "plugin-point",
+  "change": "A plugin or extension point added",
+  "title": "Let extensions add survey export formats",
+  "description": "Export formats were hard-coded to CSV. A new ExporterRegistry holds exporters by format. CSV and a new JSON exporter register as built-ins, and extensions get the registry in their activation context. The export command looks the format up instead of switching on it.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "A new extension point is a structure change: who registers, and who looks up.",
+      "diagrams": [
+        {
+          "kind": "architecture",
+          "mustInclude": [
+            "exportResults",
+            "ExporterRegistry",
+            "Exporter",
+            "csvExporter",
+            "jsonExporter",
+            "ExtensionContext"
+          ],
+          "mustShow": [
+            "built-in exporters and extensions register with ExporterRegistry",
+            "exportResults looks an exporter up by format"
+          ],
+          "why": "The registration and lookup edges around the registry are the mental model of a plugin point."
+        }
+      ],
+      "alsoAcceptable": ["sequence"]
+    },
+    {
+      "place": "topic",
+      "hint": "the exporters themselves",
+      "files": ["src/export/csv-exporter.ts", "src/export/json-exporter.ts"],
+      "why": "Two small format functions; prose and code are faster than a picture.",
+      "diagrams": "none"
+    }
+  ]
+}

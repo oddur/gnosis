@@ -1,0 +1,42 @@
+{
+  "id": "cache-read-through",
+  "change": "A request flow through a gateway, a service and a cache",
+  "title": "Serve recipe lookups through an in-memory cache",
+  "description": "Recipe pages read the same few recipes over and over. GET /recipes/:id now goes through a new RecipeService that checks a TTL cache before the store, and the response says whether it was a hit or a miss.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The PR adds two components between the route and the store; a map shows where they sit.",
+      "diagrams": [
+        {
+          "kind": "architecture",
+          "mustInclude": ["registerRoutes", "RecipeService", "RecipeCache", "RecipeStore"],
+          "mustShow": [
+            "the route calls RecipeService instead of RecipeStore",
+            "RecipeService reads RecipeCache and falls back to RecipeStore"
+          ],
+          "why": "Which new pieces exist and what the route now depends on is a structure question."
+        }
+      ],
+      "alsoAcceptable": ["sequence"]
+    },
+    {
+      "place": "topic",
+      "hint": "the read-through lookup",
+      "files": ["src/recipes/recipe-service.ts", "src/recipes/recipe-cache.ts"],
+      "why": "The lookup's hit and miss paths are an ordering question between three participants.",
+      "diagrams": [
+        {
+          "kind": "sequence",
+          "mustInclude": ["RecipeService", "RecipeCache", "RecipeStore"],
+          "mustShow": [
+            "a hit returns from RecipeCache without asking RecipeStore",
+            "a miss reads RecipeStore and then calls RecipeCache.set",
+            "a missing recipe is not cached"
+          ],
+          "why": "Who is asked in which order, and when the cache is written, is what a reader needs to predict a request."
+        }
+      ]
+    }
+  ]
+}

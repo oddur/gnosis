@@ -1,0 +1,138 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * The diagram eval's scenarios (docs/diagram-evals.md): synthetic multi-file PRs in tests/fixtures/diagram-eval/, each a
+ * `<id>.json` with its labels and a `<id>.diff`. Every title, description, diff and label was written for the set.
+ */
+export const SCENARIO_DIR = path.resolve(__dirname, '../../tests/fixtures/diagram-eval');
+
+export const DIAGRAM_KINDS = ['sequence', 'architecture', 'illustration'] as const;
+export type DiagramKind = (typeof DIAGRAM_KINDS)[number];
+export const isDiagramKind = (value: unknown): value is DiagramKind => DIAGRAM_KINDS.includes(value as DiagramKind);
+
+/** One diagram a good explanation should have in a place. */
+export interface DiagramLabel {
+  kind: DiagramKind;
+  /** Other kinds that answer the same question about as well: a diagram of one of them also matches this label. */
+  acceptableKinds?: DiagramKind[];
+  /** Participants or components the diagram must name, as the code names them. */
+  mustInclude: string[];
+  /** Relationships or messages the diagram must show, in words. The judge checks them. */
+  mustShow: string[];
+  why: string;
+}
+
+/** Where diagrams go: the overview, or a topic the planner should find, recognised by its files. */
+export interface PlaceLabel {
+  place: 'overview' | 'topic';
+  /** A topic's subject in a few words, for the report. */
+  hint?: string;
+  /** A topic's files: a planned section is this topic when it shares the most files with it. */
+  files?: string[];
+  /** The diagrams the place should have, or "none" when no diagram helps. */
+  diagrams: DiagramLabel[] | 'none';
+  /** Kinds that are fine here without being needed: a diagram of one is neither a hit nor a mistake. */
+  alsoAcceptable?: DiagramKind[];
+  why: string;
+}
+
+export interface Scenario {
+  id: string;
+  /** The kind of change it stands for, from the design's list. */
+  change: string;
+  title: string;
+  description: string;
+  places: PlaceLabel[];
+  /** The diff's path and text (LF). */
+  diffPath: string;
+  diff: string;
+}
+
+/** Whether a scenario should get no diagram anywhere. */
+export const isNoneScenario = (scenario: Pick<Scenario, 'places'>) =>
+  scenario.places.every((place) => place.diagrams === 'none');
+
+const kinds = (value: unknown): value is DiagramKind[] =>
+  Array.isArray(value) && value.every(isDiagramKind) && new Set(value).size === value.length;
+const words = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string' && !!item.trim());
+const line = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !value.includes('\n');
+type Loose = Record<string, unknown>;
+const record = (value: unknown): value is Loose => !!value && typeof value === 'object' && !Array.isArray(value);
+
+function validateDiagram(diagram: unknown, place: Loose, at: string) {
+  if (!record(diagram)) throw new Error(`${at}: a diagram label is an object`);
+  if (!isDiagramKind(diagram.kind)) throw new Error(`${at}: "kind" must be one of ${DIAGRAM_KINDS.join(', ')}`);
+  if (
+    diagram.acceptableKinds !== undefined &&
+    (!kinds(diagram.acceptableKinds) || diagram.acceptableKinds.includes(diagram.kind))
+  )
+    throw new Error(`${at}: "acceptableKinds" must list other kinds`);
+  if (!words(diagram.mustInclude) || !diagram.mustInclude.length)
+    throw new Error(`${at}: "mustInclude" must name something`);
+  if (!words(diagram.mustShow) || !diagram.mustShow.length) throw new Error(`${at}: "mustShow" must say something`);
+  if (!line(diagram.why)) throw new Error(`${at}: each diagram has a one-line "why"`);
+  if (kinds(place.alsoAcceptable) && place.alsoAcceptable.includes(diagram.kind))
+    throw new Error(`${at}: "alsoAcceptable" repeats an expected kind`);
+  return diagram.kind;
+}
+
+/** Checks one scenario's labels. Throws with the scenario and place when something is not valid. */
+export function validateScenario(raw: unknown, where: string): Omit<Scenario, 'diffPath' | 'diff'> {
+  if (!record(raw)) throw new Error(`${where}: not an object`);
+  if (typeof raw.id !== 'string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(raw.id))
+    throw new Error(`${where}: "id" must be kebab-case`);
+  for (const key of ['change', 'title', 'description'] as const)
+    if (!line(raw[key])) throw new Error(`${where}: "${key}" must be one line`);
+  const places = Array.isArray(raw.places) ? raw.places : [];
+  if (!places.length || !places.every(record)) throw new Error(`${where}: "places" must list at least the overview`);
+  if (places.filter((place) => place.place === 'overview').length !== 1 || places[0].place !== 'overview')
+    throw new Error(`${where}: the first place, and only it, is the overview`);
+  const hints = new Set<string>();
+  for (const [index, place] of places.entries()) {
+    const at = `${where}: place ${index + 1}`;
+    if (place.place !== 'overview' && place.place !== 'topic')
+      throw new Error(`${at}: "place" must be overview or topic`);
+    if (!line(place.why)) throw new Error(`${at}: a one-line "why"`);
+    if (place.place === 'topic') {
+      if (!line(place.hint) || hints.has(place.hint)) throw new Error(`${at}: a topic has a unique one-line "hint"`);
+      hints.add(place.hint);
+      if (!words(place.files) || !place.files.length) throw new Error(`${at}: a topic lists its "files"`);
+    } else if (place.files !== undefined || place.hint !== undefined)
+      throw new Error(`${at}: the overview has no "files" or "hint"`);
+    if (place.alsoAcceptable !== undefined && !kinds(place.alsoAcceptable))
+      throw new Error(`${at}: "alsoAcceptable" must list kinds`);
+    if (place.diagrams === 'none') continue;
+    if (!Array.isArray(place.diagrams) || !place.diagrams.length)
+      throw new Error(`${at}: "diagrams" must be "none" or a list`);
+    // At most one diagram per kind per place, and two per place (design §8.1).
+    if (place.diagrams.length > 2) throw new Error(`${at}: at most two diagrams`);
+    const placeKinds = place.diagrams.map((diagram) => validateDiagram(diagram, place, at));
+    if (new Set(placeKinds).size < placeKinds.length) throw new Error(`${at}: one diagram per kind`);
+  }
+  return raw as unknown as Omit<Scenario, 'diffPath' | 'diff'>;
+}
+
+/** Reads every scenario in the folder, sorted by id. A scenario's diff must sit beside it as `<id>.diff`. */
+export function loadScenarios(dir = SCENARIO_DIR): Scenario[] {
+  const ids = new Set<string>();
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.endsWith('.json'))
+    .sort()
+    .map((name) => {
+      const file = path.join(dir, name);
+      const labels = validateScenario(JSON.parse(fs.readFileSync(file, 'utf8')), file);
+      if (`${labels.id}.json` !== name) throw new Error(`${file}: the file is named after its id`);
+      if (ids.has(labels.id)) throw new Error(`${file}: "id" is used twice`);
+      ids.add(labels.id);
+      const diffPath = path.join(dir, `${labels.id}.diff`);
+      return { ...labels, diffPath, diff: fs.readFileSync(diffPath, 'utf8').replace(/\r\n/g, '\n') };
+    });
+}
+
+/** The files a diff changes, in order. */
+export function diffFiles(diff: string): string[] {
+  return [...diff.matchAll(/^diff --git a\/\S+ b\/(\S+)$/gm)].map((match) => match[1]);
+}

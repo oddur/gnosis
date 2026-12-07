@@ -51,6 +51,7 @@ yarn-error.log*
 # Generated design review artifacts
 /.impeccable/review/
 /.impeccable/critique/
+/.impeccable/diagram-eval/
 
 /resources/mergiraf/runtime/
 /resources/.mergiraf-runtime.tmp-*
