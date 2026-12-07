@@ -227,3 +227,38 @@ void test('a build mirrors steps into Activity and serves finished topics with p
   assert.equal(failed.steps?.find((step) => step.id === 'topics')?.status, 'failed', 'Failure keeps its rows');
   builds.clear('r1');
 });
+
+void test('diagrams get a row after the topics, and the draft holds a placeholder until each is drawn or dropped', () => {
+  const run = (events: ExplanationEvent[]) => events.reduce(reduceExplanationProgress, initialExplanationProgress());
+  const state = run([
+    { type: 'plan', topics: [{ id: 'slide-1', title: 'Queue' }] },
+    { type: 'diagram', id: 'a', title: 'Where the queue sits', status: 'queued' },
+    { type: 'diagram', id: 'b', title: 'Who waits', status: 'queued' },
+    { type: 'diagram', id: 'a', title: 'Where the queue sits', status: 'done' },
+    { type: 'diagram', id: 'b', title: 'Who waits', status: 'drawing' },
+  ]);
+  const steps = explanationSteps(state);
+  const at = steps.findIndex((step) => step.id === 'diagrams');
+  assert.equal(steps[at - 1].id, 'topics');
+  assert.equal(steps[at].status, 'running');
+  assert.equal(steps[at].meta, '1 of 2');
+  const finished = explanationSteps(reduceExplanationProgress(state, { type: 'diagram', id: 'b', title: 'Who waits', status: 'dropped', note: 'dropped' }));
+  const row = finished.find((step) => step.id === 'diagrams');
+  assert.equal(row?.status, 'done');
+  assert.equal(row?.meta, '1 of 2 · 1 dropped');
+
+  const activities = createActivityService();
+  activities.start({ id: 'review:r2', kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
+  const builds = createExplanationBuilds(activities);
+  builds.event('r2', { type: 'plan', topics: [{ id: 'slide-1', title: 'Queue' }] });
+  builds.draftBase('r2', { prTitle: 'PR', prDescription: '', prUrl: 'u', author: 'a', summary: 's', riskLevel: 'low', riskRationale: '', totalFilesChanged: 1, totalLinesChanged: 1 });
+  const intent = { id: 'o1', kind: 'architecture' as const, title: 'Map', question: 'q', takeaway: 't', focus: [], evidence: [] };
+  builds.diagramsPlanned('r2', 'overview', [intent, { ...intent, id: 'o2', kind: 'sequence' }]);
+  assert.deepEqual(builds.draft('r2')?.overviewDiagramPlan?.drawing, ['o1', 'o2']);
+  builds.diagramFinished('r2', 'overview', 'o1', { ...intent, status: 'ready', mermaid: 'flowchart LR\n A-->B' });
+  builds.diagramFinished('r2', 'overview', 'o2');
+  const draft = builds.draft('r2');
+  assert.deepEqual(draft?.overviewDiagrams?.map((d) => d.id), ['o1']);
+  assert.equal(draft?.overviewDiagramPlan, undefined, 'a dropped diagram leaves no placeholder');
+  builds.clear('r2');
+});

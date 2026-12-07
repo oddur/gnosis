@@ -1,0 +1,106 @@
+# Explanation diagrams
+
+Explanations can show diagrams that help the reader build a mental model of a change. There are three kinds:
+
+- **architecture**: a Mermaid flowchart with boundaries, for which parts exist and how they relate.
+- **sequence**: a Mermaid sequence diagram, for who calls whom, and in what order.
+- **illustration**: a custom SVG, only for what Mermaid cannot show. It may have frames, motion and explorable parts.
+
+The overview and each section show at most one diagram of each kind, and at most two in all. An explanation has about six. The eval for this pipeline is described in [diagram-evals.md](diagram-evals.md).
+
+## Pipeline
+
+1. **Intents.** The planner call (`planReview`, `lib/agent.ts`) returns `overviewDiagrams` and, for each topic, `diagrams`. These are `DiagramIntent`s (`lib/explanation-diagrams.ts`), with:
+   - `id`, `kind` and `title`;
+   - `question` and `takeaway`;
+   - `focus`, the names of the participants or components;
+   - `needs`, required for an illustration;
+   - `evidence`.
+
+   The directive is in `lib/diagram-prompts/intents.ts`. Intents are normalized, and the planner keeps one per kind, two per place. `capDiagramIntents` adds the limits for the whole explanation: unique ids, about six diagrams, and one component map. The older `diagramBrief` is still read from saved plans.
+2. **Drawing.** As soon as the plan exists, `src/main.ts` starts the diagram run (`src/explanation-diagram-runs.ts`). It runs beside the section writers, three diagrams at a time, with the explanation's provider and model. A diagram call gets:
+   - the intent;
+   - the code of its section, as its writer reads it (`buildTopicContext`): the hunks, whole definitions and `<affected_symbols>`;
+   - one prompt for its kind: `lib/diagram-prompts/sequence.ts`, `architecture.ts` or `illustration.ts`.
+
+   Writers are told the titles and takeaways of their section's diagrams (`<section_diagrams>`), so they don't repeat them. They don't cite them: a diagram may still be dropped. Writers no longer draw.
+3. **Free checks, with one automatic fix.**
+   - Mermaid. `lib/mermaid-diagram.ts` removes styling and directives (`style`, `classDef`, `linkStyle`, `click`, `%%{init}%%`) and roles it does not know. It sets every `rect` band to one canonical colour. It checks the limits: 7 participants and 14 messages; 10 nodes, 3 subgraphs, and edge labels of 1–3 words. It also checks the label lengths and the change marks: an architecture diagram marks at least one node changed, added or removed, and a sequence has at least one `rect` band, each starting with `Note over …: new` or `changed`. A diagram here always explains a change, so a sequence without a band fails, as an architecture diagram without a changed node does.
+   - Security: `mermaidHazards` rejects anything that could configure the renderer or make it fetch: `%%{` or `}%%` (directives are stripped until none is left), `@{` node data, front matter, `link`/`links`/`properties`/`details` lines, styling lines, `url(`, URLs and HTML other than `<br/>`. Saved and imported diagrams are checked again on read (`normalizeExplanationDiagram`), and the reader's renderer (`renderDiagramMermaid`) refuses such a source and removes any `url()` that is not a reference inside the drawing. The offscreen renderer has no network. The app's CSP is not narrowed, because the reader loads GitHub images and avatars. Then Mermaid's own parser renders the diagram in an offscreen window, with the app's theme (`src/diagram-render.ts`).
+   - Labels Mermaid would misread are made safe before parsing: `;` and `#` become `#59;` and `#35;`, and node labels with brackets or quotes are quoted (`safeSequenceLine`, `safeFlowchartLine`).
+   - A whole new flow has no band and ends its title with "(new)"; bands mark only the new part of an existing flow.
+   - SVG: the existing sanitize, render and layout lint (`validateSvgIllustrationInBrowser`). Attributes the host owns (`font-family` and similar) are removed first. Every frame keeps the same connectors, and a state model or map shows them from the first frame (`illustrationStructureIssues`).
+   - Evidence and links outside the section's code are dropped (`lib/diagram-evidence.ts`). A link to another file in the PR is kept, and opens in Changes.
+4. **Review, with one repair round.** A reviewer gets the rendered PNGs (light and dark for Mermaid, contact sheets for SVG), the intent, the source, a text outline and the code. It returns accept, repair or omit, with every finding at once, each marked `wrong` (false or misleading for the code) or `fix` (clarity only) (`DIAGRAM_CRITIC_PROMPT`, `parseDiagramCritique`, `lib/illustration-review.ts`). A repair addresses all findings. The second review checks the previous findings and anything wrong, and raises no new clarity findings. Only a `wrong` finding left after the repair drops a diagram; remaining `fix` findings do not. A repair that is not valid keeps the reviewed diagram if it had no `wrong` finding. A dropped diagram is never shown, and it is listed in the Activity entry's warnings.
+5. **Streaming and saving.** Drawn diagrams stream into the draft (`src/explanation-builds.ts`). Each diagram still being drawn has a placeholder there. Finished outcomes are kept in the generation checkpoint, so a retry reuses them. The checkpoint is at version 12. Once the section writers finish, diagrams still drawing get a grace (`DIAGRAM_GRACE_MS`, 3 minutes); then they stop and are kept as not drawn, with a Draw button. A slow diagram never fails the explanation. The explanation saves the drawn diagrams on the overview (`overviewDiagrams`) and on each slide (`diagrams`).
+
+**Diagrams setting** (`ExplanationPreferences.diagrams`). It can be remembered per repository.
+- **Automatic** (the default) draws during generation.
+- **On request** saves the plan, with the code each diagram reads, capped at 60,000 characters a place (`diagramPlan`, `overviewDiagramPlan`). `load-review` gives the reader the plan without that code (`canDraw`). The reader offers Draw, which calls `draw-explanation-diagram`. That runs `drawDiagram` with the place's evidence scope, three Draws at a time across the app, saves the outcome with `applyDiagramOutcome` (only for an intent its plan holds), and the reader reloads on `diagramsAt`. Regenerating or deleting the explanation stops its Draws. Diagrams not drawn because of a usage pause or the grace can also be drawn this way.
+- **Off** plans no diagrams.
+
+Older explanations still work: their `mermaidDiagram` or `svgIllustration` shows as one diagram in the new slot (`readExplanationDiagrams`). Saved Mermaid keeps its renderer.
+
+## Reader
+
+`components/ExplanationDiagrams.tsx` shows the diagrams in a stack:
+- at the top of each section's code column, architecture first;
+- full width under the overview's summary;
+- between the prose and the code in one column.
+
+Each diagram has:
+- its title and takeaway;
+- an expanded view (`DiagramViewport`);
+- a text version (`diagramTextAlternative`);
+- keyboard-reachable linked nodes, which scroll the section's code to the line or open it in Changes;
+- edge highlighting on hover.
+
+One click collapses every stack, and the choice is remembered for the whole app.
+
+The visual language is fixed in `lib/diagram-theme.ts`, from `src/tokens.css`:
+
+| Role | Look |
+| --- | --- |
+| changed | accent outline, thicker border |
+| added | accent tint and a "new" marker |
+| removed | muted, dashed, struck label |
+| context | plain and muted |
+| external | dashed, no fill |
+
+- Sequence messages that are new or changed sit in an accent-tinted band, with a note that says "new" or "changed".
+- Labels use the sans font; identifiers use the code font.
+- Mermaid renders again when the theme switches.
+- Status colours are never used, and colour is never the only signal.
+
+Chat reads each diagram's text version. Exports include the saved Mermaid source or SVG.
+
+## API for the eval
+
+```ts
+import { generateExplanationDiagrams } from '../lib/diagram-pipeline';
+
+const output = await generateExplanationDiagrams(
+  { title, description, hunks, hunkIndex, plannerContext, provider, model /*, effort, fileContents, headFileContents */ },
+  {
+    generate,          // (options: GenerateOptions) => Promise<string>: every call (planner, draw, fix, review, repair)
+    renderDiagram,     // (diagram: { kind, mermaid?, svgIllustration? }, signal?) => Promise<{ images }>; throw on a parse or lint error
+    signal,            // optional
+    onEvent,           // optional: { type: 'plan' | 'start' | 'result', … }
+    concurrency,       // optional, 3 by default
+  }
+);
+// output.overview: { intents: DiagramIntent[], diagrams: ExplanationDiagram[] }   (status 'ready' = shown)
+// output.sections: [{ id: 'slide-N', title, files, intents, diagrams }]
+// output.history:  [{ diagramId, stage: 'generate' | 'fix' | 'repair', mermaidParsed?, svgLintPassed?, withinLimits?,
+//                     issues, review?: { verdict: 'ok' | 'fix' | 'reject', findings, severity: ('wrong' | 'fix')[] } }]
+// output.dropped:  [{ diagramId, reason }]
+// output.plan, output.calls
+```
+
+Lower-level exports:
+
+- `drawDiagram(place, intent, deps)` and `drawDiagrams(places, deps)` in `lib/diagram-pipeline.ts`. These take `renderMermaid`, `renderSvg` or `renderDiagram`, plus `paused`, `pauseFrom` and `onResult`.
+- `checkMermaid`, `sanitizeMermaid`, `lintMermaid`, `outlineMermaid` and `mermaidWithinLimits` in `lib/mermaid-diagram.ts`. These are pure.
+- `renderDiagramMermaid(chart, dark, kind?)` in `lib/mermaid.ts`. It is the reader's renderer: SVG markup with the app's theme, role classes and marks.
+- `renderMermaidInBrowser(source, kind, { script, themes?, signal? })` in `src/diagram-render.ts`. It runs in Electron and returns `{ issues, parsed, images }`. Pass `script` as the text of `mermaid/dist/mermaid.min.js`.
+- `validateSvgIllustrationInBrowser` (re-exported from `src/diagram-render.ts`).

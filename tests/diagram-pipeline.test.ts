@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { drawDiagram, drawDiagrams, generateExplanationDiagrams, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
+import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique } from '../lib/illustration-review';
+import { normalizeDiagramIntent, type DiagramIntent } from '../lib/explanation-diagrams';
+import type { GenerateOptions } from '../lib/provider';
+import { SEQUENCE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/sequence';
+import { ARCHITECTURE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/architecture';
+import { ILLUSTRATION_DIAGRAM_PROMPT } from '../lib/diagram-prompts/illustration';
+import { DEFAULT_CODEX_MODEL } from '../lib/models';
+import type { IndexedHunk } from '../lib/diff-parse';
+
+const intent = (id: string, kind: 'sequence' | 'architecture' = 'architecture') =>
+  normalizeDiagramIntent(
+    { id, kind, title: `Diagram ${id}`, question: 'How do the parts relate?', takeaway: 'The cache answers first.', focus: ['Cache'], evidence: [] },
+    id
+  ) as DiagramIntent;
+
+const ARCH = JSON.stringify({
+  title: 'Cache first',
+  mermaid: 'flowchart LR\n  H[handleRequest]:::changed -->|reads| C[SnapshotCache]:::added',
+  links: [
+    { node: 'C', filePath: 'src/cache.ts', startLine: 4 },
+    { node: 'H', filePath: 'src/elsewhere.ts', startLine: 9 },
+    { node: 'Z', filePath: 'src/cache.ts', startLine: 4 },
+  ],
+});
+const SEQ = JSON.stringify({
+  title: 'Fetch',
+  mermaid: 'sequenceDiagram\n  A->>B: get()\n  rect rgb(0, 0, 0)\n    Note over A,B: new\n    B-->>A: value\n  end',
+});
+const accept = JSON.stringify({ verdict: 'accept', findings: [] });
+const repair = JSON.stringify({ verdict: 'repair', findings: ['Label the edge from H to C with the call.'] });
+const omit = JSON.stringify({ verdict: 'omit', findings: ['The code does not show this call.'] });
+const image = { mediaType: 'image/png' as const, base64: 'png' };
+
+/** A stub model: drawing calls answer from `draws`, review calls from `reviews`, in order. */
+function stub(draws: string[], reviews: string[]) {
+  const calls: GenerateOptions[] = [];
+  const generate = (options: GenerateOptions) => {
+    calls.push(options);
+    const next = options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? reviews.shift() : draws.shift();
+    return next === undefined ? Promise.reject(new Error('unexpected call')) : Promise.resolve(next);
+  };
+  return { calls, generate };
+}
+const deps = (generate: DiagramPipelineDeps['generate'], extra: Partial<DiagramPipelineDeps> = {}): DiagramPipelineDeps => ({
+  generate,
+  model: DEFAULT_CODEX_MODEL,
+  renderMermaid: () => Promise.resolve({ issues: [], images: [image] }),
+  renderSvg: () => Promise.resolve({ images: [image] }),
+  ...extra,
+});
+const place = (intents: DiagramIntent[], extra: Partial<DiagramPlace> = {}): DiagramPlace => ({
+  placeId: 'slide-1',
+  intents,
+  context: '<diff_hunks>…</diff_hunks>',
+  ...extra,
+});
+
+void test('each kind gets its own prompt, the intent and the section code; an accepted diagram is ready', async () => {
+  const { calls, generate } = stub([ARCH, SEQ], [accept, accept]);
+  const outcomes = await drawDiagrams([place([intent('a'), intent('b', 'sequence')])], deps(generate, { concurrency: 1 }));
+  assert.deepEqual(outcomes.map((o) => o.status), ['ready', 'ready']);
+  assert.equal(calls[0].systemPrompt, ARCHITECTURE_DIAGRAM_PROMPT);
+  assert.match(calls[0].content, /<diagram_intent>[\s\S]*"takeaway":"The cache answers first\."[\s\S]*<diff_hunks>/);
+  assert.equal(calls[1].systemPrompt, DIAGRAM_CRITIC_PROMPT);
+  assert.deepEqual(calls[1].images, [image], 'the reviewer sees the rendered PNG');
+  assert.match(calls[1].content, /"outline":"Cache first\./);
+  assert.equal(calls[2].systemPrompt, SEQUENCE_DIAGRAM_PROMPT);
+  assert.ok(calls.every((c) => c.isolated && c.model === DEFAULT_CODEX_MODEL));
+  assert.equal(outcomes[0].calls, 2);
+  // Links to unknown nodes go; out-of-scope ones go unless the PR can open them.
+  assert.deepEqual(outcomes[0].diagram?.links?.map((l) => l.node), ['C', 'H']);
+  const scoped = await drawDiagram(
+    { placeId: 'slide-1', context: '', inScope: (e) => e.filePath === 'src/cache.ts', linkable: () => false },
+    intent('c'),
+    deps(stub([ARCH], [accept]).generate)
+  );
+  assert.deepEqual(scoped.diagram?.links?.map((l) => l.node), ['C']);
+  assert.ok(!/style|classDef/.test(JSON.stringify(scoped.diagram)));
+});
+
+void test('an illustration uses the SVG prompt and the SVG render path', async () => {
+  let rendered = 0;
+  const illustration = {
+    version: 1,
+    title: 'Slots',
+    takeaway: 'The fourth job waits.',
+    assumptions: 'Illustrative.',
+    plan: { question: 'q', visualApproach: 'v', whyThisForm: 'w', encodings: 'e', motion: '' },
+    scenarios: [{ id: 's', title: 'S', input: 'i', frames: [{ title: 'F', caption: 'C', svg: '<svg viewBox="0 0 560 320"></svg>' }] }],
+  };
+  const { calls, generate } = stub([JSON.stringify({ svgIllustration: illustration })], [accept]);
+  const svgIntent = normalizeDiagramIntent(
+    { id: 'i', kind: 'illustration', title: 'Slots', question: 'When does a job wait?', takeaway: 'At capacity.', needs: ['concrete-state'], focus: [], evidence: [] },
+    'i'
+  ) as DiagramIntent;
+  const outcome = await drawDiagram(place([]), svgIntent, deps(generate, { renderSvg: () => (rendered++, Promise.resolve({ images: [image] })) }));
+  assert.equal(outcome.status, 'ready');
+  assert.equal(calls[0].systemPrompt, ILLUSTRATION_DIAGRAM_PROMPT);
+  assert.equal(rendered, 1);
+  assert.equal(outcome.diagram?.svgIllustration?.title, 'Slots');
+});
+
+void test('a failed free check gets one automatic fix, then is dropped', async () => {
+  const bad = JSON.stringify({ title: 'x', mermaid: 'flowchart LR\n  A[One] --> B[Two]' });
+  let fixed = stub([bad, ARCH], [accept]);
+  let outcome = await drawDiagram(place([]), intent('a'), deps(fixed.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.fixed, true);
+  assert.match(fixed.calls[1].content, /failed these checks[\s\S]*:::changed/);
+  assert.match(fixed.calls[1].content, /<previous_diagram>/);
+  fixed = stub([bad, bad], []);
+  outcome = await drawDiagram(place([]), intent('a'), deps(fixed.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /after one fix/);
+  assert.equal(outcome.calls, 2, 'no review for a diagram that never passed its checks');
+  // Mermaid's own parser is a free check too.
+  const parse = stub([ARCH, ARCH], []);
+  outcome = await drawDiagram(place([]), intent('a'), deps(parse.generate, { renderMermaid: () => Promise.resolve({ issues: ['Parse error on line 2'], images: [] }) }));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(parse.calls[1].content, /Parse error on line 2/);
+});
+
+void test('the reviewer gets one repair round; a second rejection or an omit drops the diagram', async () => {
+  let run = stub([ARCH, ARCH], [repair, accept]);
+  let outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.repaired, true);
+  assert.deepEqual(
+    outcome.attempts.map((a) => [a.stage, a.review?.verdict, a.mermaidParsed, a.withinLimits]),
+    [
+      ['generate', 'fix', true, true],
+      ['repair', 'ok', true, true],
+    ]
+  );
+  assert.match(run.calls[2].content, /Repair all of these findings[\s\S]*\[wrong\] Label the edge/);
+  assert.match(run.calls[3].content, /"previous_findings":\[\{"severity":"wrong","text":"Label the edge/, 'the second review checks the first');
+  assert.deepEqual(run.calls[2].images, [image], 'the repair call sees the rendered diagram');
+  assert.equal(outcome.calls, 4);
+  run = stub([ARCH, ARCH], [repair, repair]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.diagram, undefined, 'fail closed: never shown');
+  run = stub([ARCH], [omit]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /rejected/);
+  // An unreadable review is not an acceptance.
+  run = stub([ARCH], ['looks fine']);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  // The model may decline.
+  run = stub([JSON.stringify({ omit: 'No such flow in this code.' })], []);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /No such flow/);
+});
+
+void test('only a finding that is still wrong after the repair drops a diagram; clarity findings never do', async () => {
+  const fix = (text: string) => JSON.stringify({ verdict: 'repair', findings: [{ severity: 'fix', text }] });
+  const wrong = (text: string) =>
+    JSON.stringify({ verdict: 'repair', findings: [{ severity: 'wrong', text }, { severity: 'fix', text: 'Labels overlap.' }] });
+  // A new cosmetic finding after the repair still shows the diagram.
+  let run = stub([ARCH, ARCH], [fix('Edges cross.'), fix('One label is long.')]);
+  let outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.review?.severity), [['fix'], ['fix']]);
+  // The first review lists every finding; the repair gets them all.
+  run = stub([ARCH, ARCH], [wrong('It invents a call.'), fix('Edges cross.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready', 'the wrong finding was repaired');
+  assert.match(run.calls[2].content, /\[wrong\] It invents a call\.\n- \[fix\] Labels overlap\./);
+  run = stub([ARCH, ARCH], [wrong('It invents a call.'), wrong('It still invents a call.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /Still wrong after one repair: It still invents a call/);
+  // A repair that is not valid keeps the reviewed diagram when it was only unclear, and drops it when it was wrong.
+  run = stub([ARCH, 'not json'], [fix('Edges cross.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'repair']);
+  run = stub([ARCH, 'not json'], [wrong('It invents a call.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  // A plain-text finding has no severity: it counts as wrong.
+  assert.deepEqual(parseDiagramCritique(JSON.stringify({ verdict: 'repair', findings: ['Unclear.'] })).findings, [
+    { severity: 'wrong', text: 'Unclear.' },
+  ]);
+});
+
+void test('diagrams run a few at a time and stream their results', async () => {
+  let active = 0;
+  let peak = 0;
+  const generate = async (options: GenerateOptions) => {
+    if (options.systemPrompt === DIAGRAM_CRITIC_PROMPT) return accept;
+    active++;
+    peak = Math.max(peak, active);
+    // Let the other workers reach their own call before this one answers.
+    await Promise.resolve();
+    await Promise.resolve();
+    active--;
+    return ARCH;
+  };
+  const streamed: string[] = [];
+  const intents = ['a', 'b', 'c', 'd', 'e'].map((id) => intent(id));
+  const outcomes = await drawDiagrams([place(intents.slice(0, 2)), place(intents.slice(2), { placeId: 'overview' })], {
+    ...deps(generate),
+    concurrency: 3,
+    onResult: (result) => streamed.push(`${result.placeId}:${result.intent.id}`),
+  });
+  assert.equal(peak, 3);
+  assert.equal(outcomes.length, 5);
+  assert.deepEqual(
+    outcomes.map((o) => o.intent.id),
+    ['a', 'b', 'c', 'd', 'e'],
+    'results keep plan order'
+  );
+  assert.equal(streamed.length, 5);
+  assert.ok(streamed.includes('overview:e'));
+});
+
+void test('cancellation stops every diagram and rejects', async () => {
+  const controller = new AbortController();
+  let started = 0;
+  const generate = (options: GenerateOptions) => {
+    started++;
+    if (started === 1) controller.abort();
+    options.signal?.throwIfAborted();
+    return Promise.resolve(ARCH);
+  };
+  await assert.rejects(
+    drawDiagrams([place(['a', 'b', 'c', 'd'].map((id) => intent(id)))], { ...deps(generate), concurrency: 1, signal: controller.signal })
+  );
+  assert.equal(started, 1, 'no diagram starts after cancellation');
+});
+
+void test('a usage pause skips the rest; another failure drops only its diagram', async () => {
+  let paused = false;
+  const generate = (options: GenerateOptions) => {
+    if (options.systemPrompt === DIAGRAM_CRITIC_PROMPT) return Promise.resolve(accept);
+    if (options.content.includes('"title":"Diagram b"')) return Promise.reject(new Error('socket hang up'));
+    if (options.content.includes('"title":"Diagram c"')) return Promise.reject(new Error('You hit your usage limit'));
+    return Promise.resolve(ARCH);
+  };
+  const outcomes = await drawDiagrams([place(['a', 'b', 'c', 'd'].map((id) => intent(id)))], {
+    ...deps(generate),
+    concurrency: 1,
+    paused: () => paused,
+    pauseFrom: (error) => (paused = /usage limit/.test(String(error))),
+  });
+  assert.deepEqual(
+    outcomes.map((o) => o.status),
+    ['ready', 'dropped', 'skipped', 'skipped']
+  );
+  assert.match(outcomes[1].reason ?? '', /socket hang up/);
+});
+
+void test('the eval hook plans with the injected model, then draws, checks and reviews each planned diagram', async () => {
+  const hunk = {
+    id: 'hunk-0',
+    filePath: 'src/cache.ts',
+    fileStatus: 'modified',
+    hunkHeader: '@@ -1,2 +1,5 @@',
+    content: ' a\n+b\n+c\n+d\n e',
+    expandedHunkHeader: '@@ -1,2 +1,5 @@',
+    expandedContent: ' a\n+b\n+c\n+d\n e',
+    language: 'typescript',
+    additions: 3,
+    deletions: 0,
+  } as unknown as IndexedHunk;
+  const plan = {
+    summary: 's',
+    riskLevel: 'low',
+    storyArc: '',
+    overviewDiagrams: [{ ...intent('overview-arch'), evidence: [{ filePath: 'src/cache.ts', startLine: 2 }] }],
+    topics: [
+      { title: 'Cache', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '', diagrams: [intent('t1-seq', 'sequence')] },
+    ],
+  };
+  const bad = JSON.stringify({ title: 'x', mermaid: 'flowchart LR\n  A[One] --> B[Two]' });
+  const draws = [JSON.stringify(plan), bad, ARCH, SEQ];
+  const calls: GenerateOptions[] = [];
+  const events: string[] = [];
+  const rendered: string[] = [];
+  const result = await generateExplanationDiagrams(
+    { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
+    {
+      generate: (options) => {
+        calls.push(options);
+        return Promise.resolve(options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? accept : (draws.shift() ?? ''));
+      },
+      renderDiagram: (diagram) => (rendered.push(diagram.kind), Promise.resolve({ images: [image] })),
+      onEvent: (event) => events.push(String(event.type)),
+      concurrency: 1,
+    }
+  );
+  assert.equal(result.overview.intents[0].id, 'overview-arch');
+  assert.equal(result.overview.diagrams[0].status, 'ready');
+  assert.deepEqual(result.sections.map((s) => [s.id, s.title, s.files, s.diagrams.length]), [['slide-1', 'Cache', ['src/cache.ts'], 1]]);
+  assert.deepEqual(
+    result.history.map((h) => [h.diagramId, h.stage, h.review?.verdict]),
+    [
+      ['overview-arch', 'generate', undefined],
+      ['overview-arch', 'fix', 'ok'],
+      ['t1-seq', 'generate', 'ok'],
+    ]
+  );
+  assert.equal(result.history[0].withinLimits, true);
+  assert.ok(result.history[0].issues.some((issue) => /:::changed/.test(issue)));
+  assert.deepEqual(result.dropped, []);
+  assert.deepEqual(rendered, ['architecture', 'architecture', 'sequence']);
+  assert.match(calls[1].content, /<diagram_intent>[\s\S]*src\/cache\.ts/);
+  assert.deepEqual(events, ['plan', 'start', 'result', 'start', 'result']);
+  // A render that throws is a failed parse, fixed once, then dropped.
+  const broken = await generateExplanationDiagrams(
+    { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
+    {
+      generate: (() => {
+        const answers = [JSON.stringify({ ...plan, topics: [{ ...plan.topics[0], diagrams: [] }] }), ARCH, ARCH];
+        return () => Promise.resolve(answers.shift() ?? accept);
+      })(),
+      renderDiagram: () => Promise.reject(new Error('Parse error on line 2')),
+    }
+  );
+  assert.deepEqual(broken.dropped.map((d) => d.diagramId), ['overview-arch']);
+  assert.deepEqual(broken.history.map((h) => [h.stage, h.mermaidParsed]), [
+    ['generate', false],
+    ['fix', false],
+  ]);
+});

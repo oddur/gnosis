@@ -142,6 +142,12 @@ declare global {
       loadReview: (id: string) => Promise<ReviewGuide>;
       /** Finished topics of a running explanation, with placeholders; null once it has finished. */
       loadDraftReview: (id: string) => Promise<ReviewGuide | null>;
+      /** Draws one planned diagram of a saved explanation and saves it (docs/diagrams.md). */
+      drawExplanationDiagram: (
+        reviewId: string,
+        placeId: string,
+        intentId: string
+      ) => Promise<{ status: 'ready' | 'dropped' | 'skipped'; reason?: string }>;
       deleteReview: (id: string) => Promise<void>;
       deleteAllReviews: () => Promise<void>;
       exportReview: (id: string) => Promise<string | null>;

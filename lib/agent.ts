@@ -3,13 +3,15 @@ import { budgetReviewContext, REVIEW_CONTEXT_BUDGET, isInputTooLarge } from './p
 import { reviewIllustration, type IllustrationRender } from './illustration-review';
 import {
   SVG_ILLUSTRATION_DIRECTIVE,
-  ILLUSTRATION_PLANNER_DIRECTIVE,
   normalizeSvgIllustration,
   SVG_EXPLORATION_DIRECTIVE,
   type SvgIllustration,
 } from './svg-illustration';
 import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from './review-overview';
 import { normalizeDiagramBrief } from './diagram-spec';
+import { DIAGRAM_INTENT_DIRECTIVE, DIAGRAM_INTENT_SCHEMA } from './diagram-prompts/intents';
+import { normalizeDiagramIntents } from './explanation-diagrams';
+import type { GenerateOptions } from './provider';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
 import { numberExplanationDiffs } from './inline-explanations';
 import { DETAILS_DIRECTIVE, EXCERPT_DIRECTIVE, normalizeDetails } from './explanation-excerpts';
@@ -401,7 +403,7 @@ STORY ARC: Write a short narrative thread that connects all topics into a cohere
 
 NARRATIVE BRIEF per topic: State the question this chapter should answer, the evidence to connect, and any assumption the writer must verify. Keep it to 1-2 sentences.
 
-${ILLUSTRATION_PLANNER_DIRECTIVE}
+{{DIAGRAMS}}
 
 RISK: Assess based on: auth/payment/data model changes = high; new features with tests = medium; refactoring with coverage = low; docs/config = low.
 
@@ -416,8 +418,11 @@ Respond with valid JSON only. No explanation outside the JSON.`;
  * The planner's system prompt. It detects the shapes unless the explanation's shape is already set (`shape`): a shape
  * the reader chose, or the one a local update keeps. Then it is told the shape and does not detect.
  */
-export function plannerSystem(shape?: Pick<ShapeInfo, 'primary' | 'extras'>): string {
-  return PLANNER_SYSTEM_TEMPLATE.replace('{{PLANNER_SHAPES}}', () => (shape ? fixedShapeDirective(shape) : SHAPE_DETECTION_DIRECTIVE));
+export function plannerSystem(shape?: Pick<ShapeInfo, 'primary' | 'extras'>, diagrams = true): string {
+  return PLANNER_SYSTEM_TEMPLATE.replace('{{PLANNER_SHAPES}}', () => (shape ? fixedShapeDirective(shape) : SHAPE_DETECTION_DIRECTIVE)).replace(
+    '{{DIAGRAMS}}',
+    () => (diagrams ? DIAGRAM_INTENT_DIRECTIVE : 'DIAGRAMS: Diagrams are off for this explanation. Return "overviewDiagrams": [] and "diagrams": [] for every topic.')
+  );
 }
 /** Exported for the noise eval's prompt hash (scripts/explanation-noise-eval.ts): the planner that detects. */
 export const PLANNER_SYSTEM = plannerSystem();
@@ -433,6 +438,7 @@ Respond with JSON matching this schema exactly:
   "riskRationale": string,
 {{SHAPES_FIELD}}
   "storyArc": string,
+  "overviewDiagrams": [${DIAGRAM_INTENT_SCHEMA}],
   "topics": [
     {
       "title": string,
@@ -442,14 +448,7 @@ Respond with JSON matching this schema exactly:
       "dependsOn": [],
       "order": 1,
       "narrativeBrief": string,
-      "diagramBrief": {
-        "question": string,
-        "takeaway": string,
-        "assumedKnowledge": string[],
-        "essentialConcepts": string[],
-        "omit": string[],
-        "visualApproach": string
-      } | null
+      "diagrams": [${DIAGRAM_INTENT_SCHEMA}]
     }
   ]
 }`;
@@ -496,6 +495,10 @@ export async function planReview(
     allowedTools?: string[];
     nonStrictMcp?: boolean;
     effort?: import('./effort').Effort;
+    /** Plan diagram intents (lib/explanation-diagrams.ts). On unless the explanation's Diagrams setting is Off. */
+    diagrams?: boolean;
+    /** The model call, injectable for the diagram eval (lib/diagram-pipeline.ts); the provider's by default. */
+    generate?: (options: GenerateOptions) => Promise<string>;
   },
   noiseLevel: NoiseLevel = 'off',
   /** The explanation's shapes when already set: the planner is told them and does not detect (lib/explanation-shape.ts). */
@@ -504,11 +507,13 @@ export async function planReview(
   const provider = getProvider(providerName);
   const userMessage =
     prMetadata + (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) + plannerUserSuffix(noiseLevel, shape);
-  const systemPrompt = plannerSystem(shape);
+  const diagrams = toolOpts?.diagrams ?? true;
+  const systemPrompt = plannerSystem(shape, diagrams);
+  const run = toolOpts?.generate ?? ((options: GenerateOptions) => provider.generate(options));
 
   const generate = (content: string) => {
     console.log(`[planner] Calling ${providerName} (${model}) with ${content.length} chars...`);
-    return provider.generate({
+    return run({
       content,
       systemPrompt,
       model,
@@ -538,7 +543,12 @@ export async function planReview(
     throw new Error('Planner response missing required fields (summary, riskLevel, topics)');
   }
 
-  for (const topic of parsed.topics) topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
+  // Diagram intents, normalized and capped per place; the explanation-wide cap applies where they are drawn.
+  parsed.overviewDiagrams = diagrams ? normalizeDiagramIntents(parsed.overviewDiagrams, 'overview') : [];
+  parsed.topics.forEach((topic, index) => {
+    topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
+    topic.diagrams = diagrams ? normalizeDiagramIntents(topic.diagrams, `t${index + 1}`) : [];
+  });
   // Detection with the caps and fallbacks enforced in code: anything doubtful is General. A set shape is not detected.
   if (!shape) parsed.shapeInfo = resolveShapeDetection(parsed.shapes);
   delete parsed.shapes;
@@ -579,8 +589,7 @@ Anchor when you can:
 
 REVIEW FOCUS: Markdown-bullet-list rendering of the same checks, or null when there are none. Same items, same standard.
 
-${SVG_ILLUSTRATION_DIRECTIVE}
-${SVG_EXPLORATION_DIRECTIVE}
+{{ILLUSTRATIONS}}
 
 Respond with valid JSON only. No explanation outside the JSON.`;
 
@@ -594,7 +603,7 @@ Write the slide content for this topic. Respond with JSON matching this schema e
   "reviewFocus": string | null,
   "contextSnippets": string[],
   "fileSummaries": [{ "filePath": string, "summary": string }],
-  "svgIllustration": object | null, // See PURPOSE-DESIGNED SVG ILLUSTRATIONS schema above
+  "svgIllustration": {{SVG_FIELD}},
   "mechanism": null,
   "d2Diagram": null,
   "explainerIdea": { "title": string, "description": string } | null,
@@ -607,6 +616,12 @@ Write the slide content for this topic. Respond with JSON matching this schema e
   ],
   "terms": { "<term-id>": { "name": string, "text": string } }
 }`;
+
+/**
+ * Writers no longer draw: each planned diagram gets its own call (lib/diagram-pipeline.ts). A writer is told its
+ * section's diagram titles and takeaways (`<section_diagrams>`), so it does not repeat them; it does not cite them.
+ */
+export const SECTION_DIAGRAMS_DIRECTIVE = `SECTION DIAGRAMS: <section_diagrams> lists the diagrams the reader sees beside this section's code, drawn separately from the same source. Do not repeat a diagram's takeaway or retell its steps in prose; add what it cannot show (why, edge cases, the code). Do not refer to the diagrams, by title or otherwise: they sit beside the prose, and one may not be shown. Always set svgIllustration, mechanism and d2Diagram to null.`;
 
 function validateWriterOutput(obj: unknown): obj is WriterSlideOutput {
   if (typeof obj !== 'object' || obj === null) return false;
@@ -635,6 +650,11 @@ export interface GenerateSlideOptions {
   nonStrictMcp?: boolean;
   onChunk?: (chunk: string, isThinking: boolean) => void;
   signal?: AbortSignal;
+  /**
+   * The writer draws its own SVG illustration, as before diagram intents: the older illustration evals only. The app's
+   * writers never draw; the diagram pipeline does (lib/diagram-pipeline.ts).
+   */
+  legacyIllustration?: boolean;
   validateIllustration?: (
     illustration: SvgIllustration,
     signal?: AbortSignal
@@ -666,8 +686,12 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
   const educationDirective = `\n${termsDirective(educationMode)}`;
   const claudeContextDirective = hasClaudeContext ? CLAUDE_CONTEXT_DIRECTIVE : '';
 
+  const legacyIllustration = opts.legacyIllustration === true;
   let system =
-    WRITER_SYSTEM +
+    WRITER_SYSTEM.replace(
+      '{{ILLUSTRATIONS}}',
+      () => (legacyIllustration ? `${SVG_ILLUSTRATION_DIRECTIVE}\n${SVG_EXPLORATION_DIRECTIVE}` : SECTION_DIAGRAMS_DIRECTIVE)
+    ) +
     `\n${shapeDirective(opts.shape)}\n` +
     FILE_SUMMARY_DIRECTIVE +
     EXPLAINER_IDEA_DIRECTIVE +
@@ -678,7 +702,10 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     system += `\n\nCUSTOM REVIEWER INSTRUCTIONS (take precedence over style guidelines):\n${instructions.trim()}`;
   }
 
-  const suffix = WRITER_USER_SUFFIX;
+  const suffix = WRITER_USER_SUFFIX.replace(
+    '{{SVG_FIELD}}',
+    legacyIllustration ? 'object | null // See PURPOSE-DESIGNED SVG ILLUSTRATIONS schema above' : 'null'
+  );
   const summarize = (content: string) =>
     provider.generate({
       content,
@@ -732,7 +759,8 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     parsed.terms = normalizeSectionTerms(parsed.terms, educationMode ? EDUCATIONAL_TERMS_PER_SECTION : TERMS_PER_SECTION);
     delete parsed.educationNotes;
     parsed.details = normalizeDetails(parsed.details);
-    const rawIllustration = parsed.svgIllustration;
+    // Writers do not draw (SECTION_DIAGRAMS_DIRECTIVE): anything they return is ignored.
+    const rawIllustration = legacyIllustration ? parsed.svgIllustration : null;
     parsed.svgIllustration = normalizeSvgIllustration(rawIllustration);
     if (rawIllustration != null && !parsed.svgIllustration && !extra)
       throw new Error('Invalid SVG illustration: check plan, scenarios, frame fields and size limits');

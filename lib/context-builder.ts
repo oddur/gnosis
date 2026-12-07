@@ -402,7 +402,12 @@ export function buildTopicContext(
    */
   outlines?: ReadonlyMap<string, ExplanationOutline>,
   /** Every symbol the PR changes, with the name that links to it alone (`prAffectedSymbols`). */
-  symbols: readonly AffectedSymbol[] = []
+  symbols: readonly AffectedSymbol[] = [],
+  /**
+   * The diagrams drawn beside this section (lib/explanation-diagrams.ts): the writer is told their titles and
+   * takeaways. Unset: a plan saved before diagram intents, with its older diagram brief.
+   */
+  sectionDiagrams?: readonly { kind: string; title: string; takeaway: string }[]
 ): string {
   const relevantHunks = [...new Set(topic.hunkIds)].map((id) => hunkMap.get(id)).filter((h): h is IndexedHunk => h !== undefined);
 
@@ -434,11 +439,18 @@ export function buildTopicContext(
     });
   const claudeSection = renderClaudeContextSection(claudeContext);
   const authorClaims = authorClaimsSection(prDescription);
+  const diagramsBlock = sectionDiagrams
+    ? `<section_diagrams>${
+        sectionDiagrams.length
+          ? `\n${sectionDiagrams.map((d) => `- ${d.kind} diagram *${d.title}*: ${d.takeaway}`).join('\n')}\n`
+          : 'None. Do not mention diagrams.'
+      }</section_diagrams>\n`
+    : `<diagram_brief>${brief ? (typeof brief === 'string' ? brief : JSON.stringify(brief)) : 'No diagram planned. Omit it unless the source reveals a useful visual explanation.'}</diagram_brief>
+${diagramPlan.length ? `\n<diagram_coverage_plan>Planned coverage in other topics, not completed explanations. Avoid re-teaching these questions. Verify all claims against your source; do not claim the reader has already seen a generated diagram.\n${JSON.stringify(diagramPlan)}\n</diagram_coverage_plan>\n` : ''}`;
   let ctx = `<story_arc>${storyArc}</story_arc>
 
 <narrative_brief>${topic.narrativeBrief}</narrative_brief>
-<diagram_brief>${brief ? (typeof brief === 'string' ? brief : JSON.stringify(brief)) : 'No diagram planned. Omit it unless the source reveals a useful visual explanation.'}</diagram_brief>
-${diagramPlan.length ? `\n<diagram_coverage_plan>Planned coverage in other topics, not completed explanations. Avoid re-teaching these questions. Verify all claims against your source; do not claim the reader has already seen a generated diagram.\n${JSON.stringify(diagramPlan)}\n</diagram_coverage_plan>\n` : ''}
+${diagramsBlock}
 
 ${claudeSection ? claudeSection + '\n\n' : ''}${depBriefs ? `<prior_topics>\nThis slide builds on:\n${depBriefs}\n</prior_topics>\n\n` : ''}<topic>
 Title: ${topic.title}

@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { app, BrowserWindow } from 'electron';
+import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor, waitForWorkbenchQueue } from './workbench-ready';
+
+/**
+ * Explanation diagrams in the reader (components/ExplanationDiagrams.tsx, docs/diagrams.md), on the workbench fixture's
+ * `?explanation-diagrams` review (tests/fixtures/explanation-diagrams.ts): the overview's diagrams under the summary,
+ * a section's stack above its code with architecture first, the role marks, a placeholder for a diagram being drawn,
+ * no slot for a failed one, Draw, the theme switch re-rendering Mermaid, click-to-code, hover, the text version, the
+ * app-wide collapse, an older saved illustration in the new slot, and the Diagrams setting.
+ */
+void app.whenReady().then(async () => {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    show: true,
+    webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false },
+  });
+  const js = <T = unknown>(code: string) =>
+    win.webContents.executeJavaScript(code).catch((e: unknown) => {
+      throw new Error(`${code}: ${String(e)}`);
+    }) as Promise<T>;
+  const dump =
+    "({stacks:[...document.querySelectorAll('.explanation-diagrams')].map(s=>s.dataset.diagramPlace+':'+[...s.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId+'/'+c.className).join(',')),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),settled:window.__gnosisSettled?.settled('explanation-diagrams'),dark:document.documentElement.classList.contains('dark'),collapsed:localStorage.getItem('gnosis-explanation-diagrams-collapsed')})";
+  const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
+  const shots = path.resolve('.impeccable/review/explanation-diagrams');
+  const capture = async (name: string) => {
+    if (!screenshotsEnabled()) return settleStill(win);
+    fs.mkdirSync(shots, { recursive: true });
+    fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
+  };
+  const section = (n: number) => `document.querySelector('[data-explanation-section="${n}"]')`;
+  const openExplanation = async () => {
+    await waitForWorkbenchQueue(win.webContents);
+    await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
+    await wait("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Open AI explanation')");
+    await js("[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Open AI explanation').click()");
+    await wait("!!document.querySelector('.explanation-reader')");
+  };
+  try {
+    await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?explanation-diagrams&theme=light`);
+    await js("document.title='Gnosis — explanation diagram checks'");
+    await openExplanation();
+
+    // The overview: both diagrams under the summary, architecture first, before the reading list in one column.
+    await wait("document.querySelectorAll('[data-diagram-place=overview] .explanation-diagram-svg-host svg').length===2", 'overview diagrams render');
+    assert.deepEqual(
+      await js("[...document.querySelectorAll('[data-diagram-place=overview] .explanation-diagram-card')].map(c=>c.dataset.kind)"),
+      ['architecture', 'sequence']
+    );
+    // Role marks that are not colour: a "new" marker on added nodes, a struck label on removed ones, dashed external.
+    const overview = "document.querySelector('[data-diagram-place=overview] [data-diagram-id=overview-arch] .explanation-diagram-svg-host svg')";
+    assert.equal(await js(`!!${overview}.querySelector('g.node.added .dg-new')`), true, 'added nodes say "new"');
+    assert.equal(
+      await js(`getComputedStyle(${overview}.querySelector('g.node.removed .nodeLabel')).textDecorationLine`),
+      'line-through'
+    );
+    assert.match(await js<string>(`${overview}.querySelector('g.node.external :is(path,rect,polygon)')?.getAttribute('style') ?? ''`), /dasharray/);
+    assert.equal(await js(`!!${overview}.querySelector('code.dg-ident')`), true, 'identifiers use the code font');
+    // The sequence band says what it marks.
+    assert.match(await js<string>("document.querySelector('[data-diagram-id=overview-seq] .explanation-diagram-svg-host svg').textContent"), /new/);
+    await capture('overview');
+
+    // A section: the stack is at the top of its code column, above the first file, architecture first.
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    await wait(`${section(1)}.querySelectorAll('.review-code .explanation-diagram-svg-host svg').length===2`, 'section diagrams render');
+    assert.deepEqual(
+      await js(`[...${section(1)}.querySelectorAll('.review-code .explanation-diagram-card')].map(c=>c.dataset.diagramId)`),
+      ['t1-arch', 't1-seq']
+    );
+    assert.equal(
+      await js(
+        `(()=>{const s=${section(1)}.querySelector('.review-code .explanation-diagrams'),f=${section(1)}.querySelector('.review-code .review-file-group');return !!(s.compareDocumentPosition(f)&Node.DOCUMENT_POSITION_FOLLOWING)})()`
+      ),
+      true,
+      'diagrams come before the code'
+    );
+    assert.equal(await js(`!!${section(1)}.querySelector('.review-narrative .explanation-diagrams')`), false);
+    // The text version: components and connections.
+    assert.match(
+      await js<string>(`${section(1)}.querySelector('[data-diagram-id=t1-arch] .explanation-diagram-text pre').textContent`),
+      /Components:[\s\S]*slot\.release \(added\)[\s\S]*Connections:/
+    );
+    await capture('section');
+
+    // Hover lights a node's edges. Nodes become buttons once the drawing is wired.
+    await wait(`!!${section(1)}.querySelector('.dg-linked[data-node=R]')`, 'linked nodes');
+    await js(`${section(1)}.querySelector('.dg-linked[data-node=R]').dispatchEvent(new PointerEvent('pointerenter'))`);
+    await wait(`${section(1)}.querySelectorAll('[data-diagram-id=t1-arch] path.dg-hot').length===2`, 'edges of the hovered node');
+    await js(`${section(1)}.querySelector('.dg-linked[data-node=R]').dispatchEvent(new PointerEvent('pointerleave'))`);
+    await wait(`${section(1)}.querySelectorAll('[data-diagram-id=t1-arch] path.dg-hot').length===0`);
+
+    // Click-to-code, by keyboard: a linked node is a button that scrolls the section's code to its line.
+    assert.equal(await js(`${section(1)}.querySelector('.dg-linked[data-node=R]').getAttribute('tabindex')`), '0');
+    assert.match(await js<string>(`${section(1)}.querySelector('.dg-linked[data-node=R]').getAttribute('aria-label')`), /line 7/);
+    await js(
+      `(()=>{const n=${section(1)}.querySelector('.dg-linked[data-node=R]');n.focus();n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))})()`
+    );
+    await wait(
+      `[...${section(1)}.querySelectorAll('diffs-container')].some(el=>!!el.shadowRoot?.querySelector('[data-here]'))`,
+      'the linked line is marked in the code'
+    );
+
+    // A diagram being drawn holds its place; a failed one leaves no slot; a planned one offers Draw.
+    await js(`window.selectOption('[aria-label="Explanation section"]', '2')`);
+    await wait(`!!${section(2)}.querySelector('.explanation-diagram-placeholder[data-diagram-id=t2-seq]')`);
+    assert.match(await js<string>(`${section(2)}.querySelector('.explanation-diagram-placeholder').textContent`), /Drawing sequence diagram/);
+    assert.equal(await js(`!!${section(2)}.querySelector('[data-diagram-id=t2-failed]')`), false, 'no slot for a failed diagram');
+    // Draw: a placeholder while it draws, then the saved diagram in place (main's `diagramsAt` reloads the explanation;
+    // the fixture's Draw saves it the same way). The fixture's answer is held until the placeholder is checked.
+    await js(
+      "window.drawCalls=[];window.fixtureDraw=window.electronAPI.drawExplanationDiagram;window.electronAPI.drawExplanationDiagram=(...args)=>{window.drawCalls.push(args);return new Promise(resolve=>{window.finishDraw=()=>resolve(window.fixtureDraw(...args))})};0"
+    );
+    await js(`${section(2)}.querySelector('[aria-label="Draw Batch size against latency"]').click()`);
+    await wait(`!!${section(2)}.querySelector('.explanation-diagram-placeholder[data-diagram-id=t2-ill]')`, 'Draw shows a placeholder');
+    assert.deepEqual(await js('window.drawCalls'), [['workbench-review', 'slide-2', 't2-ill']]);
+    await capture('drawing');
+    await js('window.finishDraw()');
+    await wait(
+      `!!${section(2)}.querySelector('.explanation-diagram-card[data-diagram-id=t2-ill]:not(.explanation-diagram-placeholder) .svg-illustration iframe')`,
+      'a successful Draw shows its diagram'
+    );
+    assert.equal(await js(`!!${section(2)}.querySelector('.explanation-diagram-offer[data-diagram-id=t2-ill]')`), false);
+    await js('window.electronAPI.drawExplanationDiagram=window.fixtureDraw;0');
+    // A Draw that ends dropped leaves no slot, and says so.
+    await js(`window.selectOption('[aria-label="Explanation section"]', '3')`);
+    await wait(`!!${section(3)}.querySelector('[aria-label="Draw Who cancels a batch"]')`);
+    await js(`${section(3)}.querySelector('[aria-label="Draw Who cancels a batch"]').click()`);
+    await wait(`!${section(3)}.querySelector('[data-diagram-id=t3-arch]')`, 'a dropped draw leaves no slot');
+    assert.match(await js<string>(`${section(3)}.querySelector('.explanation-diagrams-notice').textContent`), /was not drawn/);
+
+    // An older explanation's saved illustration shows in the new slot, above the code.
+    await js(`window.selectOption('[aria-label="Explanation section"]', '3')`);
+    await wait(`!!${section(3)}.querySelector('.review-code .explanation-diagrams .svg-illustration iframe')`, 'the saved illustration');
+    assert.equal(await js(`${section(3)}.querySelector('.explanation-diagram-card:has(.svg-illustration)').dataset.kind`), 'illustration');
+
+    // The theme switch renders every Mermaid diagram again with the dark tokens.
+    const before = await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML");
+    await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='light')");
+    await js("document.documentElement.classList.add('dark')");
+    await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='dark')", 'dark re-render');
+    assert.notEqual(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), before);
+    assert.match(await js<string>("document.querySelector('[data-diagram-id=overview-arch] .explanation-diagram-svg-host svg').outerHTML"), /#9bb8ff/i, 'the dark ring token');
+    await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
+    await capture('dark');
+    await js("document.documentElement.classList.remove('dark')");
+    await wait("[...document.querySelectorAll('.explanation-diagram-mermaid')].every(e=>e.dataset.rendered==='light')");
+
+    // One click collapses every stack, and the choice is remembered.
+    await js(`${section(1)}.querySelector('.explanation-diagrams-toggle').click()`);
+    await wait("[...document.querySelectorAll('.explanation-diagrams')].every(s=>s.hasAttribute('data-collapsed'))", 'all stacks collapse');
+    assert.equal(await js(`${section(1)}.querySelector('.explanation-diagrams-toggle').getAttribute('aria-expanded')`), 'false');
+    assert.equal(await js("localStorage.getItem('gnosis-explanation-diagrams-collapsed')"), '1');
+    await capture('collapsed');
+    await js(`${section(1)}.querySelector('.explanation-diagrams-toggle').click()`);
+    await wait("![...document.querySelectorAll('.explanation-diagrams')].some(s=>s.hasAttribute('data-collapsed'))");
+    assert.equal(await js("localStorage.getItem('gnosis-explanation-diagrams-collapsed')"), null);
+
+    // The Diagrams setting: Automatic by default, On request and Off as choices.
+    await loadWorkbenchPage(win, (process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-options.html'), {
+      ready: "document.querySelector('.explanation-setup-dialog')",
+    });
+    const setting = "document.querySelector('.explanation-diagrams-setting')";
+    await wait(`!!${setting}`);
+    assert.equal(await js(`${setting}.querySelector('[aria-checked=true]').textContent`), 'Automatic');
+    await js(`[...${setting}.querySelectorAll('[role=radio]')].find(b=>b.textContent==='On request').click()`);
+    await wait(`${setting}.querySelector('[aria-checked=true]').textContent==='On request'`, 'On request is chosen');
+    assert.match(await js<string>(`${setting}.querySelector('.explanation-diagrams-description').textContent`), /Draw/);
+    await capture('setting');
+    console.log('explanation-diagrams: all checks passed');
+    app.exit(0);
+  } catch (error) {
+    console.error(error);
+    app.exit(1);
+  }
+});

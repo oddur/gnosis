@@ -50,6 +50,8 @@ import { parsePauseRequest, pauseUntil } from '../../lib/notification-settings';
 import type { Preferences, ReviewGuide, ReviewHistoryEntry } from '../../lib/types';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '../../lib/models';
 import { review as example, slide, explainer } from './explainer';
+import { fixtureDrawnDiagram, withDiagramFixtures } from './explanation-diagrams';
+import { applyDiagramOutcome } from '../../lib/explanation-diagrams';
 // What the review is on, for the tree-symbols suite's reports on a timeout.
 (window as unknown as { __review: unknown }).__review = {
   target: () => peekReviewTarget(),
@@ -215,6 +217,9 @@ if (new URLSearchParams(location.search).has('excerpts')) {
     ].join('\n\n'),
   };
 }
+// Explanation diagrams (tests/explanation-diagrams-browser.ts), with `?explanation-diagrams`.
+const diagramScenario = new URLSearchParams(location.search).has('explanation-diagrams');
+if (diagramScenario) Object.assign(review, withDiagramFixtures(review, prefix));
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
   const path = prefix + 'docs/retry.md';
   review.changedFiles = [{ filename: path, status: 'modified', additions: 2, deletions: 2 }];
@@ -1454,7 +1459,18 @@ const mocks = {
     ...history.filter(entry => !isMutedReview(entry, fixtureMutedUrls())),
     ...(new URLSearchParams(location.search).has('navigation-history') ? [{ ...history[0], id: 'local-history-review', prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined }] : []),
   ]),
-  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : review),
+  loadReview: (id: string) => Promise.resolve(id === 'local-history-review' ? { ...review, reviewId: id, prUrl: 'local:/fixture/repo', prTitle: 'Local history fixture', snapshot: undefined } : diagramScenario ? { ...review } : review),
+  // Draw (`?explanation-diagrams`): the illustration is drawn and saved, the architecture is dropped; the queue then
+  // reports the saved explanation changed (`diagramsAt`), as main does.
+  drawExplanationDiagram: (_reviewId: string, placeId: string, intentId: string) => {
+    const diagram = fixtureDrawnDiagram(intentId);
+    const outcome = diagram ? { status: 'ready' as const, diagram } : { status: 'dropped' as const };
+    review.slides = review.slides.map((slide) => ({ ...slide }));
+    applyDiagramOutcome(review, placeId, intentId, outcome);
+    history[0].diagramsAt = new Date().toISOString();
+    window.dispatchEvent(new CustomEvent('fixture-workbench-change'));
+    return Promise.resolve({ status: outcome.status, ...(diagram ? {} : { reason: 'The reviewer rejected it.' }) });
+  },
   reRenderHunks: (r: ReviewGuide) => Promise.resolve(r),
   getReviewThreads: () => Promise.resolve({ headSha: 'fixture-head', baseSha: 'fixture-base', threads: [] }),
   // Fixtures keep no saved status, so the cached-first read finds nothing and does not consume a failure.

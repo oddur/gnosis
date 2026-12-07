@@ -274,7 +274,10 @@ void test('planner keeps teaching goals while fresh generation excludes legacy D
     return Promise.resolve(JSON.stringify(responses.shift()));
   });
   const plan = await planReview('hunk index', 'PR', 'codex', DEFAULT_CODEX_MODEL);
-  assert.match(calls[0].systemPrompt, /DIAGRAM PLAN/);
+  assert.match(calls[0].systemPrompt, /DIAGRAMS: Decide where a diagram helps/);
+  assert.match(calls[0].content, /"overviewDiagrams"/);
+  assert.doesNotMatch(calls[0].content, /"diagramBrief"/);
+  assert.deepEqual(plan.topics[0].diagrams, [], 'a plan without intents draws nothing');
   const context = buildTopicContext(
     plan.topics[0],
     new Map(),
@@ -342,9 +345,15 @@ void test('planner keeps teaching goals while fresh generation excludes legacy D
   assert.equal(invalid.d2Diagram, null);
   assert.equal(invalid.narrative, 'Still readable.');
   assert.equal(calls.length, 4, 'invalid optional diagram does not retry the whole paid generation');
+  // The single-shot guide still draws its own illustration; section writers never do (lib/diagram-pipeline.ts does).
+  assert.match(calls[1].systemPrompt, /PURPOSE-DESIGNED SVG ILLUSTRATIONS/);
+  for (const call of calls.slice(2)) {
+    assert.doesNotMatch(call.systemPrompt, /PURPOSE-DESIGNED SVG ILLUSTRATIONS/);
+    assert.match(call.systemPrompt, /SECTION DIAGRAMS/);
+    assert.match(call.content, /"svgIllustration": null/);
+  }
   for (const call of calls.slice(1)) {
     assert.doesNotMatch(call.systemPrompt, /COMPILER-CHECKED SYNTAX RECIPES/);
-    assert.match(call.systemPrompt, /PURPOSE-DESIGNED SVG ILLUSTRATIONS/);
     assert.match(call.content, /"svgIllustration"/);
     assert.match(call.content, /"d2Diagram": null/);
     assert.match(call.content, /"d2Diagram"/);

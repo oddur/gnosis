@@ -1,6 +1,6 @@
 import { ArrowRight, Code2, X } from 'lucide-react';
 import { Button } from './ui/button';
-import type { DiagramExploration } from '../lib/diagram-exploration';
+import { EXPLORATION_CHANGE_LABEL, type DiagramExploration } from '../lib/diagram-exploration';
 import type { MechanismEvidence } from '../lib/mechanism';
 import './diagram-explorer.css';
 
@@ -38,7 +38,7 @@ export function DiagramInspector({
           </div>
           {entity && (
             <span className="diagram-change-label">
-              {entity.change === 'changed' ? 'Changed in this review' : 'Existing context'}
+              {EXPLORATION_CHANGE_LABEL[entity.change].long}
             </span>
           )}
           {relationship && (
@@ -100,7 +100,7 @@ export function DiagramInspector({
             {exploration.entities.map((e) => (
               <button key={e.id} onClick={() => onSelect(e.id)}>
                 <span>{e.label}</span>
-                <small>{e.change === 'changed' ? 'Changed' : 'Context'}</small>
+                <small>{EXPLORATION_CHANGE_LABEL[e.change].short}</small>
               </button>
             ))}
           </div>
