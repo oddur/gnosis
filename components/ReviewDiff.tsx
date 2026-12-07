@@ -117,6 +117,34 @@ export function reviewDiffTheme(hunks: readonly DiffHunk[]): string {
 }
 
 /**
+ * How a topic's code is drawn, without its interactions: shared with the exported explanation, which pre-renders the
+ * same hunks with Pierre's own renderer (lib/explanation-snapshot-render.ts), so the two cannot drift apart.
+ */
+export function reviewDiffRenderOptions({
+  theme,
+  diffStyle,
+  appearance = DEFAULT_DIFF_APPEARANCE,
+}: {
+  theme: string;
+  diffStyle: 'split' | 'unified';
+  appearance?: DiffAppearance;
+}) {
+  return {
+    theme,
+    preferredHighlighter: DIFF_HIGHLIGHTER,
+    themeType: 'dark',
+    diffStyle,
+    disableFileHeader: true,
+    hunkSeparators: 'simple',
+    diffIndicators: appearance.indicators,
+    disableBackground: !appearance.backgrounds,
+    disableLineNumbers: !appearance.lineNumbers,
+    overflow: appearance.wrap ? 'wrap' : 'scroll',
+    lineDiffType: appearance.inline,
+  } satisfies FileDiffOptions<unknown, undefined>;
+}
+
+/**
  * A topic's code for one file, rendered by Changes' own diff (ChangesDiff) through the same model
  * (useDiffFileModel): hunk headers with tree-sitter breadcrumbs and Show whole function, gap bars, the trailing bar,
  * pinned headers and the code palette. What only topics have rides on top: the topic's subset of hunks, inline
@@ -335,17 +363,7 @@ export function ReviewDiff({
   const sameRange = (a: SelectedLineRange, b: SelectedLineRange) =>
     a.start === b.start && a.end === b.end && a.side === b.side && (a.endSide ?? a.side) === (b.endSide ?? b.side);
   const options: FileDiffOptions<Location, undefined> = {
-    theme: theme ?? reviewDiffTheme(hunks),
-    preferredHighlighter: DIFF_HIGHLIGHTER,
-    themeType: 'dark',
-    diffStyle: single ? 'unified' : diffLayout,
-    disableFileHeader: true,
-    hunkSeparators: 'simple',
-    diffIndicators: appearance.indicators,
-    disableBackground: !appearance.backgrounds,
-    disableLineNumbers: !appearance.lineNumbers,
-    overflow: appearance.wrap ? 'wrap' : 'scroll',
-    lineDiffType: appearance.inline,
+    ...reviewDiffRenderOptions({ theme: theme ?? reviewDiffTheme(hunks), diffStyle: single ? 'unified' : diffLayout, appearance }),
     enableGutterUtility: !!commentCallbacks,
     onGutterUtilityClick: commentCallbacks
       ? (range) => {

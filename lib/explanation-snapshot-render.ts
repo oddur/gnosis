@@ -1,0 +1,65 @@
+import { getResolvedOrResolveTheme, processFile } from '@pierre/diffs';
+import { preloadDiffHTML } from '@pierre/diffs/ssr';
+import { DIFF_HIGHLIGHTER } from './diff-highlighter';
+import { renderDiagramMermaid } from './mermaid';
+import { renderD2 } from './d2';
+import { DIAGRAM_TOKENS } from './diagram-theme';
+import { fileIcon } from './file-icons';
+import { codePalette, type PaletteTheme } from './code-palette';
+import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from './review-diff';
+import { reviewDiffRenderOptions, reviewDiffTheme } from '../components/ReviewDiff';
+import { CHANGES_CSS } from '../components/ChangesDiff';
+import type { GapHunk } from './diff-gaps';
+import type { SnapshotDiffInput, SnapshotRenderers } from './explanation-snapshot-build';
+
+/**
+ * The app's drawing and highlighting for a snapshot (lib/explanation-snapshot-build.ts): diagrams through the same
+ * Mermaid and D2 renderers as the Explanation tab, in both themes, and each shown hunk through Pierre's own renderer
+ * with the options and CSS ReviewDiff and ChangesDiff use (`reviewDiffRenderOptions`, `CHANGES_CSS`), so an export
+ * keeps Changes/Explanation diff parity. The diffs' syntax theme is the explanation's dark code theme, as in the tab,
+ * whatever the page's theme.
+ */
+export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_APPEARANCE): SnapshotRenderers {
+  return {
+    // The token table, not the page's computed tokens: the page shows one theme, and both are drawn.
+    mermaid: (source, dark, kind) => renderDiagramMermaid(source, dark, kind, DIAGRAM_TOKENS[dark ? 'dark' : 'light']),
+    d2: renderD2,
+    theme: reviewDiffTheme,
+    icon: (path) => {
+      const { name, dark } = fileIcon(path);
+      return { name, dark };
+    },
+    palette: async (theme) => codePalette((await getResolvedOrResolveTheme(theme, DIFF_HIGHLIGHTER)) as PaletteTheme),
+    diff: (file) => Promise.all(file.hunks.map((hunk) => renderHunk(file, hunk, appearance))),
+  };
+}
+
+/** One shown hunk as a patch of its own, so the reader can put a gap bar between hunks. */
+export function hunkPatch(file: Pick<SnapshotDiffInput, 'path' | 'status'>, hunk: GapHunk): string {
+  const olds = hunk.rows.filter((row) => row.type !== '+').length;
+  const news = hunk.rows.filter((row) => row.type !== '-').length;
+  const added = file.status === 'added';
+  const deleted = file.status === 'deleted';
+  const header = `@@ -${olds ? hunk.oldStart : Math.max(0, hunk.oldStart - 1)},${olds} +${news ? hunk.newStart : Math.max(0, hunk.newStart - 1)},${news} @@`;
+  return [
+    `diff --git a/${file.path} b/${file.path}`,
+    ...(added ? ['new file mode 100644'] : deleted ? ['deleted file mode 100644'] : []),
+    `--- ${added ? '/dev/null' : `a/${file.path}`}`,
+    `+++ ${deleted ? '/dev/null' : `b/${file.path}`}`,
+    header,
+    ...hunk.rows.map((row) => row.type + row.text),
+    '',
+  ].join('\n');
+}
+
+function renderHunk(file: SnapshotDiffInput, hunk: GapHunk, appearance: DiffAppearance): Promise<string> {
+  const fileDiff = processFile(hunkPatch(file, hunk), { throwOnError: true });
+  if (!fileDiff) return Promise.resolve('');
+  return preloadDiffHTML({
+    fileDiff,
+    options: {
+      ...reviewDiffRenderOptions({ theme: file.theme, diffStyle: 'unified', appearance }),
+      unsafeCSS: CHANGES_CSS,
+    },
+  });
+}
