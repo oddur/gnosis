@@ -12,7 +12,7 @@ import { createPostgresDialect } from '../lib/schema-dialects/postgres';
 import { compareMigrationNames, isRollbackMigration, isMigrationPath, operationsLine, readSchemaReportRequest, schemaReportText, type SchemaReport } from '../lib/schema-diff';
 import { buildTopicContext } from '../lib/context-builder';
 import { buildGroundingMaterial, checkGrounding } from '../lib/explanation-grounding';
-import { createSchemaDiffService, withinBudget } from '../src/schema-diff-service';
+import { createSchemaDiffService, mapLimit, withinBudget } from '../src/schema-diff-service';
 import { schemaSourcesFor } from '../src/schema-sources';
 import { createExtractionCache } from '../src/schema-extraction-cache';
 import type { PgParser } from '../lib/pg-parse';
@@ -377,7 +377,7 @@ void test('migrations order by version, numbers as numbers', () => {
 });
 
 void test('the prior state cuts off by version order, and skips rollback files', async () => {
-  const listing = ['V1__a.sql', 'V2__b.sql', 'V9__c.sql', 'V11__later.sql', 'V3__c.down.sql', 'U2__undo.sql', '0004_x_down.sql', 'rollback/V5__r.sql'].map((name) => ({ path: `m/${name}` }));
+  const listing = ['V1__a.sql', 'V2__b.sql', 'V9__c.sql', 'V11__later.sql', 'V3__c.down.sql', 'U2__undo.sql', 'rollback/V5__r.sql'].map((name) => ({ path: `m/${name}` }));
   const prior = await collectPrior(listing, [{ path: 'm/V10__d.sql', status: 'added' }], (entry) => Promise.resolve(entry.path));
   assert.deepEqual(prior.files.map((f) => f.path), ['m/V1__a.sql', 'm/V2__b.sql', 'm/V9__c.sql']);
   assert.ok(isRollbackMigration('db/migrations/0003_add.down.sql'));
@@ -554,4 +554,120 @@ void test('renaming an unknown table onto an existing one marks the target uncer
   const live = must(report.tables.find((t) => t.key === 'public.live'), 'live');
   assert.deepEqual(live.columns.map((c) => c.name), ['a', 'b']);
   assert.match(live.uncertain?.[0] ?? '', /staging/);
+});
+
+// ── Second review (#721) ──
+
+void test('rollback files are matched by their file name form or folder, never by a word in a forward name', () => {
+  for (const forward of ['db/migrations/0042_revert_soft_delete.sql', 'db/migrations/V12__rollback_feature_flag.sql', 'undo-service/migrations/0001_init.sql', 'db/migrations/0003_shut_down.sql'])
+    assert.equal(isRollbackMigration(forward), false, forward);
+  for (const rollback of ['db/migrations/0003_add_users.down.sql', 'db/migrations/0003-add-users-down.sql', 'db/migrations/0003_down.sql', 'db/migrations/U12__drop.sql', 'db/migrations/undo/0003_x.sql', 'db/rollback/0003_x.sql', 'db/migrations/down/0003.sql'])
+    assert.equal(isRollbackMigration(rollback), true, rollback);
+});
+
+void test('Flyway versions compare as numeric tuples', () => {
+  const names = ['V2__b.sql', 'V1_1__a.sql', 'V10__c.sql', 'V1__a.sql', 'V1.2__a.sql', 'V1.10__a.sql'];
+  assert.deepEqual([...names].sort(compareMigrationNames), ['V1__a.sql', 'V1_1__a.sql', 'V1.2__a.sql', 'V1.10__a.sql', 'V2__b.sql', 'V10__c.sql']);
+  assert.equal(compareMigrationNames('V1.1__a.sql', 'V1_1__a.sql'), 0, 'V1.1 and V1_1 are one version');
+  assert.ok(compareMigrationNames('V1__a.sql', 'V1.1__a.sql') < 0);
+  assert.ok(compareMigrationNames('V1.1__a.sql', 'V2__a.sql') < 0);
+});
+
+void test('after one model call fails, no worker starts another', async () => {
+  const started: number[] = [];
+  let failedAt = -1;
+  await assert.rejects(
+    mapLimit([0, 1, 2, 3, 4, 5, 6, 7], 3, async (item, signal) => {
+      assert.ok(!signal.aborted, 'no call starts after the failure');
+      started.push(item);
+      await Promise.resolve();
+      if (item === 0) {
+        failedAt = started.length;
+        throw new Error('provider failed');
+      }
+      for (let i = 0; i < 3; i++) await Promise.resolve();
+      return item;
+    })
+  );
+  assert.equal(started.length, failedAt, `started ${started.join(',')}`);
+});
+
+void test('claims are checked against each column’s own definition and the right keywords', () => {
+  const sql = [
+    'CREATE TABLE `t` (',
+    '  `a` INT NOT NULL,',
+    '  `b` INT,',
+    '  `c` INT GENERATED ALWAYS AS (a + 1) STORED',
+    ');',
+    'ALTER TABLE `t` ALTER COLUMN `a` DROP NOT NULL;',
+    'ALTER TABLE `t` MODIFY COLUMN `b` BIGINT NOT NULL;',
+  ].join('\n');
+  const read = verifyExtraction('x.sql', sql, {
+    dialect: 'mysql',
+    operations: [
+      { op: 'create-table', lines: L(1, 5), table: 't', columns: [{ name: 'a', type: 'INT', notNull: true }, { name: 'b', type: 'INT', notNull: true }, { name: 'c', type: 'INT', identity: true }] },
+      { op: 'alter-column', lines: L(6), table: 't', column: 'a', notNull: true },
+      { op: 'alter-column', lines: L(7), table: 't', column: 'b', newType: 'BIGINT', notNull: true },
+    ],
+    nonSchema: [],
+    engineNotes: [],
+  });
+  const create = read.ops.ops[0] as Extract<SchemaOp, { op: 'create-table' }>;
+  assert.deepEqual(create.columns, [{ name: 'a', type: 'INT', notNull: true }, { name: 'b', type: 'INT' }, { name: 'c', type: 'INT' }], 'b is not NOT NULL; GENERATED … STORED is not identity');
+  assert.deepEqual(read.ops.ops.map((o) => [o.op, o.line]), [['create-table', 1], ['alter-column', 7]], 'DROP NOT NULL does not set NOT NULL');
+  assert.equal((read.ops.ops[1] as Extract<SchemaOp, { op: 'alter-column' }>).notNull, true, 'a restated definition says NOT NULL');
+});
+
+void test('a correlated-subquery backfill still updates every row; a top-level WHERE does not', () => {
+  const sql = 'UPDATE orders SET total = (SELECT SUM(x) FROM items WHERE items.order_id = orders.id);\nUPDATE orders SET total = 0 WHERE total IS NULL;';
+  const read = verifyExtraction('x.sql', sql, {
+    dialect: 'mysql',
+    operations: [],
+    nonSchema: [
+      { kind: 'update', label: 'orders', target: 'orders', wholeTable: true, lines: L(1) },
+      { kind: 'update', label: 'orders', target: 'orders', wholeTable: true, lines: L(2) },
+    ],
+    engineNotes: [],
+  });
+  assert.deepEqual(read.ops.ops.map((o) => (o.op === 'run' ? !!o.operation.wholeTable : null)), [true, false]);
+});
+
+void test('a modified migration seeds each version on its own: IF NOT EXISTS sees no placeholder from the other', () => {
+  const [report] = analyzeFolder({
+    prior: [],
+    priorKnown: true,
+    notes: [],
+    changed: [
+      {
+        path: 'm/1.sql',
+        status: 'modified',
+        before: file('m/1.sql', [op({ op: 'create-table', table: 't', columns: [{ name: 'a', type: 'int' }], ifNotExists: true }, 1)]),
+        after: file('m/1.sql', [op({ op: 'add-column', table: 't', column: { name: 'b', type: 'int' } }, 1)]),
+      },
+    ],
+  });
+  const t = must(report.tables.find((card) => card.key === 't'), 't');
+  assert.deepEqual(t.columns.map((c) => `${c.name}:${c.change}`), ['a:removed', 'b:added'], 'the old version created a; the new one only adds b');
+  assert.equal(t.known, 'partial');
+});
+
+void test('no model configured is not retryable; a retryable report is never kept by the renderer cache', async () => {
+  const service = createSchemaDiffService({ analyzer: pgAnalyzer() });
+  const mysqlOnly = { ...fixtureRequest, files: [{ path: 'services/shop/db/migrations/20261005_order_totals.sql', status: 'added' }] };
+  const none = await service.report(mysqlOnly, fixtureSources(), {});
+  assert.equal(none.files[0].unsupported, NEEDS_PROVIDER);
+  assert.equal(none.files[0].retryable, undefined);
+  let calls = 0;
+  const g = globalThis as { window?: unknown };
+  const before = g.window;
+  g.window = { electronAPI: { schemaReport: () => (calls++, Promise.resolve({ files: [{ ...none.files[0], retryable: true }] })) } };
+  try {
+    const { loadSchemaReport, clearSchemaReports } = await import('../lib/schema-report-cache');
+    clearSchemaReports();
+    await loadSchemaReport(mysqlOnly);
+    await loadSchemaReport(mysqlOnly);
+    assert.equal(calls, 2);
+  } finally {
+    g.window = before;
+  }
 });

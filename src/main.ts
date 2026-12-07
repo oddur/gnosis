@@ -3414,7 +3414,7 @@ async function runBackgroundGeneration(
     const changedFiles = normalFiles;
     if (!normalFiles.length) throw new Error('No files are included. Change the explanation file filters and try again.');
     // The schema diff of the PR's migrations, for the writers (src/schema-diff-service.ts): read meanwhile, never fatal.
-    const schemaWork = explanationSchema(prUrl, prData, normalFiles, { provider, model, effort }, signal);
+    const schemaWork = explanationSchema(prUrl, prData, normalFiles, signal);
     // Local work (item 7): files left out for privacy are never read, not even as context, and the prompt does not name them.
     const withheld = new Set(excluded.filter((file) => file.privacy).map((file) => file.path));
     const worktree = source instanceof WorktreeDiffSource ? source : undefined;
@@ -6882,12 +6882,13 @@ ipcMain.handle('schema-report', (_event, raw: unknown) => {
 });
 /**
  * The schema diff of an explanation's migrations, for its writers. Never holds them back: it is undefined without
- * migrations, on any failure, or once SCHEMA_WRITER_BUDGET_MS has passed (the read then stops). It makes no model calls;
- * a folder that needs the model reader is read as a side task for the cards, cached by blob, and stops with the
- * explanation.
+ * migrations, on any failure, or once SCHEMA_WRITER_BUDGET_MS has passed (the read then stops). It makes no model calls.
+ * When its report shows files that need the model reader, they are read as a side task for the cards (generating an
+ * explanation counts as the reader's go-ahead), with the model the cards use, so both share the cache. The side task
+ * stops with the explanation.
  */
 const SCHEMA_WRITER_BUDGET_MS = 10_000;
-function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile[], choice: { provider: Provider; model: ModelId; effort?: Effort }, signal: AbortSignal): Promise<SchemaReport | undefined> {
+function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile[], signal: AbortSignal): Promise<SchemaReport | undefined> {
   const migrations = files.filter((file) => isMigrationPath(file.filename) || (!!file.previous_filename && isMigrationPath(file.previous_filename)));
   if (!migrations.length || !(prUrl.startsWith('local:') || /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(prUrl))) return Promise.resolve(undefined);
   let request: ReturnType<typeof readSchemaReportRequest> | undefined;
@@ -6898,15 +6899,15 @@ function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile
         url: prUrl, baseRepo: prData.baseRepo, headRepo: prData.headRepo, baseSha: prData.baseSha, headSha: prData.headSha,
         files: migrations.map((file) => ({ path: file.filename, ...(file.previous_filename ? { previousPath: file.previous_filename } : {}), status: file.status })),
       });
-      return schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(choice), allowModel: false, signal: stop });
+      return schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(), allowModel: false, signal: stop });
     },
     SCHEMA_WRITER_BUDGET_MS,
     signal
   ).then((report) => {
-    // A folder the model reader needs is read as a side task, for the cards: cached by blob, stopped with the explanation.
-    if (request && !signal.aborted && (!report || report.files.some((file) => file.needsModel))) {
+    // Only files the writers' report says need the model reader: read for the cards, cached by blob.
+    if (request && !signal.aborted && report?.files.some((file) => file.needsModel)) {
       const side = request;
-      void schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(choice), allowModel: true, signal }).catch(() => undefined);
+      void schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(), allowModel: true, signal }).catch(() => undefined);
     }
     return report;
   });

@@ -285,31 +285,61 @@ export const isMigrationPath = (path: string) => /\.sql$/i.test(path) && MIGRATI
 export const migrationFolder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-/** Digit runs compare as numbers (V2 < V10, 0001 < 0010, timestamps), the rest as text, case-insensitively. */
+/** A Flyway-style version (`V1`, `V1.1`, `V1_1__`): its numbers, or undefined for any other name. */
+const flywayVersion = (name: string) => /^[VRU](\d+(?:[._]\d+)*)__/i.exec(name)?.[1].split(/[._]/);
+
+/** Digit strings as numbers, without a size limit (timestamps). */
+function compareDigits(p: string, q: string): number {
+  const m = p.replace(/^0+(?=\d)/, '');
+  const n = q.replace(/^0+(?=\d)/, '');
+  if (m.length !== n.length) return m.length - n.length;
+  return m < n ? -1 : m > n ? 1 : 0;
+}
+
+/**
+ * Migration order. A Flyway version is a tuple of numbers (V1 < V1.1 = V1_1 < V2 < V10); otherwise digit runs compare as
+ * numbers (0001 < 0010, timestamps) and the rest as text, case-insensitively.
+ */
 export function compareMigrationNames(a: string, b: string): number {
+  const va = flywayVersion(a);
+  const vb = flywayVersion(b);
+  if (va && vb) {
+    for (let i = 0; i < Math.min(va.length, vb.length); i++) {
+      const order = compareDigits(va[i], vb[i]);
+      if (order) return order;
+    }
+    if (va.length !== vb.length) return va.length - vb.length;
+    return compareNatural(a.slice(a.indexOf('__')), b.slice(b.indexOf('__')));
+  }
+  return compareNatural(a, b);
+}
+
+function compareNatural(a: string, b: string): number {
   const parts = (name: string) => name.toLowerCase().match(/\d+|\D+/g) ?? [];
   const x = parts(a);
   const y = parts(b);
   for (let i = 0; i < Math.min(x.length, y.length); i++) {
     const p = x[i];
     const q = y[i];
-    const digits = /^\d/.test(p) && /^\d/.test(q);
-    if (digits) {
-      const m = p.replace(/^0+(?=\d)/, '');
-      const n = q.replace(/^0+(?=\d)/, '');
-      if (m.length !== n.length) return m.length - n.length;
-      if (m !== n) return m < n ? -1 : 1;
-      if (p.length !== q.length) return p.length - q.length;
+    if (/^\d/.test(p) && /^\d/.test(q)) {
+      const order = compareDigits(p, q) || p.length - q.length;
+      if (order) return order;
     } else if (p !== q) return p < q ? -1 : 1;
   }
   return x.length - y.length || (a < b ? -1 : a > b ? 1 : 0);
 }
 
-/** A migration that undoes another (`.down.sql`, `_down.sql`, Flyway's `U1__`, undo or rollback files): never replayed. */
-export const isRollbackMigration = (path: string) =>
-  /(?:\.|[_-])down\.sql$/i.test(fileName(path)) ||
-  /^U\d+(?:[._]\d+)*__/.test(fileName(path)) ||
-  /(?:^|[_.\-/])(?:undo|rollback|revert)(?:[_.\-/]|$)/i.test(path.replace(/\.sql$/i, ''));
+/**
+ * A migration that undoes another, never replayed: a `.down.sql` or `-down.sql` file, a file named only by its version
+ * and `_down` (`0003_down.sql`), Flyway's `U<version>__`, or any file in a folder named `undo`, `rollback`, `revert` or
+ * `down`. A word inside a forward migration's name (`0042_revert_soft_delete`, `0003_shut_down`) never counts.
+ */
+export function isRollbackMigration(path: string): boolean {
+  const name = fileName(path);
+  if (/\.down\.sql$/i.test(name) || /-down\.sql$/i.test(name) || /^[\d._-]+_down\.sql$/i.test(name)) return true;
+  if (/^U\d+(?:[._]\d+)*__/.test(name)) return true;
+  return path.split('/').slice(0, -1).some((folder) => /^(?:undo|rollback|revert|down)$/i.test(folder));
+}
 
 /** Whether a report has anything worth a card or note. */
 export const hasSchemaContent = (report: MigrationReport) =>

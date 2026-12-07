@@ -793,14 +793,21 @@ function tableCard(
   before: { state: SchemaState; table?: TableState },
   after: { state: SchemaState; table?: TableState },
   trace: Trace,
-  priorKnown: boolean
+  priorKnown: boolean,
+  /** Placeholders for what one version changes and replay never saw: id to the name they had then. */
+  seeded: ReadonlyMap<string, string> = new Map()
 ): SchemaTableCard {
   const tb = before.table;
   const ta = after.table;
   const shown = (ta ?? tb) as TableState;
+  /** A table only one version's placeholder holds existed before, unknown: a change, never a new or dropped table. */
+  const placeholder = (!tb && !!ta && seeded.has(ta.id)) || (!ta && !!tb && seeded.has(tb.id));
   const lineOf = (id: string | undefined) => (id === undefined ? undefined : trace.get(id));
   const columns = pair(tb?.columns ?? [], ta?.columns ?? [], (c) => c.name).flatMap(([b, a]) => {
-    const row = columnRow(b, a, { before: tb, after: ta }, lineOf(a?.id ?? b?.id) ?? lineOf(b?.id));
+    // A placeholder column existed before with an unknown type, under the name it was seeded with.
+    const seededName = a && !b ? seeded.get(a.id) : undefined;
+    const known = seededName !== undefined ? { id: a?.id ?? '', name: seededName, type: '' } : b;
+    const row = columnRow(known, a, { before: tb, after: ta }, lineOf(a?.id ?? b?.id) ?? lineOf(b?.id));
     return row ? [row] : [];
   });
   const objects = pair(objectsOf(before.state, tb), objectsOf(after.state, ta), (o) => o.name).map(([b, a]): SchemaObjectRow => {
@@ -815,7 +822,9 @@ function tableCard(
       ...(line !== undefined ? { line } : {}),
     };
   });
-  const change: SchemaTableCard['change'] = !tb
+  const change: SchemaTableCard['change'] = placeholder
+    ? 'changed'
+    : !tb
     ? 'added'
     : !ta
       ? 'removed'
@@ -839,7 +848,7 @@ function tableCard(
     ...(tb && ta && tb.key !== ta.key ? { previousKey: tb.key } : {}),
     change,
     // A table this PR creates is fully known; one it changes is known if a replayed migration created it.
-    known: !tb ? 'full' : tb.known && priorKnown ? 'full' : 'partial',
+    known: placeholder || (!!ta && seeded.has(ta.id)) || (!!tb && seeded.has(tb.id)) ? 'partial' : !tb ? 'full' : tb.known && priorKnown ? 'full' : 'partial',
     columns,
     objects,
     ...(shown.partitionBy ? { partitionBy: shown.partitionBy } : {}),
@@ -1053,16 +1062,19 @@ export function summarize(ops: readonly SchemaOp[]): string[] {
  * such a table) to the state as partly known, so both sides of the diff start from it: an ALTER reads as a change to
  * an existing table, never as a new one.
  */
-function seedReferenced(state: SchemaState, ops: readonly SchemaOp[]) {
+function seedReferenced(state: SchemaState, ops: readonly SchemaOp[]): Map<string, string> {
+  /** What was seeded: id to the name it was seeded under. */
+  const seeded = new Map<string, string>();
   const created = new Set<string>();
   const createdColumns = new Set<string>();
   const seedTable = (key: string) => {
-    if (!created.has(key) && !state.tables.has(key)) tableFor(state, key);
+    if (!created.has(key) && !state.tables.has(key)) seeded.set(tableFor(state, key).id, key);
   };
   const seedColumn = (key: string, column: string) => {
     seedTable(key);
     const table = state.tables.get(key);
-    if (table && !table.known && !createdColumns.has(`${key}\u0000${column}`)) columnFor(state, table, column);
+    if (table && !table.known && !createdColumns.has(`${key}\u0000${column}`) && !table.columns.some((c) => c.name === column))
+      seeded.set(columnFor(state, table, column).id, column);
   };
   for (const op of ops) {
     switch (op.op) {
@@ -1101,6 +1113,7 @@ function seedReferenced(state: SchemaState, ops: readonly SchemaOp[]) {
         break;
     }
   }
+  return seeded;
 }
 
 export interface FolderChange {
@@ -1148,10 +1161,14 @@ export function analyzeFolder(input: FolderInput): MigrationReport[] {
       continue;
     }
     const change = (step as { change: FolderChange }).change;
-    // Tables and columns the migration changes but no replayed migration created: partly known, on both sides.
-    for (const file of [change.before, change.after]) if (file) seedReferenced(state, file.ops);
+    // Tables and columns a version changes but no replayed migration created: partly known, each version in its own
+    // state, so one version's placeholders never meet the other's IF NOT EXISTS.
     const beforeState = cloneState(state, 'b');
     const afterState = cloneState(state, 'a');
+    const seeded = new Map([
+      ...(change.before && change.status !== 'added' ? seedReferenced(beforeState, change.before.ops) : []),
+      ...(change.after ? seedReferenced(afterState, change.after.ops) : []),
+    ]);
     const beforeTrace: Trace = new Map();
     const afterTrace: Trace = new Map();
     if (change.before && change.status !== 'added') replayWithRisks(beforeState, change.before, [], beforeTrace);
@@ -1163,7 +1180,7 @@ export function analyzeFolder(input: FolderInput): MigrationReport[] {
     const tablesAfter = [...afterState.tables.values()].filter((t) => touchedIds.has(t.id));
     // Tables a changed object belongs to count as touched too (an index dropped by name).
     const cards = pair(tablesBefore, tablesAfter, (t) => t.key).map(([b, a]) =>
-      tableCard({ state: beforeState, table: b }, { state: afterState, table: a }, trace, input.priorKnown)
+      tableCard({ state: beforeState, table: b }, { state: afterState, table: a }, trace, input.priorKnown, seeded)
     );
     const { context, edges } = foreignKeyContext(cards, beforeState, afterState);
     const file = change.after ?? change.before;

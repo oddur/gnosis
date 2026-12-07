@@ -105,15 +105,24 @@ const ROLLBACK = 'A rollback migration: the schema view does not replay it.';
 /** Model calls at once. */
 const MODEL_PARALLEL = 3;
 
-/** Maps with at most `limit` calls running, results in input order. The first failure rejects. */
-async function mapLimit<T, R>(items: readonly T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
+/**
+ * Maps with at most `limit` calls running, results in input order. The first failure rejects, aborts the signal the
+ * calls share, and no worker takes another item.
+ */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, map: (item: T, signal: AbortSignal) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array<R>(items.length);
+  const stop = new AbortController();
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) {
+      while (next < items.length && !stop.signal.aborted) {
         const i = next++;
-        out[i] = await map(items[i]);
+        try {
+          out[i] = await map(items[i], stop.signal);
+        } catch (error) {
+          stop.abort();
+          throw error;
+        }
       }
     })
   );
@@ -226,11 +235,13 @@ export function createSchemaDiffService(deps: {
     if (guess.dialect === 'postgres') return quiet(POSTGRES_ONLY);
     const model = options.model;
     const problem = model?.problem();
-    if (!model || problem) return quiet(NEEDS_PROVIDER, { retryable: true });
+    // No model configured is a setting, not a passing state: no Retry. A pause passes.
+    if (!model) return quiet(NEEDS_PROVIDER);
+    if (problem) return quiet(NEEDS_PROVIDER, { retryable: true });
     budget.modelFiles += changed.length;
     const identity = model.identity();
     /** One file's extraction: cached, or a call while the budget lasts. Undefined past the cap or without consent. */
-    const extract = async (path: string, text: string, required: boolean): Promise<MigrationOps | undefined> => {
+    const extract = async (path: string, text: string, required: boolean, batch?: AbortSignal): Promise<MigrationOps | undefined> => {
       const key = createHash('sha256').update(`v${MODEL_EXTRACTION_VERSION}\0${identity}\0${blobOf(text)}`).digest('hex');
       const saved = await deps.cache?.get(key);
       if (saved) {
@@ -242,20 +253,21 @@ export function createSchemaDiffService(deps: {
         return undefined;
       }
       budget.calls++;
-      const extraction = await model.extract(path, text, options.signal);
+      const signals = [options.signal, batch].filter((one): one is AbortSignal => !!one);
+      const extraction = await model.extract(path, text, signals.length > 1 ? AbortSignal.any(signals) : signals[0]);
       await deps.cache?.set(key, extraction);
       return extraction.ops;
     };
     try {
-      const reads = await mapLimit(changed, MODEL_PARALLEL, async (file) => ({
+      const reads = await mapLimit(changed, MODEL_PARALLEL, async (file, batch) => ({
         file,
-        before: file.before !== null ? await extract(file.previousPath ?? file.path, file.before, true) : undefined,
-        after: file.after !== null ? await extract(file.path, file.after, true) : undefined,
+        before: file.before !== null ? await extract(file.previousPath ?? file.path, file.before, true, batch) : undefined,
+        after: file.after !== null ? await extract(file.path, file.after, true, batch) : undefined,
       }));
       // The cheap filter: only earlier files that name a touched table are read by the model.
       const touched = touchedTables(reads.flatMap((read) => [read.before, read.after].filter((ops): ops is MigrationOps => !!ops)));
       const candidates = mentioningFiles(prior.files, touched);
-      const read = await mapLimit(candidates, MODEL_PARALLEL, (file) => extract(file.path, file.text, false));
+      const read = await mapLimit(candidates, MODEL_PARALLEL, (file, batch) => extract(file.path, file.text, false, batch));
       const priorOps = read.filter((ops): ops is MigrationOps => !!ops);
       const skipped = read.length - priorOps.length;
       const notes = [...prior.notes];

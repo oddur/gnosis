@@ -170,6 +170,8 @@ interface Cited {
   flat: string;
   /** The identifier tokens in the cited lines, lower case and unquoted, for names. */
   tokens: Set<string>;
+  /** The cited code, lower case, with comments removed and string literals blanked: for keywords and structure. */
+  code: string;
 }
 
 function cite(lines: readonly string[], value: unknown): Cited | undefined {
@@ -187,7 +189,7 @@ function cite(lines: readonly string[], value: unknown): Cited | undefined {
   // Quoted names may hold spaces: `[order id]`, "order id".
   for (const match of code.matchAll(/"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w$#@]*)/g))
     tokens.add((match.slice(1) as (string | undefined)[]).find((group) => group !== undefined)?.toLowerCase() ?? '');
-  return { start: s, end: e, flat: normalizeSql(code), tokens };
+  return { start: s, end: e, flat: normalizeSql(code), tokens, code: code.toLowerCase().replace(/'(?:[^']|'')*'/g, "''") };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -378,23 +380,67 @@ function operation(wire: Record<string, unknown>): { op: OpBody; stated: Stated 
 }
 
 /** The keyword each claim needs in its cited lines (normalized: lower case, no spaces). */
-const CLAIM = {
-  notNull: ['notnull'],
-  primaryKey: ['primarykey'],
-  unique: ['unique'],
-  identity: ['identity', 'auto_increment', 'autoincrement', 'serial', 'generated'],
-  dropDefault: ['dropdefault'],
-  nullable: ['null'],
-} as const;
-const claims = (cited: Cited, claim: keyof typeof CLAIM) => CLAIM[claim].some((word) => cited.flat.includes(word));
+/**
+ * The statement's top-level pieces: a CREATE TABLE's header and each column or table constraint, or each action of an
+ * ALTER TABLE. Commas inside a type (`numeric(12, 2)`) or an expression do not split.
+ */
+function pieces(code: string): string[] {
+  const split = (text: string) => {
+    const out: string[] = [];
+    let depth = 0;
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (text[i] === '(') depth++;
+      else if (text[i] === ')') depth = Math.max(0, depth - 1);
+      else if (text[i] === ',' && depth === 0) {
+        out.push(text.slice(start, i));
+        start = i + 1;
+      }
+    }
+    out.push(text.slice(start));
+    return out;
+  };
+  const open = code.indexOf('(');
+  const close = code.lastIndexOf(')');
+  // CREATE TABLE: its header, then each column and table constraint inside the outer parentheses.
+  const parts = /^\s*create\b/.test(code) && open >= 0 && close > open ? [code.slice(0, open), ...split(code.slice(open + 1, close))] : split(code);
+  return parts.map((piece) => piece.trim()).filter(Boolean);
+}
 
-/** A column with only the flags its lines state. */
+const LEAD = /^(?:create\s+(?:temporary\s+|temp\s+)?table\s+(?:if\s+not\s+exists\s+)?\S+\s*)?(?:alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?\S+\s+)?(?:add|modify|alter|change)?\s*(?:column\s+)?(?:if\s+not\s+exists\s+)?/;
+const unquote = (name: string) => name.replace(/["`[\]]/g, '').toLowerCase();
+
+/** The text of one column's own definition or clause in the cited code; '' when the lines have none. */
+function columnClause(cited: Cited, column: string): string {
+  const name = unquote(column);
+  for (const piece of pieces(cited.code)) {
+    const rest = piece.replace(LEAD, '');
+    const first = /^("[^"]+"|`[^`]+`|\[[^\]]+\]|[\w$#@]+)/.exec(rest)?.[1];
+    if (first && unquote(first) === name) return rest;
+  }
+  return '';
+}
+
+/** A table-level key (`PRIMARY KEY (id)`, `UNIQUE (a, b)`) that lists the column. */
+function tableKeyNames(cited: Cited, keyword: 'primary key' | 'unique', column: string): boolean {
+  const name = unquote(column);
+  const code = cited.code;
+  const pattern = keyword === 'primary key' ? /primary\s+key\s*\(([^)]*)\)/g : /\bunique(?:\s+key|\s+index)?\s*(?:[\w`"[\]]+\s*)?\(([^)]*)\)/g;
+  for (const match of code.matchAll(pattern)) if (match[1].split(',').some((part) => unquote(part.trim()) === name)) return true;
+  return false;
+}
+
+const IDENTITY = /generated\s+(?:always|by\s+default)\s+as\s+identity|\bidentity\s*\(|auto_increment|autoincrement|\b(?:small|big)?serial\b/;
+const flat = (text: string) => text.replace(/\s+/g, '');
+
+/** A column with only the flags its own definition states (or a table-level key that names it). */
 function checkedColumn(column: ColumnSpec, cited: Cited): ColumnSpec {
+  const clause = columnClause(cited, column.name);
   const out: ColumnSpec = { ...column };
-  if (out.primaryKey && !claims(cited, 'primaryKey')) delete out.primaryKey;
-  if (out.notNull && !claims(cited, 'notNull') && !out.primaryKey) delete out.notNull;
-  if (out.unique && !claims(cited, 'unique')) delete out.unique;
-  if (out.identity && !claims(cited, 'identity')) delete out.identity;
+  if (out.primaryKey && !flat(clause).includes('primarykey') && !tableKeyNames(cited, 'primary key', column.name)) delete out.primaryKey;
+  if (out.notNull && !flat(clause).includes('notnull') && !out.primaryKey) delete out.notNull;
+  if (out.unique && !/\bunique\b/.test(clause) && !tableKeyNames(cited, 'unique', column.name)) delete out.unique;
+  if (out.identity && !IDENTITY.test(clause)) delete out.identity;
   return out;
 }
 
@@ -410,27 +456,41 @@ function checkClaims(op: OpBody, cited: Cited): OpBody | string {
       return { ...op, column: checkedColumn(op.column, cited) };
     case 'alter-column': {
       const out = { ...op };
-      if (out.notNull === true && !claims(cited, 'notNull')) delete out.notNull;
-      if (out.notNull === false && !claims(cited, 'nullable')) delete out.notNull;
-      if (out.default === null && !claims(cited, 'dropDefault')) delete out.default;
+      // A restated definition (MySQL's MODIFY, SQL Server's ALTER COLUMN with a type) says NULL or NOT NULL itself.
+      const clause = op.type !== undefined ? flat(columnClause(cited, op.column)) : '';
+      if (out.notNull === true && !cited.flat.includes('setnotnull') && !clause.includes('notnull')) delete out.notNull;
+      if (out.notNull === false && !cited.flat.includes('dropnotnull') && !(clause.includes('null') && !clause.includes('notnull'))) delete out.notNull;
+      if (out.default === null && !cited.flat.includes('dropdefault')) delete out.default;
       const changes = ['type', 'notNull', 'default'].filter((field) => field in out);
       return changes.length ? out : 'claims a change its lines do not state';
     }
     case 'add-constraint':
       return constraintStated(op.constraint, cited) ? op : `a ${op.constraint.kind} key its lines do not state`;
     case 'create-index':
-      return op.index.unique && !claims(cited, 'unique') ? { ...op, index: { ...op.index, unique: false } } : op;
+      return op.index.unique && !/\bunique\b/.test(cited.code) ? { ...op, index: { ...op.index, unique: false } } : op;
     default:
       return op;
   }
 }
 
 function constraintStated(constraint: ConstraintSpec, cited: Cited) {
-  if (constraint.kind === 'primary') return claims(cited, 'primaryKey');
-  if (constraint.kind === 'unique') return claims(cited, 'unique');
-  if (constraint.kind === 'foreign') return cited.flat.includes('references') || cited.flat.includes('foreignkey');
-  if (constraint.kind === 'check') return cited.flat.includes('check');
+  if (constraint.kind === 'primary') return /primary\s+key/.test(cited.code);
+  if (constraint.kind === 'unique') return /\bunique\b/.test(cited.code);
+  if (constraint.kind === 'foreign') return /\breferences\b|foreign\s+key/.test(cited.code);
+  if (constraint.kind === 'check') return /\bcheck\b/.test(cited.code);
   return true;
+}
+
+/** Whether an UPDATE or DELETE has a WHERE of its own: outside parentheses (a subquery's WHERE does not count). */
+export function topLevelWhere(code: string): boolean {
+  let outside = '';
+  let depth = 0;
+  for (const ch of code) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    else outside += depth === 0 ? ch : ' ';
+  }
+  return /\bwhere\b/.test(outside);
 }
 
 const NAMED_KINDS = new Set<NonSchemaOperation['kind']>(['function', 'procedure', 'view', 'trigger', 'sequence']);
@@ -499,7 +559,7 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
     const named = NAMED_KINDS.has(kind);
     const shownKind: NonSchemaOperation['kind'] = named && !target ? 'other' : kind;
     // "Every row" is a claim too: only an UPDATE or DELETE whose lines have no WHERE.
-    const wholeTable = wire.wholeTable === true && (kind === 'update' || kind === 'delete') && !at.flat.includes('where');
+    const wholeTable = wire.wholeTable === true && (kind === 'update' || kind === 'delete') && !topLevelWhere(at.code);
     ops.push({
       op: 'run',
       operation: { kind: shownKind, label: target ? keyOf(target) : '', ...(target ? { target: keyOf(target) } : {}), ...(wholeTable ? { wholeTable: true } : {}) },

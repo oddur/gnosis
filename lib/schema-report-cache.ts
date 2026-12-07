@@ -61,6 +61,8 @@ export function loadSchemaReport(request: SchemaReportRequest): Promise<SchemaRe
   const work = window.electronAPI
     .schemaReport(consented.has(key) ? { ...request, allowModel: true } : request)
     .then((report) => {
+      // A pause or failed read passes: asked again next time, never kept.
+      if (report.files.some((file) => file.retryable)) return report;
       cached.set(key, report);
       while (cached.size > LIMIT) {
         const oldest = cached.keys().next().value;
