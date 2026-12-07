@@ -7,6 +7,7 @@ import { writeGallery } from './gallery';
 import { judgeContent, judgeDiagram, type JudgeVerdict } from './judge';
 import {
   pipelineInput,
+  reviewImages,
   type EvalDiagram,
   type EvalGenerate,
   type EvalPipeline,
@@ -147,6 +148,17 @@ async function runScenario(options: EvalOptions, scenario: Scenario, run: number
       renders.set(diagram, {
         light: await savePng(options.outDir, `${name}-light`, render.light),
         dark: await savePng(options.outDir, `${name}-dark`, render.dark),
+        ...(render.frames && render.frames.length > 1
+          ? {
+              frames: await Promise.all(
+                render.frames.map(async (frame, index) => ({
+                  label: frame.label,
+                  light: await savePng(options.outDir, `${name}-frame${index + 1}-light`, frame.light),
+                  dark: await savePng(options.outDir, `${name}-frame${index + 1}-dark`, frame.dark),
+                }))
+              ),
+            }
+          : {}),
         ...(render.error ? { error: render.error } : {}),
         ...(render.lintIssues ? { lintIssues: render.lintIssues } : {}),
       });
@@ -160,9 +172,8 @@ async function runScenario(options: EvalOptions, scenario: Scenario, run: number
   );
   await pool(toJudge, options.judgeConcurrency ?? 3, async ({ place, diagram }) => {
     const render = images.get(diagram);
-    const pictures = [render?.light, render?.dark, ...(render?.sheets ?? []).slice(0, 2)].filter(
-      (image): image is GenerationImage => !!image
-    );
+    // Every frame of an illustration, light and dark: the resting frame alone hides what later frames add or lose.
+    const pictures = render ? reviewImages(diagram.kind, render) : [];
     if (!pictures.length) {
       judges.set(diagram, { error: render?.error ?? 'not rendered' });
       return;

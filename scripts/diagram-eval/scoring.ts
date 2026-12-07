@@ -321,8 +321,11 @@ export function checkEvidence(intent: EvalDiagramIntent | undefined, hunks: Diff
 
 /** Paths of a diagram's PNGs, relative to the gallery. */
 export interface RenderFiles {
+  /** The first frame of an illustration. */
   light?: string;
   dark?: string;
+  /** Every frame of an illustration with more than one, in order. */
+  frames?: Array<{ label: string; light?: string; dark?: string }>;
   error?: string;
   lintIssues?: string[];
 }

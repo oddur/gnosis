@@ -36,7 +36,7 @@ The left column lists every scenario with flags: `wrong` (the judge called a sho
 
 - **Expected diagrams**, folded: the labels per place, with the names and relationships each must show and why.
 - **Plan**: every planned place and its intents, and which labelled place it was matched to.
-- **Diagrams**: each with its kind, how its kind scored (`hit`, `acceptable`, `neutral` or `unexpected`), question and takeaway, the light and dark renders side by side, the judge's four scores (red below the bar), its `wrong` reason, the relationships it found missing and its notes. Below that come problems the automatic checks found, the repair and drop history (open for dropped diagrams) and the source.
+- **Diagrams**: each with its kind, how its kind scored (`hit`, `acceptable`, `neutral` or `unexpected`), question and takeaway, the light and dark renders side by side (every frame of an illustration, not only the first), the judge's four scores (red below the bar), its `wrong` reason, the relationships it found missing and its notes. Below that come problems the automatic checks found, the repair and drop history (open for dropped diagrams) and the source.
 
 Read the dark renders as carefully as the light ones: a diagram that only works in one theme fails the sign-off.
 
@@ -48,7 +48,7 @@ Read the dark renders as carefully as the light ones: a diagram that only works 
 - **Limits** are counted independently from the Mermaid source (design §6): 7 participants and 14 messages for sequences; 10 nodes, 3 subgraphs and edge labels of at most 3 words for flowcharts. **Caps** are design §8.1's: two per place, one per kind per place, six per explanation.
 - **Evidence in scope** re-checks the evidence each intent kept against the place's hunks with `lib/diagram-evidence.ts`. The pipeline doesn't report how much it dropped, so that part is unknown.
 - **Must-include coverage** looks for each labelled name in the diagram's text, ignoring case and punctuation.
-- **The judge** (`scripts/diagram-eval/judge.ts`) sees the rendered PNGs, the intent, the source, the label and the diff. It scores accuracy, clarity, mental-model value and kind fit from 1 to 5, and says whether the diagram is wrong.
+- **The judge** (`scripts/diagram-eval/judge.ts`) sees the rendered PNGs, the intent, the source, the label and the diff. It sees every frame of an illustration, as light and dark contact sheets. It scores accuracy, clarity, mental-model value and kind fit from 1 to 5, and says whether the diagram is wrong. An illustration whose first frame lacks its structure (states without transitions, components without links) gets at most 2 for clarity and mental model.
 
 A criterion with nothing to measure fails: zero shown diagrams can't pass the judge criteria.
 

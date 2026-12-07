@@ -6,7 +6,9 @@ import { test } from 'node:test';
 import { JUDGE_PROMPT, parseJudgeVerdict } from '../scripts/diagram-eval/judge';
 import {
   fromPipelineOutput,
+  reviewImages,
   type EvalDiagramIntent,
+  type RenderableDiagram,
   type EvalPipelineResult,
   type EvalPlace,
 } from '../scripts/diagram-eval/pipeline-adapter';
@@ -243,6 +245,9 @@ void test('the judge prompt asks for the rubric, and its verdict is checked', ()
   for (const field of ['accuracy', 'clarity', 'mentalModel', 'kindFit', 'wrong', 'wrongReason', 'mustShowMissing'])
     assert.ok(JUDGE_PROMPT.includes(field), field);
   assert.match(JUDGE_PROMPT, /rendered/);
+  assert.match(JUDGE_PROMPT, /Frame 1 must answer the question on its own/);
+  assert.match(JUDGE_PROMPT, /structure must be visible in every frame/);
+  assert.match(JUDGE_PROMPT, /clarity and mentalModel at most 2/);
   const verdict = parseJudgeVerdict(
     '```json\n{"accuracy":5,"clarity":4,"mentalModel":4,"kindFit":5,"wrong":false,"wrongReason":"","notes":["a"]}\n```'
   );
@@ -390,17 +395,45 @@ void test('the adapter reads the confirmed pipeline output: shown in diagrams, d
   );
 });
 
+void test('the reviewer and the judge see every frame of an illustration, never only the first', () => {
+  const image = (base64: string) => ({ mediaType: 'image/png' as const, base64 });
+  const render = {
+    light: image('first-light'),
+    dark: image('first-dark'),
+    frames: [{ label: 'Frame 1', light: image('first-light'), dark: image('first-dark') }],
+    sheets: [image('sheet-1'), image('sheet-2')],
+    darkSheets: [image('dark-sheet-1')],
+  };
+  assert.deepEqual(
+    reviewImages('illustration', render).map((item) => item.base64),
+    ['sheet-1', 'sheet-2', 'dark-sheet-1']
+  );
+  assert.deepEqual(
+    reviewImages('sequence', { light: image('l'), dark: image('d') }).map((item) => item.base64),
+    ['l', 'd']
+  );
+});
+
 // A 1×1 PNG: the canned renderer's picture for every diagram.
 const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 const cannedRenderer = (): DiagramRenderer & { count: number } => {
   const renderer = {
     count: 0,
-    render() {
+    render(diagram: RenderableDiagram) {
       renderer.count++;
+      const image = { mediaType: 'image/png' as const, base64: PIXEL };
+      // An illustration renders three frames, two light sheets and one dark sheet, as the Electron renderer would.
       return Promise.resolve({
-        light: { mediaType: 'image/png' as const, base64: PIXEL },
-        dark: { mediaType: 'image/png' as const, base64: PIXEL },
+        light: image,
+        dark: image,
         lintIssues: [],
+        ...(diagram.kind === 'illustration'
+          ? {
+              frames: [1, 2, 3].map((n) => ({ label: `Frame ${n}`, light: image, dark: image })),
+              sheets: [image, image],
+              darkSheets: [image],
+            }
+          : {}),
       });
     },
     async close() {},
@@ -414,13 +447,18 @@ void test('the stub pipeline runs end to end into a passing summary and a galler
   try {
     const renderer = cannedRenderer();
     let judgeCalls = 0;
+    const judgeImages: number[] = [];
     const judge = stubJudge(5);
     const report = await runDiagramEval({
       scenarios,
       runs: 1,
       pipeline: createStubPipeline(scenarios),
       renderer,
-      generate: async (options) => (judgeCalls++, judge(options)),
+      generate: async (options) => {
+        judgeCalls++;
+        judgeImages.push(options.images?.length ?? 0);
+        return judge(options);
+      },
       provider: 'claude',
       model: 'claude-opus-5-5',
       outDir,
@@ -457,7 +495,34 @@ void test('the stub pipeline runs end to end into a passing summary and a galler
     assert.match(html, /Kind precision/);
     assert.match(html, /Coordinator sign-off/);
     const images = [...html.matchAll(/<img src="([^"]+)"/g)].map((match) => match[1]);
-    assert.equal(images.length, expected * 2, 'light and dark for every diagram');
+    const illustrations = scenarios.reduce(
+      (sum, scenario) =>
+        sum +
+        scenario.places.reduce(
+          (count, item) =>
+            count +
+            (item.diagrams === 'none' ? 0 : item.diagrams.filter((diagram) => diagram.kind === 'illustration').length),
+          0
+        ),
+      0
+    );
+    assert.ok(illustrations >= 2);
+    assert.equal(
+      images.length,
+      (expected - illustrations) * 2 + illustrations * 3 * 2,
+      'light and dark for every diagram, and for every frame of an illustration'
+    );
+    assert.equal((html.match(/Frame 3/g) ?? []).length, illustrations, 'each illustration shows its last frame too');
+    assert.equal(
+      judgeImages.filter((count) => count === 3).length,
+      illustrations,
+      'the judge sees every sheet, light and dark'
+    );
+    assert.equal(
+      judgeImages.filter((count) => count === 2).length,
+      expected - illustrations,
+      'a Mermaid diagram in light and dark'
+    );
     for (const image of images) assert.ok(fs.existsSync(path.join(outDir, image)), image);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });

@@ -120,8 +120,12 @@ export interface EvalPipelineInput {
 export interface EvalRender {
   light?: GenerationImage;
   dark?: GenerationImage;
+  /** Illustration only: the first frame is `light`/`dark`; these are every authored frame, in order. */
+  frames?: Array<{ label: string; light?: GenerationImage; dark?: GenerationImage }>;
   /** Illustration contact sheets (every frame and transition, light), as the app's reviewer sees them. */
   sheets?: GenerationImage[];
+  /** Illustration contact sheets of every frame in dark. */
+  darkSheets?: GenerationImage[];
   /** Set when the diagram did not render: a Mermaid parse error, or the SVG checks' issues. */
   error?: string;
   /** Illustration only: the layout lint's issues; empty when it passed. */
@@ -321,6 +325,16 @@ export function fromPipelineOutput(raw: unknown): EvalPipelineResult {
   };
 }
 
+/**
+ * The pictures of a rendered diagram a reviewer or judge sees: a Mermaid diagram in light and dark; an illustration's
+ * every frame, as the light contact sheets (with transition midpoints) and the dark ones. Never only the first frame.
+ */
+export function reviewImages(kind: DiagramKind, render: EvalRender): GenerationImage[] {
+  const sheets = kind === 'illustration' ? [...(render.sheets ?? []), ...(render.darkSheets ?? [])] : [];
+  const images = sheets.length ? sheets : [render.light, render.dark];
+  return images.filter((image): image is GenerationImage => !!image);
+}
+
 type PipelineFunction = (input: unknown, deps: unknown) => Promise<unknown>;
 
 /**
@@ -353,9 +367,7 @@ export async function loadPipeline(root = path.resolve(__dirname, '../..')): Pro
             renderDiagram: async (diagram: RenderableDiagram, signal?: AbortSignal) => {
               const render = await deps.render(diagram, signal);
               if (render.error) throw new Error(render.error);
-              const images =
-                diagram.kind === 'illustration' && render.sheets?.length ? render.sheets : [render.light, render.dark];
-              return { images: images.filter((image): image is GenerationImage => !!image) };
+              return { images: reviewImages(diagram.kind, render) };
             },
             signal: deps.signal,
             ...(deps.concurrency ? { concurrency: deps.concurrency } : {}),

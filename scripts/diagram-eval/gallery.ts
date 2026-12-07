@@ -186,7 +186,16 @@ function diagramCard(record: DiagramRecord): string {
       ? `<dt>Focus</dt><dd>${record.intent.focus.map((name) => `<code>${escape(name)}</code>`).join(' ')}</dd>`
       : ''
   }${record.intent?.needs?.length ? `<dt>Needs</dt><dd>${escape(record.intent.needs.join(', '))}</dd>` : ''}</dl>
-  <div class="renders">${image(record.render.light, 'light')}${image(record.render.dark, 'dark')}</div>
+  ${
+    record.render.frames?.length
+      ? `<div class="frames"><p class="small muted">${record.render.frames.length} frames, each in light and dark</p>${record.render.frames
+          .map(
+            (frame) =>
+              `<div class="frame"><p class="frame-label small">${escape(frame.label)}</p><div class="renders">${image(frame.light, 'light')}${image(frame.dark, 'dark')}</div></div>`
+          )
+          .join('')}</div>`
+      : `<div class="renders">${image(record.render.light, 'light')}${image(record.render.dark, 'dark')}</div>`
+  }
   ${scores(record)}
   ${problems.length ? `<ul class="problems small">${problems.map((problem) => `<li>${escape(problem)}</li>`).join('')}</ul>` : ''}
   ${history(record)}
@@ -287,6 +296,10 @@ dl.intent dd{margin:0}
 .renders img{display:block;width:100%;height:auto}
 .renders figcaption{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:4px 10px;border-top:1px solid var(--line);background:var(--panel)}
 .renders figure.empty p{padding:24px;margin:0;color:var(--fail);font-size:13px;flex:1}
+.frames{margin:12px 0}
+.frame{margin:0 0 4px}
+.frame-label{margin:8px 0 0;font-weight:600}
+.frame .renders{margin:4px 0 8px}
 .scores{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
 .score{min-width:92px;padding:6px 10px;border-radius:10px;background:var(--quiet-bg);font-size:11.5px;color:var(--muted)}
 .score span{display:block;font-size:20px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
