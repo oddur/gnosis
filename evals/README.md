@@ -92,7 +92,7 @@ The grounding eval and the shape eval also print a `PROSE STYLE` block after the
 
 Each text gets one line: bullet lines out of prose lines, sections that are only bullets (and how many of them are not a real list), sentences over 25 words, banned modals (should, would, may, might, could), semicolons, and "e.g.", "i.e." or "etc.". Fenced code and inline code are not read. The findings follow under the line.
 
-**The bar**, over the whole run: bullet lines under 40% of prose lines, 0 all-bullet sections that are not a list, 0 banned modals and 0 semicolons. A section that is only bullets counts as a list when it is a numbered list, or when it has three or more one-sentence items and no item continues the one before ("So…", "Then…", "This…"). Long sentences and "e.g." are reported but are not in the bar. No baseline has been run yet.
+**The bar**, over the whole run: bullet lines under 40% of prose lines, 0 all-bullet sections that are not a list, 0 banned modals and 0 semicolons. A section that is only bullets counts as a list when it is a numbered list, or when it has two or more one-sentence items and no item continues the one before with a reasoning connector ("So…", "Then…", "As a result…"). Long sentences and "e.g." are reported but are not in the bar. No baseline has been run yet.
 
 ## Comparing a new run
 

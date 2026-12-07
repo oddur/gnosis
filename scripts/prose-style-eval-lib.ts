@@ -6,7 +6,7 @@ import { checkProseStyle, MAX_SENTENCE_WORDS, type ProseStyleReport } from '../l
  * text, with no model call, and the bar below says whether the run meets the style.
  */
 export const PROSE_STYLE_BAR = {
-  /** Bullet lines may be at most this share of the prose lines, over the whole run. */
+  /** Bullet lines must stay under this share of the prose lines, over the whole run. */
   maxBulletShare: 0.4,
   /** Sections that are only bullets but are not a real list: reasoning split into bullets. */
   maxSplitReasoning: 0,
@@ -57,7 +57,7 @@ export function proseStyleTotals(reports: readonly ProseStyleReport[]): ProseSty
 export function proseStyleBar(totals: ProseStyleTotals): { pass: boolean; misses: string[] } {
   const bar = PROSE_STYLE_BAR;
   const misses = [
-    totals.bulletShare > bar.maxBulletShare &&
+    totals.bulletShare >= bar.maxBulletShare &&
       `bullet share ${percent(totals.bulletShare)} > ${percent(bar.maxBulletShare)}`,
     totals.splitReasoning > bar.maxSplitReasoning && `${totals.splitReasoning} all-bullet sections that are not a list`,
     totals.bannedModals > bar.maxBannedModals && `${totals.bannedModals} banned modals`,

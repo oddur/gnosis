@@ -24,8 +24,6 @@ Use headings and blank lines to make separate ideas easy to read.
 Keep technical names, code, and quoted source text exact. Include enough detail to explain the change accurately.
 Introduce an illustrative value that is not in the code with "for example". Never present it as a value from the code.
 
-${PROSE_FORM_RULES}
-
 ${PROSE_STYLE_RULES}
 
 ${AUTHOR_CLAIMS_DIRECTIVE}
@@ -44,6 +42,9 @@ A simple change can need one sentence. Use more words when the reasoning needs t
 export const REVIEW_OVERVIEW_DIRECTIVE = `CHANGE OVERVIEW — summary
 Explain what the PR accomplishes with one purpose sentence, then a short paragraph that connects its main parts. Use a list only when the parts are parallel.
 Leave detailed mechanisms to the slides.
+
+${PROSE_FORM_RULES}
+
 Aim for roughly 60–100 words for the complete overview. This is a soft target, not a minimum or maximum.
 A simple change can need one sentence. Preserve important qualifications even when more words are necessary. Do not fill the target.
 

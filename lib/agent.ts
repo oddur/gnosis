@@ -8,6 +8,7 @@ import {
   type SvgIllustration,
 } from './svg-illustration';
 import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from './review-overview';
+import { PROSE_FORM_RULES } from './prose-style';
 import { normalizeDiagramBrief } from './diagram-spec';
 import type { GenerateOptions } from './provider';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
@@ -567,6 +568,8 @@ CONTEXT: You are writing ONE slide in a multi-slide review. Answer the chapter's
 HUNK ORDER: The <diff_hunks> arrive in reading order, and the reviewer sees the code in that order beside your narrative. Follow the same order in the narrative.
 
 ${REVIEW_PROSE_DIRECTIVE}
+
+${PROSE_FORM_RULES}
 
 ${SLIDE_NARRATIVE_DIRECTIVE}
 

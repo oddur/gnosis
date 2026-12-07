@@ -1,4 +1,4 @@
-import { splitSentences } from './explanation-grounding';
+import { codeSpans, splitSentences } from './explanation-grounding';
 import { findFences } from './markdown-fences';
 
 /**
@@ -19,8 +19,8 @@ export interface BulletOnlySection {
   heading?: string;
   items: number;
   /**
-   * The section's items are a real list: a numbered list, or three or more one-sentence items where none continues
-   * the one before it ("So…", "Then…", "This…"). Otherwise it is reasoning split into bullets.
+   * The section's items are a real list: a numbered list, or two or more one-sentence items where none continues
+   * the one before it with a reasoning connector ("So…", "Then…", "As a result…"). Otherwise it is reasoning split into bullets.
    */
   listLike: boolean;
 }
@@ -46,17 +46,18 @@ const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
 const ORDERED = /^\d/;
 const TABLE = /^\s*\|/;
 const QUOTE = /^\s*>\s?/;
-const CODE_SPAN = /(?<!\\)(`+)([\s\S]*?[^`])\1(?!`)/g;
 /** A list item that leans on the one before it: reasoning, not a list. */
-const CONTINUES =
-  /^(?:so|then|this|that|these|those|because|as a result|therefore|thus|hence|which|it|also|but|and)\b/i;
+const CONTINUES = /^(?:so|then|therefore|as a result|because of this|this means)\b/i;
 const MODALS = new RegExp(`\\b(${BANNED_MODALS.join('|')})(?:n['’]t)?\\b`, 'gi');
 const LATIN = /(?<![\w/.])(e\.g\.?|i\.e\.?|etc\b\.?)(?![\w/])/gi;
 
 /** Prose as words: inline code, links, term markers and HTML reduced to their text, code to one word. */
 export function plainProse(text: string): string {
-  return text
-    .replace(CODE_SPAN, ' CODE ')
+  // Code spans as CommonMark pairs them (lib/explanation-grounding.ts): an unpaired backtick stays literal.
+  let masked = text;
+  for (const span of codeSpans(text).reverse())
+    masked = `${masked.slice(0, span.start)} CODE ${masked.slice(span.end)}`;
+  return masked
     .replace(
       /\[\[([a-z][a-z0-9-]*)(?:\|([^\]]*))?\]\]/g,
       (_, id: string, shown?: string) => shown ?? id.replace(/-/g, ' ')
@@ -64,7 +65,7 @@ export function plainProse(text: string): string {
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
     .replace(/<\/?[a-z][^>]*>/gi, ' ')
-    .replace(/&[a-z]+;|&#\d+;/gi, ' ');
+    .replace(/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/gi, ' ');
 }
 
 /** A sentence's words: backticked spans and numbers count as one word each, as ASD-STE100 rule 8.6 counts them. */
@@ -86,7 +87,15 @@ interface Section {
 }
 
 export function checkProseStyle(markdown: string): ProseStyleReport {
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  // Blockquote prefixes go first, so a fence inside a quote is found too.
+  const lines = markdown
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => {
+      let out = line;
+      while (QUOTE.test(out)) out = out.replace(QUOTE, '');
+      return out;
+    });
   /** Fenced lines, with whether the fence sits inside a list item (indented under it). */
   const inFence = new Map<number, boolean>();
   for (const fence of findFences(lines))
@@ -104,7 +113,7 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
     open = undefined;
   };
 
-  lines.forEach((raw, index) => {
+  lines.forEach((line, index) => {
     const fenced = inFence.get(index);
     if (fenced !== undefined) {
       // A fence inside a list item keeps the item open: text indented after it still continues the item.
@@ -112,10 +121,10 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
         close();
         inList = false;
       }
+      // A fence ends lazy continuation: after it, only indented text continues the item.
+      afterBlank = true;
       return;
     }
-    let line = raw;
-    while (QUOTE.test(line)) line = line.replace(QUOTE, '');
     if (!line.trim()) {
       if (open?.kind === 'paragraph') close();
       afterBlank = true;
@@ -187,7 +196,7 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
       const items = part.items;
       const listLike =
         items.every((item) => item.ordered) ||
-        (items.length >= 3 &&
+        (items.length >= 2 &&
           items.every(
             (item) => splitSentences(item.text).length <= 1 && !CONTINUES.test(plainProse(item.text).trim())
           ));
@@ -202,8 +211,14 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
 
   for (const unit of units) {
     const plain = plainProse(unit.text);
-    for (const match of plain.matchAll(MODALS))
-      report.bannedModals.push({ word: match[0].toLowerCase(), text: unit.text });
+    for (const sentence of splitSentences(plain)) {
+      const start = sentence.search(/\p{L}/u);
+      for (const match of sentence.matchAll(MODALS)) {
+        // "May" as the month: capitalised inside a sentence, or followed by a number.
+        if (match[0] === 'May' && (match.index !== start || /^\s+\d/.test(sentence.slice(match.index + 3)))) continue;
+        report.bannedModals.push({ word: match[0].toLowerCase(), text: unit.text });
+      }
+    }
     for (const match of plain.matchAll(LATIN))
       report.latinAbbreviations.push({ word: match[0].toLowerCase(), text: unit.text });
     if (plain.includes(';')) report.semicolons.push(unit.text);

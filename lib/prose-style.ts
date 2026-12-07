@@ -1,7 +1,8 @@
 /**
  * The shared prose style for every prompt that writes text a reader sees: section writers, the overview, the planner,
  * grounding rewrites, diagram text and the explainer. Two blocks, kept short because models follow short rules better:
- * - `PROSE_FORM_RULES`: paragraphs or lists, for Markdown prose fields (narrative, details, summary);
+ * - `PROSE_FORM_RULES`: paragraphs or lists, for the writers of Markdown prose fields (narrative, details, summary).
+ *   Passes that edit finished text (grounding rewrites, refinement) do not get it: they keep unchanged text as it is;
  * - `PROSE_STYLE_RULES`: sentence rules from ASD-STE100 Simplified Technical English, pragmatic mode (domain words stay).
  * `lib/prose-style-check.ts` measures the same rules on finished text, with no model.
  */
