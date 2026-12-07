@@ -18,7 +18,7 @@ export function buildSvgIllustrationDocument(
   [data-entity-id],[data-relationship-id]{cursor:pointer;transition:opacity 120ms ease-out}
   .diagram-quiet text{fill:var(--muted)} .diagram-focused[data-relationship-id] [stroke]:not([stroke='none']){stroke:var(--accent)} .diagram-focused[data-relationship-id] text{fill:var(--accent)} [data-entity-id]:focus-visible,[data-relationship-id]:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
   @media(prefers-reduced-motion:reduce){[data-entity-id],[data-relationship-id]{transition:none}}
-  </style></head><body><div id="drawing"></div><script nonce="${token}">const config=${config};${EXPLAINER_MOTION_RUNTIME}${SVG_PLAYER_RUNTIME}</script></body></html>`;
+  </style></head><body><div id="drawing"></div><script type="application/json" id="illustration-config">${config}</script><script nonce="${token}">${SVG_ILLUSTRATION_SCRIPT}</script></body></html>`;
 }
 const SVG_PLAYER_RUNTIME = String.raw`
 (()=>{
@@ -205,3 +205,9 @@ const SVG_PLAYER_RUNTIME = String.raw`
     announce();
   }catch(error){notify('error',{message:String(error.message).slice(0,700)});}
 })();`;
+
+/**
+ * The frame's one script, the same for every illustration: its drawing and settings are data beside it. An exported
+ * explanation's page allows it by hash (lib/explanation-export-html.ts), as the frame inherits the page's policy.
+ */
+export const SVG_ILLUSTRATION_SCRIPT = `const config=JSON.parse(document.getElementById('illustration-config').textContent);${EXPLAINER_MOTION_RUNTIME}${SVG_PLAYER_RUNTIME}`;

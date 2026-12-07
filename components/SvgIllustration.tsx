@@ -6,7 +6,7 @@ import type { MechanismEvidence } from '../lib/mechanism';
 import { normalizeSvgIllustration, type SvgIllustration as Illustration } from '../lib/svg-illustration';
 import { buildSvgIllustrationDocument } from '../lib/svg-illustration-document';
 import { DiagramInspector } from './DiagramInspector';
-import { lazyComponent } from '../lib/lazy-screen';
+import { lazyComponent } from '../lib/lazy-component';
 import {
   diagramFocus,
   nextEntityBounds,

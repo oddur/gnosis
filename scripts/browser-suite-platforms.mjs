@@ -73,6 +73,8 @@ export const OS_SENSITIVE_SUITES = {
  * @type {string[]}
  */
 export const OS_AGNOSTIC_SUITES = [
+  // Export as HTML: a file:// page with no network, checked by structure only.
+  'explanation-export',
   // Its heap-MB budgets are report-only and its leak gate has a margin for the macOS runner's GC (#388); the rest is
   // structural. It still runs on macOS and Windows on main.
   'renderer-heap',

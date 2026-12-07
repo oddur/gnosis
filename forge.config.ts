@@ -83,6 +83,10 @@ const config: ForgeConfig = {
         { entry: 'src/preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
         // The menu bar panel's own small preload (#308), none of the main window's API.
         { entry: 'src/menubar-preload.ts', config: 'vite.preload.config.ts', target: 'preload' },
+        // The exported explanation's reader (Export as HTML): a classic script and its stylesheet, next to main.js, which
+        // src/explanation-export.ts inlines into each exported file. A web build, so it takes the preload target's
+        // single-chunk output; vite.reader.config.ts makes it an IIFE.
+        { entry: 'src/explanation-reader.tsx', config: 'vite.reader.config.ts', target: 'preload' },
       ],
       renderer: [
         { name: 'main_window', config: 'vite.renderer.config.ts' },

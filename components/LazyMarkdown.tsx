@@ -1,5 +1,5 @@
 import { Component, Suspense, type ComponentProps, type ComponentType, type ReactNode } from 'react';
-import { lazyComponent } from '../lib/lazy-screen';
+import { lazyComponent } from '../lib/lazy-component';
 import type { Markdown as MarkdownComponent } from './Markdown';
 import { cn } from '../lib/utils';
 

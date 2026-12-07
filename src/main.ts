@@ -288,6 +288,7 @@ import { syncMode, watchInterval } from '../lib/notification-cadence';
 import { createChangeSignals, parseChangedPrs, CHANGED_PRS_QUERY, CHANGE_PAGE, type NotificationsResponse, type ChangeSource } from '../lib/github-change-signals';
 import { createHeadInvalidation, setPrHeadReporter, type HeadChange, type HeadObservation } from '../lib/pr-heads';
 import { prRef, prUrl as deepLinkPrUrl } from '../lib/deep-link';
+import { registerExplanationExport } from './explanation-export';
 import type {
   ChangedFile,
   DiffHunk,
@@ -2464,6 +2465,21 @@ ipcMain.handle('export-review', async (event, id: string): Promise<string | null
   const buffer = buildArchive({ review, history: entry, prompt, appVersion: app.getVersion() });
   fs.writeFileSync(chosen.filePath, buffer);
   return chosen.filePath;
+});
+
+// Export as HTML (src/explanation-export.ts): the reader's files sit next to this file.
+registerExplanationExport({
+  ipcMain,
+  dialog,
+  windowOf: (sender) => BrowserWindow.fromWebContents(sender),
+  readerDir: __dirname,
+  version: app.getVersion(),
+  isPrivateRepo: async (repo) => {
+    const token = getResolvedToken();
+    if (!token) throw new Error('Not signed in to GitHub.');
+    const [owner, name] = repo.split('/');
+    return (await getGitHubClient(token).rest.repos.get({ owner, repo: name })).data.private;
+  },
 });
 
 ipcMain.handle('import-review', async (event): Promise<ReviewHistoryEntry | null> => {
