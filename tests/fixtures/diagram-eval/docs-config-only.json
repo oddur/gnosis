@@ -1,0 +1,13 @@
+{
+  "id": "docs-config-only",
+  "change": "A docs or config-only change",
+  "title": "Raise upload limits and document every setting",
+  "description": "Raises the request timeout and the upload limit, switches logs to JSON by default, and documents every setting, the environment overrides and the upgrade notes. Adds a container section to the README and an example .env file.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "Changed defaults and documentation have no flow or structure to draw.",
+      "diagrams": "none"
+    }
+  ]
+}

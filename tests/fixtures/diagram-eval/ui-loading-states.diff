@@ -1,0 +1,137 @@
+diff --git a/src/components/ReadingList.tsx b/src/components/ReadingList.tsx
+--- a/src/components/ReadingList.tsx
++++ b/src/components/ReadingList.tsx
+@@ -1,16 +1,22 @@
+ import { useReadingList } from '../hooks/useReadingList';
+ import { ArticleRow } from './ArticleRow';
++import { ReadingListEmpty, ReadingListError, ReadingListSkeleton } from './ReadingListStates';
+ 
+-export function ReadingList({ listId }: { listId: string }) {
+-  const articles = useReadingList(listId);
++export function ReadingList({ listId, onBrowse }: { listId: string; onBrowse: () => void }) {
++  const { state, retry } = useReadingList(listId);
+   return (
+-    <section aria-labelledby="reading-list-title">
++    <section aria-labelledby="reading-list-title" aria-busy={state.status === 'loading'}>
+       <h2 id="reading-list-title">Reading list</h2>
+-      <ul>
+-        {articles.map((article) => (
+-          <ArticleRow key={article.id} article={article} />
+-        ))}
+-      </ul>
++      {state.status === 'loading' && <ReadingListSkeleton rows={4} />}
++      {state.status === 'error' && <ReadingListError message={state.message} onRetry={retry} />}
++      {state.status === 'ready' && state.articles.length === 0 && <ReadingListEmpty onBrowse={onBrowse} />}
++      {state.status === 'ready' && state.articles.length > 0 && (
++        <ul>
++          {state.articles.map((article) => (
++            <ArticleRow key={article.id} article={article} />
++          ))}
++        </ul>
++      )}
+     </section>
+   );
+ }
+diff --git a/src/components/ReadingListStates.tsx b/src/components/ReadingListStates.tsx
+new file mode 100644
+--- /dev/null
++++ b/src/components/ReadingListStates.tsx
+@@ -0,0 +1,32 @@
++/** Placeholder rows with the height of real ones, so the list does not jump when articles arrive. */
++export function ReadingListSkeleton({ rows }: { rows: number }) {
++  return (
++    <ul aria-hidden="true" className="reading-list-skeleton">
++      {Array.from({ length: rows }, (_, index) => (
++        <li key={index} className="article-row article-row--placeholder" />
++      ))}
++    </ul>
++  );
++}
++
++export function ReadingListError({ message, onRetry }: { message: string; onRetry: () => void }) {
++  return (
++    <div role="alert" className="reading-list-message">
++      <p>The reading list could not be loaded. {message}</p>
++      <button type="button" onClick={onRetry}>
++        Try again
++      </button>
++    </div>
++  );
++}
++
++export function ReadingListEmpty({ onBrowse }: { onBrowse: () => void }) {
++  return (
++    <div className="reading-list-message">
++      <p>Nothing saved yet. Articles you save for later appear here.</p>
++      <button type="button" onClick={onBrowse}>
++        Browse articles
++      </button>
++    </div>
++  );
++}
+diff --git a/src/hooks/useReadingList.ts b/src/hooks/useReadingList.ts
+--- a/src/hooks/useReadingList.ts
++++ b/src/hooks/useReadingList.ts
+@@ -1,16 +1,30 @@
+-import { useEffect, useState } from 'react';
++import { useCallback, useEffect, useState } from 'react';
+ import { fetchReadingList, type Article } from '../api/reading-list';
+ 
+-export function useReadingList(listId: string): Article[] {
+-  const [articles, setArticles] = useState<Article[]>([]);
++export type ReadingListState =
++  | { status: 'loading' }
++  | { status: 'error'; message: string }
++  | { status: 'ready'; articles: Article[] };
++
++/** The list's loading state, so the view can tell "still loading" and "failed" apart from "empty". */
++export function useReadingList(listId: string): { state: ReadingListState; retry: () => void } {
++  const [state, setState] = useState<ReadingListState>({ status: 'loading' });
++  const [attempt, setAttempt] = useState(0);
+   useEffect(() => {
+     let cancelled = false;
+-    void fetchReadingList(listId).then((items) => {
+-      if (!cancelled) setArticles(items);
+-    });
++    setState({ status: 'loading' });
++    fetchReadingList(listId).then(
++      (articles) => {
++        if (!cancelled) setState({ status: 'ready', articles });
++      },
++      (error: unknown) => {
++        if (!cancelled) setState({ status: 'error', message: error instanceof Error ? error.message : 'Unknown error' });
++      }
++    );
+     return () => {
+       cancelled = true;
+     };
+-  }, [listId]);
+-  return articles;
++  }, [listId, attempt]);
++  const retry = useCallback(() => setAttempt((value) => value + 1), []);
++  return { state, retry };
+ }
+diff --git a/test/ReadingList.test.tsx b/test/ReadingList.test.tsx
+new file mode 100644
+--- /dev/null
++++ b/test/ReadingList.test.tsx
+@@ -0,0 +1,19 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { renderToStaticMarkup } from 'react-dom/server';
++import { ReadingListEmpty, ReadingListError, ReadingListSkeleton } from '../src/components/ReadingListStates';
++
++test('the skeleton draws the requested number of placeholder rows', () => {
++  const html = renderToStaticMarkup(<ReadingListSkeleton rows={3} />);
++  assert.equal(html.match(/article-row--placeholder/g)?.length, 3);
++});
++
++test('the error state is an alert with a retry button', () => {
++  const html = renderToStaticMarkup(<ReadingListError message="Offline." onRetry={() => {}} />);
++  assert.match(html, /role="alert"/);
++  assert.match(html, /Try again/);
++});
++
++test('the empty state offers a way to find articles', () => {
++  assert.match(renderToStaticMarkup(<ReadingListEmpty onBrowse={() => {}} />), /Browse articles/);
++});

@@ -1,0 +1,34 @@
+{
+  "id": "token-refresh",
+  "change": "Auth or token refresh across client and server",
+  "title": "Refresh expired access tokens with single-use refresh tokens",
+  "description": "Expired access tokens logged users out. Login now also returns a refresh token. On a 401 the API client refreshes once through POST /auth/token/refresh and repeats the request. The server rotates refresh tokens, so each one works once, and concurrent 401s on the client share one refresh.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "The change is one flow that crosses the client and the server; the order of calls is the whole idea.",
+      "diagrams": [
+        {
+          "kind": "sequence",
+          "mustInclude": ["ApiClient", "TokenStore", "/auth/token/refresh", "RefreshTokens"],
+          "mustShow": [
+            "a 401 makes ApiClient call TokenStore.refresh, which posts to /auth/token/refresh",
+            "the server rotates the refresh token and returns a new pair",
+            "the original request is repeated with the new access token",
+            "concurrent 401s share one refresh"
+          ],
+          "why": "Who waits for whom across the client and server boundary is a sequence question."
+        }
+      ],
+      "alsoAcceptable": ["architecture"]
+    },
+    {
+      "place": "topic",
+      "hint": "refresh token rotation on the server",
+      "files": ["server/refresh-tokens.ts", "server/auth-routes.ts"],
+      "why": "Issue and rotate are two short methods; the overview flow already shows the rotation.",
+      "diagrams": "none",
+      "alsoAcceptable": ["illustration"]
+    }
+  ]
+}

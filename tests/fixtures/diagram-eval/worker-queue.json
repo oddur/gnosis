@@ -1,0 +1,41 @@
+{
+  "id": "worker-queue",
+  "change": "A new background worker and queue",
+  "title": "Render photo thumbnails in a background worker",
+  "description": "Uploads waited for the thumbnail to render. The upload handler now stores the photo, enqueues a thumbnail job and answers 202. A new ThumbnailWorker claims jobs, renders them, and retries failures a few times before it moves them to the dead letters.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "Work moves out of the request into a new queue and worker; the map shows the new split.",
+      "diagrams": [
+        {
+          "kind": "architecture",
+          "mustInclude": ["createUploadHandler", "JobQueue", "ThumbnailWorker", "ImageStore"],
+          "mustShow": [
+            "the upload handler enqueues into JobQueue",
+            "ThumbnailWorker claims from JobQueue",
+            "both write to ImageStore"
+          ],
+          "why": "Which component now owns thumbnail rendering is a structure question."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "a job's life: claim, ack, retry, dead letter",
+      "files": ["src/jobs/thumbnail-worker.ts", "src/jobs/job-queue.ts"],
+      "why": "The worker's claim, ack and fail calls happen in a fixed order with a failure branch.",
+      "diagrams": [
+        {
+          "kind": "sequence",
+          "mustInclude": ["ThumbnailWorker", "JobQueue", "ImageStore"],
+          "mustShow": [
+            "claim, then read and write the image, then ack",
+            "on failure, fail with a retry time, or to the dead letters after maxAttempts"
+          ],
+          "why": "The order of the queue calls and the failure branch are what a reviewer must check."
+        }
+      ]
+    }
+  ]
+}

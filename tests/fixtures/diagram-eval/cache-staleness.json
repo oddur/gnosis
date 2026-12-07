@@ -1,0 +1,31 @@
+{
+  "id": "cache-staleness",
+  "change": "A cache invalidation bug",
+  "title": "Stop a slow availability read from caching a stale count",
+  "description": "After a checkout, the catalog sometimes kept showing the old number of copies on the shelf. A read that started before the checkout could finish after the invalidation and put the old count back. The cache now keeps a generation per book, and a load stores its result only if no invalidation happened meanwhile. Checkout also invalidates after it writes the loan, not before.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "A two-file fix; the topic's picture is the explanation, so an overview diagram would repeat it.",
+      "diagrams": "none"
+    },
+    {
+      "place": "topic",
+      "hint": "the race between a slow read and a checkout",
+      "files": ["src/availability/availability-cache.ts", "src/availability/checkout.ts"],
+      "why": "The bug is about values over time: what the cache holds at each step of the race.",
+      "diagrams": [
+        {
+          "kind": "illustration",
+          "acceptableKinds": ["sequence"],
+          "mustInclude": ["AvailabilityCache", "generation", "checkOut", "invalidate"],
+          "mustShow": [
+            "a load starts in one generation, invalidate bumps it, and the late result is not stored",
+            "the next read loads the new count"
+          ],
+          "why": "Frames with concrete counts and generations show why the late write is dropped; a sequence with notes is the fallback."
+        }
+      ]
+    }
+  ]
+}

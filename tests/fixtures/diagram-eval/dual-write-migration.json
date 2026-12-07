@@ -1,0 +1,47 @@
+{
+  "id": "dual-write-migration",
+  "change": "A migration with dual-write",
+  "title": "Move user preferences to their own table with dual writes",
+  "description": "Preferences lived as JSON in the legacy key-value store. A new user_preferences table takes them over in steps behind two flags: first saves write to both stores, then loads read the table and backfill users it does not have yet from the legacy store.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "Two stores, one repository and two flags: the map shows which store each path touches.",
+      "diagrams": [
+        {
+          "kind": "architecture",
+          "mustInclude": ["PrefsRepository", "LegacyPrefsStore", "PrefsTable", "MigrationFlags"],
+          "mustShow": [
+            "save writes LegacyPrefsStore and, with prefsDualWrite, PrefsTable",
+            "load reads PrefsTable first when prefsReadFromTable is on"
+          ],
+          "why": "Which store is the source of truth at each step is a structure question across components."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "load and save during the migration",
+      "files": ["src/prefs/prefs-repository.ts", "src/prefs/prefs-table.ts"],
+      "why": "The read path has an ordered fallback and a backfill write; the write path has a fixed order.",
+      "diagrams": [
+        {
+          "kind": "sequence",
+          "mustInclude": ["PrefsRepository", "PrefsTable", "LegacyPrefsStore"],
+          "mustShow": [
+            "save writes the legacy store first, then the table",
+            "a table miss reads the legacy store and upserts into the table"
+          ],
+          "why": "The order of reads and writes decides what happens on a partial failure, so it should be visible."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the flags and the table schema",
+      "files": ["src/config/flags.ts", "migrations/0007_user_preferences.sql"],
+      "why": "A flag dependency and a CREATE TABLE read faster as code.",
+      "diagrams": "none"
+    }
+  ]
+}
