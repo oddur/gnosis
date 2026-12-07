@@ -70,6 +70,9 @@ const template: Plugin = {
     const css = Object.values(bundle).filter((file) => file.type === 'asset' && file.fileName.endsWith('.css'));
     if (script?.type !== 'chunk') throw new Error('The explanation reader built no script.');
     const styles = css.map((file) => (file.type === 'asset' ? String(file.source) : '')).join('\n');
+    // A development JSX call would throw in the file: React's production runtime has no jsxDEV.
+    const development = Object.keys(script.modules).filter((id) => /jsx-dev-runtime|react-jsx-dev-runtime|\.development\.js/.test(id));
+    if (development.length) throw new Error(`The explanation reader built with development code: ${development.join(', ')}`);
     for (const file of [script, ...css]) Reflect.deleteProperty(bundle, file.fileName);
     this.emitFile({ type: 'asset', fileName: 'explanation-reader.html', source: readerTemplate(script.code, styles) });
   },
@@ -82,8 +85,12 @@ export default defineConfig({
     'node_modules/.vite-gnosis',
     createHash('sha256').update(`${__dirname}:reader`).digest('hex').slice(0, 16)
   ),
+  // Always a production build, whatever the mode or NODE_ENV of the build that runs it (CI's test runs set NODE_ENV):
+  // the JSX transform's development calls (jsxDEV) have no runtime in React's production build.
+  mode: 'production',
   plugins: [offline, react(), tailwindcss(), template],
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+  esbuild: { jsxDev: false },
   build: {
     outDir: '.vite/build',
     emptyOutDir: false,
@@ -104,6 +111,8 @@ export default defineConfig({
     },
   },
   resolve: {
+    // Packages' production entries, also when NODE_ENV says otherwise (Vite would pick "development").
+    conditions: ['module', 'browser', 'production'],
     alias: {
       '@': path.resolve(__dirname, '.'),
     },
