@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { LoadingIndicator } from './LoadingState';
 import { SchemaDiffCards, type SchemaJumpSide } from './SchemaDiffCards';
 import { hasSchemaContent, type SchemaReportRequest } from '../lib/schema-diff';
-import { readSchemaWithModel, useSchemaReport } from '../lib/schema-report-cache';
+import { readSchemaWithModel, retrySchemaReport, useSchemaReport } from '../lib/schema-report-cache';
 
 /** One PR's request, and the section's migration files in it: the path the report uses and the path the review uses. */
 export interface SchemaCardGroup {
@@ -65,6 +65,7 @@ function SchemaGroup({ group, onJump }: { group: SchemaCardGroup; onJump?: (revi
             report={report}
             onJump={onJump && ((line, side) => onJump(reviewPath, line, side))}
             onReadWithModel={() => readSchemaWithModel(group.request)}
+            onRetry={() => retrySchemaReport(group.request)}
           />
         );
       })}

@@ -9,10 +9,11 @@ import { collectPrior, mentioningFiles, NEEDS_PROVIDER, POSTGRES_ONLY, postgresR
 import { detectDialect, confidentPostgres, hintPaths } from '../lib/schema-dialect-detect';
 import { MODEL_EXTRACTION_PROMPT, normalizeSql, verifyExtraction } from '../lib/schema-dialects/model';
 import { createPostgresDialect } from '../lib/schema-dialects/postgres';
-import { isMigrationPath, operationsLine, readSchemaReportRequest, schemaReportText, type SchemaReport } from '../lib/schema-diff';
+import { compareMigrationNames, isRollbackMigration, isMigrationPath, operationsLine, readSchemaReportRequest, schemaReportText, type SchemaReport } from '../lib/schema-diff';
 import { buildTopicContext } from '../lib/context-builder';
 import { buildGroundingMaterial, checkGrounding } from '../lib/explanation-grounding';
-import { createSchemaDiffService } from '../src/schema-diff-service';
+import { createSchemaDiffService, withinBudget } from '../src/schema-diff-service';
+import { schemaSourcesFor } from '../src/schema-sources';
 import { createExtractionCache } from '../src/schema-extraction-cache';
 import type { PgParser } from '../lib/pg-parse';
 import { formatSchemaEvalReport, loadSchemaEvalSet, scoreExtraction } from '../scripts/schema-model-eval-lib';
@@ -363,4 +364,194 @@ void test("the writer's context carries the schema diff, and the grounding check
   const material = buildGroundingMaterial({ context: [context] });
   assert.deepEqual(checkGrounding('The migration adds `wallet.seal` and drops `legacy_ref` from `wallet.entry`.', material), []);
   assert.equal(checkGrounding('It also adds `ghost_table`.', material).length, 1);
+});
+
+// ── Review fixes (#721) ──
+
+void test('migrations order by version, numbers as numbers', () => {
+  const names = ['V10__c.sql', 'V2__b.sql', 'V1__a.sql', '0010_x.sql', '0001_y.sql', '20261005120000_z.sql', '20260101000000_w.sql'];
+  assert.deepEqual([...names].sort(compareMigrationNames), ['0001_y.sql', '0010_x.sql', 'V1__a.sql', 'V2__b.sql', 'V10__c.sql', '20260101000000_w.sql', '20261005120000_z.sql'].sort(compareMigrationNames));
+  assert.ok(compareMigrationNames('V2__b.sql', 'V10__c.sql') < 0);
+  assert.ok(compareMigrationNames('0001_a.sql', '0010_a.sql') < 0);
+  assert.ok(compareMigrationNames('20260101000000_w.sql', '20261005120000_z.sql') < 0);
+});
+
+void test('the prior state cuts off by version order, and skips rollback files', async () => {
+  const listing = ['V1__a.sql', 'V2__b.sql', 'V9__c.sql', 'V11__later.sql', 'V3__c.down.sql', 'U2__undo.sql', '0004_x_down.sql', 'rollback/V5__r.sql'].map((name) => ({ path: `m/${name}` }));
+  const prior = await collectPrior(listing, [{ path: 'm/V10__d.sql', status: 'added' }], (entry) => Promise.resolve(entry.path));
+  assert.deepEqual(prior.files.map((f) => f.path), ['m/V1__a.sql', 'm/V2__b.sql', 'm/V9__c.sql']);
+  assert.ok(isRollbackMigration('db/migrations/0003_add.down.sql'));
+  assert.ok(isRollbackMigration('db/migrations/U3__drop.sql'));
+  assert.ok(!isRollbackMigration('db/migrations/0003_add_download.sql'));
+});
+
+void test('a changed rollback migration is one quiet line, never replayed', async () => {
+  const service = createSchemaDiffService({ analyzer: pgAnalyzer() });
+  const head = { ...HEAD, 'services/wallet/migrations/Ledger/2026-10-05-00001-SealRanges.down.sql': 'pr/2026-10-05-00001-SealRanges.sql' };
+  const report = await service.report(
+    { ...fixtureRequest, files: [{ path: 'services/wallet/migrations/Ledger/2026-10-05-00001-SealRanges.down.sql', status: 'added' }] },
+    fixtureSources(BASE, head)
+  );
+  assert.match(report.files[0].unsupported ?? '', /rollback/i);
+});
+
+void test('replay never changes the operations it reads: a second request replays the same', () => {
+  const dialect = createPostgresDialect(parser);
+  const read = new Map<string, MigrationOps>();
+  const cached = { read: (p: string, text: string) => read.get(text) ?? (read.set(text, dialect.read(p, text)), read.get(text) as MigrationOps) };
+  const input = {
+    prior: [{ path: 'm/1.sql', text: 'CREATE TABLE p (id int PRIMARY KEY) PARTITION BY RANGE (id);\nCREATE TABLE c PARTITION OF p FOR VALUES FROM (1) TO (2);\nCREATE TABLE r (id int PRIMARY KEY, p_id int REFERENCES p (id));' }],
+    priorKnown: true,
+    notes: [],
+    changed: [{ path: 'm/2.sql', status: 'added' as const, before: null, after: 'ALTER TABLE p RENAME TO q;\nALTER TABLE q RENAME COLUMN id TO key;' }],
+  };
+  const first = postgresReports(cached, input);
+  const snapshot = JSON.stringify([...read.values()]);
+  const second = postgresReports(cached, input);
+  assert.deepEqual(second, first);
+  assert.equal(JSON.stringify([...read.values()]), snapshot, 'the cached operations are unchanged');
+});
+
+void test('a statement with several changes lists each in the summary', () => {
+  const dialect = createPostgresDialect(parser);
+  const [report] = postgresReports(dialect, {
+    prior: [{ path: 'm/1.sql', text: 'CREATE TABLE t (a int, b int);' }],
+    priorKnown: true,
+    notes: [],
+    changed: [{ path: 'm/2.sql', status: 'added', before: null, after: 'ALTER TABLE t ADD CONSTRAINT a_pos CHECK (a > 0) NOT VALID, ADD CONSTRAINT b_pos CHECK (b > 0) NOT VALID, ALTER COLUMN a SET DEFAULT 1, ALTER COLUMN b SET DEFAULT 2;' }],
+  });
+  assert.equal(report.summary.length, 4, report.summary.join('\n'));
+});
+
+void test('a paused or failed model read is not cached: Retry reads again', async () => {
+  const service = createSchemaDiffService({ analyzer: pgAnalyzer() });
+  const mysqlOnly = { ...fixtureRequest, files: [{ path: 'services/shop/db/migrations/20261005_order_totals.sql', status: 'added' }] };
+  const paused = await service.report(mysqlOnly, fixtureSources(), { model: stubModel({ problem: 'paused' }), allowModel: true });
+  assert.equal(paused.files[0].retryable, true);
+  const model = stubModel();
+  const again = await service.report(mysqlOnly, fixtureSources(), { model, allowModel: true });
+  assert.equal(again.files[0].reader, 'model');
+  assert.ok(model.calls.length > 0);
+});
+
+void test('GitHub folders are listed with the trees API; a truncated listing is not a known prior state', async () => {
+  const calls: string[] = [];
+  const trees: Record<string, { tree: { path: string; type: string; sha: string; size?: number }[]; truncated: boolean }> = {
+    base: { tree: [{ path: 'db', type: 'tree', sha: 't-db' }], truncated: false },
+    't-db': { tree: [{ path: 'migrations', type: 'tree', sha: 't-m' }], truncated: false },
+    't-m': { tree: [{ path: '001.sql', type: 'blob', sha: 'b1', size: 10 }, { path: 'sub', type: 'tree', sha: 't-s' }], truncated: true },
+  };
+  const client = {
+    request: (route: string, params: { tree_sha: string }) => {
+      calls.push(`${route} ${params.tree_sha}`);
+      return Promise.resolve({ data: trees[params.tree_sha] });
+    },
+  } as unknown as import('@octokit/rest').Octokit;
+  const sources = schemaSourcesFor({ url: 'https://github.com/acme/app/pull/1', baseRepo: 'acme/app', baseSha: 'base', headSha: 'head', files: [] }, () => client);
+  const listing = await sources.list('db/migrations');
+  assert.deepEqual(calls, ['GET /repos/{owner}/{repo}/git/trees/{tree_sha} base', 'GET /repos/{owner}/{repo}/git/trees/{tree_sha} t-db', 'GET /repos/{owner}/{repo}/git/trees/{tree_sha} t-m']);
+  assert.deepEqual([...(listing ?? [])], [{ path: 'db/migrations/001.sql', sha: 'b1', size: 10 }]);
+  const prior = await collectPrior(listing, [{ path: 'db/migrations/002.sql', status: 'added' }], () => Promise.resolve('CREATE TABLE a (id int);'));
+  assert.equal(prior.known, false);
+  assert.ok(prior.notes.some((note) => /cut short/.test(note)));
+});
+
+void test('boolean claims need their keyword in the cited lines', () => {
+  const sql = 'ALTER TABLE `orders` ADD COLUMN `total` INT;\nALTER TABLE `orders` MODIFY COLUMN `note` VARCHAR(100);';
+  const read = verifyExtraction('x.sql', sql, {
+    dialect: 'mysql',
+    operations: [
+      { op: 'add-column', lines: L(1), table: 'orders', definition: { name: 'total', type: 'INT', notNull: true, unique: true, identity: true, primaryKey: true } },
+      { op: 'alter-column', lines: L(2), table: 'orders', column: 'note', notNull: true },
+      { op: 'alter-column', lines: L(2), table: 'orders', column: 'note', dropDefault: true },
+      { op: 'add-constraint', lines: L(1), table: 'orders', constraint: { kind: 'unique', columns: ['total'] } },
+    ],
+    nonSchema: [],
+    engineNotes: [],
+  });
+  assert.deepEqual(read.ops.ops.map((o) => o.op), ['add-column']);
+  const added = read.ops.ops[0] as Extract<SchemaOp, { op: 'add-column' }>;
+  assert.deepEqual(added.column, { name: 'total', type: 'INT' }, 'NOT NULL, UNIQUE, identity and PRIMARY KEY are not in the line');
+  assert.equal(read.ops.unverified?.length, 3);
+  // So a model's invented NOT NULL raises no "fails if rows exist" note.
+  const [report] = analyzeFolder({ prior: [], priorKnown: true, notes: [], changed: [{ path: 'x.sql', status: 'added', after: read.ops }] });
+  assert.ok(!report.risks.some((r) => r.rule === 'add-column-not-null'));
+});
+
+void test("the model's free text is never shown as fact or given to the writer", () => {
+  const sql = "SET @d = 'x';\nPREPARE s FROM @d;\nEXECUTE s;\nCALL do_things();";
+  const read = verifyExtraction('x.sql', sql, {
+    dialect: 'mysql',
+    operations: [{ op: 'uncertain', lines: L(1, 3), tables: [], reason: 'drops the users table for sure' }],
+    nonSchema: [{ kind: 'procedure', label: 'deletes all invoices', lines: L(4) }],
+    engineNotes: [],
+  });
+  const [report] = analyzeFolder({ prior: [], priorKnown: true, notes: [], changed: [{ path: 'x.sql', status: 'added', after: read.ops }] });
+  const text = JSON.stringify(report) + schemaReportText([report]);
+  assert.ok(!/users table|invoices/.test(text), text);
+  assert.deepEqual(report.operations.map((op) => op.kind), ['other']);
+});
+
+void test('the writers wait for the schema read only within its budget, and the read stops then', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let stopped: AbortSignal | undefined;
+    const late = withinBudget((signal) => {
+      stopped = signal;
+      return new Promise<string>(() => {});
+    }, 10_000, new AbortController().signal);
+    mock.timers.tick(10_000);
+    assert.equal(await late, undefined);
+    assert.equal(stopped?.aborted, true);
+    const cancel = new AbortController();
+    const cancelled = withinBudget(() => new Promise<string>(() => {}), 10_000, cancel.signal);
+    cancel.abort();
+    assert.equal(await cancelled, undefined);
+    assert.equal(await withinBudget(() => { throw new Error('bad request'); }, 10_000, new AbortController().signal), undefined);
+    assert.equal(await withinBudget(() => Promise.resolve('ok'), 10_000, new AbortController().signal), 'ok');
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+void test('model reads run three at a time', async () => {
+  let inflight = 0;
+  let most = 0;
+  const base: Record<string, string> = {};
+  const head: Record<string, string> = {};
+  for (let i = 0; i < 6; i++) head[`db/migrations/2026_${i}.sql`] = 'mysql/pr/20261005_order_totals.sql';
+  const model = stubModel();
+  model.extract = async (file, text) => {
+    inflight++;
+    most = Math.max(most, inflight);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    inflight--;
+    return verifyExtraction(file, text, { dialect: 'mysql', operations: [], nonSchema: [], engineNotes: [] });
+  };
+  const service = createSchemaDiffService({ analyzer: pgAnalyzer() });
+  await service.report({ ...fixtureRequest, files: Object.keys(head).map((path) => ({ path, status: 'added' })) }, fixtureSources(base, head), { model, allowModel: true });
+  assert.equal(most, 3);
+});
+
+void test('CREATE TABLE IF NOT EXISTS leaves an existing table alone, known or partly known', () => {
+  const dialect = createPostgresDialect(parser);
+  const run = (prior: string) =>
+    postgresReports(dialect, { prior: [{ path: 'm/1.sql', text: prior }], priorKnown: true, notes: [], changed: [{ path: 'm/2.sql', status: 'added', before: null, after: 'CREATE TABLE IF NOT EXISTS t (x int);\nALTER TABLE t ADD COLUMN y int;' }] })[0];
+  assert.deepEqual(run('CREATE TABLE t (a int);').tables[0].columns.map((c) => `${c.name}:${c.change}`), ['a:same', 'y:added']);
+  const partial = run('ALTER TABLE t ADD COLUMN a int;').tables[0];
+  assert.equal(partial.change, 'changed');
+  assert.ok(!partial.columns.some((c) => c.name === 'x'));
+});
+
+void test('renaming an unknown table onto an existing one marks the target uncertain instead of replacing it', () => {
+  const dialect = createPostgresDialect(parser);
+  const [report] = postgresReports(dialect, {
+    prior: [{ path: 'm/1.sql', text: 'CREATE TABLE live (a int, b int);' }],
+    priorKnown: true,
+    notes: [],
+    changed: [{ path: 'm/2.sql', status: 'added', before: null, after: 'ALTER TABLE staging RENAME TO live;' }],
+  });
+  const live = must(report.tables.find((t) => t.key === 'public.live'), 'live');
+  assert.deepEqual(live.columns.map((c) => c.name), ['a', 'b']);
+  assert.match(live.uncertain?.[0] ?? '', /staging/);
 });

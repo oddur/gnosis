@@ -65,22 +65,42 @@ function gitHubSources(request: SchemaReportRequest, client: Octokit): SchemaSou
       throw error;
     }
   };
+  // Folders by the git trees API at the base SHA: one tree per folder level, never recursive, cached per request.
+  const [owner, repo] = baseRepo.split('/');
+  const trees = new Map<string, Promise<{ entries: { path: string; type: string; sha: string; size?: number }[]; truncated: boolean } | undefined>>();
+  const tree = (dir: string): Promise<{ entries: { path: string; type: string; sha: string; size?: number }[]; truncated: boolean } | undefined> => {
+    let found = trees.get(dir);
+    if (!found) {
+      found = (async () => {
+        const parentDir = dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '';
+        const sha = dir ? (await tree(parentDir))?.entries.find((entry) => entry.type === 'tree' && entry.path === dir.slice(dir.lastIndexOf('/') + 1))?.sha : request.baseSha;
+        if (!sha) return undefined;
+        try {
+          const { data } = await client.request('GET /repos/{owner}/{repo}/git/trees/{tree_sha}', { owner, repo, tree_sha: sha });
+          return { entries: data.tree.map((entry) => ({ path: entry.path, type: entry.type, sha: entry.sha, ...(entry.size !== undefined ? { size: entry.size } : {}) })), truncated: data.truncated };
+        } catch (error) {
+          if ((error as { status?: number }).status === 404) return undefined;
+          throw error;
+        }
+      })();
+      trees.set(dir, found);
+    }
+    return found;
+  };
+  const listTree = async (folder: string) => {
+    const found = await tree(folder);
+    if (!found) return undefined;
+    const files = found.entries
+      .filter((entry) => entry.type === 'blob')
+      .map((entry) => ({ path: folder ? `${folder}/${entry.path}` : entry.path, sha: entry.sha, ...(entry.size !== undefined ? { size: entry.size } : {}) }));
+    return Object.assign(files, { truncated: found.truncated });
+  };
   return {
     key: `${baseRepo}@${request.baseSha}`,
     list: async (folder) => {
       const local = await localClones.read(baseRepo, (clone) => clone.listDirectory(request.baseSha, folder, 'file'));
       if (local !== undefined) return local.length ? local.map((file) => ({ path: file.replace(/^\//, '') })) : undefined;
-      const [owner, repo] = baseRepo.split('/');
-      try {
-        const { data } = await client.request('GET /repos/{owner}/{repo}/contents/{path}', { owner, repo, path: folder, ref: request.baseSha });
-        if (!Array.isArray(data)) return undefined;
-        return data
-          .filter((entry) => entry.type === 'file')
-          .map((entry) => ({ path: entry.path, sha: entry.sha, size: entry.size }));
-      } catch (error) {
-        if ((error as { status?: number }).status === 404) return undefined;
-        throw error;
-      }
+      return listTree(folder);
     },
     readBase: (file, sha) => read(baseRepo, request.baseSha, file, sha),
     readHead: (file) => read(headRepo, request.headSha, file),

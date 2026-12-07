@@ -193,6 +193,8 @@ export interface MigrationReport {
    * asks before spending them). Requesting again with `allowModel` reads it.
    */
   needsModel?: boolean;
+  /** With `unsupported`: a pause or a failed read that may pass. Not cached; the line offers Retry. */
+  retryable?: boolean;
   status: 'added' | 'modified' | 'removed' | 'renamed';
   /** One line per change, deterministic: "Creates table `wallet.ledger` (4 columns)". */
   summary: string[];
@@ -282,6 +284,32 @@ export const isMigrationPath = (path: string) => /\.sql$/i.test(path) && MIGRATI
 /** The folder a migration replays in: files are ordered by name within it. */
 export const migrationFolder = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/** Digit runs compare as numbers (V2 < V10, 0001 < 0010, timestamps), the rest as text, case-insensitively. */
+export function compareMigrationNames(a: string, b: string): number {
+  const parts = (name: string) => name.toLowerCase().match(/\d+|\D+/g) ?? [];
+  const x = parts(a);
+  const y = parts(b);
+  for (let i = 0; i < Math.min(x.length, y.length); i++) {
+    const p = x[i];
+    const q = y[i];
+    const digits = /^\d/.test(p) && /^\d/.test(q);
+    if (digits) {
+      const m = p.replace(/^0+(?=\d)/, '');
+      const n = q.replace(/^0+(?=\d)/, '');
+      if (m.length !== n.length) return m.length - n.length;
+      if (m !== n) return m < n ? -1 : 1;
+      if (p.length !== q.length) return p.length - q.length;
+    } else if (p !== q) return p < q ? -1 : 1;
+  }
+  return x.length - y.length || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** A migration that undoes another (`.down.sql`, `_down.sql`, Flyway's `U1__`, undo or rollback files): never replayed. */
+export const isRollbackMigration = (path: string) =>
+  /(?:\.|[_-])down\.sql$/i.test(fileName(path)) ||
+  /^U\d+(?:[._]\d+)*__/.test(fileName(path)) ||
+  /(?:^|[_.\-/])(?:undo|rollback|revert)(?:[_.\-/]|$)/i.test(path.replace(/\.sql$/i, ''));
 
 /** Whether a report has anything worth a card or note. */
 export const hasSchemaContent = (report: MigrationReport) =>

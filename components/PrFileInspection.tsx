@@ -9,7 +9,7 @@ import { peekMarkdownReview, prepareMarkdownReview } from '../lib/markdown-revie
 import { MarkdownReviewPreview } from './MarkdownReviewPreview';
 import { SchemaDiffCards } from './SchemaDiffCards';
 import { isMigrationPath, type SchemaReportRequest } from '../lib/schema-diff';
-import { readSchemaWithModel, useSchemaReport, useSchemaView } from '../lib/schema-report-cache';
+import { readSchemaWithModel, retrySchemaReport, useSchemaReport, useSchemaView } from '../lib/schema-report-cache';
 import { CommitBadge } from './EntityBadge';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { File } from '@pierre/diffs/react';
@@ -1270,6 +1270,7 @@ export function PrFileInspection({
               {schemaReport.needsModel && schemaRequest && (
                 <button onClick={() => readSchemaWithModel(schemaRequest)}>Read schema changes</button>
               )}
+              {schemaReport.retryable && schemaRequest && <button onClick={() => retrySchemaReport(schemaRequest)}>Retry</button>}
             </p>
           )}
           {wantsSchema && !schemaReport && (

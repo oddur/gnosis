@@ -19,6 +19,7 @@ import type {
   SchemaObjectRow,
   SchemaTableCard,
 } from './schema-diff';
+import { compareMigrationNames } from './schema-diff';
 import type { ColumnSpec, ConstraintSpec, MigrationOps, RiskRuleFn, SchemaOp } from './schema-ops';
 
 // ── State ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -194,11 +195,14 @@ function renameTable(state: SchemaState, from: string, to: string) {
 }
 
 /** Replays one operation. Never throws: what the state cannot hold becomes a partly known table. */
-export function applyOp(state: SchemaState, op: SchemaOp, ctx: ApplyContext) {
+export function applyOp(state: SchemaState, input: SchemaOp, ctx: ApplyContext) {
+  // State keeps no reference into the operation: a cached file's operations replay the same way every time.
+  const op = structuredClone(input);
   const line = op.line;
   switch (op.op) {
     case 'create-table': {
-      if (op.ifNotExists && state.tables.get(op.table)?.known) return;
+      // IF NOT EXISTS does nothing to a table that exists, known or partly known.
+      if (op.ifNotExists && state.tables.has(op.table)) return;
       const previous = state.tables.get(op.table);
       const table: TableState = {
         id: newId(state),
@@ -235,6 +239,17 @@ export function applyOp(state: SchemaState, op: SchemaOp, ctx: ApplyContext) {
       return;
     }
     case 'rename-table': {
+      const target = state.tables.get(op.to);
+      const source = state.tables.get(op.table);
+      // A name already taken: Postgres would refuse, unless the source is one replay never saw. Either way the target's
+      // state can't be known from here, and it is never overwritten by an unknown table.
+      if (target && target !== source && (!source || !source.known)) {
+        touch(ctx, target.id, line);
+        const where = `renamed onto from ${op.table.slice(op.table.lastIndexOf('.') + 1)}, a table replay never saw (${ctx.file} line ${line})`;
+        if (!target.uncertain.includes(where)) target.uncertain.push(where);
+        if (source && !source.columns.length && !source.constraints.length) state.tables.delete(op.table);
+        return;
+      }
       const table = tableFor(state, op.table);
       touch(ctx, table.id, line);
       renameTable(state, op.table, op.to);
@@ -941,19 +956,19 @@ export function summarize(ops: readonly SchemaOp[]): string[] {
     if (last?.key === key) last.names.push(name);
     else lines.push({ key, names: [name], render });
   };
-  for (const op of ops) {
+  for (const [i, op] of ops.entries()) {
     switch (op.op) {
       case 'create-table': {
         const what = op.partitionOf ? `partition ${code(displayKey(op.table))} of ${code(displayKey(op.partitionOf.parent))}` : `table ${code(displayKey(op.table))}`;
         const cols = op.columnsUnknown ? '' : ` (${op.columns.length} ${op.columns.length === 1 ? 'column' : 'columns'})`;
-        push(`ct:${op.table}`, op.table, () => `Creates ${what}${cols}${op.partitionBy ? `, partitioned by ${op.partitionBy}` : ''}`);
+        push(`ct:${i}`, op.table, () => `Creates ${what}${cols}${op.partitionBy ? `, partitioned by ${op.partitionBy}` : ''}`);
         break;
       }
       case 'drop-table':
         push('dt', displayKey(op.table), (names) => `Drops ${names.length === 1 ? 'table' : 'tables'} ${list(names)}`);
         break;
       case 'rename-table':
-        push(`rt:${op.table}`, op.to, () => `Renames table ${code(displayKey(op.table))} to ${code(displayKey(op.to))}`);
+        push(`rt:${i}`, op.to, () => `Renames table ${code(displayKey(op.table))} to ${code(displayKey(op.to))}`);
         break;
       case 'add-column':
         push(`ac:${op.table}`, op.column.name, (names) => `Adds ${names.length === 1 ? 'column' : 'columns'} ${list(names)} to ${code(displayKey(op.table))}`);
@@ -962,7 +977,7 @@ export function summarize(ops: readonly SchemaOp[]): string[] {
         push(`dc:${op.table}`, op.column, (names) => `Drops ${names.length === 1 ? 'column' : 'columns'} ${list(names)} from ${code(displayKey(op.table))}`);
         break;
       case 'rename-column':
-        push(`rc:${op.table}:${op.column}`, op.to, () => `Renames ${code(columnKey(op.table, op.column))} to ${code(op.to)}`);
+        push(`rc:${i}`, op.to, () => `Renames ${code(columnKey(op.table, op.column))} to ${code(op.to)}`);
         break;
       case 'alter-column': {
         const what = [
@@ -972,20 +987,20 @@ export function summarize(ops: readonly SchemaOp[]): string[] {
           op.identity === null ? 'no identity' : op.identity ? 'identity' : '',
           op.generated === null ? 'not generated' : '',
         ].filter(Boolean);
-        if (what.length) push(`al:${op.table}:${op.column}:${op.line}`, op.column, () => `Sets ${code(columnKey(op.table, op.column))} ${what.join(', ')}`);
+        if (what.length) push(`al:${i}`, op.column, () => `Sets ${code(columnKey(op.table, op.column))} ${what.join(', ')}`);
         break;
       }
       case 'add-constraint': {
         const kind = { primary: 'primary key', unique: 'unique constraint', check: 'check', foreign: 'foreign key', exclude: 'exclusion constraint' }[op.constraint.kind];
         const target = op.constraint.references ? ` → ${code(displayKey(op.constraint.references.table))}` : '';
-        push(`ak:${op.line}`, op.constraint.name ?? '', () => `Adds ${kind}${op.constraint.name ? ` ${code(op.constraint.name)}` : ''} on ${code(displayKey(op.table))}${target}${op.constraint.flags?.length ? ` (${op.constraint.flags.join(', ')})` : ''}`);
+        push(`ak:${i}`, op.constraint.name ?? '', () => `Adds ${kind}${op.constraint.name ? ` ${code(op.constraint.name)}` : ''} on ${code(displayKey(op.table))}${target}${op.constraint.flags?.length ? ` (${op.constraint.flags.join(', ')})` : ''}`);
         break;
       }
       case 'drop-constraint':
         push(`dk:${op.table}`, op.name, (names) => `Drops ${names.length === 1 ? 'constraint' : 'constraints'} ${list(names)} on ${code(displayKey(op.table))}`);
         break;
       case 'rename-constraint':
-        push(`rk:${op.line}`, op.to, () => `Renames constraint ${code(op.name)} to ${code(op.to)}`);
+        push(`rk:${i}`, op.to, () => `Renames constraint ${code(op.name)} to ${code(op.to)}`);
         break;
       case 'validate-constraint':
         push(`vk:${op.table}`, op.name, (names) => `Validates ${list(names)} on ${code(displayKey(op.table))}`);
@@ -997,31 +1012,31 @@ export function summarize(ops: readonly SchemaOp[]): string[] {
         push('di', displayKey(op.index), (names) => `Drops ${names.length === 1 ? 'index' : 'indexes'} ${list(names)}`);
         break;
       case 'rename-index':
-        push(`ri:${op.line}`, op.to, () => `Renames index ${code(displayKey(op.index))} to ${code(op.to)}`);
+        push(`ri:${i}`, op.to, () => `Renames index ${code(displayKey(op.index))} to ${code(op.to)}`);
         break;
       case 'attach-partition':
-        push(`ap:${op.line}`, op.child, () => `Attaches ${code(displayKey(op.child))} to ${code(displayKey(op.table))} ${op.bound}`);
+        push(`ap:${i}`, op.child, () => `Attaches ${code(displayKey(op.child))} to ${code(displayKey(op.table))} ${op.bound}`);
         break;
       case 'detach-partition':
-        push(`dp:${op.line}`, op.child, () => `Detaches ${code(displayKey(op.child))} from ${code(displayKey(op.table))}`);
+        push(`dp:${i}`, op.child, () => `Detaches ${code(displayKey(op.child))} from ${code(displayKey(op.table))}`);
         break;
       case 'create-enum':
-        push(`ce:${op.line}`, op.type, () => `Creates enum ${code(displayKey(op.type))} (${op.values.map((v) => `'${v}'`).join(', ')})`);
+        push(`ce:${i}`, op.type, () => `Creates enum ${code(displayKey(op.type))} (${op.values.map((v) => `'${v}'`).join(', ')})`);
         break;
       case 'add-enum-value':
         push(`ev:${op.type}`, `'${op.value}'`, (names) => `Adds ${names.length === 1 ? 'value' : 'values'} ${names.join(', ')} to enum ${code(displayKey(op.type))}`);
         break;
       case 'rename-enum-value':
-        push(`rv:${op.line}`, op.to, () => `Renames value '${op.from}' to '${op.to}' in enum ${code(displayKey(op.type))}`);
+        push(`rv:${i}`, op.to, () => `Renames value '${op.from}' to '${op.to}' in enum ${code(displayKey(op.type))}`);
         break;
       case 'rename-type':
-        push(`ry:${op.line}`, op.to, () => `Renames type ${code(displayKey(op.type))} to ${code(displayKey(op.to))}`);
+        push(`ry:${i}`, op.to, () => `Renames type ${code(displayKey(op.type))} to ${code(displayKey(op.to))}`);
         break;
       case 'drop-type':
         push('dy', displayKey(op.type), (names) => `Drops ${names.length === 1 ? 'type' : 'types'} ${list(names)}`);
         break;
       case 'uncertain':
-        push(`un:${op.line}`, '', () => `${op.reason}${op.tables.length ? ` on ${list(op.tables.map(displayKey))}` : ''}: its effect can't be known from the SQL`);
+        push(`un:${i}`, '', () => `${op.reason}${op.tables.length ? ` on ${list(op.tables.map(displayKey))}` : ''}: its effect can't be known from the SQL`);
         break;
       case 'transaction':
       case 'run':
@@ -1055,7 +1070,7 @@ function seedReferenced(state: SchemaState, ops: readonly SchemaOp[]) {
         created.add(op.table);
         break;
       case 'rename-table':
-        seedTable(op.table);
+        if (!state.tables.has(op.to)) seedTable(op.table);
         created.add(op.to);
         break;
       case 'add-column':
@@ -1124,7 +1139,7 @@ export function analyzeFolder(input: FolderInput): MigrationReport[] {
   const steps = [
     ...input.prior.map((file) => ({ name: nameOfPath(file.path), prior: file })),
     ...input.changed.map((change) => ({ name: nameOfPath(change.path), change })),
-  ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 'change' in a ? 1 : -1));
+  ].sort((a, b) => compareMigrationNames(a.name, b.name) || ('change' in a ? 1 : -1));
   const priorErrors: string[] = [];
   for (const step of steps) {
     if ('prior' in step) {

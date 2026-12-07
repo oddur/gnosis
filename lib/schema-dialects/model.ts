@@ -367,7 +367,8 @@ function operation(wire: Record<string, unknown>): { op: OpBody; stated: Stated 
         : undefined;
     case 'uncertain': {
       const tables = stringList(wire.tables) ?? [];
-      return named({ op: 'uncertain', tables: tables.map(keyOf), reason: isText(wire.reason) ? wire.reason.trim().slice(0, 120) : 'conditional or dynamic SQL' }, ...tables);
+      // The reason is fixed text: the model's own words are never shown as fact.
+      return named({ op: 'uncertain', tables: tables.map(keyOf), reason: 'conditional or dynamic SQL' }, ...tables);
     }
     case 'transaction':
       return wire.state === 'begin' || wire.state === 'end' ? named({ op: 'transaction', state: wire.state }) : undefined;
@@ -376,6 +377,63 @@ function operation(wire: Record<string, unknown>): { op: OpBody; stated: Stated 
   }
 }
 
+/** The keyword each claim needs in its cited lines (normalized: lower case, no spaces). */
+const CLAIM = {
+  notNull: ['notnull'],
+  primaryKey: ['primarykey'],
+  unique: ['unique'],
+  identity: ['identity', 'auto_increment', 'autoincrement', 'serial', 'generated'],
+  dropDefault: ['dropdefault'],
+  nullable: ['null'],
+} as const;
+const claims = (cited: Cited, claim: keyof typeof CLAIM) => CLAIM[claim].some((word) => cited.flat.includes(word));
+
+/** A column with only the flags its lines state. */
+function checkedColumn(column: ColumnSpec, cited: Cited): ColumnSpec {
+  const out: ColumnSpec = { ...column };
+  if (out.primaryKey && !claims(cited, 'primaryKey')) delete out.primaryKey;
+  if (out.notNull && !claims(cited, 'notNull') && !out.primaryKey) delete out.notNull;
+  if (out.unique && !claims(cited, 'unique')) delete out.unique;
+  if (out.identity && !claims(cited, 'identity')) delete out.identity;
+  return out;
+}
+
+/**
+ * The operation with its yes/no claims checked against its lines: a flag the lines do not state is dropped, and an
+ * operation whose point is such a flag (SET NOT NULL, DROP DEFAULT, a UNIQUE constraint) is dropped whole.
+ */
+function checkClaims(op: OpBody, cited: Cited): OpBody | string {
+  switch (op.op) {
+    case 'create-table':
+      return { ...op, columns: op.columns.map((c) => checkedColumn(c, cited)), ...(op.constraints ? { constraints: op.constraints.filter((c) => constraintStated(c, cited)) } : {}) };
+    case 'add-column':
+      return { ...op, column: checkedColumn(op.column, cited) };
+    case 'alter-column': {
+      const out = { ...op };
+      if (out.notNull === true && !claims(cited, 'notNull')) delete out.notNull;
+      if (out.notNull === false && !claims(cited, 'nullable')) delete out.notNull;
+      if (out.default === null && !claims(cited, 'dropDefault')) delete out.default;
+      const changes = ['type', 'notNull', 'default'].filter((field) => field in out);
+      return changes.length ? out : 'claims a change its lines do not state';
+    }
+    case 'add-constraint':
+      return constraintStated(op.constraint, cited) ? op : `a ${op.constraint.kind} key its lines do not state`;
+    case 'create-index':
+      return op.index.unique && !claims(cited, 'unique') ? { ...op, index: { ...op.index, unique: false } } : op;
+    default:
+      return op;
+  }
+}
+
+function constraintStated(constraint: ConstraintSpec, cited: Cited) {
+  if (constraint.kind === 'primary') return claims(cited, 'primaryKey');
+  if (constraint.kind === 'unique') return claims(cited, 'unique');
+  if (constraint.kind === 'foreign') return cited.flat.includes('references') || cited.flat.includes('foreignkey');
+  if (constraint.kind === 'check') return cited.flat.includes('check');
+  return true;
+}
+
+const NAMED_KINDS = new Set<NonSchemaOperation['kind']>(['function', 'procedure', 'view', 'trigger', 'sequence']);
 const NON_SCHEMA_KINDS = new Set<NonSchemaOperation['kind']>(['function', 'procedure', 'update', 'insert', 'delete', 'merge', 'comment', 'grant', 'view', 'trigger', 'sequence', 'other']);
 
 export interface ModelExtraction {
@@ -416,13 +474,18 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
       reject(wire, missing);
       continue;
     }
-    ops.push({ ...read.op, line: at.start, ...(at.end > at.start ? { endLine: at.end } : {}) } as SchemaOp);
+    const checked = checkClaims(read.op, at);
+    if (typeof checked === 'string') {
+      reject(wire, checked);
+      continue;
+    }
+    ops.push({ ...checked, line: at.start, ...(at.end > at.start ? { endLine: at.end } : {}) } as SchemaOp);
   }
   for (const wire of (Array.isArray(record.nonSchema) ? record.nonSchema : []) as unknown[]) {
     if (!isRecord(wire)) continue;
     const at = cite(lines, wire.lines);
     const kind = wire.kind as NonSchemaOperation['kind'];
-    if (!at || !NON_SCHEMA_KINDS.has(kind) || !isText(wire.label)) {
+    if (!at || !NON_SCHEMA_KINDS.has(kind)) {
       reject(wire, 'a statement that cites no lines');
       continue;
     }
@@ -432,9 +495,14 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
       reject(wire, missing);
       continue;
     }
+    // Shown from verified fields only: the kind, and the name the lines hold. A named kind without one counts as a statement.
+    const named = NAMED_KINDS.has(kind);
+    const shownKind: NonSchemaOperation['kind'] = named && !target ? 'other' : kind;
+    // "Every row" is a claim too: only an UPDATE or DELETE whose lines have no WHERE.
+    const wholeTable = wire.wholeTable === true && (kind === 'update' || kind === 'delete') && !at.flat.includes('where');
     ops.push({
       op: 'run',
-      operation: { kind, label: wire.label.trim().slice(0, 120), ...(target ? { target: keyOf(target) } : {}), ...(wire.wholeTable === true ? { wholeTable: true } : {}) },
+      operation: { kind: shownKind, label: target ? keyOf(target) : '', ...(target ? { target: keyOf(target) } : {}), ...(wholeTable ? { wholeTable: true } : {}) },
       line: at.start,
       ...(at.end > at.start ? { endLine: at.end } : {}),
     });

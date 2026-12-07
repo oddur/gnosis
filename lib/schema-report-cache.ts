@@ -34,6 +34,15 @@ export function clearSchemaReports() {
 const consented = new Set<string>();
 const consentListeners = new Set<() => void>();
 let consentVersion = 0;
+/** Reads a request again: after a pause or a failed model read (`retryable`). */
+export function retrySchemaReport(request: SchemaReportRequest) {
+  const key = schemaRequestKey(request);
+  cached.delete(key);
+  pending.delete(key);
+  consentVersion++;
+  for (const listener of consentListeners) listener();
+}
+
 export function readSchemaWithModel(request: SchemaReportRequest) {
   const key = schemaRequestKey(request);
   consented.add(key);

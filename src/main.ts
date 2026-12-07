@@ -85,7 +85,7 @@ import { createChatRuns, waitForChatContext } from './chat-runs';
 import { readPrChecks, readCurrentPrChecks, readPrChecksBatch, readCheckDetails, cachedCheckDetails, withCachedCheckDetails, readCheckLog, prefetchCheckLog, failingRunJobs, rerunChecks, savedPrChecks } from './pr-checks-service';
 import { checkGroup, prChecksCacheKey, type CheckTarget, type CheckSelection, type ChecksOptions } from '../lib/pr-checks';
 import { createMarkdownReviewService } from './markdown-review-service';
-import { createPgSchemaWorker, createSchemaDiffService, type SchemaModel } from './schema-diff-service';
+import { createPgSchemaWorker, createSchemaDiffService, withinBudget, type SchemaModel } from './schema-diff-service';
 import { createExtractionCache } from './schema-extraction-cache';
 import { schemaSourcesFor } from './schema-sources';
 import { extractWithModel } from '../lib/schema-dialects/model';
@@ -6880,23 +6880,36 @@ ipcMain.handle('schema-report', (_event, raw: unknown) => {
   const request = readSchemaReportRequest(raw);
   return withGitHubPriority('foreground', () => schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(), allowModel: request.allowModel === true }), { automatic: false });
 });
-/** The schema diff of an explanation's migrations, for its writers: undefined without any, on failure, or after 90 s. */
+/**
+ * The schema diff of an explanation's migrations, for its writers. Never holds them back: it is undefined without
+ * migrations, on any failure, or once SCHEMA_WRITER_BUDGET_MS has passed (the read then stops). It makes no model calls;
+ * a folder that needs the model reader is read as a side task for the cards, cached by blob, and stops with the
+ * explanation.
+ */
+const SCHEMA_WRITER_BUDGET_MS = 10_000;
 function explanationSchema(prUrl: string, prData: PrMetadata, files: ChangedFile[], choice: { provider: Provider; model: ModelId; effort?: Effort }, signal: AbortSignal): Promise<SchemaReport | undefined> {
   const migrations = files.filter((file) => isMigrationPath(file.filename) || (!!file.previous_filename && isMigrationPath(file.previous_filename)));
   if (!migrations.length || !(prUrl.startsWith('local:') || /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(prUrl))) return Promise.resolve(undefined);
-  const request = readSchemaReportRequest({
-    url: prUrl, baseRepo: prData.baseRepo, headRepo: prData.headRepo, baseSha: prData.baseSha, headSha: prData.headSha,
-    files: migrations.map((file) => ({ path: file.filename, ...(file.previous_filename ? { previousPath: file.previous_filename } : {}), status: file.status })),
+  let request: ReturnType<typeof readSchemaReportRequest> | undefined;
+  return withinBudget(
+    (stop) => {
+      // Inside the budget: a bad request is a failed read, never a failed explanation.
+      request = readSchemaReportRequest({
+        url: prUrl, baseRepo: prData.baseRepo, headRepo: prData.headRepo, baseSha: prData.baseSha, headSha: prData.headSha,
+        files: migrations.map((file) => ({ path: file.filename, ...(file.previous_filename ? { previousPath: file.previous_filename } : {}), status: file.status })),
+      });
+      return schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(choice), allowModel: false, signal: stop });
+    },
+    SCHEMA_WRITER_BUDGET_MS,
+    signal
+  ).then((report) => {
+    // A folder the model reader needs is read as a side task, for the cards: cached by blob, stopped with the explanation.
+    if (request && !signal.aborted && (!report || report.files.some((file) => file.needsModel))) {
+      const side = request;
+      void schemaDiff.report(side, schemaSourcesFor(side, changesClient), { model: schemaModel(choice), allowModel: true, signal }).catch(() => undefined);
+    }
+    return report;
   });
-  const work = schemaDiff.report(request, schemaSourcesFor(request, changesClient), { model: schemaModel(choice), allowModel: true, signal }).catch((error: unknown) => {
-    if (!signal.aborted) console.warn('[schema] The explanation has no schema diff:', error instanceof Error ? error.message : error);
-    return undefined;
-  });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), 90_000);
-  });
-  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 ipcMain.handle('markdown-review', (_event, request: MarkdownReviewRequest) => markdownReview.render(request));
 ipcMain.handle('pr-change-file', (_event, request: PrFileRequest, raw: unknown = false) => {

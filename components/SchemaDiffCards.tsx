@@ -29,6 +29,8 @@ export interface SchemaDiffCardsProps {
   hideTitle?: boolean;
   /** A non-Postgres migration waiting for the reader's go-ahead (`needsModel`): reads it with the model. */
   onReadWithModel?: () => void;
+  /** A pause or failed read (`retryable`): reads it again. */
+  onRetry?: () => void;
 }
 
 /** `text` with backticked names as code. */
@@ -489,7 +491,7 @@ function useEdges(edges: readonly SchemaEdge[], map: React.RefObject<HTMLDivElem
 
 // ── The view ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export function SchemaDiffCards({ report, onJump, hideTitle, onReadWithModel }: SchemaDiffCardsProps) {
+export function SchemaDiffCards({ report, onJump, hideTitle, onReadWithModel, onRetry }: SchemaDiffCardsProps) {
   const map = useRef<HTMLDivElement>(null);
   // Every line is the statement's line in the migration's new version; a deleted migration's are in its old one.
   const side: SchemaJumpSide = report.status === 'removed' ? 'before' : 'after';
@@ -513,6 +515,14 @@ export function SchemaDiffCards({ report, onJump, hideTitle, onReadWithModel }: 
         {!hideTitle && <h4 className="schema-diff-file">{fileName(report.path)}</h4>}
         <p className="schema-unsupported">
           {report.unsupported}
+          {report.retryable && onRetry && (
+            <>
+              {' '}
+              <button type="button" className="schema-line-link" onClick={onRetry}>
+                Retry
+              </button>
+            </>
+          )}
           {report.needsModel && onReadWithModel && (
             <>
               {' '}

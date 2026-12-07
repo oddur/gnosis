@@ -642,7 +642,8 @@
       "enums": [],
       "operations": [],
       "notes": [],
-      "parseErrors": []
+      "parseErrors": [],
+      "retryable": true
     }
   ]
 }

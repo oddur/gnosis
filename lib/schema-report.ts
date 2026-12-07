@@ -4,7 +4,7 @@
  * process's service (src/schema-diff-service.ts) does the IO and the worker (src/pg-schema-worker.ts) the parsing.
  */
 import type { DialectGuess, MigrationReport, SchemaChangedFile } from './schema-diff';
-import { fileName } from './schema-diff';
+import { compareMigrationNames, fileName, isRollbackMigration } from './schema-diff';
 import { analyzeFolder, type FolderChange } from './schema-model';
 import type { MigrationOps, SchemaDialect } from './schema-ops';
 import { linkRoutines, POSTGRES_RULES } from './schema-dialects/postgres';
@@ -37,23 +37,28 @@ export interface PriorCollection {
   notes: string[];
 }
 
-const compareNames = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const compareNames = compareMigrationNames;
 
 /**
  * The earlier migrations at the base: `.sql` files in the folder that sort before the last changed migration, and are
  * not changed by the PR. Past the caps, the most recent are kept (nearest the change) and a note says how many.
  */
 export async function collectPrior(
-  listing: readonly FolderListingEntry[] | undefined,
+  listing: (readonly FolderListingEntry[] & { truncated?: boolean }) | undefined,
   changed: readonly SchemaChangedFile[],
   read: (entry: FolderListingEntry) => Promise<string | null>,
   caps = PRIOR_CAPS
 ): Promise<PriorCollection> {
   if (!listing) return { files: [], known: false, notes: [] };
+  // A listing GitHub cut short may miss earlier migrations: the state it gives is not the whole prior state.
+  if (listing.truncated) {
+    const partial = await collectPrior([...listing], changed, read, caps);
+    return { ...partial, known: false, notes: [...partial.notes, 'The folder listing was cut short: the prior state may miss earlier migrations.'] };
+  }
   const changedPaths = new Set(changed.flatMap((file) => [file.path, ...(file.previousPath ? [file.previousPath] : [])]));
-  const last = changed.map((file) => fileName(file.path)).sort(compareNames).at(-1) ?? '';
+  const last = changed.filter((file) => !isRollbackMigration(file.path)).map((file) => fileName(file.path)).sort(compareNames).at(-1) ?? '';
   const candidates = listing
-    .filter((entry) => /\.sql$/i.test(entry.path) && !changedPaths.has(entry.path) && compareNames(fileName(entry.path), last) < 0)
+    .filter((entry) => /\.sql$/i.test(entry.path) && !isRollbackMigration(entry.path) && !changedPaths.has(entry.path) && compareNames(fileName(entry.path), last) < 0)
     .sort((a, b) => compareNames(fileName(a.path), fileName(b.path)));
   const notes: string[] = [];
   let chosen = candidates;

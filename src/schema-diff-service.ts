@@ -3,6 +3,7 @@ import { Worker } from 'node:worker_threads';
 import {
   fileName,
   isMigrationPath,
+  isRollbackMigration,
   migrationFolder,
   type DialectGuess,
   type MigrationReport,
@@ -42,7 +43,7 @@ export interface SchemaSources {
   /** Identity of the base revision, for caches: `owner/repo@sha` or the worktree's path and base. */
   key: string;
   /** Files directly in a folder at the base; undefined when it cannot be listed. */
-  list(folder: string): Promise<FolderListingEntry[] | undefined>;
+  list(folder: string): Promise<(FolderListingEntry[] & { truncated?: boolean }) | undefined>;
   /** A file at the base; null when absent or unreadable. */
   readBase(path: string, sha?: string): Promise<string | null>;
   /** A file at the head (the working tree, for a worktree). */
@@ -100,6 +101,24 @@ const blobOf = (text: string) => {
 };
 
 const NEEDS_MODEL_PREFIX = 'Read this migration with';
+const ROLLBACK = 'A rollback migration: the schema view does not replay it.';
+/** Model calls at once. */
+const MODEL_PARALLEL = 3;
+
+/** Maps with at most `limit` calls running, results in input order. The first failure rejects. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await map(items[i]);
+      }
+    })
+  );
+  return out;
+}
 
 export function createSchemaDiffService(deps: {
   analyzer: PostgresAnalyzer;
@@ -168,6 +187,19 @@ export function createSchemaDiffService(deps: {
     options: SchemaReportOptions,
     budget: { calls: number; cached: number; modelFiles: number }
   ): Promise<MigrationReport[]> {
+    const rollbacks = files.filter((file) => isRollbackMigration(file.path)).map((file) => quietReport(file.path, reportStatus(file.status), ROLLBACK));
+    files = files.filter((file) => !isRollbackMigration(file.path));
+    if (!files.length) return rollbacks;
+    return [...rollbacks, ...(await forwardReports(sources, folder, files, options, budget))];
+  }
+
+  async function forwardReports(
+    sources: SchemaSources,
+    folder: string,
+    files: SchemaReportRequest['files'],
+    options: SchemaReportOptions,
+    budget: { calls: number; cached: number; modelFiles: number }
+  ): Promise<MigrationReport[]> {
     const changed: ChangedTexts[] = await Promise.all(
       files.map(async (file) => {
         const status = reportStatus(file.status);
@@ -194,7 +226,7 @@ export function createSchemaDiffService(deps: {
     if (guess.dialect === 'postgres') return quiet(POSTGRES_ONLY);
     const model = options.model;
     const problem = model?.problem();
-    if (!model || problem) return quiet(NEEDS_PROVIDER);
+    if (!model || problem) return quiet(NEEDS_PROVIDER, { retryable: true });
     budget.modelFiles += changed.length;
     const identity = model.identity();
     /** One file's extraction: cached, or a call while the budget lasts. Undefined past the cap or without consent. */
@@ -215,23 +247,17 @@ export function createSchemaDiffService(deps: {
       return extraction.ops;
     };
     try {
-      const reads = [];
-      for (const file of changed)
-        reads.push({
-          file,
-          before: file.before !== null ? await extract(file.previousPath ?? file.path, file.before, true) : undefined,
-          after: file.after !== null ? await extract(file.path, file.after, true) : undefined,
-        });
+      const reads = await mapLimit(changed, MODEL_PARALLEL, async (file) => ({
+        file,
+        before: file.before !== null ? await extract(file.previousPath ?? file.path, file.before, true) : undefined,
+        after: file.after !== null ? await extract(file.path, file.after, true) : undefined,
+      }));
       // The cheap filter: only earlier files that name a touched table are read by the model.
       const touched = touchedTables(reads.flatMap((read) => [read.before, read.after].filter((ops): ops is MigrationOps => !!ops)));
       const candidates = mentioningFiles(prior.files, touched);
-      const priorOps: MigrationOps[] = [];
-      let skipped = 0;
-      for (const file of candidates) {
-        const ops = await extract(file.path, file.text, false);
-        if (ops) priorOps.push(ops);
-        else skipped++;
-      }
+      const read = await mapLimit(candidates, MODEL_PARALLEL, (file) => extract(file.path, file.text, false));
+      const priorOps = read.filter((ops): ops is MigrationOps => !!ops);
+      const skipped = read.length - priorOps.length;
       const notes = [...prior.notes];
       if (skipped) notes.push(`Prior state partly unknown: ${skipped} earlier ${skipped === 1 ? 'migration was' : 'migrations were'} not read (model call cap).`);
       return modelReports({
@@ -248,7 +274,8 @@ export function createSchemaDiffService(deps: {
           ? quiet(`${NEEDS_MODEL_PREFIX} ${model.label()} to see its schema changes.`, { needsModel: true })
           : quiet('Schema view reached its model call limit for this PR.');
       console.warn('[schema] The model reader failed:', error instanceof Error ? error.message : error);
-      return quiet(NEEDS_PROVIDER);
+      // A pause or a failed call passes: never cached, and the line offers Retry.
+      return quiet(NEEDS_PROVIDER, { retryable: true });
     }
   }
 
@@ -277,13 +304,48 @@ export function createSchemaDiffService(deps: {
       // A failed or consent-gated report is asked again next time.
       void work.then(
         (report) => {
-          if (report.files.some((file) => file.needsModel)) reports.delete(key);
+          if (report.files.some((file) => file.needsModel || file.retryable)) reports.delete(key);
         },
         () => reports.delete(key)
       );
       return work;
     },
   };
+}
+
+/**
+ * Runs `run` for at most `budgetMs`: undefined once the budget passes or on any failure, and its signal aborts then,
+ * or when `outer` does. The explanation's writers wait for the schema read only this long (src/main.ts).
+ */
+export function withinBudget<T>(run: (signal: AbortSignal) => Promise<T>, budgetMs: number, outer: AbortSignal): Promise<T | undefined> {
+  return new Promise((resolve) => {
+    const stop = new AbortController();
+    const cancel = () => {
+      stop.abort();
+      resolve(undefined);
+    };
+    if (outer.aborted) {
+      cancel();
+      return;
+    }
+    outer.addEventListener('abort', cancel, { once: true });
+    const timer = setTimeout(cancel, budgetMs);
+    let work: Promise<T>;
+    try {
+      work = run(stop.signal);
+    } catch {
+      work = Promise.reject(new Error('The schema read failed to start.'));
+    }
+    work
+      .then(resolve, (error: unknown) => {
+        if (!stop.signal.aborted) console.warn('[schema] The schema read failed:', error instanceof Error ? error.message : error);
+        resolve(undefined);
+      })
+      .finally(() => {
+        clearTimeout(timer);
+        outer.removeEventListener('abort', cancel);
+      });
+  });
 }
 
 class ModelGate extends Error {
