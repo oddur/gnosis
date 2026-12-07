@@ -26,6 +26,7 @@ import { normalizeReviewTerms, termMarkdown } from '../lib/explanation-terms';
 import { ExplanationGlossary, TermContext, type TermSource } from './ExplanationTerm';
 import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
+import { ExplanationVerificationLine } from './ExplanationVerificationLine';
 import { ExplanationSplit } from './ExplanationSplit';
 import { DiagramStack } from './ExplanationDiagrams';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
@@ -355,6 +356,7 @@ export function ExplanationReader({
           {!hasOutline && overviewContext}
           <ShapeLineView review={review} onChange={onChangeShape} />
           <ProvenanceLine review={review} />
+          <ExplanationVerificationLine review={review} />
         </div>
         {overviewStack}
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
@@ -416,6 +418,7 @@ export function ExplanationReader({
                 {overviewContext}
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
+                <ExplanationVerificationLine review={review} />
               </div>
             ) : undefined
           }

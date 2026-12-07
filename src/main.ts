@@ -211,6 +211,8 @@ import { normalizeInlineExplanations } from '../lib/inline-explanations';
 import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
+import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
+import { writerAccess } from '../lib/explanation-verification';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
@@ -232,7 +234,7 @@ import type { DiagramPlan, UpdateChannelInfo, UpdateCheckResult } from '../lib/t
 import { renderDiffHunk, reRenderAllHunks } from '../lib/highlight';
 import { parseDiffLines } from '../lib/diff-lines';
 import { setBinaryOverride, detectBinaryPath, checkCliInstalled, refuseCliRuns, cancelCliRuns } from '../lib/providers/shared';
-import { getProvider } from '../lib/provider';
+import { getProvider, type GenerateOptions } from '../lib/provider';
 import { validateModelRequest } from '../lib/conflict-model';
 import { conflictPauseNotice, providerName, providerPause } from '../lib/provider-limits';
 import { buildSlideChatSystemPrompt, buildSlideChatUserMessage } from '../lib/chat-agent';
@@ -3633,6 +3635,13 @@ async function runBackgroundGeneration(
     let clearDiagramGrace = () => {};
     let diagramPlaces: (DiagramPlace & { title: string })[] = [];
 
+    // The grounding check (lib/explanation-grounding-pass.ts) reads each section against what its writer was given.
+    const writerSources = new Map<string, string>();
+    const plannerTitles = new Map<string, string>();
+    const explanationSource = contextPackage || buildExplanationSource(indexedHunks);
+    // What the single-pass writer could consult beyond its sources, for the verification note.
+    const consulted = { web: false, github: false };
+
     if (prefs.parallelReview) {
       // ── Two-phase: planner → parallel writers ──
       reportReviewPhase( { reviewId, phase: 'Planning review structure' });
@@ -3902,8 +3911,17 @@ async function runBackgroundGeneration(
               importance: topic.importance,
             } satisfies Slide;
             if (writerOutput.terms) sectionTerms.set(slide.id, writerOutput.terms);
-            // A finished topic can be read at once.
-            explanationBuilds.topicWritten(reviewId, { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) });
+            writerSources.set(slide.id, topicCtx);
+            plannerTitles.set(slide.id, topic.title);
+            // A finished topic can be read at once; code it names that its sources lack is removed already.
+            explanationBuilds.topicWritten(
+              reviewId,
+              groundedDraft(
+                { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) },
+                { diff: slide.diffHunks, context: [topicCtx, explanationSource] },
+                { fallbackTitle: topic.title, position: slideNum }
+              )
+            );
             explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'done' });
             reportReviewPhase({reviewId,phase:'Writing topics',completed:completedSections,total:sortedTopics.length});
             return slide;
@@ -3927,11 +3945,14 @@ async function runBackgroundGeneration(
         if (token) {
           mcpConfigPath = writeMcpConfig(token);
           allowedTools = ALLOWED_TOOLS;
+          consulted.web = consulted.github = true;
         } else {
           allowedTools = WEB_ONLY_TOOLS;
+          consulted.web = true;
         }
       } else if (provider === 'claude' && webResearch) {
         allowedTools = WEB_ONLY_TOOLS;
+        consulted.web = true;
       }
 
       let lastStreamPhase: string | null = null;
@@ -4030,10 +4051,34 @@ async function runBackgroundGeneration(
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
     resolvedSlides = await refineExplanationText({
-      drafts: resolvedSlides, source: contextPackage || buildExplanationSource(indexedHunks),
+      drafts: resolvedSlides, source: explanationSource,
       model, effort, instructions, signal,
       generate: (options) => getProvider(provider).generate(options),
     });
+    // Grounding (lib/explanation-grounding-pass.ts): named code must be in the section's sources (its writer's context,
+    // and the source the text edit read). One rewrite for a section that fails, then its unsupported sentences go.
+    const groundingOptions = { model, effort, instructions, signal, generate: (options: GenerateOptions) => getProvider(provider).generate(options) };
+    const groundedSections = await groundExplanationSections(
+      resolvedSlides.map((slide, index) => ({
+        draft: slide,
+        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource] },
+        fallbackTitle: plannerTitles.get(slide.id),
+        // Its number once kept sections join (numberSections).
+        position: (update?.kept.length ?? 0) + index + 1,
+      })),
+      groundingOptions
+    );
+    // A rewrite may move or drop an excerpt: they show only the section's own lines again.
+    resolvedSlides = groundedSections.sections;
+    for (const slide of resolvedSlides) {
+      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      slide.narrative = text.narrative;
+      if (text.details) slide.details = text.details;
+      else delete slide.details;
+    }
+    let groundingStats = groundedSections.stats;
+    const sectionsNote = groundingActivityNote(groundingStats);
+    if (sectionsNote) explanationBuilds.event(reviewId, { type: 'grounding', note: sectionsNote });
     // Kept sections join after the text check, which reads only the sections written now.
     const written = resolvedSlides.length;
     // Kept sections keep the terms they define or mark, under their new ids; the written ones add theirs after.
@@ -4044,12 +4089,26 @@ async function runBackgroundGeneration(
       keptTerms
     );
     reportReviewPhase({ reviewId, phase: 'Writing overview' });
-    const finalSummary = await finalizeReviewOverview({
+    let finalSummary = await finalizeReviewOverview({
       providerName: provider, model, effort, title: prData.title,
       draft: aiResult?.summary ?? plan?.summary ?? '',
       riskRationale: aiResult?.riskRationale ?? plan?.riskRationale ?? '',
       topics: resolvedSlides, instructions, signal,
     });
+    // The overview is grounded too, against every section's sources.
+    if (finalSummary.trim()) {
+      const groundedOverview = await groundExplanationSections(
+        [{
+          draft: { narrative: finalSummary },
+          sources: { diff: resolvedSlides.flatMap((slide) => slide.diffHunks), context: [explanationSource, ...writerSources.values()] },
+        }],
+        groundingOptions
+      );
+      finalSummary = groundedOverview.sections[0].narrative;
+      groundingStats = addGroundingStats(groundingStats, groundedOverview.stats);
+      const note = groundingActivityNote(groundingStats);
+      if (note) explanationBuilds.event(reviewId, { type: 'grounding', note });
+    }
     if (aiResult) aiResult.summary = finalSummary;
     else if (plan) plan.summary = finalSummary;
 
@@ -4184,6 +4243,24 @@ async function runBackgroundGeneration(
       baseRepo: prData.baseRepo,
       imageFiles: changedFiles.filter((f) => imageMimeType(f.filename)).map((f) => f.filename),
       webSources: aiResult?.webSources,
+      // The verification note (lib/explanation-verification.ts), built from what was read and checked.
+      verification: {
+        ...(worktree ? { worktree: true } : {}),
+        ...(prData.headSha ? { head: prData.headSha } : {}),
+        ...(prData.baseSha ? { base: prData.baseSha } : {}),
+        context: {
+          definitions: prefs.parallelReview && outlines.size > 0,
+          fileContents: Object.keys(headFileContents).length > 0 || Object.keys(fileContents).length > 0,
+          importedFiles: Object.keys(neighborFiles).length,
+        },
+        grounding: groundingStats,
+        ...writerAccess({
+          localTools: localToolsOn,
+          webTools: consulted.web,
+          githubTools: consulted.github,
+          webSources: aiResult?.webSources?.length ?? 0,
+        }),
+      },
       projectClaudeContext: projectClaudeContext ?? undefined,
       changedFiles: fileMetadata,
     };
