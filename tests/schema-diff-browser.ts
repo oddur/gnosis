@@ -22,7 +22,7 @@ void app.whenReady().then(async () => {
       throw new Error(`${code}: ${String(e)}`);
     }) as Promise<T>;
   const dump =
-    "({tab:document.querySelector('[role=tab][aria-selected=true]')?.textContent,files:[...document.querySelectorAll('section[aria-label$=\\.sql]')].map(s=>s.getAttribute('aria-label')),switches:[...document.querySelectorAll('.schema-view-switch')].map(s=>s.closest('section')?.getAttribute('aria-label')+':'+[...s.querySelectorAll('button')].map(b=>b.textContent+'='+b.getAttribute('aria-pressed')).join(',')),cards:document.querySelectorAll('.schema-table').length,status:[...document.querySelectorAll('.markdown-preview-status')].map(e=>e.textContent),stacks:[...document.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId)})";
+    "({tab:document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent,files:[...document.querySelectorAll('section[aria-label$=\".sql\"]')].map(s=>s.getAttribute('aria-label')),switches:[...document.querySelectorAll('.schema-view-switch')].map(s=>s.closest('section')?.getAttribute('aria-label')+':'+[...s.querySelectorAll('button')].map(b=>b.textContent+'='+b.getAttribute('aria-pressed')).join(',')),cards:document.querySelectorAll('.schema-table').length,status:[...document.querySelectorAll('.markdown-preview-status')].map(e=>e.textContent),stacks:[...document.querySelectorAll('.explanation-diagram-card')].map(c=>c.dataset.diagramId)})";
   const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
   /**
    * Presses a visible button by its text, as a pointer does: mousedown, then click. A Radix tab (the PR's Changes tab)
@@ -70,7 +70,8 @@ void app.whenReady().then(async () => {
     await press('Open PR');
     await wait("!!document.querySelector('.pr-description')", 'the PR page');
     await press('Changes');
-    await wait("document.querySelector('[role=tab][aria-selected=true]')?.textContent.includes('Changes')", 'the Changes tab');
+    // The PR's own tabs: the workspace tabs above them are role=tab too, and one of those is always selected.
+    await wait("document.querySelector('.pr-overview-tabs [role=tab][data-state=active]')?.textContent==='Changes'", 'the Changes tab');
     // Schema is the default for a migration: the cards replace the diff, risk notes on top.
     await wait(`!!${file(migration)}?.querySelector('.schema-diff .schema-table')`, 'the schema cards');
     assert.equal(await js(pressed('Schema')), true, 'Schema is the default');
