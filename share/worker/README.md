@@ -1,0 +1,179 @@
+# gnosis.to share links (Cloudflare Worker)
+
+This Worker serves end-to-end encrypted explanation links: `https://gnosis.to/e/<id>#key=…`. The design is in
+`~/.local/share/gnosis-tools/share-design.md`. It is not part of the Electron build. It has its own `package.json` and
+lockfile, and the root `tsconfig.json` excludes this folder.
+
+- The app encrypts a snapshot with `lib/share-crypto.ts`: the JSON is gzipped, then sealed with AES-256-GCM under a
+  random key and a random 96-bit IV. The key goes only into the URL fragment, which browsers never send to a server.
+- The Worker stores only the envelope `{v:1, iv, ct}` (R2) and a small record per link (D1).
+- A reader opens `gnosis.to/e/<id>`. That page frames `<content origin>/c/<id>` in a sandbox and passes it the fragment
+  by `postMessage`. The frame fetches the envelope from its own origin, decrypts it, and renders it.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src/index.ts` | The Worker's entry: `fetch` and the cron's `scheduled`. |
+| `src/app.ts` | The router. The shell origin serves `/e/*` and the API. The content origin serves `/c/*` and the read-only calls. |
+| `src/auth.ts` | GitHub device-flow sign-in and the Worker's session tokens. |
+| `src/links.ts` | Links, versions, limits, delete, the owner's list, reports. |
+| `src/pages.ts` | The shell page and the content page, with their CSPs. **The reader integration point is here.** |
+| `src/client/content.ts` | The content page's script. `scripts/build-client.mjs` bundles it with `lib/share-crypto.ts`. |
+| `src/cleanup.ts` | The hourly cleanup: expired links and old rate-limit counters. |
+| `migrations/` | The D1 schema. |
+| `test/` | Handler tests under Node: D1 is `node:sqlite` running the real migration, R2 is a Map, GitHub is a fake fetch. |
+
+## Develop and test
+
+```sh
+cd share/worker
+npm ci
+npm test            # builds the content script, then runs test/*.test.ts (no network, no Cloudflare account)
+npm run typecheck
+```
+
+`lib/share-crypto.ts` has its own tests in the app: `tests/share-crypto.test.ts`, run by the root `npm test`.
+
+## Deploy (after the checklist)
+
+Do these steps once, after the design checklist is done: gnosis.to is on Cloudflare, the content domain is registered
+and on Cloudflare, and the GitHub OAuth app exists.
+
+1. Sign in: `npx wrangler login`.
+2. Create the database, then copy the `database_id` it prints into `wrangler.toml`:
+   ```sh
+   npx wrangler d1 create gnosis-share
+   npx wrangler d1 migrations apply gnosis-share --remote
+   ```
+3. Create the private bucket. Do not give it public access or a custom domain:
+   ```sh
+   npx wrangler r2 bucket create gnosis-share-blobs
+   ```
+4. Edit the placeholders in `wrangler.toml`:
+   - `GITHUB_CLIENT_ID`: the OAuth app's client id. The app must have **Enable Device Flow** turned on. It needs no
+     callback URL that matters and no scopes.
+   - `CONTENT_ORIGIN`, and the third `routes` entry: the content domain, for example `https://gnosisusercontent.com`.
+     It must be a different registrable domain from gnosis.to.
+5. Set the secrets:
+   ```sh
+   openssl rand -base64 48 | npx wrangler secret put SESSION_SECRET
+   npx wrangler secret put GITHUB_CLIENT_SECRET   # optional: lets the Worker revoke each sign-in's GitHub token
+   ```
+6. Deploy: `npx wrangler deploy`. The routes take only `gnosis.to/e/*` and `gnosis.to/api/*`. GitHub Pages keeps
+   serving the rest of gnosis.to.
+7. Check:
+   - `curl -i https://gnosis.to/e/0000000000000000000000` returns the shell page with "Gnosis explanation · private".
+   - `curl -i https://<content domain>/api/links/0000000000000000000000` returns `404 not_found`.
+
+The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` signs every user out.
+
+### Bindings and settings
+
+| Name | Kind | What |
+| --- | --- | --- |
+| `DB` | D1 | Accounts, links, versions, reports, rate-limit counters. |
+| `BLOBS` | R2 | One object per version: `links/<id>/<n>`, the envelope JSON. |
+| `SHELL_ORIGIN` | var | `https://gnosis.to` |
+| `CONTENT_ORIGIN` | var | The content domain's origin. |
+| `GITHUB_CLIENT_ID` | var | The OAuth app's client id. |
+| `ALLOWED_ORIGINS` | var | Browser origins allowed to call the API (CORS), comma-separated. Empty by default, because the app calls from its main process. |
+| `WRITES_PER_HOUR` | var | Writes per account per hour. Default 60. |
+| `SESSION_SECRET` | secret | At least 32 characters. It signs session tokens and keys the client-address hashes for rate limits. |
+| `GITHUB_CLIENT_SECRET` | secret, optional | Used only to revoke the sign-in's GitHub token. |
+
+### Takedowns
+
+Reports go to the `reports` table. Nothing changes on its own. To review and act:
+
+```sh
+npx wrangler d1 execute gnosis-share --remote --command "SELECT * FROM reports ORDER BY created_at DESC LIMIT 20"
+# Ban an account (ends its sessions, refuses sign-in):
+npx wrangler d1 execute gnosis-share --remote --command "UPDATE accounts SET banned = 1, session_epoch = session_epoch + 1 WHERE id = <github id>"
+```
+
+To remove one link, delete its R2 objects (`links/<id>/`). Then mark the row `deleted_at = <ms>, deleted_reason = 'removed'`
+and clear `owner_id` and the preview fields. An admin endpoint for this can come later.
+
+## API
+
+The app uses the API from its main process on `https://gnosis.to`. Bodies are JSON (`Content-Type: application/json`).
+Errors are `{error, message}`. `error` is a stable code: `unauthorized`, `forbidden`, `not_found`, `deleted`,
+`expired`, `too_large`, `quota_exceeded`, `rate_limited` (with `Retry-After`), `bad_envelope`, `bad_preview`,
+`bad_expiry`, `bad_request`. Authenticated calls send `Authorization: Bearer <accessToken>`.
+
+### Sign-in (GitHub device flow, no scopes)
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `POST /api/auth/device` | none | `{deviceCode, userCode, verificationUri, expiresIn, interval}`. Show `userCode` and open `verificationUri`. |
+| `POST /api/auth/device/token` | `{deviceCode}` | `202 {status: "pending" \| "slow_down", interval}`: poll again after `interval` seconds. `200 {status: "signed_in", accessToken, accessTokenExpiresAt, refreshToken, account: {id, login}}`. `403 denied`, `410 expired`. |
+| `POST /api/auth/refresh` | `{refreshToken}` | The same session fields as a new pair. `401`: sign in again. |
+| `POST /api/auth/sign-out` | none (authenticated) | `204`. Ends every session of the account. |
+
+The Worker reads the user's id with `GET /user`, revokes the GitHub token if `GITHUB_CLIENT_SECRET` is set, and then
+forgets the token. It stores only the numeric GitHub id and the login. The app's own GitHub token is never sent.
+Access tokens last 1 hour. Refresh tokens last 30 days.
+
+### Links
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `POST /api/links` | `{envelope, expiresInDays?: 7 \| 30 \| 90 \| null, preview?: {title, summary?} \| null}` | `201 {id, version: 1, deleteToken, expiresAt}` |
+| `PUT /api/links/:id/versions` (owner) | `{envelope, preview?}` | `201 {version, pruned: [n…]}`. Leave out `preview` to keep it. Send `null` to clear it. |
+| `GET /api/links/:id` | none | `200 {id, createdAt, updatedAt, expiresAt, deleted: false, latest, versions: [{n, size, createdAt}], preview}` or `410 {id, deleted: true, reason: "owner" \| "expired" \| "removed"}` |
+| `GET /api/links/:id/versions/:n` | none | `200`: the envelope JSON. Each fetch counts one view. |
+| `DELETE /api/links/:id` (owner, or `X-Delete-Token: <deleteToken>`) | none | `204`. Deletes every version. The link then reads "deleted by its owner". |
+| `GET /api/me/links` | none | `{account, bytesUsed, bytesLimit, links: [{id, createdAt, updatedAt, expiresAt, expired, preview, versions, latest, bytes, views}]}` |
+| `DELETE /api/me` | none | `204`. Deletes every link, then the account. |
+| `POST /api/report/:id` | `{reason}` (1–2000 characters) | `202 {received: true}` |
+
+- `envelope` is `{v: 1, iv, ct}` from `encryptPayload` in `lib/share-crypto.ts`. The server checks only its shape and
+  size.
+- `preview` is opt-in link-preview text. `title` is 1–200 characters and `summary` is up to 300. Both must be one line.
+  Only this text is ever unencrypted.
+- Ids are 22 base62 characters (about 131 random bits).
+- The commit, the title and everything else the viewer shows (vN, commit, "updated 2h ago") come from inside the
+  encrypted snapshot or from `versions[].createdAt`.
+- The Settings list gets titles from `preview` when there is one. Otherwise the app keeps them locally by link id.
+- Keep the `deleteToken`. With it, a link can be deleted after you sign out.
+
+### Limits
+
+- **10 MB per version:** the stored envelope. A `Content-Length` over the limit is refused before anything is read. A
+  body without one is counted as it streams.
+- **The last 20 versions:** adding the 21st deletes the oldest, from D1 first and then from R2.
+- **1 GB per account:** every kept version of every live link. The versions that an update prunes count toward the room.
+- **Writes:** 60 per account per hour (`WRITES_PER_HOUR`).
+- **Per client address:** 30 sign-in starts and 10 reports per hour. The address is stored only as a keyed hash in an
+  hourly counter, and the cleanup drops it.
+- **Expiry:** none (until deleted), or 7, 30 or 90 days. A read checks it at once, so an expired link returns `410`. The
+  hourly cron deletes the expired link's blobs and leaves a tombstone.
+
+## Pages and security headers
+
+- **`GET /e/:id` (gnosis.to):**
+  - The shell. The CSP is `default-src 'none'`, the one inline script and style by hash,
+    `frame-src <content origin>`, `frame-ancestors 'none'`, `form-action 'none'`, `base-uri 'none'`.
+  - Other headers: `X-Frame-Options: DENY`, `COOP: same-origin`, `Referrer-Policy: no-referrer`, `noindex`.
+  - Open Graph tags come only from opted-in preview text on a live link. Otherwise the page says
+    "Gnosis explanation · private". The page looks the same for an unknown id.
+  - The frame's sandbox is `allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox`.
+    `allow-same-origin` gives the frame its own origin, the content domain, never gnosis.to.
+  - The fragment goes to the frame by `postMessage`, to that exact origin, after the frame says it is ready.
+- **`GET /c/:id` (content origin):**
+  - The reader. The CSP is `default-src 'none'`, its script by hash, and `connect-src` only for this link's
+    metadata, blobs and report URL. It also has `frame-ancestors <shell origin>` and `form-action 'none'`.
+  - It accepts messages only from the shell's origin and its parent window.
+- **API:** `Cache-Control: no-store`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`,
+  `nosniff`, `CORP: same-origin`, and HSTS. There are no CORS headers unless the origin is in `ALLOWED_ORIGINS`. The
+  content origin serves only the read calls and reports.
+- **Logs:** only an error's name and message. No request bodies, headers, tokens or keys.
+
+## Not done yet
+
+- **The reader (PR #715):** the content page shows a placeholder after it decrypts. `src/pages.ts`
+  (`READER_TEMPLATE`) lists the steps to serve the reader template instead.
+- **The app's UI:** Share link, Shared links in Settings, Update link, and the "commits behind" prompt follow once #715
+  merges.
+- **CI:** these tests run with `npm test` in this folder. They are not wired into the app's workflow yet.
