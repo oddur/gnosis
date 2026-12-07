@@ -13,6 +13,7 @@ import { effortLabels } from '../lib/effort';
 import { ModelEffortSelect } from './ModelEffortSelect';
 import { SearchableSelect } from './SearchableSelect';
 import { SHAPE_CHOICES, type ShapeChoice } from '../lib/explanation-shape';
+import { DIAGRAM_MODES, type DiagramsMode } from '../lib/explanation-diagrams';
 
 export function ExplanationPreferencesFields({
   value,
@@ -187,6 +188,43 @@ export function ExplanationPreferencesFields({
         <small className="explanation-noise-description">
           {NOISE_LEVELS.find((level) => level.value === value.reduceNoise)?.description} Left-out changes stay in
           Changes.
+        </small>
+      </div>
+      <div className="explanation-noise-setting explanation-diagrams-setting">
+        <span id={`${id}-diagrams`} className="explanation-noise-label">
+          Diagrams
+        </span>
+        <div className="explanation-noise-switch" role="radiogroup" aria-labelledby={`${id}-diagrams`}>
+          {DIAGRAM_MODES.map((mode) => {
+            const current = value.diagrams ?? 'automatic';
+            const choose = (next: DiagramsMode) => onChange({ ...value, diagrams: next === 'automatic' ? undefined : next });
+            return (
+              <button
+                type="button"
+                role="radio"
+                key={mode.value}
+                aria-checked={current === mode.value}
+                tabIndex={current === mode.value ? 0 : -1}
+                data-level={mode.value}
+                onClick={() => choose(mode.value)}
+                onKeyDown={(event) => {
+                  const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+                  if (!step) return;
+                  event.preventDefault();
+                  const index = DIAGRAM_MODES.findIndex((m) => m.value === current);
+                  const next = DIAGRAM_MODES[(index + step + DIAGRAM_MODES.length) % DIAGRAM_MODES.length];
+                  choose(next.value);
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=radio]')[DIAGRAM_MODES.indexOf(next)]?.focus();
+                }}
+              >
+                {mode.label}
+              </button>
+            );
+          })}
+        </div>
+        <small className="explanation-noise-description">
+          {DIAGRAM_MODES.find((mode) => mode.value === (value.diagrams ?? 'automatic'))?.description}
+          {value.diagrams !== 'off' && ' Each diagram uses a few model calls, within your usage limits.'}
         </small>
       </div>
       {focusedSections && (

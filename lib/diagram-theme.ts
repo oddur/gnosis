@@ -179,10 +179,11 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `.cluster-label .nodeLabel,.cluster-label span{color:${tokens.mutedForeground};font-size:12px;font-weight:600;letter-spacing:.01em;}`,
     `.cluster rect{rx:8px;ry:8px;}`,
     `.node rect{rx:6px;ry:6px;}`,
-    `.messageText{font-size:13px;}`,
-    `.noteText{font-size:12px;}`,
-    `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px;font-weight:600;}`,
-    `text.actor>tspan{font-size:13px;font-weight:600;}`,
+    // Mermaid writes sequence text sizes inline; these win so a sequence reads at the flowchart's scale.
+    `.messageText{font-size:13px !important;}`,
+    `.noteText,.noteText>tspan{font-size:12px !important;color:${tokens.mutedForeground};}`,
+    `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px !important;font-weight:600;}`,
+    `text.actor,text.actor>tspan{font-size:13px !important;font-weight:600;}`,
   ].join('\n');
 }
 
@@ -215,9 +216,13 @@ export function mermaidConfig(tokens: DiagramTokens, dark: boolean) {
       noteMargin: 8,
       diagramMarginX: 12,
       diagramMarginY: 12,
-      width: 132,
-      height: 44,
-      wrap: true,
+      width: 140,
+      height: 40,
+      wrap: false,
+      messageFontSize: 13,
+      noteFontSize: 12,
+      actorFontSize: 13,
+      actorFontWeight: 600,
     },
   };
 }
@@ -227,6 +232,8 @@ export function looksLikeIdentifier(text: string): boolean {
   const value = text.trim();
   if (!/^[A-Za-z_$][\w$]*(?:(?:\.|::|#|\/)[A-Za-z_$][\w$]*)*(?:\(\))?$/.test(value)) return false;
   return (
+    // A lowercase single word names a function or module; plain words in a diagram are capitalized.
+    /^[a-z_$][\w$]*$/.test(value) ||
     /\(\)$/.test(value) ||
     /[.#:/_]/.test(value) ||
     /[a-z][A-Z]/.test(value) ||

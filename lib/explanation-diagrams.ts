@@ -351,7 +351,7 @@ export function draftDiagram(
 /** A place's planned diagrams that can still be drawn: not drawn yet, not dropped, with the code to draw from. */
 export function drawableIntents(plan: DiagramPlan | undefined, drawn: readonly { id: string }[]): DiagramIntent[] {
   if (!plan?.context) return [];
-  const dropped = new Set(plan.dropped ?? []);
+  const dropped = new Set([...(plan.dropped ?? []), ...(plan.drawing ?? [])]);
   const done = new Set(drawn.map((d) => d.id));
   return (Array.isArray(plan.intents) ? plan.intents : [])
     .map((intent, index) => normalizeDiagramIntent(intent, `planned-${index + 1}`))

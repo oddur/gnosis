@@ -1,4 +1,4 @@
-import { SvgIllustration } from './SvgIllustration';
+import { DiagramStack } from './ExplanationDiagrams';
 import { MechanismDiagram } from './MechanismDiagram';
 import { isMarkdownFile } from '../lib/markdown-review';
 import { useSessionScroll, useSessionDraft } from '../lib/session-drafts';
@@ -50,8 +50,9 @@ import { FileTypeIcon } from './FileTypeIcon';
 import { OPEN_FILE_LIST_LIMIT, commonDirectory, fileListSummary, pathUnder } from '@/lib/file-list-summary';
 import { FilePathLink } from '@/components/FilePathLink';
 import { Markdown } from '@/components/Markdown';
-import { MermaidDiagram } from '@/components/MermaidDiagram';
 import { D2Diagram } from '@/components/D2Diagram';
+import { readExplanationDiagrams, orderDiagrams, type DiagramLink } from '@/lib/explanation-diagrams';
+import { singleSection } from '@/lib/explanation-shape';
 import { CODE_THEMES, slideTypeConfig, safeConfigLookup } from '@/lib/constants';
 import {
   buildAgentPrompt,
@@ -784,6 +785,43 @@ function SlideViewContent({
       ),
     [slide.svgIllustration, slide.mechanism, slide.d2Diagram, slide.diffHunks, excerptScope]
   );
+  // The section's diagrams (lib/explanation-diagrams.ts): its own, or one mapped from an older saved diagram. A
+  // single-section explanation has no overview, so the overview's diagrams join its stack, architecture first.
+  const sectionDiagrams = useMemo(() => {
+    const own = readExplanationDiagrams(slide);
+    const overview = review && singleSection(review) ? readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }) : [];
+    return orderDiagrams([...overview, ...own]).slice(0, 3);
+  }, [slide, review]);
+  const showDiagramCode = useCallback(
+    (link: DiagramLink) => handleCheckClick({ filePath: link.filePath, startLine: link.startLine, text: '' }),
+    [handleCheckClick]
+  );
+  const canShowDiagramCode = useCallback(
+    (link: DiagramLink) => isAnchorable({ filePath: link.filePath, startLine: link.startLine, text: '' }, anchorable),
+    [anchorable]
+  );
+  const openDiagramInChanges = useMemo(
+    () =>
+      onOpenChangesFile
+        ? (link: DiagramLink) => {
+            const { member, path } = review ? sourceForPath(review, link.filePath) : { member: undefined, path: link.filePath };
+            onOpenChangesFile({ url: member?.url ?? prUrl, headSha: member?.headSha ?? review?.headSha, path, line: link.startLine, side: 'after' });
+          }
+        : undefined,
+    [onOpenChangesFile, review, prUrl]
+  );
+  const diagramStack = (sectionDiagrams.length > 0 || !!slide.diagramPlan) && (
+    <DiagramStack
+      placeId={slide.id}
+      diagrams={sectionDiagrams}
+      plan={slide.diagramPlan}
+      reviewId={review?.draft ? undefined : review?.reviewId}
+      variant="section"
+      canShowCode={canShowDiagramCode}
+      onShowCode={showDiagramCode}
+      onOpenInChanges={openDiagramInChanges}
+    />
+  );
   const renderExcerpt = useCallback(
     (body: string) => (
       <ExplanationExcerpt
@@ -834,18 +872,11 @@ function SlideViewContent({
         </ExcerptContext.Provider>
       </TermSectionContext.Provider>
 
-      {(slide.svgIllustration || slide.mechanism || slide.d2Diagram?.source || slide.mermaidDiagram) && (
+      {/* Saved D2 diagrams and mechanisms keep their place in the prose. Mermaid and SVG diagrams sit above the code
+          (DiagramStack), or here when the section has no code column. */}
+      {!slide.svgIllustration && (slide.mechanism || slide.d2Diagram?.source) && (
         <DeferredDiagram enabled={presentation === 'narrative'}>
-          {diagrams.svgIllustration ? (
-            <SvgIllustration
-              key={slide.id}
-              illustration={diagrams.svgIllustration}
-              expanded={diagramOpen}
-              onExpandedChange={setDiagramOpen}
-              canShowCode={(source) => isAnchorable({ ...source, text: '' }, anchorable)}
-              onShowCode={(source) => handleCheckClick({ ...source, text: '' })}
-            />
-          ) : diagrams.mechanism ? (
+          {diagrams.mechanism ? (
             <MechanismDiagram
               key={slide.id}
               scene={diagrams.mechanism}
@@ -854,28 +885,22 @@ function SlideViewContent({
               canShowCode={(source) => isAnchorable({ ...source, text: '' }, anchorable)}
               onShowCode={(source) => handleCheckClick({ ...source, text: '' })}
             />
-          ) : diagrams.d2Diagram?.source ? (
-            <D2Diagram
-              key={slide.id}
-              diagram={diagrams.d2Diagram}
-              title={slide.title}
-              expanded={diagramOpen}
-              onExpandedChange={setDiagramOpen}
-              canShowCode={(source) => isAnchorable({ ...source, text: '' }, anchorable)}
-              onShowCode={(source) => handleCheckClick({ ...source, text: '' })}
-            />
           ) : (
-            slide.mermaidDiagram && (
-              <MermaidDiagram
-                chart={slide.mermaidDiagram}
+            diagrams.d2Diagram?.source && (
+              <D2Diagram
+                key={slide.id}
+                diagram={diagrams.d2Diagram}
                 title={slide.title}
                 expanded={diagramOpen}
                 onExpandedChange={setDiagramOpen}
+                canShowCode={(source) => isAnchorable({ ...source, text: '' }, anchorable)}
+                onShowCode={(source) => handleCheckClick({ ...source, text: '' })}
               />
             )
           )}
         </DeferredDiagram>
       )}
+      {presentation === 'narrative' && !slide.diffHunks.length && !slide.shownIn?.length && diagramStack}
 
       {onExplore &&
         !slide.mechanism &&
@@ -1074,6 +1099,7 @@ function SlideViewContent({
         />
       )}
       <DiffSymbolLinks containerRef={rightPanelRef} />
+      {diagramStack}
       {showDiffControls && (
         <div className="flex items-center justify-end">
           <div className="flex items-center gap-3 flex-wrap">

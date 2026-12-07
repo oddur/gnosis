@@ -7155,3 +7155,72 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .session-snooze-menu [role=menuitem]+[role=menuitem] { border-top:0; }
 .session-snooze-when { color:var(--muted-foreground); font-size:var(--type-caption); font-variant-numeric:tabular-nums; }
 .session-snooze-separator { height:1px; margin:4px 0; background:var(--border); }
+
+/* Explanation diagrams (components/ExplanationDiagrams.tsx, docs/diagrams.md): a stack at the top of a section's code
+   column, or full width under the overview's summary. Calm cards on the reading surface; the diagram's own colours
+   come from the same tokens (lib/diagram-theme.ts). */
+.explanation-diagrams { display:flex;flex-direction:column;gap:10px;min-width:0; }
+.review-code > .explanation-diagrams { margin-bottom:8px; }
+.explanation-diagrams-header { display:flex;align-items:center;min-height:24px; }
+.explanation-diagrams-toggle { display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;padding:2px 6px 2px 2px;border-radius:var(--radius-sm);color:var(--muted-foreground);font-size:var(--type-caption);font-weight:600;letter-spacing:.01em; }
+.explanation-diagrams-toggle:hover { color:var(--foreground); }
+.explanation-diagrams-toggle:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.explanation-diagrams-chevron { flex:none;transition:rotate 160ms cubic-bezier(.2,.8,.2,1); }
+.explanation-diagrams[data-collapsed] .explanation-diagrams-chevron { rotate:-90deg; }
+.explanation-diagrams-count { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400; }
+.explanation-diagrams-notice { margin:0;color:var(--muted-foreground);font-size:var(--type-caption);line-height:1.5; }
+.explanation-diagrams-list { display:flex;flex-direction:column;gap:12px;min-width:0; }
+.explanation-diagrams[data-variant='overview'] .explanation-diagrams-list { gap:16px; }
+.explanation-diagram-card { display:flex;flex-direction:column;min-width:0;margin:0;border:1px solid var(--border);border-radius:var(--radius-card, 10.4px);background:var(--card);overflow:clip; }
+.explanation-diagram-head { display:flex;align-items:baseline;gap:8px;min-width:0;padding:12px 12px 0 16px; }
+.explanation-diagram-title { margin:0;min-width:0;font-size:var(--type-body);line-height:1.35;font-weight:600;letter-spacing:-.005em;color:var(--foreground);text-wrap:balance; }
+.explanation-diagram-kind { flex:none;color:var(--muted-foreground);font-size:var(--type-caption); }
+.explanation-diagram-expand { margin:-6px 0 -6px auto;align-self:center;color:var(--muted-foreground); }
+.explanation-diagram-takeaway { margin:4px 0 0;padding:0 16px;max-width:72ch;color:var(--muted-foreground);font-size:var(--type-control);line-height:1.55;text-wrap:pretty; }
+.explanation-diagram-art { min-width:0;padding:14px 16px 12px;overflow-x:auto;overscroll-behavior-x:contain; }
+.explanation-diagram-svg-host > svg { display:block;max-width:100%;height:auto;margin-inline:auto; }
+.explanation-diagram-svg-host code { padding:0;border:0;background:none; }
+.explanation-diagram-svg-host text.dg-ident-text,.explanation-diagram-svg-host text.dg-ident-text > tspan { font-family:var(--font-mono) !important;font-weight:500 !important; }
+.explanation-diagram-svg { padding-top:6px; }
+/* The card owns the title and takeaway: the player keeps only its controls and stage. */
+.explanation-diagram-svg > .mechanism-diagram { border-block:0;padding-block:0; }
+.explanation-diagram-card:has(> .explanation-diagram-svg) { position:relative; }
+.explanation-diagram-card:has(> .explanation-diagram-svg) > .explanation-diagram-head { padding-right:52px; }
+.explanation-diagram-svg .mechanism-intro { position:absolute;top:6px;right:8px; }
+.explanation-diagram-svg .mechanism-intro > p { display:none; }
+.explanation-diagram-error { margin:0;color:var(--muted-foreground);font-size:var(--type-control); }
+.explanation-diagram-reserve { display:grid;place-items:center;min-height:220px;margin:14px 16px 16px;border-radius:var(--radius-md);background:var(--secondary);color:var(--muted-foreground);font-size:var(--type-caption); }
+.explanation-diagram-reserve[data-short] { min-height:120px;margin:0; }
+.explanation-diagram-offer { flex-direction:row;align-items:center;gap:16px;padding-bottom:12px;padding-right:12px; }
+.explanation-diagram-offer-text { flex:1;min-width:0; }
+.explanation-diagram-text { border-top:1px solid var(--border);padding:6px 16px;font-size:var(--type-caption); }
+.explanation-diagram-text > summary { width:fit-content;cursor:pointer;color:var(--muted-foreground);border-radius:var(--radius-sm); }
+.explanation-diagram-text > summary:hover { color:var(--foreground); }
+.explanation-diagram-text > summary:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+.explanation-diagram-text > pre { margin:6px 0 4px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:var(--font-sans);font-size:var(--type-caption);line-height:1.6;color:var(--muted-foreground); }
+/* Linked nodes open their code; hovering or focusing a node lights its edges. */
+.explanation-diagram-mermaid .dg-linked { cursor:pointer; }
+.explanation-diagram-mermaid .dg-linked:focus { outline:none; }
+.explanation-diagram-mermaid .dg-linked:focus-visible { outline:2px solid var(--ring);outline-offset:3px;border-radius:6px; }
+.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:opacity 140ms ease, stroke-width 140ms ease; }
+.explanation-diagram-mermaid svg[data-hover] :is(.flowchart-link, path[data-id]):not(.dg-hot) { opacity:.22; }
+.explanation-diagram-mermaid svg[data-hover] .edgeLabel { opacity:.35; }
+.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]).dg-hot { stroke:var(--ring) !important;stroke-width:2px !important; }
+.explanation-diagram-mermaid g.node.dg-hot :is(rect, polygon, circle, ellipse, path).label-container { stroke:var(--ring); }
+@media (prefers-reduced-motion: reduce) {
+  .explanation-diagrams-chevron,.explanation-diagram-mermaid :is(.flowchart-link, path[data-id]) { transition:none; }
+}
+@media (forced-colors: active) {
+  .explanation-diagram-mermaid :is(.flowchart-link, path[data-id]).dg-hot { stroke:Highlight !important; }
+}
+/* The overview: under the summary, full width beside the outline's column; in one column, before the reading list. */
+.explanation-overview-diagrams { min-width:0;margin-top:24px; }
+.explanation-introduction[data-has-outline] > .explanation-introduction-text { grid-column:1;grid-row:1; }
+.explanation-introduction[data-has-outline] > .explanation-overview-aside { grid-column:2;grid-row:1; }
+.explanation-introduction[data-has-outline] > .explanation-overview-diagrams { grid-column:1 / -1;grid-row:2;margin-top:8px; }
+@container explanation-reader (max-width:850px) {
+  .explanation-introduction[data-has-outline]:not(.workbench-stage *) > * { grid-column:auto;grid-row:auto; }
+}
+@container explanation-reader (max-width:798px) {
+  .explanation-introduction[data-has-outline]:is(.workbench-stage *) > * { grid-column:auto;grid-row:auto; }
+}

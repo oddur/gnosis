@@ -50,6 +50,7 @@ import { parsePauseRequest, pauseUntil } from '../../lib/notification-settings';
 import type { Preferences, ReviewGuide, ReviewHistoryEntry } from '../../lib/types';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_FAST_CLAUDE_MODEL } from '../../lib/models';
 import { review as example, slide, explainer } from './explainer';
+import { withDiagramFixtures } from './explanation-diagrams';
 // What the review is on, for the tree-symbols suite's reports on a timeout.
 (window as unknown as { __review: unknown }).__review = {
   target: () => peekReviewTarget(),
@@ -215,6 +216,8 @@ if (new URLSearchParams(location.search).has('excerpts')) {
     ].join('\n\n'),
   };
 }
+// Explanation diagrams (tests/explanation-diagrams-browser.ts), with `?explanation-diagrams`.
+if (new URLSearchParams(location.search).has('explanation-diagrams')) Object.assign(review, withDiagramFixtures(review, prefix));
 if (new URLSearchParams(location.search).has('markdown-explanation')) {
   const path = prefix + 'docs/retry.md';
   review.changedFiles = [{ filename: path, status: 'modified', additions: 2, deletions: 2 }];

@@ -1,0 +1,454 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { ChevronDown, Maximize2 } from 'lucide-react';
+import { Button } from './ui/button';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import { DiagramViewport } from './DiagramViewport';
+import { SvgIllustration } from './SvgIllustration';
+import { LoadingIndicator } from './LoadingState';
+import { renderDiagramMermaid } from '../lib/mermaid';
+import { looksLikeIdentifier } from '../lib/diagram-theme';
+import { outlineFlowchart, outlineSequence } from '../lib/mermaid-diagram';
+import {
+  diagramTextAlternative,
+  drawableIntents,
+  orderDiagrams,
+  type DiagramIntent,
+  type DiagramKind,
+  type DiagramLink,
+  type ExplanationDiagram,
+} from '../lib/explanation-diagrams';
+import { registerSettled } from '../lib/test-settled';
+import type { DiagramPlan } from '../lib/types';
+
+/**
+ * Explanation diagrams in the reader (docs/diagrams.md): a stack above a section's code, or full width under the
+ * overview. Each diagram has its title and takeaway, a text version, an expanded view, and click-to-code on linked
+ * nodes. While a diagram is drawn, a placeholder holds its height; a dropped one leaves no slot.
+ */
+
+/** The smallest scale a diagram is shown at inline; labels stay at least 85% of their 14px. */
+const READABLE_SCALE = 0.85;
+
+const KIND_LABEL: Record<DiagramKind, string> = { architecture: 'Architecture', sequence: 'Sequence', illustration: 'Illustration' };
+const DRAWING_LABEL: Record<DiagramKind, string> = {
+  architecture: 'Drawing architecture diagram…',
+  sequence: 'Drawing sequence diagram…',
+  illustration: 'Drawing illustration…',
+};
+
+// ── Collapse, remembered app-wide ─────────────────────────────────────────────────────────────────────────────────
+
+const COLLAPSED_KEY = 'gnosis-explanation-diagrams-collapsed';
+const collapseListeners = new Set<() => void>();
+const readCollapsed = () => {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+function setCollapsed(next: boolean) {
+  try {
+    if (next) localStorage.setItem(COLLAPSED_KEY, '1');
+    else localStorage.removeItem(COLLAPSED_KEY);
+  } catch {
+    // Storage unavailable: the choice lasts for this session's stacks only.
+  }
+  for (const listener of collapseListeners) listener();
+}
+function subscribeCollapsed(listener: () => void) {
+  collapseListeners.add(listener);
+  const storage = (event: StorageEvent) => event.key === COLLAPSED_KEY && listener();
+  window.addEventListener('storage', storage);
+  return () => {
+    collapseListeners.delete(listener);
+    window.removeEventListener('storage', storage);
+  };
+}
+/** Whether diagram stacks are collapsed: one choice for every stack, kept across sessions. */
+export const useDiagramsCollapsed = () => useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
+
+// ── Theme ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+function useDarkTheme() {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'));
+  useEffect(() => {
+    const observer = new MutationObserver(() => setDark(document.documentElement.classList.contains('dark')));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+  return dark;
+}
+
+// For the browser checks: every Mermaid diagram on the page has rendered for the current theme.
+const rendering = new Set<string>();
+let settledRegistered = false;
+function trackRendering(id: string, busy: boolean) {
+  if (busy) rendering.add(id);
+  else rendering.delete(id);
+  if (!settledRegistered) {
+    settledRegistered = true;
+    registerSettled('explanation-diagrams', () => (rendering.size ? `${rendering.size} diagrams are rendering` : true));
+  }
+}
+
+// ── The stack ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface DiagramStackProps {
+  /** "overview", or the section's slide id: where a Draw saves its diagram. */
+  placeId: string;
+  diagrams: readonly ExplanationDiagram[];
+  plan?: DiagramPlan;
+  /** The saved explanation, for Draw. Unset while generating. */
+  reviewId?: string;
+  variant: 'section' | 'overview';
+  /** Whether a link lands in this place's code. */
+  canShowCode?: (link: DiagramLink) => boolean;
+  /** Scrolls this place's code to a link. */
+  onShowCode?: (link: DiagramLink) => void;
+  /** Opens a link elsewhere in the PR in Changes. */
+  onOpenInChanges?: (link: DiagramLink) => void;
+}
+
+export function DiagramStack({ placeId, diagrams, plan, reviewId, variant, canShowCode, onShowCode, onOpenInChanges }: DiagramStackProps) {
+  const collapsed = useDiagramsCollapsed();
+  const headingId = useId();
+  const [drawing, setDrawing] = useState<Set<string>>(new Set());
+  const [notice, setNotice] = useState('');
+  const shown = useMemo(() => orderDiagrams(diagrams), [diagrams]);
+  const placeholders = useMemo(
+    () => (plan?.drawing ?? []).flatMap((id) => plan?.intents.find((intent) => intent.id === id) ?? []),
+    [plan]
+  );
+  const drawable = useMemo(() => (reviewId ? drawableIntents(plan, shown) : []), [plan, shown, reviewId]);
+  // A Draw that finished: the reader reloads the explanation, which drops the intent from the plan.
+  useEffect(() => {
+    setDrawing((current) => {
+      const next = new Set([...current].filter((id) => drawable.some((intent) => intent.id === id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [drawable]);
+  const draw = useCallback(
+    (intent: DiagramIntent) => {
+      if (!reviewId) return;
+      setNotice('');
+      setDrawing((current) => new Set(current).add(intent.id));
+      window.electronAPI.drawExplanationDiagram(reviewId, placeId, intent.id).then(
+        (result) => {
+          if (result.status !== 'ready')
+            setNotice(`“${intent.title}” was not drawn${result.reason ? `: ${result.reason}` : '.'} Details are in Activity.`);
+        },
+        (error: unknown) => {
+          setDrawing((current) => {
+            const next = new Set(current);
+            next.delete(intent.id);
+            return next;
+          });
+          setNotice(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '') : String(error));
+        }
+      );
+    },
+    [reviewId, placeId]
+  );
+  const count = shown.length + placeholders.length;
+  if (!count && !drawable.length && !notice) return null;
+  const pending = [...placeholders, ...drawable.filter((intent) => drawing.has(intent.id))];
+  const offered = drawable.filter((intent) => !drawing.has(intent.id));
+  return (
+    <section
+      className="explanation-diagrams"
+      data-variant={variant}
+      data-collapsed={collapsed || undefined}
+      aria-labelledby={headingId}
+      data-diagram-place={placeId}
+    >
+      <div className="explanation-diagrams-header">
+        <button
+          type="button"
+          className="explanation-diagrams-toggle"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed(!collapsed)}
+          title={collapsed ? 'Show diagrams' : 'Hide diagrams in every section'}
+        >
+          <ChevronDown aria-hidden="true" size={14} className="explanation-diagrams-chevron" />
+          <span id={headingId}>{count + offered.length === 1 ? 'Diagram' : 'Diagrams'}</span>
+          {collapsed && <span className="explanation-diagrams-count">{shown.map((d) => d.title).join(' · ') || `${count + offered.length}`}</span>}
+        </button>
+      </div>
+      {notice && (
+        <p className="explanation-diagrams-notice" role="status">
+          {notice}
+        </p>
+      )}
+      {!collapsed && (
+        <div className="explanation-diagrams-list">
+          {shown.map((diagram) => (
+            <DiagramCard
+              key={diagram.id}
+              diagram={diagram}
+              canShowCode={canShowCode}
+              onShowCode={onShowCode}
+              onOpenInChanges={onOpenInChanges}
+            />
+          ))}
+          {pending.map((intent) => (
+            <div
+              key={intent.id}
+              className="explanation-diagram-card explanation-diagram-placeholder"
+              data-kind={intent.kind}
+              data-diagram-id={intent.id}
+            >
+              <header className="explanation-diagram-head">
+                <h3 className="explanation-diagram-title">{intent.title}</h3>
+                <span className="explanation-diagram-kind">{KIND_LABEL[intent.kind]}</span>
+              </header>
+              <div className="explanation-diagram-reserve">
+                <LoadingIndicator>{DRAWING_LABEL[intent.kind]}</LoadingIndicator>
+              </div>
+            </div>
+          ))}
+          {offered.map((intent) => (
+            <div key={intent.id} className="explanation-diagram-card explanation-diagram-offer" data-kind={intent.kind} data-diagram-id={intent.id}>
+              <div className="explanation-diagram-offer-text">
+                <header className="explanation-diagram-head">
+                  <h3 className="explanation-diagram-title">{intent.title}</h3>
+                  <span className="explanation-diagram-kind">{KIND_LABEL[intent.kind]}</span>
+                </header>
+                <p className="explanation-diagram-takeaway">{intent.question}</p>
+              </div>
+              <Button variant="outline" size="sm" onClick={() => draw(intent)} aria-label={`Draw ${intent.title}`}>
+                Draw
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ── One diagram ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+function DiagramCard({
+  diagram,
+  canShowCode,
+  onShowCode,
+  onOpenInChanges,
+}: {
+  diagram: ExplanationDiagram;
+  canShowCode?: (link: DiagramLink) => boolean;
+  onShowCode?: (link: DiagramLink) => void;
+  onOpenInChanges?: (link: DiagramLink) => void;
+}) {
+  const textId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const text = useMemo(() => diagramTextAlternative(diagram), [diagram]);
+  // A linked node opens its code: here when the section shows it, else in Changes.
+  const activate = useMemo(() => {
+    const links = new Map((diagram.links ?? []).map((link) => [link.node, link]));
+    const act = (node: string) => {
+      const link = links.get(node);
+      if (!link) return;
+      if (canShowCode?.(link)) onShowCode?.(link);
+      else onOpenInChanges?.(link);
+    };
+    const reachable = new Set(
+      [...links.values()].filter((link) => canShowCode?.(link) || !!onOpenInChanges).map((link) => link.node)
+    );
+    return { act, reachable, links };
+  }, [diagram.links, canShowCode, onShowCode, onOpenInChanges]);
+  return (
+    <figure className="explanation-diagram-card" data-kind={diagram.kind} data-diagram-id={diagram.id} aria-describedby={textId}>
+      <header className="explanation-diagram-head">
+        <h3 className="explanation-diagram-title">{diagram.title}</h3>
+        <span className="explanation-diagram-kind">{KIND_LABEL[diagram.kind]}</span>
+        {diagram.mermaid && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="explanation-diagram-expand"
+            aria-label={`Expand ${diagram.title}`}
+            title="Expand diagram"
+            aria-haspopup="dialog"
+            onClick={() => setExpanded(true)}
+          >
+            <Maximize2 aria-hidden="true" />
+          </Button>
+        )}
+      </header>
+      {diagram.takeaway && <p className="explanation-diagram-takeaway">{diagram.takeaway}</p>}
+      {diagram.mermaid ? (
+        <MermaidArt diagram={diagram} activate={activate} expanded={expanded} onExpandedChange={setExpanded} />
+      ) : diagram.svgIllustration ? (
+        <div className="explanation-diagram-art explanation-diagram-svg">
+          <SvgIllustration
+            illustration={diagram.svgIllustration}
+            canShowCode={(evidence) => !!canShowCode?.({ node: '', ...evidence })}
+            onShowCode={(evidence) => onShowCode?.({ node: '', ...evidence })}
+          />
+        </div>
+      ) : null}
+      <details className="explanation-diagram-text">
+        <summary>Text version</summary>
+        <pre id={textId}>{text}</pre>
+      </details>
+    </figure>
+  );
+}
+
+type Activation = { act: (node: string) => void; reachable: Set<string>; links: Map<string, DiagramLink> };
+
+/** A node id from Mermaid's markup: `data-id` is the id, or "flowchart-<id>-<n>" in some layouts. */
+const nodeIdOf = (element: Element) => {
+  const raw = element.getAttribute('data-id') ?? element.id;
+  return /^(?:.*-)?flowchart-(.+)-\d+$/.exec(raw)?.[1] ?? raw;
+};
+
+function MermaidArt({
+  diagram,
+  activate,
+  expanded,
+  onExpandedChange,
+}: {
+  diagram: ExplanationDiagram;
+  activate: Activation;
+  expanded: boolean;
+  onExpandedChange: (open: boolean) => void;
+}) {
+  const dark = useDarkTheme();
+  const host = useRef<HTMLDivElement>(null);
+  const kind = diagram.kind === 'sequence' ? 'sequence' : 'architecture';
+  const source = diagram.mermaid ?? '';
+  const [result, setResult] = useState<{ key: string; svg?: string; failed?: boolean }>();
+  const key = `${dark ? 'dark' : 'light'}\u0000${source}`;
+  const current = result?.key === key ? result : undefined;
+  const trackId = useId();
+  // Rendered again whenever the theme switches: Mermaid bakes its colours into the SVG.
+  useEffect(() => {
+    let cancelled = false;
+    trackRendering(trackId, true);
+    void renderDiagramMermaid(source, dark, kind).then(
+      (svg) => {
+        if (!cancelled) setResult({ key, svg });
+      },
+      () => {
+        if (!cancelled) setResult({ key, failed: true });
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+  useEffect(() => {
+    if (current) trackRendering(trackId, false);
+  }, [current, trackId]);
+  useEffect(() => () => trackRendering(trackId, false), [trackId]);
+  // Linked nodes and participants become keyboard-reachable buttons; hovering a node lights its edges.
+  useEffect(() => {
+    const svg = host.current?.querySelector('svg');
+    if (!svg || !current?.svg) return;
+    // Fit the column, but never below a readable scale: a wider diagram scrolls sideways in its card.
+    const width = Number(svg.getAttribute('viewBox')?.split(/[\s,]+/)[2]);
+    if (width > 0) {
+      svg.style.width = `${Math.ceil(width)}px`;
+      svg.style.minWidth = `${Math.ceil(width * READABLE_SCALE)}px`;
+    }
+    // Participants named by an identifier read in the code font, as flowchart nodes do (lib/diagram-theme.ts).
+    if (kind === 'sequence')
+      for (const text of svg.querySelectorAll<SVGTextElement>('text.actor'))
+        if (looksLikeIdentifier(text.textContent ?? '')) text.classList.add('dg-ident-text');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', diagram.title);
+    svg.removeAttribute('aria-roledescription');
+    const cleanups: (() => void)[] = [];
+    const outline = kind === 'architecture' ? outlineFlowchart(source) : outlineSequence(source);
+    const edges = outline.kind === 'architecture' ? outline.edges : [];
+    const names = new Map(
+      (outline.kind === 'architecture' ? outline.nodes : outline.participants).map((n) => [n.id, n.label.replace(/\n/g, ', ')])
+    );
+    const edgeElements = [...svg.querySelectorAll<SVGElement>('path[data-id], .flowchart-link')];
+    const edgeEnds = (element: Element) => {
+      const id = element.getAttribute('data-id') ?? element.id;
+      const edge = edges.find((e) => id === `L_${e.from}_${e.to}` || id.startsWith(`L_${e.from}_${e.to}_`) || id.endsWith(`L-${e.from}-${e.to}-0`));
+      return edge && [edge.from, edge.to];
+    };
+    const targets =
+      kind === 'architecture'
+        ? [...svg.querySelectorAll<SVGGElement>('g.node')].map((element) => ({ element, node: nodeIdOf(element) }))
+        : [...svg.querySelectorAll<SVGElement>('rect.actor[name], g[name]')].map((element) => ({
+            element: (element.tagName.toLowerCase() === 'rect' ? element.parentElement : element) as unknown as SVGElement,
+            node: element.getAttribute('name') ?? '',
+          }));
+    const seen = new Set<Element>();
+    for (const { element, node } of targets) {
+      if (!element || seen.has(element)) continue;
+      seen.add(element);
+      element.dataset.node = node;
+      if (kind === 'architecture') {
+        const enter = () => {
+          svg.dataset.hover = node;
+          for (const edge of edgeElements) {
+            const ends = edgeEnds(edge);
+            edge.classList.toggle('dg-hot', !!ends?.includes(node));
+          }
+          element.classList.add('dg-hot');
+        };
+        const leave = () => {
+          delete svg.dataset.hover;
+          for (const edge of edgeElements) edge.classList.remove('dg-hot');
+          element.classList.remove('dg-hot');
+        };
+        element.addEventListener('pointerenter', enter);
+        element.addEventListener('pointerleave', leave);
+        element.addEventListener('focus', enter);
+        element.addEventListener('blur', leave);
+        cleanups.push(() => {
+          element.removeEventListener('pointerenter', enter);
+          element.removeEventListener('pointerleave', leave);
+          element.removeEventListener('focus', enter);
+          element.removeEventListener('blur', leave);
+        });
+      }
+      if (!activate.reachable.has(node)) continue;
+      const link = activate.links.get(node)!;
+      element.classList.add('dg-linked');
+      element.setAttribute('tabindex', '0');
+      element.setAttribute('role', 'button');
+      element.setAttribute('aria-label', `${names.get(node) ?? node}: open ${link.filePath.split('/').pop()} line ${link.startLine}`);
+      const click = () => activate.act(node);
+      const key = (event: KeyboardEvent) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        activate.act(node);
+      };
+      element.addEventListener('click', click);
+      element.addEventListener('keydown', key);
+      cleanups.push(() => {
+        element.removeEventListener('click', click);
+        element.removeEventListener('keydown', key);
+      });
+    }
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [current?.svg, activate, kind, source, diagram.title]);
+  return (
+    <>
+      <div className="explanation-diagram-art explanation-diagram-mermaid" data-theme={dark ? 'dark' : 'light'} data-rendered={current?.svg ? (dark ? 'dark' : 'light') : undefined}>
+        {current?.svg ? (
+          <div ref={host} className="explanation-diagram-svg-host" dangerouslySetInnerHTML={{ __html: current.svg }} />
+        ) : current?.failed ? (
+          <p className="explanation-diagram-error">This diagram could not be drawn. Its text version is below.</p>
+        ) : (
+          <div className="explanation-diagram-reserve" data-short="">
+            <LoadingIndicator announce={false}>Rendering diagram…</LoadingIndicator>
+          </div>
+        )}
+      </div>
+      <Dialog open={expanded} onOpenChange={onExpandedChange}>
+        <DialogContent className="mermaid-dialog" aria-describedby={undefined}>
+          <DialogTitle className="mermaid-dialog-title">{diagram.title}</DialogTitle>
+          {expanded && current?.svg && <DiagramViewport svg={current.svg} />}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
