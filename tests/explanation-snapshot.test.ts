@@ -8,6 +8,7 @@ import {
   exportPrivacyWarnings,
   formatReaderFragment,
   parseReaderFragment,
+  sectionCloser,
   snapshotBytes,
   validateExplanationSnapshot,
   type ExplanationSnapshot,
@@ -28,6 +29,7 @@ import { explanationExportHtml, inlineScripts, readerTemplate, scriptJson, SNAPS
 import { SVG_ILLUSTRATION_SCRIPT } from '../lib/svg-illustration-document';
 import { createSnapshotSanitizer } from '../lib/snapshot-sanitize';
 import { showHiddenCharacters } from '../lib/visible-characters';
+import { capOpenPoint, MAX_OPEN_POINT_LENGTH } from '../lib/open-points';
 import { groupSlideHunks } from '../lib/slide-file-groups';
 import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
@@ -551,7 +553,7 @@ void test('an export keeps finding references as GitHub links into the PR reposi
   const fake = fakeRenderers();
   const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, fake.renderers);
   const link = `[run.ts:4](https://github.com/klang/engine/blob/${sha}/src/run.ts#L4-L6)`;
-  assert.equal(snapshot.overview?.summary, `Bounded work ${link}. Retries are shared retry.ts:2.`);
+  assert.equal(snapshot.overview?.summary, `Bounded work ${link}. Retries are shared \`retry.ts:2\`.`);
   assert.equal(snapshot.sections[1].narrative, `The scheduler has one caller ${link}. Pressing is gone.`);
   assert.deepEqual(snapshot.openPoints, ['Does any caller rely on the old limit?']);
   // Another repository is never named by a link; app-only chip links never reach an export.
@@ -560,4 +562,30 @@ void test('an export keeps finding references as GitHub links into the PR reposi
   const valid = validateExplanationSnapshot(snapshot);
   assert.deepEqual(valid.ok ? valid.snapshot.openPoints : valid.error, ['Does any caller rely on the old limit?']);
   assert.equal(validateExplanationSnapshot({ ...snapshot, openPoints: Array.from({ length: 7 }, () => 'q?') }).ok, false);
+});
+
+void test('open points in an export: transformed, then cut like the tab, and closing a lone section', async () => {
+  const review = exportFixtureReview();
+  const long = `Does \u202e this hold ${'x'.repeat(700)}?`;
+  review.openPoints = [long, 'Short?'];
+  review.findings = [
+    { id: 'F1', kind: 'author-claim', claim: 'The description says it is faster.', citations: [] },
+    { id: 'F2', kind: 'fact', claim: 'c', citations: [{ repo: 'klang/other', path: 'a_b_.ts', rev: 'c'.repeat(40), startLine: 1, endLine: 1 }] },
+  ];
+  review.slides[1].narrative = 'The description says it is faster [F1]. Shared [F2].';
+  const fake = fakeRenderers();
+  const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, fake.renderers);
+  const points = snapshot.openPoints ?? [];
+  assert.equal(points.length, 2);
+  // The hidden character shows as a marker first; then the point is cut to the shared length with an ellipsis.
+  assert.equal(points[0].length, MAX_OPEN_POINT_LENGTH);
+  assert.ok(points[0].endsWith('…') && !points[0].includes('\u202e'));
+  assert.equal(points[0], capOpenPoint(showHiddenCharacters(long)));
+  assert.ok(validateExplanationSnapshot(snapshot).ok);
+  // A citation without a link is a code span, so `_` cannot become emphasis; one without a citation has no label.
+  assert.equal(snapshot.sections[1].narrative, 'The description says it is faster. Shared `a_b_.ts:1`.');
+  // With no overview, the first section closes with the note and the open points, as the tab does.
+  assert.deepEqual(sectionCloser({ verification: 'Read head.', openPoints: ['Q?'] }, 0), { note: 'Read head.', openPoints: ['Q?'] });
+  assert.deepEqual(sectionCloser({ verification: 'Read head.', openPoints: ['Q?'] }, 1), {});
+  assert.deepEqual(sectionCloser({ overview: { summary: 's', diagrams: [] }, verification: 'Read head.', openPoints: ['Q?'] }, 0), {});
 });

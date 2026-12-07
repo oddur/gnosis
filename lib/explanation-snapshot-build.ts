@@ -21,6 +21,7 @@ import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
 import { readVerification, verificationNote } from './explanation-verification';
 import { exportFindingMarkdown } from './finding-chips';
+import { capOpenPoint } from './open-points';
 import { showHiddenCharacters } from './visible-characters';
 import {
   SNAPSHOT_FORMAT,
@@ -389,10 +390,11 @@ export async function buildExplanationSnapshot(
   // Built from saved facts by code, as the tab builds it; a malformed saved note reads as none.
   const verification = readVerification(review.verification);
   // Research's open points, as the tab shows them: questions, never facts.
+  // Transformed first, then cut to the shared length, so it always validates.
   const openPoints = (Array.isArray(review.openPoints) ? review.openPoints : [])
-    .filter((point): point is string => typeof point === 'string' && !!point.trim() && point.length <= 600)
+    .filter((point): point is string => typeof point === 'string' && !!point.trim())
     .slice(0, 6)
-    .map((point) => showHiddenCharacters(withoutCodeBlocks(point, code)));
+    .map((point) => capOpenPoint(showHiddenCharacters(withoutCodeBlocks(point, code))));
   return {
     format: SNAPSHOT_FORMAT,
     version: SNAPSHOT_VERSION,

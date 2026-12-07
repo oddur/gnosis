@@ -484,3 +484,13 @@ void test('a run of references after the punctuation stays with the sentence bef
   assert.equal(result.text, 'The TTL is five minutes. It is cached.');
   assert.deepEqual(checkGrounding('The description says it fixes stale prices. [F1] [F2]', material), []);
 });
+
+void test('open points are cut to the length the export uses', () => {
+  const claim = `Does any caller rely on it ${'y'.repeat(700)}?`;
+  const [point] = openPoints(
+    [{ id: 'F1', topicId: 'slide-1', claim, kind: 'open-question', citations: [], checked: '' }],
+    { diff: [DIFF] }
+  );
+  assert.equal(point.length, 600);
+  assert.ok(point.endsWith('…'));
+});

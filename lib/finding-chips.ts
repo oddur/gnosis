@@ -42,8 +42,9 @@ export function findingChipLabel(finding: SavedFinding): string {
 export function findingMarkdown(
   markdown: string,
   findings: readonly SavedFinding[] | undefined,
-  /** Where a chip links: the reader's chip href by default; an export links the GitHub lines, or shows plain text. */
-  href: (finding: SavedFinding) => string | undefined = (finding) => `${FINDING_HREF_PREFIX}${finding.id}`
+  /** A chip's Markdown: the reader's chip link by default; an export's own (lib/finding-chips.ts). Undefined drops it. */
+  render: (finding: SavedFinding, label: string) => string | undefined = (finding, label) =>
+    `[${label.replace(/[[\]\\]/g, '\\$&')}](${FINDING_HREF_PREFIX}${finding.id})`
 ): string {
   if (!findings?.length || !/\[F\d/.test(markdown)) return markdown;
   const byId = new Map(findings.map((finding) => [finding.id, finding]));
@@ -56,10 +57,8 @@ export function findingMarkdown(
         const chips = ids.flatMap((id) => {
           const finding = byId.get(id);
           // The label is a file name and a number: brackets and backslashes cannot occur, but are escaped anyway.
-          if (!finding) return [];
-          const label = findingChipLabel(finding).replace(/[[\]\\]/g, '\\$&');
-          const link = href(finding);
-          return [link ? `[${label}](${link})` : label];
+          const chip = finding && render(finding, findingChipLabel(finding));
+          return chip ? [chip] : [];
         });
         if (!chips.length) return punctuation ?? '';
         if (punctuation && endsSentence(text, at)) return ` ${chips.join(' ')}${punctuation}`;
@@ -107,10 +106,19 @@ export function explanationMarkdown(
  */
 export function exportFindingMarkdown(markdown: string, findings: unknown, repos: readonly string[]): string {
   const shown = new Set(repos.map((repo) => repo.toLowerCase()));
-  return findingMarkdown(markdown, readSavedFindings(findings), (finding) => {
+  return findingMarkdown(markdown, readSavedFindings(findings), (finding, label) => {
     const citation = finding.citations.at(0);
-    return citation && shown.has(citation.repo.toLowerCase())
-      ? citationUrl(citation, `https://github.com/${citation.repo}/`)
-      : undefined;
+    // No citation, no label: the export has no claim panel to show it in.
+    if (!citation) return undefined;
+    if (shown.has(citation.repo.toLowerCase()))
+      return `[${label.replace(/[[\]\\]/g, '\\$&')}](${citationUrl(citation, `https://github.com/${citation.repo}/`)})`;
+    return codeSpan(label);
   });
+}
+
+/** Text as an inline code span: no Markdown inside it applies. Its fence is longer than any backtick run in it. */
+export function codeSpan(text: string): string {
+  const fence = '`'.repeat(Math.max(0, ...[...text.matchAll(/`+/g)].map((run) => run[0].length)) + 1);
+  const pad = text.startsWith('`') || text.endsWith('`') ? ' ' : '';
+  return `${fence}${pad}${text}${pad}${fence}`;
 }
