@@ -83,6 +83,17 @@ The gallery images are not committed (about 7 MB). Rerun to regenerate them.
 | run1 | #703 + #704 | 62/63 | 6 | 4/5 |
 | run2 | + #707 (a refactor needs evidence in the diff) | 63/63 | 7 | 4/5 |
 
+## Prose style
+
+The grounding eval and the shape eval also print a `PROSE STYLE` block after their own report. It checks the model's text against the writing rules in `lib/prose-style.ts` (connected paragraphs, Simple English). The checker is `lib/prose-style-check.ts`, and the report is `scripts/prose-style-eval-lib.ts`. Both are pure code: the block adds no model call and no cost to either eval.
+
+- `npm run eval:grounding -- --yes` checks each case's section narrative (with its title) and, apart, its details: 5 calls, as above.
+- `npm run eval:shapes -- --yes` checks each case's overview summary from the planner: 63 calls, one per case, as above.
+
+Each text gets one line: bullet lines out of prose lines, sections that are only bullets (and how many of them are not a real list), sentences over 25 words, banned modals (should, would, may, might, could), semicolons, and "e.g.", "i.e." or "etc.". Fenced code and inline code are not read. The findings follow under the line.
+
+**The bar**, over the whole run: bullet lines under 40% of prose lines, 0 all-bullet sections that are not a list, 0 banned modals and 0 semicolons. A section that is only bullets counts as a list when it is a numbered list, or when it has three or more one-sentence items and no item continues the one before ("So…", "Then…", "This…"). Long sentences and "e.g." are reported but are not in the bar. No baseline has been run yet.
+
 ## Comparing a new run
 
 1. Run the eval on the same scenarios, with the same model.

@@ -1,3 +1,4 @@
+import { PROSE_STYLE_RULES } from '../prose-style';
 import { DIAGRAM_FAITHFUL_RULES, DIAGRAM_OMIT_RULE } from './shared';
 
 /**
@@ -53,4 +54,7 @@ Use the skeleton for the intent's need. If the picture would only be boxes and a
 - Is every text at 16 or larger, inside the viewBox, and clear of other labels and lines?
 - plan.motion says what changes between frames and why that teaches the rule, or why one still frame is enough.
 
-${DIAGRAM_FAITHFUL_RULES}`;
+${DIAGRAM_FAITHFUL_RULES}
+
+TEXT: write "title", "takeaway", "assumptions", the scenario titles and the frame captions by these rules. SVG labels stay short names.
+${PROSE_STYLE_RULES}`;

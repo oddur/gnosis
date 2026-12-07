@@ -253,5 +253,5 @@ Rules:
 - Use the same values in inputs, states, captions, and takeaway. Derived results must follow the actual code. Distinguish an assumed sample from a source-backed rule. Never invent latency numbers, tests passing, ownership guarantees, or atomicity.
 - evidence is an exact supplied source file and new-file line where available; otherwise null. Never invent line numbers. Keep important conditions and failure paths visible.
 - The initial scene plus takeaway should already help while paused. Later steps add understanding. Do not add one frame per function call.
-- Let the scene carry the concrete input cases. Keep narrative to the rationale or significance; do not repeat the scenarios and their values as a prose paragraph. Use short Markdown bullets if more than one point remains.
+- Let the scene carry the concrete input cases. Keep narrative to the rationale or significance; do not repeat the scenarios and their values as a prose paragraph. Connect what remains in a short paragraph.
 - Return d2Diagram:null when mechanism is present. Return mechanism:null when it offers no benefit. Do not repeat the same scene as an explainerIdea; expansion already provides playback and scenario exploration. Existing free-form explorations remain available when a real simulation needs arbitrary inputs beyond these source-grounded traces.`;

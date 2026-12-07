@@ -1,3 +1,5 @@
+import { PROSE_STYLE_RULES } from '../prose-style';
+
 /**
  * The diagram intent call (lib/diagram-intents.ts): once the plan exists, one focused call decides where a diagram helps
  * the reader build a mental model, as `DiagramIntent`s for the overview and each section (lib/explanation-diagrams.ts).
@@ -36,6 +38,9 @@ export const DIAGRAM_INTENT_PROMPT = `You plan the diagrams of a code review exp
 ${DIAGRAM_INTENT_DIRECTIVE}
 
 ${DIAGRAM_INTENT_EXAMPLES}
+
+TEXT: write each "question" and "takeaway" by these rules.
+${PROSE_STYLE_RULES}
 
 Return only JSON:
 {"overview": [${DIAGRAM_INTENT_SCHEMA}], "sections": [{"section": <section number from the plan>, "diagrams": [${DIAGRAM_INTENT_SCHEMA}]}]}

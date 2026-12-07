@@ -10,6 +10,7 @@ import {
   scoreGroundingProse,
   type GroundingEvalResult,
 } from './grounding-eval-lib';
+import { formatProseStyleReport, type ProseStyleItem } from './prose-style-eval-lib';
 
 /**
  * npm run eval:grounding                   Asks a section writer to explain each synthetic PR in
@@ -18,7 +19,8 @@ import {
  * npm run eval:grounding -- --yes          Runs without asking.
  * Options: --set <file>, --provider claude|codex, --model <id>, --effort <level>.
  * The score reads the writer's own text, before the grounding pass removes anything: it measures how often a writer
- * reaches for a name or value its sources do not hold. See evals/README.md.
+ * reaches for a name or value its sources do not hold. It also prints the prose-style check of each narrative and its
+ * details (scripts/prose-style-eval-lib.ts), with no extra call. See evals/README.md.
  */
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -49,11 +51,14 @@ async function main() {
   const cases = loadGroundingEvalSet(set);
   if (!(await confirm(cases.length, provider, model))) return;
   const results: GroundingEvalResult[] = [];
+  const style: ProseStyleItem[] = [];
   for (const item of cases) {
     try {
       console.log(`[eval:grounding] ${item.id}`);
       const { context } = groundingCaseContext(item);
       const slide = await generateSlide({ topicContext: context, providerName: provider, model, effort });
+      style.push({ id: item.id, text: [slide.title ? `## ${slide.title}` : '', slide.narrative].filter(Boolean).join('\n\n') });
+      if (slide.details?.trim()) style.push({ id: `${item.id} (details)`, text: slide.details });
       const prose = [slide.title ? `## ${slide.title}` : '', slide.narrative, slide.details ?? '']
         .filter(Boolean)
         .join('\n\n');
@@ -68,6 +73,7 @@ async function main() {
     }
   }
   console.log(`\n${formatGroundingReport(results)}`);
+  console.log(`\n${formatProseStyleReport(style)}`);
 }
 void main().catch((error: unknown) => {
   console.error(error);

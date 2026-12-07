@@ -1,0 +1,218 @@
+import { splitSentences } from './explanation-grounding';
+import { findFences } from './markdown-fences';
+
+/**
+ * A deterministic check of the prose style (lib/prose-style.ts) on finished Markdown, with no model. It reads only
+ * prose: fenced blocks are skipped and inline code is masked, so code never counts against the style. It reports:
+ * - the share of bullet lines among the prose lines (headings, tables and rules are not prose lines);
+ * - the sections (text between headings) that are only bullets, and whether each one is a real list;
+ * - the sentences over 25 words, with backticked spans and numbers counted as one word;
+ * - the banned modals (should, would, may, might, could), semicolons, and "e.g.", "i.e." and "etc.".
+ * The explanation evals print it (scripts/prose-style-eval-lib.ts).
+ */
+
+export const MAX_SENTENCE_WORDS = 25;
+export const BANNED_MODALS = ['should', 'would', 'may', 'might', 'could'] as const;
+
+export interface BulletOnlySection {
+  /** The section's heading; undefined for the text before the first heading. */
+  heading?: string;
+  items: number;
+  /**
+   * The section's items are a real list: a numbered list, or three or more one-sentence items where none continues
+   * the one before it ("So…", "Then…", "This…"). Otherwise it is reasoning split into bullets.
+   */
+  listLike: boolean;
+}
+
+export interface ProseStyleReport {
+  proseLines: number;
+  bulletLines: number;
+  /** bulletLines / proseLines, 0 when there is no prose. */
+  bulletShare: number;
+  /** Sections that hold at least one prose line. */
+  sections: number;
+  bulletOnlySections: BulletOnlySection[];
+  sentences: number;
+  longSentences: { sentence: string; words: number }[];
+  bannedModals: { word: string; text: string }[];
+  semicolons: string[];
+  latinAbbreviations: { word: string; text: string }[];
+}
+
+const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/;
+const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
+const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const ORDERED = /^\d/;
+const TABLE = /^\s*\|/;
+const QUOTE = /^\s*>\s?/;
+const CODE_SPAN = /(?<!\\)(`+)([\s\S]*?[^`])\1(?!`)/g;
+/** A list item that leans on the one before it: reasoning, not a list. */
+const CONTINUES =
+  /^(?:so|then|this|that|these|those|because|as a result|therefore|thus|hence|which|it|also|but|and)\b/i;
+const MODALS = new RegExp(`\\b(${BANNED_MODALS.join('|')})(?:n['’]t)?\\b`, 'gi');
+const LATIN = /(?<![\w/.])(e\.g\.?|i\.e\.?|etc\b\.?)(?![\w/])/gi;
+
+/** Prose as words: inline code, links, term markers and HTML reduced to their text, code to one word. */
+export function plainProse(text: string): string {
+  return text
+    .replace(CODE_SPAN, ' CODE ')
+    .replace(
+      /\[\[([a-z][a-z0-9-]*)(?:\|([^\]]*))?\]\]/g,
+      (_, id: string, shown?: string) => shown ?? id.replace(/-/g, ' ')
+    )
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
+    .replace(/<\/?[a-z][^>]*>/gi, ' ')
+    .replace(/&[a-z]+;|&#\d+;/gi, ' ');
+}
+
+/** A sentence's words: backticked spans and numbers count as one word each, as ASD-STE100 rule 8.6 counts them. */
+export function sentenceWords(sentence: string): number {
+  return plainProse(sentence)
+    .split(/\s+/)
+    .filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
+}
+
+interface Unit {
+  text: string;
+  kind: 'paragraph' | 'item' | 'heading' | 'table';
+}
+interface Section {
+  heading?: string;
+  proseLines: number;
+  bulletLines: number;
+  items: { text: string; ordered: boolean }[];
+}
+
+export function checkProseStyle(markdown: string): ProseStyleReport {
+  const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+  /** Fenced lines, with whether the fence sits inside a list item (indented under it). */
+  const inFence = new Map<number, boolean>();
+  for (const fence of findFences(lines))
+    for (let i = fence.start; i <= Math.min(fence.end, lines.length - 1); i++) inFence.set(i, fence.indent.length >= 2);
+
+  const units: Unit[] = [];
+  const sections: Section[] = [{ proseLines: 0, bulletLines: 0, items: [] }];
+  let section = sections[0];
+  let open: Unit | undefined;
+  /** The open unit is a list item, and the list has not ended. */
+  let inList = false;
+  let afterBlank = false;
+  const close = () => {
+    if (open) units.push(open);
+    open = undefined;
+  };
+
+  lines.forEach((raw, index) => {
+    const fenced = inFence.get(index);
+    if (fenced !== undefined) {
+      // A fence inside a list item keeps the item open: text indented after it still continues the item.
+      if (!(fenced && inList && open?.kind === 'item')) {
+        close();
+        inList = false;
+      }
+      return;
+    }
+    let line = raw;
+    while (QUOTE.test(line)) line = line.replace(QUOTE, '');
+    if (!line.trim()) {
+      if (open?.kind === 'paragraph') close();
+      afterBlank = true;
+      return;
+    }
+    const heading = HEADING.exec(line);
+    if (heading) {
+      close();
+      inList = false;
+      // An empty heading ("##") has no text group.
+      const title = (heading[2] as string | undefined) ?? '';
+      section = { heading: title, proseLines: 0, bulletLines: 0, items: [] };
+      sections.push(section);
+      units.push({ text: title, kind: 'heading' });
+    } else if (RULE.test(line)) {
+      close();
+      inList = false;
+    } else if (TABLE.test(line)) {
+      close();
+      inList = false;
+      if (!/^\s*\|?[\s:|-]+\|?\s*$/.test(line)) units.push({ text: line.replace(/\|/g, ' '), kind: 'table' });
+    } else {
+      const item = LIST_ITEM.exec(line);
+      if (item) {
+        close();
+        inList = true;
+        open = { text: item[3], kind: 'item' };
+        section.items.push({ text: item[3], ordered: ORDERED.test(item[2]) });
+        section.proseLines++;
+        section.bulletLines++;
+      } else if (inList && open?.kind === 'item' && (!afterBlank || /^\s{2,}/.test(line))) {
+        // A continuation of the item: indented, or straight after it with no blank line.
+        open.text += ` ${line.trim()}`;
+        const last = section.items.at(-1);
+        if (last) last.text = open.text;
+        section.proseLines++;
+        section.bulletLines++;
+      } else {
+        if (open?.kind !== 'paragraph') {
+          close();
+          inList = false;
+          open = { text: line.trim(), kind: 'paragraph' };
+        } else open.text += ` ${line.trim()}`;
+        section.proseLines++;
+      }
+    }
+    afterBlank = false;
+  });
+  close();
+
+  const report: ProseStyleReport = {
+    proseLines: 0,
+    bulletLines: 0,
+    bulletShare: 0,
+    sections: 0,
+    bulletOnlySections: [],
+    sentences: 0,
+    longSentences: [],
+    bannedModals: [],
+    semicolons: [],
+    latinAbbreviations: [],
+  };
+  for (const part of sections) {
+    report.proseLines += part.proseLines;
+    report.bulletLines += part.bulletLines;
+    if (!part.proseLines) continue;
+    report.sections++;
+    if (part.bulletLines === part.proseLines) {
+      const items = part.items;
+      const listLike =
+        items.every((item) => item.ordered) ||
+        (items.length >= 3 &&
+          items.every(
+            (item) => splitSentences(item.text).length <= 1 && !CONTINUES.test(plainProse(item.text).trim())
+          ));
+      report.bulletOnlySections.push({
+        ...(part.heading !== undefined ? { heading: part.heading } : {}),
+        items: items.length,
+        listLike,
+      });
+    }
+  }
+  report.bulletShare = report.proseLines ? report.bulletLines / report.proseLines : 0;
+
+  for (const unit of units) {
+    const plain = plainProse(unit.text);
+    for (const match of plain.matchAll(MODALS))
+      report.bannedModals.push({ word: match[0].toLowerCase(), text: unit.text });
+    for (const match of plain.matchAll(LATIN))
+      report.latinAbbreviations.push({ word: match[0].toLowerCase(), text: unit.text });
+    if (plain.includes(';')) report.semicolons.push(unit.text);
+    if (unit.kind !== 'paragraph' && unit.kind !== 'item') continue;
+    for (const sentence of splitSentences(unit.text)) {
+      report.sentences++;
+      const words = sentenceWords(sentence);
+      if (words > MAX_SENTENCE_WORDS) report.longSentences.push({ sentence, words });
+    }
+  }
+  return report;
+}

@@ -114,7 +114,7 @@ You must respond with valid JSON matching the ReviewGuide schema exactly. No exp
 
 const USER_SUFFIX = `
 
-Produce a ReviewGuide JSON object for this pull request. The slides array must be ordered for optimal review flow as described. Every slide must have a minimal, clear narrative; reviewFocus is null when no check is needed. Prefer short bullets and separate distinct sections with Markdown headings. Remove repetition and unnecessary prose — the goal is to reduce cognitive load for the reviewer.
+Produce a ReviewGuide JSON object for this pull request. The slides array must be ordered for optimal review flow as described. Every slide must have a minimal, clear narrative; reviewFocus is null when no check is needed. Write short, connected paragraphs, use a list only for parallel items, and separate distinct sections with Markdown headings. Remove repetition and unnecessary prose — the goal is to reduce cognitive load for the reviewer.
 
 The JSON must match this schema exactly:
 {
@@ -160,7 +160,7 @@ The JSON must match this schema exactly:
 
 const CONCISE_SUFFIX = `
 
-IMPORTANT: Be concise. Keep each narrative to its essential takeaway and short Markdown bullets; no filler. Keep reviewFocus concise, or null when no check is needed. Omit contextSnippets entirely (use empty arrays). Limit diffHunkIds to the 5 most important hunk IDs per slide. Return only raw JSON starting with { and ending with }.`;
+IMPORTANT: Be concise. Keep each narrative to its essential takeaway, in short connected paragraphs, with no filler. Keep reviewFocus concise, or null when no check is needed. Omit contextSnippets entirely (use empty arrays). Limit diffHunkIds to the 5 most important hunk IDs per slide. Return only raw JSON starting with { and ending with }.`;
 
 const CLAUDE_CONTEXT_DIRECTIVE = `
 PROJECT CONVENTIONS — ACTIVE
@@ -824,7 +824,7 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
         (msg.startsWith('Writer JSON parse failed')
           ? `\n\nYour previous response was not valid JSON (${msg.slice('Writer JSON parse failed: '.length, 300)}). Inside every string value, escape double quotes as \\" and line breaks as \\n. This matters most for code excerpts, such as ["node", "--version"].`
           : '') +
-        '\n\nIMPORTANT: Return only raw JSON starting with { and ending with }. Keep the narrative to its essential takeaway and short Markdown bullets. No prose padding. No markdown fences around the JSON.'
+        '\n\nIMPORTANT: Return only raw JSON starting with { and ending with }. Keep the narrative to its essential takeaway, in short connected paragraphs. No padding. No markdown fences around the JSON.'
     );
   }
 }
