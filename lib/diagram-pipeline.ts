@@ -1,11 +1,15 @@
 import type { GenerateOptions, GenerationImage } from './provider';
-import type { ModelId, PlannerOutput, TopicPlan } from './types';
+import type { ModelId, PlannerOutput, Provider, TopicPlan } from './types';
 import type { Effort } from './effort';
 import type { IllustrationRender } from './illustration-review';
 import { critiqueDiagram } from './illustration-review';
 import { parseModelJson } from './json-repair';
+import { prioritizeDiff } from './prompt-budget';
 import type { SvgIllustration } from './svg-illustration';
-import type { MermaidKind } from './mermaid-diagram';
+import { mermaidWithinLimits, outlineMermaid, type MermaidKind } from './mermaid-diagram';
+import type { IndexedHunk } from './diff-parse';
+import { buildTopicContext } from './context-builder';
+import { evidenceInSection } from './diagram-evidence';
 import {
   capDiagramIntents,
   diagramFormat,
@@ -46,7 +50,12 @@ export interface MermaidRender {
   issues: string[];
   /** The rendered PNGs, light first. */
   images: GenerationImage[];
+  /** False when Mermaid's parser rejected the source. */
+  parsed?: boolean;
 }
+
+/** What a generic renderer gets: the diagram as the reader would show it. */
+export type RenderableDiagram = Pick<ExplanationDiagram, 'kind' | 'mermaid' | 'svgIllustration'>;
 
 export interface DiagramPipelineDeps {
   /** One model call with the explanation's provider and model. */
@@ -57,6 +66,11 @@ export interface DiagramPipelineDeps {
   renderMermaid?: (source: string, kind: MermaidKind, signal?: AbortSignal) => Promise<MermaidRender>;
   /** The SVG sanitize, render and layout lint; throws with the problems (src/explainer-validation.ts). */
   renderSvg?: (illustration: SvgIllustration, signal?: AbortSignal) => Promise<IllustrationRender | undefined>;
+  /**
+   * One renderer for every kind, as the eval supplies it: PNGs for the reviewer, or a throw with the parse or lint
+   * error. Used when `renderMermaid` or `renderSvg` is not given.
+   */
+  renderDiagram?: (diagram: RenderableDiagram, signal?: AbortSignal) => Promise<{ images: GenerationImage[] }>;
   /** Diagrams drawn at once. 3 by default. */
   concurrency?: number;
   signal?: AbortSignal;
@@ -66,6 +80,21 @@ export interface DiagramPipelineDeps {
   pauseFrom?: (error: unknown) => boolean;
   onStart?: (placeId: string, intent: DiagramIntent) => void;
   onResult?: (result: DiagramOutcome) => void;
+}
+
+/** One generation, automatic fix or reviewer repair of a diagram, with its checks and the review it got. */
+export interface DiagramAttempt {
+  stage: 'generate' | 'fix' | 'repair';
+  /** Mermaid only: Mermaid's parser accepted it. Unset when it never reached the parser. */
+  mermaidParsed?: boolean;
+  /** Illustration only: the sanitize, render and layout lint passed. */
+  svgLintPassed?: boolean;
+  /** Mermaid only: participants, messages, nodes, subgraphs and edge labels are within the limits. */
+  withinLimits?: boolean;
+  /** Every problem the free checks found. */
+  issues: string[];
+  /** The review of this attempt's render: ok (accepted), fix (repair asked) or reject (omit). */
+  review?: { verdict: 'ok' | 'fix' | 'reject'; findings: string[] };
 }
 
 export interface DiagramOutcome {
@@ -82,11 +111,22 @@ export interface DiagramOutcome {
   fixed: boolean;
   /** The reviewer asked for a repair. */
   repaired: boolean;
-  /** Each review's verdict, in order. */
-  verdicts: ('accept' | 'repair' | 'omit')[];
+  /** Each attempt, in order. */
+  attempts: DiagramAttempt[];
 }
 
 export const DIAGRAM_CONCURRENCY = 3;
+
+/** Characters of code a diagram call reads. A diagram needs the shape of the code, not every neighbour. */
+export const DIAGRAM_CONTEXT_BUDGET = 160_000;
+
+/** A place's context within the budget: optional context goes first (lib/prompt-budget.ts), then the tail is cut. */
+export function capDiagramContext(context: string, budget = DIAGRAM_CONTEXT_BUDGET): string {
+  const kept = prioritizeDiff(context, budget);
+  return kept.length <= budget
+    ? kept
+    : `${kept.slice(0, budget)}\n<truncated>The rest of the code was cut to fit. Draw only what the code above shows.</truncated>`;
+}
 
 function promptFor(intent: DiagramIntent): string {
   if (diagramFormat(intent) === 'svg') return ILLUSTRATION_DIAGRAM_PROMPT;
@@ -112,7 +152,20 @@ const previousBlock = (diagram: ExplanationDiagram) =>
       : { svgIllustration: diagram.svgIllustration }
   )}\n</previous_diagram>`;
 
+const VERDICTS = { accept: 'ok', repair: 'fix', omit: 'reject' } as const;
+
 class Dropped extends Error {}
+
+const skippedOutcome = (placeId: string, intent: DiagramIntent, reason: string): DiagramOutcome => ({
+  placeId,
+  intent,
+  status: 'skipped',
+  reason,
+  calls: 0,
+  fixed: false,
+  repaired: false,
+  attempts: [],
+});
 
 /** Draw one diagram: generate, free checks with one fix, review with at most one repair. */
 export async function drawDiagram(
@@ -120,14 +173,15 @@ export async function drawDiagram(
   intent: DiagramIntent,
   deps: DiagramPipelineDeps
 ): Promise<DiagramOutcome> {
-  const outcome: DiagramOutcome = { placeId: place.placeId, intent, status: 'dropped', calls: 0, fixed: false, repaired: false, verdicts: [] };
+  const outcome: DiagramOutcome = { placeId: place.placeId, intent, status: 'dropped', calls: 0, fixed: false, repaired: false, attempts: [] };
   const signal = deps.signal;
   const system = promptFor(intent);
+  const mermaidKind: MermaidKind = intent.kind === 'sequence' ? 'sequence' : 'architecture';
   const base = `${intentBlock(intent)}\n\n${place.context}`;
-  const call = async (content: string, systemPrompt = system, images?: GenerationImage[]) => {
+  const call = async (content: string, images?: GenerationImage[]) => {
     signal?.throwIfAborted();
     outcome.calls++;
-    return deps.generate({ content, systemPrompt, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal, ...(images ? { images } : {}) });
+    return deps.generate({ content, systemPrompt: system, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal, ...(images ? { images } : {}) });
   };
   /** The model's answer as a diagram, or the reason it can't be one. */
   const read = (response: string): { diagram?: ExplanationDiagram; issues: string[] } => {
@@ -174,25 +228,51 @@ export async function drawDiagram(
     else delete result.links;
     return result;
   };
-  /** The free checks: shape and limits, then Mermaid's parser or the SVG lint, rendering the images the review reads. */
-  const check = async (draft: { diagram?: ExplanationDiagram; issues: string[] }): Promise<{ diagram?: ExplanationDiagram; issues: string[]; images: GenerationImage[] }> => {
-    if (!draft.diagram) return { issues: draft.issues, images: [] };
-    const diagram = scoped(draft.diagram);
-    if (diagram.mermaid) {
-      if (!deps.renderMermaid) return { diagram, issues: [...draft.issues, 'No Mermaid renderer is available to check this diagram.'], images: [] };
-      const kind: MermaidKind = intent.kind === 'sequence' ? 'sequence' : 'architecture';
-      const rendered = await deps.renderMermaid(diagram.mermaid, kind, signal);
-      return { diagram, issues: [...draft.issues, ...rendered.issues], images: rendered.images };
-    }
-    if (!deps.renderSvg || !diagram.svgIllustration)
-      return { diagram, issues: [...draft.issues, 'No SVG renderer is available to check this illustration.'], images: [] };
+  /** Renders through whichever renderer was given. Mermaid's parse error or the SVG lint comes back as issues. */
+  const render = async (diagram: ExplanationDiagram, attempt: DiagramAttempt): Promise<{ issues: string[]; images: GenerationImage[] }> => {
+    const mermaid = !!diagram.mermaid;
     try {
-      const rendered = await deps.renderSvg(diagram.svgIllustration, signal);
-      return { diagram, issues: draft.issues, images: rendered?.images ?? [] };
+      if (mermaid && deps.renderMermaid) {
+        const rendered = await deps.renderMermaid(diagram.mermaid!, mermaidKind, signal);
+        attempt.mermaidParsed = rendered.parsed ?? !rendered.issues.some((issue) => /parse/i.test(issue));
+        return rendered;
+      }
+      if (!mermaid && deps.renderSvg && diagram.svgIllustration) {
+        const rendered = await deps.renderSvg(diagram.svgIllustration, signal);
+        attempt.svgLintPassed = true;
+        return { issues: [], images: rendered?.images ?? [] };
+      }
+      if (deps.renderDiagram) {
+        const rendered = await deps.renderDiagram({ kind: diagram.kind, mermaid: diagram.mermaid, svgIllustration: diagram.svgIllustration }, signal);
+        if (mermaid) attempt.mermaidParsed = true;
+        else attempt.svgLintPassed = true;
+        return { issues: [], images: rendered.images };
+      }
+      return { issues: ['No renderer is available to check this diagram.'], images: [] };
     } catch (error) {
       signal?.throwIfAborted();
-      return { diagram, issues: [...draft.issues, error instanceof Error ? error.message : String(error)], images: [] };
+      if (mermaid) attempt.mermaidParsed = false;
+      else attempt.svgLintPassed = false;
+      const message = error instanceof Error ? error.message : String(error);
+      return { issues: [mermaid && !/mermaid/i.test(message) ? `Mermaid could not parse or render it: ${message}` : message], images: [] };
     }
+  };
+  /** The free checks: shape and limits, then Mermaid's parser or the SVG lint, rendering the images the review reads. */
+  const check = async (
+    stage: DiagramAttempt['stage'],
+    draft: { diagram?: ExplanationDiagram; issues: string[] }
+  ): Promise<{ diagram?: ExplanationDiagram; issues: string[]; images: GenerationImage[]; attempt: DiagramAttempt }> => {
+    const attempt: DiagramAttempt = { stage, issues: [] };
+    outcome.attempts.push(attempt);
+    if (!draft.diagram) {
+      attempt.issues = draft.issues;
+      return { issues: draft.issues, images: [], attempt };
+    }
+    const diagram = scoped(draft.diagram);
+    if (diagram.mermaid) attempt.withinLimits = mermaidWithinLimits(outlineMermaid(diagram.mermaid, mermaidKind));
+    const rendered = await render(diagram, attempt);
+    attempt.issues = [...draft.issues, ...rendered.issues];
+    return { diagram, issues: attempt.issues, images: rendered.images, attempt };
   };
   const fixNote = (issues: string[]) =>
     `\n\nYour previous answer failed these checks. Fix exactly these problems and keep everything else:\n${issues
@@ -200,10 +280,10 @@ export async function drawDiagram(
       .map((issue) => `- ${issue}`)
       .join('\n')}`;
   try {
-    let checked = await check(read(await call(base)));
+    let checked = await check('generate', read(await call(base)));
     if (checked.issues.length) {
       outcome.fixed = true;
-      checked = await check(read(await call(`${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`)));
+      checked = await check('fix', read(await call(`${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`)));
       if (checked.issues.length) throw new Dropped(`Failed its checks after one fix: ${checked.issues.slice(0, 3).join('; ')}`);
     }
     for (let round = 0; ; round++) {
@@ -227,7 +307,7 @@ export async function drawDiagram(
         if (deps.pauseFrom?.(error)) throw error;
         throw new Dropped(`The review was unavailable: ${error instanceof Error ? error.message : String(error)}`);
       });
-      outcome.verdicts.push(critique.verdict);
+      checked.attempt.review = { verdict: VERDICTS[critique.verdict], findings: critique.findings };
       if (critique.verdict === 'accept') {
         outcome.status = 'ready';
         outcome.diagram = diagram;
@@ -239,7 +319,7 @@ export async function drawDiagram(
       const repair = `${base}\n\n${previousBlock(diagram)}\n\nA reviewer looked at the rendered diagram. Repair exactly these findings and keep what works:\n${critique.findings
         .map((finding) => `- ${finding}`)
         .join('\n')}`;
-      checked = await check(read(await call(repair, system, checked.images)));
+      checked = await check('repair', read(await call(repair, checked.images)));
       if (checked.issues.length) throw new Dropped(`The repair failed its checks: ${checked.issues.slice(0, 3).join('; ')}`);
     }
   } catch (error) {
@@ -262,21 +342,18 @@ export async function drawDiagrams(places: DiagramPlace[], deps: DiagramPipeline
   const results: DiagramOutcome[] = new Array<DiagramOutcome>(queue.length);
   let cursor = 0;
   let stopped = false;
-  const skip = (index: number, reason: string) => {
-    const { place, intent } = queue[index];
-    results[index] = { placeId: place.placeId, intent, status: 'skipped', reason, calls: 0, fixed: false, repaired: false, verdicts: [] };
-    deps.onResult?.(results[index]);
-  };
+  const PAUSED = 'The provider is paused at its usage limit.';
   const worker = async () => {
     while (cursor < queue.length) {
       const index = cursor++;
       deps.signal?.throwIfAborted();
+      const { place, intent } = queue[index];
       if (stopped || deps.paused?.()) {
         stopped = true;
-        skip(index, 'The provider is paused at its usage limit.');
+        results[index] = skippedOutcome(place.placeId, intent, PAUSED);
+        deps.onResult?.(results[index]);
         continue;
       }
-      const { place, intent } = queue[index];
       deps.onStart?.(place.placeId, intent);
       try {
         results[index] = await drawDiagram(place, intent, deps);
@@ -284,17 +361,11 @@ export async function drawDiagrams(places: DiagramPlace[], deps: DiagramPipeline
         deps.signal?.throwIfAborted();
         if (deps.pauseFrom?.(error)) {
           stopped = true;
-          results[index] = { placeId: place.placeId, intent, status: 'skipped', reason: 'The provider is paused at its usage limit.', calls: 0, fixed: false, repaired: false, verdicts: [] };
+          results[index] = skippedOutcome(place.placeId, intent, PAUSED);
         } else
           results[index] = {
-            placeId: place.placeId,
-            intent,
+            ...skippedOutcome(place.placeId, intent, error instanceof Error ? error.message : String(error)),
             status: 'dropped',
-            reason: error instanceof Error ? error.message : String(error),
-            calls: 0,
-            fixed: false,
-            repaired: false,
-            verdicts: [],
           };
       }
       deps.onResult?.(results[index]);
@@ -309,53 +380,133 @@ export async function drawDiagrams(places: DiagramPlace[], deps: DiagramPipeline
   return results;
 }
 
-/** The plan's intents by place, with the explanation-wide caps applied. */
-export function plannedDiagramPlaces(plan: Pick<PlannerOutput, 'overviewDiagrams' | 'topics'>): { placeId: string; topic?: TopicPlan; diagrams: DiagramIntent[] }[] {
+/** The plan's intents by place, with the explanation-wide caps applied. Sections are in the planner's order. */
+export function plannedDiagramPlaces(
+  plan: Pick<PlannerOutput, 'overviewDiagrams' | 'topics'>
+): { placeId: string; title: string; topic?: TopicPlan; diagrams: DiagramIntent[] }[] {
+  const topics = [...plan.topics].sort((a, b) => a.order - b.order);
   return capDiagramIntents([
-    { placeId: 'overview', diagrams: plan.overviewDiagrams ?? [] },
-    ...plan.topics.map((topic, index) => ({ placeId: `topic-${index + 1}`, topic, diagrams: topic.diagrams ?? [] })),
+    { placeId: 'overview', title: 'Change overview', diagrams: plan.overviewDiagrams ?? [] },
+    ...topics.map((topic, index) => ({ placeId: `slide-${index + 1}`, title: topic.title, topic, diagrams: topic.diagrams ?? [] })),
   ]);
 }
 
+// ── The eval's hook (docs/diagrams.md) ────────────────────────────────────────────────────────────────────────────
+
 export interface ExplanationDiagramsInput {
+  title: string;
+  description: string;
+  /** The PR's hunks, as src/main.ts indexes them (lib/diff-parse.ts `buildIndexedHunks`). */
+  hunks: IndexedHunk[];
   /** The planner's inputs, as the app builds them (lib/context-builder.ts `buildPlannerContext`, the hunk index). */
   hunkIndex: string;
   plannerContext: string;
-  /** The code a place's diagram calls read: for "overview" every planned hunk, else the topic's (lib/context-builder.ts). */
-  contextFor: (place: { placeId: string; topic?: TopicPlan; plan: PlannerOutput }) => string;
-  /** Optional evidence scope per place. */
-  scopeFor?: (place: { placeId: string; topic?: TopicPlan }) => Pick<DiagramPlace, 'inScope' | 'linkable'>;
+  provider: Provider;
+  model: ModelId;
+  effort?: Effort;
+  /** Every file's contents, when the caller has them: whole definitions join the diagram calls' context. */
+  fileContents?: Record<string, string>;
+  headFileContents?: Record<string, string>;
 }
 
-export interface ExplanationDiagramsResult {
+export interface ExplanationDiagramsDeps {
+  /** Every model call: the planner, each diagram, each fix, review and repair. */
+  generate: (options: GenerateOptions) => Promise<string>;
+  /** PNGs for the reviewer, or a throw with Mermaid's parse error or the SVG lint's issues. */
+  renderDiagram: (diagram: RenderableDiagram, signal?: AbortSignal) => Promise<{ images: GenerationImage[] }>;
+  signal?: AbortSignal;
+  /** Progress, as plain objects: `{ type: 'plan' | 'start' | 'result', … }`. */
+  onEvent?: (event: Record<string, unknown>) => void;
+  /** Diagrams drawn at once; 3 by default, as the app. */
+  concurrency?: number;
+}
+
+export interface ExplanationDiagramsOutput {
+  overview: { intents: DiagramIntent[]; diagrams: ExplanationDiagram[] };
+  sections: { id: string; title: string; files: string[]; intents: DiagramIntent[]; diagrams: ExplanationDiagram[] }[];
+  /** Every attempt of every diagram, in order. */
+  history: (DiagramAttempt & { diagramId: string })[];
+  /** Diagrams that were not shown, and why. */
+  dropped: { diagramId: string; reason: string }[];
+  /** The planner's output, for inspection. */
   plan: PlannerOutput;
-  outcomes: DiagramOutcome[];
+  /** Model calls the diagrams used, besides the planner's. */
+  calls: number;
 }
 
 /**
- * The eval's hook (docs/diagrams.md): plan, then draw, check and review every diagram exactly as the app does, with
- * every model call going through `deps.generate`. The planner is `planReview` with the same injected call.
+ * Plan, then draw, check and review every diagram exactly as the app does (src/main.ts), with every model call going
+ * through `deps.generate` and every render through `deps.renderDiagram`. The eval imports this.
  */
 export async function generateExplanationDiagrams(
   input: ExplanationDiagramsInput,
-  deps: DiagramPipelineDeps & {
-    plan?: (input: ExplanationDiagramsInput, generate: DiagramPipelineDeps['generate']) => Promise<PlannerOutput>;
-  }
-): Promise<ExplanationDiagramsResult> {
-  const plan = deps.plan
-    ? await deps.plan(input, deps.generate)
-    : await (await import('./agent')).planReview(input.hunkIndex, input.plannerContext, 'claude', deps.model, undefined, false, deps.signal, {
-        effort: deps.effort,
-        generate: deps.generate,
-      });
-  const places = plannedDiagramPlaces(plan).map(
-    (place): DiagramPlace => ({
+  deps: ExplanationDiagramsDeps
+): Promise<ExplanationDiagramsOutput> {
+  const { planReview } = await import('./agent');
+  const plan = await planReview(input.hunkIndex, input.plannerContext, input.provider, input.model, undefined, false, deps.signal, {
+    effort: input.effort,
+    generate: deps.generate,
+  });
+  deps.onEvent?.({ type: 'plan', overview: plan.overviewDiagrams?.length ?? 0, topics: plan.topics.length });
+  const hunkMap = new Map(input.hunks.map((hunk) => [hunk.id, hunk]));
+  const prFiles = new Set(input.hunks.map((hunk) => hunk.filePath));
+  const topics = [...plan.topics].sort((a, b) => a.order - b.order);
+  // As the reader's hunks (DiffHunk): the evidence check reads their headers and lines only.
+  const hunksOf = (ids: readonly string[]) =>
+    [...new Set(ids)].flatMap((id) => {
+      const hunk = hunkMap.get(id);
+      return hunk ? [{ ...hunk, renderedHtml: '' }] : [];
+    });
+  const places = plannedDiagramPlaces(plan);
+  const context = (topic: TopicPlan, diagrams: DiagramIntent[]) =>
+    capDiagramContext(
+      buildTopicContext(topic, hunkMap, input.fileContents ?? {}, input.headFileContents ?? {}, {}, input.title, input.description, plan.storyArc, topics, undefined, [], new Map(), undefined, undefined, [], undefined, [], diagrams.map((d) => ({ kind: d.kind, title: d.title, takeaway: d.takeaway })))
+    );
+  const overviewTopic: TopicPlan = {
+    title: 'Change overview',
+    slideType: 'feature',
+    importance: 'important',
+    hunkIds: topics.flatMap((topic) => topic.hunkIds),
+    dependsOn: [],
+    order: 0,
+    narrativeBrief: plan.summary,
+  };
+  const drawPlaces: DiagramPlace[] = places.map((place) => {
+    const topic = place.topic ?? overviewTopic;
+    const hunks = hunksOf(topic.hunkIds);
+    return {
       placeId: place.placeId,
       intents: place.diagrams,
-      context: input.contextFor({ placeId: place.placeId, topic: place.topic, plan }),
-      ...(input.scopeFor?.(place) ?? {}),
-    })
-  );
-  const outcomes = await drawDiagrams(places, deps);
-  return { plan, outcomes };
+      context: context(topic, place.diagrams),
+      inScope: (evidence) => evidenceInSection(evidence, hunks),
+      linkable: (evidence) => prFiles.has(evidence.filePath),
+    };
+  });
+  const outcomes = await drawDiagrams(drawPlaces, {
+    generate: deps.generate,
+    model: input.model,
+    effort: input.effort,
+    renderDiagram: deps.renderDiagram,
+    signal: deps.signal,
+    concurrency: deps.concurrency,
+    onStart: (placeId, intent) => deps.onEvent?.({ type: 'start', placeId, diagramId: intent.id, kind: intent.kind }),
+    onResult: (outcome) =>
+      deps.onEvent?.({ type: 'result', placeId: outcome.placeId, diagramId: outcome.intent.id, status: outcome.status, reason: outcome.reason, calls: outcome.calls }),
+  });
+  const shown = (placeId: string) =>
+    outcomes.filter((o) => o.placeId === placeId && o.status === 'ready' && o.diagram).map((o) => o.diagram!);
+  return {
+    overview: { intents: places[0].diagrams, diagrams: shown('overview') },
+    sections: places.slice(1).map((place) => ({
+      id: place.placeId,
+      title: place.title,
+      files: [...new Set(hunksOf(place.topic?.hunkIds ?? []).map((hunk) => hunk.filePath))],
+      intents: place.diagrams,
+      diagrams: shown(place.placeId),
+    })),
+    history: outcomes.flatMap((o) => o.attempts.map((attempt) => ({ diagramId: o.intent.id, ...attempt }))),
+    dropped: outcomes.filter((o) => o.status !== 'ready').map((o) => ({ diagramId: o.intent.id, reason: o.reason ?? o.status })),
+    plan,
+    calls: outcomes.reduce((sum, o) => sum + o.calls, 0),
+  };
 }

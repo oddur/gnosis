@@ -228,6 +228,8 @@ export interface DiagramPlan {
   context?: string;
   /** Intents that were drawn and dropped: no Draw button for them. */
   dropped?: string[];
+  /** Only in an explanation that is still generating: the intents being drawn now (a placeholder holds their place). */
+  drawing?: string[];
 }
 
 /** A proposed teaching goal, verified by the writer against the actual source. */

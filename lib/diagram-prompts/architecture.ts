@@ -31,7 +31,7 @@ What it shows:
 - Edge labels are 1–3 words naming the relationship: calls, reads, writes, emits, owns. Use -.-> for asynchronous or indirect effects, --> for direct calls.
 
 HARD LIMITS
-- ${MERMAID_LIMITS.architecture.nodes - 2} nodes at most, ${MERMAID_LIMITS.architecture.subgraphs} subgraphs at most, ${MERMAID_LIMITS.architecture.edges - 4} edges at most. A label line fits in ${MERMAID_LIMITS.labelLine} characters.
+- ${MERMAID_LIMITS.architecture.nodes} nodes at most, ${MERMAID_LIMITS.architecture.subgraphs} subgraphs at most, ${MERMAID_LIMITS.architecture.edges} edges at most. A label line fits in ${MERMAID_LIMITS.labelLine} characters.
 - Edge labels: 1–3 words, at most ${MERMAID_LIMITS.edgeChars} characters.
 - Mark at least one node changed, added or removed: the reader must find the change at a glance.
 - links: one per node that maps to a definition, using an exact path and a new-side line from the code you were given.

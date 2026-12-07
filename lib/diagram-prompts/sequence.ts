@@ -35,7 +35,7 @@ CHANGE MARKING (fixed convention, use it exactly)
 - Unchanged messages stay outside bands; keep only the ones the reader needs for context. The band colour you write is replaced by the host.
 
 HARD LIMITS
-- ${MERMAID_LIMITS.sequence.participants} participants at most, ${MERMAID_LIMITS.sequence.messages - 2} messages at most. A participant label fits in ${MERMAID_LIMITS.labelLine} characters, a message in ${MERMAID_LIMITS.message}, a note in ${MERMAID_LIMITS.note}.
+- ${MERMAID_LIMITS.sequence.participants} participants at most, ${MERMAID_LIMITS.sequence.messages} messages at most. A participant label fits in ${MERMAID_LIMITS.labelLine} characters, a message in ${MERMAID_LIMITS.message}, a note in ${MERMAID_LIMITS.note}.
 - No box groups, no autonumber, no activate/deactivate.
 - links: one per participant that maps to a definition, using an exact path and a new-side line from the code you were given.
 

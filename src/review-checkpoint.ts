@@ -2,12 +2,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { PlannerOutput, WriterSlideOutput } from '../lib/types';
+import type { ExplanationDiagram } from '../lib/explanation-diagrams';
+
+/** A finished diagram, kept so a retried generation does not draw it again. Skipped diagrams are not kept. */
+export interface SavedDiagram {
+  status: 'ready' | 'dropped';
+  diagram?: ExplanationDiagram;
+  reason?: string;
+}
 export const reviewFingerprint = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** Only unfinished generations are reused. Keys include account, exact input, model and instructions. */
 export async function openReviewCheckpoint(directory: string, identity: unknown) {
   const file = path.join(directory, `${reviewFingerprint(identity)}.json`);
-  let data: { plan?: PlannerOutput; slides: Record<string, WriterSlideOutput> } = { slides: {} };
+  let data: { plan?: PlannerOutput; slides: Record<string, WriterSlideOutput>; diagrams?: Record<string, SavedDiagram> } = { slides: {} };
   try {
     const saved = JSON.parse(await readFile(file, 'utf8')) as Partial<typeof data>;
     if (
@@ -16,7 +24,7 @@ export async function openReviewCheckpoint(directory: string, identity: unknown)
       saved.slides &&
       Object.values(saved.slides).every((slide) => typeof slide.narrative === 'string')
     )
-      data = { plan: saved.plan, slides: saved.slides };
+      data = { plan: saved.plan, slides: saved.slides, diagrams: saved.diagrams && typeof saved.diagrams === 'object' ? saved.diagrams : {} };
   } catch {
     /* Missing/corrupt checkpoints regenerate without affecting saved reviews. */
   }
@@ -48,6 +56,11 @@ export async function openReviewCheckpoint(directory: string, identity: unknown)
     },
     async set(key: string, slide: WriterSlideOutput) {
       data.slides[key] = slide;
+      await save();
+    },
+    diagram: (key: string): SavedDiagram | undefined => data.diagrams?.[key],
+    async setDiagram(key: string, diagram: SavedDiagram) {
+      (data.diagrams ??= {})[key] = diagram;
       await save();
     },
     async clear() {

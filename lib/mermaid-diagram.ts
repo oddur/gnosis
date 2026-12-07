@@ -15,8 +15,8 @@ const isRole = (value: string): value is DiagramRole => (DIAGRAM_ROLES as readon
 
 /** Hard limits. The prompts state them; validation enforces them. */
 export const MERMAID_LIMITS = {
-  sequence: { participants: 7, messages: 16 },
-  architecture: { nodes: 12, subgraphs: 3, edges: 18 },
+  sequence: { participants: 7, messages: 14 },
+  architecture: { nodes: 10, subgraphs: 3, edges: 14 },
   /** Characters on one line of a node or participant label. */
   labelLine: 36,
   /** Characters in a whole node label, all lines together. */
@@ -439,6 +439,21 @@ export function lintMermaid(source: string, kind: MermaidKind): { outline: Merma
       issues.push('Mark the changed, added or removed nodes with :::changed, :::added or :::removed.');
   }
   return { outline, issues: [...new Set(issues)] };
+}
+
+/** Within design §6's limits: participants and messages, or nodes, subgraphs and 1–3 word edge labels. */
+export function mermaidWithinLimits(outline: MermaidOutline): boolean {
+  if (outline.kind === 'sequence')
+    return (
+      outline.participants.length <= MERMAID_LIMITS.sequence.participants &&
+      outline.messages.length <= MERMAID_LIMITS.sequence.messages
+    );
+  return (
+    outline.nodes.length <= MERMAID_LIMITS.architecture.nodes &&
+    outline.subgraphs.length <= MERMAID_LIMITS.architecture.subgraphs &&
+    outline.edges.length <= MERMAID_LIMITS.architecture.edges &&
+    outline.edges.every((edge) => !edge.label || words(edge.label) <= MERMAID_LIMITS.edgeWords)
+  );
 }
 
 /** Sanitize, then lint. */

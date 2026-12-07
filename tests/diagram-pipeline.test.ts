@@ -8,6 +8,7 @@ import { SEQUENCE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/sequence';
 import { ARCHITECTURE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/architecture';
 import { ILLUSTRATION_DIAGRAM_PROMPT } from '../lib/diagram-prompts/illustration';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
+import type { IndexedHunk } from '../lib/diff-parse';
 
 const intent = (id: string, kind: 'sequence' | 'architecture' = 'architecture') =>
   normalizeDiagramIntent(
@@ -124,7 +125,13 @@ void test('the reviewer gets one repair round; a second rejection or an omit dro
   let outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'ready');
   assert.equal(outcome.repaired, true);
-  assert.deepEqual(outcome.verdicts, ['repair', 'accept']);
+  assert.deepEqual(
+    outcome.attempts.map((a) => [a.stage, a.review?.verdict, a.mermaidParsed, a.withinLimits]),
+    [
+      ['generate', 'fix', true, true],
+      ['repair', 'ok', true, true],
+    ]
+  );
   assert.match(run.calls[2].content, /Repair exactly these findings[\s\S]*Label the edge/);
   assert.deepEqual(run.calls[2].images, [image], 'the repair call sees the rendered diagram');
   assert.equal(outcome.calls, 4);
@@ -214,33 +221,76 @@ void test('a usage pause skips the rest; another failure drops only its diagram'
   assert.match(outcomes[1].reason ?? '', /socket hang up/);
 });
 
-void test('the eval hook plans with the injected model, then draws each planned diagram', async () => {
-  const contexts: string[] = [];
+void test('the eval hook plans with the injected model, then draws, checks and reviews each planned diagram', async () => {
+  const hunk = {
+    id: 'hunk-0',
+    filePath: 'src/cache.ts',
+    fileStatus: 'modified',
+    hunkHeader: '@@ -1,2 +1,5 @@',
+    content: ' a\n+b\n+c\n+d\n e',
+    expandedHunkHeader: '@@ -1,2 +1,5 @@',
+    expandedContent: ' a\n+b\n+c\n+d\n e',
+    language: 'typescript',
+    additions: 3,
+    deletions: 0,
+  } as unknown as IndexedHunk;
+  const plan = {
+    summary: 's',
+    riskLevel: 'low',
+    storyArc: '',
+    overviewDiagrams: [{ ...intent('overview-arch'), evidence: [{ filePath: 'src/cache.ts', startLine: 2 }] }],
+    topics: [
+      { title: 'Cache', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '', diagrams: [intent('t1-seq', 'sequence')] },
+    ],
+  };
+  const bad = JSON.stringify({ title: 'x', mermaid: 'flowchart LR\n  A[One] --> B[Two]' });
+  const draws = [JSON.stringify(plan), bad, ARCH, SEQ];
+  const calls: GenerateOptions[] = [];
+  const events: string[] = [];
+  const rendered: string[] = [];
   const result = await generateExplanationDiagrams(
+    { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
     {
-      hunkIndex: 'hunk-0',
-      plannerContext: 'PR',
-      contextFor: ({ placeId }) => (contexts.push(placeId), `<code for ${placeId}>`),
-    },
-    {
-      ...deps(stub([ARCH, SEQ], [accept, accept]).generate),
+      generate: (options) => {
+        calls.push(options);
+        return Promise.resolve(options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? accept : (draws.shift() ?? ''));
+      },
+      renderDiagram: (diagram) => (rendered.push(diagram.kind), Promise.resolve({ images: [image] })),
+      onEvent: (event) => events.push(String(event.type)),
       concurrency: 1,
-      plan: () =>
-        Promise.resolve({
-          summary: 's',
-          riskLevel: 'low',
-          riskRationale: '',
-          storyArc: '',
-          overviewDiagrams: [intent('overview-arch')],
-          topics: [
-            { title: 'T', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '', diagrams: [intent('t1-seq', 'sequence')] },
-          ],
-        }),
     }
   );
-  assert.deepEqual(contexts, ['overview', 'topic-1']);
-  assert.deepEqual(result.outcomes.map((o) => [o.placeId, o.status]), [
-    ['overview', 'ready'],
-    ['topic-1', 'ready'],
+  assert.equal(result.overview.intents[0].id, 'overview-arch');
+  assert.equal(result.overview.diagrams[0].status, 'ready');
+  assert.deepEqual(result.sections.map((s) => [s.id, s.title, s.files, s.diagrams.length]), [['slide-1', 'Cache', ['src/cache.ts'], 1]]);
+  assert.deepEqual(
+    result.history.map((h) => [h.diagramId, h.stage, h.review?.verdict]),
+    [
+      ['overview-arch', 'generate', undefined],
+      ['overview-arch', 'fix', 'ok'],
+      ['t1-seq', 'generate', 'ok'],
+    ]
+  );
+  assert.equal(result.history[0].withinLimits, true);
+  assert.ok(result.history[0].issues.some((issue) => /:::changed/.test(issue)));
+  assert.deepEqual(result.dropped, []);
+  assert.deepEqual(rendered, ['architecture', 'architecture', 'sequence']);
+  assert.match(calls[1].content, /<diagram_intent>[\s\S]*src\/cache\.ts/);
+  assert.deepEqual(events, ['plan', 'start', 'result', 'start', 'result']);
+  // A render that throws is a failed parse, fixed once, then dropped.
+  const broken = await generateExplanationDiagrams(
+    { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
+    {
+      generate: (() => {
+        const answers = [JSON.stringify({ ...plan, topics: [{ ...plan.topics[0], diagrams: [] }] }), ARCH, ARCH];
+        return () => Promise.resolve(answers.shift() ?? accept);
+      })(),
+      renderDiagram: () => Promise.reject(new Error('Parse error on line 2')),
+    }
+  );
+  assert.deepEqual(broken.dropped.map((d) => d.diagramId), ['overview-arch']);
+  assert.deepEqual(broken.history.map((h) => [h.stage, h.mermaidParsed]), [
+    ['generate', false],
+    ['fix', false],
   ]);
 });

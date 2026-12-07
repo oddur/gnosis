@@ -1,5 +1,6 @@
 import { normalizeSvgIllustration, type SvgIllustration } from './svg-illustration';
 import { checkMermaid, mermaidOutlineText, outlineMermaid, type MermaidKind } from './mermaid-diagram';
+import type { DiagramPlan, ReviewGuide } from './types';
 
 /**
  * Explanation diagrams (docs/diagrams.md): the planner names where a diagram helps a reader build a mental model
@@ -345,4 +346,72 @@ export function draftDiagram(
   const svg = normalizeSvgIllustration(value.svgIllustration);
   if (!svg) return { issues: ['"svgIllustration" is missing or invalid: check version, plan, scenarios, frames and size limits.'] };
   return { diagram: { ...base, svgIllustration: svg }, issues: [] };
+}
+
+/** A place's planned diagrams that can still be drawn: not drawn yet, not dropped, with the code to draw from. */
+export function drawableIntents(plan: DiagramPlan | undefined, drawn: readonly { id: string }[]): DiagramIntent[] {
+  if (!plan?.context) return [];
+  const dropped = new Set(plan.dropped ?? []);
+  const done = new Set(drawn.map((d) => d.id));
+  return (Array.isArray(plan.intents) ? plan.intents : [])
+    .map((intent, index) => normalizeDiagramIntent(intent, `planned-${index + 1}`))
+    .filter((intent): intent is DiagramIntent => !!intent && !dropped.has(intent.id) && !done.has(intent.id));
+}
+
+/** Where a place keeps its diagrams in a saved explanation: the overview's fields, or a section's. */
+function placeFields(review: ReviewGuide, placeId: string) {
+  if (placeId === 'overview')
+    return {
+      diagrams: () => review.overviewDiagrams ?? [],
+      setDiagrams: (value: ExplanationDiagram[]) => (review.overviewDiagrams = value),
+      plan: () => review.overviewDiagramPlan,
+      setPlan: (value: DiagramPlan | undefined) => {
+        if (value) review.overviewDiagramPlan = value;
+        else delete review.overviewDiagramPlan;
+      },
+    };
+  const slide = review.slides.find((s) => s.id === placeId);
+  if (!slide) return undefined;
+  return {
+    diagrams: () => slide.diagrams ?? [],
+    setDiagrams: (value: ExplanationDiagram[]) => (slide.diagrams = value),
+    plan: () => slide.diagramPlan,
+    setPlan: (value: DiagramPlan | undefined) => {
+      if (value) slide.diagramPlan = value;
+      else delete slide.diagramPlan;
+    },
+  };
+}
+
+/** The planned intent a Draw asks for, with the code it reads; undefined when it can no longer be drawn. */
+export function plannedIntent(
+  review: ReviewGuide,
+  placeId: string,
+  intentId: string
+): { intent: DiagramIntent; context: string } | undefined {
+  const place = placeFields(review, placeId);
+  const plan = place?.plan();
+  const intent = drawableIntents(plan, place?.diagrams() ?? []).find((i) => i.id === intentId);
+  return intent && plan?.context ? { intent, context: plan.context } : undefined;
+}
+
+/**
+ * A Draw's outcome applied to a saved explanation: a drawn diagram joins its place, architecture first; a dropped one
+ * leaves no slot. The plan is removed once nothing is left to draw. Returns whether anything changed.
+ */
+export function applyDiagramOutcome(
+  review: ReviewGuide,
+  placeId: string,
+  intentId: string,
+  outcome: { status: 'ready' | 'dropped' | 'skipped'; diagram?: ExplanationDiagram }
+): boolean {
+  const place = placeFields(review, placeId);
+  const plan = place?.plan();
+  if (!place || !plan || outcome.status === 'skipped') return false;
+  const diagram = outcome.status === 'ready' ? outcome.diagram : undefined;
+  if (diagram) place.setDiagrams(orderDiagrams([...place.diagrams().filter((d) => d.id !== diagram.id), diagram]));
+  const dropped = outcome.status === 'dropped' ? [...new Set([...(plan.dropped ?? []), intentId])] : (plan.dropped ?? []);
+  const next: DiagramPlan = { ...plan, ...(dropped.length ? { dropped } : {}) };
+  place.setPlan(drawableIntents(next, place.diagrams()).length ? next : undefined);
+  return true;
 }

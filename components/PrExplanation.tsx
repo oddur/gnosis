@@ -114,6 +114,8 @@ export function PrExplanation({
   const wanted = selectedId ?? completed?.id;
   // The optional cross-check changed the saved explanation after it opened: show its corrections in place.
   const crossCheckedAt = item.review?.id === review?.reviewId ? item.review?.crossCheckedAt : undefined;
+  // A diagram was drawn into the saved explanation (Draw): show it in place.
+  const diagramsAt = item.review?.id === review?.reviewId ? item.review?.diagramsAt : undefined;
   useEffect(() => {
     const id = review?.reviewId;
     if (!crossCheckedAt || !id) return;
@@ -126,7 +128,7 @@ export function PrExplanation({
     return () => {
       cancelled = true;
     };
-  }, [crossCheckedAt]);
+  }, [crossCheckedAt, diagramsAt]);
   useEffect(() => {
     if (!wanted || review?.reviewId === wanted) return;
     let cancelled = false;
@@ -259,6 +261,12 @@ export function PrExplanation({
         .find((step) => step.id === 'topics')
         ?.subtasks?.filter((topic) => topic.status === 'done').length ?? 0)
     : 0;
+  // Diagrams stream in as they are drawn or dropped: each one reloads the draft, swapping its placeholder.
+  const finishedDiagrams = currentTask
+    ? (taskSteps(currentTask)
+        .find((step) => step.id === 'diagrams')
+        ?.subtasks?.filter((diagram) => diagram.status === 'done' || diagram.status === 'cancelled').length ?? 0)
+    : 0;
   useEffect(() => {
     if (!reading || !generatingId) return;
     let cancelled = false;
@@ -273,7 +281,7 @@ export function PrExplanation({
     return () => {
       cancelled = true;
     };
-  }, [!!reading, generatingId, writtenTopics]);
+  }, [!!reading, generatingId, writtenTopics, finishedDiagrams]);
   // The finished explanation replaces the draft in place, keeping the reader and its position.
   useEffect(() => {
     if (!draft?.reviewId || item.review?.id !== draft.reviewId) return;

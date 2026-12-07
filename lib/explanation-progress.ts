@@ -13,6 +13,8 @@ export type ExplanationEvent =
   | { type: 'context'; files: number; imports: number }
   | { type: 'plan'; topics: { id: string; title: string }[] }
   | { type: 'topic'; id: string; status: TopicStatus; title?: string; error?: string }
+  /** A diagram (lib/diagram-pipeline.ts): queued when planned, then drawing, done, or dropped with its reason. */
+  | { type: 'diagram'; id: string; title: string; status: 'queued' | 'drawing' | 'done' | 'dropped' | 'skipped'; note?: string }
   | { type: 'finish'; status: 'completed' | 'failed' | 'cancelled'; error?: string };
 
 export interface TopicProgress {
@@ -33,6 +35,8 @@ export interface ExplanationProgress {
   /** Live detail for the running context stage, such as file loading or a rate-limit wait. */
   note?: string;
   topics: TopicProgress[];
+  /** Diagrams being drawn beside the topics. A dropped one is done, with its reason as a note. */
+  diagrams?: (TopicProgress & { note?: string })[];
   /** Topic counts reported without a plan event (single-line progress only). */
   counted?: { completed: number; total: number };
 }
@@ -117,6 +121,16 @@ export function reduceExplanationProgress(state: ExplanationProgress, event: Exp
         topics: exists ? state.topics.map((topic) => (topic.id === event.id ? next : topic)) : [...state.topics, next],
       };
     }
+    case 'diagram': {
+      const status: ActivityStepStatus =
+        event.status === 'queued' ? 'queued' : event.status === 'drawing' ? 'running' : event.status === 'skipped' ? 'cancelled' : 'done';
+      const next = { id: event.id, title: event.title, status, ...(event.note ? { note: event.note } : {}) };
+      const diagrams = state.diagrams ?? [];
+      return {
+        ...state,
+        diagrams: diagrams.some((d) => d.id === event.id) ? diagrams.map((d) => (d.id === event.id ? next : d)) : [...diagrams, next],
+      };
+    }
     case 'finish': {
       if (event.status === 'completed') {
         const order = state.mode === 'single' ? SINGLE : PLANNED;
@@ -160,7 +174,7 @@ export function explanationSteps(state: ExplanationProgress): ActivityStep[] {
           : 'queued';
   const topicsDone = state.topics.filter((topic) => topic.status === 'done').length;
   const topicsFailed = state.topics.filter((topic) => topic.status === 'failed').length;
-  return order.map((stage) => {
+  const steps = order.map((stage) => {
     const s = status(stage);
     const error = state.failed?.stage === stage ? state.failed.error : undefined;
     const step = (title: string, meta?: string, subtasks?: ActivityStep[]): ActivityStep => ({
@@ -214,6 +228,26 @@ export function explanationSteps(state: ExplanationProgress): ActivityStep[] {
         return step('Render code');
     }
   });
+  const diagrams = state.diagrams ?? [];
+  if (!diagrams.length) return steps;
+  // Diagrams are drawn beside the topics, so their row follows "Write topics".
+  const drawn = diagrams.filter((d) => d.status === 'done' && !d.note).length;
+  const dropped = diagrams.filter((d) => d.status === 'done' && d.note).length;
+  const pending = diagrams.some((d) => d.status === 'running' || d.status === 'queued');
+  const row: ActivityStep = {
+    id: 'diagrams',
+    title: 'Draw diagrams',
+    status: pending ? (state.cancelled ? 'cancelled' : state.finished ? 'queued' : 'running') : 'done',
+    meta: [`${drawn} of ${diagrams.length}`, dropped && `${dropped} dropped`].filter(Boolean).join(' · '),
+    subtasks: diagrams.map((d) => ({
+      id: d.id,
+      title: d.title,
+      status: d.status,
+      ...(d.status === 'running' ? { meta: 'drawing' } : d.note ? { meta: d.note } : {}),
+    })),
+  };
+  const at = steps.findIndex((step) => step.id === 'topics');
+  return at < 0 ? [...steps, row] : [...steps.slice(0, at + 1), row, ...steps.slice(at + 1)];
 }
 
 /** Rows for a task from before structured steps, or from a reader that only has one line. */

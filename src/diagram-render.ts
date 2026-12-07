@@ -1,0 +1,109 @@
+import { BrowserWindow } from 'electron';
+import { randomUUID } from 'node:crypto';
+import { DIAGRAM_TOKENS, mermaidConfig, prepareMermaid } from '../lib/diagram-theme';
+import type { MermaidKind } from '../lib/mermaid-diagram';
+import type { MermaidRender } from '../lib/diagram-pipeline';
+import type { GenerationImage } from '../lib/provider';
+import { protectExplainerFrames } from './explainer-validation';
+
+export { validateSvgIllustrationInBrowser } from './explainer-validation';
+
+/** Largest rendered diagram before it counts as too big to read in the code column. */
+const MAX_WIDTH = 1500;
+const MAX_HEIGHT = 1700;
+
+export interface MermaidRenderOptions {
+  /** Mermaid's browser bundle (mermaid/dist/mermaid.min.js). The app loads it lazily (src/mermaid-script.ts). */
+  script: string | (() => Promise<string>);
+  /** Light only, or light and dark. Light and dark by default. */
+  themes?: ('light' | 'dark')[];
+  signal?: AbortSignal;
+}
+
+/**
+ * Mermaid's parser and renderer in an isolated offscreen window (no preload, Node, network or app session), with the
+ * app's theme and role classes (lib/diagram-theme.ts), so the reviewer sees what the reader will. Returns the parse
+ * errors and size problems as issues, and a PNG per theme. Exported for the diagram eval (docs/diagrams.md).
+ */
+export async function renderMermaidInBrowser(source: string, kind: MermaidKind, options: MermaidRenderOptions): Promise<MermaidRender> {
+  options.signal?.throwIfAborted();
+  const script = typeof options.script === 'string' ? options.script : await options.script();
+  const token = randomUUID();
+  const window = new BrowserWindow({
+    show: false,
+    width: 900,
+    height: 700,
+    webPreferences: { backgroundThrottling: false, sandbox: true, contextIsolation: true, nodeIntegration: false, partition: `diagram-${token}` },
+  });
+  protectExplainerFrames(window);
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.session.webRequest.onBeforeRequest((details, callback) =>
+    callback({ cancel: !details.url.startsWith('data:') && !details.url.startsWith('about:') })
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      (async (): Promise<MermaidRender> => {
+        await window.loadURL('data:text/html,<html><head><meta charset="utf-8"></head><body style="margin:0"></body></html>');
+        await window.webContents.executeJavaScript(`${script}\n;void 0`);
+        const issues: string[] = [];
+        const images: GenerationImage[] = [];
+        let parsed = true;
+        for (const theme of options.themes ?? ['light', 'dark']) {
+          options.signal?.throwIfAborted();
+          const dark = theme === 'dark';
+          const tokens = DIAGRAM_TOKENS[theme];
+          const result = (await window.webContents.executeJavaScript(`(async () => {
+            const mermaid = globalThis.mermaid;
+            if (!mermaid) return { error: 'Mermaid did not load' };
+            mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark))});
+            try { await mermaid.parse(${JSON.stringify(source)}); }
+            catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
+            let svg;
+            try { svg = (await mermaid.render('d${token.slice(0, 8)}${theme}', ${JSON.stringify(prepareMermaid(source, kind, tokens, dark))})).svg; }
+            catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
+            document.body.style.background = ${JSON.stringify(tokens.card)};
+            document.body.innerHTML = '<div id="host" style="display:inline-block;padding:16px">' + svg + '</div>';
+            await document.fonts.ready;
+            await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const host = document.getElementById('host').getBoundingClientRect();
+            const clipped = [...document.querySelectorAll('foreignObject')].filter((object) => {
+              const inner = object.firstElementChild;
+              return inner && (inner.scrollWidth > object.getBoundingClientRect().width + 2 || inner.scrollHeight > object.getBoundingClientRect().height + 2);
+            }).map((object) => object.textContent.trim().slice(0, 40));
+            return { width: Math.ceil(host.width), height: Math.ceil(host.height), clipped };
+          })()`)) as { error?: string; width?: number; height?: number; clipped?: string[] };
+          if (result.error) {
+            parsed = false;
+            issues.push(`Mermaid could not parse it: ${result.error}`);
+            break;
+          }
+          const width = result.width ?? 0;
+          const height = result.height ?? 0;
+          if (theme === 'light') {
+            if (width > MAX_WIDTH) issues.push(`Too wide to read beside the code (${width}px). Use fewer nodes, or flowchart TB.`);
+            if (height > MAX_HEIGHT) issues.push(`Too tall to read beside the code (${height}px). Use fewer nodes or messages.`);
+            for (const label of result.clipped ?? []) issues.push(`A label does not fit its box: "${label}". Shorten it.`);
+          }
+          window.setContentSize(Math.max(200, Math.min(width, MAX_WIDTH)), Math.max(120, Math.min(height, MAX_HEIGHT)));
+          await window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+          const png = (await window.webContents.capturePage()).toPNG();
+          images.push({ mediaType: 'image/png', base64: png.toString('base64') });
+        }
+        return { issues, parsed, images: issues.length ? [] : images };
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Mermaid rendering timed out')), 30000);
+        abort = () => reject(new Error('Diagram generation cancelled'));
+        options.signal?.addEventListener('abort', abort, { once: true });
+        if (options.signal?.aborted) abort();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (abort) options.signal?.removeEventListener('abort', abort);
+    if (!window.isDestroyed()) window.destroy();
+  }
+}
