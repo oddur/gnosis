@@ -22,7 +22,7 @@ import {
   type SnapshotDiffInput,
   type SnapshotRenderers,
 } from '../lib/explanation-snapshot-build';
-import { registerExplanationExport } from '../src/explanation-export';
+import { PRIVACY_TIMEOUT_MS, registerExplanationExport } from '../src/explanation-export';
 import type { Slide } from '../lib/types';
 import { explanationExportHtml, inlineScripts, readerTemplate, scriptJson, SNAPSHOT_SLOT } from '../lib/explanation-export-html';
 import { SVG_ILLUSTRATION_SCRIPT } from '../lib/svg-illustration-document';
@@ -408,4 +408,120 @@ void test('escaped CSS and url() in any attribute are caught', () => {
   const diff = sanitizer.diff('<span style="background:\\75rl(https://x)">a</span><span style="color:#fff">b</span>');
   assert.doesNotMatch(diff, /https:\/\/x/);
   assert.match(diff, /color:#fff/);
+});
+
+void test('pruning the app stylesheet for the reader keeps every rule the reader uses', async () => {
+  const fs = await import('node:fs');
+  const { pruneCss } = await import('../lib/css-prune');
+  const drops = /^\.(?:pr|queue|conflict|chat|settings)(?:[-_][\w-]*)?(?![\w-])/;
+  // A comment with an apostrophe is not a string, and an unclosed comment ends the sheet.
+  assert.equal(pruneCss(".a{x:1}\n/* the reader's part */\n.pr-x{y:1}\n.b{z:1}", drops), '.a{x:1}\n.b{z:1}');
+  assert.doesNotMatch(pruneCss('.a{x:1}\n.pr-x{y:1}\n/* never closes .b{z:1}', drops), /pr-x|\.b\{/);
+  const css = fs.readFileSync('src/globals.css', 'utf8');
+  const config = fs.readFileSync('vite.reader.config.ts', 'utf8');
+  const source = /const READER_DROPS =\s*\/(.+)\/;/.exec(config)?.[1] ?? '';
+  assert.ok(source, 'the reader build names its drops');
+  const pruned = pruneCss(css, new RegExp(source));
+  const plain = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '');
+  // Every rule that begins with a class the reader's components use survives, as often as it appears.
+  const kept =
+    /(?:^|[{};,])\s*(\.(?:explanation|diagram|diff|markdown|term|reader|d2|mechanism|slide|reading|review-checks|editorial|changes-file|changes-diff|svg-illustration|dg|file-type)[\w-]*)/g;
+  const count = (text: string) => {
+    const counts = new Map<string, number>();
+    const css = plain(text);
+    for (const match of css.matchAll(kept)) {
+      // A selector's start, not a class inside another selector's :is(…) or :has(…).
+      const head = css.slice(Math.max(css.lastIndexOf('{', match.index), css.lastIndexOf('}', match.index)) + 1, match.index);
+      if ((head.match(/\(/g) ?? []).length !== (head.match(/\)/g) ?? []).length) continue;
+      counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const before = count(css);
+  const after = count(pruned);
+  const lost = [...before].filter(([name, n]) => (after.get(name) ?? 0) !== n).map(([name]) => name);
+  assert.deepEqual(lost, [], 'no reader rule is dropped');
+  assert.ok(before.get('.explanation-reader'), 'the check sees the reader’s own rules');
+  assert.ok(pruned.length < css.length * 0.8, 'screens the reader never shows are dropped');
+  // The output parses: braces balance outside comments, and pruning again changes nothing.
+  let depth = 0;
+  for (const character of plain(pruned)) {
+    if (character === '{') depth++;
+    if (character === '}') depth--;
+    assert.ok(depth >= 0);
+  }
+  assert.equal(depth, 0);
+  assert.equal(pruneCss(pruned, new RegExp(source)), pruned);
+});
+
+void test('fences in lists, and a quoted fence that never closes, end where Markdown ends them', () => {
+  const hunks = exportFixtureReview().slides[0].diffHunks;
+  // A fence in a list item: its lines are indented past the marker, and it goes whole without code.
+  const listed = '1. First step:\n   ```ts\n   const secret = 1;\n   ```\n2. Second step.';
+  assert.equal(resolveExcerptFences(listed, hunks, {}, 'none'), `1. First step:\n   ${CODE_LEFT_OUT}\n2. Second step.`);
+  assert.match(resolveExcerptFences(listed, hunks, {}, 'diffs'), /^ {3}const secret = 1;$/m);
+  const bullet = '- Item\n  ```\n  listed();\n  ```\n\nAfter.';
+  assert.equal(resolveExcerptFences(bullet, hunks, {}, 'none'), `- Item\n  ${CODE_LEFT_OUT}\n\nAfter.`);
+  // A quoted fence with no closing line ends with the quote: the prose after it, and the next block, are their own.
+  const quoted = '> ```\n> quoted();\n\nProse after the quote.\n\n```js\nother();\n```\n\nEnd.';
+  const none = resolveExcerptFences(quoted, hunks, {}, 'none');
+  assert.equal(none, `> ${CODE_LEFT_OUT}\n\nProse after the quote.\n\n${CODE_LEFT_OUT}\n\nEnd.`);
+  const diffs = resolveExcerptFences(quoted, hunks, {}, 'diffs');
+  assert.match(diffs, /Prose after the quote\./);
+  assert.match(diffs, /^```js\nother\(\);\n```$/m);
+});
+
+void test('a snapshot with hidden characters near a limit validates again unchanged', async () => {
+  const { snapshot } = await build('none');
+  const hidden = String.fromCharCode(0x202e);
+  const forged = structuredClone(snapshot);
+  // 1000 characters is the title's limit: as markers, these are 1000 characters long.
+  forged.sections[0].title = `${'a'.repeat(1000 - 8)}${hidden}`;
+  const first = validateExplanationSnapshot(forged);
+  assert.ok(first.ok, 'the marked title fits');
+  const second = validateExplanationSnapshot(JSON.parse(JSON.stringify(first.snapshot)));
+  assert.ok(second.ok);
+  assert.deepEqual(second.snapshot, first.snapshot);
+  // Over the limit once marked: rejected the first time, not only on the second read.
+  forged.sections[0].title = `${'a'.repeat(1000)}${hidden}`;
+  assert.equal(validateExplanationSnapshot(forged).ok, false);
+  // References stay exactly as written: a link's node and a D2 entity's ids.
+  const linked = structuredClone((await build('diffs')).snapshot);
+  const link = defined(linked.sections[0].diagrams[0].links)[0];
+  link.node = `D${hidden}`;
+  const read = validateExplanationSnapshot(linked);
+  assert.ok(read.ok);
+  assert.equal(defined(read.snapshot.sections[0].diagrams[0].links)[0].node, `D${hidden}`);
+});
+
+void test('the privacy check times out to unknown, and a repository it left out is unknown too', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const handlers = new Map<string, (event: unknown, ...args: unknown[]) => Promise<unknown>>();
+  const fs = await import('node:fs');
+  const dir = fs.mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'gnosis-export-timeout-'));
+  fs.writeFileSync(`${dir}/explanation-reader.html`, 'template');
+  registerExplanationExport({
+    ipcMain: { handle: (channel: string, handler: (event: unknown, ...args: unknown[]) => Promise<unknown>) => handlers.set(channel, handler) } as never,
+    dialog: {} as never,
+    windowOf: () => null,
+    readerDir: dir,
+    version: '1',
+    isPrivateRepo: (repo) => (repo === 'a/slow' ? new Promise<boolean>(() => {}) : Promise.resolve(false)),
+  });
+  const pending = defined(handlers.get('explanation-export-info'))({}, ['a/slow', 'a/public']);
+  // Let the check start, then pass its time limit.
+  await Promise.resolve();
+  t.mock.timers.tick(PRIVACY_TIMEOUT_MS);
+  assert.deepEqual(await pending, {
+    readerBytes: 8,
+    repos: [
+      { repo: 'a/slow', private: null },
+      { repo: 'a/public', private: false },
+    ],
+  });
+  // Stacks with many repositories still get an answer for each.
+  const many = Array.from({ length: 30 }, (_, i) => `a/r${i}`);
+  const info = (await defined(handlers.get('explanation-export-info'))({}, many)) as { repos: unknown[] };
+  assert.equal(info.repos.length, 30);
+  assert.deepEqual(exportPrivacyWarnings([{ repo: 'a/left-out', private: null }], 'diffs').length, 1);
 });

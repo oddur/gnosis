@@ -32,15 +32,11 @@ const offline: Plugin = {
     if (NOT_IN_READER.includes(id)) return `\0reader-absent:${id}`;
     // The reader's file icons come from the snapshot (lib/file-icon-source.ts), not the whole icon set.
     if (/(?:^|\/)lib\/file-icons(?:\.ts)?$/.test(id)) return '\0reader-file-icons';
-    // Its classes never conflict, so a plain join stands in for tailwind-merge.
-    if (id === 'tailwind-merge') return '\0reader-tailwind-merge';
     return null;
   },
   load(id) {
     if (id === '\0reader-file-icons')
       return "export function fileIcon() { return { name: 'file', light: '', dark: '' }; }";
-    if (id === '\0reader-tailwind-merge')
-      return "export const twMerge = (...classes) => classes.filter(Boolean).join(' ');";
     if (!id.startsWith('\0reader-absent:')) return null;
     const name = id.slice('\0reader-absent:'.length);
     return `const absent = () => { throw new Error(${JSON.stringify(`${name} is not part of the exported reader.`)}); };

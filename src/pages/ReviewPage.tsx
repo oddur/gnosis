@@ -1111,6 +1111,18 @@ function ReviewPageContent({
     }),
     [review, diffAppearance]
   );
+  // What a snapshot would hold: the dialog builds again when it changes, not when the actions are new closures.
+  const exportVersion = useMemo(
+    () =>
+      [
+        review.generatedAt,
+        review.headSha,
+        review.overviewDiagrams?.length ?? 0,
+        review.slides.map((slide) => `${slide.id}:${slide.diagrams?.length ?? 0}:${slide.draftStatus ?? ''}`).join(','),
+        JSON.stringify(diffAppearance),
+      ].join('|'),
+    [review, diffAppearance]
+  );
   const canExport = !isLocal && !review.draft && !isWorktreeUrl(review.prUrl);
   const readerActions = (
     <div className="review-toolbar">
@@ -1399,7 +1411,7 @@ function ReviewPageContent({
       />
 
       {canExport && (
-        <ExplanationExportDialog open={active && exportOpen} onOpenChange={setExportOpen} review={review} actions={exportActions} />
+        <ExplanationExportDialog open={active && exportOpen} onOpenChange={setExportOpen} review={review} version={exportVersion} actions={exportActions} />
       )}
       <ShortcutOverlay open={active && shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       {!commandCenter && (

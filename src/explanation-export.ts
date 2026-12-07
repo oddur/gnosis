@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserWindow, Dialog, IpcMain } from 'electron';
-import { exportFileName, validateExplanationSnapshot, type ExplanationExportInfo } from '../lib/explanation-snapshot';
+import { exportFileName, validateExplanationSnapshot, type ExplanationExportInfo, type RepoPrivacy } from '../lib/explanation-snapshot';
 import { explanationExportHtml } from '../lib/explanation-export-html';
 
 /**
@@ -22,6 +22,19 @@ export interface ExplanationExportDeps {
 }
 
 const READER_TEMPLATE = 'explanation-reader.html';
+/** A stack's repositories: far more than any stack has. */
+const MAX_REPOS = 200;
+const BATCH = 10;
+/** A privacy check that takes longer is unknown, so the dialog warns and the reader can still export. */
+export const PRIVACY_TIMEOUT_MS = 8000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('timed out')), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
 
 /** The reader's page template (vite.reader.config.ts). */
 export function readReader(dir: string): string {
@@ -35,13 +48,17 @@ export function readReader(dir: string): string {
 export function registerExplanationExport({ ipcMain, dialog, windowOf, readerDir, isPrivateRepo, version }: ExplanationExportDeps) {
   ipcMain.handle('explanation-export-info', async (_event, repos: unknown): Promise<ExplanationExportInfo> => {
     const template = readReader(readerDir);
-    const names = Array.isArray(repos) ? [...new Set(repos.filter((r): r is string => typeof r === 'string' && /^[\w.-]+\/[\w.-]+$/.test(r)))].slice(0, 20) : [];
-    // Each repository on its own: one that GitHub can't answer for is unknown, never public.
-    const answers = await Promise.allSettled(names.map((repo) => isPrivateRepo(repo)));
-    const privacy = names.map((repo, i) => {
-      const answer = answers[i];
-      return { repo, private: answer.status === 'fulfilled' ? answer.value : null };
-    });
+    const names = Array.isArray(repos) ? [...new Set(repos.filter((r): r is string => typeof r === 'string' && /^[\w.-]+\/[\w.-]+$/.test(r)))].slice(0, MAX_REPOS) : [];
+    // Each repository on its own, a few at a time: one that GitHub can't answer for in time is unknown, never public.
+    const privacy: RepoPrivacy[] = [];
+    for (let i = 0; i < names.length; i += BATCH) {
+      const batch = names.slice(i, i + BATCH);
+      const answers = await Promise.allSettled(batch.map((repo) => withTimeout(isPrivateRepo(repo), PRIVACY_TIMEOUT_MS)));
+      batch.forEach((repo, k) => {
+        const answer = answers[k];
+        privacy.push({ repo, private: answer.status === 'fulfilled' ? answer.value : null });
+      });
+    }
     return { readerBytes: Buffer.byteLength(template), repos: privacy };
   });
 

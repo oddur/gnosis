@@ -123,14 +123,19 @@ function withDisplayPaths<T>(value: T, review: ReviewGuide): T {
 }
 
 /** A fence's opening line, with any blockquote or list prefix, as lib/explanation-excerpts.ts reads it. */
-const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+/**
+ * A fence's opening line, with its container prefix: blockquote markers, then a list item's marker or indent, as
+ * lib/explanation-excerpts.ts reads quotes, and list items too.
+ */
+const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
 /** What a "No code" export shows where prose had a code block. */
 export const CODE_LEFT_OUT = '*Code left out of this export.*';
 
 /**
  * Every fenced block in Markdown, rewritten: `rewrite` gets the fence's info word and body (the container prefix
- * removed) and returns the lines to put in its place, unprefixed, or [] to drop it. A fence that never closes runs to
- * the end, as Markdown reads it.
+ * removed) and returns the lines to put in its place, unprefixed, or [] to drop it. A fence ends at its closing line,
+ * when a line leaves its container (loses the quote markers, or a list item's indent), or at the end of the text, as
+ * Markdown reads it.
  */
 export function rewriteFences(text: string, rewrite: (info: string, body: string[]) => string[]): string {
   const lines = text.split('\n');
@@ -142,18 +147,38 @@ export function rewriteFences(text: string, rewrite: (info: string, body: string
       continue;
     }
     const [, prefix, fence, info] = open;
-    const quote = prefix.replace(/[ \t]+$/, '');
+    const quote = /^(?:[ \t]*>)*/.exec(prefix)?.[0] ?? '';
+    const rest = prefix.slice(quote.length);
+    // A list item's lines are indented past its marker; a quote's need only the markers.
+    const listed = /[-*+.)]/.test(rest);
+    const indent = listed ? rest.length : 0;
+    /** The line without its container, or undefined when it has left the container. */
+    const inside = (line: string): string | undefined => {
+      // Outside a quote's markers the quote has ended, a blank line too; a list item keeps its blank lines.
+      if (!line.startsWith(quote)) return quote.trim() || line.trim() ? undefined : '';
+      const content = line.slice(quote.length);
+      if (!content.trim()) return '';
+      const lead = /^[ \t]*/.exec(content)?.[0].length ?? 0;
+      if (lead < indent) return undefined;
+      return content.slice(Math.min(lead, rest.length));
+    };
     const body: string[] = [];
     let j = i + 1;
+    let closed = false;
     for (; j < lines.length; j++) {
-      const line = lines[j].startsWith(quote) ? lines[j].slice(quote.length) : lines[j];
+      const line = inside(lines[j]);
+      if (line === undefined) break;
       const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
-      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) break;
-      // The container's own indent comes off each line; it goes back on with the prefix.
-      body.push(line.replace(new RegExp(`^[ \\t]{0,${prefix.length - quote.length}}`), ''));
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
+        closed = true;
+        break;
+      }
+      body.push(line);
     }
-    out.push(...rewrite(info, body).map((line) => `${prefix}${line}`));
-    i = j;
+    const continuation = quote + ' '.repeat(rest.length);
+    out.push(...rewrite(info, body).map((line, k) => `${k ? continuation : prefix}${line}`));
+    // A closing line is part of the block; a line that left the container is read again.
+    i = closed ? j : j - 1;
   }
   return out.join('\n');
 }

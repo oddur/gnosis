@@ -43,13 +43,19 @@ export function ExplanationExportDialog({
   open,
   onOpenChange,
   review,
+  version = '',
   actions,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   review: Pick<ReviewGuide, 'prUrl' | 'snapshot' | 'reviewId'>;
+  /** Changes whenever what the snapshot would hold changes (the explanation, its diagrams, the diff appearance). */
+  version?: string;
   actions: ExplanationExportActions;
 }) {
+  // The latest actions, read when they run: a parent's new closures alone don't build again.
+  const latest = useRef(actions);
+  latest.current = actions;
   const id = useId();
   const [code, setCode] = useState<SnapshotCode>('diffs');
   const [built, setBuilt] = useState<{ code: SnapshotCode; snapshot?: ExplanationSnapshot; error?: string }>();
@@ -57,7 +63,7 @@ export function ExplanationExportDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const cache = useRef(new Map<SnapshotCode, Promise<ExplanationSnapshot>>());
-  // A new explanation or new actions, or the dialog opening again, build again.
+  // A new explanation or version, or the dialog opening again, build again.
   const [generation, setGeneration] = useState(0);
   useEffect(() => {
     cache.current.clear();
@@ -65,14 +71,14 @@ export function ExplanationExportDialog({
     setError('');
     if (!open) setCode('diffs');
     setGeneration((n) => n + 1);
-  }, [open, review.reviewId, actions]);
+  }, [open, review.reviewId, version]);
   const repos = explanationRepos(review);
   const repoKey = repos.join(' ');
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setInfo(undefined);
-    actions.info(repos).then(
+    latest.current.info(repos).then(
       (next) => !cancelled && setInfo(next),
       // The check itself failed: every repository is unknown, and so treated as private.
       () => !cancelled && setInfo({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: null })) })
@@ -80,12 +86,12 @@ export function ExplanationExportDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, repoKey, actions]);
+  }, [open, repoKey]);
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     let job = cache.current.get(code);
-    if (!job) cache.current.set(code, (job = actions.build(code)));
+    if (!job) cache.current.set(code, (job = latest.current.build(code)));
     setBuilt((current) => (current?.code === code ? current : { code }));
     job.then(
       (snapshot) => !cancelled && setBuilt({ code, snapshot }),
@@ -100,7 +106,9 @@ export function ExplanationExportDialog({
   }, [open, code, generation]);
   const snapshot = built?.code === code ? built.snapshot : undefined;
   const size = snapshot && info ? snapshotBytes(snapshot) + info.readerBytes : undefined;
-  const warnings = info ? exportPrivacyWarnings(info.repos, code) : [];
+  // Every repository in scope gets an answer: one the check left out is unknown, and so treated as private.
+  const answers = new Map(info?.repos.map((answer) => [answer.repo, answer.private]));
+  const warnings = info ? exportPrivacyWarnings(repos.map((repo) => ({ repo, private: answers.get(repo) ?? null })), code) : [];
   // Export waits for the privacy check: its warning must be read before the file is written.
   const ready = !!snapshot && !!info && !saving;
   async function save() {
@@ -108,7 +116,7 @@ export function ExplanationExportDialog({
     setSaving(true);
     setError('');
     try {
-      const path = await actions.save(snapshot);
+      const path = await latest.current.save(snapshot);
       if (path) {
         onOpenChange(false);
         toast.add({ title: 'Explanation exported', description: path });

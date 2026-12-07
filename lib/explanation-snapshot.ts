@@ -470,7 +470,9 @@ export type SnapshotValidation = { ok: true; snapshot: ExplanationSnapshot } | {
  */
 export function validateExplanationSnapshot(value: unknown): SnapshotValidation {
   try {
-    const root = object(value, 'snapshot');
+    // Hidden characters become markers first, so the limits below count what the reader shows, and a checked snapshot
+    // checks the same again.
+    const root = object(withVisibleCharacters(value), 'snapshot');
     if (root.format !== SNAPSHOT_FORMAT) fail('not an explanation snapshot');
     if (root.version !== SNAPSHOT_VERSION) fail(`snapshot version ${String(root.version)} is not supported`);
     const meta = validateMeta(root.meta);
@@ -521,7 +523,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });
     if (snapshotBytes(snapshot) > SNAPSHOT_LIMITS.total) fail('the snapshot is too large');
-    return { ok: true, snapshot: withVisibleCharacters(snapshot) };
+    return { ok: true, snapshot };
   } catch (error) {
     if (error instanceof Invalid) return { ok: false, error: error.message };
     throw error;
@@ -532,7 +534,12 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
  * Markup and data the reader does not show as text: drawings and highlighted HTML (sanitized when shown, with markers
  * in the code), stylesheets, links, colours and identifiers it looks things up by.
  */
-const NOT_TEXT = new Set(['html', 'svg', 'light', 'dark', 'styles', 'url', 'palette', 'id', 'sectionId', 'headSha', 'baseSha', 'icon']);
+const NOT_TEXT = new Set([
+  ...['html', 'svg', 'light', 'dark', 'styles', 'url', 'palette', 'icon', 'headSha', 'baseSha', 'format'],
+  // Ids and the references to them, which must match exactly: D2 entities and notes, diagram links, walkthrough steps,
+  // mechanism and map nodes and edges.
+  ...['id', 'sectionId', 'src', 'dst', 'subject', 'node', 'focus', 'layoutId', 'board', 'from', 'to', 'edge'],
+]);
 
 /**
  * Every string the reader shows as text, once, with bidi controls and invisible characters as visible markers
