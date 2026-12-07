@@ -146,6 +146,7 @@ export const OS_AGNOSTIC_SUITES = [
   'pr-badge-previews',
   'target-branch',
   'illustrations',
+  'explanation-diagrams',
   'mechanisms',
   'snooze',
   'overview',

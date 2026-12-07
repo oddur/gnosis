@@ -189,7 +189,7 @@ function linkList(value: unknown): DiagramLink[] {
   for (const item of value) {
     if (!object(item)) continue;
     const node = text(item.node, 80);
-    const [evidence] = evidenceList([item]);
+    const evidence = evidenceList([item]).at(0);
     if (!node || !evidence || out.some((link) => link.node === node)) continue;
     out.push({ node, ...evidence });
     if (out.length >= 24) break;
@@ -267,7 +267,7 @@ export function readExplanationDiagrams(place: {
       {
         id: `${place.id ?? 'section'}-saved`,
         kind: legacyMermaidKind(chart),
-        title: place.title ? `${place.title}` : 'Diagram',
+        title: place.title || 'Diagram',
         question: '',
         takeaway: '',
         mermaid: chart,

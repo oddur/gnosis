@@ -199,8 +199,9 @@ export async function drawDiagram(
   const scoped = (diagram: ExplanationDiagram): ExplanationDiagram => {
     const links = diagram.links?.filter((link) => !place.inScope || place.inScope(link) || !!place.linkable?.(link));
     let svg = diagram.svgIllustration;
-    if (svg && place.inScope) {
-      const keep = (e: DiagramEvidence | undefined) => !e || place.inScope!(e);
+    const inScope = place.inScope;
+    if (svg && inScope) {
+      const keep = (e: DiagramEvidence | undefined) => !e || inScope(e);
       svg = {
         ...svg,
         scenarios: svg.scenarios.map((s) => ({
@@ -232,8 +233,8 @@ export async function drawDiagram(
   const render = async (diagram: ExplanationDiagram, attempt: DiagramAttempt): Promise<{ issues: string[]; images: GenerationImage[] }> => {
     const mermaid = !!diagram.mermaid;
     try {
-      if (mermaid && deps.renderMermaid) {
-        const rendered = await deps.renderMermaid(diagram.mermaid!, mermaidKind, signal);
+      if (diagram.mermaid && deps.renderMermaid) {
+        const rendered = await deps.renderMermaid(diagram.mermaid, mermaidKind, signal);
         attempt.mermaidParsed = rendered.parsed ?? !rendered.issues.some((issue) => /parse/i.test(issue));
         return rendered;
       }
@@ -287,8 +288,8 @@ export async function drawDiagram(
       if (checked.issues.length) throw new Dropped(`Failed its checks after one fix: ${checked.issues.slice(0, 3).join('; ')}`);
     }
     for (let round = 0; ; round++) {
-      const diagram = checked.diagram!;
-      if (!checked.images.length) throw new Dropped('It could not be rendered for review.');
+      const diagram = checked.diagram;
+      if (!diagram || !checked.images.length) throw new Dropped('It could not be rendered for review.');
       outcome.calls++;
       const critique = await critiqueDiagram({
         content: JSON.stringify({
@@ -494,7 +495,7 @@ export async function generateExplanationDiagrams(
       deps.onEvent?.({ type: 'result', placeId: outcome.placeId, diagramId: outcome.intent.id, status: outcome.status, reason: outcome.reason, calls: outcome.calls }),
   });
   const shown = (placeId: string) =>
-    outcomes.filter((o) => o.placeId === placeId && o.status === 'ready' && o.diagram).map((o) => o.diagram!);
+    outcomes.flatMap((o) => (o.placeId === placeId && o.status === 'ready' && o.diagram ? [o.diagram] : []));
   return {
     overview: { intents: places[0].diagrams, diagrams: shown('overview') },
     sections: places.slice(1).map((place) => ({

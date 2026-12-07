@@ -4,6 +4,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { DiagramViewport } from './DiagramViewport';
 import { SvgIllustration } from './SvgIllustration';
+import { MermaidDiagram } from './MermaidDiagram';
 import { LoadingIndicator } from './LoadingState';
 import { renderDiagramMermaid } from '../lib/mermaid';
 import { looksLikeIdentifier } from '../lib/diagram-theme';
@@ -115,12 +116,17 @@ export function DiagramStack({ placeId, diagrams, plan, reviewId, variant, canSh
   const headingId = useId();
   const [drawing, setDrawing] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState('');
+  // Draws that ended without a diagram: their slot goes at once, before the saved explanation reloads.
+  const [gone, setGone] = useState<Set<string>>(new Set());
   const shown = useMemo(() => orderDiagrams(diagrams), [diagrams]);
   const placeholders = useMemo(
     () => (plan?.drawing ?? []).flatMap((id) => plan?.intents.find((intent) => intent.id === id) ?? []),
     [plan]
   );
-  const drawable = useMemo(() => (reviewId ? drawableIntents(plan, shown) : []), [plan, shown, reviewId]);
+  const drawable = useMemo(
+    () => (reviewId ? drawableIntents(plan, shown).filter((intent) => !gone.has(intent.id)) : []),
+    [plan, shown, reviewId, gone]
+  );
   // A Draw that finished: the reader reloads the explanation, which drops the intent from the plan.
   useEffect(() => {
     setDrawing((current) => {
@@ -135,8 +141,9 @@ export function DiagramStack({ placeId, diagrams, plan, reviewId, variant, canSh
       setDrawing((current) => new Set(current).add(intent.id));
       window.electronAPI.drawExplanationDiagram(reviewId, placeId, intent.id).then(
         (result) => {
-          if (result.status !== 'ready')
-            setNotice(`“${intent.title}” was not drawn${result.reason ? `: ${result.reason}` : '.'} Details are in Activity.`);
+          if (result.status === 'ready') return;
+          setGone((current) => new Set(current).add(intent.id));
+          setNotice(`“${intent.title}” was not drawn. Details are in Activity.`);
         },
         (error: unknown) => {
           setDrawing((current) => {
@@ -262,7 +269,7 @@ function DiagramCard({
       <header className="explanation-diagram-head">
         <h3 className="explanation-diagram-title">{diagram.title}</h3>
         <span className="explanation-diagram-kind">{KIND_LABEL[diagram.kind]}</span>
-        {diagram.mermaid && (
+        {diagram.mermaid && !diagram.legacy && (
           <Button
             variant="ghost"
             size="icon-sm"
@@ -277,7 +284,12 @@ function DiagramCard({
         )}
       </header>
       {diagram.takeaway && <p className="explanation-diagram-takeaway">{diagram.takeaway}</p>}
-      {diagram.mermaid ? (
+      {diagram.mermaid && diagram.legacy ? (
+        // A saved Mermaid diagram keeps its renderer (DESIGN.md): the author's chart, with pan, zoom and its source.
+        <div className="explanation-diagram-art explanation-diagram-legacy">
+          <MermaidDiagram chart={diagram.mermaid} title={diagram.title} />
+        </div>
+      ) : diagram.mermaid ? (
         <MermaidArt diagram={diagram} activate={activate} expanded={expanded} onExpandedChange={setExpanded} />
       ) : diagram.svgIllustration ? (
         <div className="explanation-diagram-art explanation-diagram-svg">
@@ -356,7 +368,7 @@ function MermaidArt({
     // Participants named by an identifier read in the code font, as flowchart nodes do (lib/diagram-theme.ts).
     if (kind === 'sequence')
       for (const text of svg.querySelectorAll<SVGTextElement>('text.actor'))
-        if (looksLikeIdentifier(text.textContent ?? '')) text.classList.add('dg-ident-text');
+        if (looksLikeIdentifier(text.textContent)) text.classList.add('dg-ident-text');
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', diagram.title);
     svg.removeAttribute('aria-roledescription');
@@ -381,7 +393,7 @@ function MermaidArt({
           }));
     const seen = new Set<Element>();
     for (const { element, node } of targets) {
-      if (!element || seen.has(element)) continue;
+      if (seen.has(element)) continue;
       seen.add(element);
       element.dataset.node = node;
       if (kind === 'architecture') {
@@ -409,8 +421,8 @@ function MermaidArt({
           element.removeEventListener('blur', leave);
         });
       }
-      if (!activate.reachable.has(node)) continue;
-      const link = activate.links.get(node)!;
+      const link = activate.links.get(node);
+      if (!link || !activate.reachable.has(node)) continue;
       element.classList.add('dg-linked');
       element.setAttribute('tabindex', '0');
       element.setAttribute('role', 'button');

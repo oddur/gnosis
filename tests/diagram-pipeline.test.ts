@@ -75,7 +75,7 @@ void test('each kind gets its own prompt, the intent and the section code; an ac
     deps(stub([ARCH], [accept]).generate)
   );
   assert.deepEqual(scoped.diagram?.links?.map((l) => l.node), ['C']);
-  assert.ok(!/style|classDef/.test(scoped.diagram?.mermaid ?? ''));
+  assert.ok(!/style|classDef/.test(JSON.stringify(scoped.diagram)));
 });
 
 void test('an illustration uses the SVG prompt and the SVG render path', async () => {

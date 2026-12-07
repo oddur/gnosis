@@ -11,8 +11,12 @@ import {
   normalizeDiagramsMode,
   normalizeExplanationDiagrams,
   readExplanationDiagrams,
+  applyDiagramOutcome,
+  drawableIntents,
+  plannedIntent,
   type DiagramIntent,
 } from '../lib/explanation-diagrams';
+import type { ReviewGuide } from '../lib/types';
 import { DIAGRAM_TOKENS, TOKEN_VARIABLES } from '../lib/diagram-theme';
 import { normalizeSvgIllustration } from '../lib/svg-illustration';
 import { normalizeExplanationPreferences } from '../lib/explanation-options';
@@ -48,6 +52,9 @@ const svg = normalizeSvgIllustration({
   ],
 });
 
+if (!svg) throw new Error('The illustration fixture must normalize');
+const svgFixture = svg;
+
 void test('an intent needs a kind, a question and a takeaway; an illustration needs a need', () => {
   assert.equal(normalizeDiagramIntent(intent('sequence'), 'x')?.kind, 'sequence');
   assert.equal(normalizeDiagramIntent(intent('pie'), 'x'), null);
@@ -57,7 +64,7 @@ void test('an intent needs a kind, a question and a takeaway; an illustration ne
   assert.deepEqual(drawn?.needs, ['proportion']);
   const long = normalizeDiagramIntent(intent('architecture', { focus: Array.from({ length: 12 }, (_, i) => `C${i}`), id: 'Over View!' }), 'x');
   assert.equal(long?.focus.length, 8);
-  assert.equal(long?.id, 'over-view');
+  assert.equal(long.id, 'over-view');
   assert.equal(normalizeDiagramIntent(intent('architecture', { title: '' }), 'x')?.title, 'What does the architecture show');
   assert.deepEqual(
     normalizeDiagramIntent(intent('sequence', { evidence: [{ filePath: 'a.ts', startLine: 0 }, { filePath: 'a.ts', startLine: 3 }, 'x'] }), 'x')
@@ -143,9 +150,9 @@ void test('the text alternative has the title, takeaway and an outline', () => {
   assert.match(text, /^Diagram pipeline\. Diagrams are drawn beside the writers\./);
   assert.match(text, /drawDiagrams \(added\)/);
   assert.match(text, /writeSections → drawDiagrams/);
-  const frames = diagramTextAlternative({ id: 'b', kind: 'illustration', title: 'Queue', question: '', takeaway: 'Waits', svgIllustration: svg!, status: 'ready' });
+  const frames = diagramTextAlternative({ id: 'b', kind: 'illustration', title: 'Queue', question: '', takeaway: 'Waits', svgIllustration: svgFixture, status: 'ready' });
   assert.match(frames, /Full: All three slots are busy\./);
-  assert.match(diagramsChatText([{ id: 'b', kind: 'illustration', title: 'Queue', question: '', takeaway: 'Waits', svgIllustration: svg!, status: 'ready' }]), /\[illustration\] Queue/);
+  assert.match(diagramsChatText([{ id: 'b', kind: 'illustration', title: 'Queue', question: '', takeaway: 'Waits', svgIllustration: svgFixture, status: 'ready' }]), /\[illustration\] Queue/);
   assert.equal(diagramsChatText([]), '');
 });
 
@@ -204,4 +211,23 @@ void test('the planner returns capped intents per place, and writers are told th
   assert.match(withDiagrams, /<section_diagrams>\n- sequence diagram \*Fetch order\*: The cache answers first\.\n<\/section_diagrams>/);
   assert.doesNotMatch(withDiagrams, /<diagram_brief>/);
   assert.match(context([]), /<section_diagrams>None\. Do not mention diagrams\.<\/section_diagrams>/);
+});
+
+void test('Draw finds a planned intent and saves its outcome: a drawn diagram joins the place, a dropped one leaves no slot', () => {
+  const planned = [normalizeDiagramIntent(intent('sequence'), 'x'), normalizeDiagramIntent(intent('architecture'), 'y')] as DiagramIntent[];
+  const review = {
+    slides: [{ id: 'slide-1', diagramPlan: { intents: planned, context: '<code/>' } }],
+    overviewDiagramPlan: { intents: [planned[1]] },
+  } as unknown as ReviewGuide;
+  assert.equal(plannedIntent(review, 'overview', 'architecture-1'), undefined, 'no context, nothing to draw from');
+  assert.equal(plannedIntent(review, 'slide-1', 'sequence-1')?.context, '<code/>');
+  const diagram = { id: 'architecture-1', kind: 'architecture' as const, title: 'Map', question: 'q', takeaway: 't', mermaid: 'flowchart LR\n A-->B', status: 'ready' as const };
+  assert.equal(applyDiagramOutcome(review, 'slide-1', 'architecture-1', { status: 'ready', diagram }), true);
+  assert.deepEqual(review.slides[0].diagrams?.map((d) => d.id), ['architecture-1']);
+  assert.deepEqual(drawableIntents(review.slides[0].diagramPlan, review.slides[0].diagrams ?? []).map((i) => i.id), ['sequence-1']);
+  assert.equal(applyDiagramOutcome(review, 'slide-1', 'sequence-1', { status: 'dropped' }), true);
+  assert.equal(review.slides[0].diagramPlan, undefined, 'nothing left to draw');
+  assert.equal(applyDiagramOutcome(review, 'slide-9', 'x', { status: 'dropped' }), false);
+  // A diagram being drawn is not offered again.
+  assert.deepEqual(drawableIntents({ intents: planned, context: 'c', drawing: ['sequence-1'] }, []).map((i) => i.id), ['architecture-1']);
 });

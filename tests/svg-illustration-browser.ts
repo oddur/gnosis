@@ -190,7 +190,8 @@ void app.whenReady().then(async () => {
     await click('Open AI explanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
-    await wait("!!document.querySelector('.review-narrative .svg-illustration iframe')");
+    // A saved illustration shows in the diagram stack above the section's code (components/ExplanationDiagrams.tsx).
+    await wait("!!document.querySelector('.review-code .explanation-diagrams .svg-illustration iframe')");
     assert.equal(await js("!!document.querySelector('.review-code .review-file-group')"), true);
     await js("document.querySelector('.svg-illustration').scrollIntoView({block:'start'})");
     await capture('slide-integration');
