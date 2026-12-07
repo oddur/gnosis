@@ -163,8 +163,10 @@ export function createResearchRepos(deps: ResearchReposDeps) {
     };
   }
 
+  /** Makes the clone hold `shas`; true when it fetched anything. */
   async function prepare(gitDir: string, repo: string, shas: string[], token: string, signal: AbortSignal) {
     const git = run(gitDir, token, signal);
+    let fetched = false;
     await withStore(gitDir, async () => {
       await fs.mkdir(gitDir, { recursive: true, mode: 0o700 });
       if (!(await exists(path.join(gitDir, 'HEAD')))) {
@@ -179,6 +181,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
       for (const sha of shas) if (!(await present(sha))) missing.push(sha);
       if (missing.length) {
         await git(shallowFetchArgs(name, missing));
+        fetched = true;
         for (const sha of missing) if (!(await present(sha))) throw new Error(`GitHub did not send ${sha}.`);
       }
       // Pinned, so nothing that prunes unreachable objects removes them.
@@ -187,6 +190,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
       });
     });
     await touch(gitDir);
+    return fetched;
   }
 
   /**
@@ -198,7 +202,9 @@ export function createResearchRepos(deps: ResearchReposDeps) {
     repo: string,
     baseSha: string,
     headSha: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /** `evict: false` never removes other clones (the citation check's reads). */
+    options: { evict?: boolean } = {}
   ): Promise<ResearchRepoState> {
     if (!NAME.test(owner) || !NAME.test(repo)) return { status: 'unavailable', reason: 'Invalid GitHub repository.' };
     if (!SHA.test(baseSha) || !SHA.test(headSha))
@@ -214,6 +220,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
     const forward = () => controller.abort(signal?.reason);
     signal?.addEventListener('abort', forward, { once: true });
     const limit = deps.timeoutMs ?? RESEARCH_CLONE_TIMEOUT;
+    let fetched = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => {
@@ -225,7 +232,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
       const preparing = prepare(gitDir, full, [...new Set([baseSha, headSha])], token, controller.signal);
       // After a timeout the stopped preparation still rejects; nothing waits for it then.
       preparing.catch(() => {});
-      const outcome = await Promise.race([preparing.then(() => 'ready' as const), timeout]);
+      const outcome = await Promise.race([preparing.then((added) => (added ? 'fetched' : 'ready')), timeout]);
       if (outcome === 'timeout') {
         release();
         return {
@@ -233,6 +240,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
           reason: `The research clone was not ready within ${Math.round(limit / 1000)} seconds.`,
         };
       }
+      fetched = outcome === 'fetched';
     } catch (error) {
       release();
       if (signal?.aborted) return { status: 'unavailable', reason: 'Research was cancelled.' };
@@ -242,8 +250,10 @@ export function createResearchRepos(deps: ResearchReposDeps) {
       clearTimeout(timer);
       signal?.removeEventListener('abort', forward);
     }
-    // Over the cap: the oldest clones not in use go. This one is in use, so it stays.
-    await evict().catch((error: unknown) => console.warn('[research] Could not evict old clones.', error));
+    // Over the cap: the oldest clones not in use go. This one is in use, so it stays. Only after a fetch added data,
+    // and never for the citation check's reads.
+    if (fetched && options.evict !== false)
+      await evict().catch((error: unknown) => console.warn('[research] Could not evict old clones.', error));
     const toolController = new AbortController();
     const toolGit = run(gitDir, token, toolController.signal, deps.toolTimeoutMs);
     /** A tool's Git command that runs out of time is a refusal the researcher can act on. */

@@ -199,3 +199,25 @@ void test('a cancelled call holds nothing: clear and evict can still remove the 
   await repos.clear();
   assert.equal(await repos.size(), 0, 'cleared');
 });
+
+void test('eviction runs only after a fetch that added data, and never with evict: false', async (t) => {
+  const f = await fixture(t, ['one', 'two', 'three']);
+  const repos = f.make();
+  const open = async (name: string, options?: { evict?: boolean }) => {
+    const { baseSha, headSha } = f.remote(`acme/${name}`);
+    ready(await repos.ensureResearchRepo('acme', name, baseSha, headSha, undefined, options)).release();
+  };
+  await open('one');
+  f.setCap(1);
+  // A clone already holding both commits fetches nothing, so nothing is evicted.
+  await open('one');
+  // A fetch with evict: false (the citation check's reads) evicts nothing either.
+  await open('two', { evict: false });
+  assert.equal(await f.exists(f.folder('acme/one')), true);
+  assert.equal(await f.exists(f.folder('acme/two')), true);
+  // A fetch that added data evicts the others, which are not in use.
+  await open('three');
+  assert.equal(await f.exists(f.folder('acme/one')), false);
+  assert.equal(await f.exists(f.folder('acme/two')), false);
+  assert.equal(await f.exists(f.folder('acme/three')), true);
+});

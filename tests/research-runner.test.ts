@@ -529,3 +529,79 @@ void test('the researcher prompt names exactly the tools the MCP server defines'
   for (const name of mentioned) assert.ok(defined.has(name), `${name} is not a research tool`);
   assert.doesNotMatch(prompt, /(?<!gh_)\bpr_discussion\b/);
 });
+
+void test('a call’s wall time is read once its clone is ready, so preparing the clone does not eat into it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const repos = {
+    // The clone takes 30 seconds to prepare.
+    ensureResearchRepo: () => {
+      t.mock.timers.tick(30_000);
+      return Promise.resolve({
+        status: 'ready' as const,
+        gitDir: '',
+        repo: 'acme/shop',
+        baseSha: 'a'.repeat(40),
+        headSha: 'b'.repeat(40),
+        git: () => Promise.reject(new Error('unused')),
+        prefetch: () => Promise.resolve(),
+        release: () => {},
+      });
+    },
+  };
+  const service = createResearchService({
+    repos,
+    github: () => ({}) as Octokit,
+    references: () => Promise.resolve(undefined),
+    server: () => ({ command: 'unused', args: [] }),
+  });
+  t.after(() => service.dispose());
+  let budget: unknown;
+  const runner = createResearchRunner({
+    service,
+    repos,
+    github: () => ({}) as Octokit,
+    generate: () => async (call) => {
+      const args = call.researchTools?.args ?? [];
+      const config = JSON.parse(await fs.readFile(args[args.indexOf('--mcp-config') + 1], 'utf8')) as {
+        mcpServers: { gnosis_research: { env: Record<string, string> } };
+      };
+      budget = JSON.parse(config.mcpServers.gnosis_research.env.GNOSIS_RESEARCH_BUDGET);
+      return '{"findings": []}';
+    },
+  });
+  const pr: ResearchPr = { repo: 'acme/shop', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), title: 'T' };
+  await runner.runResearch(TOPIC, QUESTIONS, { ...options(pr), maxLookups: 15, deadline: 120_000 });
+  // 120 s deadline − 30 s preparing − the margin for writing the findings.
+  assert.deepEqual(budget, {
+    toolUses: 15,
+    resultBytes: 512 * 1024,
+    wallMs: 120_000 - 30_000 - RESEARCH_WRITE_MARGIN_MS,
+  });
+});
+
+void test('each tool call reaches onToolCall with its input, and its result or error', async (t) => {
+  const { service, repos, github, pr } = await fixture(t);
+  const calls: { topic: string; tool: string; outcome: string; error?: string; result?: unknown }[] = [];
+  const fake = fakeClaude(async (call) => {
+    await call('read', { path: 'src/price.ts', rev: 'base' });
+    await call('read', { path: 'src/missing.ts', rev: 'base' }).catch(() => undefined);
+    return '{"findings": []}';
+  });
+  const runner = createResearchRunner({
+    service,
+    repos,
+    github: github.client,
+    generate: () => fake.generate,
+    onToolCall: (topic, call) => calls.push({ topic, ...call }),
+  });
+  await runner.runResearch(TOPIC, QUESTIONS, options(pr));
+  assert.deepEqual(
+    calls.map((call) => [call.topic, call.tool, call.outcome]),
+    [
+      ['slide-1', 'read', 'ok'],
+      ['slide-1', 'read', 'error'],
+    ]
+  );
+  assert.match(String((calls[0].result as { text?: string }).text), /applyDiscount/);
+  assert.match(calls[1].error ?? '', /No file/);
+});

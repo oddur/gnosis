@@ -820,7 +820,7 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
   let ready: Promise<void> | undefined;
   const languages = new Map<SyntaxLanguage, Promise<{ language: TreeSitter.Language; query: TreeSitter.Query }>>();
   /** Reference queries, built on first use: a scope lookup never needs them. Null for a language without any. */
-  const referenceQueries = new Map<SyntaxLanguage, TreeSitter.Query | null>();
+  const referenceQueries = new Map<SyntaxLanguage, TreeSitter.Query | null | 'failed'>();
   let parser: TreeSitter.Parser | undefined;
   let parses = 0;
   const parse = (text: string, previous?: TreeSitter.Tree | null) => {
@@ -904,14 +904,21 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
     async references(id: SyntaxLanguage, text: string, name: string): Promise<SyntaxReference[]> {
       const { language } = await load(id);
       let query = referenceQueries.get(id);
-      // Null is cached too: a language without reference patterns.
+      // Null is cached too: a language without reference patterns. So is a query that does not compile, once logged:
+      // its files then read as unchecked (the caller gets an error), never as "no references".
       if (query === undefined) {
         const sources = new Map<string, string>();
         for (const tagName of TAG_QUERIES[id]) sources.set(tagName, await files.tags(tagName));
         const source = referenceQuery(id, (tagName) => sources.get(tagName) ?? '');
-        query = source.trim() ? new ts.Query(language, source) : null;
+        try {
+          query = source.trim() ? new ts.Query(language, source) : null;
+        } catch (error) {
+          query = 'failed';
+          console.warn(`[syntax] The ${id} reference query did not compile; its references are not checked.`, error);
+        }
         referenceQueries.set(id, query);
       }
+      if (query === 'failed') throw Error(`The ${id} reference query did not compile`);
       if (!query) return [];
       if (!parser) throw Error('The parser did not start');
       parser.setLanguage(language);

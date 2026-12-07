@@ -12,7 +12,7 @@ import { repoPath, type ResearchGit } from '../lib/research-tools';
 import { FILE_BYTE_LIMIT, type ResearchBudget, type ResearchToolName } from '../lib/research-tools-types';
 import type { Provider } from '../lib/models';
 import type { ResearchRepos } from './research-repo';
-import type { ResearchService } from './research-service';
+import type { ResearchCallDetail, ResearchService } from './research-service';
 
 /**
  * The research step's two injected functions (lib/research-pipeline.ts `ResearchDeps`), built on the research service
@@ -47,6 +47,17 @@ export interface ResearchRunnerDeps {
   /** The provider layer's generate (lib/provider.ts `getProvider`), or undefined when there is no such provider. */
   generate: (provider: Provider) => ((options: GenerateOptions) => Promise<string>) | undefined;
   now?: () => number;
+  /** Every tool call a topic's run made, as the main process saw it: for diagnostics (the research eval's dumps). */
+  onToolCall?: (topicId: string, call: ResearchToolCall) => void;
+}
+
+/** One tool call: its input, its outcome, and its result or the error the researcher was sent. */
+export interface ResearchToolCall {
+  tool: ResearchToolName;
+  outcome: 'ok' | 'error' | 'refused';
+  input: unknown;
+  result?: unknown;
+  error?: string;
 }
 
 /** The research budget for one call: its tool uses, result bytes and the time left before the step's deadline. */
@@ -134,10 +145,19 @@ export function createResearchRunner(deps: ResearchRunnerDeps): ResearchDeps {
         headSha,
         touchedPaths: pr.touchedPaths?.length ? pr.touchedPaths : topic.files,
       },
-      budget: researchCallBudget(options, now()),
+      // Read once the clone is ready: preparing it must not eat into the researcher's time.
+      budget: () => researchCallBudget(options, now()),
       provider: options.model.provider,
       signal,
+      ...(deps.onToolCall
+        ? {
+            onCall: (tool: ResearchToolName, outcome: ResearchToolCall['outcome'], detail: ResearchCallDetail) => {
+              if (outcome !== 'ok') deps.onToolCall?.(topic.id, { tool, outcome, ...detail });
+            },
+          }
+        : {}),
       onResult: (tool: ResearchToolName, input: unknown, result: unknown) => {
+        deps.onToolCall?.(topic.id, { tool, outcome: 'ok', input, result });
         if (tool === 'references') {
           const symbol = (input as { symbol?: unknown } | null)?.symbol;
           if (typeof symbol === 'string' && symbol) callers.add(symbol);
@@ -200,7 +220,10 @@ export function createResearchRunner(deps: ResearchRunnerDeps): ResearchDeps {
     try {
       if (pin) {
         const [owner, name] = pin.repo.split('/');
-        const clone = await deps.repos.ensureResearchRepo(owner, name, pin.baseSha, pin.headSha);
+        // A read for the citation check never evicts other clones.
+        const clone = await deps.repos.ensureResearchRepo(owner, name, pin.baseSha, pin.headSha, undefined, {
+          evict: false,
+        });
         if (clone.status !== 'ready') return undefined;
         try {
           return await blobText(clone.git, sha, normal);

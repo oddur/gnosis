@@ -23,8 +23,8 @@ export function runConflictProcess(
     maxBytes?: number;
     /**
      * Reads stdout as records ending in `separator` and stops the process after `count` of them, resolving with
-     * those records and `stopped: true`. Past `maxBytes` it stops too, resolving with `overflow: true` instead of
-     * failing. For listings a caller caps (research's git grep and ls-tree).
+     * those records and `stopped: true`. Past `maxBytes` it stops too, resolving with `overflow: true` and the first
+     * `maxBytes` bytes (the last record may be cut) instead of failing. For listings a caller caps (research's git grep and ls-tree).
      */
     records?: { separator: number; count: number };
   } = {}
@@ -98,9 +98,15 @@ export function runConflictProcess(
           return;
         }
       }
-      size += data.length;
-      if (size > limit) stop('overflow');
-      else out.push(data);
+      // Past the limit, the bytes up to it are kept: a caller may use the whole records among them.
+      if (size + data.length > limit) {
+        out.push(data.subarray(0, Math.max(0, limit - size)));
+        size = limit;
+        stop('overflow');
+      } else {
+        size += data.length;
+        out.push(data);
+      }
     };
     const collect = (list: Buffer[], data: Buffer) => {
       if (options.records) {

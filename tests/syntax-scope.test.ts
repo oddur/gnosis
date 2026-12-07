@@ -747,3 +747,17 @@ void test('Provisional crumbs: the hunk header text from the patch, until the de
   assert.ok([...real.values()].every((s) => !s.provisional));
   assert.equal(provisionalScopes(twoParts, undefined).size, 0, 'No patch, no provisional crumbs');
 });
+
+void test('A reference query that does not compile is logged once, and its files read as unchecked', async (t) => {
+  const broken = createSyntaxEngine(TreeSitter, {
+    runtime: async () => new Uint8Array(await fs.readFile(require.resolve('web-tree-sitter/web-tree-sitter.wasm'))),
+    grammar: async (language) => new Uint8Array(await fs.readFile(path.join(assets, `${language}.wasm`))),
+    tags: () => Promise.resolve('(no_such_node_kind name: (identifier) @name) @reference.call'),
+  });
+  const warn = t.mock.method(console, 'warn', () => {});
+  await assert.rejects(broken.references('rust', 'fn main() { run(); }', 'run'), /did not compile/);
+  await assert.rejects(broken.references('rust', 'fn main() { run(); }', 'run'), /did not compile/);
+  assert.equal(warn.mock.callCount(), 1);
+  // The bundled queries still compile.
+  assert.deepEqual(await engine.references('rust', 'fn main() {\n  run();\n}', 'run'), [{ line: 2, kind: 'call' }]);
+});

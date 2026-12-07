@@ -35,6 +35,14 @@ For each case, the script runs the research step (`lib/research-pipeline.ts`) wi
 
 **The bar:** in every case, the needed fact is stated with an `[F#]` that names a checked fact, and the text has 0 ungrounded claims. Ungrounded claims are names that no source holds, references to unknown findings or to open questions, and the case's forbidden claims. The scorer is `scripts/research-eval-lib.ts`. The unit tests (`tests/research-eval-set.test.ts`) check, with no model call, that each case's repository builds, that its example finding passes the citation check, and that the scorer passes the faithful answer and flags the tempting one. They also check that without the finding, the faithful answer fails.
 
+**Diagnostics:** each run writes one JSON file per case to `.impeccable/research-eval/<timestamp>/<case>.json` (gitignored) and prints the folder. A file holds:
+- the topic and its open questions;
+- the researcher's raw answer;
+- every tool call with its input, and its result (cut to 2,000 characters) or error;
+- each finding's citation verdict: kept, dropped or downgraded, and why;
+- the writer's full context, with the `<research_findings>` block, and its raw answer;
+- the scorer's verdict per check: the needed-fact pattern and the sentences that match it with their finding references, and each ungrounded item with its reason.
+
 **Cost:** two calls per case, so 6 calls:
 - a researcher with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens and 2–4k output tokens.
 - a writer, about 10k input tokens and 1–2k output tokens.

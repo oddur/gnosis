@@ -282,3 +282,57 @@ void test('references stop at the reference limit', async () => {
   assert.equal(result.references.length, 1);
   assert.equal(result.truncated, true);
 });
+
+void test('search caps matches per file with -m on Git 2.38 and later, and while parsing before it', async () => {
+  for (const version of [
+    [2, 38],
+    [2, 30],
+  ] as [number, number][]) {
+    const calls: string[][] = [];
+    const t = createResearchTools({
+      spec,
+      git: (args, options) => {
+        calls.push(args);
+        return runStoreGit(dir, args, new AbortController().signal, options);
+      },
+      references,
+      gitVersion: () => Promise.resolve(version),
+    });
+    const found = await t.search({ pattern: 'line', rev: 'base', paths: ['lib/billing/long.ts'] });
+    const grep = calls.find((args) => args[0] === 'grep');
+    assert.equal(grep?.includes('-m'), version[1] >= 38, version.join('.'));
+    assert.equal(found.matches.length, 20, version.join('.'));
+    assert.deepEqual(
+      found.matches.map((match) => match.startLine),
+      Array.from({ length: 20 }, (_, i) => i + 1)
+    );
+  }
+});
+
+void test('a tests listing past its byte cap is searched as far as it got, with a note', async () => {
+  // The cap falls inside the entry after lib/billing/total.test.ts: that test is listed whole, tests/ is not.
+  const listing = (await exec('git', ['ls-tree', '-r', '-z', spec.baseSha, 'lib/billing', 'tests'], { cwd: dir }))
+    .stdout;
+  const end =
+    listing.indexOf('lib/billing/total.test.ts') +
+    listing.slice(listing.indexOf('lib/billing/total.test.ts')).indexOf('\0') +
+    1;
+  const cut = createResearchTools({
+    spec,
+    git: (args, options) =>
+      runStoreGit(
+        dir,
+        args,
+        new AbortController().signal,
+        args[0] === 'ls-tree' && args[1] === '-r' ? { ...options, maxBytes: end + 10 } : options
+      ),
+    references,
+  });
+  const found = await cut.tests_for({ symbol: 'computeTotal', rev: 'base' });
+  assert.deepEqual(
+    found.references.map((ref) => ref.path),
+    ['lib/billing/total.test.ts']
+  );
+  assert.equal(found.truncated, true);
+  assert.match(found.note ?? '', /test files in scope; pass paths/);
+});

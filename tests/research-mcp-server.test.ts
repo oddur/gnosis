@@ -20,6 +20,7 @@ import {
   type ResearchToolName,
 } from '../lib/research-tools-types';
 import { openResearchChannel, researchToolConfig } from '../src/research-service';
+import { researchModeSwitches } from '../src/research-mcp-start';
 
 /**
  * The gnosis_research MCP server's JSON-RPC handling against a fake main process: a real channel whose tool calls a
@@ -275,7 +276,7 @@ void test('Claude and Codex get only the research server, and the token stays ou
   ]);
   if (process.platform !== 'win32') assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
 
-  const codex = await researchToolConfig('codex', channel);
+  const codex = await researchToolConfig('codex', channel, { platform: 'darwin', env: { DISPLAY: ':0' } });
   assert.equal(codex.status, 'ready');
   const args = codex.tools.args.join(' ');
   assert.ok(!args.includes('run-token-123'), 'the token is not in Codex’s arguments');
@@ -287,4 +288,23 @@ void test('Claude and Codex get only the research server, and the token stays ou
   );
   assert.ok(args.includes('mcp_servers.gnosis_research.default_tools_approval_mode="approve"'));
   assert.equal(codex.tools.env[RESEARCH_ENV.token], 'run-token-123');
+
+  // On Linux the display and session variables that are set reach the server too, by name only.
+  const linux = await researchToolConfig('codex', channel, {
+    platform: 'linux',
+    env: { DISPLAY: ':1', XDG_RUNTIME_DIR: '/run/user/1000', WAYLAND_DISPLAY: '' },
+  });
+  assert.ok(
+    linux.tools.args.includes(
+      'mcp_servers.gnosis_research.env_vars=["GNOSIS_RESEARCH_SOCKET","GNOSIS_RESEARCH_TOKEN","GNOSIS_RESEARCH_BUDGET","DISPLAY","XDG_RUNTIME_DIR"]'
+    ),
+    linux.tools.args.join(' ')
+  );
+  assert.ok(!linux.tools.args.join(' ').includes(':1'));
+});
+
+void test('research mode asks Chromium for as little as it can: no GPU, and headless Ozone on Linux without a display', () => {
+  assert.deepEqual(researchModeSwitches('darwin', {}), [['disable-gpu']]);
+  assert.deepEqual(researchModeSwitches('linux', { DISPLAY: ':0' }), [['disable-gpu']]);
+  assert.deepEqual(researchModeSwitches('linux', {}), [['disable-gpu'], ['ozone-platform', 'headless']]);
 });

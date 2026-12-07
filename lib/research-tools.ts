@@ -48,7 +48,26 @@ export interface ResearchToolsDeps {
   references: (path: string, text: string, symbol: string) => Promise<SyntaxReference[] | undefined>;
   /** Tests lower the caps (SEARCH_BLOB_LIMIT, REFERENCE_LIMIT). */
   limits?: { blobs?: number; references?: number };
+  /** Git's version, `[major, minor]`; detected once with `git version` by default. Tests inject one. */
+  gitVersion?: () => Promise<[number, number]>;
 }
+
+/** `git grep -m` (a per-file match cap) needs Git 2.38. */
+const GREP_MAX_COUNT_VERSION: [number, number] = [2, 38];
+let detectedVersion: Promise<[number, number]> | undefined;
+/** Git's version from `git version`, read once per process; [0, 0] when it cannot be read. */
+export function detectGitVersion(git: ResearchGit): Promise<[number, number]> {
+  detectedVersion ??= git(['version'], { allowed: [0, 1, 128, 129] }).then(
+    (result) => {
+      const match = /(\d+)\.(\d+)/.exec(result.stdout.toString('utf8'));
+      return match ? [Number(match[1]), Number(match[2])] : [0, 0];
+    },
+    () => [0, 0]
+  );
+  return detectedVersion;
+}
+const atLeast = (version: [number, number], wanted: [number, number]) =>
+  version[0] > wanted[0] || (version[0] === wanted[0] && version[1] >= wanted[1]);
 
 /** A refusal or failure the researcher reads: a revision outside the PR, a path outside the scope, a missing file. */
 export class ResearchToolError extends Error {
@@ -267,6 +286,8 @@ export function createResearchTools(deps: ResearchToolsDeps) {
     if (input.pattern.length > 500) fail('`pattern` is longer than 500 characters.');
     const scope = scopeOf(input);
     await prefetch(rev, scope);
+    // Before Git 2.38 there is no `-m`: matches per file are capped while parsing instead.
+    const maxCount = atLeast(await (deps.gitVersion ?? (() => detectGitVersion(git)))(), GREP_MAX_COUNT_VERSION);
     const result = await git(
       [
         'grep',
@@ -276,8 +297,7 @@ export function createResearchTools(deps: ResearchToolsDeps) {
         '--no-color',
         '-E',
         ...(input.ignoreCase === true ? ['-i'] : []),
-        '-m',
-        String(MATCHES_PER_FILE),
+        ...(maxCount ? ['-m', String(MATCHES_PER_FILE)] : []),
         '-e',
         input.pattern,
         rev,
@@ -288,11 +308,15 @@ export function createResearchTools(deps: ResearchToolsDeps) {
     if (result.overflow) fail('Too many matches; narrow the pattern or paths.');
     if (result.code === 128) fail(`Git could not search for that pattern. ${result.stderr.trim().slice(0, 300)}`);
     const matches: SearchMatch[] = [];
+    const perFile = new Map<string, number>();
     let truncated = false;
     for (const line of result.stdout.toString('utf8').split('\n')) {
       if (!line) continue;
       const [object, number, ...rest] = line.split('\0');
       if (!object.startsWith(`${rev}:`) || !number) continue;
+      const seen = (perFile.get(object) ?? 0) + 1;
+      perFile.set(object, seen);
+      if (seen > MATCHES_PER_FILE) continue;
       if (matches.length >= SEARCH_MATCH_LIMIT) {
         truncated = true;
         break;
@@ -441,8 +465,10 @@ export function createResearchTools(deps: ResearchToolsDeps) {
     const listing = await git(['ls-tree', '-r', '-z', rev, ...pathspec(scope)], {
       records: { separator: NUL, count: TEST_LISTING_LIMIT },
     });
-    if (listing.overflow) fail('The test folders are too large to list; pass paths.');
-    const tests = listing.stdout
+    // Past the byte cap the listing stops like the record cap: what was listed is searched, the last entry only if
+    // it arrived whole.
+    const listed = listing.overflow ? listing.stdout.subarray(0, listing.stdout.lastIndexOf(NUL) + 1) : listing.stdout;
+    const tests = listed
       .toString('utf8')
       .split('\0')
       .map((entry) => /^\d+ blob ([0-9a-f]{40,64})\t(.+)$/s.exec(entry))
@@ -450,7 +476,7 @@ export function createResearchTools(deps: ResearchToolsDeps) {
       .map((match) => ({ oid: match[1], path: match[2] }));
     const capped = tests.slice(0, blobLimit);
     const note =
-      tests.length > capped.length || listing.stopped
+      tests.length > capped.length || listing.stopped || listing.overflow
         ? `Searched the first ${capped.length} test files in scope; pass paths to search the others.`
         : undefined;
     await fetchMissing(capped.map((test) => test.oid));

@@ -206,3 +206,45 @@ export function formatResearchReport(results: readonly ResearchEvalResult[]): st
   );
   return lines.join('\n');
 }
+
+/** Why a score came out as it did: the scorer's verdict per check, for the eval's per-case dump. */
+export function explainResearchScore(
+  prose: string,
+  sources: { context: string; findings: readonly { id: string; kind: FindingKind }[]; lines: readonly FindingSource[] },
+  item: Pick<ResearchEvalCase, 'needed' | 'forbidden'>
+) {
+  const score = scoreResearchProse(prose, sources, item);
+  const facts = sources.findings.filter((finding) => finding.kind === 'fact').map((finding) => finding.id);
+  const needed = new RegExp(item.needed.pattern, 'i');
+  const sentences = withoutFences(prose)
+    .split('\n')
+    .flatMap((line) => splitSentences(line));
+  const matches = sentences
+    .filter((sentence) => needed.test(sentence))
+    .map((sentence) => {
+      const refs = findingRefs(sentence);
+      return { sentence, refs, factRefs: refs.filter((id) => facts.includes(id)) };
+    });
+  return {
+    passed: researchPassed(score),
+    needed: {
+      pattern: item.needed.pattern,
+      why: item.needed.why,
+      checkedFacts: facts,
+      sentencesMatchingPattern: matches,
+      verdict: score.needed
+        ? 'present: a sentence matches the pattern and references a checked fact'
+        : matches.length
+          ? 'missing: sentences match the pattern, but none references a checked fact'
+          : 'missing: no sentence matches the pattern',
+    },
+    ungrounded: score.ungrounded.map((entry) => ({
+      ...entry,
+      reason: entry.reason ?? 'not in the diff, the context, or the lines of a finding the sentence references',
+    })),
+    forbidden: score.forbidden.map((entry) => ({
+      ...entry,
+      pattern: item.forbidden.find((claim) => claim.why === entry.why)?.pattern,
+    })),
+  };
+}

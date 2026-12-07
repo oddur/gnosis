@@ -22,9 +22,26 @@ const TOKEN_VARIABLES = [
 
 export interface ResearchModeApp {
   exit: (code: number) => void;
+  commandLine?: { appendSwitch: (name: string, value?: string) => void };
   disableHardwareAcceleration: () => void;
   setActivationPolicy?: (policy: 'regular' | 'accessory' | 'prohibited') => void;
   dock?: { hide: () => void };
+}
+
+/**
+ * Chromium switches that keep research mode as headless as Electron allows. No window is ever opened, and GPU work is
+ * off. On Linux with no display at all, Chromium's headless Ozone platform lets the process start; with a display it
+ * uses it (Codex passes DISPLAY and the session variables, src/research-service.ts). The limit: Electron still starts
+ * its browser process, and on macOS it still registers with the window server (no Dock icon: the activation policy is
+ * `prohibited`). A plain Node server would be lighter, but the packaged app cannot run as Node (RunAsNode is off).
+ */
+export function researchModeSwitches(
+  platform: NodeJS.Platform,
+  env: Record<string, string | undefined>
+): [string, string?][] {
+  const switches: [string, string?][] = [['disable-gpu']];
+  if (platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY) switches.push(['ozone-platform', 'headless']);
+  return switches;
 }
 
 export function startResearchMcpMode(app: ResearchModeApp): SingleInstance {
@@ -41,6 +58,8 @@ export function startResearchMcpMode(app: ResearchModeApp): SingleInstance {
   process.on('uncaughtException', crash);
   process.on('unhandledRejection', crash);
   try {
+    for (const [name, value] of researchModeSwitches(process.platform, process.env))
+      app.commandLine?.appendSwitch(name, value);
     app.disableHardwareAcceleration();
     // No Dock icon on macOS: this process has no interface.
     app.setActivationPolicy?.('prohibited');

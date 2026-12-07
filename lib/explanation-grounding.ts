@@ -688,13 +688,17 @@ function findingItems(sentence: string, refs: readonly string[], material: Groun
 }
 
 /**
- * An explicit absence claim about a span ("no `X`", "without `X`", "does not call `X`", "`X` is not defined"): it
+ * An explicit absence claim about a span ("no `X`", "no URL or `X`", "nothing calls `X`", "without `X`", "does not call
+ * `X`", "`X` is not defined"): it
  * agrees with sources that lack `X`, so the name is not reported. Narrow on purpose: "`X` now runs" is still reported.
  */
 export function claimsAbsence(sentence: string, span: string): boolean {
   const code = `\`+${escapeRegExp(span)}\`+`;
   return [
     new RegExp(`\\b(?:no|without)\\s+${code}`, 'i'),
+    // The span as the last of a short list: "no URL or `X`", "neither a timeout nor `X`".
+    new RegExp(`\\b(?:no|without|neither)\\s+[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+(?:or|nor)\\s+(?:an?\\s+|any\\s+)?${code}`, 'i'),
+    new RegExp(`\\b(?:nothing|nobody|no code)\\s+(?:calls|uses|defines|imports|reads)\\s+${code}`, 'i'),
     new RegExp(
       `\\b(?:does|do|did)(?:\\s+not|n't)\\s+(?:call|define|have|add|use|contain|include|export|declare)\\s+(?:an?\\s+|the\\s+|any\\s+)?${code}`,
       'i'

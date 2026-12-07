@@ -10,6 +10,7 @@ import { writerTopicContext } from '../scripts/grounding-eval-lib';
 import {
   DEFAULT_RESEARCH_SET,
   RESEARCH_NEEDS,
+  explainResearchScore,
   formatResearchReport,
   loadResearchEvalSet,
   materializeResearchCase,
@@ -58,6 +59,18 @@ void test('each case needs research: its example finding checks out, and the sco
         (await exec('git', ['show', `${rev}:${file}`], { cwd: path.join(root, `${item.id}-work`) })).stdout,
     });
     assert.equal(checked.findings.length, 1, `${item.id}: the example finding is kept`);
+    assert.deepEqual(checked.verdicts, [{ id: 'F1', outcome: 'kept' }]);
+    // A citation past the end of the file is dropped, and the verdict says why.
+    const past = await checkFindings(
+      [{ ...finding, citations: [{ ...finding.citations[0], startLine: 900, endLine: 901 }] }],
+      {
+        pr,
+        readAtRev: async (_repo, file, rev) =>
+          (await exec('git', ['show', `${rev}:${file}`], { cwd: path.join(root, `${item.id}-work`) })).stdout,
+      }
+    );
+    assert.equal(past.verdicts[0].outcome, 'dropped');
+    assert.match(past.verdicts[0].reason ?? '', /the file has \d+ lines/);
     const sources = { context, findings: checked.findings, lines: checked.sources };
 
     const faithful = scoreResearchProse(item.faithful, sources, item);
@@ -76,6 +89,20 @@ void test('each case needs research: its example finding checks out, and the sco
     const unresearched = scoreResearchProse(item.faithful, { context, findings: [], lines: [] }, item);
     assert.equal(unresearched.needed, false, item.id);
     assert.ok(unresearched.ungrounded.length > 0, `${item.id}: the fact is not in the diff`);
+
+    // The dump's verdicts say why.
+    const passed = explainResearchScore(item.faithful, sources, item);
+    assert.equal(passed.passed, true);
+    assert.match(passed.needed.verdict, /^present/);
+    assert.ok(passed.needed.sentencesMatchingPattern.some((match) => match.factRefs.includes('F1')));
+    const failed = explainResearchScore(item.tempting, sources, item);
+    assert.equal(failed.passed, false);
+    assert.match(failed.needed.verdict, /^missing/);
+    assert.ok(
+      [...failed.ungrounded, ...failed.forbidden].every((entry) =>
+        'reason' in entry ? !!entry.reason : !!entry.pattern
+      )
+    );
   }
 });
 

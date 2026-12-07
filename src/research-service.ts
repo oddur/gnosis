@@ -33,6 +33,12 @@ import type { ResearchRepos } from './research-repo';
 
 export type ResearchUnavailable = { status: 'unavailable'; reason: string };
 
+/** A tool call as the main process saw it: its input, and the error or refusal the server was sent. */
+export interface ResearchCallDetail {
+  input: unknown;
+  error?: string;
+}
+
 /** How a CLI starts the MCP server: the Gnosis executable in research mode (src/research-mcp-start.ts). */
 export interface ResearchServerCommand {
   command: string;
@@ -58,7 +64,11 @@ const CLAUDE_ALLOWED = `mcp__${RESEARCH_SERVER_NAME}__*`;
  */
 export async function researchToolConfig(
   provider: Provider,
-  channel: ResearchChannel
+  channel: ResearchChannel,
+  host: { platform: NodeJS.Platform; env: Record<string, string | undefined> } = {
+    platform: process.platform,
+    env: process.env,
+  }
 ): Promise<{ status: 'ready'; tools: ResearchToolArgs }> {
   const env = {
     [RESEARCH_ENV.socket]: channel.address,
@@ -92,9 +102,10 @@ export async function researchToolConfig(
         `${key}.command=${toml(channel.server.command)}`,
         '-c',
         `${key}.args=${toml(channel.server.args)}`,
-        // Codex passes an MCP server only the variables it names; their values stay out of its arguments.
+        // Codex passes an MCP server only the variables it names; their values stay out of its arguments. On Linux the
+        // server (the Gnosis executable) also needs the display session Codex inherited.
         '-c',
-        `${key}.env_vars=${toml(Object.keys(env))}`,
+        `${key}.env_vars=${toml([...Object.keys(env), ...linuxSessionVariables(host)])}`,
         '-c',
         `${key}.enabled_tools=${toml(RESEARCH_TOOL_NAMES)}`,
         '-c',
@@ -108,6 +119,11 @@ export async function researchToolConfig(
     },
   };
 }
+
+/** Display and session variables Electron needs on Linux, when they are set. */
+export const LINUX_SESSION_VARIABLES = ['DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS'];
+const linuxSessionVariables = (host: { platform: NodeJS.Platform; env: Record<string, string | undefined> }) =>
+  host.platform === 'linux' ? LINUX_SESSION_VARIABLES.filter((name) => !!host.env[name]) : [];
 
 /** A per-run channel address: a socket in the run's folder, or a named pipe on Windows. */
 const channelAddress = (directory: string) =>
@@ -131,7 +147,7 @@ export async function openResearchChannel(options: {
   token: string;
   budget: ResearchBudget;
   call: (tool: ResearchToolName, input: unknown) => Promise<unknown>;
-  onCall?: (tool: ResearchToolName, outcome: 'ok' | 'error' | 'refused') => void;
+  onCall?: (tool: ResearchToolName, outcome: 'ok' | 'error' | 'refused', detail: ResearchCallDetail) => void;
   /** Each result the server is sent, with the call's input (src/research-runner.ts collects revisions from them). */
   onResult?: (tool: ResearchToolName, input: unknown, result: unknown) => void;
   now?: () => number;
@@ -168,7 +184,7 @@ export async function openResearchChannel(options: {
       }
       const refused = budget.charge(tool, request.input);
       if (refused) {
-        options.onCall?.(tool, 'refused');
+        options.onCall?.(tool, 'refused', { input: request.input, error: refused });
         reply({ id, error: refused });
         return;
       }
@@ -177,7 +193,7 @@ export async function openResearchChannel(options: {
         (result) => {
           // The run's result bytes, counted here too: what the server sends the model is this JSON.
           const tooLarge = budget.take(Buffer.byteLength((JSON.stringify(result) as string | undefined) ?? ''));
-          options.onCall?.(tool, tooLarge ? 'refused' : 'ok');
+          options.onCall?.(tool, tooLarge ? 'refused' : 'ok', { input, ...(tooLarge ? { error: tooLarge } : {}) });
           if (!tooLarge)
             try {
               options.onResult?.(tool, input, result);
@@ -187,13 +203,13 @@ export async function openResearchChannel(options: {
           reply(tooLarge ? { id, error: tooLarge } : { id, result });
         },
         (error: unknown) => {
-          options.onCall?.(tool, 'error');
           const uncharged = error instanceof ResearchToolError && error.uncharged;
           if (uncharged) budget.refund(tool, input);
           const message =
             error instanceof ResearchToolError
               ? error.message
               : `The ${tool} tool failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`;
+          options.onCall?.(tool, 'error', { input, error: message });
           reply({ id, error: message, ...(uncharged ? { uncharged } : {}) });
         }
       );
@@ -247,10 +263,14 @@ export function createResearchService(deps: ResearchServiceDeps) {
    */
   async function startRun(options: {
     spec: ResearchRunSpec;
-    budget: ResearchBudget;
+    /**
+     * The run's budget. A function is called once the clone is ready, so time spent preparing it does not count
+     * against the run's wall time (the research step's deadline already passed it).
+     */
+    budget: ResearchBudget | (() => ResearchBudget);
     provider: Provider;
     signal?: AbortSignal;
-    onCall?: (tool: ResearchToolName, outcome: 'ok' | 'error' | 'refused') => void;
+    onCall?: (tool: ResearchToolName, outcome: 'ok' | 'error' | 'refused', detail: ResearchCallDetail) => void;
     onResult?: (tool: ResearchToolName, input: unknown, result: unknown) => void;
   }): Promise<ResearchRun | ResearchUnavailable> {
     const { spec } = options;
@@ -271,10 +291,11 @@ export function createResearchService(deps: ResearchServiceDeps) {
       const github = createResearchGitHub({ client: deps.github, spec });
       const tools: Record<ResearchToolName, (input: unknown) => Promise<unknown>> = { ...code, ...github };
       const token = crypto.randomBytes(32).toString('hex');
+      const budget = typeof options.budget === 'function' ? options.budget() : options.budget;
       channel = await openResearchChannel({
         directory,
         token,
-        budget: options.budget,
+        budget,
         call: (tool, input) => tools[tool](input),
         onCall: options.onCall,
         onResult: options.onResult,
@@ -283,7 +304,7 @@ export function createResearchService(deps: ResearchServiceDeps) {
         directory,
         address: channel.address,
         token,
-        budget: options.budget,
+        budget,
         server: deps.server(),
       });
       const opened = channel;

@@ -286,6 +286,12 @@ void test('an explicit absence claim about a name is allowed; any other claim ab
   grounded("It doesn't define a `drainBacklog`.");
   grounded('`drainBacklog` is not defined anywhere.');
   grounded('It runs without `drainBacklog`.');
+  // A list ending in the span, and "nothing calls" (research eval: "no URL and no `connect()` call").
+  grounded('The client gets no URL and no `connect()` call.');
+  grounded('There is no URL or `connect()` call.');
+  grounded('It has neither a timeout nor `drainBacklog`.');
+  grounded('Nothing calls `drainBacklog`.');
+  flags('No retry is needed, or `drainBacklog` runs.', ['drainBacklog']);
   flags('`drainBacklog` now runs.', ['drainBacklog']);
   flags('It now calls `drainBacklog`, so nothing is lost.', ['drainBacklog']);
   flags('No retry is needed because `drainBacklog` runs.', ['drainBacklog']);

@@ -245,6 +245,15 @@ export interface CheckedFindings {
   counts: FindingCounts;
   /** Each kept finding's cited lines, one entry per citation; a finding with no citation has one empty entry. */
   sources: FindingSource[];
+  /** What happened to each finding, in input order, and why: for diagnostics (the research eval's dumps). */
+  verdicts: FindingVerdict[];
+}
+
+export interface FindingVerdict {
+  id: string;
+  outcome: 'kept' | 'dropped' | 'downgraded';
+  /** Why it was dropped or downgraded. */
+  reason?: string;
 }
 
 export interface CitationCheckOptions {
@@ -310,19 +319,22 @@ export async function checkFindings(
     }
     return lines;
   };
-  /** The cited text, or undefined when the citation is bad. Its commit is written out in full first. */
-  const cited = async (citation: FindingCitation): Promise<string | undefined> => {
+  /** The cited text, or why the citation is bad. Its commit is written out in full first. */
+  const cited = async (citation: FindingCitation): Promise<{ text: string } | { bad: string }> => {
+    const where = `${citation.repo}:${citation.path}:${citation.startLine}-${citation.endLine} @ ${citation.rev}`;
     const rev = citableRev(citation, options);
-    if (!rev) return undefined;
+    if (!rev) return { bad: `${where}: the commit is not the PR's base or head, or one the tools returned` };
     citation.rev = rev;
     const lines = await read(citation);
-    if (!lines || citation.endLine > lines.length) return undefined;
-    return lines.slice(citation.startLine - 1, citation.endLine).join('\n');
+    if (!lines) return { bad: `${where}: no such file at that commit` };
+    if (citation.endLine > lines.length) return { bad: `${where}: the file has ${lines.length} lines` };
+    return { text: lines.slice(citation.startLine - 1, citation.endLine).join('\n') };
   };
 
   const counts: FindingCounts = { kept: 0, dropped: 0, downgraded: 0 };
   const kept: Finding[] = [];
   const sources: FindingSource[] = [];
+  const verdicts: FindingVerdict[] = [];
   // Copies: the check writes each citation's commit out in full.
   const copies = findings.map((finding) => ({
     ...finding,
@@ -330,16 +342,24 @@ export async function checkFindings(
   }));
   const results = await Promise.all(copies.map((finding) => Promise.all(finding.citations.map(cited))));
   copies.forEach((finding, index) => {
-    const texts = results[index];
-    if (texts.some((text) => text === undefined)) {
+    const checked = results[index];
+    const bad = checked.flatMap((result) => ('bad' in result ? [result.bad] : []));
+    if (bad.length) {
       counts.dropped++;
+      verdicts.push({ id: finding.id, outcome: 'dropped', reason: bad.join('; ') });
       return;
     }
+    const texts = checked.map((result) => ('text' in result ? result.text : ''));
     let kind = finding.kind;
     if (kind === 'fact' && !finding.citations.length) {
       kind = 'open-question';
       counts.downgraded++;
-    }
+      verdicts.push({
+        id: finding.id,
+        outcome: 'downgraded',
+        reason: 'a fact with no citation: kept as an open question',
+      });
+    } else verdicts.push({ id: finding.id, outcome: 'kept' });
     counts.kept++;
     const out = { ...finding, kind };
     kept.push(out);
@@ -348,7 +368,7 @@ export async function checkFindings(
       sources.push({ id: out.id, kind, path: citation.path, text: texts[at] ?? '' })
     );
   });
-  return { findings: kept, counts, sources };
+  return { findings: kept, counts, sources, verdicts };
 }
 
 /**
