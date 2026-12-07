@@ -5,7 +5,7 @@ import generated from './illustration-generated.json';
 /**
  * Explanation diagrams for the workbench fixture (`?explanation-diagrams`, tests/explanation-diagrams-browser.ts):
  * an architecture and a sequence under the overview; the first section's architecture (with links into its code and
- * to a file outside it) and sequence; a placeholder, a Draw offer and a failed slot in the second; and the third keeps
+ * to a file outside it) and sequence; a placeholder, a Draw offer, a failed slot and a chain too wide for the code column in the second; and the third keeps
  * an older saved SVG illustration, shown in the new slot.
  */
 export function withDiagramFixtures(review: ReviewGuide, prefix: string): ReviewGuide {
@@ -94,6 +94,23 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
     evidence: [],
     ...(kind === 'illustration' ? { needs: ['proportion' as const] } : {}),
   });
+  // A long left-to-right chain, much wider than the code column: inline it is drawn top to bottom, expanded it stays LR.
+  const wideChain: ExplanationDiagram = {
+    id: 't2-wide',
+    kind: 'architecture',
+    title: 'Every hop a command takes',
+    question: 'Which parts does one command pass through, end to end?',
+    takeaway: 'A command crosses eight parts; only the queue and the result store are new.',
+    status: 'ready',
+    mermaid: `flowchart LR
+  A[enqueueCommand]:::context -->|pushes| B[CommandQueue]:::added
+  B -->|pops| C[BatchScheduler]:::changed
+  C -->|sizes batch| D[dispatch]:::changed
+  D -->|claims| E[(Worker pool)]:::external
+  E -->|runs| F[worker.run]:::context
+  F -->|reports| G[ResultStore]:::added
+  G -->|notifies| H[caller callback]:::context`,
+  };
   const failed: ExplanationDiagram = { id: 't2-failed', kind: 'architecture', title: 'Dropped diagram', question: '', takeaway: '', status: 'failed' };
   const legacy = (generated as { slide: { svgIllustration?: unknown } }[])[0].slide.svgIllustration as ReviewGuide['slides'][number]['svgIllustration'];
   return {
@@ -105,7 +122,7 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
         : index === 1
           ? {
               ...slide,
-              diagrams: [failed],
+              diagrams: [failed, wideChain],
               diagramPlan: {
                 intents: [
                   intent('t2-seq', 'sequence', 'How a batch is sized', 'When does the scheduler grow or shrink a batch?'),

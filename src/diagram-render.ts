@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { DIAGRAM_TOKENS, markBandNotes, mermaidConfig, prepareMermaid } from '../lib/diagram-theme';
+import { DIAGRAM_TOKENS, markBandNotes, mermaidConfig, prepareMermaid, type DiagramTokens } from '../lib/diagram-theme';
+import { preferredDirection, REVIEW_COLUMN_WIDTH, svgNaturalSize, topToBottomSource } from '../lib/diagram-direction';
 import type { MermaidKind } from '../lib/mermaid-diagram';
 import type { MermaidRender } from '../lib/diagram-pipeline';
 import type { GenerationImage } from '../lib/provider';
@@ -66,31 +67,59 @@ export async function renderMermaidInBrowser(source: string, kind: MermaidKind, 
         const issues: string[] = [];
         const images: GenerationImage[] = [];
         let parsed = true;
-        for (const theme of options.themes ?? ['light', 'dark']) {
-          options.signal?.throwIfAborted();
-          const dark = theme === 'dark';
-          const tokens = DIAGRAM_TOKENS[theme];
-          const result = (await window.webContents.executeJavaScript(`(async () => {
+        // Draws a prepared source with the theme (ELK first when it loaded, as the reader does); the SVG or an error.
+        const draw = async (prepared: string, tokens: DiagramTokens, dark: boolean, id: string) =>
+          (await window.webContents.executeJavaScript(`(async () => {
             const mermaid = globalThis.mermaid;
             if (!mermaid) return { error: 'Mermaid did not load' };
-            mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark))});
-            try { await mermaid.parse(${JSON.stringify(source)}); }
-            catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
-            const prepared = ${JSON.stringify(prepareMermaid(source, kind, tokens, dark))};
             let svg;
             if (${elk ? 'true' : 'false'}) {
               try {
                 mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark, 'elk'))});
-                svg = (await mermaid.render('e${token.slice(0, 8)}${theme}', prepared)).svg;
+                svg = (await mermaid.render('e${token.slice(0, 8)}${id}', ${JSON.stringify(prepared)})).svg;
               } catch { svg = undefined; }
-              mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark))});
             }
+            mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark))});
             if (!svg) {
-              try { svg = (await mermaid.render('d${token.slice(0, 8)}${theme}', prepared)).svg; }
+              try { svg = (await mermaid.render('d${token.slice(0, 8)}${id}', ${JSON.stringify(prepared)})).svg; }
               catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
             }
+            return { svg };
+          })()`)) as { svg?: string; error?: string };
+        // Inline, a diagram too wide for the code column is drawn top to bottom (lib/diagram-direction.ts): the reviewer
+        // sees the drawing the reader sees at a typical column width. Decided once, on the first theme.
+        const turned = kind === 'architecture' ? topToBottomSource(source) : undefined;
+        let topToBottom: boolean | undefined;
+        for (const theme of options.themes ?? ['light', 'dark']) {
+          options.signal?.throwIfAborted();
+          const dark = theme === 'dark';
+          const tokens = DIAGRAM_TOKENS[theme];
+          const parse = (await window.webContents.executeJavaScript(`(async () => {
+            const mermaid = globalThis.mermaid;
+            if (!mermaid) return { error: 'Mermaid did not load' };
+            mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark))});
+            try { await mermaid.parse(${JSON.stringify(source)}); return {}; }
+            catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
+          })()`)) as { error?: string };
+          let drawn: { svg?: string; error?: string } = parse.error ? parse : await draw(prepareMermaid(topToBottom && turned ? turned : source, kind, tokens, dark), tokens, dark, theme);
+          if (!drawn.error && drawn.svg && turned && topToBottom === undefined) {
+            topToBottom = false;
+            const size = svgNaturalSize(drawn.svg);
+            if (size && preferredDirection(size, REVIEW_COLUMN_WIDTH) === 'TB') {
+              const vertical = await draw(prepareMermaid(turned, kind, tokens, dark), tokens, dark, `${theme}tb`);
+              const verticalSize = vertical.svg ? svgNaturalSize(vertical.svg) : undefined;
+              if (verticalSize && preferredDirection(size, REVIEW_COLUMN_WIDTH, verticalSize) === 'TB') {
+                topToBottom = true;
+                drawn = vertical;
+              }
+            }
+          }
+          const result = (
+            drawn.error
+              ? drawn
+              : await window.webContents.executeJavaScript(`(async () => {
             document.body.style.background = ${JSON.stringify(tokens.card)};
-            document.body.innerHTML = '<div id="host" style="display:inline-block;padding:16px">' + svg + '</div>';
+            document.body.innerHTML = '<div id="host" style="display:inline-block;padding:16px">' + ${JSON.stringify(drawn.svg ?? '')} + '</div>';
             (${markBandNotes.toString()})(document.querySelector('#host svg'));
             await document.fonts.ready;
             await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -100,7 +129,8 @@ export async function renderMermaidInBrowser(source: string, kind: MermaidKind, 
               return inner && (inner.scrollWidth > object.getBoundingClientRect().width + 2 || inner.scrollHeight > object.getBoundingClientRect().height + 2);
             }).map((object) => object.textContent.trim().slice(0, 40));
             return { width: Math.ceil(host.width), height: Math.ceil(host.height), clipped };
-          })()`)) as { error?: string; width?: number; height?: number; clipped?: string[] };
+          })()`)
+          ) as { error?: string; width?: number; height?: number; clipped?: string[] };
           if (result.error) {
             parsed = false;
             issues.push(`Mermaid could not parse it: ${result.error}`);
