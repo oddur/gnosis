@@ -13,8 +13,16 @@ void app.whenReady().then(async () => {
   });
   win.webContents.on('console-message', ({ message }) => { if (/error|failed/i.test(message)) console.error('Renderer:', message); });
   const js = <T = unknown>(code: string) => win.webContents.executeJavaScript(code) as Promise<T>;
-  const wait = (expression: string, attempts = 200) =>
-    waitFor(win.webContents, expression, { timeoutMs: Math.max(15_000, attempts * 50) });
+  const wait = (expression: string, attempts = 200, dump?: string) =>
+    waitFor(win.webContents, expression, { timeoutMs: Math.max(15_000, attempts * 50), dump });
+  // The palette's state now: the query, whether the results are busy, and each result's value, selection and
+  // disabled flag. `window.paletteHistory` holds how that state changed, so a timeout tells a lost query from a
+  // search that never settles and from a selection cmdk dropped.
+  const paletteState = `(()=>{const input=document.querySelector('.global-command-dialog input[role=combobox]');
+    const results=document.querySelector('.global-command-results');
+    return {query:input?input.value:null,busy:results?results.getAttribute('aria-busy'):null,
+      items:[...document.querySelectorAll('.global-command-results [cmdk-item]')].slice(0,12).map(i=>(i.getAttribute('data-value')||'')+(i.getAttribute('aria-selected')==='true'?' selected':'')+(i.getAttribute('aria-disabled')==='true'?' disabled':''))}})()`;
+  const paletteDump = `{now:${paletteState},history:window.paletteHistory}`;
   const expectMatch = (expression: string, pattern: RegExp, message?: string) =>
     wait(`${pattern}.test(String(${expression}))`).catch(async (error: unknown) => {
       assert.match(await js<string>(`String(${expression})`), pattern, message);
@@ -34,13 +42,15 @@ void app.whenReady().then(async () => {
     // The search for this query has answered (busy is set in the same commit as the new query), and the palette has
     // selected the first result, which the preview and Enter act on.
     await wait(
-      `document.querySelector('.global-command-dialog input[role=combobox]').value===${JSON.stringify(value)}&&document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'${selected ? "&&(!document.querySelector('.global-command-results [cmdk-item]')||!!document.querySelector('.global-command-results [cmdk-item][aria-selected=true]'))" : ''}`
+      `document.querySelector('.global-command-dialog input[role=combobox]').value===${JSON.stringify(value)}&&document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'${selected ? "&&(!document.querySelector('.global-command-results [cmdk-item]')||!!document.querySelector('.global-command-results [cmdk-item][aria-selected=true]'))" : ''}`,
+      200,
+      paletteDump
     );
   };
   const open = async () => {
     await key('k', ['meta']);
     await wait("!!document.querySelector('.global-command-dialog')");
-    await wait("document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'");
+    await wait("document.querySelector('.global-command-results')?.getAttribute('aria-busy')==='false'", 200, paletteDump);
   };
   const click = (text: string) =>
     js(`[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)})?.click()`);
@@ -53,6 +63,15 @@ void app.whenReady().then(async () => {
     if (!url) throw Error('Missing fixture URL');
     await loadWorkbenchPage(win, url + '?polish');
     await waitForWorkbenchQueue(win.webContents);
+    // Records each change of the palette's state with its time, for the timeout dump. React mirrors the controlled
+    // query into the input's value attribute, so a reset that no input event announces is recorded too.
+    await js(`(()=>{window.paletteHistory=[];const start=performance.now();const record=()=>{
+      const state=${paletteState},key=JSON.stringify(state),history=window.paletteHistory;
+      if(history.length&&JSON.stringify(history[history.length-1].state)===key)return;
+      history.push({ms:Math.round(performance.now()-start),state});
+      if(history.length>40)history.shift();};
+      new MutationObserver(record).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-busy','aria-selected','aria-disabled','data-value','value']});
+      document.addEventListener('input',record,true);})()`);
     await js(
       `(()=>{window.remoteSearchCalls=0;const remote=window.electronAPI.commandGitHubSearch;window.electronAPI.commandGitHubSearch=(...args)=>{window.remoteSearchCalls++;return remote(...args)};document.querySelector('.queue-search input').focus();})()`
     );
