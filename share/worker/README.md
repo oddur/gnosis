@@ -79,6 +79,8 @@ The cron trigger (`17 * * * *`) is set by the deploy. Changing `SESSION_SECRET` 
 | `GITHUB_CLIENT_ID` | var | The OAuth app's client id. |
 | `ALLOWED_ORIGINS` | var | Browser origins allowed to call the API (CORS), comma-separated. Empty by default, because the app calls from its main process. |
 | `WRITES_PER_HOUR` | var | Writes per account per hour. Default 60. |
+| `SWEEP_BATCH` | var | Links one cron run, or one `DELETE /api/me`, cleans up. Default 10. |
+| `SUBREQUEST_LIMIT` | var | D1 queries and R2 calls one invocation may make. Default 50, the free plan's limit. On the Workers paid plan, set it to `1000` and raise `SWEEP_BATCH` (for example to `100`). |
 | `SESSION_SECRET` | secret | At least 32 characters. It signs session tokens and keys the client-address hashes for rate limits. |
 | `GITHUB_CLIENT_SECRET` | secret, optional | Used only to revoke the sign-in's GitHub token. |
 
@@ -149,10 +151,19 @@ Access tokens last 1 hour. Refresh tokens last 30 days.
   hourly counter, and the cleanup drops it.
 - **Expiry:** none (until deleted), or 7, 30 or 90 days. A read checks it at once, so an expired link returns `410`. The
   hourly cron deletes the expired link's blobs and leaves a tombstone.
-- **Races and failures:** usage is recounted from the version rows in the same batch as each write. Pruning keeps the
-  newest 20 rows in SQL. A version or link insert happens only while its link or account lives, and its blob is deleted
-  if the records fail. When an R2 delete fails, the link keeps `blobs_pending = 1`. The cron does at most 40 links per
-  run and sweeps flagged links until their blobs are gone.
+- **Races and failures:**
+  - Usage is recounted from the version rows in the same batch as each write. Pruning keeps the newest 20 rows in SQL.
+    A version that 20 newer ones, added at the same time, push out gets `409 version_pruned`.
+  - A create writes its link row first (not ready, flagged), then the blob, then the version. A create that fails part
+    way leaves a row that readers never see; the cron purges it, with its blob, after 10 minutes.
+  - Every write that may leave a blob without a row sets `blobs_pending` and raises `sweep_generation`. A sweep clears
+    the flag only if the generation is the one it read, so a blob flagged during a sweep is not forgotten.
+  - If D1 fails after a batch, the Worker checks whether the version row was saved. It keeps the blob if so and
+    deletes it if not.
+  - The cron works oldest attempt first (`sweep_attempted_at`), so a link that keeps failing cannot starve the others.
+    It gives at most half of `SWEEP_BATCH` to purges and the rest to sweeps. It stops before `SUBREQUEST_LIMIT`; each
+    sweep counts as 5 subrequests and each purge as 6.
+- **Banned accounts** can still call `DELETE /api/me`. The ban stays on the tombstone.
 
 ## Pages and security headers
 

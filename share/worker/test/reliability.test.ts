@@ -2,15 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanup } from '../src/cleanup';
 import { LIMITS } from '../src/env';
-import { SWEEP_BATCH } from '../src/links';
-import { envelope, harness, storedSize, type Harness } from './fakes';
+import { calls, envelope, harness, storedSize, type Harness } from './fakes';
 
 /** Races, partial failures and the cron's bounded work. Races run a second request at a chosen await (FakeR2.afterNextPut). */
 
 async function create(h: Harness, token: string, body: Record<string, unknown> = {}) {
   const response = await h.call('POST', '/api/links', { token, json: { envelope: envelope(), ...body } });
   assert.equal(response.status, 201, await response.clone().text());
-  return (await response.json()) as { id: string };
+  return (await response.json()) as { id: string; deleteToken: string };
 }
 
 const put = (h: Harness, token: string, id: string, ctLength = 64) =>
@@ -131,37 +130,205 @@ void test('when the records fail to save, the blob just written is deleted', asy
   assert.equal(bytesUsed(h, session.account.id), storedSize(64));
 });
 
-void test('the cron does a bounded batch, skips a failing link, and finishes the rest on later runs', async () => {
+void test('each cron run stays within the batch and the free plan’s 50 subrequests, and later runs finish the rest', async () => {
   const h = harness();
   const session = await h.signIn();
-  const count = SWEEP_BATCH + 5;
-  for (let index = 0; index < count; index++) await create(h, session.accessToken, { expiresInDays: 7 });
+  for (let index = 0; index < 12; index++) await create(h, session.accessToken, { expiresInDays: 7 });
+  const flagged = [];
+  for (let index = 0; index < 12; index++) flagged.push((await create(h, session.accessToken)).id);
+  h.db.db.exec('UPDATE links SET blobs_pending = 1 WHERE expires_at IS NULL');
   h.db.db.exec("INSERT INTO rate_limits (key, window, count) VALUES ('old', 1, 1)");
   h.clock.now += 8 * 24 * 60 * 60 * 1000;
-  h.r2.failDeletes = 1;
-  const first = await cleanup(h.ctx);
-  assert.equal(first.expired, SWEEP_BATCH);
+  const runs = [];
+  for (let run = 0; run < 8; run++) {
+    calls.d1 = calls.r2 = 0;
+    const result = await cleanup(h.ctx);
+    assert.ok(calls.d1 + calls.r2 <= 50, `run ${run}: ${calls.d1 + calls.r2} subrequests`);
+    assert.ok(result.expired + result.swept <= 10);
+    runs.push(result);
+  }
   assert.equal(h.db.row<{ n: number }>('SELECT COUNT(*) AS n FROM rate_limits')?.n, 0);
-  // One link's blob delete failed; it is still flagged, and every other expired link's blobs are gone.
-  assert.equal(h.r2.keys().length, count - SWEEP_BATCH + 1);
-  const second = await cleanup(h.ctx);
-  assert.deepEqual(second, { expired: 5, swept: 1, failed: 0 });
-  assert.deepEqual(h.r2.keys(), []);
+  // Purges take at most half the batch, so sweeps get a share from the first run.
+  assert.ok(runs[0].expired <= 5 && runs[0].swept > 0);
+  assert.equal(
+    runs.reduce((sum, run) => sum + run.expired, 0),
+    12
+  );
   assert.equal(h.db.row<{ n: number }>('SELECT COUNT(*) AS n FROM links WHERE blobs_pending = 1')?.n, 0);
+  assert.equal(h.r2.keys().length, 12);
+
+  // A paid plan's limit, set in wrangler.toml, lets one run do far more.
+  const paid = harness({ SWEEP_BATCH: '100', SUBREQUEST_LIMIT: '1000' });
+  const owner = await paid.signIn();
+  for (let index = 0; index < 30; index++) await create(paid, owner.accessToken, { expiresInDays: 7 });
+  paid.clock.now += 8 * 24 * 60 * 60 * 1000;
+  assert.equal((await cleanup(paid.ctx)).expired, 30);
 });
 
-void test('deleting an account with many links sweeps a batch now and leaves the rest to the cron', async () => {
+void test('a link that keeps failing goes to the back and cannot starve the others', async () => {
+  const h = harness({ SWEEP_BATCH: '1' });
+  const session = await h.signIn();
+  const stuck = await create(h, session.accessToken);
+  const other = await create(h, session.accessToken);
+  h.db.db.prepare('UPDATE links SET blobs_pending = 1 WHERE id IN (?, ?)').run(stuck.id, other.id);
+  // The stuck link is first in line, and every sweep of it fails.
+  h.db.db.prepare('UPDATE links SET sweep_attempted_at = 5 WHERE id = ?').run(other.id);
+  h.r2.broken.add(`links/${stuck.id}/`);
+  assert.deepEqual(await cleanup(h.ctx), { expired: 0, swept: 0, failed: 1 });
+  h.clock.now += 1;
+  assert.deepEqual(await cleanup(h.ctx), { expired: 0, swept: 1, failed: 0 });
+  assert.equal(h.db.row<{ p: number }>('SELECT blobs_pending AS p FROM links WHERE id = ?', other.id)?.p, 0);
+  assert.equal(h.db.row<{ p: number }>('SELECT blobs_pending AS p FROM links WHERE id = ?', stuck.id)?.p, 1);
+
+  // The same for expiry: a purge that keeps failing does not hold up the next expired link.
+  const e = harness({ SWEEP_BATCH: '2' });
+  const owner = await e.signIn();
+  const first = await create(e, owner.accessToken, { expiresInDays: 7 });
+  const second = await create(e, owner.accessToken, { expiresInDays: 30 });
+  e.clock.now += 31 * 24 * 60 * 60 * 1000;
+  e.db.failNextBatch = true;
+  assert.equal((await cleanup(e.ctx)).failed, 1);
+  const failing = e.db.row<{ id: string }>('SELECT id FROM links WHERE sweep_attempted_at IS NOT NULL')?.id;
+  const waiting = failing === first.id ? second.id : first.id;
+  const reason = (id: string) =>
+    e.db.row<{ r: string | null }>('SELECT deleted_reason AS r FROM links WHERE id = ?', id)?.r;
+  // One purge per run (half of SWEEP_BATCH = 2): the one that has not failed goes next.
+  e.clock.now += 1;
+  await cleanup(e.ctx);
+  assert.equal(reason(waiting), 'expired');
+  assert.equal(reason(failing ?? ''), null);
+  e.clock.now += 1;
+  await cleanup(e.ctx);
+  assert.equal(reason(failing ?? ''), 'expired');
+});
+
+void test('a sweep does not clear a flag raised while it ran', async () => {
   const h = harness();
   const session = await h.signIn();
-  const count = SWEEP_BATCH + 3;
+  const { id } = await create(h, session.accessToken);
+  for (let n = 2; n <= LIMITS.versions; n++) await put(h, session.accessToken, id);
+  h.db.db.prepare('UPDATE links SET blobs_pending = 1 WHERE id = ?').run(id);
+  // Mid-sweep, a new version prunes version 1, and its R2 delete fails: that blob is now flagged.
+  h.r2.beforeNextList = async () => {
+    h.r2.failDeletes = 1;
+    await put(h, session.accessToken, id);
+  };
+  await cleanup(h.ctx);
+  assert.equal(h.db.row<{ p: number }>('SELECT blobs_pending AS p FROM links WHERE id = ?', id)?.p, 1);
+  await cleanup(h.ctx);
+  assert.ok(!h.r2.objects.has(`links/${id}/1`));
+  assert.equal(h.db.row<{ p: number }>('SELECT blobs_pending AS p FROM links WHERE id = ?', id)?.p, 0);
+});
+
+void test('a flagged live link with nothing to delete is cleared', async () => {
+  const h = harness();
+  const session = await h.signIn();
+  const { id } = await create(h, session.accessToken);
+  h.db.db.prepare('UPDATE links SET blobs_pending = 1 WHERE id = ?').run(id);
+  assert.deepEqual(await cleanup(h.ctx), { expired: 0, swept: 1, failed: 0 });
+  assert.equal(h.db.row<{ p: number }>('SELECT blobs_pending AS p FROM links WHERE id = ?', id)?.p, 0);
+  assert.deepEqual(h.r2.keys(), [`links/${id}/1`]);
+});
+
+void test('a create that fails part way leaves a row the cron purges with its blob', async () => {
+  const h = harness();
+  const session = await h.signIn();
+  h.db.failNextBatch = true;
+  h.r2.failDeletes = 1;
+  assert.equal(
+    (await h.call('POST', '/api/links', { token: session.accessToken, json: { envelope: envelope() } })).status,
+    500
+  );
+  const row = h.db.row<{ id: string; ready: number }>('SELECT id, ready FROM links');
+  const id = row?.id ?? '';
+  assert.equal(row?.ready, 0);
+  assert.equal(h.r2.keys().length, 1);
+  // Readers and the owner never see it.
+  assert.equal((await h.call('GET', `/api/links/${id}`)).status, 404);
+  assert.equal((await h.call('GET', `/e/${id}`)).status, 200);
+  const list = (await (await h.call('GET', '/api/me/links', { token: session.accessToken })).json()) as {
+    links: unknown[];
+  };
+  assert.deepEqual(list.links, []);
+  // Not while it may still be in flight; then it is purged.
+  assert.deepEqual((await cleanup(h.ctx)).expired, 0);
+  h.clock.now += 11 * 60 * 1000;
+  assert.deepEqual((await cleanup(h.ctx)).expired, 1);
+  assert.deepEqual(h.r2.keys(), []);
+});
+
+void test('when D1 commits but the answer is lost, the version stays with its blob', async () => {
+  const h = harness();
+  const session = await h.signIn();
+  h.db.failAfterNextBatch = true;
+  const created = await h.call('POST', '/api/links', { token: session.accessToken, json: { envelope: envelope() } });
+  assert.equal(created.status, 201);
+  const { id } = (await created.json()) as { id: string };
+  assert.equal((await h.call('GET', `/api/links/${id}/versions/1`)).status, 200);
+  h.db.failAfterNextBatch = true;
+  const added = await put(h, session.accessToken, id);
+  assert.equal(added.status, 201);
+  assert.equal((await h.call('GET', `/api/links/${id}/versions/2`)).status, 200);
+  assert.equal(bytesUsed(h, session.account.id), keptBytes(h, id));
+});
+
+void test('a version pushed out by 20 newer ones added at the same time gets 409', async () => {
+  const h = harness();
+  const session = await h.signIn();
+  const { id } = await create(h, session.accessToken);
+  // Version 2 has its blob written; 20 more versions land before its record does.
+  h.r2.afterNextPut = async () => {
+    for (let index = 0; index < LIMITS.versions; index++) await put(h, session.accessToken, id);
+  };
+  const late = await put(h, session.accessToken, id);
+  assert.equal(late.status, 409);
+  assert.equal(((await late.json()) as { error: string }).error, 'version_pruned');
+  assert.ok(!h.r2.objects.has(`links/${id}/2`));
+  assert.equal(h.r2.keys(`links/${id}/`).length, LIMITS.versions);
+});
+
+void test('writes to a removed link get the removed code', async () => {
+  const h = harness();
+  const session = await h.signIn();
+  const { id, deleteToken } = (await create(h, session.accessToken)) as { id: string; deleteToken: string };
+  h.db.db.prepare("UPDATE links SET deleted_at = 1, deleted_reason = 'removed' WHERE id = ?").run(id);
+  for (const response of [
+    await put(h, session.accessToken, id),
+    await h.call('DELETE', `/api/links/${id}`, { token: session.accessToken }),
+    await h.call('DELETE', `/api/links/${id}`, { headers: { 'X-Delete-Token': deleteToken } }),
+  ]) {
+    assert.equal(response.status, 410);
+    assert.equal(((await response.json()) as { error: string }).error, 'removed');
+  }
+});
+
+void test('a banned account can still delete itself and its links, and stays banned', async () => {
+  const h = harness();
+  const session = await h.signIn({ id: 9, login: 'banned' });
+  const { id } = await create(h, session.accessToken);
+  h.db.db.exec('UPDATE accounts SET banned = 1');
+  assert.equal((await h.call('GET', '/api/me/links', { token: session.accessToken })).status, 403);
+  assert.equal((await h.call('DELETE', `/api/links/${id}`, { token: session.accessToken })).status, 403);
+  assert.equal((await h.call('DELETE', '/api/me', { token: session.accessToken })).status, 204);
+  assert.deepEqual(h.r2.keys(), []);
+  assert.equal((await h.call('GET', `/api/links/${id}`)).status, 410);
+  await assert.rejects(h.signIn({ id: 9, login: 'banned' }), /403/);
+});
+
+void test('deleting an account with many links stays within 50 subrequests and leaves the rest to the cron', async () => {
+  const h = harness();
+  const session = await h.signIn();
+  const count = 25;
   for (let index = 0; index < count; index++)
     await create(h, session.accessToken, { preview: { title: `Link ${index}` } });
+  calls.d1 = calls.r2 = 0;
   assert.equal((await h.call('DELETE', '/api/me', { token: session.accessToken })).status, 204);
+  assert.ok(calls.d1 + calls.r2 <= 50, `${calls.d1 + calls.r2} subrequests`);
   // Every link reads as deleted at once, with no preview left.
   assert.equal(h.db.row<{ n: number }>('SELECT COUNT(*) AS n FROM links WHERE deleted_at IS NULL')?.n, 0);
   assert.ok(!h.db.dump().includes('Link 0'));
-  assert.equal(h.r2.keys().length, 3);
-  assert.deepEqual(await cleanup(h.ctx), { expired: 0, swept: 3, failed: 0 });
+  assert.ok(h.r2.keys().length > 0);
+  for (let run = 0; run < 5 && h.r2.keys().length; run++) await cleanup(h.ctx);
   assert.deepEqual(h.r2.keys(), []);
 });
 

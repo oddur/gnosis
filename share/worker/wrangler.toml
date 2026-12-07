@@ -24,6 +24,10 @@ GITHUB_CLIENT_ID = "REPLACE_WITH_GITHUB_CLIENT_ID"
 # Origins allowed to call the API from a browser, comma-separated. Empty: no CORS; the app calls from its main process.
 ALLOWED_ORIGINS = ""
 WRITES_PER_HOUR = "60"
+# Links one cron run (or DELETE /api/me) cleans up, and the D1 + R2 calls one invocation may make. 50 is the free
+# plan's subrequest limit; on the paid plan use SUBREQUEST_LIMIT = "1000" and SWEEP_BATCH = "100".
+SWEEP_BATCH = "10"
+SUBREQUEST_LIMIT = "50"
 # Secrets: set with `npx wrangler secret put <NAME>`, never in this file.
 #   SESSION_SECRET        at least 32 random bytes; signs session tokens. Changing it signs everyone out.
 #   GITHUB_CLIENT_SECRET  optional; lets the Worker revoke each sign-in's GitHub token as soon as it has the user id.

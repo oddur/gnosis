@@ -137,7 +137,7 @@ export async function shellPage(ctx: Context, id: string): Promise<Response> {
  *   4. Add the reader's script hashes (and the illustration frames' script, lib/explanation-export-html.ts
  *      `exportPolicy`) to `contentPolicy` below. Keep connect-src as it is: the blob is the only request.
  *   5. Section links: when the section changes, the reader calls `window.GNOSIS_SHARE.updateSection(n)`
- *      (src/client/content.ts). It builds on the last fragment the shell sent, so the key is kept, and sends
+ *      (src/client/content.ts). It builds on the fragment of the open that rendered, so the key is kept, and sends
  *      `gnosis-fragment-update` to the shell, which writes `#key=…&s=N` to the address bar.
  *
  * Until then the page decrypts the snapshot and shows its title and a short note: enough to test the whole path.

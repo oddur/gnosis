@@ -36,7 +36,7 @@ export interface R2Bucket {
   get(key: string): Promise<R2ObjectBody | null>;
   delete(keys: string | string[]): Promise<void>;
   list(options: { prefix: string; cursor?: string; limit?: number }): Promise<{
-    objects: { key: string; size: number }[];
+    objects: { key: string; size: number; uploaded: Date }[];
     truncated: boolean;
     cursor?: string;
   }>;
@@ -59,6 +59,10 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   /** Writes (create, update, delete) per account per hour. Default 60. */
   WRITES_PER_HOUR?: string;
+  /** Links one cron run or one DELETE /api/me cleans up. Default 10. */
+  SWEEP_BATCH?: string;
+  /** Subrequests (D1 queries and R2 calls) one invocation may make. Default 50, the free plan's; 1000 on a paid plan. */
+  SUBREQUEST_LIMIT?: string;
 }
 
 /** What a request handler needs besides the request: bindings, the clock and GitHub (both replaced in tests). */
@@ -90,6 +94,30 @@ export const LIMITS = {
   signInsPerHour: 30,
   reportsPerHour: 10,
 } as const;
+
+const positive = (text: string | undefined, fallback: number) => {
+  const value = Number(text);
+  return Number.isInteger(value) && value > 0 ? value : fallback;
+};
+export const sweepBatch = (env: Env) => positive(env.SWEEP_BATCH, 10);
+export const subrequestLimit = (env: Env) => positive(env.SUBREQUEST_LIMIT, 50);
+
+/**
+ * Subrequests each cleanup step makes, counted from the code (src/links.ts): a sweep reads the link and its versions,
+ * lists and deletes in R2 (one page: a link has at most 20 versions and a few strays), and clears its flag; a purge
+ * adds its batch. Work stops before an invocation would pass SUBREQUEST_LIMIT.
+ */
+export const OPS = { sweep: 5, purge: 6 } as const;
+
+/** What is left of an invocation's subrequests. */
+export class Budget {
+  constructor(public left: number) {}
+  take(count: number): boolean {
+    if (count > this.left) return false;
+    this.left -= count;
+    return true;
+  }
+}
 
 export const writesPerHour = (env: Env) => {
   const value = Number(env.WRITES_PER_HOUR);

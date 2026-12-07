@@ -11,6 +11,9 @@ import type { Context, D1Database, D1PreparedStatement, D1Result, Env, R2Bucket,
  *   - GitHub: a fetch that plays the device flow and GET /user, and records every call.
  */
 
+/** Calls an invocation makes to D1 and R2: each counts as one subrequest. */
+export const calls = { d1: 0, r2: 0 };
+
 class FakeStatement implements D1PreparedStatement {
   constructor(
     private readonly db: DatabaseSync,
@@ -35,13 +38,16 @@ class FakeStatement implements D1PreparedStatement {
     return { results: [], meta: { changes: Number(result.changes) } };
   }
   first<T>() {
+    calls.d1++;
     return Promise.resolve((this.rows()[0] as T | undefined) ?? null);
   }
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- D1's own signature
   all<T>() {
+    calls.d1++;
     return Promise.resolve({ results: this.rows() as T[], meta: { changes: 0 } });
   }
   run() {
+    calls.d1++;
     return Promise.resolve(this.runSync());
   }
 }
@@ -50,6 +56,8 @@ export class FakeD1 implements D1Database {
   readonly db = new DatabaseSync(':memory:');
   /** Fails the next batch, as a D1 outage would. */
   failNextBatch = false;
+  /** Commits the next batch, then fails it: D1 lost the answer, not the write. */
+  failAfterNextBatch = false;
   constructor() {
     this.db.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
   }
@@ -57,6 +65,7 @@ export class FakeD1 implements D1Database {
     return new FakeStatement(this.db, query);
   }
   batch(statements: D1PreparedStatement[]) {
+    calls.d1++;
     if (this.failNextBatch) {
       this.failNextBatch = false;
       return Promise.reject(new Error('D1 is unavailable'));
@@ -65,6 +74,10 @@ export class FakeD1 implements D1Database {
     try {
       const results = statements.map((statement) => (statement as FakeStatement).runSync());
       this.db.exec('COMMIT');
+      if (this.failAfterNextBatch) {
+        this.failAfterNextBatch = false;
+        return Promise.reject(new Error('D1 connection lost'));
+      }
       return Promise.resolve(results);
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -85,24 +98,38 @@ export class FakeD1 implements D1Database {
 
 export class FakeR2 implements R2Bucket {
   readonly objects = new Map<string, Uint8Array>();
+  /** When each object was written; an object set directly in a test counts as written long ago. */
+  readonly uploaded = new Map<string, number>();
+  /** Runs once, at the start of the next list: lets a test run another request mid-sweep. */
+  beforeNextList: (() => Promise<unknown>) | null = null;
+  /** Every list and delete under these prefixes fails. */
+  readonly broken = new Set<string>();
+  constructor(private readonly now: () => number = () => 0) {}
   /** Runs once, after the next put writes: lets a test run another request at that point (a race). */
   afterNextPut: (() => Promise<unknown>) | null = null;
   /** How many of the next deletes fail, as an R2 outage would. */
   failDeletes = 0;
   async put(key: string, value: ArrayBuffer | Uint8Array | string) {
+    calls.r2++;
     const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : new Uint8Array(value);
     this.objects.set(key, bytes);
+    this.uploaded.set(key, this.now());
     const hook = this.afterNextPut;
     this.afterNextPut = null;
     if (hook) await hook();
     return { key, size: bytes.length };
   }
   get(key: string): Promise<R2ObjectBody | null> {
+    calls.r2++;
     const bytes = this.objects.get(key);
     if (!bytes) return Promise.resolve(null);
     return Promise.resolve({ size: bytes.length, body: new Blob([new Uint8Array(bytes)]).stream() });
   }
   delete(keys: string | string[]) {
+    calls.r2++;
+    const list = Array.isArray(keys) ? keys : [keys];
+    if (list.some((key) => [...this.broken].some((prefix) => key.startsWith(prefix))))
+      return Promise.reject(new Error('R2 is unavailable'));
     if (this.failDeletes > 0) {
       this.failDeletes--;
       return Promise.reject(new Error('R2 is unavailable'));
@@ -110,16 +137,25 @@ export class FakeR2 implements R2Bucket {
     for (const key of Array.isArray(keys) ? keys : [keys]) this.objects.delete(key);
     return Promise.resolve();
   }
-  list({ prefix, cursor, limit = 1000 }: { prefix: string; cursor?: string; limit?: number }) {
+  async list({ prefix, cursor, limit = 1000 }: { prefix: string; cursor?: string; limit?: number }) {
+    calls.r2++;
+    const hook = this.beforeNextList;
+    this.beforeNextList = null;
+    if (hook) await hook();
+    if (this.broken.has(prefix)) throw new Error('R2 is unavailable');
     const keys = [...this.objects.keys()].filter((key) => key.startsWith(prefix)).sort();
     const start = cursor ? Number(cursor) : 0;
     const page = keys.slice(start, start + limit);
     const truncated = start + limit < keys.length;
-    return Promise.resolve({
-      objects: page.map((key) => ({ key, size: this.objects.get(key)?.length ?? 0 })),
+    return {
+      objects: page.map((key) => ({
+        key,
+        size: this.objects.get(key)?.length ?? 0,
+        uploaded: new Date(this.uploaded.get(key) ?? 0),
+      })),
       truncated,
       cursor: truncated ? String(start + limit) : undefined,
-    });
+    };
   }
   keys(prefix = '') {
     return [...this.objects.keys()].filter((key) => key.startsWith(prefix)).sort();
@@ -215,9 +251,9 @@ export interface CallOptions {
 
 export function harness(env: Partial<Env> = {}): Harness {
   const db = new FakeD1();
-  const r2 = new FakeR2();
   const github = new FakeGitHub();
   const clock = { now: Date.UTC(2026, 11, 7, 12) };
+  const r2 = new FakeR2(() => clock.now);
   const ctx: Context = {
     env: {
       DB: db,

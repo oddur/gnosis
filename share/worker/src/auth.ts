@@ -103,7 +103,10 @@ const loadAccount = (ctx: Context, id: number) =>
     .first<Account>();
 
 /** The signed-in account from `Authorization: Bearer <access token>`, or a 401 (403 when banned). */
-export async function authenticate(ctx: Context, request: Request): Promise<Account> {
+/**
+ * `allowBanned`: a banned account may still delete itself and its links (DELETE /api/me), and nothing else.
+ */
+export async function authenticate(ctx: Context, request: Request, allowBanned = false): Promise<Account> {
   const header = request.headers.get('Authorization') ?? '';
   const match = /^Bearer ([A-Za-z0-9._-]+)$/.exec(header);
   const payload = match ? await verifyToken(ctx, match[1], 'access') : null;
@@ -112,7 +115,7 @@ export async function authenticate(ctx: Context, request: Request): Promise<Acco
   // A deleted account's row stays with its epoch raised, so no token from before the deletion matches again.
   if (!account || account.deleted_at !== null || account.session_epoch !== payload.ep)
     throw new HttpError(401, 'unauthorized', 'Sign in to gnosis.to.', { 'WWW-Authenticate': 'Bearer' });
-  if (account.banned) throw new HttpError(403, 'banned', 'This account can’t share links.');
+  if (account.banned && !allowBanned) throw new HttpError(403, 'banned', 'This account can’t share links.');
   return account;
 }
 

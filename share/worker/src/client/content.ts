@@ -69,8 +69,11 @@ class LoadError extends Error {}
 
 /** Each fragment starts a new open; a newer one makes the older one's results stale, and they are dropped. */
 let generation = 0;
-/** The last fragment the shell sent. Section updates build on it, so the key is never dropped. */
-let lastFragment = '';
+/**
+ * The fragment of the open that last rendered (or moved to a section of what is shown). Section updates build on it,
+ * so they keep the key and version of what the reader actually shows, whatever arrived since.
+ */
+let renderedFragment = '';
 
 async function open(fragment: string, mine: number) {
   const current = () => mine === generation;
@@ -82,6 +85,7 @@ async function open(fragment: string, mine: number) {
   }
   const requested = Number(pairs.get('v'));
   if (opened && opened.key === keyText && (!requested || requested === opened.version)) {
+    renderedFragment = fragment;
     (window as { GNOSIS_READER?: Reader }).GNOSIS_READER?.section?.(pairs.get('s') ?? null);
     return;
   }
@@ -119,6 +123,7 @@ async function open(fragment: string, mine: number) {
   const snapshot = await decryptPayload(await blob.json(), key);
   if (!current()) return;
   opened = { key: keyText, version };
+  renderedFragment = fragment;
   renderSnapshot(snapshot, version, metadata, pairs.get('s') ?? null);
 }
 
@@ -133,7 +138,6 @@ addEventListener('message', (event: MessageEvent) => {
   if (event.origin !== shellOrigin || event.source !== parent) return;
   const data = event.data as { type?: unknown; fragment?: unknown } | null;
   if (data?.type !== 'gnosis-fragment' || typeof data.fragment !== 'string') return;
-  lastFragment = data.fragment;
   const mine = ++generation;
   open(data.fragment, mine).catch((error: unknown) => {
     if (mine === generation) fail(error);
@@ -141,15 +145,15 @@ addEventListener('message', (event: MessageEvent) => {
 });
 
 /**
- * For the reader: keep the shell's address bar in step with the section. It builds on the last fragment the shell
- * sent, so the key (and `v=`) is always kept.
+ * For the reader: keep the shell's address bar in step with the section. It builds on the fragment of the
+ * open that last rendered, so the key (and `v=`) of what is shown is always kept.
  */
 (window as { GNOSIS_SHARE?: unknown }).GNOSIS_SHARE = {
   updateSection(section: string) {
-    const pairs = parseShareFragment(lastFragment);
+    const pairs = parseShareFragment(renderedFragment);
     if (!pairs.has('key')) return;
     pairs.set('s', section);
-    lastFragment = `#${formatShareFragment(pairs)}`;
+    renderedFragment = `#${formatShareFragment(pairs)}`;
     parent.postMessage({ type: 'gnosis-fragment-update', fragment: formatShareFragment(pairs) }, shellOrigin);
   },
 };

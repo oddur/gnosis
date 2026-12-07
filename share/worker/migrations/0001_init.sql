@@ -31,12 +31,23 @@ CREATE TABLE links (
   view_count INTEGER NOT NULL DEFAULT 0, -- blob fetches; no per-reader data
   next_version INTEGER NOT NULL DEFAULT 1,
   delete_token_hash TEXT,               -- SHA-256 of the delete token, base64url
-  -- 1 while R2 may hold blobs with no version row (a purge or prune whose R2 delete has not finished). The cron sweeps.
-  blobs_pending INTEGER NOT NULL DEFAULT 0
+  -- 0 from the moment a create writes this row until its first version is saved. Readers see no such link; the cron
+  -- purges one left at 0 (a create that failed half way) after ABANDONED_AFTER.
+  ready INTEGER NOT NULL DEFAULT 1,
+  -- 1 while R2 may hold blobs with no version row: a write in flight, or a purge or prune whose R2 delete has not
+  -- finished. The cron sweeps.
+  blobs_pending INTEGER NOT NULL DEFAULT 0,
+  -- Raised by every step that sets blobs_pending. A sweep clears the flag only if this is what it read at its start,
+  -- so a blob flagged during the sweep is never forgotten.
+  sweep_generation INTEGER NOT NULL DEFAULT 0,
+  -- When the cron last tried this link (purge or sweep). It works oldest first, so a link that keeps failing goes to
+  -- the back and cannot starve the rest.
+  sweep_attempted_at INTEGER
 );
 CREATE INDEX links_owner ON links (owner_id);
-CREATE INDEX links_blobs_pending ON links (id) WHERE blobs_pending = 1;
+CREATE INDEX links_blobs_pending ON links (sweep_attempted_at) WHERE blobs_pending = 1;
 CREATE INDEX links_expiry ON links (expires_at) WHERE deleted_at IS NULL AND expires_at IS NOT NULL;
+CREATE INDEX links_unready ON links (created_at) WHERE deleted_at IS NULL AND ready = 0;
 
 -- A kept version. Its ciphertext is the R2 object `links/<link_id>/<n>`.
 CREATE TABLE versions (

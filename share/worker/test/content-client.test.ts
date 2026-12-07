@@ -171,3 +171,29 @@ void test('a newer fragment drops an older open’s result, and section updates 
     origin: SHELL,
   });
 });
+
+void test('section updates build on the fragment that rendered, not on a later one that did not', async () => {
+  const h = harness();
+  const { accessToken } = await h.signIn();
+  const key = await generateShareKey();
+  const keyText = await exportShareKey(key);
+  const created = await h.call('POST', '/api/links', {
+    token: accessToken,
+    json: { envelope: await encryptPayload({ meta: { title: 'Shown' } }, key) },
+  });
+  const { id } = (await created.json()) as { id: string };
+  const f = frame(h, id);
+  let shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: `#key=${keyText}&s=1` });
+  await shown;
+  // A fragment without the key arrives; it renders nothing new.
+  shown = f.next();
+  f.send({ type: 'gnosis-fragment', fragment: '#s=2' });
+  await shown;
+  const share = f.context.GNOSIS_SHARE as { updateSection(section: string): void };
+  share.updateSection('3');
+  assert.deepEqual(f.posted.at(-1), {
+    message: { type: 'gnosis-fragment-update', fragment: `key=${keyText}&s=3` },
+    origin: SHELL,
+  });
+});
