@@ -2,3 +2,6 @@
 tests/fixtures/shape-eval/*.diff text eol=lf
 tests/fixtures/diagram-eval/*.diff text eol=lf
 tests/fixtures/diagram-eval/*.json text eol=lf
+
+# Eval baselines are compared as text.
+evals/baselines/** text eol=lf
