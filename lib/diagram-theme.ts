@@ -192,8 +192,48 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
 }
 
 /** The Mermaid configuration for one theme. `securityLevel: 'strict'` keeps labels as text and markup we add. */
-export function mermaidConfig(tokens: DiagramTokens, dark: boolean) {
+/** The graph layout: ELK for architecture flowcharts when it loads, dagre otherwise (and always for sequences). */
+export type DiagramLayout = 'dagre' | 'elk';
+
+/**
+ * ELK's options for architecture flowcharts (Mermaid passes these to ELK's layered algorithm; its wrapper places edge
+ * labels inline at the centre of their own edge and routes orthogonally, which keeps each label on its edge):
+ * - mergeEdges false: every edge keeps its own route and its own label, so a label never sits on a shared trunk;
+ * - BRANDES_KOEPF node placement: straight, aligned edges, so labels sit on long straight runs;
+ * - NODES_AND_EDGES model order: the layout follows the order the source defines nodes and edges in, which the prompt
+ *   asks to be reading order, so a pipeline reads left to right as written;
+ * - GREEDY_MODEL_ORDER cycle breaking: a back edge (a retry, an ack) is the one reversed, not a forward call.
+ */
+export const ELK_OPTIONS = {
+  mergeEdges: false,
+  nodePlacementStrategy: 'BRANDES_KOEPF',
+  considerModelOrder: 'NODES_AND_EDGES',
+  cycleBreakingStrategy: 'GREEDY_MODEL_ORDER',
+  forceNodeModelOrder: false,
+} as const;
+
+/**
+ * Renders with ELK for an architecture diagram when it loads, and falls back to dagre when ELK can't load or its
+ * layout fails. Sequences never use ELK. `render` draws with the given layout.
+ */
+export async function withLayoutFallback(
+  kind: 'sequence' | 'architecture',
+  loadElk: () => Promise<boolean>,
+  render: (layout: DiagramLayout) => Promise<string>
+): Promise<string> {
+  if (kind !== 'architecture') return render('dagre');
+  const elk = await loadElk().catch(() => false);
+  if (!elk) return render('dagre');
+  try {
+    return await render('elk');
+  } catch {
+    return render('dagre');
+  }
+}
+
+export function mermaidConfig(tokens: DiagramTokens, dark: boolean, layout: DiagramLayout = 'dagre') {
   return {
+    ...(layout === 'elk' ? { layout: 'elk', elk: ELK_OPTIONS } : {}),
     startOnLoad: false,
     securityLevel: 'strict' as const,
     suppressErrorRendering: true,

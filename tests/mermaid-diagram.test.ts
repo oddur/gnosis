@@ -12,7 +12,8 @@ import {
   outlineSequence,
   sanitizeMermaid,
 } from '../lib/mermaid-diagram';
-import { DIAGRAM_TOKENS, looksLikeIdentifier, prepareMermaid, roleClassDefs } from '../lib/diagram-theme';
+import { DIAGRAM_TOKENS, ELK_OPTIONS, looksLikeIdentifier, mermaidConfig, prepareMermaid, roleClassDefs, withLayoutFallback } from '../lib/diagram-theme';
+import { DIAGRAM_INTENT_DIRECTIVE } from '../lib/diagram-prompts/intents';
 import { normalizeExplanationDiagram } from '../lib/explanation-diagrams';
 import { renderDiagramMermaid } from '../lib/mermaid';
 
@@ -254,4 +255,40 @@ void test('context nodes read in normal ink with a thin neutral border; only rem
     assert.match(defs.find((line) => line.startsWith('classDef removed')) ?? '', new RegExp(`color:${tokens.mutedForeground}`));
     assert.match(defs.find((line) => line.startsWith('classDef external')) ?? '', /stroke-dasharray:6 4/);
   }
+});
+
+void test('architecture flowcharts lay out with ELK, sequences with dagre, and dagre is the fallback', async () => {
+  const elk = mermaidConfig(DIAGRAM_TOKENS.light, false, 'elk');
+  assert.equal(elk.layout, 'elk');
+  assert.deepEqual(elk.elk, ELK_OPTIONS);
+  assert.equal(ELK_OPTIONS.mergeEdges, false, 'every edge keeps its own route and label');
+  const dagre = mermaidConfig(DIAGRAM_TOKENS.light, false);
+  assert.equal('layout' in dagre, false);
+  assert.equal('elk' in dagre, false);
+  const layouts: string[] = [];
+  const render = (layout: string) => (layouts.push(layout), Promise.resolve(`<svg data-layout="${layout}"/>`));
+  // A sequence never loads ELK.
+  let loads = 0;
+  assert.equal(await withLayoutFallback('sequence', () => (loads++, Promise.resolve(true)), render), '<svg data-layout="dagre"/>');
+  assert.equal(loads, 0);
+  assert.equal(await withLayoutFallback('architecture', () => Promise.resolve(true), render), '<svg data-layout="elk"/>');
+  // ELK that can't load, or whose loader throws: dagre.
+  assert.equal(await withLayoutFallback('architecture', () => Promise.resolve(false), render), '<svg data-layout="dagre"/>');
+  assert.equal(await withLayoutFallback('architecture', () => Promise.reject(new Error('chunk failed')), render), '<svg data-layout="dagre"/>');
+  // ELK whose layout fails: dagre for that diagram.
+  layouts.length = 0;
+  const failing = (layout: string) => (layouts.push(layout), layout === 'elk' ? Promise.reject(new Error('layout')) : Promise.resolve('<svg/>'));
+  assert.equal(await withLayoutFallback('architecture', () => Promise.resolve(true), failing), '<svg/>');
+  assert.deepEqual(layouts, ['elk', 'dagre']);
+});
+
+void test('the planner maps the overview when a component is inserted between others or writes to a second place', () => {
+  for (const directive of [
+    'inserts a new component between existing ones',
+    'write to or read from a second place',
+    'dual writes, caches, fallbacks',
+    'adds or rewires two or more components',
+    'Return [] for small, local or obvious changes',
+  ])
+    assert.ok(DIAGRAM_INTENT_DIRECTIVE.includes(directive), directive);
 });

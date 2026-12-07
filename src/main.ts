@@ -216,7 +216,7 @@ import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedI
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
 import { placeDiagramResults, startDiagramGrace, startExplanationDiagrams, type DiagramRunResult } from './explanation-diagram-runs';
 import { renderMermaidInBrowser } from './diagram-render';
-import { loadMermaidScript } from './mermaid-script';
+import { loadElkScript, loadMermaidScript } from './mermaid-script';
 import { appendShapeOverride, GENERAL_DETECTED, localUpdateShape, shapeFields, shapeOverride, userShape, writtenShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
 import { crossCheckNarratives } from '../lib/narrative-review';
@@ -2346,7 +2346,7 @@ handleInteractive('draw-explanation-diagram', async (_event, reviewId: unknown, 
           model,
           effort,
           signal: controller.signal,
-          renderMermaid: (source, kind, signal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal }),
+          renderMermaid: (source, kind, signal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, elkScript: loadElkScript, signal }),
           renderSvg: (illustration, signal) => validateSvgIllustrationInBrowser(illustration, signal, { strictLayout: true }),
         }
       );
@@ -3799,7 +3799,7 @@ async function runBackgroundGeneration(
               signal: diagramStop.signal,
               stop: diagramGrace.signal,
               concurrency: DIAGRAM_CONCURRENCY,
-              renderMermaid: (source, kind, renderSignal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal: renderSignal }),
+              renderMermaid: (source, kind, renderSignal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, elkScript: loadElkScript, signal: renderSignal }),
               renderSvg: (illustration, signal) => validateSvgIllustrationInBrowser(illustration, signal, { strictLayout: true }),
               paused: () => !!workbench.providerPause(provider),
               pauseFrom: (error) => {

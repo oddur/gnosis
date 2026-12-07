@@ -9,7 +9,7 @@ export const DIAGRAM_INTENT_DIRECTIVE = `DIAGRAMS: Decide where a diagram helps 
 - "illustration" (custom SVG): only what the other two cannot show. It needs "needs": "motion" (state changing over time), "concrete-state" (a worked example with real values), "proportion" (a scale or share), "before-after" (the same structure before and after), "timeline" (a race or ordering in time), or "interactive" (a map with parts to inspect). Without a need, plan architecture or sequence instead.
 Where each kind goes:
 - Overview ("overviewDiagrams"), 0–2:
-  - an "architecture" map when the PR adds or rewires two or more components, or crosses a boundary (process, service, module, storage);
+  - an "architecture" map when the PR does any of these: adds or rewires two or more components; inserts a new component between existing ones (a service or cache between a caller and its store, an adapter between two modules); makes one component write to or read from a second place (dual writes, caches, fallbacks, mirrors); or crosses a boundary (process, service, module, storage). The map shows where the new piece sits and which paths now go through it;
   - a "sequence" only when the whole PR is one flow (for example a token refresh across client and server);
   - an "illustration" when the PR's central idea is a state model, a proportion or a timeline that the needs name (for example the states of an order and their transitions).
 - Topics ("diagrams"), 0–2 each, at most one per kind: a topic that explains a flow, protocol, retry or lifecycle gets its "sequence" there, beside the code that runs it. A topic gets an "illustration" where its needs apply. Only when the diagram answers a question the topic's prose and code don't answer faster.

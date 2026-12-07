@@ -13,3 +13,8 @@ declare module '*?url' {
   const url: string;
   export default url;
 }
+/** ELK's layouts as a classic script for the offscreen diagram renderer (vite.main.config.ts). */
+declare module 'virtual:mermaid-elk-script' {
+  const script: string;
+  export default script;
+}
