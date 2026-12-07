@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGroundingMaterial, checkGrounding, removeUngroundedSentences } from '../lib/explanation-grounding';
+import {
+  buildGroundingMaterial,
+  checkGrounding,
+  coveredSentences,
+  removeUngroundedSentences,
+} from '../lib/explanation-grounding';
+import { FINDINGS_SCOPE_RULE, FINDINGS_WRITER_DIRECTIVE } from '../lib/research-prompt';
 import { groundExplanationSections, type GroundingPassOptions } from '../lib/explanation-grounding-pass';
 import { explanationSteps, initialExplanationProgress, reduceExplanationProgress } from '../lib/explanation-progress';
 import { emptyGroundingStats } from '../lib/explanation-grounding-pass';
@@ -483,4 +489,104 @@ void test('a run of references after the punctuation stays with the sentence bef
   );
   assert.equal(result.text, 'The TTL is five minutes. It is cached.');
   assert.deepEqual(checkGrounding('The description says it fixes stale prices. [F1] [F2]', material), []);
+});
+
+// ── Citation scope ──────────────────────────────────────────────────────────
+
+const PORT_DIFF = `--- src/config/port.ts (modified) [h1]
+@@ -1,4 +1,4 @@
+-export function parsePort(value: string | undefined): number {
++export function parsePort(value: string | undefined): number | undefined {
+   const port = Number(value);
+-  if (!Number.isInteger(port) || port <= 0) throw new Error(\`Invalid port: \${value}\`);
++  if (!Number.isInteger(port) || port <= 0) return undefined;
+`;
+const SERVER = [
+  "import { createServer } from 'node:http';",
+  "import { parsePort } from './config/port';",
+  '',
+  'export function start(env: Record<string, string | undefined>) {',
+  '  const port = parsePort(env.PORT);',
+  '  const admin = port + 1;',
+  '  createServer().listen(port);',
+  '  createServer().listen(admin);',
+  '  return { port, admin };',
+];
+const portMaterial = buildGroundingMaterial({
+  diff: [PORT_DIFF],
+  findings: [
+    { id: 'F2', kind: 'fact', path: 'src/server.ts', text: SERVER.slice(3, 5).join('\n') },
+    { id: 'F3', kind: 'fact', path: 'src/server.ts', text: SERVER.slice(4, 9).join('\n') },
+    { id: 'F4', kind: 'author-claim', text: '' },
+  ],
+});
+
+void test('a reference covers the sentences before it in its paragraph, back to the previous reference', () => {
+  const caller =
+    'The only caller is `start` in `src/server.ts` [F2]. It does not check for `undefined`. It calculates `admin = port + 1`, which gives `NaN`. Then it passes both values to `listen` [F3].';
+  assert.deepEqual(
+    coveredSentences(caller).map(({ cover }) => cover.refs),
+    [['F2'], ['F3'], ['F3'], ['F3']]
+  );
+  assert.deepEqual(checkGrounding(caller, portMaterial), []);
+  // In a list item too.
+  assert.deepEqual(checkGrounding(`- ${caller}`, portMaterial), []);
+
+  const legacy = buildGroundingMaterial({
+    diff: [
+      '--- src/export/legacy.ts (modified) [h1]\n@@ -1 +1 @@\n+export function legacyExport(rows: Row[]): string {\n',
+    ],
+    findings: [
+      {
+        id: 'F1',
+        kind: 'fact',
+        path: 'tests/legacy.test.ts',
+        text: "import { legacyExport } from '../src/export/legacy';\n\nassert.equal(legacyExport([{ cells: ['a', 'b'] }]), 'a;b');",
+      },
+    ],
+  });
+  const reach = 'But at the head commit, only a test calls `legacyExport`. No application code imports it [F1].';
+  assert.deepEqual(
+    coveredSentences(reach).map(({ cover }) => cover.refs),
+    [['F1'], ['F1']]
+  );
+  assert.deepEqual(checkGrounding(reach, legacy), []);
+  // A name only the finding shows, in the first sentence: covered by the [F1] after it.
+  assert.deepEqual(checkGrounding('Only `tests/legacy.test.ts` calls it. Nothing else does [F1].', legacy), []);
+  assert.equal(checkGrounding('Only `tests/legacy.test.ts` calls it. Nothing else does.', legacy).length, 1);
+});
+
+void test('sentences after the last reference, or in a block without one, are not covered', () => {
+  const after = 'Then it passes both values to `listen` [F3]. Thus a bad `PORT` no longer fails early.';
+  assert.deepEqual(
+    checkGrounding(after, portMaterial).map((item) => item.text),
+    ['PORT']
+  );
+  // Another paragraph or list item is another block.
+  const blocks = 'Then it passes both values to `listen` [F3].\n\n- Thus a bad `PORT` no longer fails early.';
+  assert.deepEqual(
+    checkGrounding(blocks, portMaterial).map((item) => item.text),
+    ['PORT']
+  );
+});
+
+void test('crediting the author anywhere in a covered span credits all of it', () => {
+  assert.deepEqual(
+    checkGrounding('The description says ports are optional now. It ships today [F4].', portMaterial),
+    []
+  );
+  assert.equal(checkGrounding('Ports are optional now. It ships today [F4].', portMaterial).length, 1);
+});
+
+void test('removing a bad reference takes the covered sentences that need it, and keeps the ones that do not', () => {
+  const text = 'It reads `env.PORT`. It is called once. It ships today [F9].';
+  const result = removeUngroundedSentences(text, portMaterial);
+  // `env.PORT` is only in F3's lines, which [F9] does not give; "It is called once." needs nothing.
+  assert.equal(result.text, 'It is called once.');
+  assert.equal(result.removed, 2);
+});
+
+void test('the writer is told to end each finding-backed group with its reference, in every block that uses one', () => {
+  assert.ok(FINDINGS_SCOPE_RULE.trim());
+  assert.ok(FINDINGS_WRITER_DIRECTIVE.includes(FINDINGS_SCOPE_RULE));
 });

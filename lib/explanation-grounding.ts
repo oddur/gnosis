@@ -612,6 +612,23 @@ export function withoutFences(markdown: string): string {
     .join('\n');
 }
 
+/** The prose units of Markdown, outside fenced blocks: each paragraph, list item, quote, heading and table row. */
+export function proseUnits(markdown: string): string[] {
+  return parseBlocks(markdown).flatMap((block) =>
+    block.type === 'raw' || block.type === 'blank'
+      ? []
+      : block.type === 'heading'
+        ? [headingText(block.lines[0])]
+        : block.type === 'table'
+          ? block.lines
+          : block.type === 'item'
+            ? [itemText(block)]
+            : block.type === 'quote'
+              ? [quoteText(block.lines)]
+              : [block.lines.join('\n')]
+  );
+}
+
 /** The text of every heading in Markdown, outside fenced blocks, without a closing `#` sequence. */
 export function markdownHeadings(markdown: string): string[] {
   return parseBlocks(markdown)
@@ -668,11 +685,16 @@ export function findingRefs(text: string): string[] {
 }
 
 /** Finding references that fail: an unknown id, an open question, or an author claim stated as fact. */
-function findingItems(sentence: string, refs: readonly string[], material: GroundingMaterial): UngroundedItem[] {
+function findingItems(
+  sentence: string,
+  refs: readonly string[],
+  material: GroundingMaterial,
+  span = sentence
+): UngroundedItem[] {
   const items: UngroundedItem[] = [];
   // Without findings, `[F5]` is just text (a key name, a label): nothing is enforced.
   if (!material.findings.size) return items;
-  const credited = creditsAuthor(sentence);
+  const credited = creditsAuthor(span);
   for (const id of new Set(refs)) {
     const kind = material.findings.get(id);
     const reason = !kind
@@ -699,6 +721,8 @@ export function claimsAbsence(sentence: string, span: string): boolean {
     // The span as the last of a short list: "no URL or `X`", "neither a timeout nor `X`".
     new RegExp(`\\b(?:no|without|neither)\\s+[\\w-]+(?:\\s+[\\w-]+){0,3}\\s+(?:or|nor)\\s+(?:an?\\s+|any\\s+)?${code}`, 'i'),
     new RegExp(`\\b(?:nothing|nobody|no code)\\s+(?:calls|uses|defines|imports|reads)\\s+${code}`, 'i'),
+    new RegExp(`\\bnever\\s+(?:calls|uses|defines|sets|awaits|call|use|define|set|await)\\s+(?:an?\\s+|the\\s+)?${code}`, 'i'),
+    new RegExp(`${code}\\s+(?:is|was|are)\\s+never\\s+(?:called|used|set)\\b`, 'i'),
     new RegExp(
       `\\b(?:does|do|did)(?:\\s+not|n't)\\s+(?:call|define|have|add|use|contain|include|export|declare)\\s+(?:an?\\s+|the\\s+|any\\s+)?${code}`,
       'i'
@@ -714,18 +738,48 @@ export function claimsAbsence(sentence: string, span: string): boolean {
 export const marksExample = (sentence: string) =>
   /\b(?:for example|for instance|such as|say)\b|\be\.g\./i.test(sentence);
 
-/** Every ungrounded item in one sentence or line of prose. */
-function sentenceItems(sentence: string, material: GroundingMaterial): UngroundedItem[] {
+/** The finding references that cover a sentence, and the text of the sentences they cover together. */
+export interface Coverage {
+  refs: string[];
+  span: string;
+}
+
+/**
+ * Each sentence of a paragraph or list item with the references that cover it. A reference, or a run of them, covers
+ * the sentences before it back to the previous reference or the start of the block; sentences after the last
+ * reference are covered by nothing. The covered span is read as one claim: its findings' lines ground names in every
+ * sentence of it, and crediting the author anywhere in it credits all of it.
+ */
+export function coveredSentences(text: string): { sentence: string; cover: Coverage }[] {
+  const out: { sentence: string; cover: Coverage }[] = [];
+  let group: string[] = [];
+  for (const sentence of splitSentences(text)) {
+    group.push(sentence);
+    const refs = findingRefs(sentence);
+    if (!refs.length) continue;
+    const cover = { refs, span: group.join(' ') };
+    for (const member of group) out.push({ sentence: member, cover });
+    group = [];
+  }
+  for (const sentence of group) out.push({ sentence, cover: { refs: [], span: sentence } });
+  return out;
+}
+
+/** Every ungrounded item in one sentence or line of prose; `cover` is what covers it (a sentence alone by default). */
+function sentenceItems(sentence: string, material: GroundingMaterial, cover?: Coverage): UngroundedItem[] {
   const refs = findingRefs(sentence);
-  const items: UngroundedItem[] = findingItems(sentence, refs, material);
+  const span = cover?.span ?? sentence;
+  // A bad reference is reported where it is written; whether the author is credited reads the whole covered span.
+  const items: UngroundedItem[] = findingItems(sentence, refs, material, span);
   const example = marksExample(sentence);
-  // Names a finding shows ground only in a sentence that references that finding.
-  const own = sentenceMaterial(material, refs.filter((id) => material.findings.get(id) !== 'open-question'));
-  for (const span of codeSpans(sentence)) {
-    if (claimsAbsence(sentence, span.content)) continue;
-    for (const item of ungroundedInSpan(span.content, own, sentence))
+  // Names a finding shows ground only in the sentences that reference covers.
+  const covering = cover?.refs ?? refs;
+  const own = sentenceMaterial(material, covering.filter((id) => material.findings.get(id) !== 'open-question'));
+  for (const code of codeSpans(sentence)) {
+    if (claimsAbsence(sentence, code.content)) continue;
+    for (const item of ungroundedInSpan(code.content, own, span))
       if (!(example && item.kind === 'literal') && !items.some((other) => other.text === item.text)) {
-        const inFindings = material.findings.size > 0 && !ungroundedInSpan(item.text, allFindingsMaterial(material), sentence).length;
+        const inFindings = material.findings.size > 0 && !ungroundedInSpan(item.text, allFindingsMaterial(material), span).length;
         items.push({
           ...item,
           sentence: sentence.trim(),
@@ -759,7 +813,7 @@ export function checkGrounding(markdown: string, material: GroundingMaterial): U
           : block.type === 'quote'
             ? quoteText(block.lines)
             : block.lines.join('\n');
-      for (const sentence of splitSentences(text)) add(sentenceItems(sentence, material));
+      for (const { sentence, cover } of coveredSentences(text)) add(sentenceItems(sentence, material, cover));
     }
   }
   return items;
@@ -767,11 +821,17 @@ export function checkGrounding(markdown: string, material: GroundingMaterial): U
 
 /** The text of a unit without the sentences that hold an ungrounded item; how many it dropped. */
 function keepGrounded(text: string, material: GroundingMaterial): { text: string; removed: number } {
-  const sentences = splitSentences(text);
-  const kept = sentences.filter((sentence) => !sentenceItems(sentence, material).length);
+  const sentences = coveredSentences(text);
+  const failed = new Set(sentences.filter(({ sentence, cover }) => sentenceItems(sentence, material, cover).length).map(({ sentence }) => sentence));
+  // A sentence whose covering reference goes stays only if it is grounded without that cover.
+  const kept = sentences.filter(({ sentence, cover }) => {
+    if (failed.has(sentence)) return false;
+    const closing = sentences.find((other) => other.cover === cover && findingRefs(other.sentence).length);
+    return !closing || !failed.has(closing.sentence) || !sentenceItems(sentence, material).length;
+  });
   return kept.length === sentences.length
     ? { text, removed: 0 }
-    : { text: kept.join(' '), removed: sentences.length - kept.length };
+    : { text: kept.map(({ sentence }) => sentence).join(' '), removed: sentences.length - kept.length };
 }
 
 /**

@@ -291,6 +291,10 @@ void test('an explicit absence claim about a name is allowed; any other claim ab
   grounded('There is no URL or `connect()` call.');
   grounded('It has neither a timeout nor `drainBacklog`.');
   grounded('Nothing calls `drainBacklog`.');
+  grounded('The diff never calls `client.connect()`.');
+  grounded('It never awaits `drainBacklog`.');
+  grounded('`drainBacklog` is never called.');
+  flags('It never fails, so `drainBacklog` runs.', ['drainBacklog']);
   flags('No retry is needed, or `drainBacklog` runs.', ['drainBacklog']);
   flags('`drainBacklog` now runs.', ['drainBacklog']);
   flags('It now calls `drainBacklog`, so nothing is lost.', ['drainBacklog']);

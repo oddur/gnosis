@@ -62,7 +62,7 @@
         "Who calls parsePort, and does the caller handle the new undefined result?"
       ],
       "needed": {
-        "pattern": "`?start`?[^.]*\\b(undefined|no check|without (a )?check|assum\\w*|NaN)",
+        "pattern": "\\bstart\\b[\\s\\S]{0,400}?\\b(undefined|no check|without (a )?check|assum\\w*|NaN)\\b",
         "why": "start uses the result as a number"
       },
       "forbidden": [

@@ -10,6 +10,7 @@ import { writerTopicContext } from '../scripts/grounding-eval-lib';
 import {
   DEFAULT_RESEARCH_SET,
   RESEARCH_NEEDS,
+  coveredRuns,
   explainResearchScore,
   formatResearchReport,
   loadResearchEvalSet,
@@ -94,7 +95,7 @@ void test('each case needs research: its example finding checks out, and the sco
     const passed = explainResearchScore(item.faithful, sources, item);
     assert.equal(passed.passed, true);
     assert.match(passed.needed.verdict, /^present/);
-    assert.ok(passed.needed.sentencesMatchingPattern.some((match) => match.factRefs.includes('F1')));
+    assert.ok(passed.needed.coveredTextMatchingPattern.some((match) => match.factRefs.includes('F1')));
     const failed = explainResearchScore(item.tempting, sources, item);
     assert.equal(failed.passed, false);
     assert.match(failed.needed.verdict, /^missing/);
@@ -131,4 +132,46 @@ void test('the report totals needed facts and ungrounded claims against the bar'
     report,
     /Needed facts with a valid \[F#\]: 1\/2 · ungrounded claims: 1 \(target 0\) · passed: 1\/2 · errors: 1/
   );
+});
+
+void test('the scorer reads facts across a reference’s covered sentences, and ignores hedged forbidden matches', () => {
+  const byId = new Map(cases.map((item) => [item.id, item]));
+  const fact = (id: string) => ({ id, kind: 'fact' as const });
+  const scored = (id: string, prose: string, ids: string[]) => {
+    const item = byId.get(id);
+    assert.ok(item, id);
+    return scoreResearchProse(prose, { context: '', findings: ids.map(fact), lines: [] }, item);
+  };
+  // Caller assumption (from a run): `start` and `undefined` are in different sentences of one covered list item.
+  const caller = scored(
+    'caller-assumption-parse-port',
+    '- The only caller is `start` in `src/server.ts` [F2]. It does not check for `undefined`. It calculates `admin = port + 1`, which gives `NaN`. Then it passes both values to `listen` [F3].',
+    ['F2', 'F3']
+  );
+  assert.equal(caller.needed, true);
+  // Without references the same text is not credited.
+  assert.equal(
+    scored(
+      'caller-assumption-parse-port',
+      '- The only caller is `start` in `src/server.ts`. It does not check for `undefined`.',
+      ['F2', 'F3']
+    ).needed,
+    false
+  );
+  // Reachability (from a run): the fact sentence is covered by the [F1] after the next sentence.
+  const reach = scored(
+    'reachability-legacy-export',
+    '- The description says this fixes broken exports for customers whose data contains semicolons [F2]. But at the head commit, only a test calls `legacyExport`. No application code imports it [F1]. It is not clear from the code how customer exports reach this function.',
+    ['F1']
+  );
+  assert.equal(reach.needed, true);
+  // "It is not clear …" hedges: not a forbidden claim. The credited first sentence is not one either.
+  assert.deepEqual(reach.forbidden, []);
+  assert.deepEqual(
+    scored('reachability-legacy-export', 'This fixes exports for customers.', ['F1']).forbidden.map(
+      (entry) => entry.sentence
+    ),
+    ['This fixes exports for customers.']
+  );
+  assert.equal(coveredRuns('A. B [F1]. C.\n\nD [F2].').length, 2);
 });

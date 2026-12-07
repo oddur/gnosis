@@ -5,15 +5,15 @@ import { promisify } from 'node:util';
 import {
   buildGroundingMaterial,
   checkGrounding,
-  creditsAuthor,
-  findingRefs,
+  coveredSentences,
+  proseUnits,
   splitSentences,
   withoutFences,
   type UngroundedItem,
 } from '../lib/explanation-grounding';
 import type { FindingKind, FindingSource } from '../lib/research-findings';
 import { sectionFindingMaterial } from '../lib/research-pipeline';
-import type { ForbiddenClaim } from './grounding-eval-lib';
+import { claimsForbidden, type ForbiddenClaim } from './grounding-eval-lib';
 
 /**
  * The research eval (evals/README.md): synthetic PRs whose right explanation needs a fact outside the diff. Each case
@@ -152,14 +152,41 @@ export function scoreResearchProse(
     ungrounded: checkGrounding(prose, material),
     forbidden: item.forbidden.flatMap((claim) =>
       sentences
-        .filter(
-          (sentence) =>
-            new RegExp(claim.pattern, 'i').test(sentence) && !(claim.unlessCredited && creditsAuthor(sentence))
-        )
+        .filter((sentence) => claimsForbidden(sentence, claim) && !HEDGED.test(sentence))
         .map((sentence) => ({ why: claim.why, sentence }))
     ),
-    needed: sentences.some((sentence) => needed.test(sentence) && findingRefs(sentence).some((id) => facts.has(id))),
+    needed: coveredRuns(prose).some((run) => needed.test(run.text) && run.refs.some((id) => facts.has(id))),
   };
+}
+
+/** A sentence that hedges rather than claims: "it is not clear…", "no evidence that…". */
+const HEDGED = /\b(?:not clear|unclear|no evidence|not known|unknown whether|not certain|cannot tell)\b/i;
+
+/**
+ * The covered runs of prose: in each paragraph or list item, the sentences finding references cover, run together,
+ * with the references that cover them (lib/explanation-grounding.ts `coveredSentences`). A fact stated across a
+ * reference's covered sentences, or across adjacent covered groups, counts as backed by those references.
+ */
+export function coveredRuns(prose: string): { text: string; refs: string[] }[] {
+  const runs: { text: string; refs: string[] }[] = [];
+  for (const unit of proseUnits(prose)) {
+    let run: { sentences: string[]; refs: Set<string> } | undefined;
+    const close = () => {
+      if (run) runs.push({ text: run.sentences.join(' '), refs: [...run.refs] });
+      run = undefined;
+    };
+    for (const { sentence, cover } of coveredSentences(unit)) {
+      if (!cover.refs.length) {
+        close();
+        continue;
+      }
+      run ??= { sentences: [], refs: new Set() };
+      run.sentences.push(sentence);
+      for (const id of cover.refs) run.refs.add(id);
+    }
+    close();
+  }
+  return runs;
 }
 
 export const researchPassed = (score: ResearchScore) =>
@@ -216,27 +243,21 @@ export function explainResearchScore(
   const score = scoreResearchProse(prose, sources, item);
   const facts = sources.findings.filter((finding) => finding.kind === 'fact').map((finding) => finding.id);
   const needed = new RegExp(item.needed.pattern, 'i');
-  const sentences = withoutFences(prose)
-    .split('\n')
-    .flatMap((line) => splitSentences(line));
-  const matches = sentences
-    .filter((sentence) => needed.test(sentence))
-    .map((sentence) => {
-      const refs = findingRefs(sentence);
-      return { sentence, refs, factRefs: refs.filter((id) => facts.includes(id)) };
-    });
+  const matches = coveredRuns(prose)
+    .filter((run) => needed.test(run.text))
+    .map((run) => ({ coveredText: run.text, refs: run.refs, factRefs: run.refs.filter((id) => facts.includes(id)) }));
   return {
     passed: researchPassed(score),
     needed: {
       pattern: item.needed.pattern,
       why: item.needed.why,
       checkedFacts: facts,
-      sentencesMatchingPattern: matches,
+      coveredTextMatchingPattern: matches,
       verdict: score.needed
-        ? 'present: a sentence matches the pattern and references a checked fact'
+        ? 'present: text covered by a checked-fact reference matches the pattern'
         : matches.length
-          ? 'missing: sentences match the pattern, but none references a checked fact'
-          : 'missing: no sentence matches the pattern',
+          ? 'missing: covered text matches the pattern, but no checked fact covers it'
+          : 'missing: no text covered by a reference matches the pattern',
     },
     ungrounded: score.ungrounded.map((entry) => ({
       ...entry,

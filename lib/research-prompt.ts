@@ -90,9 +90,17 @@ export function normalizeOpenQuestions(value: unknown): string[] | undefined {
 
 // ── Writers ──────────────────────────────────────────────────────────────────
 
+/**
+ * Where references go (lib/explanation-grounding.ts `coveredSentences`): a reference covers the sentences before it in
+ * its paragraph or list item, back to the previous reference; nothing after the last one is covered.
+ */
+export const FINDINGS_SCOPE_RULE = `- End each group of sentences that relies on a finding with that finding's id, as "[F3]" right after the group's last sentence; it covers the sentences before it back to the previous reference. A sentence after the last reference in a paragraph or list item is not covered.
+- Every paragraph or list item that uses a name or fact only a finding shows needs at least one reference of its own: a reference never reaches into another paragraph or list item.`;
+
 /** The writer's rules for findings, added when its context carries a <research_findings> block. */
 export const FINDINGS_WRITER_DIRECTIVE = `RESEARCH FINDINGS: <research_findings> lists findings Gnosis checked against the code, beside the diff. Each has an id like [F3], a kind, and the lines it cites.
-- Any claim the diff does not show must end with the id of the finding that supports it, as "[F3]" right after the claim. A claim that neither the diff nor a finding supports is left out.
+- Any claim the diff does not show must be backed by the id of the finding that supports it. A claim that neither the diff nor a finding supports is left out.
+${FINDINGS_SCOPE_RULE}
 - A finding of kind author-claim is what the PR author says, not a fact: attribute it in the same sentence ("The description says … [F4]").
 - Use only the ids listed, never inside code spans, excerpts or headings. Do not invent ids.`;
 
