@@ -1,5 +1,6 @@
 export type ActivityStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
-export type ActivityStepStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+/** `warning`: finished, but not as planned (a diagram that was dropped); its `note` says why. */
+export type ActivityStepStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'warning';
 /** One stage of a task, such as "Write topics", with optional subtasks such as each topic. */
 export interface ActivityStep {
   id: string;
@@ -9,6 +10,8 @@ export interface ActivityStep {
   meta?: string;
   /** The real error for a failed step, shown inline. */
   error?: string;
+  /** Why a step ended as a warning or was not run (a dropped diagram's reason). Shown on one line, in full on hover. */
+  note?: string;
   /** For explanation topics: the section a finished topic opens. */
   slideId?: string;
   subtasks?: ActivityStep[];
@@ -42,7 +45,7 @@ export function isActiveTask(task: ActivityTask) {
   return task.status === 'running' || task.status === 'queued' || task.status === 'paused';
 }
 
-const STEP_STATUSES = new Set<ActivityStepStatus>(['queued', 'running', 'done', 'failed', 'cancelled']);
+const STEP_STATUSES = new Set<ActivityStepStatus>(['queued', 'running', 'done', 'failed', 'cancelled', 'warning']);
 const text = (value: unknown, max: number) => (typeof value === 'string' && value ? value.slice(0, max) : undefined);
 /**
  * Steps cross IPC and partly come from model output (topic titles), so keep only known
@@ -59,6 +62,7 @@ export function sanitizeSteps(value: unknown, depth = 0): ActivityStep[] | undef
     if (!id || !title || !STEP_STATUSES.has(step.status as ActivityStepStatus)) continue;
     const meta = text(step.meta, 120);
     const error = text(step.error, 2000);
+    const note = text(step.note, 2000);
     const slideId = text(step.slideId, 120);
     const subtasks = depth === 0 ? sanitizeSteps(step.subtasks, 1) : undefined;
     steps.push({
@@ -67,6 +71,7 @@ export function sanitizeSteps(value: unknown, depth = 0): ActivityStep[] | undef
       status: step.status as ActivityStepStatus,
       ...(meta ? { meta } : {}),
       ...(error ? { error } : {}),
+      ...(note ? { note } : {}),
       ...(slideId ? { slideId } : {}),
       ...(subtasks ? { subtasks } : {}),
     });

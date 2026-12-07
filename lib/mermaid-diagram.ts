@@ -529,8 +529,13 @@ export function mermaidHazards(source: string): string[] {
 }
 
 /** The free checks for a kept source: header, limits, label lengths, band notes. Mermaid's parser runs separately. */
-/** Edge labels that describe construction or wiring rather than a call (lintMermaid). */
-export const WIRING_EDGE = /^(constructs?|creates?|instantiates?|builds?|wires?|injects?)\b/i;
+/**
+ * Edge labels that describe construction or wiring rather than a call (lintMermaid). Not "build" or "create": they are
+ * common method names (`build(accountId)`), and a real call must not be removed.
+ */
+export const WIRING_EDGE = /^(constructs?|instantiates?|wires?|injects?)\b/i;
+/** Whether an edge label is construction or wiring. A label with "(" reads as a call or a condition, so it never is. */
+export const isWiringEdge = (label: string) => !label.includes('(') && WIRING_EDGE.test(label);
 
 export function lintMermaid(source: string, kind: MermaidKind, options: { title?: string } = {}): { outline: MermaidOutline; issues: string[] } {
   const issues: string[] = [];
@@ -606,7 +611,7 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
     // Construction and wiring (who creates whom at startup) is not a path the reader follows; it crowds the map and was
     // the commonest clarity complaint in the diagram eval. The fix call removes it.
     for (const edge of outline.edges)
-      if (edge.label && WIRING_EDGE.test(edge.label))
+      if (edge.label && isWiringEdge(edge.label))
         issues.push(`Edge "${edge.label}" (${edge.from} → ${edge.to}) is construction or wiring, not a call the reader follows. Omit it, unless the PR is about how parts are wired together.`);
     if (!outline.nodes.some((node) => node.role === 'changed' || node.role === 'added' || node.role === 'removed'))
       issues.push('Mark the changed, added or removed nodes with :::changed, :::added or :::removed.');

@@ -525,3 +525,15 @@ void test('the privacy check times out to unknown, and a repository it left out 
   assert.equal(info.repos.length, 30);
   assert.deepEqual(exportPrivacyWarnings([{ repo: 'a/left-out', private: null }], 'diffs').length, 1);
 });
+
+void test('the verification note goes in as the text the tab shows, and a forged one is checked', async () => {
+  const { verificationNote } = await import('../lib/explanation-verification');
+  const verification = { head: '4f2c9e1a7b3d5f60', base: 'b0b0b0b0', context: { definitions: true }, grounding: { checked: 4, grounded: 4, rewritten: 0, removed: 0, ungrounded: 0 } };
+  const review = { ...exportFixtureReview(), verification } as never;
+  const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, fakeRenderers().renderers);
+  assert.equal(snapshot.verification, verificationNote(verification as never));
+  assert.equal(validateExplanationSnapshot(snapshot).ok, true);
+  assert.equal(validateExplanationSnapshot({ ...snapshot, verification: { html: '<b>' } }).ok, false);
+  const plain = await buildExplanationSnapshot(exportFixtureReview(), { code: 'none', gnosisVersion: '1', now: NOW }, fakeRenderers().renderers);
+  assert.ok(!('verification' in plain), 'no note when none was saved');
+});

@@ -19,6 +19,7 @@ import { sectionDiagramEvidence } from './diagram-evidence';
 import { imageMimeType } from './review-images';
 import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
+import { readVerification, verificationNote } from './explanation-verification';
 import { showHiddenCharacters } from './visible-characters';
 import {
   SNAPSHOT_FORMAT,
@@ -379,6 +380,8 @@ export async function buildExplanationSnapshot(
   // A theme without a keyword colour has `keyword: undefined`: no key at all, so the snapshot validates in memory too.
   const palette = found && (Object.fromEntries(Object.entries(found).filter(([, value]) => typeof value === 'string')) as unknown as CodePalette);
   const first = prs[0];
+  // Built from saved facts by code, as the tab builds it; a malformed saved note reads as none.
+  const verification = readVerification(review.verification);
   return {
     format: SNAPSHOT_FORMAT,
     version: SNAPSHOT_VERSION,
@@ -396,6 +399,7 @@ export async function buildExplanationSnapshot(
       code,
     },
     ...(overview ? { overview } : {}),
+    ...(verification ? { verification: showHiddenCharacters(verificationNote(verification)) } : {}),
     ...(terms && Object.keys(terms).length
       ? { terms: Object.fromEntries(Object.entries(terms).map(([id, term]) => [id, { ...term, text: withoutCodeBlocks(term.text, code) }])) }
       : {}),

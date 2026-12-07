@@ -34,6 +34,11 @@ OUTCOMES AND GUARDS
 - Every call whose result matters to the takeaway gets its return or result: a cache miss returns "undefined", a retried send returns "200", a failed check returns "401". The reader must see each outcome, not infer it.
 - Guards state the actual condition with the code's names, not a value from one caller: "attempts < maxAttempts", not "attempts < 3"; "retryable (status ≥ 500 or 429)", not "retryable".
 
+ORDER
+- Messages run in the order the code runs them. A reply goes where the code returns: when a call returns at once and its work happens later (a queued job, a callback, a timer), draw the reply first and the later work after it, sent by whoever does it then.
+- A call into another component's API is a message to that component, drawn as its own participant, not a self-call on the caller.
+- A loop's label is its exit condition. When iterations end differently (each poll can wake for another reason), draw the reasons inside the loop with alt, not as a note after it.
+
 CHANGE MARKING (fixed convention, use it exactly)
 - At most ONE band per diagram, around the part of an existing flow that this change adds or changes. Merge adjacent new parts into that one band.
 - The band is "rect rgb(0, 0, 0)", then as its first line "Note over <first participant>,<last participant>: new — <the point, at most 8 words>", the messages, then "end". Use "changed — …" for messages that existed before and now behave differently. The note states what is new, e.g. "new — one shared refresh (TokenStore.inFlight)"; a bare "new" says nothing.

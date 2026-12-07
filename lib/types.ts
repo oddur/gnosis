@@ -383,6 +383,11 @@ export interface ReviewGuide {
   symbolNotes?: import('./symbol-notes').SymbolNote[];
   headSha?: string;
   webSources?: WebSource[];
+  /**
+   * The verification note (lib/explanation-verification.ts): the commits read, the context given and the grounding
+   * check's counts, shown as one line at the end of the overview. Built in code. Absent in older explanations.
+   */
+  verification?: import('./explanation-verification').ExplanationVerification;
   projectClaudeContext?: ProjectClaudeContext;
   // Full list of changed files with metadata (age, churn). Used by
   // the Remaining Changes section (files not in any slide) and by

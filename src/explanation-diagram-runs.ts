@@ -41,7 +41,29 @@ export function startExplanationDiagrams(options: {
 }): Promise<DiagramRunResult> {
   const { reviewId, builds } = options;
   const result: DiagramRunResult = { ready: new Map(), dropped: new Map(), skipped: new Map(), notes: [] };
+  const noted = new Map<string, string>();
+  /** A later result for the same diagram (the overview's high-level rescue) replaces its reported drop. */
+  const forget = (placeId: string, intent: DiagramIntent) => {
+    const key = `${placeId}\u0000${intent.id}`;
+    const note = noted.get(key);
+    if (note === undefined) return;
+    noted.delete(key);
+    // Only this diagram's line: another diagram may have the same title and reason.
+    const at = note ? result.notes.indexOf(note) : -1;
+    if (at >= 0) result.notes.splice(at, 1);
+    const dropped = result.dropped.get(placeId)?.filter((id) => id !== intent.id) ?? [];
+    if (dropped.length) result.dropped.set(placeId, dropped);
+    else result.dropped.delete(placeId);
+    const skipped = result.skipped.get(placeId)?.filter((i) => i.id !== intent.id) ?? [];
+    if (skipped.length) result.skipped.set(placeId, skipped);
+    else result.skipped.delete(placeId);
+  };
+  const note = (placeId: string, intent: DiagramIntent, line: string) => {
+    noted.set(`${placeId}\u0000${intent.id}`, line);
+    if (line) result.notes.push(line);
+  };
   const finish = (placeId: string, intent: DiagramIntent, outcome: Pick<DiagramOutcome, 'status' | 'diagram' | 'reason'>) => {
+    forget(placeId, intent);
     if (outcome.status === 'ready' && outcome.diagram) {
       push(result.ready, placeId, outcome.diagram);
       builds.diagramFinished(reviewId, placeId, intent.id, outcome.diagram);
@@ -52,15 +74,15 @@ export function startExplanationDiagrams(options: {
     if (outcome.status === 'skipped') {
       push(result.skipped, placeId, intent);
       // Not drawn (a usage pause, the grace, an unavailable review): it keeps a Draw button, and Activity says why.
-      if (outcome.reason) result.notes.push(`Diagram “${intent.title}” was not drawn: ${outcome.reason}`);
-      builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'skipped', note: 'not drawn' });
+      note(placeId, intent, outcome.reason ? `Diagram “${intent.title}” was not drawn: ${outcome.reason}` : '');
+      builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'skipped', note: outcome.reason ?? 'Not drawn.' });
       return;
     }
     push(result.dropped, placeId, intent.id);
     const reason = outcome.reason ?? 'It did not pass its checks.';
-    result.notes.push(`Diagram “${intent.title}” was dropped: ${reason}`);
+    note(placeId, intent, `Diagram “${intent.title}” was dropped: ${reason}`);
     console.log(`[diagrams] ${reviewId}: dropped ${intent.id}: ${reason}`);
-    builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'dropped', note: 'dropped' });
+    builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'dropped', note: reason });
   };
   // Saved outcomes from an earlier attempt are applied as they are; the rest are drawn.
   const places: DiagramPlace[] = [];
@@ -82,11 +104,14 @@ export function startExplanationDiagrams(options: {
   if (!places.length) return Promise.resolve(result);
   return drawDiagrams(places, {
     ...options.deps,
+    // A diagram kept from an earlier attempt is shown, so the overview needs no high-level rescue.
+    ...(result.ready.size ? { shownBefore: true } : {}),
     onStart: (placeId, intent) => builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'drawing' }),
     onResult: (outcome) => {
       finish(outcome.placeId, outcome.intent, outcome);
       const key = keys.get(`${outcome.placeId}\u0000${outcome.intent.id}`);
-      if (key && outcome.status !== 'skipped')
+      // A held drop (the overview map, before its rescue) is saved only once it settles, so a retry can still rescue it.
+      if (key && outcome.status !== 'skipped' && !outcome.held)
         void options.checkpoint
           ?.setDiagram(key, { status: outcome.status, ...(outcome.diagram ? { diagram: outcome.diagram } : {}), ...(outcome.reason ? { reason: outcome.reason } : {}) })
           .catch((error: unknown) => console.warn('[diagrams] Could not save a diagram to the checkpoint:', error));

@@ -132,6 +132,8 @@ export interface ExplanationSnapshot {
   /** The change overview. Absent for a single-section explanation, which has none. */
   overview?: { summary: string; diagrams: SnapshotDiagram[] };
   terms?: Record<string, { name: string; text: string; sectionId?: string }>;
+  /** The verification note, as text (lib/explanation-verification.ts): what the explanation read and checked. */
+  verification?: string;
   sections: SnapshotSection[];
   /** The diffs' syntax theme and the palette its file headers and gap bars take (lib/code-palette.ts). */
   codeTheme?: {
@@ -519,6 +521,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       meta,
       overview,
       terms,
+      verification: optionalString(root.verification, 'verification note', 2000),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });

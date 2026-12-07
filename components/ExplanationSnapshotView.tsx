@@ -313,6 +313,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                     Change overview
                   </h2>
                   <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                  {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   {sections.length > 1 && (
                     <nav className="explanation-outline snapshot-outline" aria-labelledby={`${outlineId}-outline`}>
                       <h3 id={`${outlineId}-outline`}>In this explanation</h3>
@@ -353,7 +354,18 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               </section>
             )}
             {sections.map((section, index) => (
-              <SnapshotSectionView key={section.id} section={section} index={index + 1} desktop={desktop} code={meta.code} styles={snapshot.codeTheme?.styles} codeTheme={snapshot.codeTheme?.name} terms={snapshot.terms} />
+              <SnapshotSectionView
+                key={section.id}
+                section={section}
+                index={index + 1}
+                desktop={desktop}
+                code={meta.code}
+                styles={snapshot.codeTheme?.styles}
+                codeTheme={snapshot.codeTheme?.name}
+                terms={snapshot.terms}
+                // One section has no overview: the note closes its prose, as in the tab.
+                note={!snapshot.overview && index === 0 ? snapshot.verification : undefined}
+              />
             ))}
           </main>
           <footer className="snapshot-footer">
@@ -380,7 +392,9 @@ function SnapshotSectionView({
   styles,
   codeTheme,
   terms,
+  note,
 }: {
+  note?: string;
   section: SnapshotSection;
   index: number;
   desktop: boolean;
@@ -472,6 +486,7 @@ function SnapshotSectionView({
         {section.d2 && (
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
+        {note && <p className="explanation-verification">{note}</p>}
         {section.checks.length > 0 && (
           <div className="editorial-callout snapshot-checks">
             <p className="slide-prose">

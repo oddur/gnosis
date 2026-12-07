@@ -25,7 +25,7 @@ import { isDiagramKind, type DiagramKind, type Scenario } from './scenarios';
  *               signal?, onEvent?(event), concurrency? }
  *     output: { overview: { intents: DiagramIntent[], diagrams: ExplanationDiagram[] },
  *               sections: [{ id: 'slide-N', title, files, intents, diagrams }],   // in plan order
- *               history: [{ diagramId, stage: 'generate'|'fix'|'repair', mermaidParsed? | svgLintPassed?,
+ *               history: [{ diagramId, stage: 'generate'|'fix'|'repair'|'fallback', mermaidParsed? | svgLintPassed?,
  *                           withinLimits?, issues[], review?: { verdict: 'ok'|'fix'|'reject', findings[] },
  *                           shown?: true }],   // shown marks the candidate that was shown
  *               dropped: [{ diagramId, reason, ... }],   // a diagram that was not shown is only here
@@ -63,9 +63,9 @@ export interface EvalDiagramIntent {
   evidence: Array<{ filePath: string; startLine: number }>;
 }
 
-/** One generation, automatic fix or reviewer repair of a diagram, with its checks. */
+/** One generation, automatic fix, reviewer repair or smaller fallback of a diagram, with its checks. */
 export interface EvalAttempt {
-  stage: 'generate' | 'fix' | 'repair';
+  stage: 'generate' | 'fix' | 'repair' | 'fallback';
   /** Mermaid only. */
   mermaidParsed?: boolean;
   /** Illustration only: the sanitize, render and layout lint passed. */
@@ -222,7 +222,7 @@ function readIntent(raw: unknown): EvalDiagramIntent | undefined {
 }
 
 function readAttempt(raw: Loose): EvalAttempt {
-  const stage = raw.stage === 'fix' || raw.stage === 'repair' ? raw.stage : 'generate';
+  const stage = raw.stage === 'fix' || raw.stage === 'repair' || raw.stage === 'fallback' ? raw.stage : 'generate';
   const review = record(raw.review) ? raw.review : {};
   const verdict =
     review.verdict === 'ok' || review.verdict === 'fix' || review.verdict === 'reject' ? review.verdict : undefined;
