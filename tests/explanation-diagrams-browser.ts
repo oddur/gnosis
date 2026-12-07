@@ -108,6 +108,23 @@ void app.whenReady().then(async () => {
     await wait(`!!${section(2)}.querySelector('.explanation-diagram-placeholder[data-diagram-id=t2-seq]')`);
     assert.match(await js<string>(`${section(2)}.querySelector('.explanation-diagram-placeholder').textContent`), /Drawing sequence diagram/);
     assert.equal(await js(`!!${section(2)}.querySelector('[data-diagram-id=t2-failed]')`), false, 'no slot for a failed diagram');
+    // A chain too wide for the code column is drawn top to bottom inline, with labels at a readable size
+    // (lib/diagram-direction.ts READABLE_LABEL_PX); the expanded view keeps the author's left to right.
+    const wide = `${section(2)}.querySelector('[data-diagram-id=t2-wide]')`;
+    await wait(`${wide}?.querySelector('.explanation-diagram-mermaid')?.dataset.direction==='TB'`, 'the wide chain is drawn top to bottom');
+    const inline = await js<{ width: number; height: number; label: number }>(
+      `(()=>{const svg=${wide}.querySelector('.explanation-diagram-svg-host svg'),[,,w,h]=svg.getAttribute('viewBox').split(/[\\s,]+/).map(Number),label=svg.querySelector('.nodeLabel');return {width:w,height:h,label:parseFloat(getComputedStyle(label).fontSize)*svg.getBoundingClientRect().width/w}})()`
+    );
+    assert.ok(inline.height > inline.width, `inline it runs top to bottom (${inline.width}×${inline.height})`);
+    assert.ok(inline.label >= 11, `inline labels read at ${inline.label.toFixed(1)}px`);
+    await js(`${wide}.querySelector('[aria-label="Expand Every hop a command takes"]').click()`);
+    await wait("!!document.querySelector('.mermaid-dialog .mermaid-zoom-art svg')", 'the expanded view');
+    const expanded = await js<number[]>("document.querySelector('.mermaid-dialog .mermaid-zoom-art svg').getAttribute('viewBox').split(/[\\s,]+/).map(Number)");
+    assert.ok(expanded[2] > expanded[3] * 2, `expanded it stays left to right (${expanded[2]}×${expanded[3]})`);
+    await capture('wide-expanded');
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    await wait("!document.querySelector('.mermaid-dialog')", 'the expanded view closes');
     // Draw: a placeholder while it draws, then the saved diagram in place (main's `diagramsAt` reloads the explanation;
     // the fixture's Draw saves it the same way). The fixture's answer is held until the placeholder is checked.
     await js(

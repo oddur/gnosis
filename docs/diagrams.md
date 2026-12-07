@@ -60,6 +60,8 @@ One click collapses every stack, and the choice is remembered for the whole app.
 
 Architecture flowcharts are laid out with ELK (`@mermaid-js/layout-elk`, `ELK_OPTIONS` in `lib/diagram-theme.ts`): each edge keeps its own route and its label sits on it, and the layout follows the source's order. Sequences use Mermaid's own layout. If ELK can't load or lay a diagram out, dagre draws it (`withLayoutFallback`). The reader loads ELK with Mermaid; the offscreen reviewer render injects the same layouts as one inlined script (`virtual:mermaid-elk-script`, vite.main.config.ts), so the reviewer sees what readers see.
 
+An architecture diagram too wide for the code column is drawn top to bottom inline (`lib/diagram-direction.ts`). If fitting it to the column would shrink its 14px labels below 11px (`READABLE_LABEL_PX`), the reader renders the same source with its `flowchart LR|RL` or `graph LR|RL` header turned to `TB`, and keeps that drawing when its labels come out larger. The choice is cached by theme, source and 40px column bucket, and made again when the column crosses a bucket. The expanded view keeps the author's direction. The offscreen reviewer render applies the same rule at a 640px column (`REVIEW_COLUMN_WIDTH`).
+
 The visual language is fixed in `lib/diagram-theme.ts`, from `src/tokens.css`:
 
 | Role | Look |

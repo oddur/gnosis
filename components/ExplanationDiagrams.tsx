@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
 import { ChevronDown, Maximize2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
@@ -8,6 +8,8 @@ import { MermaidDiagram } from './MermaidDiagram';
 import { LoadingIndicator } from './LoadingState';
 import { renderDiagramMermaid } from '../lib/mermaid';
 import { looksLikeIdentifier, markBandNotes } from '../lib/diagram-theme';
+import { columnBucket, preferredDirection, svgNaturalSize, topToBottomSource } from '../lib/diagram-direction';
+import { settledObserver } from '../lib/resize-activity';
 import { outlineFlowchart, outlineSequence } from '../lib/mermaid-diagram';
 import {
   diagramTextAlternative,
@@ -377,6 +379,52 @@ function reservedHeight(source: string, kind: 'sequence' | 'architecture'): numb
   return Math.min(900, tall ? 90 + 70 * Math.ceil(outline.nodes.length / 2) : 140 + 30 * outline.subgraphs.length + 18 * outline.nodes.length);
 }
 
+// ── Too wide for the column: top to bottom ────────────────────────────────────────────────────────────────────────
+
+// An architecture diagram that would scale below a readable label size in its column is drawn again top to bottom
+// (lib/diagram-direction.ts); the expanded view keeps the author's direction. Top-to-bottom drawings are cached by theme
+// and source, and the choice by theme, source and column bucket, so a resize decides again only across a bucket.
+type InlineChoice = { svg: string; direction: 'original' | 'TB' };
+const CACHE_LIMIT = 100;
+const topToBottomRenders = new Map<string, Promise<string | undefined>>();
+const inlineChoices = new Map<string, InlineChoice>();
+function remember<T>(map: Map<string, T>, key: string, value: T): T {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > CACHE_LIMIT) map.delete(map.keys().next().value as string);
+  return value;
+}
+function renderTopToBottom(source: string, dark: boolean): Promise<string | undefined> {
+  const turned = topToBottomSource(source);
+  if (!turned) return Promise.resolve(undefined);
+  const key = `${dark ? 'dark' : 'light'}\u0000${source}`;
+  return (
+    topToBottomRenders.get(key) ??
+    remember(
+      topToBottomRenders,
+      key,
+      renderDiagramMermaid(turned, dark, 'architecture').catch(() => undefined)
+    )
+  );
+}
+
+/** The width the drawing has in its column (content box), in buckets; 0 until measured or while hidden. */
+function useColumnBucket(ref: RefObject<HTMLElement | null>, enabled: boolean) {
+  const [bucket, setBucket] = useState(0);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || !enabled) return;
+    const measure = (width: number) => setBucket(columnBucket(width));
+    const style = getComputedStyle(element);
+    measure(element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    // Held while the window or the split is being dragged, then delivered once (lib/resize-activity.ts).
+    const observer = settledObserver((entries) => measure(entries[entries.length - 1].contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, enabled]);
+  return bucket;
+}
+
 type Activation = { act: (node: string) => void; reachable: Set<string>; links: Map<string, DiagramLink> };
 
 /** A node id from Mermaid's markup: `data-id` is the id, or "flowchart-<id>-<n>" in some layouts. */
@@ -398,6 +446,7 @@ function MermaidArt({
 }) {
   const dark = useDarkTheme();
   const host = useRef<HTMLDivElement>(null);
+  const art = useRef<HTMLDivElement>(null);
   const kind = diagram.kind === 'sequence' ? 'sequence' : 'architecture';
   const source = diagram.mermaid ?? '';
   const [result, setResult] = useState<{ key: string; svg?: string; failed?: boolean }>();
@@ -426,10 +475,55 @@ function MermaidArt({
     if (current) trackRendering(trackId, false);
   }, [current, trackId]);
   useEffect(() => () => trackRendering(trackId, false), [trackId]);
+  // Inline, an architecture diagram too wide for its column is drawn top to bottom when that reads better. Until the
+  // choice for this theme and width is ready, the drawing shown before stays, so nothing below it moves.
+  const column = useColumnBucket(art, kind === 'architecture');
+  const [inline, setInline] = useState<InlineChoice & { key: string }>();
+  const inlineKey = `${key}\u0000${column}`;
+  const inlineCurrent = inline?.key === inlineKey ? inline : undefined;
+  const directionTrackId = `${trackId}-direction`;
+  const originalSvg = current?.svg;
+  useLayoutEffect(() => {
+    if (kind !== 'architecture' || !originalSvg) return;
+    const choose = (choice: InlineChoice) => {
+      remember(inlineChoices, inlineKey, choice);
+      setInline((shown) => (shown?.key === inlineKey && shown.svg === choice.svg ? shown : { key: inlineKey, ...choice }));
+    };
+    const cached = inlineChoices.get(inlineKey);
+    if (cached) {
+      choose(cached);
+      return;
+    }
+    const size = svgNaturalSize(originalSvg);
+    if (!size || !column || preferredDirection(size, column) === 'original') {
+      choose({ svg: originalSvg, direction: 'original' });
+      return;
+    }
+    let cancelled = false;
+    trackRendering(directionTrackId, true);
+    void renderTopToBottom(source, dark).then((turned) => {
+      if (cancelled) return;
+      const turnedSize = turned ? svgNaturalSize(turned) : undefined;
+      choose(
+        turned && turnedSize && preferredDirection(size, column, turnedSize) === 'TB'
+          ? { svg: turned, direction: 'TB' }
+          : { svg: originalSvg, direction: 'original' }
+      );
+      trackRendering(directionTrackId, false);
+    });
+    return () => {
+      cancelled = true;
+      trackRendering(directionTrackId, false);
+    };
+  }, [kind, inlineKey, originalSvg, column, source, dark, directionTrackId]);
+  useEffect(() => () => trackRendering(directionTrackId, false), [directionTrackId]);
+  // Sequences show the drawing as rendered; an architecture diagram shows its inline choice, once there is one.
+  const inlineSvg = kind === 'architecture' ? (current?.failed ? undefined : inline?.svg) : display?.svg;
+  const settled = kind === 'architecture' ? !!inlineCurrent : !!current?.svg;
   // Linked nodes and participants become keyboard-reachable buttons; hovering a node lights its edges.
   useEffect(() => {
     const svg = host.current?.querySelector('svg');
-    if (!svg || !display?.svg) return;
+    if (!svg || !inlineSvg) return;
     // Fit the column, but never below a readable scale: a wider diagram scrolls sideways in its card.
     const width = Number(svg.getAttribute('viewBox')?.split(/[\s,]+/)[2]);
     if (width > 0) {
@@ -523,12 +617,18 @@ function MermaidArt({
     // Remember the drawing's height, so the next mount reserves it and nothing below moves (lib/diagram-heights).
     rememberHeight(source, host.current?.getBoundingClientRect().height ?? 0);
     return () => cleanups.forEach((cleanup) => cleanup());
-  }, [display?.svg, activate, kind, source, diagram.title]);
+  }, [inlineSvg, activate, kind, source, diagram.title]);
   return (
     <>
-      <div className="explanation-diagram-art explanation-diagram-mermaid" data-theme={dark ? 'dark' : 'light'} data-rendered={current?.svg ? (dark ? 'dark' : 'light') : undefined}>
-        {display?.svg ? (
-          <div ref={host} className="explanation-diagram-svg-host" dangerouslySetInnerHTML={{ __html: display.svg }} />
+      <div
+        ref={art}
+        className="explanation-diagram-art explanation-diagram-mermaid"
+        data-theme={dark ? 'dark' : 'light'}
+        data-rendered={current?.svg && settled ? (dark ? 'dark' : 'light') : undefined}
+        data-direction={inlineCurrent?.direction}
+      >
+        {inlineSvg ? (
+          <div ref={host} className="explanation-diagram-svg-host" dangerouslySetInnerHTML={{ __html: inlineSvg }} />
         ) : current?.failed ? (
           <p className="explanation-diagram-error">This diagram could not be drawn. Its text version is below.</p>
         ) : (

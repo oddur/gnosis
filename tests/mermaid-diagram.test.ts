@@ -27,6 +27,16 @@ import {
 import { DIAGRAM_INTENT_DIRECTIVE } from '../lib/diagram-prompts/intents';
 import { normalizeExplanationDiagram } from '../lib/explanation-diagrams';
 import { renderDiagramMermaid } from '../lib/mermaid';
+import {
+  BASE_LABEL_PX,
+  columnBucket,
+  effectiveLabelPx,
+  preferredDirection,
+  READABLE_LABEL_PX,
+  REVIEW_COLUMN_WIDTH,
+  svgNaturalSize,
+  topToBottomSource,
+} from '../lib/diagram-direction';
 
 const ARCH = `flowchart LR
   subgraph main [Main process]
@@ -337,4 +347,46 @@ test('architecture lint: construction and wiring edges are flagged for removal',
   assert.ok(issues.some((issue) => issue.includes('"constructs"') && issue.includes('wiring')), issues.join('\n'));
   const clean = checkMermaid('flowchart LR\n  R[route]:::changed -->|getRecipe| V[RecipeService]:::added\n  V -->|get| C[RecipeCache]:::added', 'architecture');
   assert.ok(!clean.issues.some((issue) => issue.includes('wiring')), clean.issues.join('\n'));
+});
+
+// lib/diagram-direction.ts: an architecture diagram too wide for the code column is drawn top to bottom inline.
+void test('a diagram too wide for its column prefers top to bottom, when that reads better', () => {
+  const column = REVIEW_COLUMN_WIDTH;
+  // An eight-node chain: 1400px wide scales its 14px labels to 6.4px in a 640px column.
+  const wide = { width: 1400, height: 120 };
+  assert.ok(effectiveLabelPx(wide.width, column) < READABLE_LABEL_PX);
+  assert.equal(preferredDirection(wide, column), 'TB', 'worth trying top to bottom');
+  assert.equal(preferredDirection(wide, column, { width: 260, height: 900 }), 'TB', 'top to bottom fits at full size');
+  // Fits already: 700px in 640px keeps labels at 12.8px.
+  assert.equal(preferredDirection({ width: 700, height: 300 }, column), 'original');
+  assert.equal(preferredDirection({ width: 500, height: 300 }, column), 'original');
+  assert.equal(effectiveLabelPx(500, column), BASE_LABEL_PX, 'never scaled up');
+  // Top to bottom no better: as wide (a fan-out), or too tall once fitted.
+  assert.equal(preferredDirection(wide, column, { width: 1380, height: 600 }), 'original');
+  assert.equal(preferredDirection(wide, column, { width: 300, height: 4000 }), 'original');
+  // Unmeasured: keep the original.
+  assert.equal(preferredDirection(wide, 0), 'original');
+  assert.equal(preferredDirection({ width: 0, height: 0 }, column), 'original');
+  assert.equal(columnBucket(659), 640);
+  assert.equal(columnBucket(640), 640);
+});
+
+void test('only the flowchart header turns top to bottom', () => {
+  assert.equal(topToBottomSource('flowchart LR\n  A --> B'), 'flowchart TB\n  A --> B');
+  assert.equal(topToBottomSource('flowchart RL\n  A --> B'), 'flowchart TB\n  A --> B');
+  assert.equal(topToBottomSource('graph LR\n  A --> B'), 'graph TB\n  A --> B');
+  assert.equal(topToBottomSource('%% note\n\n  graph RL;\n  A --> B'), '%% note\n\n  graph TB;\n  A --> B');
+  // Subgraph directions and labels that mention LR stay as written.
+  const nested = 'flowchart LR\n  subgraph s [LR flow]\n    direction LR\n    A[flowchart LR] --> B\n  end';
+  assert.equal(topToBottomSource(nested), nested.replace(/^flowchart LR/, 'flowchart TB'));
+  assert.equal(topToBottomSource('flowchart TB\n  A --> B'), undefined);
+  assert.equal(topToBottomSource('flowchart\n  A --> B'), undefined);
+  assert.equal(topToBottomSource('sequenceDiagram\n  A->>B: hi'), undefined);
+  assert.equal(topToBottomSource('flowchart LRX\n  A --> B'), undefined);
+});
+
+void test('a rendered SVG reports its natural size from its viewBox', () => {
+  assert.deepEqual(svgNaturalSize('<svg id="x" viewBox="0 0 1234.5 210" style="max-width: 1234px"><g/></svg>'), { width: 1234.5, height: 210 });
+  assert.deepEqual(svgNaturalSize('<svg viewBox="-8,-8,300,90"></svg>'), { width: 300, height: 90 });
+  assert.equal(svgNaturalSize('<svg width="10"><svg viewBox="0 0 5 5"/></svg>'), undefined, 'only the root counts');
 });
