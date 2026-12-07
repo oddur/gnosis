@@ -58,7 +58,10 @@ function hiddenWindow(width: number, height: number) {
 
 let mermaidWindow: BrowserWindow | undefined;
 
-async function renderMermaid(chart: string): Promise<{ light?: Image; dark?: Image; error?: string }> {
+async function renderMermaid(
+  chart: string,
+  kind: Request['kind']
+): Promise<{ light?: Image; dark?: Image; error?: string }> {
   if (!mermaidWindow || mermaidWindow.isDestroyed()) {
     mermaidWindow = hiddenWindow(PANE_WIDTH, 600);
     await mermaidWindow.loadFile(pagePath);
@@ -71,7 +74,7 @@ async function renderMermaid(chart: string): Promise<{ light?: Image; dark?: Ima
       const stage = document.getElementById('stage');
       stage.replaceChildren();
       try {
-        stage.innerHTML = await window.__renderMermaid(${JSON.stringify(chart)}, ${dark});
+        stage.innerHTML = await window.__renderMermaid(${JSON.stringify(chart)}, ${dark}, ${JSON.stringify(kind)});
       } catch (error) {
         return { error: String((error && error.message) || error) };
       }
@@ -157,7 +160,7 @@ async function handle(request: Request) {
       return await renderIllustration(request.svgIllustration);
     }
     if (!request.mermaid) return { error: 'No Mermaid source' };
-    return await renderMermaid(request.mermaid);
+    return await renderMermaid(request.mermaid, request.kind);
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }

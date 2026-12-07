@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { Effort } from '../../lib/effort';
 import type { ModelId, Provider } from '../../lib/models';
 import type { GenerateOptions, GenerationImage } from '../../lib/provider';
 import { writeGallery } from './gallery';
@@ -41,6 +42,9 @@ export interface EvalOptions {
   provider: Provider;
   model: ModelId;
   outDir: string;
+  /** Passed to the pipeline: the reasoning effort, and diagram calls at a time. */
+  effort?: Effort;
+  concurrency?: number;
   /** Judge calls at a time. */
   judgeConcurrency?: number;
   log?: (line: string) => void;
@@ -117,11 +121,12 @@ async function runScenario(options: EvalOptions, scenario: Scenario, run: number
     judge: judgeCalls.counts.calls,
     approxTokens: pipelineCalls.counts.approxTokens + judgeCalls.counts.approxTokens,
   });
-  const input = pipelineInput(scenario, options.provider, options.model);
+  const input = pipelineInput(scenario, options.provider, options.model, options.effort);
   let result;
   try {
     result = await options.pipeline.run(input, {
       generate: pipelineCalls.generate,
+      ...(options.concurrency ? { concurrency: options.concurrency } : {}),
       render: (diagram, signal) => options.renderer.render(diagram, signal),
       log: (message) => options.log?.(`  [${scenario.id}] ${message}`),
     });
@@ -179,7 +184,20 @@ async function runScenario(options: EvalOptions, scenario: Scenario, run: number
       judges.set(diagram, { error: error instanceof Error ? error.message : String(error) });
     }
   });
-  return scenarioRecord({ scenario, run, result, hunks: input.hunks, renders, judges, calls: calls() });
+  const reported = result.reportedCalls;
+  return scenarioRecord({
+    scenario,
+    run,
+    result,
+    hunks: input.hunks,
+    renders,
+    judges,
+    calls: {
+      ...calls(),
+      ...(reported?.calls !== undefined ? { pipelineReported: reported.calls } : {}),
+      ...(reported?.tokens !== undefined ? { pipelineReportedTokens: reported.tokens } : {}),
+    },
+  });
 }
 
 /** The whole eval: every run of every scenario, the summary, summary.json and the gallery. */

@@ -314,7 +314,6 @@ export function checkEvidence(intent: EvalDiagramIntent | undefined, hunks: Diff
   return {
     total: evidence.length,
     inScope: evidence.filter((item) => evidenceInSection(item, hunks)).length,
-    droppedByPipeline: intent?.evidenceDropped ?? 0,
   };
 }
 
@@ -338,7 +337,7 @@ export interface DiagramRecord {
   label?: DiagramLabel;
   coverage?: { found: string[]; missing: string[] };
   limits: { ok: boolean; problems: string[] };
-  evidence: { total: number; inScope: number; droppedByPipeline: number };
+  evidence: { total: number; inScope: number };
   render: RenderFiles;
   /** Shown and valid: Mermaid parsed and rendered in both themes, or the SVG passed its checks. */
   valid: boolean;
@@ -368,7 +367,17 @@ export interface ScenarioRecord {
   };
   caps: { ok: boolean; problems: string[] };
   diagrams: DiagramRecord[];
-  calls: { pipeline: number; judge: number; approxTokens: number };
+  /**
+   * Calls the harness counted (every pipeline call goes through its `generate`), and what the pipeline itself
+   * reported, when it does: the two should agree, and a gap means a call bypassed the injected `generate`.
+   */
+  calls: {
+    pipeline: number;
+    judge: number;
+    approxTokens: number;
+    pipelineReported?: number;
+    pipelineReportedTokens?: number;
+  };
 }
 
 /** Whether a diagram counts as valid: what the pipeline's last attempt says, and what our own render found. */
@@ -401,7 +410,7 @@ export interface RunSummary {
   svgLint: Metric;
   limits: Metric;
   caps: Metric;
-  evidence: Metric & { droppedByPipeline: number };
+  evidence: Metric;
   coverage: Metric;
   shownValid: Metric;
   judge: {
@@ -413,7 +422,14 @@ export interface RunSummary {
     kindFit: number | null;
     wrong: number;
   };
-  calls: { pipeline: number; judge: number; total: number; approxTokens: number };
+  calls: {
+    pipeline: number;
+    judge: number;
+    total: number;
+    approxTokens: number;
+    /** The pipeline's own count, summed over the scenarios that report one; null when none does. */
+    pipelineReported: number | null;
+  };
 }
 
 const mean = (values: number[]) =>
@@ -488,7 +504,6 @@ export function summarize(records: readonly ScenarioRecord[], run = 1): RunSumma
         diagrams.reduce((sum, record) => sum + record.evidence.inScope, 0),
         diagrams.reduce((sum, record) => sum + record.evidence.total, 0)
       ),
-      droppedByPipeline: diagrams.reduce((sum, record) => sum + record.evidence.droppedByPipeline, 0),
     },
     coverage: metric(
       covered.reduce((sum, coverage) => sum + coverage.found.length, 0),
@@ -509,6 +524,9 @@ export function summarize(records: readonly ScenarioRecord[], run = 1): RunSumma
       judge: judgeCalls,
       total: pipelineCalls + judgeCalls,
       approxTokens: records.reduce((sum, record) => sum + record.calls.approxTokens, 0),
+      pipelineReported: records.some((record) => record.calls.pipelineReported !== undefined)
+        ? records.reduce((sum, record) => sum + (record.calls.pipelineReported ?? 0), 0)
+        : null,
     },
   };
 }
@@ -618,9 +636,9 @@ export function formatSummary(summary: RunSummary, criteria: readonly BarCriteri
     `  "None"        scenarios ${percent(summary.noneScenarios)}, places ${percent(summary.nonePlaces)}`,
     `  Diagrams      ${summary.planned} planned, ${summary.shown} shown; drop ${percent(summary.dropRate)}, repair ${percent(summary.repairRate)}`,
     `  Checks        Mermaid parse ${percent(summary.mermaidParse)}, SVG lint ${percent(summary.svgLint)}, limits ${percent(summary.limits)}, caps ${percent(summary.caps)}`,
-    `  Grounding     evidence in scope ${percent(summary.evidence)} (${summary.evidence.droppedByPipeline} dropped by the pipeline), must-include ${percent(summary.coverage)}`,
+    `  Grounding     evidence in scope ${percent(summary.evidence)} (what the pipeline dropped is not reported), must-include ${percent(summary.coverage)}`,
     `  Judge         accuracy ${fixed(summary.judge.accuracy)}, clarity ${fixed(summary.judge.clarity)}, mental model ${fixed(summary.judge.mentalModel)}, kind ${fixed(summary.judge.kindFit)}, wrong ${summary.judge.wrong} (${summary.judge.judged} judged${summary.judge.errors ? `, ${summary.judge.errors} failed` : ''})`,
-    `  Calls         ${summary.calls.total} (${summary.calls.pipeline} pipeline, ${summary.calls.judge} judge), ~${Math.round(summary.calls.approxTokens / 1000)}k tokens`,
+    `  Calls         ${summary.calls.total} (${summary.calls.pipeline} pipeline, ${summary.calls.judge} judge), ~${Math.round(summary.calls.approxTokens / 1000)}k tokens${summary.calls.pipelineReported === null ? '' : `; the pipeline reports ${summary.calls.pipelineReported}`}`,
     `  Bar           ${criteria.map((criterion) => `${criterion.pass === null ? '?' : criterion.pass ? 'PASS' : 'FAIL'} ${criterion.id}`).join(', ')}`,
   ];
   return lines.join('\n');

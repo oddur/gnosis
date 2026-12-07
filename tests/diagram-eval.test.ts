@@ -257,20 +257,20 @@ void test('the judge prompt asks for the rubric, and its verdict is checked', ()
   );
 });
 
-void test('the adapter reads the pipeline output: ready diagrams are shown, failed and missing ones dropped, history kept', () => {
+void test('the adapter reads the confirmed pipeline output: shown in diagrams, drops only in dropped, history and calls kept', () => {
   const result = fromPipelineOutput({
     overview: {
       intents: [
         {
           id: 'o-arch',
           kind: 'architecture',
+          title: 'Where the cache sits',
           question: 'q',
           takeaway: 't',
           focus: ['A'],
           evidence: [{ filePath: 'a.ts', startLine: 3 }],
-          evidenceDropped: 1,
         },
-        { id: 'o-seq', kind: 'sequence', question: 'q2', takeaway: 't2', focus: [], evidence: [] },
+        { id: 'o-seq', kind: 'sequence', title: 'Who waits', question: 'q2', takeaway: 't2', focus: [], evidence: [] },
       ],
       diagrams: [
         {
@@ -286,13 +286,14 @@ void test('the adapter reads the pipeline output: ready diagrams are shown, fail
     },
     sections: [
       {
-        id: 't1',
+        id: 'slide-1',
         title: 'Flow',
         files: ['a.ts'],
         intents: [
           {
-            id: 't1-ill',
+            id: 's1-ill',
             kind: 'illustration',
+            title: 'The race',
             question: 'q',
             takeaway: 't',
             focus: [],
@@ -300,7 +301,7 @@ void test('the adapter reads the pipeline output: ready diagrams are shown, fail
             evidence: [],
           },
         ],
-        diagrams: [{ id: 't1-ill', kind: 'illustration', title: 'Race', status: 'failed' }],
+        diagrams: [],
       },
     ],
     history: [
@@ -314,30 +315,79 @@ void test('the adapter reads the pipeline output: ready diagrams are shown, fail
         review: { verdict: 'ok', findings: [] },
       },
       {
-        diagramId: 't1-ill',
+        diagramId: 's1-ill',
         stage: 'generate',
         svgLintPassed: true,
         issues: [],
-        review: { verdict: 'reject', findings: ['wrong order'] },
+        review: { verdict: 'fix', findings: ['wrong order'] },
+      },
+      {
+        diagramId: 's1-ill',
+        stage: 'repair',
+        svgLintPassed: true,
+        issues: [],
+        review: { verdict: 'reject', findings: ['still wrong'] },
       },
     ],
-    dropped: [{ diagramId: 't1-ill', reason: 'the reviewer rejected it' }],
+    dropped: [
+      {
+        diagramId: 's1-ill',
+        reason: 'the reviewer rejected it',
+        diagram: { id: 's1-ill', kind: 'illustration', title: 'Race (last try)' },
+      },
+      { diagramId: 'o-seq', reason: 'Mermaid did not parse after one fix' },
+    ],
+    plan: { topics: [] },
+    calls: { calls: 7, tokens: 12000 },
   });
   const [overview, section] = result.places;
-  assert.equal(overview.intents[0].evidenceDropped, 1);
+  assert.equal(overview.intents[1].title, 'Who waits');
   assert.deepEqual(
-    overview.diagrams.map((diagram) => [diagram.intentId, diagram.status, diagram.attempts.length]),
+    overview.diagrams.map((diagram) => [diagram.intentId, diagram.status, diagram.attempts.length, diagram.title]),
     [
-      ['o-arch', 'shown', 2],
-      ['o-seq', 'dropped', 0],
+      ['o-arch', 'shown', 2, 'Map'],
+      ['o-seq', 'dropped', 0, 'Who waits'],
     ]
   );
+  assert.equal(overview.diagrams[1].dropReason, 'Mermaid did not parse after one fix');
   assert.equal(overview.diagrams[0].attempts[1].stage, 'fix');
   assert.deepEqual(
-    [section.key, section.files, section.diagrams[0].status, section.diagrams[0].dropReason],
-    ['t1', ['a.ts'], 'dropped', 'the reviewer rejected it']
+    [section.key, section.files, section.diagrams[0].status, section.diagrams[0].dropReason, section.diagrams[0].title],
+    ['slide-1', ['a.ts'], 'dropped', 'the reviewer rejected it', 'Race (last try)']
   );
-  assert.deepEqual(section.diagrams[0].attempts[0].review, { verdict: 'reject', findings: ['wrong order'] });
+  assert.deepEqual(
+    section.diagrams[0].attempts.map((attempt) => attempt.review?.verdict),
+    ['fix', 'reject']
+  );
+  assert.deepEqual(result.reportedCalls, { calls: 7, tokens: 12000 });
+
+  // A dropped intent still counts for kind choice; the drop is scored apart.
+  const score = scoreKindChoice(
+    groupPlaces(
+      {
+        places: [
+          {
+            place: 'overview',
+            why: 'w',
+            diagrams: [{ kind: 'architecture', mustInclude: ['A'], mustShow: ['x'], why: 'w' }],
+          },
+          {
+            place: 'topic',
+            hint: 'flow',
+            files: ['a.ts'],
+            why: 'w',
+            diagrams: [{ kind: 'illustration', mustInclude: ['B'], mustShow: ['y'], why: 'w' }],
+          },
+        ],
+      },
+      result
+    )
+  );
+  assert.deepEqual(
+    [score.tp, score.fp, score.fn],
+    [2, 1, 0],
+    'the dropped illustration is a hit; the dropped sequence a stray'
+  );
 });
 
 // A 1×1 PNG: the canned renderer's picture for every diagram.
@@ -393,6 +443,7 @@ void test('the stub pipeline runs end to end into a passing summary and a galler
     assert.equal(run.summary.limits.rate, 1);
     assert.ok(run.passed, run.bar.map((criterion) => `${criterion.id}=${criterion.pass}`).join(', '));
     assert.equal(report.streak, 1);
+    assert.equal(run.summary.calls.pipelineReported, 0, "the pipeline's own count is kept beside the harness's");
 
     const summary = JSON.parse(fs.readFileSync(path.join(outDir, 'summary.json'), 'utf8')) as {
       runs: Array<{ summary: { planned: number } }>;
@@ -420,31 +471,39 @@ void test('a pipeline that draws for a "none" scenario and drops a diagram fails
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diagram-eval-test-'));
   try {
     const pipeline = createStubPipeline(scenarios, {
-      tweak(id, result) {
+      tweak(id, output) {
         if (id === 'docs-config-only') {
-          result.places[0].intents.push(intent('stray', 'architecture'));
-          result.places[0].diagrams.push({
-            intentId: 'stray',
+          output.overview.intents.push({
+            id: 'stray',
+            kind: 'architecture',
+            title: 'Config map',
+            question: 'q',
+            takeaway: 't',
+            focus: [],
+            evidence: [],
+          });
+          output.overview.diagrams.push({
+            id: 'stray',
             kind: 'architecture',
             title: 'Config map',
             question: 'q',
             takeaway: 't',
             mermaid: 'flowchart LR\n  A[Config] --> B[Server]',
-            status: 'shown',
-            attempts: [],
+            status: 'ready',
           });
         } else {
-          const dropped = result.places[1].diagrams[0];
-          dropped.status = 'dropped';
-          dropped.dropReason = 'the reviewer rejected it';
-          dropped.attempts.push({
+          // The topic's sequence was rejected after a repair: it leaves `diagrams` and appears only in `dropped`.
+          const [diagram] = output.sections[0].diagrams.splice(0, 1);
+          output.history.push({
+            diagramId: diagram.id,
             stage: 'repair',
             mermaidParsed: true,
             issues: [],
             review: { verdict: 'reject', findings: ['the miss path is missing'] },
           });
+          output.dropped.push({ diagramId: diagram.id, reason: 'the reviewer rejected it', diagram });
         }
-        return result;
+        return output;
       },
     });
     const report = await runDiagramEval({

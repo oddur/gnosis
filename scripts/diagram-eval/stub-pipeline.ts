@@ -1,13 +1,6 @@
 import type { IndexedHunk } from '../../lib/diff-parse';
 import type { SvgIllustration } from '../../lib/svg-illustration';
-import type {
-  EvalDiagram,
-  EvalDiagramIntent,
-  EvalGenerate,
-  EvalPipeline,
-  EvalPipelineResult,
-  EvalPlace,
-} from './pipeline-adapter';
+import { fromPipelineOutput, type EvalGenerate, type EvalPipeline } from './pipeline-adapter';
 import type { DiagramLabel, Scenario } from './scenarios';
 
 /**
@@ -72,38 +65,76 @@ export function stubIllustration(title: string, label: Pick<DiagramLabel, 'mustI
   };
 }
 
-export interface StubOptions {
-  /** Changes a scenario's canned result before it is returned, to simulate a pipeline's mistakes. */
-  tweak?: (scenarioId: string, result: EvalPipelineResult) => EvalPipelineResult;
+/** The pipeline's raw output, in the shape lib/diagram-pipeline.ts returns (pipeline-adapter.ts). */
+export interface StubOutput {
+  overview: { intents: Array<Record<string, unknown>>; diagrams: Array<Record<string, unknown>> };
+  sections: Array<{
+    id: string;
+    title: string;
+    files: string[];
+    intents: Array<Record<string, unknown>>;
+    diagrams: Array<Record<string, unknown>>;
+  }>;
+  history: Array<Record<string, unknown>>;
+  dropped: Array<Record<string, unknown>>;
+  plan: unknown;
+  calls: { calls: number; tokens: number };
 }
 
+export interface StubOptions {
+  /** Changes a scenario's raw output before the adapter reads it, to simulate a pipeline's mistakes. */
+  tweak?: (scenarioId: string, output: StubOutput) => StubOutput;
+}
+
+/**
+ * Emits the real pipeline's output shape, so the adapter's mapping runs on every stub result: shown diagrams in their
+ * place's `diagrams`, a diagram the reviewer could not see (its render failed) only in `dropped`, sections `slide-N`.
+ */
 export function createStubPipeline(scenarios: readonly Scenario[], options: StubOptions = {}): EvalPipeline {
   return {
     name: 'stub (canned diagrams from the labels)',
     async run(input, deps) {
       const scenario = scenarios.find((item) => item.id === input.scenarioId);
       if (!scenario) throw new Error(`No scenario ${input.scenarioId}`);
-      const places: EvalPlace[] = [];
-      for (const [index, label] of scenario.places.entries()) {
-        const key = label.place === 'overview' ? 'overview' : `t${index}`;
+      const output: StubOutput = {
+        overview: { intents: [], diagrams: [] },
+        sections: [],
+        history: [],
+        dropped: [],
+        plan: { stub: true },
+        calls: { calls: 0, tokens: 0 },
+      };
+      for (const label of scenario.places) {
+        let place: StubOutput['overview'] = output.overview;
+        let key = 'overview';
+        if (label.place === 'topic') {
+          key = `slide-${output.sections.length + 1}`;
+          const section = {
+            id: key,
+            title: label.hint ?? 'Topic',
+            files: label.files ?? [],
+            intents: [],
+            diagrams: [],
+          };
+          output.sections.push(section);
+          place = section;
+        }
         const evidence = firstAddedLine(input.hunks, label.files);
-        const intents: EvalDiagramIntent[] = [];
-        const diagrams: EvalDiagram[] = [];
         for (const diagramLabel of label.diagrams === 'none' ? [] : label.diagrams) {
           const id = `${key}-${diagramLabel.kind}`;
           const title = `${diagramLabel.kind} of ${label.hint ?? 'the change'}`;
-          intents.push({
+          place.intents.push({
             id,
             kind: diagramLabel.kind,
+            title,
             question: diagramLabel.mustShow[0],
             takeaway: diagramLabel.why,
             focus: diagramLabel.mustInclude,
             ...(diagramLabel.kind === 'illustration' ? { needs: ['concrete-state'] } : {}),
             evidence: evidence ? [evidence] : [],
-            evidenceDropped: 0,
           });
-          const diagram: EvalDiagram = {
-            intentId: id,
+          const diagram = {
+            id,
             kind: diagramLabel.kind,
             title,
             question: diagramLabel.mustShow[0],
@@ -111,33 +142,26 @@ export function createStubPipeline(scenarios: readonly Scenario[], options: Stub
             ...(diagramLabel.kind === 'illustration'
               ? { svgIllustration: stubIllustration(title, diagramLabel) }
               : { mermaid: stubMermaid(diagramLabel) }),
-            status: 'shown',
-            attempts: [],
+            status: 'ready',
           };
           // The reviewer's render, as the real pipeline asks for one.
           const render = await deps.render(diagram, deps.signal);
-          diagram.attempts.push({
+          output.history.push({
+            diagramId: id,
             stage: 'generate',
-            ...(diagram.kind === 'illustration'
+            ...(diagramLabel.kind === 'illustration'
               ? { svgLintPassed: !render.error && !render.lintIssues?.length }
               : { mermaidParsed: !render.error }),
             withinLimits: true,
             issues: render.error ? [render.error] : [],
-            review: { verdict: render.error ? 'reject' : 'ok', findings: [] },
+            ...(render.error ? {} : { review: { verdict: 'ok', findings: [] } }),
           });
-          if (render.error) Object.assign(diagram, { status: 'dropped', dropReason: render.error });
-          diagrams.push(diagram);
+          if (render.error)
+            output.dropped.push({ diagramId: id, reason: render.error, diagram: { ...diagram, status: 'failed' } });
+          else place.diagrams.push(diagram);
         }
-        places.push({
-          key,
-          title: label.place === 'overview' ? 'Overview' : (label.hint ?? key),
-          files: label.files ?? [],
-          intents,
-          diagrams,
-        });
       }
-      const result = { places };
-      return options.tweak ? options.tweak(scenario.id, result) : result;
+      return fromPipelineOutput(options.tweak ? options.tweak(scenario.id, output) : output);
     },
   };
 }

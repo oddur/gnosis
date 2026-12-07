@@ -53,7 +53,7 @@ function metricsTable(runs: readonly EvalRun[]): string {
     ['SVG lint pass rate', (s) => percent(s.svgLint)],
     ['Limits respected', (s) => percent(s.limits)],
     ['Caps respected (scenarios)', (s) => percent(s.caps)],
-    ['Evidence in scope', (s) => `${percent(s.evidence)}, ${s.evidence.droppedByPipeline} dropped by the pipeline`],
+    ['Evidence in scope', (s) => `${percent(s.evidence)} of what was kept; drops unknown`],
     ['Must-include coverage', (s) => percent(s.coverage)],
     [
       'Judge accuracy / clarity / model / kind',
@@ -63,7 +63,7 @@ function metricsTable(runs: readonly EvalRun[]): string {
     [
       'Calls (pipeline + judge)',
       (s) =>
-        `${s.calls.total} (${s.calls.pipeline} + ${s.calls.judge}), ~${Math.round(s.calls.approxTokens / 1000)}k tokens`,
+        `${s.calls.total} (${s.calls.pipeline} + ${s.calls.judge}), ~${Math.round(s.calls.approxTokens / 1000)}k tokens${s.calls.pipelineReported === null ? '' : `; pipeline reports ${s.calls.pipelineReported}`}`,
     ],
   ];
   return `<table class="metrics"><thead><tr><th>Measure</th>${runs.map((run) => `<th>Run ${run.summary.run}</th>`).join('')}</tr></thead><tbody>${rows
@@ -109,7 +109,10 @@ function plannedList(record: ScenarioRecord): string {
         `<li><span class="place-name">${escape(place.key === 'overview' ? 'Overview' : place.title || place.key)}</span> <span class="muted small">→ ${escape(place.group)}</span>${
           place.intents.length
             ? place.intents
-                .map((intent) => ` ${chip(intent.kind, 'info')} <span class="small">${escape(intent.question)}</span>`)
+                .map(
+                  (intent) =>
+                    ` ${chip(intent.kind, 'info')} ${intent.title ? `<strong class="small">${escape(intent.title)}</strong> ` : ''}<span class="small">${escape(intent.question)}</span>`
+                )
                 .join('')
             : ` ${chip('no diagram', 'quiet')}`
         }</li>`

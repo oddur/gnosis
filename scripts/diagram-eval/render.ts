@@ -44,7 +44,8 @@ export async function startElectronRenderer(root = path.resolve(__dirname, '../.
   });
   await build({
     stdin: {
-      contents: `import { ${MERMAID_RENDERER.exportName} as render } from './${MERMAID_RENDERER.module}';\nwindow.__renderMermaid = render;`,
+      // A namespace import, so a missing export is undefined instead of a build error before the pipeline lands.
+      contents: `import * as renderers from './${MERMAID_RENDERER.module}';\nconst render = renderers.${MERMAID_RENDERER.exportName} ?? renderers.${MERMAID_RENDERER.fallbackExportName};\nwindow.__renderMermaid = (chart, dark, kind) => render(chart, dark, kind);`,
       resolveDir: root,
       loader: 'ts',
     },

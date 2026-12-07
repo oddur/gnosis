@@ -3,6 +3,7 @@ import path from 'node:path';
 import { buildPlannerContext } from '../../lib/context-builder';
 import { buildIndexedHunks, formatHunkIndexForPrompt, type IndexedHunk } from '../../lib/diff-parse';
 import { explanationPublicApi } from '../../lib/explanation-outlines';
+import type { Effort } from '../../lib/effort';
 import type { ModelId, Provider } from '../../lib/models';
 import type { GenerateOptions, GenerationImage } from '../../lib/provider';
 import type { SvgIllustration } from '../../lib/svg-illustration';
@@ -14,42 +15,51 @@ import { isDiagramKind, type DiagramKind, type Scenario } from './scenarios';
  * file turns a scenario into the pipeline's input and the pipeline's output into an EvalPipelineResult. When the
  * pipeline's interface changes, only this file changes.
  *
- * Assumed interface (design §3–§4; documented in docs/diagrams.md on the pipeline's branch):
+ * The pipeline's interface (confirmed with the pipeline's author; docs/diagrams.md documents it):
  *
- *   generateExplanationDiagrams(input, deps): Promise<output>
- *     input:  { title, description, hunks, hunkIndex, plannerContext, provider, model }
+ *   generateExplanationDiagrams(input, deps) from lib/diagram-pipeline.ts
+ *     input:  { title, description, hunks, hunkIndex, plannerContext, provider, model, effort?, files? }
  *     deps:   { generate(options: GenerateOptions): Promise<string>,       // every model call, injectable
- *               renderDiagram(diagram, signal?): Promise<{ images }>,       // PNGs for the reviewer, light and dark
- *               signal?, onEvent?(event) }
+ *               renderDiagram(diagram, signal?): Promise<{ images }>,       // PNGs for the reviewer; a throw counts
+ *                                                                           // as a failed parse or lint
+ *               signal?, onEvent?(event), concurrency? }
  *     output: { overview: { intents: DiagramIntent[], diagrams: ExplanationDiagram[] },
- *               sections: [{ id, title, files, intents, diagrams }],
- *               history?: [{ diagramId, stage: 'generate'|'fix'|'repair', valid, issues[], mermaidParsed?,
- *                            svgLintPassed?, withinLimits?, review?: { verdict, findings[] } }],
- *               dropped?: [{ diagramId, reason }] }
+ *               sections: [{ id: 'slide-N', title, files, intents, diagrams }],   // in plan order
+ *               history: [{ diagramId, stage: 'generate'|'fix'|'repair', mermaidParsed? | svgLintPassed?,
+ *                           withinLimits?, issues[], review?: { verdict: 'ok'|'fix'|'reject', findings[] } }],
+ *               dropped: [{ diagramId, reason, ... }],   // a diagram that was not shown is only here
+ *               plan, calls }
  *
- * `ExplanationDiagram` is design §4's (status 'ready' | 'failed'); `DiagramIntent` is design §3's, plus an optional
- * `evidenceDropped` count. Fields the pipeline does not report are read as unknown, never as a pass.
+ * `DiagramIntent` is design §3's plus a `title`; `ExplanationDiagram` is design §4's. The pipeline does not report how
+ * much evidence it dropped, so that stays unknown. The scenarios carry diffs only, so `files` (file contents) is not
+ * passed. Fields the pipeline does not report are read as unknown, never as a pass.
  */
 
-/** Where the pipeline module may live, tried in order. The first that exports generateExplanationDiagrams wins. */
-export const PIPELINE_MODULES = ['lib/diagram-pipeline.ts', 'lib/explanation-diagrams.ts', 'lib/diagrams/pipeline.ts'];
+/** Where the pipeline module lives. */
+export const PIPELINE_MODULES = ['lib/diagram-pipeline.ts'];
 
 /**
- * The app's Mermaid renderer, bundled into the offscreen render page: `render(chart, dark)` resolves to SVG markup. The
- * page carries the app's tokens (src/tokens.css) and toggles `.dark` on <html>, as the app does.
+ * The app's diagram renderer, bundled into the offscreen render page: `renderDiagramMermaid(chart, dark, kind)` applies
+ * the app's tokens, the role classDefs and the themed bands, and resolves to SVG markup. Before the pipeline lands it is
+ * missing, and the page falls back to the plain `fallbackExportName` (only `--stub` gets that far). The page carries
+ * src/tokens.css and toggles `.dark` on <html>, as the app does.
  */
-export const MERMAID_RENDERER = { module: 'lib/mermaid.ts', exportName: 'renderMermaid' };
+export const MERMAID_RENDERER = {
+  module: 'lib/mermaid.ts',
+  exportName: 'renderDiagramMermaid',
+  fallbackExportName: 'renderMermaid',
+};
 
 export interface EvalDiagramIntent {
   id: string;
   kind: DiagramKind;
+  /** The diagram's planned title. */
+  title?: string;
   question: string;
   takeaway: string;
   focus: string[];
   needs?: string[];
   evidence: Array<{ filePath: string; startLine: number }>;
-  /** Evidence the pipeline dropped as out of the section's scope; undefined when it does not say. */
-  evidenceDropped?: number;
 }
 
 /** One generation, automatic fix or reviewer repair of a diagram, with its checks. */
@@ -90,6 +100,8 @@ export interface EvalPlace {
 
 export interface EvalPipelineResult {
   places: EvalPlace[];
+  /** What the pipeline itself counted, when it says: its model calls and tokens. */
+  reportedCalls?: { calls?: number; tokens?: number };
 }
 
 export interface EvalPipelineInput {
@@ -102,6 +114,7 @@ export interface EvalPipelineInput {
   plannerContext: string;
   provider: Provider;
   model: ModelId;
+  effort?: Effort;
 }
 
 export interface EvalRender {
@@ -120,6 +133,8 @@ export type RenderableDiagram = Pick<EvalDiagram, 'kind' | 'mermaid' | 'svgIllus
 
 export interface EvalPipelineDeps {
   generate: EvalGenerate;
+  /** Diagram calls at a time; the pipeline's default when unset. */
+  concurrency?: number;
   render: (diagram: RenderableDiagram, signal?: AbortSignal) => Promise<EvalRender>;
   signal?: AbortSignal;
   log?: (message: string) => void;
@@ -131,7 +146,12 @@ export interface EvalPipeline {
 }
 
 /** The pipeline's input for a scenario, as src/main.ts builds it without file contents: the hunks and the PR's metadata. */
-export function pipelineInput(scenario: Scenario, provider: Provider, model: ModelId): EvalPipelineInput {
+export function pipelineInput(
+  scenario: Scenario,
+  provider: Provider,
+  model: ModelId,
+  effort?: Effort
+): EvalPipelineInput {
   const hunks = buildIndexedHunks(scenario.diff, {}, {});
   const files = new Map<string, ChangedFile>();
   for (const hunk of hunks) {
@@ -163,6 +183,7 @@ export function pipelineInput(scenario: Scenario, provider: Provider, model: Mod
     plannerContext: buildPlannerContext(prData, [...files.values()], hunkIndex, '', null, hunks, [], publicApi),
     provider,
     model,
+    ...(effort ? { effort } : {}),
   };
 }
 
@@ -180,6 +201,7 @@ function readIntent(raw: unknown): EvalDiagramIntent | undefined {
   return {
     id: text(raw.id),
     kind: raw.kind,
+    ...(text(raw.title) ? { title: text(raw.title) } : {}),
     question: text(raw.question),
     takeaway: text(raw.takeaway),
     focus: strings(raw.focus),
@@ -189,7 +211,6 @@ function readIntent(raw: unknown): EvalDiagramIntent | undefined {
         ? [{ filePath: item.filePath, startLine: item.startLine as number }]
         : []
     ),
-    ...(typeof raw.evidenceDropped === 'number' ? { evidenceDropped: raw.evidenceDropped } : {}),
   };
 }
 
@@ -208,14 +229,38 @@ function readAttempt(raw: Loose): EvalAttempt {
   };
 }
 
-/** The pipeline's output as the harness reads it. Exported for the tests; tolerant of missing optional fields. */
+const svgOf = (value: unknown) => (record(value) ? (value as unknown as SvgIllustration) : undefined);
+
+/** A count from the pipeline's `calls`: a number, or an object with calls (or count) and tokens. */
+function readCalls(value: unknown): EvalPipelineResult['reportedCalls'] {
+  if (typeof value === 'number') return { calls: value };
+  if (!record(value)) return undefined;
+  const number = (...keys: string[]) =>
+    keys.map((key) => value[key]).find((item): item is number => typeof item === 'number');
+  const calls = number('calls', 'count', 'total');
+  const tokens = number('tokens', 'approxTokens', 'totalTokens');
+  if (calls === undefined && tokens === undefined) return undefined;
+  return { ...(calls !== undefined ? { calls } : {}), ...(tokens !== undefined ? { tokens } : {}) };
+}
+
+/**
+ * The pipeline's output as the harness reads it. Exported for the tests; tolerant of missing optional fields.
+ *
+ * A shown diagram is in its place's `diagrams`. A diagram that was not shown is only in `dropped`: it is placed by its
+ * intent, keeps its last candidate when the entry carries one, and keeps its reason. Kind choice scores intents, so a
+ * dropped diagram still counts for the plan; the drop is scored apart.
+ */
 export function fromPipelineOutput(raw: unknown): EvalPipelineResult {
   if (!record(raw)) throw new Error('The diagram pipeline returned no result');
   const history = list(raw.history).filter(record);
+  const attempts = (id: string) => history.filter((entry) => text(entry.diagramId) === id).map(readAttempt);
   const dropped = new Map(
     list(raw.dropped)
       .filter(record)
-      .map((item) => [text(item.diagramId), text(item.reason)] as const)
+      .map((item) => {
+        const candidate = record(item.diagram) ? item.diagram : item;
+        return [text(item.diagramId) || text(candidate.id), { reason: text(item.reason), candidate }] as const;
+      })
   );
   const place = (key: string, title: string, files: string[], value: unknown): EvalPlace => {
     const source = record(value) ? value : {};
@@ -224,47 +269,55 @@ export function fromPipelineOutput(raw: unknown): EvalPipelineResult {
       if (!record(item) || !isDiagramKind(item.kind)) return [];
       const id = text(item.id);
       const intent = intents.find((candidate) => candidate.id === id);
-      const svg = record(item.svgIllustration) ? (item.svgIllustration as unknown as SvgIllustration) : undefined;
-      const shown = item.status === 'ready' && !dropped.has(id);
+      const svg = svgOf(item.svgIllustration);
+      // `diagrams` holds the shown ones; a failed status or an entry in `dropped` still means not shown.
+      const shown = item.status !== 'failed' && !dropped.has(id);
       return [
         {
           intentId: id,
           kind: item.kind,
-          title: text(item.title),
+          title: text(item.title) || intent?.title || '',
           question: text(item.question) || intent?.question || '',
           takeaway: text(item.takeaway) || intent?.takeaway || '',
           ...(typeof item.mermaid === 'string' ? { mermaid: item.mermaid } : {}),
           ...(svg ? { svgIllustration: svg } : {}),
           status: shown ? 'shown' : 'dropped',
-          ...(!shown ? { dropReason: dropped.get(id) || text(item.error) || 'failed' } : {}),
-          attempts: history.filter((entry) => text(entry.diagramId) === id).map(readAttempt),
+          ...(!shown ? { dropReason: dropped.get(id)?.reason || text(item.error) || 'failed' } : {}),
+          attempts: attempts(id),
         },
       ];
     });
-    // An intent that never produced a diagram object was dropped before generation finished.
-    for (const intent of intents)
-      if (!diagrams.some((diagram) => diagram.intentId === intent.id))
-        diagrams.push({
-          intentId: intent.id,
-          kind: intent.kind,
-          title: '',
-          question: intent.question,
-          takeaway: intent.takeaway,
-          status: 'dropped',
-          dropReason: dropped.get(intent.id) || 'no diagram returned',
-          attempts: history.filter((entry) => text(entry.diagramId) === intent.id).map(readAttempt),
-        });
+    for (const intent of intents) {
+      if (diagrams.some((diagram) => diagram.intentId === intent.id)) continue;
+      const drop = dropped.get(intent.id);
+      const candidate: Record<string, unknown> = drop?.candidate ?? {};
+      const svg = svgOf(candidate.svgIllustration);
+      diagrams.push({
+        intentId: intent.id,
+        kind: intent.kind,
+        title: text(candidate.title) || intent.title || '',
+        question: intent.question,
+        takeaway: intent.takeaway,
+        ...(typeof candidate.mermaid === 'string' ? { mermaid: candidate.mermaid } : {}),
+        ...(svg ? { svgIllustration: svg } : {}),
+        status: 'dropped',
+        dropReason: drop?.reason || 'no diagram returned',
+        attempts: attempts(intent.id),
+      });
+    }
     return { key, title, files, intents, diagrams };
   };
+  const reportedCalls = readCalls(raw.calls);
   return {
     places: [
       place('overview', 'Overview', [], raw.overview),
       ...list(raw.sections)
         .filter(record)
         .map((section, index) =>
-          place(text(section.id) || `section-${index + 1}`, text(section.title), strings(section.files), section)
+          place(text(section.id) || `slide-${index + 1}`, text(section.title), strings(section.files), section)
         ),
     ],
+    ...(reportedCalls ? { reportedCalls } : {}),
   };
 }
 
@@ -293,6 +346,7 @@ export async function loadPipeline(root = path.resolve(__dirname, '../..')): Pro
             plannerContext: input.plannerContext,
             provider: input.provider,
             model: input.model,
+            ...(input.effort ? { effort: input.effort } : {}),
           },
           {
             generate: deps.generate,
@@ -304,6 +358,7 @@ export async function loadPipeline(root = path.resolve(__dirname, '../..')): Pro
               return { images: images.filter((image): image is GenerationImage => !!image) };
             },
             signal: deps.signal,
+            ...(deps.concurrency ? { concurrency: deps.concurrency } : {}),
             onEvent: (event: unknown) => deps.log?.(typeof event === 'string' ? event : JSON.stringify(event)),
           }
         );

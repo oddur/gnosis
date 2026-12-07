@@ -1,5 +1,6 @@
 import path from 'node:path';
 import readline from 'node:readline/promises';
+import type { Effort } from '../lib/effort';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider } from '../lib/models';
 import { getProvider } from '../lib/provider';
 import { loadPipeline } from './diagram-eval/pipeline-adapter';
@@ -15,7 +16,8 @@ import { createStubPipeline, stubJudge } from './diagram-eval/stub-pipeline';
  *                                          .impeccable/diagram-eval/<timestamp>/ (index.html, summary.json, PNGs).
  *                                          It makes real model calls (about 150 a run), so it asks first.
  * npm run eval:diagrams-v2 -- --yes        Runs without asking. Without a terminal and without --yes it calls nothing.
- * Options: --provider claude|codex, --model <id>, --only <id>[,<id>], --runs N, --stub (canned diagrams, no model calls).
+ * Options: --provider claude|codex, --model <id>, --effort <level>, --concurrency N (diagram calls at a time),
+ *          --only <id>[,<id>], --runs N, --stub (canned diagrams, no model calls).
  * See docs/diagram-evals.md.
  */
 const args = process.argv.slice(2);
@@ -48,6 +50,10 @@ async function main() {
   if (providerName !== 'claude' && providerName !== 'codex') throw new Error('--provider must be claude or codex');
   const provider: Provider = providerName;
   const model = (option('--model') ?? (provider === 'codex' ? DEFAULT_CODEX_MODEL : DEFAULT_CLAUDE_MODEL)) as ModelId;
+  const effort = option('--effort') as Effort | undefined;
+  const concurrency = option('--concurrency') ? Number(option('--concurrency')) : undefined;
+  if (concurrency !== undefined && (!Number.isInteger(concurrency) || concurrency < 1))
+    throw new Error('--concurrency must be a whole number of at least 1');
   const runs = Number(option('--runs') ?? 1);
   if (!Number.isInteger(runs) || runs < 1) throw new Error('--runs must be a whole number of at least 1');
   const only = option('--only')
@@ -83,6 +89,8 @@ async function main() {
       generate: stub ? stubJudge() : (options) => getProvider(provider).generate(options),
       provider,
       model,
+      ...(effort ? { effort } : {}),
+      ...(concurrency ? { concurrency } : {}),
       outDir,
       log: (line) => console.log(line),
     });
