@@ -257,6 +257,9 @@ import { editorPreference } from '../lib/editor-preference';
 import { createCommandApprovals, createOpenInEditor, createProgramResolver, launchCommand, readCloneHead } from './open-in-editor';
 import { disabledLanguages } from '../lib/conflict-verdict-key';
 import { createConflictCheckWorker } from './conflict-checks';
+import { createResearchRepos } from './research-repo';
+import { createResearchService } from './research-service';
+import { RESEARCH_MCP_FLAG } from './research-mcp-start';
 import { createConflictPrecompute } from './conflict-precompute';
 import { runUtilityScript } from './utility-script';
 import { createCascadePreviews } from './conflict-cascade';
@@ -1289,6 +1292,7 @@ function stopBackgroundWork() {
     },
     { name: 'local work', stop: () => localWork.dispose() },
     { name: 'conflict preparation', stop: () => { conflictPrecompute.dispose(); return cascadePreviews.dispose(); } },
+    { name: 'research runs', stop: () => research.dispose() },
     { name: 'conflict check worker', stop: () => conflictChecks.dispose() },
     { name: 'chat context worker', stop: () => chatContextWorker.dispose() },
     { name: 'Markdown preview worker', stop: () => markdownReview.dispose() },
@@ -5384,6 +5388,19 @@ async function chatPrContext({ key, ...input }: Omit<ChatContextInput, 'definiti
   console.log(`[chat] PR context: ${context.items.length} items, ${context.tokens} of ${context.budget} tokens, ${context.leftOut.length} left out, ${Math.round(performance.now() - started)} ms`);
   return context;
 }
+// Research before writing (the grounded-explanations design): clones pinned to a PR's two commits, under a 5 GB cap,
+// and the gnosis_research MCP server's channel. The server is this executable in research mode (research-mcp-start.ts).
+const researchRepos = createResearchRepos({
+  directory: () => path.join(app.getPath('userData'), 'research-objects'),
+  context: () => ({ account: cachedLogin ?? '', token: getResolvedToken() ?? '' }),
+});
+const research = createResearchService({
+  repos: researchRepos,
+  github: () => getGitHubClient(getResolvedToken() ?? ''),
+  references: (file, text, symbol) =>
+    conflictChecks.references(file, text, symbol, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
+  server: () => ({ command: process.execPath, args: app.isPackaged ? [RESEARCH_MCP_FLAG] : [app.getAppPath(), RESEARCH_MCP_FLAG] }),
+});
 // Settings › Diagnostics › Conflict resolution stats: counts only, on this computer (#445 item 2).
 const conflictStats = createConflictStatsStore(appData);
 /** The opt-in type check (#445 item 24): only a linked clone whose type check is on in Settings › Local clones. */

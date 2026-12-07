@@ -28,6 +28,26 @@ void test('isolated Claude requests disable tools, MCP discovery, and settings s
   assert.ok(!result.args.includes('--allowedTools') && !result.args.includes('must-not-load.json'));
 });
 
+void test('a research run gives Claude only the research server’s tools', async () => {
+  const research = ['--mcp-config', '/tmp/run/mcp-config.json', '--strict-mcp-config', '--tools', '', '--allowedTools', 'mcp__gnosis_research__*'];
+  const result = JSON.parse(
+    await claudeProvider.generate({
+      model: 'claude-opus-5-5',
+      thinking: false,
+      content: 'Research.',
+      systemPrompt: 'Return JSON.',
+      allowedTools: ['Bash'],
+      mcpConfigPath: 'must-not-load.json',
+      researchTools: { args: research, env: {} },
+    })
+  ) as Invocation;
+  const at = result.args.indexOf('--mcp-config');
+  assert.deepEqual(result.args.slice(at, at + research.length), research);
+  assert.equal(result.args.filter((arg) => arg === '--tools').length, 1);
+  assert.equal(result.args.filter((arg) => arg === '--allowedTools').length, 1);
+  assert.ok(!result.args.includes('must-not-load.json') && !result.args.includes('Bash'));
+});
+
 interface Invocation {
   args: string[];
   input: string;

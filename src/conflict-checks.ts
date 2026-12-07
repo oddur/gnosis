@@ -18,6 +18,7 @@ import {
   type createSyntaxEngine,
   type SyntaxDefinition,
   type SyntaxLanguage,
+  type SyntaxReference,
 } from '../lib/syntax-scope';
 import type { NoiseAnswer, NoiseRequest } from '../lib/explanation-noise';
 import { slicePr, type HunkSlices, type SliceFile, type SliceMoveFile } from '../lib/explanation-slices';
@@ -163,6 +164,8 @@ export type CheckRequest =
   | { id: number; kind?: 'check' | 'moved'; file: CheckedFile; disabled: SyntaxLanguage[] }
   /** A text's definitions, for a conflict's enclosing definition (lib/conflict-model.ts). */
   | { id: number; kind: 'definitions'; path: string; text: string; disabled: SyntaxLanguage[] }
+  /** The references to a name in a text, for research's `references` tool (src/research-tools.ts). */
+  | { id: number; kind: 'references'; path: string; text: string; name: string; disabled: SyntaxLanguage[] }
   | { id: number; kind: 'noise'; files: NoiseFile[] }
   /** An explanation's file cut into slices (lib/explanation-slices.ts), or its moved-symbol candidates. */
   | { id: number; kind: 'slices'; file: SliceFile; disabled: SyntaxLanguage[] }
@@ -176,6 +179,7 @@ export type CheckResponse =
   | { id: number; proposal?: ConflictProposal }
   | { id: number; noise: (NoiseAnswer | null)[] }
   | { id: number; definitions?: SyntaxDefinition[] }
+  | { id: number; references?: SyntaxReference[] }
   | { id: number; slices: HunkSlices[] }
   | { id: number; prints: FilePrints | null }
   | { id: number; moves: SymbolMove[] }
@@ -194,7 +198,7 @@ const jobLabel = (request: CheckRequest) =>
     ? `${request.files.length} files' noise comparison`
     : request.kind === 'slice-moves'
       ? `${request.files.length} files' moves`
-      : request.kind === 'definitions'
+      : request.kind === 'definitions' || request.kind === 'references'
         ? request.path
         : request.file.path;
 
@@ -212,6 +216,23 @@ export async function definitionsOf(
   if (!language || disabled.includes(language) || text.length > SYNTAX_MAX_CHARACTERS) return undefined;
   try {
     return (await engine.definitions(language, text)).definitions;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A text's references to `name` (createSyntaxEngine's `references`), or undefined when it cannot be checked. */
+export async function referencesOf(
+  engine: Pick<ReturnType<typeof createSyntaxEngine>, 'references'>,
+  path: string,
+  text: string,
+  name: string,
+  disabled: readonly SyntaxLanguage[] = []
+): Promise<SyntaxReference[] | undefined> {
+  const language = syntaxLanguage(path);
+  if (!language || disabled.includes(language) || text.length > SYNTAX_MAX_CHARACTERS) return undefined;
+  try {
+    return await engine.references(language, text, name);
   } catch {
     return undefined;
   }
@@ -370,6 +391,14 @@ export function createConflictCheckWorker(
     async definitions(path: string, text: string, disabled: SyntaxLanguage[] = []) {
       const response = await run({ id: ++serial, kind: 'definitions', path, text, disabled });
       return response && 'definitions' in response ? response.definitions : undefined;
+    },
+    /**
+     * The references to `name` in a text (referencesOf), in the same worker. Undefined when the language is off or
+     * unknown, or the text did not parse.
+     */
+    async references(path: string, text: string, name: string, disabled: SyntaxLanguage[] = []) {
+      const response = await run({ id: ++serial, kind: 'references', path, text, name, disabled });
+      return response && 'references' in response ? response.references : undefined;
     },
     /** The move rule's proposal for a file (moveProposer), in the same worker, one job at a time with the checks. */
     async moved(
