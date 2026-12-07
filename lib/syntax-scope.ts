@@ -158,6 +158,11 @@ EXTRA_QUERIES.tsx = EXTRA_QUERIES.typescript;
  * never uses and which cost most of the matching time.
  */
 export function definitionPatterns(query: string): string {
+  return tagPatterns(query, 'definition');
+}
+
+/** The top-level patterns of a tag query that capture a definition, or a reference (a call, a type use, …). */
+export function tagPatterns(query: string, kind: 'definition' | 'reference'): string {
   const forms: string[] = [];
   let depth = 0,
     start = -1,
@@ -189,7 +194,8 @@ export function definitionPatterns(query: string): string {
       }
     }
   }
-  return forms.filter((form) => /@definition\./.test(form)).join('\n\n');
+  const capture = kind === 'definition' ? /@definition\./ : /@reference\./;
+  return forms.filter((form) => capture.test(form)).join('\n\n');
 }
 
 const KIND_BY_TYPE: Partial<Record<string, DefinitionKind>> = {
@@ -699,6 +705,17 @@ export function definitionQuery(language: SyntaxLanguage, tags: (name: string) =
   return [...TAG_QUERIES[language].map((name) => definitionPatterns(tags(name))), EXTRA_QUERIES[language]].join('\n\n');
 }
 
+/** The query for a language's references: the reference patterns of its tag queries, none of Gnosis's own. */
+export function referenceQuery(language: SyntaxLanguage, tags: (name: string) => string): string {
+  return TAG_QUERIES[language].map((name) => tagPatterns(tags(name), 'reference')).join('\n\n');
+}
+
+/** A reference a tag query found: the line of its `@name` node (from 1) and its kind (`call`, `class`, `type`, …). */
+export interface SyntaxReference {
+  line: number;
+  kind: string;
+}
+
 // ── Lookups ─────────────────────────────────────────────────────────────────
 
 /**
@@ -802,6 +819,8 @@ export type SyntaxCheck = Pick<DefinitionsResult, 'definitions' | 'errors' | 'er
 export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFiles) {
   let ready: Promise<void> | undefined;
   const languages = new Map<SyntaxLanguage, Promise<{ language: TreeSitter.Language; query: TreeSitter.Query }>>();
+  /** Reference queries, built on first use: a scope lookup never needs them. Null for a language without any. */
+  const referenceQueries = new Map<SyntaxLanguage, TreeSitter.Query | null>();
   let parser: TreeSitter.Parser | undefined;
   let parses = 0;
   const parse = (text: string, previous?: TreeSitter.Tree | null) => {
@@ -874,6 +893,40 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
           query: performance.now() - t2,
           ...(loading ? { load: t1 - t0 } : {}),
         };
+      } finally {
+        tree.delete();
+      }
+    },
+    /**
+     * The references to `name` in a text: tag-query captures (`@reference.*`) whose `@name` node reads exactly `name`.
+     * Comments, strings and longer names that contain it are never captured. Lines are from 1.
+     */
+    async references(id: SyntaxLanguage, text: string, name: string): Promise<SyntaxReference[]> {
+      const { language } = await load(id);
+      let query = referenceQueries.get(id);
+      // Null is cached too: a language without reference patterns.
+      if (query === undefined) {
+        const sources = new Map<string, string>();
+        for (const tagName of TAG_QUERIES[id]) sources.set(tagName, await files.tags(tagName));
+        const source = referenceQuery(id, (tagName) => sources.get(tagName) ?? '');
+        query = source.trim() ? new ts.Query(language, source) : null;
+        referenceQueries.set(id, query);
+      }
+      if (!query) return [];
+      if (!parser) throw Error('The parser did not start');
+      parser.setLanguage(language);
+      const tree = parse(text);
+      if (!tree) throw Error('The file did not parse');
+      try {
+        const found = new Map<number, SyntaxReference>();
+        for (const match of query.matches(tree.rootNode)) {
+          const named = match.captures.find((capture) => capture.name === 'name');
+          const kind = match.captures.find((capture) => capture.name.startsWith('reference.'))?.name.slice(10);
+          if (!named || !kind || named.node.text !== name) continue;
+          const line = named.node.startPosition.row + 1;
+          if (!found.has(line)) found.set(line, { line, kind });
+        }
+        return [...found.values()].sort((a, b) => a.line - b.line);
       } finally {
         tree.delete();
       }

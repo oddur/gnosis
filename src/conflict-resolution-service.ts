@@ -124,6 +124,10 @@ import {
   createStoreLocks,
   localCloneObjectDirectory,
   readSharedLayout,
+  STORE_CONFIG,
+  promisorRemoteConfig,
+  runStoreGit,
+  shallowFetchArgs,
   type SharedLayout,
 } from './conflict-object-store';
 
@@ -845,53 +849,14 @@ export function createConflictResolutionService(deps: Deps) {
     if (!repoName(repo)) throw new Error('Invalid GitHub repository.');
     return deps.remote?.(repo) ?? `https://github.com/${repo}.git`;
   };
-  /** Git with an isolated configuration. `token` adds GitHub credentials for network commands. */
-  async function runGit(
+  /** Git with an isolated configuration (runStoreGit). `token` adds GitHub credentials for network commands. */
+  function runGit(
     cwd: string,
     args: string[],
     signal: AbortSignal,
     options: { token?: string; input?: string | Buffer; allowed?: number[]; lazyFetch?: boolean } = {}
   ) {
-    // Isolate user/system Git config: no credential helper, hooks or custom merge driver can execute.
-    const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
-    const env: NodeJS.ProcessEnv = {
-      ...inherited,
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
-      GIT_TERMINAL_PROMPT: '0',
-      ...(options.lazyFetch === false ? { GIT_NO_LAZY_FETCH: '1' } : {}),
-      ...(options.token
-        ? {
-            GIT_CONFIG_COUNT: '1',
-            GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-            GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${options.token}`).toString('base64')}`,
-          }
-        : {}),
-    };
-    const result = await runConflictProcess(
-      'git',
-      [
-        '--literal-pathspecs',
-        '-c',
-        'core.longpaths=true',
-        '-c',
-        'core.hooksPath=/dev/null',
-        '-c',
-        'credential.helper=',
-        '-c',
-        'protocol.ext.allow=never',
-        '-c',
-        `protocol.file.allow=${deps.remote ? 'always' : 'never'}`,
-        ...args,
-      ],
-      { cwd, env, input: options.input, signal, timeout: 180_000 }
-    );
-    if (!(options.allowed ?? [0]).includes(result.code)) {
-      let safe = result.stderr.replace(/AUTHORIZATION:[^\r\n]*/gi, '[redacted]');
-      if (options.token) safe = safe.replaceAll(options.token, '[redacted]');
-      throw new Error(`Git could not complete this operation. ${safe.slice(0, 1500)}`);
-    }
-    return result;
+    return runStoreGit(cwd, args, signal, { ...options, allowFile: !!deps.remote, timeout: 180_000 });
   }
   async function git(
     ctx: Context,
@@ -1102,11 +1067,7 @@ export function createConflictResolutionService(deps: Deps) {
       await fs.mkdir(store, { recursive: true, mode: 0o700 });
       if (!(await exists(path.join(store, 'HEAD')))) {
         await git(ctx, id, ['init', '--bare', '.'], signal, undefined, [0], { cwd: store });
-        for (const [key, value] of [
-          ['gc.auto', '0'],
-          ['maintenance.auto', 'false'],
-          ['fetch.writeCommitGraph', 'false'],
-        ])
+        for (const [key, value] of STORE_CONFIG)
           await git(ctx, id, ['config', key, value], signal, undefined, [0], { cwd: store });
       }
       await fs.writeFile(alternates, path.join(store, 'objects') + '\n', { mode: 0o600 });
@@ -1124,25 +1085,15 @@ export function createConflictResolutionService(deps: Deps) {
         report(`Fetching ${missing.length} commit${missing.length === 1 ? '' : 's'} from GitHub.`);
         for (const repo of new Set(missing.map((item) => item.repo))) {
           const name = conflictStoreRemote(repo);
-          for (const [key, value] of [
-            [`remote.${name}.url`, remote(repo)],
-            [`remote.${name}.promisor`, 'true'],
-            [`remote.${name}.partialclonefilter`, 'blob:none'],
-          ])
+          for (const [key, value] of promisorRemoteConfig(name, remote(repo)))
             await git(ctx, id, ['config', key, value], signal, undefined, [0], { cwd: store });
           await git(
             ctx,
             id,
-            [
-              'fetch',
-              '--no-tags',
-              '--no-write-fetch-head',
-              '--recurse-submodules=no',
-              '--depth=1',
-              '--filter=blob:none',
+            shallowFetchArgs(
               name,
-              ...missing.filter((item) => item.repo === repo).map((item) => item.sha),
-            ],
+              missing.filter((item) => item.repo === repo).map((item) => item.sha)
+            ),
             signal,
             undefined,
             [0],
