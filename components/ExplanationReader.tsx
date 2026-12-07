@@ -27,6 +27,10 @@ import { ExplanationGlossary, TermContext, type TermSource } from './Explanation
 import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import { ExplanationVerificationLine } from './ExplanationVerificationLine';
+import { ExplanationOpenPoints } from './ExplanationOpenPoints';
+import { FindingContext } from './FindingChip';
+import { findingMarkdown } from '../lib/finding-chips';
+import { readSavedFindings } from '../lib/research-findings';
 import { ExplanationSplit } from './ExplanationSplit';
 import { DiagramStack } from './ExplanationDiagrams';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
@@ -205,7 +209,13 @@ export function ExplanationReader({
       ...(single ? {} : { openSection: (index: number) => navigateRef.current(index) }),
     };
   }, [terms, review.slides, single]);
-  const summary = useMemo(() => termMarkdown(review.summary, terms), [review.summary, terms]);
+  // Research findings (lib/research-findings.ts): `[F3]` in the text becomes a citation chip.
+  const findings = useMemo(() => readSavedFindings(review.findings), [review.findings]);
+  const findingSource = useMemo(() => ({ findings, prUrl: review.prUrl }), [findings, review.prUrl]);
+  const summary = useMemo(
+    () => findingMarkdown(termMarkdown(review.summary, terms), findings),
+    [review.summary, terms, findings]
+  );
   // The overview's diagrams, full width under the summary (docs/diagrams.md). Its links open in Changes.
   const overviewDiagrams = useMemo(
     () => readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }),
@@ -353,6 +363,7 @@ export function ExplanationReader({
         <div className="explanation-introduction-text">
           <h2>Change overview</h2>
           <Markdown className="reading-prose">{summary}</Markdown>
+          <ExplanationOpenPoints points={review.openPoints} />
           {!hasOutline && overviewContext}
           <ShapeLineView review={review} onChange={onChangeShape} />
           <ProvenanceLine review={review} />
@@ -415,6 +426,7 @@ export function ExplanationReader({
                 {singleSectionSummary(review.summary, s.narrative) && (
                   <Markdown className="reading-prose explanation-single-summary">{summary}</Markdown>
                 )}
+                <ExplanationOpenPoints points={review.openPoints} />
                 {overviewContext}
                 <ShapeLineView review={review} onChange={onChangeShape} />
                 <ProvenanceLine review={review} />
@@ -510,7 +522,9 @@ export function ExplanationReader({
         {actions}
       </div>
       <TermContext.Provider value={termSource}>
-        <ExplanationSplit>{document}</ExplanationSplit>
+        <FindingContext.Provider value={findingSource}>
+          <ExplanationSplit>{document}</ExplanationSplit>
+        </FindingContext.Provider>
       </TermContext.Provider>
     </div>
   );

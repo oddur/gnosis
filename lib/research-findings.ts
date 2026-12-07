@@ -1,0 +1,382 @@
+import { splitSentences } from './explanation-grounding';
+
+/**
+ * Research findings (docs: research design Q3): the claim ledger a per-topic researcher returns, and the citation check
+ * Gnosis runs on it in code, with no model call. A finding states one claim, its kind, and the lines that establish it.
+ * - The researcher's JSON is parsed strictly: unknown fields are dropped, a malformed finding is rejected whole.
+ * - Every citation is checked against the file at its commit: the file must exist there, the lines must be in range.
+ *   A finding with any bad citation is dropped. A fact with no citation becomes an open question.
+ * - The checked findings' cited lines become grounding material (lib/explanation-grounding.ts `findings`).
+ *
+ * The clone and the tools that read it come from elsewhere (the research tools). This module only sees them through
+ * two injected functions, `ReadAtRev` and `RunResearch`.
+ */
+
+export type FindingKind = 'fact' | 'author-claim' | 'open-question';
+export const FINDING_KINDS: readonly FindingKind[] = ['fact', 'author-claim', 'open-question'];
+
+export interface FindingCitation {
+  /** `owner/name`. */
+  repo: string;
+  /** Repository-relative path. */
+  path: string;
+  /** The commit the lines were read at. */
+  rev: string;
+  /** 1-based, inclusive. */
+  startLine: number;
+  endLine: number;
+}
+
+export interface Finding {
+  /** `F1`, `F2`, …: unique in an explanation once checked (`renumberFindings`). */
+  id: string;
+  /** The planned topic it researched (the section id). */
+  topicId: string;
+  /** One sentence. */
+  claim: string;
+  kind: FindingKind;
+  citations: FindingCitation[];
+  /** How the researcher established it. */
+  checked: string;
+}
+
+/** A file's text at a commit, or undefined when it does not exist there. Injected: the research tools provide it. */
+export type ReadAtRev = (repo: string, path: string, rev: string) => Promise<string | undefined>;
+
+/** What one research call returns, before any check. */
+export interface RawFindings {
+  /** The researcher's answer: its JSON text, or the value already parsed. */
+  output: unknown;
+  /** Tool uses the call made. */
+  lookups: number;
+  /** Commits of other repositories the tools returned: citations there may use them. */
+  revs?: { repo: string; rev: string }[];
+  /** Symbols the `references` tool looked up callers for, for the verification note. */
+  callersChecked?: string[];
+}
+
+/** The PR a research run is pinned to. */
+export interface ResearchPr {
+  /** `owner/name` of the base repository. */
+  repo: string;
+  baseSha: string;
+  headSha: string;
+  title: string;
+  description?: string;
+  url?: string;
+}
+
+/** A planned topic, as the researcher sees it. */
+export interface ResearchTopic {
+  /** The section id it becomes (`slide-N`). */
+  id: string;
+  title: string;
+  narrativeBrief: string;
+  /** The files its hunks change. */
+  files: string[];
+}
+
+export interface ResearchRunOptions {
+  pr: ResearchPr;
+  signal: AbortSignal;
+  /** Tool uses allowed for this call (research design Q2). */
+  maxLookups: number;
+  /** The researcher's system prompt and message (lib/research-prompt.ts). */
+  systemPrompt: string;
+  content: string;
+}
+
+/** Runs one per-topic researcher with the research tools. Injected: the research tools provide it. */
+export type RunResearch = (
+  topic: ResearchTopic,
+  questions: readonly string[],
+  options: ResearchRunOptions
+) => Promise<RawFindings>;
+
+/** Thrown by `RunResearch` (or seen as its error name) when research cannot run: no clone, no tools, repo too large. */
+export class ResearchUnavailableError extends Error {
+  constructor(message = 'Research is unavailable') {
+    super(message);
+    this.name = 'ResearchUnavailableError';
+  }
+}
+
+// ── Parsing ─────────────────────────────────────────────────────────────────
+
+export class ResearchOutputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ResearchOutputError';
+  }
+}
+
+export const MAX_FINDINGS_PER_TOPIC = 12;
+export const MAX_CITATIONS_PER_FINDING = 6;
+/** The longest cited range, in lines: a citation is evidence for one claim, not a whole file. */
+export const MAX_CITED_LINES = 200;
+const MAX_CLAIM = 400;
+const MAX_CHECKED = 300;
+
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+const SHA = /^[0-9a-f]{7,64}$/i;
+
+function parseCitation(value: unknown): FindingCitation | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const c = value as Record<string, unknown>;
+  const { repo, path, rev, startLine, endLine } = c;
+  if (typeof repo !== 'string' || !REPO.test(repo)) return undefined;
+  if (typeof rev !== 'string' || !SHA.test(rev)) return undefined;
+  if (typeof path !== 'string' || !path || path.length > 300) return undefined;
+  // Repository-relative, forward slashes, nothing that climbs out.
+  if (
+    path.startsWith('/') ||
+    path.includes('\\') ||
+    path.split('/').some((part) => !part || part === '.' || part === '..')
+  )
+    return undefined;
+  if (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine)) return undefined;
+  const start = startLine as number;
+  const end = endLine as number;
+  if (start < 1 || end < start || end - start + 1 > MAX_CITED_LINES) return undefined;
+  return { repo, path, rev: rev.toLowerCase(), startLine: start, endLine: end };
+}
+
+/** One finding, strictly: undefined when any field is malformed. */
+function parseFinding(value: unknown, topicId: string): Finding | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const f = value as Record<string, unknown>;
+  if (typeof f.id !== 'string' || !/^F[1-9]\d{0,2}$/.test(f.id)) return undefined;
+  if (typeof f.kind !== 'string' || !FINDING_KINDS.includes(f.kind as FindingKind)) return undefined;
+  if (typeof f.claim !== 'string') return undefined;
+  const claim = f.claim.replace(/\s+/g, ' ').trim();
+  // One sentence, and no reference to another finding: a claim stands alone.
+  if (!claim || claim.length > MAX_CLAIM || splitSentences(claim).length !== 1 || /\[F\d+/.test(claim))
+    return undefined;
+  if (f.checked !== undefined && typeof f.checked !== 'string') return undefined;
+  const checked = typeof f.checked === 'string' ? f.checked.replace(/\s+/g, ' ').trim() : '';
+  if (checked.length > MAX_CHECKED) return undefined;
+  if (f.citations !== undefined && !Array.isArray(f.citations)) return undefined;
+  const raw = (f.citations as unknown[] | undefined) ?? [];
+  if (raw.length > MAX_CITATIONS_PER_FINDING) return undefined;
+  const citations: FindingCitation[] = [];
+  for (const item of raw) {
+    const citation = parseCitation(item);
+    if (!citation) return undefined;
+    citations.push(citation);
+  }
+  return { id: f.id, topicId, claim, kind: f.kind as FindingKind, citations, checked };
+}
+
+/** The JSON value of a researcher's answer: the text as JSON, or inside one ```json fence. Nothing is repaired. */
+function jsonValue(output: unknown): unknown {
+  if (typeof output !== 'string') return output;
+  const text = output.trim();
+  const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(text);
+  try {
+    return JSON.parse(fenced ? fenced[1] : text);
+  } catch {
+    throw new ResearchOutputError('The research answer is not JSON');
+  }
+}
+
+/**
+ * The researcher's findings, strictly: `{"findings": [...]}` and nothing else counts. Unknown fields are dropped. A
+ * malformed finding, a duplicate id, or one past the cap is rejected and counted. Throws `ResearchOutputError` when the
+ * answer as a whole is malformed.
+ */
+export function parseFindings(output: unknown, topicId: string): { findings: Finding[]; rejected: number } {
+  const value = jsonValue(output);
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new ResearchOutputError('The research answer is not a JSON object');
+  const list = (value as Record<string, unknown>).findings;
+  if (!Array.isArray(list)) throw new ResearchOutputError('The research answer has no findings list');
+  const findings: Finding[] = [];
+  const ids = new Set<string>();
+  let rejected = 0;
+  for (const item of list) {
+    const finding = parseFinding(item, topicId);
+    if (!finding || ids.has(finding.id) || findings.length >= MAX_FINDINGS_PER_TOPIC) {
+      rejected++;
+      continue;
+    }
+    ids.add(finding.id);
+    findings.push(finding);
+  }
+  return { findings, rejected };
+}
+
+// ── The citation check ──────────────────────────────────────────────────────
+
+/** A finding's cited lines: code material for the grounding check, with the file they come from. */
+export interface FindingSource {
+  id: string;
+  kind: FindingKind;
+  path?: string;
+  text: string;
+}
+
+export interface FindingCounts {
+  kept: number;
+  dropped: number;
+  downgraded: number;
+}
+
+export interface CheckedFindings {
+  findings: Finding[];
+  counts: FindingCounts;
+  /** Each kept finding's cited lines, one entry per citation; a finding with no citation has one empty entry. */
+  sources: FindingSource[];
+}
+
+export interface CitationCheckOptions {
+  readAtRev: ReadAtRev;
+  pr: Pick<ResearchPr, 'repo' | 'baseSha' | 'headSha'>;
+  /** Commits of other repositories the tools returned. */
+  revs?: readonly { repo: string; rev: string }[];
+}
+
+/** Two commit ids name the same commit: equal, or one a prefix (7+ characters) of the other. */
+const sameRev = (a: string, b: string) => {
+  const x = a.toLowerCase();
+  const y = b.toLowerCase();
+  return x.length >= 7 && y.length >= 7 && (x.startsWith(y) || y.startsWith(x));
+};
+
+/**
+ * The commit a citation names, as research may cite it: the PR's base or head, or a commit of another repository the
+ * tools returned, written out in full. Undefined for any other commit.
+ */
+export function citableRev(
+  citation: Pick<FindingCitation, 'repo' | 'rev'>,
+  options: Omit<CitationCheckOptions, 'readAtRev'>
+): string | undefined {
+  const known =
+    citation.repo.toLowerCase() === options.pr.repo.toLowerCase()
+      ? [options.pr.baseSha, options.pr.headSha]
+      : (options.revs ?? [])
+          .filter((rev) => rev.repo.toLowerCase() === citation.repo.toLowerCase())
+          .map((rev) => rev.rev);
+  const matches = [...new Set(known.filter((rev) => sameRev(citation.rev, rev)).map((rev) => rev.toLowerCase()))];
+  // A short id that names two known commits is ambiguous.
+  if (matches.length !== 1) return undefined;
+  // The longer of the two ids: the full one when either is.
+  return matches[0].length >= citation.rev.length ? matches[0] : citation.rev.toLowerCase();
+}
+
+/** The lines of a file, without the empty line after a final newline. */
+function fileLines(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  if (lines.length > 1 && lines.at(-1) === '') lines.pop();
+  return lines;
+}
+
+/**
+ * Checks every citation in code, then keeps, drops or downgrades each finding. Pure apart from `readAtRev`; a read that
+ * fails counts as a missing file (fail closed). Each file is read once per commit.
+ */
+export async function checkFindings(
+  findings: readonly Finding[],
+  options: CitationCheckOptions
+): Promise<CheckedFindings> {
+  const reads = new Map<string, Promise<string[] | undefined>>();
+  const read = (citation: FindingCitation) => {
+    const key = `${citation.repo.toLowerCase()}\0${citation.rev}\0${citation.path}`;
+    let lines = reads.get(key);
+    if (!lines) {
+      lines = options
+        .readAtRev(citation.repo, citation.path, citation.rev)
+        .then((text) => (typeof text === 'string' ? fileLines(text) : undefined))
+        .catch(() => undefined);
+      reads.set(key, lines);
+    }
+    return lines;
+  };
+  /** The cited text, or undefined when the citation is bad. Its commit is written out in full first. */
+  const cited = async (citation: FindingCitation): Promise<string | undefined> => {
+    const rev = citableRev(citation, options);
+    if (!rev) return undefined;
+    citation.rev = rev;
+    const lines = await read(citation);
+    if (!lines || citation.endLine > lines.length) return undefined;
+    return lines.slice(citation.startLine - 1, citation.endLine).join('\n');
+  };
+
+  const counts: FindingCounts = { kept: 0, dropped: 0, downgraded: 0 };
+  const kept: Finding[] = [];
+  const sources: FindingSource[] = [];
+  // Copies: the check writes each citation's commit out in full.
+  const copies = findings.map((finding) => ({
+    ...finding,
+    citations: finding.citations.map((citation) => ({ ...citation })),
+  }));
+  const results = await Promise.all(copies.map((finding) => Promise.all(finding.citations.map(cited))));
+  copies.forEach((finding, index) => {
+    const texts = results[index];
+    if (texts.some((text) => text === undefined)) {
+      counts.dropped++;
+      return;
+    }
+    let kind = finding.kind;
+    if (kind === 'fact' && !finding.citations.length) {
+      kind = 'open-question';
+      counts.downgraded++;
+    }
+    counts.kept++;
+    const out = { ...finding, kind };
+    kept.push(out);
+    if (!out.citations.length) sources.push({ id: out.id, kind, text: '' });
+    out.citations.forEach((citation, at) =>
+      sources.push({ id: out.id, kind, path: citation.path, text: texts[at] ?? '' })
+    );
+  });
+  return { findings: kept, counts, sources };
+}
+
+/**
+ * Gives findings from several topics ids unique in the explanation, F1 upward in order. Their sources follow. The
+ * researcher's own ids are only unique per topic.
+ */
+export function renumberFindings(
+  topics: readonly { findings: readonly Finding[]; sources: readonly FindingSource[] }[]
+): { findings: Finding[]; sources: FindingSource[] }[] {
+  let next = 1;
+  return topics.map((topic) => {
+    const ids = new Map<string, string>();
+    const findings = topic.findings.map((finding) => {
+      const id = `F${next++}`;
+      ids.set(finding.id, id);
+      return { ...finding, id };
+    });
+    const sources = topic.sources.flatMap((source) => {
+      const id = ids.get(source.id);
+      return id ? [{ ...source, id }] : [];
+    });
+    return { findings, sources };
+  });
+}
+
+// ── Saved findings, for the reader ─────────────────────────────────────────
+
+/** A finding as saved with the explanation: what a citation chip needs. Open questions are saved as open points. */
+export type SavedFinding = Pick<Finding, 'id' | 'kind' | 'claim' | 'citations'>;
+
+export const savedFinding = (finding: Finding): SavedFinding => ({
+  id: finding.id,
+  kind: finding.kind,
+  claim: finding.claim,
+  citations: finding.citations.map((citation) => ({ ...citation })),
+});
+
+/** Saved findings, checked when read: anything malformed is left out (fail closed). */
+export function readSavedFindings(value: unknown): SavedFinding[] {
+  if (!Array.isArray(value)) return [];
+  const out: SavedFinding[] = [];
+  for (const item of value) {
+    const finding = parseFinding(item, '');
+    if (finding && finding.kind !== 'open-question' && !out.some((other) => other.id === finding.id))
+      out.push(savedFinding(finding));
+  }
+  return out;
+}
+
+export { FINDING_REF, findingRefs } from './explanation-grounding';

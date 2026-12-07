@@ -21,6 +21,8 @@ import { TermReference } from './ExplanationTerm';
 import { TERM_HREF_PREFIX } from '../lib/explanation-terms';
 import { CHECK_HREF_PREFIX } from '../lib/narrative-review';
 import { NarrativeCheckMark } from './NarrativeCheckMark';
+import { FindingChip } from './FindingChip';
+import { FINDING_HREF_PREFIX } from '../lib/finding-chips';
 
 interface Props {
   children: string;
@@ -119,6 +121,9 @@ const components: Components = {
   a: ({ href, children }) =>
     href?.startsWith(TERM_HREF_PREFIX) ? (
       <TermReference id={href.slice(TERM_HREF_PREFIX.length)}>{children}</TermReference>
+    ) : href?.startsWith(FINDING_HREF_PREFIX) ? (
+      // A research finding the text cites (lib/finding-chips.ts): a chip that opens the cited lines.
+      <FindingChip id={href.slice(FINDING_HREF_PREFIX.length)} />
     ) : href?.startsWith(CHECK_HREF_PREFIX) ? (
       // A claim the optional cross-check could not confirm (lib/narrative-review.ts).
       <NarrativeCheckMark index={Number(href.slice(CHECK_HREF_PREFIX.length))} />

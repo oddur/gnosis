@@ -212,7 +212,10 @@ import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, 
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
-import { writerAccess } from '../lib/explanation-verification';
+import { writerAccess, type ResearchSummary } from '../lib/explanation-verification';
+import { findingMaterial, openPoints, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { savedFinding } from '../lib/research-findings';
+import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
@@ -3641,6 +3644,10 @@ async function runBackgroundGeneration(
     const explanationSource = contextPackage || buildExplanationSource(indexedHunks);
     // What the single-pass writer could consult beyond its sources, for the verification note.
     const consulted = { web: false, github: false };
+    // Research before writing (lib/research-pipeline.ts): Off by default; on the two-phase path only.
+    const researchOn = prefs.parallelReview && researchMode(prefs.researchBeforeWriting) === 'automatic';
+    let research: ResearchOutcome | undefined;
+    let researchSummary: ResearchSummary | undefined;
 
     if (prefs.parallelReview) {
       // ── Two-phase: planner → parallel writers ──
@@ -3652,7 +3659,7 @@ async function runBackgroundGeneration(
         version: 13, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel, shape: presetShape ?? 'detect',
-        diagrams: diagramsMode,
+        diagrams: diagramsMode, ...(researchOn ? { research: 1 } : {}),
       }, focus));
       plan = checkpoint.plan ?? (update && !planningHunks.length ? {
         summary: update.previous.summary, riskLevel: update.previous.riskLevel, riskRationale: update.previous.riskRationale, storyArc: '', topics: [],
@@ -3664,7 +3671,7 @@ async function runBackgroundGeneration(
         (chunk, isThinking) => broadcastToAllWindows('review-progress', { reviewId, chunk, isThinking }),
         thinking ?? false,
         signal,
-        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort },
+        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, openQuestions: researchOn },
         noiseLevel,
         presetShape,
       ));
@@ -3712,7 +3719,7 @@ async function runBackgroundGeneration(
       } else for (const id of owners.keys()) assignedIds.add(id);
       for (const id of update?.hunkIds ?? []) assignedIds.add(id);
       explanationBuilds.event(reviewId, { type: 'plan', topics: sortedTopics.map((topic, idx) => ({ id: `slide-${keptCount + idx + 1}`, title: topic.title })) });
-      explanationBuilds.draftBase(reviewId, {
+      const draftBase: Parameters<typeof explanationBuilds.draftBase>[1] = {
         snapshot: reviewSnapshot,
         prTitle: prData.title,
         prDescription: prData.description,
@@ -3735,7 +3742,44 @@ async function runBackgroundGeneration(
         headRepo: prData.headRepo,
         baseRepo: prData.baseRepo,
         imageFiles: changedFiles.filter((f) => imageMimeType(f.filename)).map((f) => f.filename),
-      });
+      };
+      explanationBuilds.draftBase(reviewId, draftBase);
+      // Research (lib/research-pipeline.ts) runs beside the diagram plan, within its own 2-minute limit; the writers
+      // wait for it. Unavailable, failed or timed out, they write without findings and the note says so.
+      const researchWork = researchOn
+        ? runTopicResearch({
+            topics: sortedTopics.map((topic, idx) => ({
+              id: `slide-${keptCount + idx + 1}`,
+              title: topic.title,
+              narrativeBrief: topic.narrativeBrief,
+              openQuestions: topic.openQuestions,
+              files: [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))],
+            })),
+            pr: {
+              repo: prData.baseRepo ?? '',
+              baseSha: prData.baseSha,
+              headSha: prData.headSha,
+              title: prData.title,
+              description: prData.description,
+              url: prUrl,
+            },
+            // A local working tree has no pinned commits to research at.
+            deps: !worktree && prData.baseRepo && prData.baseSha && prData.headSha ? registeredResearchDeps() : undefined,
+            signal,
+            onEvent: (event) => {
+              if (event.type === 'start') reportReviewPhase({ reviewId, phase: 'Researching topics' });
+              const summary: ResearchSummary =
+                event.type === 'finish'
+                  ? event.summary
+                  : { topics: event.type === 'progress' ? event.done : 0, planned: event.topics, lookups: event.type === 'progress' ? event.lookups : 0, kept: 0, dropped: 0, downgraded: 0 };
+              explanationBuilds.event(reviewId, {
+                type: 'research',
+                status: event.type !== 'finish' ? 'running' : summary.skipped && !summary.topics ? 'skipped' : 'done',
+                note: researchActivityNote(summary, event.type !== 'finish'),
+              });
+            },
+          })
+        : undefined;
       // Diagram intents (lib/diagram-intents.ts): one focused call once the plan exists. The writers wait for it, since
       // they are told their section's diagrams; it is short. A failed call means no diagrams, never a failed explanation.
       let intents: DiagramIntentsResult | undefined;
@@ -3847,13 +3891,20 @@ async function runBackgroundGeneration(
           void diagramWork.catch(() => undefined);
         }
       }
+      if (researchWork) {
+        research = await researchWork;
+        researchSummary = research.summary;
+        const saved = [...research.findings.values()].flat().map(savedFinding);
+        if (saved.length) explanationBuilds.draftBase(reviewId, { ...draftBase, findings: saved });
+      }
       reportReviewPhase({reviewId,phase:'Writing topics',completed:0,total:sortedTopics.length});
 
       // Fire all writers in parallel — the CLI/API handles its own rate limiting
       const slideResults: Slide[] = await collectReviewTopics(
         sortedTopics.map((topic, idx) => async () => {
             const slideNum = keptCount + idx + 1;
-            const topicCtx = topicContexts[idx];
+            // Checked findings sit beside the diff; the writer must cite them as [F3] (lib/research-prompt.ts).
+            const topicCtx = topicContexts[idx] + findingsBlock(research?.findings.get(`slide-${slideNum}`) ?? [], research?.sources.get(`slide-${slideNum}`) ?? []);
 
             const topicKey = reviewFingerprint(writerCheckpointKey({ topicCtx, topic }, { provider, model, effort }, focus));
             const topicId = `slide-${slideNum}`;
@@ -3918,7 +3969,7 @@ async function runBackgroundGeneration(
               reviewId,
               groundedDraft(
                 { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) },
-                { diff: slide.diffHunks, context: [topicCtx, explanationSource] },
+                { diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: findingMaterial(research?.sources.get(slide.id)) },
                 { fallbackTitle: topic.title, position: slideNum }
               )
             );
@@ -4061,7 +4112,7 @@ async function runBackgroundGeneration(
     const groundedSections = await groundExplanationSections(
       resolvedSlides.map((slide, index) => ({
         draft: slide,
-        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource] },
+        sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource], findings: findingMaterial(research?.sources.get(slide.id)) },
         fallbackTitle: plannerTitles.get(slide.id),
         // Its number once kept sections join (numberSections).
         position: (update?.kept.length ?? 0) + index + 1,
@@ -4100,7 +4151,7 @@ async function runBackgroundGeneration(
       const groundedOverview = await groundExplanationSections(
         [{
           draft: { narrative: finalSummary },
-          sources: { diff: resolvedSlides.flatMap((slide) => slide.diffHunks), context: [explanationSource, ...writerSources.values()] },
+          sources: { diff: resolvedSlides.flatMap((slide) => slide.diffHunks), context: [explanationSource, ...writerSources.values()], findings: findingMaterial([...(research?.sources.values() ?? [])].flat()) },
         }],
         groundingOptions
       );
@@ -4111,6 +4162,15 @@ async function runBackgroundGeneration(
     }
     if (aiResult) aiResult.summary = finalSummary;
     else if (plan) plan.summary = finalSummary;
+    // Research's open questions become the overview's open points, never prose facts; their names are checked too.
+    const reviewOpenPoints = research?.openQuestions.length
+      ? openPoints(research.openQuestions, {
+          diff: resolvedSlides.flatMap((slide) => slide.diffHunks),
+          context: [explanationSource, ...writerSources.values()],
+          findings: findingMaterial([...research.sources.values()].flat()),
+        })
+      : [];
+    const savedFindings = [...(research?.findings.values() ?? [])].flat().map(savedFinding);
 
     const generationDurationMs = Date.now() - generationStart;
 
@@ -4243,6 +4303,8 @@ async function runBackgroundGeneration(
       baseRepo: prData.baseRepo,
       imageFiles: changedFiles.filter((f) => imageMimeType(f.filename)).map((f) => f.filename),
       webSources: aiResult?.webSources,
+      ...(savedFindings.length ? { findings: savedFindings } : {}),
+      ...(reviewOpenPoints.length ? { openPoints: reviewOpenPoints } : {}),
       // The verification note (lib/explanation-verification.ts), built from what was read and checked.
       verification: {
         ...(worktree ? { worktree: true } : {}),
@@ -4254,6 +4316,7 @@ async function runBackgroundGeneration(
           importedFiles: Object.keys(neighborFiles).length,
         },
         grounding: groundingStats,
+        ...(researchOn ? { research: true, ...(researchSummary ? { researchRun: researchSummary } : {}) } : {}),
         ...writerAccess({
           localTools: localToolsOn,
           webTools: consulted.web,

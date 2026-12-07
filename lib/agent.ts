@@ -32,6 +32,12 @@ import {
   type ShapeInfo,
 } from './explanation-shape';
 import type { AIReviewGuide, ModelId, PlannerOutput, Provider, WriterSlideOutput } from './types';
+import {
+  FINDINGS_WRITER_DIRECTIVE,
+  normalizeOpenQuestions,
+  OPEN_QUESTIONS_SCHEMA_FIELD,
+  PLANNER_OPEN_QUESTIONS_DIRECTIVE,
+} from './research-prompt';
 
 // ── System prompt & schema constants ─────────────────────────────
 
@@ -465,10 +471,19 @@ const PLANNER_FIELDS_RETRY =
 
 /**
  * The planner's user message suffix: noise instructions and the `noise` schema field are added when the level is on.
- * The `shapes` field is asked for only when the planner detects them (no `shape` set).
+ * The `shapes` field is asked for only when the planner detects them (no `shape` set). With research on, each topic
+ * also lists its open questions (lib/research-prompt.ts).
  */
-export function plannerUserSuffix(noiseLevel: NoiseLevel = 'off', shape?: Pick<ShapeInfo, 'primary' | 'extras'>): string {
-  const suffix = PLANNER_USER_SUFFIX.replace('{{SHAPES_FIELD}}\n', () => (shape ? '' : `${SHAPES_SCHEMA_FIELD}\n`));
+export function plannerUserSuffix(
+  noiseLevel: NoiseLevel = 'off',
+  shape?: Pick<ShapeInfo, 'primary' | 'extras'>,
+  openQuestions = false
+): string {
+  let suffix = PLANNER_USER_SUFFIX.replace('{{SHAPES_FIELD}}\n', () => (shape ? '' : `${SHAPES_SCHEMA_FIELD}\n`));
+  if (openQuestions)
+    suffix =
+      `\n\n${PLANNER_OPEN_QUESTIONS_DIRECTIVE}` +
+      suffix.replace('      "narrativeBrief": string\n', `      "narrativeBrief": string,\n${OPEN_QUESTIONS_SCHEMA_FIELD}\n`);
   if (noiseLevel === 'off') return suffix;
   return (
     `\n\n${noisePlannerDirective(noiseLevel)}` +
@@ -492,6 +507,8 @@ export async function planReview(
     effort?: import('./effort').Effort;
     /** The model call, injectable for the diagram eval (lib/diagram-pipeline.ts); the provider's by default. */
     generate?: (options: GenerateOptions) => Promise<string>;
+    /** Research runs after planning: each topic also lists its open questions (lib/research-prompt.ts). */
+    openQuestions?: boolean;
   },
   noiseLevel: NoiseLevel = 'off',
   /** The explanation's shapes when already set: the planner is told them and does not detect (lib/explanation-shape.ts). */
@@ -499,7 +516,7 @@ export async function planReview(
 ): Promise<PlannerOutput> {
   const provider = getProvider(providerName);
   const userMessage =
-    prMetadata + (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) + plannerUserSuffix(noiseLevel, shape);
+    prMetadata + (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) + plannerUserSuffix(noiseLevel, shape, toolOpts?.openQuestions === true);
   const systemPrompt = plannerSystem(shape);
   const run = toolOpts?.generate ?? ((options: GenerateOptions) => provider.generate(options));
 
@@ -548,6 +565,10 @@ export async function planReview(
   for (const topic of parsed.topics) {
     topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
     delete topic.diagrams;
+    // Optional and checked: strings only, capped; anything else reads as none.
+    const questions = normalizeOpenQuestions(topic.openQuestions);
+    if (questions) topic.openQuestions = questions;
+    else delete topic.openQuestions;
   }
   // Detection with the caps and fallbacks enforced in code: anything doubtful is General. A set shape is not detected.
   if (!shape) parsed.shapeInfo = resolveShapeDetection(parsed.shapes);
@@ -697,7 +718,9 @@ export async function generateSlide(opts: GenerateSlideOptions): Promise<WriterS
     EXPLAINER_IDEA_DIRECTIVE +
     reviewSuggestionsDirective +
     educationDirective +
-    claudeContextDirective;
+    claudeContextDirective +
+    // Research findings beside the diff (lib/research-prompt.ts): only when the context carries them.
+    (topicContext.includes('<research_findings>') ? `\n\n${FINDINGS_WRITER_DIRECTIVE}` : '');
   if (instructions?.trim()) {
     system += `\n\nCUSTOM REVIEWER INSTRUCTIONS (take precedence over style guidelines):\n${instructions.trim()}`;
   }

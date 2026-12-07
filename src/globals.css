@@ -6090,6 +6090,16 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
 .explanation-provenance code { font-family:var(--font-mono);font-size:1em;color:var(--foreground); }
 /* The verification note (lib/explanation-verification.ts): what was read and checked, quiet under the provenance. */
 .explanation-verification { margin-top:4px;font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
+/* A research finding the text cites (lib/finding-chips.ts): a quiet mono chip that opens the cited lines. */
+.finding-chip { display:inline-block;margin-inline-start:2px;padding:0 5px;border:1px solid var(--border);border-radius:var(--radius-sm);font-family:var(--font-mono);font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground);text-decoration:none;white-space:nowrap;vertical-align:baseline; }
+a.finding-chip:hover { color:var(--foreground);border-color:var(--ring); }
+a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px; }
+/* Research's open questions under the overview: questions a reviewer may raise, never facts. */
+.explanation-open-points { margin-top:12px; }
+.explanation-open-points-title { margin-bottom:4px;font-size:var(--type-caption);font-weight:600;color:var(--muted-foreground); }
+.explanation-open-points ul { padding-inline-start:20px;list-style:disc; }
+.explanation-open-points li { color:var(--muted-foreground); }
+.explanation-open-points li::marker { color:var(--muted-foreground); }
 /* A claim the optional cross-check could not confirm against the code (lib/narrative-review.ts). */
 .narrative-check { font-size:var(--type-caption);line-height:1.5;color:var(--muted-foreground); }
 .narrative-check-label { display:inline-block;padding:0 6px;margin-inline-start:2px;border-radius:var(--radius-sm);background:var(--status-warning-bg);color:var(--color-warning);font-weight:600; }

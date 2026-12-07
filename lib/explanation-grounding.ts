@@ -9,10 +9,13 @@
  * sentence that credits it to the author ("According to the description, …"): an author claim is never a fact.
  *
  * Step B adds research findings as another source (`findings`: each finding's cited lines, with their path); they are
- * code material like the diff.
+ * code material like the diff, but only for a sentence that references the finding (`[F3]`). Every reference must name
+ * a checked finding of the right kind: never an open question, and an author claim only in a sentence that credits the
+ * author (lib/research-findings.ts).
  */
 
-export type GroundingKind = 'identifier' | 'path' | 'literal';
+export type GroundingKind = 'identifier' | 'path' | 'literal' | 'finding';
+export type FindingRefKind = 'fact' | 'author-claim' | 'open-question';
 
 export interface UngroundedItem {
   /** The name or value as the prose writes it, without backticks. */
@@ -20,6 +23,8 @@ export interface UngroundedItem {
   kind: GroundingKind;
   /** The sentence, list item, heading or table row it sits in, as written. */
   sentence: string;
+  /** Why it fails, when not simply absent from the sources: finding references and names only findings show. */
+  reason?: string;
 }
 
 /** A piece of code with the file it comes from, when known. */
@@ -42,6 +47,20 @@ export interface GroundingMaterial {
   flat: string;
   /** Text the PR author wrote: grounds a name only in a sentence that credits the author. */
   author: { identifiers: Set<string>; words: Set<string>; flat: string };
+  /** Checked research findings by id: the ids prose may reference, and their kinds. */
+  findings: Map<string, FindingRefKind>;
+  /** The sources, for the material of a sentence that references some findings (`sentenceMaterial`). */
+  sources: GroundingSources;
+  /** Material per set of referenced findings, built once. */
+  cache: Map<string, GroundingMaterial>;
+}
+
+/** A research finding as grounding material: its id and kind, and one citation's lines (empty for none). */
+export interface FindingMaterial {
+  id?: string;
+  kind?: FindingRefKind;
+  path?: string;
+  text: string;
 }
 
 export interface GroundingSources {
@@ -49,8 +68,8 @@ export interface GroundingSources {
   diff?: readonly (string | { filePath: string; content: string; expandedContent?: string })[];
   /** Context text as the writer got it (lib/context-builder.ts): prose blocks are dropped, author text set apart. */
   context?: readonly (string | null | undefined)[];
-  /** Step B: research findings' cited lines. */
-  findings?: readonly { path?: string; text: string }[];
+  /** Step B: research findings' cited lines. An entry with an id grounds names only where prose references it. */
+  findings?: readonly FindingMaterial[];
   /** Author text given directly (a PR description). */
   author?: readonly (string | null | undefined)[];
 }
@@ -72,6 +91,8 @@ const PROSE_TAGS = [
   'section_diagrams',
   'explanation_instructions',
   'slices_note',
+  // The findings block the writer reads: claims are prose; their cited lines come in as `findings`.
+  'research_findings',
 ];
 /** Context blocks the PR author wrote. */
 const AUTHOR_TAGS = ['author_claims', 'pr_description', 'commit_messages', 'pr_metadata'];
@@ -163,6 +184,41 @@ function addAll(text: string, identifiers: Set<string>, words: Set<string>) {
 
 /** The material a writer was given, ready to check prose against. */
 export function buildGroundingMaterial(sources: GroundingSources): GroundingMaterial {
+  const findings = new Map<string, FindingRefKind>();
+  for (const finding of sources.findings ?? [])
+    if (finding.id && finding.kind && !findings.has(finding.id)) findings.set(finding.id, finding.kind);
+  // Findings with an id ground only the sentences that reference them: the base material leaves them out.
+  const base = buildChunksMaterial({ ...sources, findings: (sources.findings ?? []).filter((finding) => !finding.id) });
+  return { ...base, findings, sources, cache: new Map() };
+}
+
+/** The material for a sentence that references these findings: the base sources plus those findings' lines. */
+function sentenceMaterial(material: GroundingMaterial, ids: readonly string[]): GroundingMaterial {
+  const known = [...new Set(ids.filter((id) => material.findings.has(id)))].sort();
+  if (!known.length) return material;
+  const lines = (material.sources.findings ?? []).filter((finding) => finding.id && known.includes(finding.id));
+  if (!lines.some((finding) => finding.text.trim())) return material;
+  const key = known.join(',');
+  let out = material.cache.get(key);
+  if (!out) {
+    const base = buildChunksMaterial({
+      ...material.sources,
+      findings: [...(material.sources.findings ?? []).filter((finding) => !finding.id), ...lines],
+    });
+    out = { ...base, findings: material.findings, sources: material.sources, cache: material.cache };
+    material.cache.set(key, out);
+  }
+  return out;
+}
+
+/** Material with every finding's lines, for telling "named only in a finding" from "named nowhere". */
+function allFindingsMaterial(material: GroundingMaterial): GroundingMaterial {
+  return sentenceMaterial(material, [...material.findings.keys()]);
+}
+
+function buildChunksMaterial(
+  sources: GroundingSources
+): Omit<GroundingMaterial, 'findings' | 'sources' | 'cache'> {
   const chunks: MaterialChunk[] = [];
   const authorParts: string[] = [];
   for (const hunk of sources.diff ?? []) {
@@ -595,12 +651,50 @@ export function splitSentences(text: string): string[] {
   return sentences;
 }
 
+/** `[F3]` and `[F3, F5]` references to research findings in prose. */
+export const FINDING_REF = /\[(F\d+(?:\s*,\s*F\d+)*)\]/g;
+
+/** The finding ids a piece of prose references outside inline code, in order. */
+export function findingRefs(text: string): string[] {
+  let masked = text;
+  for (const span of codeSpans(text)) masked = masked.slice(0, span.start) + ' '.repeat(span.end - span.start) + masked.slice(span.end);
+  return [...masked.matchAll(FINDING_REF)].flatMap((match) => match[1].split(/\s*,\s*/));
+}
+
+/** Finding references that fail: an unknown id, an open question, or an author claim stated as fact. */
+function findingItems(sentence: string, refs: readonly string[], material: GroundingMaterial): UngroundedItem[] {
+  const items: UngroundedItem[] = [];
+  const credited = creditsAuthor(sentence);
+  for (const id of new Set(refs)) {
+    const kind = material.findings.get(id);
+    const reason = !kind
+      ? 'no checked finding has this id'
+      : kind === 'open-question'
+        ? 'an open question, never a fact: leave it out of the text'
+        : kind === 'author-claim' && !credited
+          ? 'an author claim stated as fact: credit it to the author ("The description says …")'
+          : undefined;
+    if (reason) items.push({ text: `[${id}]`, kind: 'finding', sentence: sentence.trim(), reason });
+  }
+  return items;
+}
+
 /** Every ungrounded item in one sentence or line of prose. */
 function sentenceItems(sentence: string, material: GroundingMaterial): UngroundedItem[] {
-  const items: UngroundedItem[] = [];
+  const refs = findingRefs(sentence);
+  const items: UngroundedItem[] = findingItems(sentence, refs, material);
+  // Names a finding shows ground only in a sentence that references that finding.
+  const own = sentenceMaterial(material, refs.filter((id) => material.findings.get(id) !== 'open-question'));
   for (const span of codeSpans(sentence))
-    for (const item of ungroundedInSpan(span.content, material, sentence))
-      if (!items.some((other) => other.text === item.text)) items.push({ ...item, sentence: sentence.trim() });
+    for (const item of ungroundedInSpan(span.content, own, sentence))
+      if (!items.some((other) => other.text === item.text)) {
+        const inFindings = material.findings.size > 0 && !ungroundedInSpan(item.text, allFindingsMaterial(material), sentence).length;
+        items.push({
+          ...item,
+          sentence: sentence.trim(),
+          ...(inFindings ? { reason: 'named only in a research finding: reference the finding whose lines show it' } : {}),
+        });
+      }
   return items;
 }
 

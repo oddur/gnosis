@@ -156,7 +156,11 @@ export function splitCodeSpans(line: string): string[] {
  * after a blank line, outside a list) and inline code spans.
  */
 function outsideCode(markdown: string, replace: (text: string) => string): string {
-  if (!markdown.includes('[[')) return markdown;
+  return markdown.includes('[[') ? replaceOutsideCode(markdown, replace) : markdown;
+}
+
+/** `replace` run on the Markdown outside code (fences, indented blocks, inline spans), line by line. */
+export function replaceOutsideCode(markdown: string, replace: (text: string) => string): string {
   let fence: string | undefined;
   let list = false;
   let indented = false;

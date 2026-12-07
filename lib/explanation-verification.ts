@@ -2,8 +2,26 @@ import type { GroundingStats } from './explanation-grounding-pass';
 
 /**
  * The verification note: one quiet, deterministic line at the end of the overview that says what the explanation read
- * and what Gnosis checked. Code builds it from saved facts; no model writes it. Step B adds research findings to it.
+ * and what Gnosis checked. Code builds it from saved facts; no model writes it. With research, it says what research
+ * did from its counts (lib/research-pipeline.ts), or why it was skipped.
  */
+
+/** What research did, from its counts. */
+export interface ResearchSummary {
+  /** Topics researched to the end (their findings were checked). */
+  topics: number;
+  /** Topics planned for research: more than `topics` when the time limit stopped some. */
+  planned: number;
+  lookups: number;
+  kept: number;
+  dropped: number;
+  /** Facts without a citation that became open questions. */
+  downgraded: number;
+  /** Symbols whose callers research looked up. */
+  callers?: string[];
+  /** Why research did not run, or stopped early. */
+  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions';
+}
 export interface ExplanationVerification {
   /** The commits read. Absent for a local working tree (`worktree`). */
   head?: string;
@@ -14,8 +32,9 @@ export interface ExplanationVerification {
   context: { definitions?: boolean; fileContents?: boolean; importedFiles?: number };
   /** The grounding check's counts (lib/explanation-grounding-pass.ts). */
   grounding: GroundingStats;
-  /** Step A runs no research step; step B sets this when it runs. */
+  /** Research ran (setting Automatic); `researchRun` says what it did. Absent or false: no research step. */
   research?: boolean;
+  researchRun?: ResearchSummary;
   /** The writer could search the web, or read GitHub (the single-pass writer's tools). */
   web?: boolean;
   github?: boolean;
@@ -59,6 +78,26 @@ function groundingText(grounding: GroundingStats): string {
   return parts.length ? `Named code checked against it: ${parts.join(', ')}` : 'All named code traced to the source';
 }
 
+const SKIPPED: Record<NonNullable<ResearchSummary['skipped']>, string> = {
+  unavailable: 'Research was unavailable, so it was skipped',
+  timeout: 'Research was skipped: it ran past its 2-minute limit',
+  failed: 'Research was skipped: it failed',
+  'no-questions': 'Research was skipped: the plan left no open questions',
+};
+
+/** "Researched N topics with M lookups; K findings kept, D dropped; callers checked for …". */
+export function researchText(r: ResearchSummary): string {
+  if (r.skipped && (r.skipped !== 'timeout' || !r.topics)) return SKIPPED[r.skipped];
+  const topics = r.planned > r.topics ? `${r.topics} of ${plural(r.planned, 'topic')}` : plural(r.topics, 'topic');
+  const parts = [
+    `Researched ${topics} with ${plural(r.lookups, 'lookup')}`,
+    `${plural(r.kept, 'finding')} kept, ${r.dropped} dropped${r.downgraded ? `, ${r.downgraded} uncited ${r.downgraded === 1 ? 'fact' : 'facts'} left as open points` : ''}`,
+  ];
+  if (r.callers?.length) parts.push(`callers checked for ${r.callers.join(', ')}`);
+  if (r.skipped === 'timeout') parts.push('stopped at the 2-minute limit');
+  return parts.join('; ');
+}
+
 /** The note's text: commits read, context given, grounding results, and what was not done. */
 export function verificationNote(v: ExplanationVerification): string {
   const commits = v.worktree
@@ -71,12 +110,14 @@ export function verificationNote(v: ExplanationVerification): string {
     consulted && `the writer could consult ${consulted} sources`,
     v.tools && 'the writer could use local tools, tests included',
     !v.research && 'no research step',
+    v.research && !v.researchRun && 'no research step',
     !v.tools && 'tests not run',
   ]
     .filter(Boolean)
     .join('; ');
   return [
     `${commits}, with ${contextText(v.context)}.`,
+    v.research && v.researchRun ? `${researchText(v.researchRun)}.` : '',
     `${groundingText(v.grounding)}.`,
     notDone ? `${notDone.charAt(0).toUpperCase()}${notDone.slice(1)}.` : '',
   ]
@@ -111,8 +152,35 @@ export function readVerification(value: unknown): ExplanationVerification | unde
     },
     grounding: grounding as GroundingStats,
     research: v.research === true,
+    ...(readResearch(v.researchRun) ? { researchRun: readResearch(v.researchRun) } : {}),
     ...(v.web === true ? { web: true } : {}),
     ...(v.github === true ? { github: true } : {}),
     ...(v.tools === true ? { tools: true } : {}),
+  };
+}
+
+const SKIP_REASONS = new Set(Object.keys(SKIPPED));
+/** A symbol name as the note shows it: plain identifier characters only, at most five. */
+export const noteCallers = (names: readonly unknown[] | undefined): string[] =>
+  [...new Set((names ?? []).filter((n): n is string => typeof n === 'string' && /^[\w$.:#]{1,80}$/.test(n)))].slice(0, 5);
+
+function readResearch(value: unknown): ResearchSummary | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const r = value as Partial<ResearchSummary>;
+  const count = (n: unknown) => (typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : undefined);
+  const counts = {
+    topics: count(r.topics),
+    planned: count(r.planned),
+    lookups: count(r.lookups),
+    kept: count(r.kept),
+    dropped: count(r.dropped),
+    downgraded: count(r.downgraded),
+  };
+  if (Object.values(counts).some((n) => n === undefined)) return undefined;
+  const callers = noteCallers(Array.isArray(r.callers) ? r.callers : undefined);
+  return {
+    ...(counts as Omit<ResearchSummary, 'callers' | 'skipped'>),
+    ...(callers.length ? { callers } : {}),
+    ...(typeof r.skipped === 'string' && SKIP_REASONS.has(r.skipped) ? { skipped: r.skipped } : {}),
   };
 }

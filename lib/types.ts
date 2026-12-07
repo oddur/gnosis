@@ -257,6 +257,8 @@ export interface TopicPlan {
   diagramBrief?: DiagramBrief | string | null;
   /** The topic's planned diagrams (lib/explanation-diagrams.ts). */
   diagrams?: import('./explanation-diagrams').DiagramIntent[];
+  /** Questions the diff alone cannot answer, for research (lib/research-prompt.ts). Absent in older plans. */
+  openQuestions?: string[];
 }
 
 export interface PlannerOutput {
@@ -388,6 +390,13 @@ export interface ReviewGuide {
    * check's counts, shown as one line at the end of the overview. Built in code. Absent in older explanations.
    */
   verification?: import('./explanation-verification').ExplanationVerification;
+  /**
+   * Checked research findings the text references as `[F3]` (lib/research-findings.ts): facts and author claims, for
+   * the citation chips. Absent without research.
+   */
+  findings?: import('./research-findings').SavedFinding[];
+  /** "Open points a reviewer may want to raise": research's open questions, never stated as facts. */
+  openPoints?: string[];
   projectClaudeContext?: ProjectClaudeContext;
   // Full list of changed files with metadata (age, churn). Used by
   // the Remaining Changes section (files not in any slide) and by
@@ -600,6 +609,11 @@ export interface Preferences {
   menubarSettings?: import('./menubar-settings').MenubarPreferences;
   maxPrsPerRepo: number;
   parallelReview: boolean;
+  /**
+   * "Research before writing" (lib/research-pipeline.ts): Automatic researches each planned topic before its writer
+   * runs; Off (absent) keeps today's behaviour.
+   */
+  researchBeforeWriting?: 'automatic' | 'off';
   analytics: boolean;
   /** Settings › Updates (#404). Missing or unknown values mean `'stable'`; see `normalizeUpdateChannel`. */
   updateChannel?: import('./update-channel').UpdateChannel;
