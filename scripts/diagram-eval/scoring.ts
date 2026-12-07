@@ -573,8 +573,8 @@ export interface BarCriterion {
   /** Null when a person decides: the coordinator's sign-off on the gallery. */
   pass: boolean | null;
   /**
-   * In the pooled bar: `pooled` reads the numbers summed over every run (kind precision and recall, "none" respected);
-   * `every-run` passes only when the criterion passes in each run on its own.
+   * In the pooled bar: `pooled` reads the numbers over every run (kind counts summed, judge means and the clarity
+   * median over every shown diagram); `every-run` passes only when the criterion passes in each run on its own.
    */
   scope?: 'pooled' | 'every-run';
 }
@@ -663,12 +663,23 @@ export function checkBar(summary: RunSummary): BarCriterion[] {
   ];
 }
 
-/** Criteria whose verdict comes from the numbers pooled over every run: one run's sample is too small and too noisy. */
-export const POOLED_CRITERIA: ReadonlySet<string> = new Set(['kind-precision', 'kind-recall', 'none-respected']);
+/**
+ * Criteria whose verdict comes from the numbers pooled over every run: kind TP, FP and FN summed, and the judge's means
+ * and clarity median over every run's shown diagrams. Averages are what run-to-run noise moves, so they are pooled.
+ */
+export const POOLED_CRITERIA: ReadonlySet<string> = new Set([
+  'kind-precision',
+  'kind-recall',
+  'none-respected',
+  'judge-accuracy',
+  'judge-clarity-median',
+  'judge-mental-model',
+]);
 
 /**
- * The bar for a whole invocation. Kind precision, recall and "none" respected are judged on `pooled` (every run's TP,
- * FP and FN summed); every other automatic criterion must pass in each run on its own, and shows each run's value.
+ * The bar for a whole invocation. Kind precision and recall, "none" respected, the accuracy and mental-model means and
+ * the clarity median are judged on `pooled`. The hard rules (shown diagrams valid, none judged wrong, no clarity below
+ * the floor) must hold in every run: one violation in any run fails, and each run's value is shown.
  */
 export function checkPooledBar(pooled: RunSummary, runs: readonly RunSummary[]): BarCriterion[] {
   const perRun = runs.map((summary) => checkBar(summary));

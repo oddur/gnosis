@@ -33,8 +33,8 @@ const verdict = (pass: boolean | null) =>
 const SCOPE_NOTE = { pooled: 'pooled over every run', 'every-run': 'must pass in every run' } as const;
 
 /**
- * The bar: the verdict column reads the pooled bar (kind precision, recall and "none" over every run summed; the rest
- * in every run). With several runs, each run's own value and verdict follow, as information.
+ * The bar: the verdict column reads the pooled bar (kind scores, judge means and the clarity median over every run;
+ * the hard rules in every run). With several runs, each run's own value and verdict follow, as information.
  */
 function barTable(report: EvalReport): string {
   const { runs, pooled } = report;
@@ -359,7 +359,7 @@ export function galleryHtml(report: EvalReport): string {
 <section class="panel" id="summary"><p class="eyebrow">Summary</p><h2>${report.runs.length} ${report.runs.length === 1 ? 'run' : 'runs'} of ${ids.length} scenarios</h2>
 <p>${report.done ? chip('done', 'pass') : chip('not done', 'quiet')} <span class="small muted">Done means one invocation with <code>--runs ${DONE_RUNS}</code> whose pooled bar passes.</span></p>
 ${report.stopped ? `<p class="wrong">${chip('stopped early', 'warn')} ${escape(report.stopped)}: scenarios that did not run count as failed.</p>` : ''}
-<p class="small muted">Pipeline <code>${escape(report.pipeline)}</code>, ${report.parallel} at a time. Kind precision, recall and "none" are pooled over every run; every other criterion must pass in each run. The sign-off is yours: read every scenario in light and dark.</p>
+<p class="small muted">Pipeline <code>${escape(report.pipeline)}</code>, ${report.parallel} at a time. Kind precision, recall, "none", the judge's accuracy and mental-model means and the clarity median are pooled over every run; shown diagrams valid, none judged wrong and no clarity below ${CLARITY_FLOOR} must hold in every run. The sign-off is yours: read every scenario in light and dark.</p>
 <div class="grid2"><div><h3>The bar</h3>${barTable(report)}</div><div><h3>Measures</h3>${metricsTable(report)}</div></div></section>
 ${ids.map((id) => scenarioSection(id, byId(id), report.runs.length > 1)).join('\n')}
 </main></div></body></html>`;

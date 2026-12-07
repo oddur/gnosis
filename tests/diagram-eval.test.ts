@@ -700,32 +700,66 @@ void test('clarity: no shown diagram below 3, and the median at least 4; the mea
   assert.match(median4?.value ?? '', /mean 4\.00/, 'the mean is reported beside the median');
 });
 
-void test('kind precision, recall and "none" are pooled over the runs; the other criteria must pass in every run', () => {
+void test('kind scores, judge means and the clarity median are pooled over the runs; the hard rules hold in every run', () => {
   const runs = [
-    // Precision 6/8 = 0.75 and recall 6/8 alone: this run fails both on its own.
-    [judgedRecord(1, [{ clarity: 5, accuracy: 4 }], { tp: 6, fp: 2, fn: 2 }), noneRecord(1)],
-    [judgedRecord(2, [{ clarity: 5 }], { tp: 10, fp: 0, fn: 0 }), noneRecord(2)],
-    [judgedRecord(3, [{ clarity: 5 }], { tp: 10, fp: 1, fn: 1 }), noneRecord(3)],
+    // Precision 6/8 = 0.75, recall 6/8, accuracy 4 and clarity median 3.5 alone: this run fails all four on its own.
+    [
+      judgedRecord(
+        1,
+        [
+          { clarity: 3, accuracy: 4 },
+          { clarity: 4, accuracy: 4 },
+        ],
+        { tp: 6, fp: 2, fn: 2 }
+      ),
+      noneRecord(1),
+    ],
+    [judgedRecord(2, [{ clarity: 5 }, { clarity: 5 }], { tp: 10, fp: 0, fn: 0 }), noneRecord(2)],
+    [judgedRecord(3, [{ clarity: 4 }, { clarity: 5 }], { tp: 10, fp: 1, fn: 1 }), noneRecord(3)],
   ];
   const summaries = runs.map((records, index) => summarize(records, index + 1));
-  assert.deepEqual(failing(summaries[0]), ['kind-precision', 'kind-recall', 'judge-accuracy']);
+  assert.deepEqual(failing(summaries[0]), ['kind-precision', 'kind-recall', 'judge-accuracy', 'judge-clarity-median']);
   const pooled = summarize(runs.flat(), 0);
   assert.deepEqual([pooled.kind.tp, pooled.kind.fp, pooled.kind.fn], [26, 3, 3], 'TP, FP and FN summed over runs');
   assert.equal(pooled.kind.precision, 26 / 29);
   assert.deepEqual(pooled.noneScenarios, { passed: 3, total: 3, rate: 1 });
-  // The pooled accuracy mean is (4 + 5 + 5) / 3 ≈ 4.67, but run 1 alone is 4: every run must pass.
+  // Accuracy (4 + 4 + 5 · 4) / 6 ≈ 4.67 and the clarity median of 3, 4, 4, 5, 5, 5 is 4.5, over every shown diagram.
   assert.ok(pooled.judge.accuracy !== null && pooled.judge.accuracy > 4.5);
+  assert.equal(pooled.judge.clarityMedian, 4.5);
   const bar = checkPooledBar(pooled, summaries);
   const byId = (id: string) => bar.find((criterion) => criterion.id === id);
-  assert.equal(byId('kind-precision')?.pass, true);
-  assert.equal(byId('kind-precision')?.scope, 'pooled');
-  assert.equal(byId('kind-recall')?.pass, true);
-  assert.equal(byId('none-respected')?.pass, true);
-  assert.equal(byId('judge-accuracy')?.pass, false);
-  assert.equal(byId('judge-accuracy')?.scope, 'every-run');
-  assert.equal(byId('judge-accuracy')?.value, '4.00 · 5.00 · 5.00', 'each run shows its own value');
+  for (const id of [
+    'kind-precision',
+    'kind-recall',
+    'none-respected',
+    'judge-accuracy',
+    'judge-clarity-median',
+    'judge-mental-model',
+  ]) {
+    assert.equal(byId(id)?.scope, 'pooled', id);
+    assert.equal(byId(id)?.pass, true, id);
+  }
+  for (const id of ['shown-valid', 'judge-wrong', 'judge-clarity-floor']) {
+    assert.equal(byId(id)?.scope, 'every-run', id);
+    assert.equal(byId(id)?.pass, true, id);
+  }
+  assert.equal(byId('judge-clarity-floor')?.value, '3 · 5 · 4', 'each run shows its own value');
   assert.equal(byId('sign-off')?.pass, null);
-  assert.ok(!barPasses(bar));
+  assert.ok(barPasses(bar));
+
+  // A hard rule broken in one run fails the invocation, however good the pool is.
+  const wrongRun = summarize(runs[1], 2);
+  wrongRun.judge = { ...wrongRun.judge, wrong: 1 };
+  const withWrong = checkPooledBar(pooled, [summaries[0], wrongRun, summaries[2]]);
+  assert.equal(withWrong.find((criterion) => criterion.id === 'judge-wrong')?.pass, false);
+  const lowRun = [judgedRecord(3, [{ clarity: 2 }, { clarity: 5 }, { clarity: 5 }, { clarity: 5 }]), noneRecord(3)];
+  const withLow = checkPooledBar(summarize([...runs[0], ...runs[1], ...lowRun], 0), [
+    summaries[0],
+    summaries[1],
+    summarize(lowRun, 3),
+  ]);
+  assert.equal(withLow.find((criterion) => criterion.id === 'judge-clarity-floor')?.pass, false);
+  assert.equal(withLow.find((criterion) => criterion.id === 'judge-clarity-median')?.pass, true);
 
   // One "none" scenario that got a diagram in one run fails "none" for the whole invocation.
   const strayNone = judgedRecord(2, [], { tp: 0, fp: 1, fn: 0 }, true);

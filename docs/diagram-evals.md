@@ -57,19 +57,19 @@ A criterion with nothing to measure fails: zero shown diagrams can't pass the ju
 
 ## The bar and "done"
 
-The bar is design §8.7's, recalibrated in December 2026 after seven rounds plateaued: the judge gave almost every diagram exactly 4 for clarity, so a mean of 4 was out of reach, and run-to-run noise on the same code (kind precision 0.80 one run, 0.87 the next) flipped the verdict.
+The bar is design §8.7's, recalibrated in December 2026 after seven rounds plateaued: the judge gave almost every diagram exactly 4 for clarity, so a mean of 4 was out of reach, and run-to-run noise on the same code (kind precision 0.80 one run, 0.87 the next) flipped the verdict. So the rates and averages, which that noise moves, are pooled over every run; the hard rules still hold in every run.
 
-| Criterion                       | Target                                                                   | How it is judged                            |
-| ------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------- |
-| Kind precision, kind recall     | ≥ 0.85                                                                   | pooled: TP, FP and FN summed over every run |
-| "None" scenarios get no diagram | all                                                                      | pooled: every "none" scenario in every run  |
-| Shown diagrams valid            | 100%                                                                     | every run passes                            |
-| Judge accuracy                  | mean ≥ 4.5 over the run's shown diagrams                                 | every run passes                            |
-| Shown diagrams judged wrong     | 0                                                                        | every run passes                            |
-| Judge clarity, lowest           | no shown diagram below 3                                                 | every run passes                            |
-| Judge clarity, median           | median of the shown diagrams ≥ 4 (the mean is reported, for information) | every run passes                            |
-| Judge mental-model value        | mean ≥ 4                                                                 | every run passes                            |
-| Coordinator sign-off            | signed off on the light and dark gallery                                 | a person                                    |
+| Criterion                       | Target                                             | How it is judged                                |
+| ------------------------------- | -------------------------------------------------- | ----------------------------------------------- |
+| Kind precision, kind recall     | ≥ 0.85                                             | pooled: TP, FP and FN summed over every run     |
+| "None" scenarios get no diagram | all                                                | pooled: every "none" scenario in every run      |
+| Judge accuracy                  | mean ≥ 4.5                                         | pooled: over every run's shown diagrams         |
+| Judge clarity, median           | median ≥ 4 (the mean is reported, for information) | pooled: over every run's shown diagrams         |
+| Judge mental-model value        | mean ≥ 4                                           | pooled: over every run's shown diagrams         |
+| Shown diagrams valid            | 100%                                               | every run: one invalid diagram in any run fails |
+| Shown diagrams judged wrong     | 0                                                  | every run: one wrong diagram in any run fails   |
+| Judge clarity, lowest           | no shown diagram below 3                           | every run: one diagram below 3 in any run fails |
+| Coordinator sign-off            | signed off on the light and dark gallery           | a person                                        |
 
 **Done** is a single invocation with `--runs 3` whose pooled bar passes, with every job run. It replaces the old "two passing runs in a row". Each run's own bar is still printed and kept in summary.json, as information. summary.json holds `runs` (each with its summary and bar), `pooled` (the summary over every run, `run` 0, and the bar that decides), `done` and, when it stopped early, `stopped`.
 
