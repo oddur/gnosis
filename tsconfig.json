@@ -18,5 +18,5 @@
     }
   },
   "include": ["**/*.ts", "**/*.tsx", "**/*.mts"],
-  "exclude": ["node_modules", ".vite", "out", "tests/fixtures/conflicts"]
+  "exclude": ["node_modules", ".vite", "out", "tests/fixtures/conflicts", "share/worker"]
 }
