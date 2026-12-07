@@ -198,6 +198,8 @@ export interface ReferencesResult {
   unchecked: string[];
   scope: string[];
   truncated: boolean;
+  /** Why the result is partial, when a cap cut what was searched. */
+  note?: string;
 }
 export type TestsForResult = ReferencesResult;
 

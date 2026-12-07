@@ -10,7 +10,8 @@ import {
   runStoreGit,
   shallowFetchArgs,
 } from './conflict-object-store';
-import type { ResearchGit } from '../lib/research-tools';
+import { ResearchToolError, type ResearchGit } from '../lib/research-tools';
+import { isConflictProcessTimeout } from './conflict-process';
 
 /**
  * Research clones: one bare partial clone per account and repository, laid out like the conflict object stores
@@ -55,6 +56,8 @@ export interface ResearchReposDeps {
   /** The disk cap, read on each eviction (RESEARCH_CLONE_CAP by default). */
   capBytes?: () => number;
   timeoutMs?: number;
+  /** How long one Git command of a research tool may run (60 s by default). */
+  toolTimeoutMs?: number;
 }
 
 const exists = (file: string) =>
@@ -84,7 +87,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
   const root = () => path.join(deps.directory(), STORES_DIRECTORY);
   const remote = (repo: string) => deps.remote?.(repo) ?? `https://github.com/${repo}.git`;
 
-  const run = (gitDir: string, token: string, signal: AbortSignal): ResearchGit => {
+  const run = (gitDir: string, token: string, signal: AbortSignal, timeout = 60_000): ResearchGit => {
     return (args, options = {}) =>
       runStoreGit(gitDir, args, signal, {
         token,
@@ -94,7 +97,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
         maxBytes: options.maxBytes,
         records: options.records,
         allowFile: !!deps.remote,
-        timeout: 60_000,
+        timeout,
       });
   };
 
@@ -242,7 +245,14 @@ export function createResearchRepos(deps: ResearchReposDeps) {
     // Over the cap: the oldest clones not in use go. This one is in use, so it stays.
     await evict().catch((error: unknown) => console.warn('[research] Could not evict old clones.', error));
     const toolController = new AbortController();
-    const git = run(gitDir, token, toolController.signal);
+    const toolGit = run(gitDir, token, toolController.signal, deps.toolTimeoutMs);
+    /** A tool's Git command that runs out of time is a refusal the researcher can act on. */
+    const git: ResearchGit = (args, options) =>
+      toolGit(args, options).catch((error: unknown) => {
+        throw isConflictProcessTimeout(error)
+          ? new ResearchToolError('This is too large to search in time; pass paths.')
+          : error;
+      });
     const name = conflictStoreRemote(full);
     return {
       status: 'ready',

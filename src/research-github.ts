@@ -15,6 +15,7 @@ import {
   type RelatedPr,
   type ResearchGitHubToolName,
   type ResearchRunSpec,
+  type ResearchLocation,
   type ReviewThread,
 } from '../lib/research-tools-types';
 import { ResearchToolError, numberedLines, pinnedRev, repoPath } from '../lib/research-tools';
@@ -53,6 +54,9 @@ interface GqlComment {
 }
 
 interface GqlPullRequest {
+  /** Whether the base repository is private (an internal repository counts). */
+  isPrivate: boolean;
+  headRefOid: string;
   title: string;
   url: string;
   body: string;
@@ -65,9 +69,12 @@ interface GqlPullRequest {
       isResolved: boolean;
       isOutdated: boolean;
       path: string;
+      diffSide: 'LEFT' | 'RIGHT';
       line: number | null;
       startLine: number | null;
-      comments: { nodes: GqlComment[] };
+      originalLine: number | null;
+      originalStartLine: number | null;
+      comments: { nodes: (GqlComment & { originalCommit?: { oid: string } | null })[] };
     }[];
   };
   closingIssuesReferences: {
@@ -75,18 +82,22 @@ interface GqlPullRequest {
   } | null;
 }
 
+/** A captured name without trailing dots or `.git`. */
+const repoName = (name: string) => name.replace(/\.+$/, '').replace(/\.git$/, '');
+
 /**
  * Repositories a text names: `github.com/owner/name` links and `owner/name` references (also `owner/name#12`).
  * Lower-cased.
  */
+
 export function referencedRepos(text: string): string[] {
   const found = new Set<string>();
   for (const match of text.matchAll(/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)/g))
-    found.add(`${match[1]}/${match[2].replace(/\.git$/, '')}`.toLowerCase());
+    found.add(`${match[1]}/${repoName(match[2])}`.toLowerCase());
   for (const match of text.matchAll(
     /(?<![\w./-])([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]*[A-Za-z0-9_-])(?=#\d|[\s,;:)\]'"`]|\.(?:\s|$)|$)/gm
   ))
-    found.add(`${match[1]}/${match[2]}`.toLowerCase());
+    found.add(`${match[1]}/${repoName(match[2])}`.toLowerCase());
   return [...found];
 }
 
@@ -119,18 +130,21 @@ export function createResearchGitHub(deps: { client: () => Octokit; spec: Resear
   let discussion: Promise<GqlPullRequest> | undefined;
   const readDiscussion = () => {
     discussion ??= (async () => {
-      const data = await deps.client().graphql<{ repository: { pullRequest: GqlPullRequest | null } | null }>(
+      const data = await deps.client().graphql<{
+        repository: { isPrivate: boolean; pullRequest: Omit<GqlPullRequest, 'isPrivate'> | null } | null;
+      }>(
         `query($owner: String!, $name: String!, $number: Int!, $limit: Int!) {
           repository(owner: $owner, name: $name) {
+            isPrivate
             pullRequest(number: $number) {
-              title url body author { login }
+              headRefOid title url body author { login }
               comments(first: $limit) { totalCount nodes { author { login } body createdAt url } }
               reviews(first: $limit) { totalCount nodes { author { login } body createdAt: submittedAt url state } }
               reviewThreads(first: $limit) {
                 totalCount
                 nodes {
-                  isResolved isOutdated path line startLine
-                  comments(first: 10) { nodes { author { login } body createdAt url } }
+                  isResolved isOutdated path diffSide line startLine originalLine originalStartLine
+                  comments(first: 10) { nodes { author { login } body createdAt url originalCommit { oid } } }
                 }
               }
               closingIssuesReferences(first: 10) { nodes { number body repository { nameWithOwner } } }
@@ -140,37 +154,51 @@ export function createResearchGitHub(deps: { client: () => Octokit; spec: Resear
         { owner: own.owner, name: own.repo, number: spec.number, limit: GITHUB_ITEM_LIMIT }
       );
       const pr = data.repository?.pullRequest;
-      if (!pr) return fail(`PR #${spec.number} was not found.`);
-      return pr;
+      if (!data.repository || !pr) return fail(`PR #${spec.number} was not found.`);
+      return { ...pr, isPrivate: data.repository.isPrivate };
     })();
     // A failed read is tried again on the next call.
     discussion.catch(() => (discussion = undefined));
     return discussion;
   };
 
+  /**
+   * Where a review thread points, at one of the PR's commits, or undefined. A LEFT-side thread's line is in the base;
+   * a RIGHT-side one's is in the head GitHub knows, used only when that is this run's head. Otherwise the line the
+   * thread was written on, when its commit is the base or the head.
+   */
+  function threadLocation(
+    thread: GqlPullRequest['reviewThreads']['nodes'][number],
+    currentHead: string,
+    originalCommit: string | undefined
+  ): ResearchLocation | undefined {
+    const at = (rev: string, start: number | null, end: number) => ({
+      repo: spec.repo,
+      path: thread.path,
+      rev,
+      startLine: start ?? end,
+      endLine: end,
+    });
+    if (thread.line && thread.diffSide === 'LEFT') return at(spec.baseSha, thread.startLine, thread.line);
+    if (thread.line && thread.diffSide === 'RIGHT' && currentHead === spec.headSha)
+      return at(spec.headSha, thread.startLine, thread.line);
+    if (thread.originalLine && (originalCommit === spec.baseSha || originalCommit === spec.headSha))
+      return at(originalCommit, thread.originalStartLine, thread.originalLine);
+    return undefined;
+  }
+
   async function ghPrDiscussion(): Promise<GhPrDiscussionResult> {
     return guarded(`PR #${spec.number}`, async () => {
       const pr = await readDiscussion();
       const threads: ReviewThread[] = pr.reviewThreads.nodes.map((thread) => {
-        const first = thread.comments.nodes[0] as GqlComment | undefined;
-        // GitHub's current line, at the PR's head; none when the thread is outdated.
-        const line = thread.line ?? undefined;
+        const first = thread.comments.nodes[0] as (typeof thread.comments.nodes)[number] | undefined;
+        const location = threadLocation(thread, pr.headRefOid, first?.originalCommit?.oid);
         return {
           repo: spec.repo,
           url: first?.url ?? pr.url,
           resolved: thread.isResolved,
           outdated: thread.isOutdated,
-          ...(line
-            ? {
-                location: {
-                  repo: spec.repo,
-                  path: thread.path,
-                  rev: spec.headSha,
-                  startLine: thread.startLine ?? line,
-                  endLine: line,
-                },
-              }
-            : {}),
+          ...(location ? { location } : {}),
           comments: thread.comments.nodes.map((value) => comment(spec.repo, value)),
         };
       });
@@ -199,16 +227,20 @@ export function createResearchGitHub(deps: { client: () => Octokit; spec: Resear
   }
 
   /**
-   * Which other repositories gh_issue and gh_file may read, so text in a PR cannot steer the researcher into any
-   * private repository the account can see: the PR's base and head repositories, others with the base repository's
-   * owner, and repositories the PR's body, comments, review threads or linked issues name.
+   * Which repositories gh_issue and gh_file may read, so text in a PR cannot steer the researcher into any private
+   * repository the account can see. Always the PR's base and head repositories. When the base repository is private,
+   * also others with its owner and repositories the PR's body, comments, reviews or linked issues name: only people
+   * with access to it can write those. On a public repository, nothing else.
    */
   async function assertReadable(repo: string) {
     const name = repo.toLowerCase();
     const base = spec.repo.toLowerCase();
     if (name === base || name === spec.headRepo?.toLowerCase()) return;
-    if (name.split('/')[0] === base.split('/')[0]) return;
     const pr = await readDiscussion();
+    // On a public repository anyone can write the PR's text, so it widens nothing.
+    if (!pr.isPrivate) fail(`Research on a public repository reads only the PR's own repositories, not ${repo}.`);
+    // On a private one, everyone who can write there can already read it.
+    if (name.split('/')[0] === base.split('/')[0]) return;
     const issues = pr.closingIssuesReferences?.nodes ?? [];
     const texts = [
       pr.body,

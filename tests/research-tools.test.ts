@@ -219,7 +219,7 @@ void test('tests_for finds references in test files, including the top-level tes
   assert.ok(!isTestPath('lib/billing/total.ts') && !isTestPath('lib/contest/a.ts'));
 });
 
-void test('large outputs are refused for research and cost no tool use; never the conflict error', async () => {
+void test('large outputs are refused for research, never with the conflict error; only the early blob check is free', async () => {
   const signal = new AbortController().signal;
   const tight = createResearchTools({
     spec,
@@ -232,7 +232,7 @@ void test('large outputs are refused for research and cost no tool use; never th
     tight.search({ pattern: 'marker', rev: 'head' }),
     (error: unknown) =>
       error instanceof ResearchToolError &&
-      error.uncharged &&
+      !error.uncharged &&
       error.message === 'Too many matches; narrow the pattern or paths.'
   );
   const few = createResearchTools({
@@ -246,12 +246,29 @@ void test('large outputs are refused for research and cost no tool use; never th
     (error: unknown) =>
       error instanceof ResearchToolError && error.uncharged && /more than the 3 files/.test(error.message)
   );
-  // tests_for's default scope over the limit is still searched, with Git's on-demand reads instead of a prefetch.
+  // tests_for's default scope is larger than the limit, but only its test files count: both are searched.
   const found = await few.tests_for({ symbol: 'computeTotal', rev: 'base' });
   assert.deepEqual(
     found.references.map((ref) => ref.path),
     ['lib/billing/total.test.ts', 'tests/total.test.ts']
   );
+  assert.equal(found.truncated, false);
+});
+
+void test('tests_for searches at most the blob limit of test files, and says so', async () => {
+  const one = createResearchTools({
+    spec,
+    git: (args, options) => runStoreGit(dir, args, new AbortController().signal, options),
+    references,
+    limits: { blobs: 1 },
+  });
+  const found = await one.tests_for({ symbol: 'computeTotal', rev: 'base' });
+  assert.deepEqual(
+    found.references.map((ref) => ref.path),
+    ['lib/billing/total.test.ts']
+  );
+  assert.equal(found.truncated, true);
+  assert.match(found.note ?? '', /first 1 test files in scope; pass paths/);
 });
 
 void test('references stop at the reference limit', async () => {

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
-import { createResearchTools } from '../lib/research-tools';
+import { ResearchToolError, createResearchTools } from '../lib/research-tools';
 import { conflictStoreDirectory } from '../src/conflict-object-store';
 import { createResearchRepos } from '../src/research-repo';
 
@@ -22,6 +22,8 @@ async function remote(root: string, name: string) {
   await git(work, 'init', '-q', '-b', 'main');
   await fs.writeFile(path.join(work, 'src/a.ts'), `export const ${name} = 1;\n`);
   await fs.writeFile(path.join(work, 'src/big.txt'), `${name}\n`.repeat(20_000));
+  await fs.mkdir(path.join(work, 'tests'));
+  await fs.writeFile(path.join(work, 'tests/a.test.ts'), `${name}();\n`);
   await git(work, 'add', '-A');
   await git(work, 'commit', '-q', '-m', 'base');
   const baseSha = await git(work, 'rev-parse', 'HEAD');
@@ -43,6 +45,7 @@ async function fixture(t: TestContext, names: string[]) {
   const directory = path.join(root, 'research');
   let cap = Number.POSITIVE_INFINITY;
   let timeoutMs = 60_000;
+  let toolTimeoutMs = 60_000;
   const make = () =>
     createResearchRepos({
       directory: () => directory,
@@ -50,6 +53,7 @@ async function fixture(t: TestContext, names: string[]) {
       remote: (repo) => remotes.get(repo)?.url ?? 'file:///nowhere',
       capBytes: () => cap,
       timeoutMs,
+      toolTimeoutMs,
     });
   return {
     remote: (repo: string) => {
@@ -60,6 +64,7 @@ async function fixture(t: TestContext, names: string[]) {
     make,
     setCap: (value: number) => (cap = value),
     setTimeout: (value: number) => (timeoutMs = value),
+    setToolTimeout: (value: number) => (toolTimeoutMs = value),
     folder: (repo: string) => conflictStoreDirectory(directory, account, repo),
     exists: (file: string) =>
       fs.stat(file).then(
@@ -94,6 +99,22 @@ void test('a research clone has both commits and no file contents until a tool r
   assert.equal(await present(), true, 'the search fetched what it read in one request');
   const read = await tools.read({ path: 'src/a.ts', rev: 'base' });
   assert.equal(read.text, '1\texport const shop = 1;');
+  // tests_for reads test files with on-demand fetches off: it fetched them first, in a batch.
+  const tests = await tools.tests_for({ symbol: 'shop', rev: 'head' });
+  assert.deepEqual(tests.unchecked, ['tests/a.test.ts'], 'found by content; this test parses nothing');
+});
+
+void test('a tool command that runs out of time is a research refusal', async (t) => {
+  const f = await fixture(t, ['shop']);
+  const { baseSha, headSha } = f.remote('acme/shop');
+  f.setToolTimeout(0);
+  const clone = ready(await f.make().ensureResearchRepo('acme', 'shop', baseSha, headSha));
+  t.after(() => clone.release());
+  await assert.rejects(
+    clone.git(['ls-tree', '-r', headSha]),
+    (error: unknown) =>
+      error instanceof ResearchToolError && /too large to search in time; pass paths/.test(error.message)
+  );
 });
 
 void test('a clone that is not ready in time, or cannot be made, is unavailable with a reason', async (t) => {

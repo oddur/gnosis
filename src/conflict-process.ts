@@ -7,6 +7,9 @@ export const CONFLICT_PROCESS_TIMEOUT = 'The operation timed out. Reopen the wor
 export const isConflictProcessTimeout = (error: unknown) =>
   error instanceof Error && error.message === CONFLICT_PROCESS_TIMEOUT;
 
+/** Stderr a records-mode run keeps. */
+const STDERR_KEPT = 64 * 1024;
+
 /** Bounded subprocess groups: cancellation also stops Git's network helpers. */
 export function runConflictProcess(
   command: string,
@@ -43,6 +46,7 @@ export function runConflictProcess(
     let size = 0,
       failure: Error | undefined,
       early: 'stopped' | 'overflow' | undefined,
+      errBytes = 0,
       records = 0,
       forceTimer: ReturnType<typeof setTimeout> | undefined;
     const stop = (reason: Error | 'stopped' | 'overflow') => {
@@ -99,8 +103,13 @@ export function runConflictProcess(
       else out.push(data);
     };
     const collect = (list: Buffer[], data: Buffer) => {
-      if (list === out && options.records) {
-        collectRecords(data, options.records);
+      if (options.records) {
+        // Records mode counts stdout alone; stderr keeps its start and never fails the run.
+        if (list === out) collectRecords(data, options.records);
+        else if (errBytes < STDERR_KEPT) {
+          err.push(data.subarray(0, STDERR_KEPT - errBytes));
+          errBytes += data.length;
+        }
         return;
       }
       size += data.length;

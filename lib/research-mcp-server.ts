@@ -47,7 +47,11 @@ export function createResearchBudget(budget: ResearchBudget, now: () => number =
       uses += cost;
       return undefined;
     },
-    /** Gives back a call's cost: it was refused for size and did no work worth counting. */
+    /**
+     * Gives back a call's cost. Only for a refusal made before any work started (the blob-limit check before a
+     * search): the main process marks those `uncharged`. A call that streamed output and then overflowed stays
+     * charged, so the refund window is the check alone.
+     */
     refund(tool: ResearchToolName, input: unknown) {
       uses = Math.max(0, uses - researchToolCost(tool, input));
     },
