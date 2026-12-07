@@ -15,6 +15,11 @@ const MAX_HEIGHT = 1700;
 export interface MermaidRenderOptions {
   /** Mermaid's browser bundle (mermaid/dist/mermaid.min.js). The app loads it lazily (src/mermaid-script.ts). */
   script: string | (() => Promise<string>);
+  /**
+   * ELK's layouts as a classic script that registers them with `globalThis.mermaid` (src/mermaid-script.ts), so an
+   * architecture diagram is laid out as the reader lays it out. Unset, or failing to load: dagre.
+   */
+  elkScript?: string | (() => Promise<string>);
   /** Light only, or light and dark. Light and dark by default. */
   themes?: ('light' | 'dark')[];
   signal?: AbortSignal;
@@ -48,6 +53,16 @@ export async function renderMermaidInBrowser(source: string, kind: MermaidKind, 
       (async (): Promise<MermaidRender> => {
         await window.loadURL('data:text/html,<html><head><meta charset="utf-8"></head><body style="margin:0"></body></html>');
         await window.webContents.executeJavaScript(`${script}\n;void 0`);
+        // ELK for architecture diagrams, as the reader uses it (lib/diagram-theme.ts withLayoutFallback); dagre if it fails.
+        let elk = false;
+        if (kind === 'architecture' && options.elkScript) {
+          try {
+            const elkScript = typeof options.elkScript === 'string' ? options.elkScript : await options.elkScript();
+            elk = (await window.webContents.executeJavaScript(`${elkScript}\n;!!globalThis.__gnosisElkRegistered`)) === true;
+          } catch (error) {
+            console.warn('[diagrams] ELK layout unavailable offscreen; using dagre:', error);
+          }
+        }
         const issues: string[] = [];
         const images: GenerationImage[] = [];
         let parsed = true;
@@ -61,9 +76,19 @@ export async function renderMermaidInBrowser(source: string, kind: MermaidKind, 
             mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark))});
             try { await mermaid.parse(${JSON.stringify(source)}); }
             catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
+            const prepared = ${JSON.stringify(prepareMermaid(source, kind, tokens, dark))};
             let svg;
-            try { svg = (await mermaid.render('d${token.slice(0, 8)}${theme}', ${JSON.stringify(prepareMermaid(source, kind, tokens, dark))})).svg; }
-            catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
+            if (${elk ? 'true' : 'false'}) {
+              try {
+                mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark, 'elk'))});
+                svg = (await mermaid.render('e${token.slice(0, 8)}${theme}', prepared)).svg;
+              } catch { svg = undefined; }
+              mermaid.initialize(${JSON.stringify(mermaidConfig(tokens, dark))});
+            }
+            if (!svg) {
+              try { svg = (await mermaid.render('d${token.slice(0, 8)}${theme}', prepared)).svg; }
+              catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
+            }
             document.body.style.background = ${JSON.stringify(tokens.card)};
             document.body.innerHTML = '<div id="host" style="display:inline-block;padding:16px">' + svg + '</div>';
             (${markBandNotes.toString()})(document.querySelector('#host svg'));

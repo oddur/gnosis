@@ -1,17 +1,30 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  BAND_COVERAGE_LIMIT,
   CANONICAL_BAND,
   checkMermaid,
   escapeLabelEntities,
   lintMermaid,
   mermaidHazards,
   mermaidOutlineText,
+  mermaidWithinLimits,
   outlineFlowchart,
   outlineSequence,
   sanitizeMermaid,
 } from '../lib/mermaid-diagram';
-import { DIAGRAM_TOKENS, looksLikeIdentifier, prepareMermaid } from '../lib/diagram-theme';
+import {
+  DIAGRAM_TOKENS,
+  diagramThemeCss,
+  ELK_OPTIONS,
+  looksLikeIdentifier,
+  mermaidConfig,
+  mermaidThemeVariables,
+  prepareMermaid,
+  roleClassDefs,
+  withLayoutFallback,
+} from '../lib/diagram-theme';
+import { DIAGRAM_INTENT_DIRECTIVE } from '../lib/diagram-prompts/intents';
 import { normalizeExplanationDiagram } from '../lib/explanation-diagrams';
 import { renderDiagramMermaid } from '../lib/mermaid';
 
@@ -35,7 +48,7 @@ const SEQ = `sequenceDiagram
     C-->>H: snapshot
   else missing or stale
     rect rgb(255, 0, 0)
-      Note over H,F: new
+      Note over H,F: new — revalidate with the etag
       H->>F: fetch(repoId, etag)
       F-->>H: 304 Not Modified
     end
@@ -111,10 +124,19 @@ void test('limits and label lengths are enforced', () => {
   assert.ok(lintMermaid(crowded, 'sequence').issues.some((issue) => /participants/.test(issue)));
   const chatty = `flowchart LR\n  A[One]:::changed -->|reads the whole cache from disk| B[Two]`;
   assert.ok(lintMermaid(chatty, 'architecture').issues.some((issue) => /1–3 words/.test(issue)));
+  // A condition in parentheses is not counted as words: a conditional call carries it.
+  const conditional = `flowchart LR\n  A[get]:::changed -->|upsert on miss (prefsReadFromTable)| B[table]\n  A -->|reads (flag off)| C[cache]`;
+  assert.deepEqual(lintMermaid(conditional, 'architecture').issues, []);
+  assert.ok(mermaidWithinLimits(lintMermaid(conditional, 'architecture').outline));
+  // Sibling edges, some labelled and some not, read as different relationships.
+  const siblings = `flowchart LR\n  R[register]:::changed -->|register| X[csv]\n  R --> Y[json]`;
+  assert.ok(lintMermaid(siblings, 'architecture').issues.some((issue) => /partly labelled/.test(issue)));
+  const grouped = `flowchart LR\n  R[register]:::changed -->|register| X[csv]\n  R -->|register| Y[json]`;
+  assert.ok(!lintMermaid(grouped, 'architecture').issues.some((issue) => /partly labelled/.test(issue)));
   const unmarked = `flowchart LR\n  A[One] --> B[Two]`;
   assert.ok(lintMermaid(unmarked, 'architecture').issues.some((issue) => /:::changed/.test(issue)));
   assert.ok(lintMermaid(SEQ, 'architecture').issues.some((issue) => /flowchart LR/.test(issue)));
-  const unlabelledBand = SEQ.replace('Note over H,F: new', 'Note over H,F: fetch it');
+  const unlabelledBand = SEQ.replace('Note over H,F: new — revalidate with the etag', 'Note over H,F: fetch it');
   assert.ok(lintMermaid(unlabelledBand, 'sequence').issues.some((issue) => /rect band/.test(issue)));
   const many = `flowchart LR\n${Array.from({ length: 14 }, (_, i) => `  N${i}[Node ${i}]:::changed`).join('\n')}`;
   assert.ok(lintMermaid(many, 'architecture').issues.some((issue) => /Too many nodes/.test(issue)));
@@ -195,7 +217,7 @@ void test('every sequence band starts with its note, and a sequence marks at lea
   const noBand = 'sequenceDiagram\n  A->>B: get()\n  B-->>A: value';
   assert.ok(lintMermaid(noBand, 'sequence').issues.some((issue) => /rect band that starts/.test(issue)));
   const secondUnmarked =
-    'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new\n    A->>B: get()\n  end\n  rect rgb(0,0,0)\n    A->>B: again\n  end';
+    'sequenceDiagram\n  A->>B: start()\n  B-->>A: ok\n  A->>B: next()\n  B-->>A: ok\n  rect rgb(0,0,0)\n    Note over A,B: new — fetch once\n    A->>B: get()\n  end\n  rect rgb(0,0,0)\n    A->>B: again\n  end';
   assert.ok(lintMermaid(secondUnmarked, 'sequence').issues.some((issue) => /Each rect band must start/.test(issue)));
   assert.deepEqual(lintMermaid(SEQ, 'sequence').issues, []);
 });
@@ -223,7 +245,86 @@ void test('labels Mermaid would misread are escaped before parsing: semicolons, 
 void test('a whole new flow has no band and says (new) in its title; a band around everything is refused', () => {
   const plain = 'sequenceDiagram\n  A->>B: get()\n  B-->>A: value';
   assert.deepEqual(lintMermaid(plain, 'sequence', { title: 'Token refresh (new)' }).issues, []);
-  const banded = 'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new\n    A->>B: get()\n    B-->>A: value\n  end';
-  assert.ok(lintMermaid(banded, 'sequence').issues.some((issue) => /Every message is new/.test(issue)));
-  assert.ok(lintMermaid(banded, 'sequence', { title: 'Refresh (new)' }).issues.some((issue) => /remove the band/.test(issue)));
+  const banded = 'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new — fetch once\n    A->>B: get()\n    B-->>A: value\n  end';
+  assert.ok(lintMermaid(banded, 'sequence').issues.some((issue) => /covers 2 of 2 messages/.test(issue)));
+  assert.ok(lintMermaid(banded, 'sequence', { title: 'Refresh (new)' }).issues.some((issue) => /Remove the band/.test(issue)));
+});
+
+void test('one band, around under 80% of the flow, whose note states the point', () => {
+  const flow = (banded: number, total: number, note = 'Note over A,B: new — one shared refresh') => {
+    const plain = Array.from({ length: total - banded }, (_, i) => `  A->>B: step${i}()`);
+    const inBand = Array.from({ length: banded }, (_, i) => `    A->>B: band${i}()`);
+    return ['sequenceDiagram', ...plain, '  rect rgb(0,0,0)', `    ${note}`, ...inBand, '  end'].join('\n');
+  };
+  const issues = (source: string) => lintMermaid(source, 'sequence').issues;
+  assert.deepEqual(issues(flow(3, 6)), []);
+  assert.ok(issues(flow(5, 6)).some((issue) => /covers 5 of 6 messages/.test(issue)), '83% is the whole flow');
+  assert.ok(issues(flow(4, 5)).some((issue) => /covers 4 of 5/.test(issue)), 'exactly 80% is refused');
+  assert.ok(issues(flow(2, 6, 'Note over A,B: new')).some((issue) => /must state the point/.test(issue)), 'a bare "new" says nothing');
+  assert.deepEqual(issues(flow(2, 6, 'Note over A,B: changed: retries twice now')), []);
+  assert.equal(BAND_COVERAGE_LIMIT, 0.8);
+});
+
+void test('context nodes read in normal ink with a thin neutral border; only removed is muted', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens = DIAGRAM_TOKENS[theme];
+    const defs = roleClassDefs(tokens).split('\n');
+    const context = defs.find((line) => line.startsWith('classDef context')) ?? '';
+    assert.match(context, new RegExp(`fill:transparent,stroke:${tokens.input},stroke-width:1px,color:${tokens.foreground}$`));
+    assert.doesNotMatch(context, new RegExp(tokens.mutedForeground));
+    assert.match(defs.find((line) => line.startsWith('classDef removed')) ?? '', new RegExp(`color:${tokens.mutedForeground}`));
+    assert.match(defs.find((line) => line.startsWith('classDef external')) ?? '', /stroke-dasharray:6 4/);
+  }
+});
+
+void test('architecture flowcharts lay out with ELK, sequences with dagre, and dagre is the fallback', async () => {
+  const elk = mermaidConfig(DIAGRAM_TOKENS.light, false, 'elk');
+  assert.equal(elk.layout, 'elk');
+  assert.deepEqual(elk.elk, ELK_OPTIONS);
+  assert.equal(ELK_OPTIONS.mergeEdges, false, 'every edge keeps its own route and label');
+  const dagre = mermaidConfig(DIAGRAM_TOKENS.light, false);
+  assert.equal('layout' in dagre, false);
+  assert.equal('elk' in dagre, false);
+  const layouts: string[] = [];
+  const render = (layout: string) => (layouts.push(layout), Promise.resolve(`<svg data-layout="${layout}"/>`));
+  // A sequence never loads ELK.
+  let loads = 0;
+  assert.equal(await withLayoutFallback('sequence', () => (loads++, Promise.resolve(true)), render), '<svg data-layout="dagre"/>');
+  assert.equal(loads, 0);
+  assert.equal(await withLayoutFallback('architecture', () => Promise.resolve(true), render), '<svg data-layout="elk"/>');
+  // ELK that can't load, or whose loader throws: dagre.
+  assert.equal(await withLayoutFallback('architecture', () => Promise.resolve(false), render), '<svg data-layout="dagre"/>');
+  assert.equal(await withLayoutFallback('architecture', () => Promise.reject(new Error('chunk failed')), render), '<svg data-layout="dagre"/>');
+  // ELK whose layout fails: dagre for that diagram.
+  layouts.length = 0;
+  const failing = (layout: string) => (layouts.push(layout), layout === 'elk' ? Promise.reject(new Error('layout')) : Promise.resolve('<svg/>'));
+  assert.equal(await withLayoutFallback('architecture', () => Promise.resolve(true), failing), '<svg/>');
+  assert.deepEqual(layouts, ['elk', 'dagre']);
+});
+
+void test('the planner maps the overview when a component is inserted between others or writes to a second place', () => {
+  for (const directive of [
+    'inserts a new component between existing ones',
+    'write to or read from a second place',
+    'dual writes, caches, fallbacks',
+    'adds or rewires two or more components',
+    'Return [] for small, local or obvious changes',
+    'at most ONE diagram each, unless a second answers a clearly different question',
+    'A sequence and an illustration of the same flow are redundant',
+  ])
+    assert.ok(DIAGRAM_INTENT_DIRECTIVE.includes(directive), directive);
+});
+
+void test('changed nodes get a "changed" marker; guards and section labels read in full ink at one weight', () => {
+  const prepared = prepareMermaid('flowchart LR\n  A[Router]:::changed --> B[Cache]:::added', 'architecture', DIAGRAM_TOKENS.light, false);
+  assert.match(prepared, /A\["Router<br\/><span class='dg-changed'>changed<\/span>"\]:::changed/);
+  assert.match(prepared, /B\["Cache<br\/><span class='dg-new'>new<\/span>"\]:::added/);
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens = DIAGRAM_TOKENS[theme];
+    const css = diagramThemeCss(tokens);
+    assert.match(css, new RegExp(`\\.loopText,\\.loopText>tspan,\\.labelText,\\.labelText>tspan\\{[^}]*font-weight:600 !important;fill:${tokens.foreground} !important`));
+    assert.equal(mermaidThemeVariables(tokens, theme === 'dark').loopTextColor, tokens.foreground);
+  }
+  const sequence = mermaidConfig(DIAGRAM_TOKENS.light, false).sequence;
+  assert.ok(sequence.boxMargin <= 6 && sequence.messageMargin <= 26, 'a guard sits close to its first message');
 });

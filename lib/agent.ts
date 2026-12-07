@@ -9,8 +9,6 @@ import {
 } from './svg-illustration';
 import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from './review-overview';
 import { normalizeDiagramBrief } from './diagram-spec';
-import { DIAGRAM_INTENT_DIRECTIVE, DIAGRAM_INTENT_SCHEMA } from './diagram-prompts/intents';
-import { normalizeDiagramIntents } from './explanation-diagrams';
 import type { GenerateOptions } from './provider';
 import { FILE_SUMMARY_DIRECTIVE } from './file-summaries';
 import { numberExplanationDiffs } from './inline-explanations';
@@ -403,8 +401,6 @@ STORY ARC: Write a short narrative thread that connects all topics into a cohere
 
 NARRATIVE BRIEF per topic: State the question this chapter should answer, the evidence to connect, and any assumption the writer must verify. Keep it to 1-2 sentences.
 
-{{DIAGRAMS}}
-
 RISK: Assess based on: auth/payment/data model changes = high; new features with tests = medium; refactoring with coverage = low; docs/config = low.
 
 IMPORTANCE per topic:
@@ -418,11 +414,8 @@ Respond with valid JSON only. No explanation outside the JSON.`;
  * The planner's system prompt. It detects the shapes unless the explanation's shape is already set (`shape`): a shape
  * the reader chose, or the one a local update keeps. Then it is told the shape and does not detect.
  */
-export function plannerSystem(shape?: Pick<ShapeInfo, 'primary' | 'extras'>, diagrams = true): string {
-  return PLANNER_SYSTEM_TEMPLATE.replace('{{PLANNER_SHAPES}}', () => (shape ? fixedShapeDirective(shape) : SHAPE_DETECTION_DIRECTIVE)).replace(
-    '{{DIAGRAMS}}',
-    () => (diagrams ? DIAGRAM_INTENT_DIRECTIVE : 'DIAGRAMS: Diagrams are off for this explanation. Return "overviewDiagrams": [] and "diagrams": [] for every topic.')
-  );
+export function plannerSystem(shape?: Pick<ShapeInfo, 'primary' | 'extras'>): string {
+  return PLANNER_SYSTEM_TEMPLATE.replace('{{PLANNER_SHAPES}}', () => (shape ? fixedShapeDirective(shape) : SHAPE_DETECTION_DIRECTIVE));
 }
 /** Exported for the noise eval's prompt hash (scripts/explanation-noise-eval.ts): the planner that detects. */
 export const PLANNER_SYSTEM = plannerSystem();
@@ -438,7 +431,6 @@ Respond with JSON matching this schema exactly:
   "riskRationale": string,
 {{SHAPES_FIELD}}
   "storyArc": string,
-  "overviewDiagrams": [${DIAGRAM_INTENT_SCHEMA}],
   "topics": [
     {
       "title": string,
@@ -447,8 +439,7 @@ Respond with JSON matching this schema exactly:
       "hunkIds": ["hunk-0", "hunk-3", ...],
       "dependsOn": [],
       "order": 1,
-      "narrativeBrief": string,
-      "diagrams": [${DIAGRAM_INTENT_SCHEMA}]
+      "narrativeBrief": string
     }
   ]
 }`;
@@ -495,8 +486,6 @@ export async function planReview(
     allowedTools?: string[];
     nonStrictMcp?: boolean;
     effort?: import('./effort').Effort;
-    /** Plan diagram intents (lib/explanation-diagrams.ts). On unless the explanation's Diagrams setting is Off. */
-    diagrams?: boolean;
     /** The model call, injectable for the diagram eval (lib/diagram-pipeline.ts); the provider's by default. */
     generate?: (options: GenerateOptions) => Promise<string>;
   },
@@ -507,8 +496,7 @@ export async function planReview(
   const provider = getProvider(providerName);
   const userMessage =
     prMetadata + (prMetadata.includes(hunkIndex) ? '' : '\n' + hunkIndex) + plannerUserSuffix(noiseLevel, shape);
-  const diagrams = toolOpts?.diagrams ?? true;
-  const systemPrompt = plannerSystem(shape, diagrams);
+  const systemPrompt = plannerSystem(shape);
   const run = toolOpts?.generate ?? ((options: GenerateOptions) => provider.generate(options));
 
   const generate = (content: string) => {
@@ -543,12 +531,12 @@ export async function planReview(
     throw new Error('Planner response missing required fields (summary, riskLevel, topics)');
   }
 
-  // Diagram intents, normalized and capped per place; the explanation-wide cap applies where they are drawn.
-  parsed.overviewDiagrams = diagrams ? normalizeDiagramIntents(parsed.overviewDiagrams, 'overview') : [];
-  parsed.topics.forEach((topic, index) => {
+  // Diagram intents come from their own call once the plan exists (lib/diagram-intents.ts), never from the planner.
+  delete parsed.overviewDiagrams;
+  for (const topic of parsed.topics) {
     topic.diagramBrief = normalizeDiagramBrief(topic.diagramBrief);
-    topic.diagrams = diagrams ? normalizeDiagramIntents(topic.diagrams, `t${index + 1}`) : [];
-  });
+    delete topic.diagrams;
+  }
   // Detection with the caps and fallbacks enforced in code: anything doubtful is General. A set shape is not detected.
   if (!shape) parsed.shapeInfo = resolveShapeDetection(parsed.shapes);
   delete parsed.shapes;

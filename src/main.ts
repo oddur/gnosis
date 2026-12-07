@@ -202,7 +202,7 @@ import { buildExplanationSource, refineExplanationText } from '../lib/review-ref
 import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../lib/context-builder';
 import { completeOutline, explanationPublicApi, outlineFiles, readExplanationOutlines, type ExplanationOutline } from '../lib/explanation-outlines';
 import { normalizePublicApi } from '../lib/public-api';
-import { prAffectedSymbols } from '../lib/explanation-context';
+import { affectedSymbolsSection, prAffectedSymbols } from '../lib/explanation-context';
 import { normalizeStyleDefault, sameStyle, styleDefault } from '../lib/explanation-style';
 import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview } from '../lib/agent';
 import { buildArchive, parseArchive } from '../lib/review-archive';
@@ -214,9 +214,10 @@ import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
 import { applyDiagramOutcome, capDiagramIntents, normalizeDiagramsMode, plannedIntent, withoutDrawContext } from '../lib/explanation-diagrams';
 import { capDiagramContext, drawDiagram, DIAGRAM_CONCURRENCY, type DiagramPlace } from '../lib/diagram-pipeline';
+import { extractDiagramIntents, type DiagramIntentsResult } from '../lib/diagram-intents';
 import { placeDiagramResults, startDiagramGrace, startExplanationDiagrams, type DiagramRunResult } from './explanation-diagram-runs';
 import { renderMermaidInBrowser } from './diagram-render';
-import { loadMermaidScript } from './mermaid-script';
+import { loadElkScript, loadMermaidScript } from './mermaid-script';
 import { appendShapeOverride, GENERAL_DETECTED, localUpdateShape, shapeFields, shapeOverride, userShape, writtenShape, type SavedShapeFields, type ShapeInfo } from '../lib/explanation-shape';
 import { carriedTerms, mergeSectionTerms, type SectionTerms } from '../lib/explanation-terms';
 import { crossCheckNarratives } from '../lib/narrative-review';
@@ -2346,8 +2347,8 @@ handleInteractive('draw-explanation-diagram', async (_event, reviewId: unknown, 
           model,
           effort,
           signal: controller.signal,
-          renderMermaid: (source, kind, signal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal }),
-          renderSvg: validateSvgIllustrationInBrowser,
+          renderMermaid: (source, kind, signal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, elkScript: loadElkScript, signal }),
+          renderSvg: (illustration, signal) => validateSvgIllustrationInBrowser(illustration, signal, { strictLayout: true }),
         }
       );
     });
@@ -3639,7 +3640,7 @@ async function runBackgroundGeneration(
       const plannerContext = buildPlannerContext(prData, changedFiles, plannerIndex, excludedFilesSummary, projectClaudeContext, planningHunks, noise.leftOut, publicApi) + `\n\n<explanation_instructions>\n${instructions}\n</explanation_instructions>`;
       // With Focused sections the slices' content hash is part of the key: a different cut is a different plan (#562).
       checkpoint = await openReviewCheckpoint(path.join(getReviewsDir(), 'unfinished'), focusCheckpointKey({
-        version: 12, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
+        version: 13, account: generationAccount, provider, model, instructions, educationMode, reviewSuggestions,
         thinking, effort, scope: request.prUrl, snapshot: reviewSnapshot?.fingerprint, baseSha: prData.baseSha, headSha: prData.headSha,
         localToolsOn, plannerContext, hunkIndex: plannerIndex, reduceNoise: noiseLevel, shape: presetShape ?? 'detect',
         diagrams: diagramsMode,
@@ -3654,7 +3655,7 @@ async function runBackgroundGeneration(
         (chunk, isThinking) => broadcastToAllWindows('review-progress', { reviewId, chunk, isThinking }),
         thinking ?? false,
         signal,
-        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, diagrams: diagramsMode !== 'off' },
+        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort },
         noiseLevel,
         presetShape,
       ));
@@ -3726,10 +3727,34 @@ async function runBackgroundGeneration(
         baseRepo: prData.baseRepo,
         imageFiles: changedFiles.filter((f) => imageMimeType(f.filename)).map((f) => f.filename),
       });
+      // Diagram intents (lib/diagram-intents.ts): one focused call once the plan exists. The writers wait for it, since
+      // they are told their section's diagrams; it is short. A failed call means no diagrams, never a failed explanation.
+      let intents: DiagramIntentsResult | undefined;
+      if (diagramsMode !== 'off' && sortedTopics.length) {
+        const intentKey = reviewFingerprint({ intents: 1, plannerContext, topics: sortedTopics.map((topic) => [topic.title, topic.hunkIds]), provider, model, effort });
+        intents = checkpoint.intents(intentKey);
+        if (!intents) {
+          reportReviewPhase({ reviewId, phase: 'Planning diagrams' });
+          intents = await extractDiagramIntents(
+            {
+              plan: { ...plan, topics: sortedTopics },
+              plannerContext,
+              affectedSymbols: affectedSymbolsSection(affectedSymbols),
+              files: sortedTopics.map((topic) => [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]),
+            },
+            { generate: (generateOptions) => getProvider(provider).generate(generateOptions), model, effort, signal }
+          ).catch((error: unknown) => {
+            signal.throwIfAborted();
+            console.warn('[diagrams] The diagram plan failed; this explanation has no diagrams:', error);
+            return undefined;
+          });
+          if (intents && !intents.error) await checkpoint.setIntents(intentKey, intents);
+        }
+      }
       // Diagram intents per place, capped for the whole explanation (lib/explanation-diagrams.ts).
-      const plannedPlaces = diagramsMode === 'off' ? [] : capDiagramIntents([
-        { placeId: 'overview', title: 'Change overview', diagrams: plan.overviewDiagrams ?? [] },
-        ...sortedTopics.map((topic, idx) => ({ placeId: `slide-${keptCount + idx + 1}`, title: topic.title, diagrams: topic.diagrams ?? [] })),
+      const plannedPlaces = diagramsMode === 'off' || !intents ? [] : capDiagramIntents([
+        { placeId: 'overview', title: 'Change overview', diagrams: intents.overview },
+        ...sortedTopics.map((topic, idx) => ({ placeId: `slide-${keptCount + idx + 1}`, title: topic.title, diagrams: intents.sections[idx] ?? [] })),
       ]);
       // Writers are told the diagrams drawn beside their section, so they neither repeat nor contradict them.
       const sectionDiagrams = (idx: number) =>
@@ -3799,8 +3824,8 @@ async function runBackgroundGeneration(
               signal: diagramStop.signal,
               stop: diagramGrace.signal,
               concurrency: DIAGRAM_CONCURRENCY,
-              renderMermaid: (source, kind, renderSignal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal: renderSignal }),
-              renderSvg: validateSvgIllustrationInBrowser,
+              renderMermaid: (source, kind, renderSignal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, elkScript: loadElkScript, signal: renderSignal }),
+              renderSvg: (illustration, signal) => validateSvgIllustrationInBrowser(illustration, signal, { strictLayout: true }),
               paused: () => !!workbench.providerPause(provider),
               pauseFrom: (error) => {
                 const pause = providerPause(provider, error, Date.now());

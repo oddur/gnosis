@@ -5,10 +5,10 @@ import { CANONICAL_BAND, outlineFlowchart, type MermaidKind } from './mermaid-di
  * model assigns roles; everything here decides how they look, in light and dark, the same in the reader and in the
  * offscreen render the reviewer sees (src/diagram-render.ts).
  *
- * - changed: accent outline, thicker border.
+ * - changed: accent outline, thicker border, a "changed" marker.
  * - added: accent tint, a "new" marker.
  * - removed: muted, dashed, struck label.
- * - context: plain and muted.
+ * - context: normal ink, a thin neutral border, no fill (it is part of the picture, not disabled).
  * - external: dashed outline, no fill.
  * Status colours (green, red) are never used for added or removed, and every role has a mark besides colour.
  */
@@ -141,7 +141,8 @@ export function mermaidThemeVariables(tokens: DiagramTokens, dark: boolean): Rec
     labelBoxBkgColor: tokens.secondary,
     labelBoxBorderColor: tokens.input,
     labelTextColor: tokens.foreground,
-    loopTextColor: tokens.mutedForeground,
+    // Guards and section labels (alt, else, loop) carry the conditions: full ink, like the messages.
+    loopTextColor: tokens.foreground,
     noteBkgColor: tokens.secondary,
     noteBorderColor: tokens.border,
     noteTextColor: tokens.mutedForeground,
@@ -157,7 +158,8 @@ export function roleClassDefs(tokens: DiagramTokens): string {
     `classDef changed fill:${tokens.card},stroke:${tokens.ring},stroke-width:2.5px,color:${tokens.foreground}`,
     `classDef added fill:${tokens.accent},stroke:${tokens.ring},stroke-width:1.5px,color:${tokens.accentForeground}`,
     `classDef removed fill:transparent,stroke:${tokens.mutedForeground},stroke-width:1.25px,stroke-dasharray:5 4,color:${tokens.mutedForeground}`,
-    `classDef context fill:${tokens.secondary},stroke:${tokens.border},stroke-width:1px,color:${tokens.mutedForeground}`,
+    // Context is part of the picture, not disabled: normal ink, a thin neutral border, no fill. Only removed is muted.
+    `classDef context fill:transparent,stroke:${tokens.input},stroke-width:1px,color:${tokens.foreground}`,
     `classDef external fill:transparent,stroke:${tokens.mutedForeground},stroke-width:1px,stroke-dasharray:6 4,color:${tokens.mutedForeground}`,
   ].join('\n');
 }
@@ -170,6 +172,7 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
   return [
     `.nodeLabel,.edgeLabel,.cluster-label,.messageText,.noteText,.labelText,.loopText,.actor{font-family:${tokens.fontSans};}`,
     `.dg-ident{font-family:${tokens.fontMono};font-size:.92em;font-weight:500;letter-spacing:0;background:none;padding:0;}`,
+    `.dg-changed{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.foreground};background:transparent;}`,
     `.dg-new{display:inline-block;margin-top:3px;padding:0 5px;border:1px solid ${tokens.ring};border-radius:3px;font-size:10.5px;line-height:15px;font-weight:600;letter-spacing:.02em;color:${tokens.accentForeground};}`,
     `.dg-role{font-size:11px;font-weight:500;color:${tokens.mutedForeground};}`,
     `.node.removed .nodeLabel{text-decoration:line-through;text-decoration-thickness:1px;}`,
@@ -185,14 +188,55 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `rect.note.dg-band-note{fill:${tokens.accent} !important;stroke:${tokens.ring} !important;stroke-width:1px !important;}`,
     `text.noteText.dg-band-note-text,text.noteText.dg-band-note-text>tspan{fill:${tokens.accentForeground} !important;font-weight:600 !important;letter-spacing:.02em;}`,
     `.noteText,.noteText>tspan{font-size:12px !important;color:${tokens.mutedForeground};}`,
-    `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px !important;font-weight:600;}`,
+    // Every guard and section label (the first branch and each else) at one weight and full ink, in both themes.
+    `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px !important;font-weight:600 !important;fill:${tokens.foreground} !important;opacity:1 !important;}`,
     `text.actor,text.actor>tspan{font-size:13px !important;font-weight:600;}`,
   ].join('\n');
 }
 
 /** The Mermaid configuration for one theme. `securityLevel: 'strict'` keeps labels as text and markup we add. */
-export function mermaidConfig(tokens: DiagramTokens, dark: boolean) {
+/** The graph layout: ELK for architecture flowcharts when it loads, dagre otherwise (and always for sequences). */
+export type DiagramLayout = 'dagre' | 'elk';
+
+/**
+ * ELK's options for architecture flowcharts (Mermaid passes these to ELK's layered algorithm; its wrapper places edge
+ * labels inline at the centre of their own edge and routes orthogonally, which keeps each label on its edge):
+ * - mergeEdges false: every edge keeps its own route and its own label, so a label never sits on a shared trunk;
+ * - BRANDES_KOEPF node placement: straight, aligned edges, so labels sit on long straight runs;
+ * - NODES_AND_EDGES model order: the layout follows the order the source defines nodes and edges in, which the prompt
+ *   asks to be reading order, so a pipeline reads left to right as written;
+ * - GREEDY_MODEL_ORDER cycle breaking: a back edge (a retry, an ack) is the one reversed, not a forward call.
+ */
+export const ELK_OPTIONS = {
+  mergeEdges: false,
+  nodePlacementStrategy: 'BRANDES_KOEPF',
+  considerModelOrder: 'NODES_AND_EDGES',
+  cycleBreakingStrategy: 'GREEDY_MODEL_ORDER',
+  forceNodeModelOrder: false,
+} as const;
+
+/**
+ * Renders with ELK for an architecture diagram when it loads, and falls back to dagre when ELK can't load or its
+ * layout fails. Sequences never use ELK. `render` draws with the given layout.
+ */
+export async function withLayoutFallback(
+  kind: 'sequence' | 'architecture',
+  loadElk: () => Promise<boolean>,
+  render: (layout: DiagramLayout) => Promise<string>
+): Promise<string> {
+  if (kind !== 'architecture') return render('dagre');
+  const elk = await loadElk().catch(() => false);
+  if (!elk) return render('dagre');
+  try {
+    return await render('elk');
+  } catch {
+    return render('dagre');
+  }
+}
+
+export function mermaidConfig(tokens: DiagramTokens, dark: boolean, layout: DiagramLayout = 'dagre') {
   return {
+    ...(layout === 'elk' ? { layout: 'elk', elk: ELK_OPTIONS } : {}),
     startOnLoad: false,
     securityLevel: 'strict' as const,
     suppressErrorRendering: true,
@@ -214,9 +258,12 @@ export function mermaidConfig(tokens: DiagramTokens, dark: boolean) {
       useMaxWidth: false,
       mirrorActors: false,
       actorMargin: 44,
-      messageMargin: 30,
-      boxMargin: 8,
-      noteMargin: 8,
+      // Mermaid 11 spaces messages and a guard's first message by boxMargin and boxTextMargin (messageMargin is unused):
+      // tight enough that a guard sits just above its first message, loose enough that labels never touch.
+      messageMargin: 24,
+      boxMargin: 6,
+      boxTextMargin: 3,
+      noteMargin: 6,
       diagramMarginX: 12,
       diagramMarginY: 12,
       width: 140,
@@ -264,7 +311,7 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
   for (const node of outline.nodes) {
     const lines = node.label.split('\n');
     const identifier = looksLikeIdentifier(lines[0]);
-    if (!identifier && node.role !== 'added') continue;
+    if (!identifier && node.role !== 'added' && node.role !== 'changed') continue;
     const [open, close] = node.shape ?? ['[', ']'];
     const parts = lines.map((line, index) =>
       index === 0 && identifier
@@ -274,6 +321,7 @@ export function prepareMermaid(source: string, kind: MermaidKind, tokens: Diagra
           : `<span class='dg-role'>${escapeLabel(line)}</span>`
     );
     if (node.role === 'added') parts.push(`<span class='dg-new'>new</span>`);
+    if (node.role === 'changed') parts.push(`<span class='dg-changed'>changed</span>`);
     const label = `"${parts.join('<br/>')}"`;
     prepared = node.shape
       ? replaceNodeLabel(prepared, node.id, open, close, label)

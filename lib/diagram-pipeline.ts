@@ -2,13 +2,14 @@ import type { GenerateOptions, GenerationImage } from './provider';
 import type { ModelId, PlannerOutput, Provider, TopicPlan } from './types';
 import type { Effort } from './effort';
 import type { IllustrationRender } from './illustration-review';
-import { critiqueDiagram, type DiagramCritique, type DiagramFinding } from './illustration-review';
+import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique, type DiagramCritique, type DiagramFinding } from './illustration-review';
 import { parseModelJson } from './json-repair';
 import { prioritizeDiff } from './prompt-budget';
 import type { SvgIllustration } from './svg-illustration';
 import { mermaidWithinLimits, outlineMermaid, type MermaidKind } from './mermaid-diagram';
 import type { IndexedHunk } from './diff-parse';
 import { buildTopicContext } from './context-builder';
+import { extractDiagramIntents } from './diagram-intents';
 import { evidenceInSection } from './diagram-evidence';
 import {
   capDiagramIntents,
@@ -87,7 +88,8 @@ export interface DiagramPipelineDeps {
 
 /** One generation, automatic fix or reviewer repair of a diagram, with its checks and the review it got. */
 export interface DiagramAttempt {
-  stage: 'generate' | 'fix' | 'repair';
+  /** `format`: one retry that only corrects an answer that was not valid JSON. */
+  stage: 'generate' | 'fix' | 'repair' | 'format' | 'review-format' | 'review';
   /** Mermaid only: Mermaid's parser accepted it. Unset when it never reached the parser. */
   mermaidParsed?: boolean;
   /** Illustration only: the sanitize, render and layout lint passed. */
@@ -166,7 +168,15 @@ const previousBlock = (diagram: ExplanationDiagram) =>
 
 const VERDICTS = { accept: 'ok', repair: 'fix', omit: 'reject' } as const;
 
+/**
+ * History note for a diagram the reviewer could not review, even after its format retry. Fail closed: it is not shown;
+ * it stays in the plan as not drawn, so the reader can Draw it again.
+ */
+export const UNREVIEWED = 'The review was unavailable; not shown, and kept so it can be drawn again.';
+
 class Dropped extends Error {}
+/** The review was unavailable: the diagram is not shown and stays drawable (status `skipped`). */
+class Unreviewed extends Error {}
 
 const skippedOutcome = (placeId: string, intent: DiagramIntent, reason: string): DiagramOutcome => ({
   placeId,
@@ -197,12 +207,13 @@ export async function drawDiagram(
     return deps.generate({ content, systemPrompt: system, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal, ...(images ? { images } : {}) });
   };
   /** The model's answer as a diagram, or the reason it can't be one. */
-  const read = (response: string): { diagram?: ExplanationDiagram; issues: string[] } => {
+  const read = (response: string): { diagram?: ExplanationDiagram; issues: string[]; parseError?: string } => {
     let value: unknown;
     try {
       value = parseModelJson(response);
-    } catch {
-      return { issues: ['The answer was not valid JSON. Return only the JSON object.'] };
+    } catch (error) {
+      const parseError = error instanceof Error ? error.message.slice(0, 300) : 'invalid JSON';
+      return { issues: ['The answer was not valid JSON. Return only the JSON object.'], parseError };
     }
     if (value && typeof value === 'object' && 'omit' in value && typeof value.omit === 'string')
       throw new Dropped(`The model omitted it: ${value.omit.slice(0, 200)}`);
@@ -288,40 +299,90 @@ export async function drawDiagram(
     attempt.issues = [...draft.issues, ...rendered.issues];
     return { diagram, issues: attempt.issues, images: rendered.images, attempt };
   };
+  /**
+   * One model answer, checked. An answer that is not valid JSON gets one format-only retry (stage `format`): the
+   * parse error and the answer itself, asking for the corrected JSON and no other change.
+   */
+  const respond = async (stage: DiagramAttempt['stage'], content: string, images?: GenerationImage[]) => {
+    const raw = await call(content, images);
+    const draft = read(raw);
+    if (!draft.parseError) return check(stage, draft);
+    outcome.attempts.push({ stage, issues: draft.issues });
+    const corrected = read(
+      await call(
+        `<previous_answer>\n${raw.slice(0, 60_000)}\n</previous_answer>\n\nThat answer was not valid JSON (${draft.parseError}). Return only the corrected JSON object, with no other change.`
+      )
+    );
+    return check('format', corrected);
+  };
   const fixNote = (issues: string[]) =>
     `\n\nYour previous answer failed these checks. Fix exactly these problems and keep everything else:\n${issues
       .slice(0, 12)
       .map((issue) => `- ${issue}`)
       .join('\n')}`;
   try {
-    let checked = await check('generate', read(await call(base)));
+    let checked = await respond('generate', base);
     if (checked.issues.length) {
       outcome.fixed = true;
-      checked = await check('fix', read(await call(`${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`)));
+      checked = await respond('fix', `${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`);
       if (checked.issues.length) throw new Dropped(`Failed its checks after one fix: ${checked.issues.slice(0, 3).join('; ')}`);
     }
     const review = async (candidate: typeof checked, previous?: DiagramFinding[]) => {
       const diagram = candidate.diagram;
       if (!diagram || !candidate.images.length) throw new Dropped('It could not be rendered for review.');
-      outcome.calls++;
-      const critique = await critiqueDiagram({
-        content: JSON.stringify({
-          intent: { kind: intent.kind, question: intent.question, takeaway: intent.takeaway, focus: intent.focus, needs: intent.needs ?? [] },
-          diagram: diagram.mermaid ? { title: diagram.title, mermaid: diagram.mermaid } : { svgIllustration: diagram.svgIllustration },
-          outline: diagramTextAlternative(diagram),
-          code: place.context,
-          ...(previous ? { previous_findings: previous } : {}),
-        }),
-        images: candidate.images,
-        model: deps.model,
-        effort: deps.effort,
-        generate: deps.generate,
-        signal,
-      }).catch((error: unknown) => {
+      const ask = (content: string, images?: GenerationImage[]) => {
+        outcome.calls++;
+        return deps.generate({
+          content,
+          systemPrompt: DIAGRAM_CRITIC_PROMPT,
+          model: deps.model,
+          effort: deps.effort,
+          thinking: true,
+          isolated: true,
+          signal,
+          ...(images ? { images } : {}),
+        });
+      };
+      const parse = (raw: string): { critique?: DiagramCritique; error?: string } => {
+        try {
+          return { critique: parseDiagramCritique(raw) };
+        } catch (error) {
+          return { error: error instanceof Error ? error.message.slice(0, 300) : 'invalid review' };
+        }
+      };
+      let critique: DiagramCritique | undefined;
+      try {
+        const raw = await ask(
+          JSON.stringify({
+            intent: { kind: intent.kind, question: intent.question, takeaway: intent.takeaway, focus: intent.focus, needs: intent.needs ?? [] },
+            diagram: diagram.mermaid ? { title: diagram.title, mermaid: diagram.mermaid } : { svgIllustration: diagram.svgIllustration },
+            outline: diagramTextAlternative(diagram),
+            code: place.context,
+            ...(previous ? { previous_findings: previous } : {}),
+          }),
+          candidate.images
+        );
+        let parsed = parse(raw);
+        if (!parsed.critique) {
+          // The reviewer's reply gets the same one format-only retry as a drawing (stage `review-format`).
+          const format: DiagramAttempt = { stage: 'review-format', issues: [`The review was not valid JSON: ${parsed.error ?? ''}`] };
+          outcome.attempts.push(format);
+          parsed = parse(
+            await ask(
+              `<previous_answer>\n${raw.slice(0, 60_000)}\n</previous_answer>\n\nThat review was not valid JSON (${parsed.error ?? 'not the expected shape'}). Return only the corrected JSON object, with no other change.`
+            )
+          );
+        }
+        critique = parsed.critique;
+      } catch (error) {
         signal?.throwIfAborted();
         if (deps.pauseFrom?.(error)) throw error;
-        throw new Dropped(`The review was unavailable: ${error instanceof Error ? error.message : String(error)}`);
-      });
+        outcome.attempts.push({ stage: 'review', issues: [`The review call failed: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`] });
+      }
+      if (!critique) {
+        outcome.attempts.push({ stage: 'review', issues: [UNREVIEWED] });
+        throw new Unreviewed(UNREVIEWED);
+      }
       candidate.attempt.review = {
         verdict: VERDICTS[critique.verdict],
         findings: critique.findings.map((finding) => finding.text),
@@ -344,7 +405,7 @@ export async function drawDiagram(
     const repair = `${base}\n\n${previousBlock(first.diagram)}\n\nA reviewer looked at the rendered diagram. Repair all of these findings and keep what works:\n${first.critique.findings
       .map((finding) => `- [${finding.severity}] ${finding.text}`)
       .join('\n')}`;
-    const repaired = await check('repair', read(await call(repair, checked.images)));
+    const repaired = await respond('repair', repair, checked.images);
     // A repair that does not pass its checks keeps the reviewed candidate, judged by what the review found.
     if (repaired.issues.length || !repaired.diagram) {
       const wrong = wrongOf(first.critique);
@@ -359,8 +420,8 @@ export async function drawDiagram(
     if (wrong.length) throw new Dropped(`Still wrong after one repair: ${wrong[0].text}`);
     return show(second.diagram);
   } catch (error) {
-    if (error instanceof Dropped) {
-      outcome.status = 'dropped';
+    if (error instanceof Dropped || error instanceof Unreviewed) {
+      outcome.status = error instanceof Unreviewed ? 'skipped' : 'dropped';
       outcome.reason = error.message;
       delete outcome.diagram;
       return outcome;
@@ -490,8 +551,21 @@ export async function generateExplanationDiagrams(
     effort: input.effort,
     generate: deps.generate,
   });
-  deps.onEvent?.({ type: 'plan', overview: plan.overviewDiagrams?.length ?? 0, topics: plan.topics.length });
   const hunkMap = new Map(input.hunks.map((hunk) => [hunk.id, hunk]));
+  // The intent call, as the app makes it once the plan exists (lib/diagram-intents.ts).
+  const ordered = [...plan.topics].sort((a, b) => a.order - b.order);
+  const intents = await extractDiagramIntents(
+    {
+      plan,
+      plannerContext: input.plannerContext,
+      hunkIndex: input.hunkIndex,
+      files: ordered.map((topic) => [...new Set(topic.hunkIds.flatMap((id) => hunkMap.get(id)?.filePath ?? []))]),
+    },
+    { generate: deps.generate, model: input.model, effort: input.effort, signal: deps.signal }
+  );
+  plan.overviewDiagrams = intents.overview;
+  ordered.forEach((topic, index) => (topic.diagrams = intents.sections[index] ?? []));
+  deps.onEvent?.({ type: 'plan', overview: intents.overview.length, topics: plan.topics.length, ...(intents.error ? { intentsError: intents.error } : {}) });
   const prFiles = new Set(input.hunks.map((hunk) => hunk.filePath));
   const topics = [...plan.topics].sort((a, b) => a.order - b.order);
   // As the reader's hunks (DiffHunk): the evidence check reads their headers and lines only.

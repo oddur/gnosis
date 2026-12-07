@@ -21,15 +21,21 @@ export const MERMAID_LIMITS = {
   labelLine: 36,
   /** Characters in a whole node label, all lines together. */
   label: 72,
-  /** Words and characters in an edge label. */
+  /** Words and characters in an edge label's verb, and characters in its optional "(condition)". */
   edgeWords: 3,
   edgeChars: 32,
+  edgeCondition: 40,
   /** Characters in a sequence message or note. */
   message: 64,
   note: 90,
   /** Characters of source. */
   source: 6000,
 } as const;
+
+/** A band around this share of the messages or more is refused: the whole flow is new, so the title says "(new)". */
+export const BAND_COVERAGE_LIMIT = 0.8;
+/** A band's note states its point: "new — one shared refresh", not a bare "new". */
+const BAND_POINT = /^note\s+over\s+[^:]+:\s*(?:new|changed)\s*(?:—|–|-|:)\s*\S+(?:\s+\S+)+/i;
 
 /** The colour `rect` bands are saved with. The renderer swaps it for the theme's accent tint. */
 export const CANONICAL_BAND = 'rgba(52, 95, 193, 0.08)';
@@ -489,6 +495,21 @@ export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 /**
+ * An edge label within limits: a 1–3 word verb, plus an optional trailing condition in parentheses that is not
+ * counted as words ("upsert on miss (prefsReadFromTable)"). A conditional call carries its condition.
+ */
+function edgeLabelFits(label: string): boolean {
+  const match = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(label);
+  const verb = (match ? match[1] : label).trim();
+  const condition = match ? match[2].trim() : '';
+  return (
+    words(verb) <= MERMAID_LIMITS.edgeWords &&
+    verb.length <= MERMAID_LIMITS.edgeChars &&
+    condition.length <= MERMAID_LIMITS.edgeCondition
+  );
+}
+
+/**
  * Syntax that can configure the renderer or make it fetch: init directives, front matter, node data (`@{ img: … }`),
  * sequence `link`/`links`/`properties`/`details` lines, CSS `url(…)`, script URLs and styling lines. The renderer
  * never draws a source with any of them (lib/mermaid.ts), and a saved or imported diagram with one is not shown
@@ -539,10 +560,17 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
     const wholeFlowNew = /\(new\)/i.test(options.title ?? '');
     if (!bands.length && !wholeFlowNew)
       issues.push('Mark the new or changed messages with a rect band that starts with "Note over A,B: new" (or "changed"). If the whole flow is new, use no band and end the title with "(new)".');
-    if (bands.length && (wholeFlowNew || (outline.messages.length > 0 && outline.messages.every((m) => m.band))))
-      issues.push('Every message is new: remove the band and end the title with "(new)". Bands mark only the new or changed part of an existing flow.');
+    // A band marks the new part of an existing flow. Around most of the flow it adds height and says nothing.
+    const banded = outline.messages.filter((m) => m.band).length;
+    if (bands.length && (wholeFlowNew || (outline.messages.length > 0 && banded / outline.messages.length >= BAND_COVERAGE_LIMIT)))
+      issues.push(
+        `The band covers ${banded} of ${outline.messages.length} messages: nearly all of the flow is new. Remove the band and end the title with "(new)". Bands mark only the new or changed part of an existing flow.`
+      );
+    if (bands.length > 1) issues.push(`Use one band, not ${bands.length}: merge the new or changed parts into one rect.`);
     if (bands.some((first) => !/^note\s+over\s+[^:]+:\s*(?:new|changed)\b/i.test(first)))
-      issues.push('Each rect band must start with a note "new" or "changed" (Note over A,B: new …).');
+      issues.push('Each rect band must start with a note "new" or "changed" (Note over A,B: new — the point).');
+    else if (bands.some((first) => !BAND_POINT.test(first)))
+      issues.push('The band\'s note must state the point after "new" or "changed", e.g. "Note over A,B: new — one shared refresh (TokenStore.inFlight)".');
     if (/^\s*box\b/m.test(source)) issues.push('Do not use box groups; use participant order instead.');
   } else {
     if (!/^(?:flowchart|graph)\s+(?:LR|TB|TD|RL|BT)\b/.test(first))
@@ -560,15 +588,25 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
         if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: "${line.slice(0, 50)}".`);
     }
     for (const edge of outline.edges)
-      if (edge.label && (words(edge.label) > MERMAID_LIMITS.edgeWords || edge.label.length > MERMAID_LIMITS.edgeChars))
-        issues.push(`Edge label "${edge.label}" must be 1–3 words.`);
+      if (edge.label && !edgeLabelFits(edge.label))
+        issues.push(`Edge label "${edge.label}" must be 1–3 words, plus an optional short condition in parentheses.`);
+    // Sibling edges from one node, some labelled and some not, read as different relationships. Dashed edges (an old
+    // path, a removed call) already look different, so they don't count.
+    const outgoing = new Map<string, FlowEdge[]>();
+    for (const edge of outline.edges)
+      if (!edge.dashed) outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge]);
+    for (const [from, edges] of outgoing)
+      if (edges.some((edge) => edge.label) && edges.some((edge) => !edge.label))
+        issues.push(
+          `Edges from ${from} are partly labelled: label every edge from ${from}, or group its targets in a subgraph with one labelled edge to the group.`
+        );
     if (!outline.nodes.some((node) => node.role === 'changed' || node.role === 'added' || node.role === 'removed'))
       issues.push('Mark the changed, added or removed nodes with :::changed, :::added or :::removed.');
   }
   return { outline, issues: [...new Set(issues)] };
 }
 
-/** Within design §6's limits: participants and messages, or nodes, subgraphs and 1–3 word edge labels. */
+/** Within design §6's limits: participants and messages, or nodes, subgraphs and 1–3 word edge labels (plus a condition). */
 export function mermaidWithinLimits(outline: MermaidOutline): boolean {
   if (outline.kind === 'sequence')
     return (
@@ -579,7 +617,7 @@ export function mermaidWithinLimits(outline: MermaidOutline): boolean {
     outline.nodes.length <= MERMAID_LIMITS.architecture.nodes &&
     outline.subgraphs.length <= MERMAID_LIMITS.architecture.subgraphs &&
     outline.edges.length <= MERMAID_LIMITS.architecture.edges &&
-    outline.edges.every((edge) => !edge.label || words(edge.label) <= MERMAID_LIMITS.edgeWords)
+    outline.edges.every((edge) => !edge.label || edgeLabelFits(edge.label))
   );
 }
 

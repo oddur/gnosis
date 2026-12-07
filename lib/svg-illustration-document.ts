@@ -5,10 +5,12 @@ import { EXPLAINER_MOTION_RUNTIME } from './explainer-motion';
 export function buildSvgIllustrationDocument(
   illustration: SvgIllustration,
   token: string,
-  theme: 'light' | 'dark' = 'light'
+  theme: 'light' | 'dark' = 'light',
+  /** Also lint text against shapes (explanation diagrams, lib/diagram-pipeline.ts); saved illustrations keep the older checks. */
+  strictLayout = false
 ) {
   if (!/^[\w-]+$/.test(token)) throw new Error('Invalid illustration token');
-  const config = JSON.stringify({ illustration, token, theme }).replace(/</g, '\\u003c');
+  const config = JSON.stringify({ illustration, token, theme, strictLayout }).replace(/</g, '\\u003c');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${token}'; style-src 'unsafe-inline'; img-src 'none'; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><style>
   :root{color-scheme:light;--paper:#fcfcfd;--ink:#242a35;--muted:#626b7b;--line:#7a8596;--accent:#345fc1;--success:#33764a;--warning:#95600c;--danger:#b33f3f}
   :root.dark{color-scheme:dark;--paper:#171a20;--ink:#e3e7ef;--muted:#a2adbf;--line:#69788f;--accent:#a6bfff;--success:#83c59c;--warning:#e9ba6e;--danger:#ef9b9b}
@@ -107,6 +109,24 @@ const SVG_PLAYER_RUNTIME = String.raw`
     for(let a=0;a<texts.length;a++)for(let b=a+1;b<texts.length;b++){
       const x=texts[a].getBoundingClientRect(),y=texts[b].getBoundingClientRect();
       if(Math.min(x.right,y.right)-Math.max(x.left,y.left)>3 && Math.min(x.bottom,y.bottom)-Math.max(x.top,y.top)>3)issues.push('Overlapping labels: '+texts[a].textContent.slice(0,35)+' / '+texts[b].textContent.slice(0,35));
+    }
+    // Text against shapes, in viewBox units: a shape edge crossing a label (a highlight over its text), or a label
+    // closer than 4 units to the inside of its box. A shape that fills the canvas, or has neither fill nor stroke, is a
+    // background and is skipped.
+    const screen=svg.getBoundingClientRect(),unit=box.width/Math.max(1,screen.width);
+    const painted=el=>{const st=getComputedStyle(el);return (st.fill&&st.fill!=='none'&&st.fillOpacity!=='0')||(st.stroke&&st.stroke!=='none'&&st.strokeOpacity!=='0');};
+    const shapes=[...svg.querySelectorAll('rect,circle,ellipse,polygon')].filter(el=>!el.closest('defs,clipPath,marker')&&painted(el)).map(el=>({el,r:el.getBoundingClientRect()})).filter(({r})=>r.width*unit<box.width*0.9||r.height*unit<box.height*0.9);
+    if(config.strictLayout)for(const text of texts){
+      if(!text.textContent.trim())continue;
+      const t=text.getBoundingClientRect(),label=text.textContent.trim().slice(0,40);
+      for(const {r} of shapes){
+        const overlapX=Math.min(t.right,r.right)-Math.max(t.left,r.left),overlapY=Math.min(t.bottom,r.bottom)-Math.max(t.top,r.top);
+        if(overlapX<=1||overlapY<=1)continue;
+        const inside=t.left>=r.left-0.5&&t.right<=r.right+0.5&&t.top>=r.top-0.5&&t.bottom<=r.bottom+0.5;
+        if(!inside){issues.push('A shape edge crosses the label: '+label);break;}
+        const pad=Math.min(t.left-r.left,r.right-t.right,t.top-r.top,r.bottom-t.bottom)*unit;
+        if(pad<4){issues.push('Label touches the edge of its box (keep 4 units inside): '+label);break;}
+      }
     }
     for(const b of bounds()){
       if(![b.x,b.y,b.width,b.height].every(Number.isFinite)||b.width<=0||b.height<=0||b.x<0||b.y<0||b.x+b.width>box.width+1||b.y+b.height>box.height+1)issues.push('Selectable entity outside canvas or empty: '+b.id);

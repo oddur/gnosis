@@ -52,9 +52,11 @@ export function withDiagramFixtures(review: ReviewGuide, prefix: string): Review
   P->>Q: acquire()
   alt queue full
     Q-->>P: wait for a slot
+  else slot free
+    Q-->>P: slot at once
   end
   rect rgba(52, 95, 193, 0.08)
-    Note over Q,W: new
+    Note over Q,W: new — the slot is released in finally
     Q-->>D: slot
     D->>W: run(command)
     W-->>D: result or error

@@ -1,4 +1,4 @@
-import { mermaidConfig, prepareMermaid, readDiagramTokens, type DiagramTokens } from './diagram-theme';
+import { mermaidConfig, prepareMermaid, readDiagramTokens, withLayoutFallback, type DiagramTokens } from './diagram-theme';
 import { legacyMermaidKind } from './explanation-diagrams';
 import { mermaidHazards, type MermaidKind } from './mermaid-diagram';
 
@@ -40,6 +40,21 @@ export function renderMermaid(chart: string, dark: boolean): Promise<string> {
   });
 }
 
+// ELK's layouts, registered once with Mermaid (lib/diagram-theme.ts ELK_OPTIONS). False when they can't load: dagre then.
+let elkLayouts: Promise<boolean> | undefined;
+const loadElk = (mermaid: typeof import('mermaid').default) =>
+  (elkLayouts ??= import('@mermaid-js/layout-elk').then(
+    (module) => {
+      // The package types its loaders against its own copy of Mermaid's types; at runtime they are the same API.
+      mermaid.registerLayoutLoaders(module.default as unknown as Parameters<typeof mermaid.registerLayoutLoaders>[0]);
+      return true;
+    },
+    (error: unknown) => {
+      console.warn('[diagrams] ELK layout unavailable; using dagre:', error);
+      return false;
+    }
+  ));
+
 /** The document's tokens for the theme (lib/diagram-theme.ts), or the table's outside a document. */
 const documentTokens = (dark: boolean): DiagramTokens | undefined =>
   typeof document === 'undefined'
@@ -57,8 +72,11 @@ export function renderDiagramMermaid(chart: string, dark: boolean, kind: Mermaid
   if (hazards.length) return Promise.reject(new Error(`Diagram not drawn: ${hazards.join(' ')}`));
   return serialized(async (mermaid) => {
     const theme = tokens ?? documentTokens(dark) ?? (await import('./diagram-theme')).DIAGRAM_TOKENS[dark ? 'dark' : 'light'];
-    mermaid.initialize(mermaidConfig(theme, dark));
-    const { svg } = await mermaid.render(`gnosis-diagram-${++nextId}`, prepareMermaid(chart, kind, theme, dark));
+    const source = prepareMermaid(chart, kind, theme, dark);
+    const svg = await withLayoutFallback(kind, () => loadElk(mermaid), async (layout) => {
+      mermaid.initialize(mermaidConfig(theme, dark, layout));
+      return (await mermaid.render(`gnosis-diagram-${++nextId}`, source)).svg;
+    });
     // Only references inside the drawing (markers, clip paths) may load: any other url() goes.
     return svg.replace(/url\(\s*(?!['"]?#)[^)]*\)/gi, 'none');
   });

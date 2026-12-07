@@ -274,10 +274,11 @@ void test('planner keeps teaching goals while fresh generation excludes legacy D
     return Promise.resolve(JSON.stringify(responses.shift()));
   });
   const plan = await planReview('hunk index', 'PR', 'codex', DEFAULT_CODEX_MODEL);
-  assert.match(calls[0].systemPrompt, /DIAGRAMS: Decide where a diagram helps/);
-  assert.match(calls[0].content, /"overviewDiagrams"/);
+  // Diagram intents come from their own call (lib/diagram-intents.ts): the planner prompt has none.
+  assert.doesNotMatch(calls[0].systemPrompt, /DIAGRAMS:/);
+  assert.doesNotMatch(calls[0].content, /"overviewDiagrams"/);
   assert.doesNotMatch(calls[0].content, /"diagramBrief"/);
-  assert.deepEqual(plan.topics[0].diagrams, [], 'a plan without intents draws nothing');
+  assert.equal(plan.topics[0].diagrams, undefined);
   const context = buildTopicContext(
     plan.topics[0],
     new Map(),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawDiagram, drawDiagrams, generateExplanationDiagrams, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
+import { drawDiagram, drawDiagrams, generateExplanationDiagrams, UNREVIEWED, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
 import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique } from '../lib/illustration-review';
 import { normalizeDiagramIntent, type DiagramIntent } from '../lib/explanation-diagrams';
 import type { GenerateOptions } from '../lib/provider';
@@ -8,6 +8,7 @@ import { SEQUENCE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/sequence';
 import { ARCHITECTURE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/architecture';
 import { ILLUSTRATION_DIAGRAM_PROMPT } from '../lib/diagram-prompts/illustration';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
+import { DIAGRAM_INTENT_PROMPT } from '../lib/diagram-prompts/intents';
 import type { IndexedHunk } from '../lib/diff-parse';
 
 const intent = (id: string, kind: 'sequence' | 'architecture' = 'architecture') =>
@@ -27,7 +28,7 @@ const ARCH = JSON.stringify({
 });
 const SEQ = JSON.stringify({
   title: 'Fetch',
-  mermaid: 'sequenceDiagram\n  A->>B: get()\n  rect rgb(0, 0, 0)\n    Note over A,B: new\n    B-->>A: value\n  end',
+  mermaid: 'sequenceDiagram\n  A->>B: get()\n  rect rgb(0, 0, 0)\n    Note over A,B: new — value from the cache\n    B-->>A: value\n  end',
 });
 const accept = JSON.stringify({ verdict: 'accept', findings: [] });
 const repair = JSON.stringify({ verdict: 'repair', findings: ['Label the edge from H to C with the call.'] });
@@ -147,10 +148,29 @@ void test('the reviewer gets one repair round; a second rejection or an omit dro
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'dropped');
   assert.match(outcome.reason ?? '', /rejected/);
-  // An unreadable review is not an acceptance.
-  run = stub([ARCH], ['looks fine']);
+  // A review that is not valid JSON gets one format-only retry.
+  run = stub([ARCH], ['{"verdict":"accept","findings":[]}\n{"extra":1}', accept]);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
-  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'review-format']);
+  assert.match(run.calls[2].content, /<previous_answer>[\s\S]*not valid JSON/);
+  assert.equal(run.calls[2].systemPrompt, DIAGRAM_CRITIC_PROMPT);
+  // Still unreadable, or the call fails: fail closed. Not shown, and skipped (not dropped), so it stays drawable.
+  run = stub([ARCH], ['looks fine', 'still fine']);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'skipped');
+  assert.equal(outcome.diagram, undefined);
+  assert.equal(outcome.reason, UNREVIEWED);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'review-format', 'review']);
+  assert.deepEqual(outcome.attempts.at(-1)?.issues, [UNREVIEWED]);
+  run = stub([ARCH], []);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'skipped');
+  assert.match(outcome.attempts[1].issues[0], /review call failed/);
+  // After a repair too: an unavailable second review never shows the repaired diagram.
+  run = stub([ARCH, ARCH], [JSON.stringify({ verdict: 'repair', findings: [{ severity: 'fix', text: 'Edges cross.' }] }), 'nope', 'nope']);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'skipped');
   // The model may decline.
   run = stub([JSON.stringify({ omit: 'No such flow in this code.' })], []);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
@@ -177,11 +197,22 @@ void test('only a finding that is still wrong after the repair drops a diagram; 
   assert.equal(outcome.status, 'dropped');
   assert.match(outcome.reason ?? '', /Still wrong after one repair: It still invents a call/);
   // A repair that is not valid keeps the reviewed diagram when it was only unclear, and drops it when it was wrong.
-  run = stub([ARCH, 'not json'], [fix('Edges cross.')]);
+  run = stub([ARCH, 'not json', 'still not json'], [fix('Edges cross.')]);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'ready');
-  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'repair']);
-  run = stub([ARCH, 'not json'], [wrong('It invents a call.')]);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'repair', 'format']);
+  // Invalid JSON gets one format-only retry, with the parse error and the answer itself.
+  run = stub([ARCH, 'not json', ARCH], [fix('Edges cross.'), accept]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => [a.stage, a.review?.verdict]), [
+    ['generate', 'fix'],
+    ['repair', undefined],
+    ['format', 'ok'],
+  ]);
+  const format = run.calls.find((c) => c.content.startsWith('<previous_answer>'));
+  assert.match(format?.content ?? '', /<previous_answer>\nnot json\n<\/previous_answer>[\s\S]*not valid JSON[\s\S]*Return only the corrected JSON object/);
+  run = stub([ARCH, 'not json', 'still not json'], [wrong('It invents a call.')]);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'dropped');
   // A plain-text finding has no severity: it counts as wrong.
@@ -274,13 +305,15 @@ void test('the eval hook plans with the injected model, then draws, checks and r
     summary: 's',
     riskLevel: 'low',
     storyArc: '',
-    overviewDiagrams: [{ ...intent('overview-arch'), evidence: [{ filePath: 'src/cache.ts', startLine: 2 }] }],
-    topics: [
-      { title: 'Cache', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '', diagrams: [intent('t1-seq', 'sequence')] },
-    ],
+    topics: [{ title: 'Cache', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '' }],
+  };
+  // The intent call comes right after the plan, then the diagrams.
+  const intents = {
+    overview: [{ ...intent('overview-arch'), evidence: [{ filePath: 'src/cache.ts', startLine: 2 }] }],
+    sections: [{ section: 1, diagrams: [intent('t1-seq', 'sequence')] }],
   };
   const bad = JSON.stringify({ title: 'x', mermaid: 'flowchart LR\n  A[One] --> B[Two]' });
-  const draws = [JSON.stringify(plan), bad, ARCH, SEQ];
+  const draws = [JSON.stringify(plan), JSON.stringify(intents), bad, ARCH, SEQ];
   const calls: GenerateOptions[] = [];
   const events: string[] = [];
   const rendered: string[] = [];
@@ -311,14 +344,16 @@ void test('the eval hook plans with the injected model, then draws, checks and r
   assert.ok(result.history[0].issues.some((issue) => /:::changed/.test(issue)));
   assert.deepEqual(result.dropped, []);
   assert.deepEqual(rendered, ['architecture', 'architecture', 'sequence']);
-  assert.match(calls[1].content, /<diagram_intent>[\s\S]*src\/cache\.ts/);
+  assert.equal(calls[1].systemPrompt, DIAGRAM_INTENT_PROMPT, 'the intent call follows the plan');
+  assert.match(calls[1].content, /<plan>[\s\S]*"files":\["src\/cache\.ts"\]/);
+  assert.match(calls[2].content, /<diagram_intent>[\s\S]*src\/cache\.ts/);
   assert.deepEqual(events, ['plan', 'start', 'result', 'start', 'result']);
   // A render that throws is a failed parse, fixed once, then dropped.
   const broken = await generateExplanationDiagrams(
     { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
     {
       generate: (() => {
-        const answers = [JSON.stringify({ ...plan, topics: [{ ...plan.topics[0], diagrams: [] }] }), ARCH, ARCH];
+        const answers = [JSON.stringify(plan), JSON.stringify({ overview: intents.overview, sections: [] }), ARCH, ARCH];
         return () => Promise.resolve(answers.shift() ?? accept);
       })(),
       renderDiagram: () => Promise.reject(new Error('Parse error on line 2')),
