@@ -173,7 +173,7 @@ function history(record: DiagramRecord): string {
     const review = attempt.review
       ? ` · review: <strong>${escape(attempt.review.verdict)}</strong>${attempt.review.findings.length ? `<ul>${attempt.review.findings.map((finding) => `<li>${escape(finding)}</li>`).join('')}</ul>` : ''}`
       : '';
-    return `<li><strong>${escape(attempt.stage)}</strong>${checks.length ? ` · ${escape(checks.join(', '))}` : ''}${attempt.issues.length ? ` · ${escape(attempt.issues.join('; '))}` : ''}${review}</li>`;
+    return `<li><strong>${escape(attempt.stage)}</strong>${attempt.shown ? ` ${chip('shown', 'pass')}` : ''}${checks.length ? ` · ${escape(checks.join(', '))}` : ''}${attempt.issues.length ? ` · ${escape(attempt.issues.join('; '))}` : ''}${review}</li>`;
   });
   const drop =
     record.diagram.status === 'dropped'

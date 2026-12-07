@@ -390,9 +390,10 @@ export interface ScenarioRecord {
   };
 }
 
-/** Whether a diagram counts as valid: what the pipeline's last attempt says, and what our own render found. */
+/** Whether a diagram counts as valid: what the pipeline's shown attempt says, and what our own render found. */
 export function isValid(diagram: EvalDiagram, render: RenderFiles): boolean {
-  const last = diagram.attempts.at(-1);
+  // The shown candidate's checks: after a repair that failed its checks, the pipeline shows an earlier attempt.
+  const last = [...diagram.attempts].reverse().find((attempt) => attempt.shown) ?? diagram.attempts.at(-1);
   if (render.error || !render.light || !render.dark) return false;
   if (diagram.kind === 'illustration') return !(render.lintIssues?.length ?? 0) && last?.svgLintPassed !== false;
   return last?.mermaidParsed !== false;

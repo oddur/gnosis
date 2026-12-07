@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { JUDGE_PROMPT, parseJudgeVerdict } from '../scripts/diagram-eval/judge';
 import {
   fromPipelineOutput,
+  pipelineRender,
   reviewImages,
   type EvalDiagramIntent,
   type RenderableDiagram,
@@ -24,6 +25,7 @@ import {
   countMermaid,
   groupPlaces,
   isDone,
+  isValid,
   median,
   nameCoverage,
   precision,
@@ -939,4 +941,33 @@ void test('a usage limit or an abort starts no more scenarios, and the report sa
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+void test("the pipeline's render fails an illustration with layout lint issues, as the app's strict check does", async () => {
+  const image = { mediaType: 'image/png' as const, base64: PIXEL };
+  const render = pipelineRender(() =>
+    Promise.resolve({ light: image, dark: image, lintIssues: ['Label touches the edge of its box: t1'] })
+  );
+  await assert.rejects(render({ kind: 'illustration' }), /SVG illustration validation: Label touches the edge/);
+  const clean = pipelineRender(() => Promise.resolve({ light: image, dark: image, lintIssues: [] }));
+  assert.equal((await clean({ kind: 'sequence', mermaid: 'sequenceDiagram' })).images.length, 2);
+});
+
+void test('validity reads the shown attempt, not a later repair that failed and was not shown', () => {
+  const diagram = {
+    kind: 'architecture',
+    status: 'shown',
+    mermaid: 'flowchart LR',
+    attempts: [
+      { stage: 'fix', mermaidParsed: true, withinLimits: true, issues: [], shown: true },
+      { stage: 'repair', mermaidParsed: false, withinLimits: false, issues: ['bad'] },
+    ],
+  } as unknown as EvalPipelineResult['places'][number]['diagrams'][number];
+  assert.equal(isValid(diagram, { light: 'l.png', dark: 'd.png' }), true);
+  const unmarked = { ...diagram, attempts: diagram.attempts.map((attempt) => ({ ...attempt, shown: undefined })) };
+  assert.equal(
+    isValid(unmarked, { light: 'l.png', dark: 'd.png' }),
+    false,
+    'without the mark, the last attempt counts'
+  );
 });

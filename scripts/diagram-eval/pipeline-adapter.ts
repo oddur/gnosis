@@ -26,7 +26,8 @@ import { isDiagramKind, type DiagramKind, type Scenario } from './scenarios';
  *     output: { overview: { intents: DiagramIntent[], diagrams: ExplanationDiagram[] },
  *               sections: [{ id: 'slide-N', title, files, intents, diagrams }],   // in plan order
  *               history: [{ diagramId, stage: 'generate'|'fix'|'repair', mermaidParsed? | svgLintPassed?,
- *                           withinLimits?, issues[], review?: { verdict: 'ok'|'fix'|'reject', findings[] } }],
+ *                           withinLimits?, issues[], review?: { verdict: 'ok'|'fix'|'reject', findings[] },
+ *                           shown?: true }],   // shown marks the candidate that was shown
  *               dropped: [{ diagramId, reason, ... }],   // a diagram that was not shown is only here
  *               plan, calls }
  *
@@ -72,6 +73,8 @@ export interface EvalAttempt {
   withinLimits?: boolean;
   issues: string[];
   review?: { verdict: 'ok' | 'fix' | 'reject'; findings: string[] };
+  /** The candidate the pipeline showed: after a repair that failed its checks, an earlier attempt, not the last. */
+  shown?: boolean;
 }
 
 export interface EvalDiagram {
@@ -230,6 +233,7 @@ function readAttempt(raw: Loose): EvalAttempt {
     ...(flag(raw.withinLimits) !== undefined ? { withinLimits: flag(raw.withinLimits) } : {}),
     issues: strings(raw.issues),
     ...(verdict ? { review: { verdict, findings: strings(review.findings) } } : {}),
+    ...(raw.shown === true ? { shown: true } : {}),
   };
 }
 
@@ -335,6 +339,21 @@ export function reviewImages(kind: DiagramKind, render: EvalRender): GenerationI
   return images.filter((image): image is GenerationImage => !!image);
 }
 
+/**
+ * The pipeline's `renderDiagram` from the eval's renderer: the reviewer's images, or a throw that the pipeline counts as
+ * a failed parse or lint. The app's SVG check runs the strict layout lint and throws on any issue (src/main.ts
+ * `renderSvg`); the eval's renderer reports those as `lintIssues`, so they fail the pipeline's check here too, as they
+ * fail the scorer's `valid`.
+ */
+export function pipelineRender(render: EvalPipelineDeps['render']) {
+  return async (diagram: RenderableDiagram, signal?: AbortSignal): Promise<{ images: GenerationImage[] }> => {
+    const rendered = await render(diagram, signal);
+    if (rendered.error) throw new Error(rendered.error);
+    if (rendered.lintIssues?.length) throw new Error(`SVG illustration validation: ${rendered.lintIssues.join('; ')}`);
+    return { images: reviewImages(diagram.kind, rendered) };
+  };
+}
+
 type PipelineFunction = (input: unknown, deps: unknown) => Promise<unknown>;
 
 /**
@@ -364,11 +383,7 @@ export async function loadPipeline(root = path.resolve(__dirname, '../..')): Pro
           },
           {
             generate: deps.generate,
-            renderDiagram: async (diagram: RenderableDiagram, signal?: AbortSignal) => {
-              const render = await deps.render(diagram, signal);
-              if (render.error) throw new Error(render.error);
-              return { images: reviewImages(diagram.kind, render) };
-            },
+            renderDiagram: pipelineRender(deps.render),
             signal: deps.signal,
             ...(deps.concurrency ? { concurrency: deps.concurrency } : {}),
             onEvent: (event: unknown) => deps.log?.(typeof event === 'string' ? event : JSON.stringify(event)),

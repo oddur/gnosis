@@ -99,6 +99,11 @@ export interface DiagramAttempt {
   /** Every problem the free checks found. */
   issues: string[];
   /**
+   * The candidate that was shown. With a repair that failed its checks, the reviewed candidate before it is shown, so
+   * the last attempt is not always the shown one.
+   */
+  shown?: boolean;
+  /**
    * The review of this attempt's render: ok (accepted), fix (repair asked) or reject (omit). `severity` runs beside
    * `findings`: "wrong" is false or misleading for the code, "fix" is clarity only.
    */
@@ -391,13 +396,27 @@ export async function drawDiagram(
       return { diagram, critique };
     };
     const wrongOf = (critique: DiagramCritique) => critique.findings.filter((finding) => finding.severity === 'wrong');
-    const show = (diagram: ExplanationDiagram) => {
+    /**
+     * Fail closed: only a candidate that passed every free check is shown (no issues, parsed or linted, within limits;
+     * evidence out of scope was already removed by `scoped`), whatever the reviewer said.
+     */
+    const show = (candidate: typeof checked, diagram: ExplanationDiagram) => {
+      const { attempt } = candidate;
+      if (
+        candidate.issues.length ||
+        attempt.withinLimits === false ||
+        attempt.mermaidParsed === false ||
+        attempt.svgLintPassed === false ||
+        (diagram.mermaid ? attempt.mermaidParsed !== true : attempt.svgLintPassed !== true)
+      )
+        throw new Dropped(`It failed its free checks: ${candidate.issues.slice(0, 3).join('; ') || 'not parsed, linted or within limits'}`);
+      attempt.shown = true;
       outcome.status = 'ready';
       outcome.diagram = diagram;
       return outcome;
     };
     const first = await review(checked);
-    if (first.critique.verdict === 'accept') return show(first.diagram);
+    if (first.critique.verdict === 'accept') return show(checked, first.diagram);
     if (first.critique.verdict === 'omit')
       throw new Dropped(`The reviewer rejected it: ${first.critique.findings[0]?.text ?? 'no faithful diagram'}`);
     // One repair for every finding at once.
@@ -410,7 +429,7 @@ export async function drawDiagram(
     if (repaired.issues.length || !repaired.diagram) {
       const wrong = wrongOf(first.critique);
       if (wrong.length) throw new Dropped(`The repair failed its checks, and the diagram was wrong: ${wrong[0].text}`);
-      return show(first.diagram);
+      return show(checked, first.diagram);
     }
     const second = await review(repaired, first.critique.findings);
     if (second.critique.verdict === 'omit')
@@ -418,7 +437,7 @@ export async function drawDiagram(
     // Only what is still wrong drops a diagram; a remaining clarity finding does not.
     const wrong = wrongOf(second.critique);
     if (wrong.length) throw new Dropped(`Still wrong after one repair: ${wrong[0].text}`);
-    return show(second.diagram);
+    return show(repaired, second.diagram);
   } catch (error) {
     if (error instanceof Dropped || error instanceof Unreviewed) {
       outcome.status = error instanceof Unreviewed ? 'skipped' : 'dropped';

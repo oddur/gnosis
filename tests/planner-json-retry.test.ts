@@ -38,3 +38,21 @@ void test('a cancelled run does not retry', async (t) => {
   );
   assert.equal(calls, 1);
 });
+
+void test('a reply without the required fields gets one retry, and a second fails', async (t) => {
+  const prompts: string[] = [];
+  const replies = [JSON.stringify({ summary: 'S' }), JSON.stringify(plan)];
+  t.mock.method(claudeProvider, 'generate', ({ content }: { content: string }) => {
+    prompts.push(content);
+    return Promise.resolve(replies.shift() ?? '');
+  });
+  const out = await planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never);
+  assert.equal(out.summary, 'S');
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /missing required fields/);
+
+  let calls = 0;
+  t.mock.method(claudeProvider, 'generate', () => (calls++, Promise.resolve(JSON.stringify({ summary: 'S' }))));
+  await assert.rejects(planReview('index', 'meta', 'claude', 'claude-sonnet-5-5' as never), /missing required fields/);
+  assert.equal(calls, 2);
+});

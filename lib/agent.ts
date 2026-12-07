@@ -459,6 +459,10 @@ function validatePlannerOutput(obj: unknown): obj is PlannerOutput {
 const plannerJsonRetry = (msg: string, detect: boolean) =>
   `\n\nYour previous response was not valid JSON (${msg.slice('Planner JSON parse failed: '.length, 300)}). Inside every string value, escape double quotes as \\" and line breaks as \\n. This matters most for code excerpts, such as ["node", "--version"].${detect ? ' Keep "shapes": each entry has "shape", "role", "reason" and "confidence"; return [] when no shape applies.' : ''}\n\nIMPORTANT: Return only raw JSON starting with { and ending with }. No markdown fences around the JSON.`;
 
+/** The note added to the planner's one retry after it returned JSON without the plan's required fields. */
+const PLANNER_FIELDS_RETRY =
+  '\n\nYour previous response was missing required fields. Return the whole plan as one JSON object with "summary" (a string), "riskLevel" (a string) and "topics" (an array with at least one topic), in the schema above.\n\nIMPORTANT: Return only raw JSON starting with { and ending with }. No markdown fences around the JSON.';
+
 /**
  * The planner's user message suffix: noise instructions and the `noise` schema field are added when the level is on.
  * The `shapes` field is asked for only when the planner detects them (no `shape` set).
@@ -517,6 +521,7 @@ export async function planReview(
   };
 
   let parsed: unknown;
+  let retried = false;
   try {
     parsed = parseResponse('planner', await generate(userMessage));
   } catch (err) {
@@ -524,7 +529,14 @@ export async function planReview(
     if (!msg.startsWith('Planner JSON parse failed') || signal?.aborted) throw err;
     // Invalid JSON is usually one unescaped quote in a long plan, so the planner gets one retry with the reason.
     console.warn(`[planner] ${msg}; retrying once`);
+    retried = true;
     parsed = parseResponse('planner', await generate(userMessage + plannerJsonRetry(msg, !shape)));
+  }
+
+  // Valid JSON without the plan's required fields (a truncated or wrapped answer) gets the same single retry.
+  if (!validatePlannerOutput(parsed) && !retried && !signal?.aborted) {
+    console.warn('[planner] Response missing required fields; retrying once');
+    parsed = parseResponse('planner', await generate(userMessage + PLANNER_FIELDS_RETRY));
   }
 
   if (!validatePlannerOutput(parsed)) {
