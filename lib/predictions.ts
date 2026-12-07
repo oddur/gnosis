@@ -65,7 +65,10 @@ const reads: PredictorReads = {
   // A saved review's document is local. Its diagram engines load with it, as the review would on open.
   review: async (id) => {
     const review = await loadExplanation(id);
-    if (review.slides.some((slide) => slide.mermaidDiagram)) void reads.chunk('mermaid').catch(() => {});
+    // Saved Mermaid, and explanation diagrams drawn in Mermaid (lib/explanation-diagrams.ts), render with its chunk.
+    const drawn = (diagrams: { mermaid?: string }[] | undefined) => !!diagrams?.some((diagram) => diagram.mermaid);
+    if (review.slides.some((slide) => slide.mermaidDiagram || drawn(slide.diagrams)) || drawn(review.overviewDiagrams))
+      void reads.chunk('mermaid').catch(() => {});
     if (review.slides.some((slide) => slide.d2Diagram)) void reads.chunk('d2').catch(() => {});
   },
   reviewReady: (id) => !!peekExplanation(id),

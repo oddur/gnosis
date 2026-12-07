@@ -27,6 +27,8 @@ import { ExplanationGlossary, TermContext, type TermSource } from './Explanation
 import { explanationProvenance, shortSha } from '../lib/explanation-provenance';
 import { ExplanationLeftOut, ExplanationOutsideCode } from './ExplanationLeftOut';
 import { ExplanationSplit } from './ExplanationSplit';
+import { DiagramStack } from './ExplanationDiagrams';
+import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 
 export interface ExplanationReaderHandle {
@@ -203,6 +205,33 @@ export function ExplanationReader({
     };
   }, [terms, review.slides, single]);
   const summary = useMemo(() => termMarkdown(review.summary, terms), [review.summary, terms]);
+  // The overview's diagrams, full width under the summary (docs/diagrams.md). Its links open in Changes.
+  const overviewDiagrams = useMemo(
+    () => readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }),
+    [review.overviewDiagrams]
+  );
+  const openOverviewLink = useMemo(
+    () =>
+      onOpenChangesFile
+        ? (link: DiagramLink) =>
+            onOpenChangesFile({ url: review.prUrl, headSha: review.headSha, path: link.filePath, line: link.startLine, side: 'after' })
+        : undefined,
+    [onOpenChangesFile, review.prUrl, review.headSha]
+  );
+  const overviewPlaces = useMemo(
+    () => [{ placeId: 'overview', diagrams: overviewDiagrams, plan: review.overviewDiagramPlan }],
+    [overviewDiagrams, review.overviewDiagramPlan]
+  );
+  const overviewStack = (overviewDiagrams.length > 0 || !!review.overviewDiagramPlan) && (
+    <div className="explanation-overview-diagrams">
+      <DiagramStack
+        places={overviewPlaces}
+        reviewId={review.draft ? undefined : review.reviewId}
+        variant="overview"
+        onOpenInChanges={openOverviewLink}
+      />
+    </div>
+  );
   const overviewContext = (
     <>
       <details className="explanation-context explanation-reading-help">
@@ -327,6 +356,7 @@ export function ExplanationReader({
           <ShapeLineView review={review} onChange={onChangeShape} />
           <ProvenanceLine review={review} />
         </div>
+        {overviewStack}
         {/* The overview sits on the sections' grid: the summary in the prose column, and in the code column the
             route through the explanation, so the first screen says what comes next and how much is left. The
             reading help and review context follow the outline there. */}

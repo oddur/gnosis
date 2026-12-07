@@ -78,8 +78,9 @@ void app.whenReady().then(async () => {
     await click('Open AI explanation');
     await wait("!!document.querySelector('.explanation-reader')");
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
-    await wait("!!document.querySelector('.review-narrative .mermaid-diagram .diagram-canvas-svg > svg')");
-    assert.equal(await js("!!document.querySelector('.review-code .mermaid-diagram')"), false);
+    // A saved diagram shows in the diagram stack above the section's code (components/ExplanationDiagrams.tsx).
+    await wait("!!document.querySelector('.review-code .explanation-diagrams .mermaid-diagram .diagram-canvas-svg > svg')");
+    assert.equal(await js("!!document.querySelector('.review-narrative .mermaid-diagram')"), false);
     assert.equal(await js("!!document.querySelector('.review-code .review-file-group')"), true);
     await previewWhole('A tall graph shows its whole height in the page, at a readable scale');
     assert.equal(

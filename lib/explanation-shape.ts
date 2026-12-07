@@ -76,7 +76,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
     ],
   },
   refactor: {
-    entry: 'moves or restructures code, and the behavior is meant to stay the same.',
+    entry: 'moves or restructures code, and the diff itself shows the behavior stays the same. A description that says "no behavior change" is the author\'s claim, not evidence: check the changed conditions, comparisons, defaults and return values. When any of them changes what a caller gets, it is not a refactor.',
     recipe: [
       'Name the behavior that must stay the same, and show where the code keeps it.',
       'Name the responsibility or structure that moved, and where it is now.',

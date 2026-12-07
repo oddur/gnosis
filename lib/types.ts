@@ -133,6 +133,13 @@ export interface Slide {
   d2Diagram?: D2DiagramSpec | null;
   mechanism?: MechanismScene | null;
   svgIllustration?: SvgIllustration | null;
+  /**
+   * The section's diagrams (lib/explanation-diagrams.ts), shown above its code. Absent in explanations saved before
+   * them: `mermaidDiagram` and `svgIllustration` are mapped into one diagram on read.
+   */
+  diagrams?: import('./explanation-diagrams').ExplanationDiagram[];
+  /** The diagrams the plan asked for that are not drawn yet, for Draw (On request, or after a usage pause). */
+  diagramPlan?: DiagramPlan;
   reviewChecks?: ReviewCheck[];
   /** Background notes of explanations saved before terms (lib/explanation-terms.ts); still shown as they were. */
   educationNotes?: EducationNote[];
@@ -214,6 +221,19 @@ export interface AIReviewGuide {
   webSources?: WebSource[];
 }
 
+/** Planned diagrams a place has not drawn: their intents and the code a later Draw reads. */
+export interface DiagramPlan {
+  intents: import('./explanation-diagrams').DiagramIntent[];
+  /** The diagram calls' context, kept so Draw works after the explanation is saved. Main keeps it to itself. */
+  context?: string;
+  /** Set in place of `context` on what the reader gets: the saved explanation has the code to draw from. */
+  canDraw?: true;
+  /** Intents that were drawn and dropped: no Draw button for them. */
+  dropped?: string[];
+  /** Only in an explanation that is still generating: the intents being drawn now (a placeholder holds their place). */
+  drawing?: string[];
+}
+
 /** A proposed teaching goal, verified by the writer against the actual source. */
 export interface DiagramBrief {
   question: string;
@@ -233,7 +253,10 @@ export interface TopicPlan {
   dependsOn: string[];
   order: number;
   narrativeBrief: string; // 1-2 sentence direction for the writer
-  diagramBrief?: DiagramBrief | string | null; // Strings preserve plans saved by earlier versions.
+  /** Plans saved before diagram intents; still read. Strings preserve plans saved by earlier versions. */
+  diagramBrief?: DiagramBrief | string | null;
+  /** The topic's planned diagrams (lib/explanation-diagrams.ts). */
+  diagrams?: import('./explanation-diagrams').DiagramIntent[];
 }
 
 export interface PlannerOutput {
@@ -248,6 +271,8 @@ export interface PlannerOutput {
   /** The detected shapes after the caps and fallbacks. Absent when the shape was set and nothing was detected. */
   shapeInfo?: import('./explanation-shape').ShapeInfo;
   topics: TopicPlan[];
+  /** The overview's planned diagrams (lib/explanation-diagrams.ts). */
+  overviewDiagrams?: import('./explanation-diagrams').DiagramIntent[];
   /** Reduce noise: hunks the planner judged not worth explaining (lib/explanation-noise.ts). Absent when the level is Off. */
   noise?: { hunkId: string; reason: string }[];
 }
@@ -317,6 +342,10 @@ export interface ReviewGuide {
   prUrl: string;
   author: string;
   summary: string;
+  /** The overview's diagrams (lib/explanation-diagrams.ts), shown under the summary. */
+  overviewDiagrams?: import('./explanation-diagrams').ExplanationDiagram[];
+  /** The overview's planned diagrams not drawn yet, for Draw. */
+  overviewDiagramPlan?: DiagramPlan;
   riskLevel: 'low' | 'medium' | 'high';
   riskRationale: string;
   totalFilesChanged: number;
@@ -470,6 +499,8 @@ export interface ReviewHistoryEntry {
   imported?: boolean;
   /** When the optional prose cross-check last changed the saved explanation (lib/narrative-review.ts): the reader reloads it. */
   crossCheckedAt?: string;
+  /** When a diagram was drawn into the saved explanation (Draw, lib/explanation-diagrams.ts): the reader reloads it. */
+  diagramsAt?: string;
 }
 
 export interface StartReviewResult {

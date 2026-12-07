@@ -5,7 +5,7 @@ import { mechanismFrame, normalizeMechanism } from '../lib/mechanism';
 import { layoutMechanism, pointOnRoute } from '../lib/mechanism-layout';
 import { QUEUE_SCENE } from './fixtures/mechanism-examples';
 import { getProvider } from '../lib/provider';
-import { generateSlide, generateReviewGuide } from '../lib/agent';
+import { generateSlide, generateReviewGuide, SECTION_DIAGRAMS_DIRECTIVE } from '../lib/agent';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 
 void test('complete snapshots restore exact queue contents after seeking backward', () => {
@@ -90,7 +90,9 @@ void test('new generation preserves prose but excludes legacy mechanism and D2 o
   const original = provider.generate.bind(provider);
   try {
     provider.generate = (opts) => {
-      assert.ok(opts.systemPrompt.includes(SVG_ILLUSTRATION_DIRECTIVE));
+      // Section writers no longer draw: the diagram pipeline does (lib/diagram-pipeline.ts).
+      assert.ok(opts.systemPrompt.includes(SECTION_DIAGRAMS_DIRECTIVE));
+      assert.ok(!opts.systemPrompt.includes(SVG_ILLUSTRATION_DIRECTIVE));
       return Promise.resolve(
         JSON.stringify({ narrative: 'Keep order.', mechanism: QUEUE_SCENE, d2Diagram: { source: 'a -> b' } })
       );

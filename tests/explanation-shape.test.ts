@@ -309,6 +309,15 @@ void test('the shape eval counts an acceptable primary as right, and the loader 
     { name: 'x', expectedPrimary: 'performance', expectedExtras: ['concurrency'], detected: resolveShapeDetection([entry('performance', 'primary'), entry('ui', 'extra')]) },
   ]);
   assert.match(exact, /Extras: 0 found, 1 missed, 1 not expected\./, 'an exact primary scores extras as listed');
+  assert.doesNotMatch(exact, /Extras precision/, 'no line without no-extras cases');
+  const precision = scoreShapeEval([
+    { name: 'p', expectedPrimary: 'bugfix', expectedExtras: [], noExtras: true, detected: resolveShapeDetection([entry('bugfix', 'primary'), entry('api', 'extra')]) },
+    { name: 'q', expectedPrimary: 'ui', expectedExtras: [], noExtras: true, detected: resolveShapeDetection([entry('ui', 'primary'), entry('bugfix', 'extra'), entry('api', 'extra')]) },
+    { name: 'r', expectedPrimary: 'refactor', expectedExtras: [], noExtras: true, detected: resolveShapeDetection([entry('refactor', 'primary')]) },
+    { name: 's', expectedPrimary: 'data', expectedExtras: [], detected: resolveShapeDetection([entry('data', 'primary'), entry('api', 'extra')]) },
+  ]);
+  assert.match(precision, /Extras: 0 found, 0 missed, 4 not expected\./);
+  assert.match(precision, /Extras precision \(no-extras cases\): 1 of 3 with no unexpected extra; added: api 2, bugfix 1\./, 'only no-extras cases count');
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shape-eval-'));
   const load = (cases: unknown[]) => {
@@ -325,6 +334,9 @@ void test('the shape eval counts an acceptable primary as right, and the loader 
   assert.throws(load([{ ...base, acceptablePrimary: ['bugfix'] }]), /"acceptablePrimary"/);
   assert.throws(load([{ ...base, acceptablePrimary: ['feature'] }]), /"acceptablePrimary"/);
   assert.throws(load([{ ...base, kind: 'easy' }]), /"kind"/);
+  assert.equal(load([{ ...base, noExtras: true }])()[0].noExtras, true);
+  assert.throws(load([{ ...base, noExtras: true, expectedExtras: ['ui'] }]), /"noExtras"/);
+  assert.throws(load([{ ...base, noExtras: 'yes' }]), /"noExtras"/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

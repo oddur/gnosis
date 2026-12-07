@@ -54,6 +54,11 @@ export interface ExplanationPreferences {
    */
   crossCheck?: boolean;
   /**
+   * Diagrams (lib/explanation-diagrams.ts): Automatic (absent), On request (Draw buttons for the planned diagrams), or
+   * Off. Remembered per repository with the other preferences.
+   */
+  diagrams?: 'on-request' | 'off';
+  /**
    * The explanation's provider, model and reasoning effort, from any provider's models. Unset follows the review model
    * in Settings. Generation fills them in, so Regenerate keeps the model the explanation was written with.
    */
@@ -131,6 +136,7 @@ export function normalizeExplanationPreferences(value: unknown): ExplanationPref
     reduceNoise: normalizeNoiseLevel(v.reduceNoise),
     focusedSections: v.focusedSections === true,
     ...(v.crossCheck === true ? { crossCheck: true } : {}),
+    ...(v.diagrams === 'on-request' || v.diagrams === 'off' ? { diagrams: v.diagrams } : {}),
     ...modelChoice(v),
   };
 }

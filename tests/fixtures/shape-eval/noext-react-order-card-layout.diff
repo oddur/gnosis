@@ -1,0 +1,141 @@
+diff --git a/web/src/orders/OrderCard.module.css b/web/src/orders/OrderCard.module.css
+index 249cacfc..ca31e433 100644
+--- a/web/src/orders/OrderCard.module.css
++++ b/web/src/orders/OrderCard.module.css
+@@ -1,8 +1,15 @@
+ .card {
++  display: grid;
++  grid-template-columns: minmax(0, 1fr) auto;
++  gap: 12px;
++  width: 100%;
+   padding: 12px 16px;
+   border: 1px solid var(--border);
+   border-radius: 6px;
+   background: var(--surface);
++  color: inherit;
++  font: inherit;
++  text-align: left;
+   cursor: pointer;
+ }
+ 
+@@ -10,7 +17,64 @@
+   background: var(--surface-hover);
+ }
+ 
++.card:focus-visible {
++  outline: 2px solid var(--focus-ring);
++  outline-offset: 2px;
++}
++
+ .number {
+   margin: 0 0 4px;
+   font-size: 15px;
+ }
++
++.customer {
++  margin: 0;
++  overflow: hidden;
++  color: var(--text-muted);
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.side {
++  display: flex;
++  flex-direction: column;
++  align-items: flex-end;
++  gap: 4px;
++}
++
++.pill {
++  padding: 2px 8px;
++  border-radius: 999px;
++  background: var(--pill-neutral);
++  font-size: 12px;
++  font-weight: 600;
++}
++
++.pill[data-status='shipped'] {
++  background: var(--pill-success);
++}
++
++.pill[data-status='overdue'] {
++  background: var(--pill-danger);
++}
++
++.total {
++  font-variant-numeric: tabular-nums;
++}
++
++.items {
++  color: var(--text-muted);
++  font-size: 12px;
++}
++
++@media (max-width: 480px) {
++  .card {
++    grid-template-columns: 1fr;
++  }
++
++  .side {
++    flex-direction: row;
++    align-items: center;
++    justify-content: space-between;
++  }
++}
+diff --git a/web/src/orders/OrderCard.tsx b/web/src/orders/OrderCard.tsx
+index f4587534..81b3a558 100644
+--- a/web/src/orders/OrderCard.tsx
++++ b/web/src/orders/OrderCard.tsx
+@@ -1,5 +1,5 @@
+ import { formatCents } from '../lib/money';
+-import type { Order } from './types';
++import type { Order, OrderStatus } from './types';
+ import styles from './OrderCard.module.css';
+ 
+ interface OrderCardProps {
+@@ -8,19 +8,32 @@ interface OrderCardProps {
+   onOpen: (id: string) => void;
+ }
+ 
++const STATUS_LABELS: Record<OrderStatus, string> = {
++  open: 'Open',
++  picking: 'Picking',
++  shipped: 'Shipped',
++  cancelled: 'Cancelled',
++};
++
+ export function OrderCard({ order, now, onOpen }: OrderCardProps) {
+-  const overdue = order.status !== 'shipped' && now.getTime() > new Date(order.dueAt).getTime();
++  const overdue = !['shipped', 'cancelled'].includes(order.status) && now.getTime() > new Date(order.dueAt).getTime();
+   return (
+-    <div className={styles.card} onClick={() => onOpen(order.id)}>
+-      <h3 className={styles.number}>{order.number}</h3>
+-      <p>{order.customerName}</p>
+-      <p>
+-        {order.itemCount} items · {formatCents(order.totalCents)}
+-      </p>
+-      <p>
+-        Status: {order.status}
+-        {overdue ? ' (overdue)' : ''}
+-      </p>
+-    </div>
++    <button type="button" className={styles.card} onClick={() => onOpen(order.id)}>
++      <div className={styles.main}>
++        <h3 className={styles.number}>{order.number}</h3>
++        <p className={styles.customer} title={order.customerName}>
++          {order.customerName}
++        </p>
++      </div>
++      <div className={styles.side}>
++        <span className={styles.pill} data-status={overdue ? 'overdue' : order.status}>
++          {overdue ? 'Overdue' : STATUS_LABELS[order.status]}
++        </span>
++        <span className={styles.total}>{formatCents(order.totalCents)}</span>
++        <span className={styles.items}>
++          {order.itemCount} {order.itemCount === 1 ? 'item' : 'items'}
++        </span>
++      </div>
++    </button>
+   );
+ }

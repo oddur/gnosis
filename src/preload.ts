@@ -322,6 +322,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listReviews: (): Promise<ReviewHistoryEntry[]> => ipcRenderer.invoke('list-reviews'),
   loadReview: (id: string): Promise<ReviewGuide> => ipcRenderer.invoke('load-review', id),
   loadDraftReview: (id: string): Promise<ReviewGuide | null> => ipcRenderer.invoke('load-draft-review', id),
+  drawExplanationDiagram: (reviewId: string, placeId: string, intentId: string): Promise<{ status: 'ready' | 'dropped' | 'skipped'; reason?: string }> =>
+    ipcRenderer.invoke('draw-explanation-diagram', reviewId, placeId, intentId),
   deleteReview: (id: string): Promise<void> => ipcRenderer.invoke('delete-review', id),
   deleteAllReviews: (): Promise<void> => ipcRenderer.invoke('delete-all-reviews'),
   exportReview: (id: string): Promise<string | null> => ipcRenderer.invoke('export-review', id),

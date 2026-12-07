@@ -81,6 +81,7 @@ async function main() {
       expectedPrimary: item.expectedPrimary,
       expectedExtras: item.expectedExtras ?? [],
       acceptablePrimary: item.acceptablePrimary,
+      noExtras: item.noExtras,
     };
     try {
       const { title, description, diff } = readCase(item);

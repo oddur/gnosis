@@ -83,23 +83,9 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
     await click('Open AI explanation');
     await wait("!!document.querySelector('.explanation-reader')");
-    // A diagram below the reading pane's fold must still mount ahead of scrolling. A top margin of one
-    // window height puts it below the fold whatever size the display allows the window, and the
-    // header and prose above it keep it well within the 900px lead.
-    await js(
-      `(()=>{const s=document.createElement('style');s.id='below-fold';s.textContent='.review-narrative .explanation-diagram{margin-top:'+innerHeight+'px}';document.head.append(s)})()`
-    );
+    // A saved Mermaid diagram shows in the diagram stack above the section's code (components/ExplanationDiagrams.tsx).
     await js(`window.selectOption('[aria-label="Explanation section"]', '1')`);
-    await wait("!!document.querySelector('.explanation-diagram')");
-    assert.equal(
-      await js(
-        "document.querySelector('.explanation-diagram').getBoundingClientRect().top>=document.querySelector('.explanation-document').getBoundingClientRect().bottom"
-      ),
-      true,
-      'the diagram starts below the fold'
-    );
-    await wait("!!document.querySelector('.mermaid-diagram .diagram-canvas-svg > svg')");
-    await js("document.getElementById('below-fold').remove()");
+    await wait("!!document.querySelector('.review-code .explanation-diagrams .mermaid-diagram .diagram-canvas-svg > svg')");
     assert.match(await js<string>("document.querySelector('.mermaid-diagram .diagram-canvas').textContent"), /Saved Mermaid/);
     await click('Expand diagram');
     await wait("!!document.querySelector('[role=dialog] .diagram-canvas-svg > svg')");

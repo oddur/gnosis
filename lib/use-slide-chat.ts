@@ -1,4 +1,5 @@
 import { isWorktreeUrl } from './local-url';
+import { diagramsChatText, readExplanationDiagrams } from './explanation-diagrams';
 import { chatQuestion } from './chat-context';
 import { normalizeReviewTerms, plainTermText } from './explanation-terms';
 import {
@@ -224,7 +225,8 @@ export function useSlideChat(
         prDescription: review.prDescription,
         summary: review.summary,
         slideTitle: slide.title,
-        slideNarrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms)),
+        // Chat reads each diagram beside the section as its text version (lib/explanation-diagrams.ts).
+        slideNarrative: plainTermText(slide.narrative, normalizeReviewTerms(review.terms)) + diagramsChatText(readExplanationDiagrams(slide)),
         slideReviewFocus: slide.reviewFocus,
         affectedFiles: slide.affectedFiles,
         diffContent,
