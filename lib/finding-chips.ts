@@ -39,7 +39,12 @@ export function findingChipLabel(finding: SavedFinding): string {
  * Markdown with each `[F3]` as a chip link, or removed when no saved finding has that id. A chip after sentence
  * punctuation moves before it (`Claim [chip].`). Without saved findings the text is left alone: `[F5]` is then text.
  */
-export function findingMarkdown(markdown: string, findings: readonly SavedFinding[] | undefined): string {
+export function findingMarkdown(
+  markdown: string,
+  findings: readonly SavedFinding[] | undefined,
+  /** Where a chip links: the reader's chip href by default; an export links the GitHub lines, or shows plain text. */
+  href: (finding: SavedFinding) => string | undefined = (finding) => `${FINDING_HREF_PREFIX}${finding.id}`
+): string {
   if (!findings?.length || !/\[F\d/.test(markdown)) return markdown;
   const byId = new Map(findings.map((finding) => [finding.id, finding]));
   return replaceOutsideCode(markdown, (text) =>
@@ -51,9 +56,10 @@ export function findingMarkdown(markdown: string, findings: readonly SavedFindin
         const chips = ids.flatMap((id) => {
           const finding = byId.get(id);
           // The label is a file name and a number: brackets and backslashes cannot occur, but are escaped anyway.
-          return finding
-            ? [`[${findingChipLabel(finding).replace(/[[\]\\]/g, '\\$&')}](${FINDING_HREF_PREFIX}${id})`]
-            : [];
+          if (!finding) return [];
+          const label = findingChipLabel(finding).replace(/[[\]\\]/g, '\\$&');
+          const link = href(finding);
+          return [link ? `[${label}](${link})` : label];
         });
         if (!chips.length) return punctuation ?? '';
         if (punctuation && endsSentence(text, at)) return ` ${chips.join(' ')}${punctuation}`;
@@ -92,4 +98,19 @@ export function explanationMarkdown(
   terms: ExplanationTerms | undefined = normalizeReviewTerms(review.terms)
 ): string {
   return findingMarkdown(termMarkdown(markdown, terms), readSavedFindings(review.findings));
+}
+
+/**
+ * Prose for an export (lib/explanation-snapshot-build.ts): each `[F3]` as plain `File.ts:31` text, linked to the cited
+ * lines on github.com at their commit only when they are in one of the exported PRs' repositories (`repos`); any
+ * other citation is the label alone, so an export never names a repository it does not already show.
+ */
+export function exportFindingMarkdown(markdown: string, findings: unknown, repos: readonly string[]): string {
+  const shown = new Set(repos.map((repo) => repo.toLowerCase()));
+  return findingMarkdown(markdown, readSavedFindings(findings), (finding) => {
+    const citation = finding.citations.at(0);
+    return citation && shown.has(citation.repo.toLowerCase())
+      ? citationUrl(citation, `https://github.com/${citation.repo}/`)
+      : undefined;
+  });
 }

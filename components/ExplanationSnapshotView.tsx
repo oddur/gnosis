@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDown, ArrowUp, ExternalLink, Moon, Sun } from 'lucide-react';
 import { Markdown } from './Markdown';
+import { ExplanationOpenPoints } from './ExplanationOpenPoints';
 import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
@@ -313,6 +314,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                     Change overview
                   </h2>
                   <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                  <ExplanationOpenPoints points={snapshot.openPoints} />
                   {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   {sections.length > 1 && (
                     <nav className="explanation-outline snapshot-outline" aria-labelledby={`${outlineId}-outline`}>

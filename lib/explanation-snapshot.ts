@@ -134,6 +134,8 @@ export interface ExplanationSnapshot {
   terms?: Record<string, { name: string; text: string; sectionId?: string }>;
   /** The verification note, as text (lib/explanation-verification.ts): what the explanation read and checked. */
   verification?: string;
+  /** "Open points a reviewer may want to raise" (lib/research-pipeline.ts): Markdown questions, shown under the overview. */
+  openPoints?: string[];
   sections: SnapshotSection[];
   /** The diffs' syntax theme and the palette its file headers and gap bars take (lib/code-palette.ts). */
   codeTheme?: {
@@ -522,6 +524,10 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       overview,
       terms,
       verification: optionalString(root.verification, 'verification note', 2000),
+      openPoints:
+        root.openPoints === undefined
+          ? undefined
+          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', 600)),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });

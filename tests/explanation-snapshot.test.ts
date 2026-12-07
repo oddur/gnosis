@@ -537,3 +537,27 @@ void test('the verification note goes in as the text the tab shows, and a forged
   const plain = await buildExplanationSnapshot(exportFixtureReview(), { code: 'none', gnosisVersion: '1', now: NOW }, fakeRenderers().renderers);
   assert.ok(!('verification' in plain), 'no note when none was saved');
 });
+
+void test('an export keeps finding references as GitHub links into the PR repositories, and the open points', async () => {
+  const review = exportFixtureReview();
+  const sha = 'c'.repeat(40);
+  review.findings = [
+    { id: 'F1', kind: 'fact', claim: 'The queue has one caller.', citations: [{ repo: 'klang/engine', path: 'src/run.ts', rev: sha, startLine: 4, endLine: 6 }] },
+    { id: 'F2', kind: 'fact', claim: 'A shared helper retries.', citations: [{ repo: 'klang/private-lib', path: 'retry.ts', rev: sha, startLine: 2, endLine: 2 }] },
+  ];
+  review.openPoints = ['Does any caller rely on the old limit?'];
+  review.summary = 'Bounded work. [F1] Retries are shared [F2].';
+  review.slides[1].narrative = 'The scheduler has one caller [F1]. Pressing [F9] is gone.';
+  const fake = fakeRenderers();
+  const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, fake.renderers);
+  const link = `[run.ts:4](https://github.com/klang/engine/blob/${sha}/src/run.ts#L4-L6)`;
+  assert.equal(snapshot.overview?.summary, `Bounded work ${link}. Retries are shared retry.ts:2.`);
+  assert.equal(snapshot.sections[1].narrative, `The scheduler has one caller ${link}. Pressing is gone.`);
+  assert.deepEqual(snapshot.openPoints, ['Does any caller rely on the old limit?']);
+  // Another repository is never named by a link; app-only chip links never reach an export.
+  const json = JSON.stringify(snapshot);
+  assert.ok(!json.includes('github.com/klang/private-lib') && !json.includes('#gnosis-finding:'));
+  const valid = validateExplanationSnapshot(snapshot);
+  assert.deepEqual(valid.ok ? valid.snapshot.openPoints : valid.error, ['Does any caller rely on the old limit?']);
+  assert.equal(validateExplanationSnapshot({ ...snapshot, openPoints: Array.from({ length: 7 }, () => 'q?') }).ok, false);
+});
