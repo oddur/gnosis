@@ -328,3 +328,13 @@ void test('changed nodes get a "changed" marker; guards and section labels read 
   const sequence = mermaidConfig(DIAGRAM_TOKENS.light, false).sequence;
   assert.ok(sequence.boxMargin <= 6 && sequence.messageMargin <= 26, 'a guard sits close to its first message');
 });
+
+test('architecture lint: construction and wiring edges are flagged for removal', () => {
+  const { issues } = checkMermaid(
+    'flowchart LR\n  S[startServer]:::changed -->|constructs| C[RecipeCache]:::added\n  R[route]:::changed -->|getRecipe| V[RecipeService]:::added\n  V -->|get| C',
+    'architecture'
+  );
+  assert.ok(issues.some((issue) => issue.includes('"constructs"') && issue.includes('wiring')), issues.join('\n'));
+  const clean = checkMermaid('flowchart LR\n  R[route]:::changed -->|getRecipe| V[RecipeService]:::added\n  V -->|get| C[RecipeCache]:::added', 'architecture');
+  assert.ok(!clean.issues.some((issue) => issue.includes('wiring')), clean.issues.join('\n'));
+});

@@ -12,6 +12,26 @@ export interface DiagramRenderer {
   close(): Promise<void>;
 }
 
+/**
+ * Wraps async work so calls run one at a time, in the order they were made, whatever the callers' concurrency. A call
+ * that fails does not stop the ones queued behind it. The eval's scenarios run in parallel but share one renderer.
+ */
+export function serialize<A extends unknown[], R>(work: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (...args: A) => {
+    const run = () => work(...args);
+    const result = queue.then(run, run);
+    queue = result.catch(() => undefined);
+    return result;
+  };
+}
+
+/** A renderer whose requests run one at a time: one render window at a time, and each timeout starts when it is sent. */
+export const serialRenderer = (renderer: DiagramRenderer): DiagramRenderer => ({
+  render: serialize((diagram: RenderableDiagram, signal?: AbortSignal) => renderer.render(diagram, signal)),
+  close: () => renderer.close(),
+});
+
 const RESPONSE_MARK = '@@diagram-render ';
 const REQUEST_TIMEOUT_MS = 120_000;
 
@@ -27,7 +47,7 @@ function pageHtml(root: string) {
 
 /**
  * Starts the offscreen renderer: bundles render-electron.ts and the render page with esbuild, then runs Electron with
- * no visible window. Requests run one at a time.
+ * no visible window. Requests run one at a time (serialize), so parallel scenarios can share it.
  */
 export async function startElectronRenderer(root = path.resolve(__dirname, '../..')): Promise<DiagramRenderer> {
   const { build } = await import('esbuild');
@@ -95,33 +115,27 @@ export async function startElectronRenderer(root = path.resolve(__dirname, '../.
   await ready;
 
   let nextId = 1;
-  let queue: Promise<unknown> = Promise.resolve();
   return {
-    render(diagram, signal) {
-      const run = async (): Promise<EvalRender> => {
-        signal?.throwIfAborted();
-        const id = nextId++;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const response = new Promise<EvalRender>((resolve) => {
-          pending.set(id, resolve);
-          timer = setTimeout(() => {
-            pending.delete(id);
-            resolve({ error: 'Rendering timed out' });
-          }, REQUEST_TIMEOUT_MS);
-        });
-        child.stdin.write(
-          `${JSON.stringify({ id, kind: diagram.kind, mermaid: diagram.mermaid, svgIllustration: diagram.svgIllustration })}\n`
-        );
-        try {
-          return await response;
-        } finally {
-          clearTimeout(timer);
-        }
-      };
-      const result = queue.then(run, run);
-      queue = result.catch(() => undefined);
-      return result;
-    },
+    render: serialize(async (diagram: RenderableDiagram, signal?: AbortSignal): Promise<EvalRender> => {
+      signal?.throwIfAborted();
+      const id = nextId++;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const response = new Promise<EvalRender>((resolve) => {
+        pending.set(id, resolve);
+        timer = setTimeout(() => {
+          pending.delete(id);
+          resolve({ error: 'Rendering timed out' });
+        }, REQUEST_TIMEOUT_MS);
+      });
+      child.stdin.write(
+        `${JSON.stringify({ id, kind: diagram.kind, mermaid: diagram.mermaid, svgIllustration: diagram.svgIllustration })}\n`
+      );
+      try {
+        return await response;
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
     async close() {
       child.stdin.end();
       await new Promise<void>((resolve) => {

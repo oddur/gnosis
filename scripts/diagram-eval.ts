@@ -5,9 +5,9 @@ import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider 
 import { getProvider } from '../lib/provider';
 import { loadPipeline } from './diagram-eval/pipeline-adapter';
 import { startElectronRenderer } from './diagram-eval/render';
-import { runDiagramEval } from './diagram-eval/run';
+import { DEFAULT_PARALLEL, runDiagramEval } from './diagram-eval/run';
 import { loadScenarios } from './diagram-eval/scenarios';
-import { formatSummary } from './diagram-eval/scoring';
+import { DONE_RUNS, formatSummary } from './diagram-eval/scoring';
 import { createStubPipeline, stubJudge } from './diagram-eval/stub-pipeline';
 
 /**
@@ -17,7 +17,9 @@ import { createStubPipeline, stubJudge } from './diagram-eval/stub-pipeline';
  *                                          It makes real model calls (about 150 a run), so it asks first.
  * npm run eval:diagrams-v2 -- --yes        Runs without asking. Without a terminal and without --yes it calls nothing.
  * Options: --provider claude|codex, --model <id>, --effort <level>, --concurrency N (diagram calls at a time),
- *          --only <id>[,<id>], --runs N, --stub (canned diagrams, no model calls).
+ *          --only <id>[,<id>], --runs N (pooled into one verdict; --runs 3 can finish the tuning),
+ *          --parallel N (scenario × run jobs at a time, 3 by default), --stub (canned diagrams, no model calls).
+ * Ctrl-C starts no more scenarios, stops the ones in flight, and still writes the summary and the gallery.
  * See docs/diagram-evals.md.
  */
 const args = process.argv.slice(2);
@@ -54,6 +56,8 @@ async function main() {
   const concurrency = option('--concurrency') ? Number(option('--concurrency')) : undefined;
   if (concurrency !== undefined && (!Number.isInteger(concurrency) || concurrency < 1))
     throw new Error('--concurrency must be a whole number of at least 1');
+  const parallel = Number(option('--parallel') ?? DEFAULT_PARALLEL);
+  if (!Number.isInteger(parallel) || parallel < 1) throw new Error('--parallel must be a whole number of at least 1');
   const runs = Number(option('--runs') ?? 1);
   if (!Number.isInteger(runs) || runs < 1) throw new Error('--runs must be a whole number of at least 1');
   const only = option('--only')
@@ -80,6 +84,13 @@ async function main() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.resolve(__dirname, '..', '.impeccable/diagram-eval', stamp);
   const renderer = await startElectronRenderer();
+  const abort = new AbortController();
+  const interrupt = () => {
+    if (abort.signal.aborted) process.exit(130);
+    console.log('\nStopping: no more scenarios start. Press Ctrl-C again to quit at once.');
+    abort.abort(new Error('Interrupted'));
+  };
+  process.on('SIGINT', interrupt);
   try {
     const report = await runDiagramEval({
       scenarios,
@@ -91,15 +102,27 @@ async function main() {
       model,
       ...(effort ? { effort } : {}),
       ...(concurrency ? { concurrency } : {}),
+      parallel,
+      signal: abort.signal,
       outDir,
       log: (line) => console.log(line),
     });
     console.log('');
-    for (const run of report.runs) console.log(formatSummary(run.summary, run.bar));
-    console.log(`\nPassing runs in a row: ${report.streak}. The sign-off on the gallery is yours.`);
+    const several = report.runs.length > 1;
+    for (const run of report.runs)
+      console.log(formatSummary(run.summary, run.bar, `Run ${run.summary.run}`, several ? 'Bar (info)' : 'Bar'));
+    if (several)
+      console.log(
+        `\n${formatSummary(report.pooled.summary, report.pooled.bar, `All ${report.runs.length} runs pooled`, 'Pooled bar')}`
+      );
+    if (report.stopped) console.log(`\nStopped early: ${report.stopped}. Unrun scenarios count as failed.`);
+    console.log(
+      `\nPooled bar: ${report.pooled.passed ? 'passes' : 'fails'}. Done: ${report.done ? 'yes' : 'no'} (one invocation with --runs ${DONE_RUNS} whose pooled bar passes). The sign-off on the gallery is yours.`
+    );
     console.log(`Gallery: ${path.join(outDir, 'index.html')}`);
     console.log(`Summary: ${path.join(outDir, 'summary.json')}`);
   } finally {
+    process.off('SIGINT', interrupt);
     await renderer.close();
   }
 }

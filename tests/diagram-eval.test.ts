@@ -6,29 +6,34 @@ import { test } from 'node:test';
 import { JUDGE_PROMPT, parseJudgeVerdict } from '../scripts/diagram-eval/judge';
 import {
   fromPipelineOutput,
+  pipelineRender,
   reviewImages,
   type EvalDiagramIntent,
   type RenderableDiagram,
   type EvalPipelineResult,
   type EvalPlace,
 } from '../scripts/diagram-eval/pipeline-adapter';
-import type { DiagramRenderer } from '../scripts/diagram-eval/render';
-import { runDiagramEval } from '../scripts/diagram-eval/run';
+import { serialize, type DiagramRenderer } from '../scripts/diagram-eval/render';
+import { runDiagramEval, type EvalReport } from '../scripts/diagram-eval/run';
 import { loadScenarios, type PlaceLabel } from '../scripts/diagram-eval/scenarios';
 import {
   barPasses,
   checkBar,
   checkCaps,
+  checkPooledBar,
   checkLimits,
   countMermaid,
   groupPlaces,
+  isDone,
+  isValid,
+  median,
   nameCoverage,
-  passingStreak,
   precision,
   recall,
   scoreKindChoice,
   summarize,
   type RunSummary,
+  type ScenarioRecord,
 } from '../scripts/diagram-eval/scoring';
 import { createStubPipeline, stubJudge } from '../scripts/diagram-eval/stub-pipeline';
 
@@ -203,7 +208,18 @@ const passing = (): RunSummary => {
     noneScenarios: { passed: 2, total: 2, rate: 1 },
     shown: 10,
     shownValid: { passed: 10, total: 10, rate: 1 },
-    judge: { judged: 10, errors: 0, accuracy: 4.6, clarity: 4.2, mentalModel: 4.1, kindFit: 4.5, wrong: 0 },
+    judge: {
+      judged: 10,
+      errors: 0,
+      accuracy: 4.6,
+      clarity: 4.2,
+      clarityMedian: 4,
+      clarityMin: 3,
+      clarityBelowFloor: 0,
+      mentalModel: 4.1,
+      kindFit: 4.5,
+      wrong: 0,
+    },
   };
 };
 
@@ -226,19 +242,13 @@ void test('the bar passes design §8.7 criterion by criterion, and leaves the si
   fails((s) => (s.shownValid = { passed: 9, total: 10, rate: 0.9 }), 'shown-valid');
   fails((s) => (s.judge = { ...s.judge, accuracy: 4.4 }), 'judge-accuracy');
   fails((s) => (s.judge = { ...s.judge, wrong: 1 }), 'judge-wrong');
-  fails((s) => (s.judge = { ...s.judge, clarity: 3.9 }), 'judge-clarity');
+  fails((s) => (s.judge = { ...s.judge, clarityMedian: 3.5 }), 'judge-clarity-median');
+  fails((s) => (s.judge = { ...s.judge, clarityMin: 2, clarityBelowFloor: 1 }), 'judge-clarity-floor');
   fails((s) => (s.judge = { ...s.judge, mentalModel: 3.9 }), 'judge-mental-model');
   fails((s) => (s.judge = { ...s.judge, judged: 9 }), 'judge-accuracy');
   fails((s) => ((s.shown = 0), (s.shownValid = { passed: 0, total: 0, rate: null })), 'shown-valid');
-  assert.equal(
-    passingStreak([
-      checkBar(passing()),
-      checkBar({ ...passing(), kind: { ...passing().kind, recall: 0 } }),
-      checkBar(passing()),
-      checkBar(passing()),
-    ]),
-    2
-  );
+  // The mean is information only: a 3.7 mean with a median of 4 and nothing below 3 passes.
+  assert.ok(barPasses(checkBar({ ...passing(), judge: { ...passing().judge, clarity: 3.7 } })));
 });
 
 void test('the judge prompt asks for the rubric, and its verdict is checked', () => {
@@ -248,6 +258,9 @@ void test('the judge prompt asks for the rubric, and its verdict is checked', ()
   assert.match(JUDGE_PROMPT, /Frame 1 must answer the question on its own/);
   assert.match(JUDGE_PROMPT, /structure must be visible in every frame/);
   assert.match(JUDGE_PROMPT, /clarity and mentalModel at most 2/);
+  assert.match(JUDGE_PROMPT, /Do not default to 4: a diagram with no real problems gets 5/);
+  assert.match(JUDGE_PROMPT, /clarity 5: a sequence diagram of 4 participants/);
+  assert.match(JUDGE_PROMPT, /clarity 3: an architecture map/);
   const verdict = parseJudgeVerdict(
     '```json\n{"accuracy":5,"clarity":4,"mentalModel":4,"kindFit":5,"wrong":false,"wrongReason":"","notes":["a"]}\n```'
   );
@@ -480,7 +493,8 @@ void test('the stub pipeline runs end to end into a passing summary and a galler
     assert.equal(run.summary.evidence.rate, 1, 'the canned evidence is in scope');
     assert.equal(run.summary.limits.rate, 1);
     assert.ok(run.passed, run.bar.map((criterion) => `${criterion.id}=${criterion.pass}`).join(', '));
-    assert.equal(report.streak, 1);
+    assert.ok(report.pooled.passed);
+    assert.equal(report.done, false, 'one run is never done');
     assert.equal(run.summary.calls.pipelineReported, 0, "the pipeline's own count is kept beside the harness's");
 
     const summary = JSON.parse(fs.readFileSync(path.join(outDir, 'summary.json'), 'utf8')) as {
@@ -588,7 +602,12 @@ void test('a pipeline that draws for a "none" scenario and drops a diagram fails
     const failed = first.bar.filter((criterion) => criterion.pass === false).map((criterion) => criterion.id);
     assert.deepEqual(failed, ['kind-precision', 'none-respected']);
     assert.ok(!second.passed);
-    assert.equal(report.streak, 0);
+    assert.ok(!report.pooled.passed);
+    assert.deepEqual(
+      report.pooled.bar.filter((criterion) => criterion.pass === false).map((criterion) => criterion.id),
+      ['kind-precision', 'none-respected']
+    );
+    assert.equal(report.pooled.summary.kind.fp, 2, 'pooled over both runs');
     const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
     assert.match(html, /the reviewer rejected it/);
     assert.match(html, /the miss path is missing/);
@@ -596,4 +615,359 @@ void test('a pipeline that draws for a "none" scenario and drops a diagram fails
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
+});
+
+// ── The recalibrated bar (2026-12): clarity floor and median, pooled kind scores, the done rule ────────────────────
+
+/** A scenario record with shown diagrams the judge scored, and the given kind counts: enough for summarize. */
+const judgedRecord = (
+  run: number,
+  scores: Array<{ clarity: number; accuracy?: number }>,
+  kinds: { tp: number; fp: number; fn: number } = { tp: 1, fp: 0, fn: 0 },
+  none = false
+): ScenarioRecord =>
+  ({
+    id: `s${run}`,
+    title: 't',
+    change: 'c',
+    description: 'd',
+    none,
+    places: [],
+    run,
+    planned: [],
+    kinds: { ...kinds, neutral: 0, missed: [], noneGroups: 0, noneRespected: 0 },
+    caps: { ok: true, problems: [] },
+    calls: { pipeline: 0, judge: 0, approxTokens: 0 },
+    diagrams: scores.map(({ clarity, accuracy = 5 }) => ({
+      placeKey: 'overview',
+      placeTitle: 'Overview',
+      group: 'overview',
+      diagram: { kind: 'sequence', status: 'shown', attempts: [], mermaid: 'sequenceDiagram' },
+      kindResult: 'hit',
+      limits: { ok: true, problems: [] },
+      evidence: { total: 0, inScope: 0 },
+      render: { light: 'l.png', dark: 'd.png' },
+      valid: true,
+      repaired: false,
+      judge: {
+        accuracy,
+        clarity,
+        mentalModel: 5,
+        kindFit: 5,
+        wrong: false,
+        wrongReason: '',
+        mustShowMissing: [],
+        notes: [],
+      },
+    })),
+  }) as unknown as ScenarioRecord;
+const noneRecord = (run: number) => judgedRecord(run, [], { tp: 0, fp: 0, fn: 0 }, true);
+const failing = (summary: RunSummary) =>
+  checkBar(summary)
+    .filter((criterion) => criterion.pass === false)
+    .map((criterion) => criterion.id);
+
+void test('clarity: no shown diagram below 3, and the median at least 4; the mean is information', () => {
+  assert.equal(median([4, 4, 5]), 4);
+  assert.equal(median([5, 3, 4, 4]), 4);
+  assert.equal(median([3, 4]), 3.5);
+  assert.equal(median([]), null);
+
+  // A 3 sits on the floor and passes it; the median of 3, 4, 4, 5 is 4.
+  const onFloor = summarize([
+    judgedRecord(1, [{ clarity: 3 }, { clarity: 4 }, { clarity: 4 }, { clarity: 5 }]),
+    noneRecord(1),
+  ]);
+  assert.equal(onFloor.judge.clarityMin, 3);
+  assert.equal(onFloor.judge.clarityMedian, 4);
+  assert.deepEqual(failing(onFloor), []);
+
+  // A 2 fails the floor even when the median and the mean are fine.
+  const belowFloor = summarize([
+    judgedRecord(1, [{ clarity: 2 }, { clarity: 5 }, { clarity: 5 }, { clarity: 5 }, { clarity: 5 }]),
+    noneRecord(1),
+  ]);
+  assert.equal(belowFloor.judge.clarityBelowFloor, 1);
+  assert.equal(belowFloor.judge.clarityMedian, 5);
+  assert.deepEqual(failing(belowFloor), ['judge-clarity-floor']);
+
+  // Half the diagrams at 3: the median is 3.5, which fails, though nothing is below the floor.
+  const lowMedian = summarize([
+    judgedRecord(1, [{ clarity: 3 }, { clarity: 3 }, { clarity: 4 }, { clarity: 4 }]),
+    noneRecord(1),
+  ]);
+  assert.equal(lowMedian.judge.clarityMedian, 3.5);
+  assert.deepEqual(failing(lowMedian), ['judge-clarity-median']);
+  const median4 = checkBar(onFloor).find((criterion) => criterion.id === 'judge-clarity-median');
+  assert.match(median4?.value ?? '', /mean 4\.00/, 'the mean is reported beside the median');
+});
+
+void test('kind scores, judge means and the clarity median are pooled over the runs; the hard rules hold in every run', () => {
+  const runs = [
+    // Precision 6/8 = 0.75, recall 6/8, accuracy 4 and clarity median 3.5 alone: this run fails all four on its own.
+    [
+      judgedRecord(
+        1,
+        [
+          { clarity: 3, accuracy: 4 },
+          { clarity: 4, accuracy: 4 },
+        ],
+        { tp: 6, fp: 2, fn: 2 }
+      ),
+      noneRecord(1),
+    ],
+    [judgedRecord(2, [{ clarity: 5 }, { clarity: 5 }], { tp: 10, fp: 0, fn: 0 }), noneRecord(2)],
+    [judgedRecord(3, [{ clarity: 4 }, { clarity: 5 }], { tp: 10, fp: 1, fn: 1 }), noneRecord(3)],
+  ];
+  const summaries = runs.map((records, index) => summarize(records, index + 1));
+  assert.deepEqual(failing(summaries[0]), ['kind-precision', 'kind-recall', 'judge-accuracy', 'judge-clarity-median']);
+  const pooled = summarize(runs.flat(), 0);
+  assert.deepEqual([pooled.kind.tp, pooled.kind.fp, pooled.kind.fn], [26, 3, 3], 'TP, FP and FN summed over runs');
+  assert.equal(pooled.kind.precision, 26 / 29);
+  assert.deepEqual(pooled.noneScenarios, { passed: 3, total: 3, rate: 1 });
+  // Accuracy (4 + 4 + 5 · 4) / 6 ≈ 4.67 and the clarity median of 3, 4, 4, 5, 5, 5 is 4.5, over every shown diagram.
+  assert.ok(pooled.judge.accuracy !== null && pooled.judge.accuracy > 4.5);
+  assert.equal(pooled.judge.clarityMedian, 4.5);
+  const bar = checkPooledBar(pooled, summaries);
+  const byId = (id: string) => bar.find((criterion) => criterion.id === id);
+  for (const id of [
+    'kind-precision',
+    'kind-recall',
+    'none-respected',
+    'judge-accuracy',
+    'judge-clarity-median',
+    'judge-mental-model',
+  ]) {
+    assert.equal(byId(id)?.scope, 'pooled', id);
+    assert.equal(byId(id)?.pass, true, id);
+  }
+  for (const id of ['shown-valid', 'judge-wrong', 'judge-clarity-floor']) {
+    assert.equal(byId(id)?.scope, 'every-run', id);
+    assert.equal(byId(id)?.pass, true, id);
+  }
+  assert.equal(byId('judge-clarity-floor')?.value, '3 · 5 · 4', 'each run shows its own value');
+  assert.equal(byId('sign-off')?.pass, null);
+  assert.ok(barPasses(bar));
+
+  // A hard rule broken in one run fails the invocation, however good the pool is.
+  const wrongRun = summarize(runs[1], 2);
+  wrongRun.judge = { ...wrongRun.judge, wrong: 1 };
+  const withWrong = checkPooledBar(pooled, [summaries[0], wrongRun, summaries[2]]);
+  assert.equal(withWrong.find((criterion) => criterion.id === 'judge-wrong')?.pass, false);
+  const lowRun = [judgedRecord(3, [{ clarity: 2 }, { clarity: 5 }, { clarity: 5 }, { clarity: 5 }]), noneRecord(3)];
+  const withLow = checkPooledBar(summarize([...runs[0], ...runs[1], ...lowRun], 0), [
+    summaries[0],
+    summaries[1],
+    summarize(lowRun, 3),
+  ]);
+  assert.equal(withLow.find((criterion) => criterion.id === 'judge-clarity-floor')?.pass, false);
+  assert.equal(withLow.find((criterion) => criterion.id === 'judge-clarity-median')?.pass, true);
+
+  // One "none" scenario that got a diagram in one run fails "none" for the whole invocation.
+  const strayNone = judgedRecord(2, [], { tp: 0, fp: 1, fn: 0 }, true);
+  const pooledStray = summarize(
+    [...runs[0], judgedRecord(2, [{ clarity: 5 }], { tp: 10, fp: 0, fn: 0 }), strayNone],
+    0
+  );
+  assert.equal(
+    checkPooledBar(pooledStray, summaries).find((criterion) => criterion.id === 'none-respected')?.pass,
+    false
+  );
+});
+
+void test('done is one invocation of at least three runs, all run, whose pooled bar passes', () => {
+  const runs = [1, 2, 3].map((run) => [judgedRecord(run, [{ clarity: 5 }], { tp: 10, fp: 1, fn: 1 }), noneRecord(run)]);
+  const summaries = runs.map((records, index) => summarize(records, index + 1));
+  const bar = checkPooledBar(summarize(runs.flat(), 0), summaries);
+  assert.ok(barPasses(bar));
+  assert.equal(isDone(3, bar), true);
+  assert.equal(isDone(2, checkPooledBar(summarize(runs.slice(0, 2).flat(), 0), summaries.slice(0, 2))), false);
+  assert.equal(isDone(3, bar, true), false, 'an invocation that stopped early is not done');
+  const failingBar = checkPooledBar(summarize([...runs.flat(), judgedRecord(3, [{ clarity: 2 }])], 0), [
+    ...summaries.slice(0, 2),
+    summarize([...runs[2], judgedRecord(3, [{ clarity: 2 }])], 3),
+  ]);
+  assert.equal(isDone(3, failingBar), false);
+});
+
+/** Yields `turns` event-loop turns: work that finishes in a set order without a timed wait. */
+const tick = async (turns: number) => {
+  for (let turn = 0; turn < turns; turn++) await new Promise<void>((resolve) => setImmediate(resolve));
+};
+
+void test('serialize runs calls one at a time in call order, and a failure does not block the queue', async () => {
+  let active = 0;
+  let most = 0;
+  const finished: number[] = [];
+  const work = serialize(async (index: number) => {
+    active++;
+    most = Math.max(most, active);
+    await tick(5 - index);
+    active--;
+    if (index === 2) throw new Error('boom');
+    finished.push(index);
+    return index;
+  });
+  const results = await Promise.allSettled([0, 1, 2, 3, 4].map((index) => work(index)));
+  assert.equal(most, 1);
+  assert.deepEqual(finished, [0, 1, 3, 4]);
+  assert.equal(results[2].status, 'rejected');
+  assert.deepEqual(
+    results.filter((result) => result.status === 'fulfilled').map((result) => result.value),
+    [0, 1, 3, 4]
+  );
+});
+
+void test('--parallel runs scenario × run jobs in one pool of N, serialises renders, and reports in a fixed order', async () => {
+  const scenarios = loadScenarios().slice(0, 5);
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diagram-eval-test-'));
+  try {
+    const stub = createStubPipeline(scenarios);
+    let active = 0;
+    let most = 0;
+    let started = 0;
+    const pipeline = {
+      name: stub.name,
+      async run(...args: Parameters<typeof stub.run>) {
+        active++;
+        most = Math.max(most, active);
+        // Later jobs finish sooner, so completion order differs from start order.
+        await tick(12 - (started++ % 6) * 2);
+        try {
+          return await stub.run(...args);
+        } finally {
+          active--;
+        }
+      },
+    };
+    const canned = cannedRenderer();
+    let rendering = 0;
+    let mostRendering = 0;
+    const renderer: DiagramRenderer = {
+      async render(diagram, signal) {
+        rendering++;
+        mostRendering = Math.max(mostRendering, rendering);
+        await tick(1);
+        rendering--;
+        return canned.render(diagram, signal);
+      },
+      close: () => canned.close(),
+    };
+    const lines: string[] = [];
+    const report: EvalReport = await runDiagramEval({
+      scenarios,
+      runs: 2,
+      parallel: 3,
+      pipeline,
+      renderer,
+      generate: stubJudge(5),
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      outDir,
+      log: (line) => lines.push(line),
+    });
+    assert.equal(most, 3, 'three jobs at a time, never more');
+    assert.equal(mostRendering, 1, 'the shared renderer gets one request at a time');
+    assert.equal(report.parallel, 3);
+    for (const [index, run] of report.runs.entries()) {
+      assert.deepEqual(
+        run.scenarios.map((record) => record.id),
+        scenarios.map((scenario) => scenario.id),
+        'scenarios in their own order'
+      );
+      assert.ok(run.scenarios.every((record) => record.run === index + 1));
+    }
+    assert.ok(lines.length > 0 && lines.every((line) => /^\[run [12]\]\[[a-z0-9-]+\] /.test(line)), lines.join('\n'));
+    // Runs are interleaved: the first scenario's second run starts before the last scenario's first run.
+    const firstStart = (tag: string) => lines.findIndex((line) => line.startsWith(tag) && line.endsWith('started'));
+    assert.ok(firstStart(`[run 2][${scenarios[0].id}]`) < firstStart(`[run 1][${scenarios[4].id}]`));
+    const html = fs.readFileSync(path.join(outDir, 'index.html'), 'utf8');
+    const sections = [...html.matchAll(/<section class="scenario" id="s-([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(
+      sections,
+      scenarios.map((scenario) => scenario.id),
+      'the gallery keeps the scenario order'
+    );
+    assert.match(html, /All 2 runs/);
+    const summary = JSON.parse(fs.readFileSync(path.join(outDir, 'summary.json'), 'utf8')) as EvalReport;
+    assert.equal(summary.pooled.summary.run, 0);
+    assert.equal(summary.done, false, 'two runs are not done');
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+void test('a usage limit or an abort starts no more scenarios, and the report says why', async () => {
+  const scenarios = loadScenarios().slice(0, 4);
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'diagram-eval-test-'));
+  try {
+    let calls = 0;
+    const report = await runDiagramEval({
+      scenarios,
+      runs: 1,
+      parallel: 1,
+      judgeConcurrency: 1,
+      pipeline: createStubPipeline(scenarios),
+      renderer: cannedRenderer(),
+      generate: () => {
+        calls++;
+        return Promise.reject(new Error("You've hit your usage limit. Resets at 5pm."));
+      },
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      outDir,
+    });
+    assert.equal(calls, 1, 'the first usage limit stops every later call');
+    assert.match(report.stopped ?? '', /usage limit/);
+    assert.equal(report.done, false);
+    const notRun = report.runs[0].scenarios.filter((record) => record.error?.startsWith('Not run'));
+    assert.ok(notRun.length >= 2, `${notRun.length} not run`);
+
+    const controller = new AbortController();
+    controller.abort();
+    const aborted = await runDiagramEval({
+      scenarios,
+      runs: 2,
+      pipeline: createStubPipeline(scenarios),
+      renderer: cannedRenderer(),
+      generate: stubJudge(5),
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      outDir,
+      signal: controller.signal,
+    });
+    assert.equal(aborted.stopped, 'aborted');
+    assert.ok(aborted.runs.every((run) => run.scenarios.every((record) => record.error === 'Not run: aborted')));
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+void test("the pipeline's render fails an illustration with layout lint issues, as the app's strict check does", async () => {
+  const image = { mediaType: 'image/png' as const, base64: PIXEL };
+  const render = pipelineRender(() =>
+    Promise.resolve({ light: image, dark: image, lintIssues: ['Label touches the edge of its box: t1'] })
+  );
+  await assert.rejects(render({ kind: 'illustration' }), /SVG illustration validation: Label touches the edge/);
+  const clean = pipelineRender(() => Promise.resolve({ light: image, dark: image, lintIssues: [] }));
+  assert.equal((await clean({ kind: 'sequence', mermaid: 'sequenceDiagram' })).images.length, 2);
+});
+
+void test('validity reads the shown attempt, not a later repair that failed and was not shown', () => {
+  const diagram = {
+    kind: 'architecture',
+    status: 'shown',
+    mermaid: 'flowchart LR',
+    attempts: [
+      { stage: 'fix', mermaidParsed: true, withinLimits: true, issues: [], shown: true },
+      { stage: 'repair', mermaidParsed: false, withinLimits: false, issues: ['bad'] },
+    ],
+  } as unknown as EvalPipelineResult['places'][number]['diagrams'][number];
+  assert.equal(isValid(diagram, { light: 'l.png', dark: 'd.png' }), true);
+  const unmarked = { ...diagram, attempts: diagram.attempts.map((attempt) => ({ ...attempt, shown: undefined })) };
+  assert.equal(
+    isValid(unmarked, { light: 'l.png', dark: 'd.png' }),
+    false,
+    'without the mark, the last attempt counts'
+  );
 });

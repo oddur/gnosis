@@ -365,3 +365,71 @@ void test('the eval hook plans with the injected model, then draws, checks and r
     ['fix', false],
   ]);
 });
+
+void test('fail closed: a candidate whose final attempt fails a free check is never shown', async () => {
+  // An edge label over the limit (4 words before the condition), at the first draw and after the fix: dropped.
+  const long = JSON.stringify({
+    title: 'Cache first',
+    mermaid: 'flowchart LR\n  H[handleRequest]:::changed -->|"load: upsert on miss (flag)"| C[SnapshotCache]:::added',
+  });
+  let run = stub([long, long], [accept]);
+  let outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.diagram, undefined);
+  assert.deepEqual(outcome.attempts.map((a) => [a.stage, a.withinLimits]), [
+    ['generate', false],
+    ['fix', false],
+  ]);
+  assert.ok(outcome.attempts.every((a) => !a.shown));
+
+  // A repair over the limit is not shown: the reviewed candidate before it, which passed every check, is (marked shown).
+  run = stub([ARCH, long], [JSON.stringify({ verdict: 'repair', findings: [{ severity: 'fix', text: 'Edges cross.' }] })]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => [a.stage, a.withinLimits, a.shown ?? false]), [
+    ['generate', true, true],
+    ['repair', false, false],
+  ]);
+  assert.doesNotMatch(outcome.diagram?.mermaid ?? '', /upsert on miss/);
+
+  // A render that says it did not parse, with no issue text, is still a failed check: never shown, even if accepted.
+  run = stub([ARCH, ARCH], [accept, accept]);
+  outcome = await drawDiagram(
+    place([]),
+    intent('a'),
+    deps(run.generate, { renderMermaid: () => Promise.resolve({ issues: [], images: [image], parsed: false }) })
+  );
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /free checks/);
+});
+
+void test('the eval hook gives a planner reply without the required fields the app planner\'s one retry', async () => {
+  const hunk = {
+    id: 'hunk-0',
+    filePath: 'src/cache.ts',
+    fileStatus: 'modified',
+    hunkHeader: '@@ -1,2 +1,5 @@',
+    content: ' a\n+b\n+c\n+d\n e',
+    language: 'typescript',
+    additions: 3,
+    deletions: 0,
+  } as unknown as IndexedHunk;
+  const plan = {
+    summary: 's',
+    riskLevel: 'low',
+    storyArc: '',
+    topics: [{ title: 'Cache', slideType: 'feature', importance: 'important', hunkIds: ['hunk-0'], dependsOn: [], order: 1, narrativeBrief: '' }],
+  };
+  const answers = [JSON.stringify({ summary: 's' }), JSON.stringify(plan), JSON.stringify({ overview: [], sections: [] })];
+  const calls: GenerateOptions[] = [];
+  const result = await generateExplanationDiagrams(
+    { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
+    {
+      generate: (options) => (calls.push(options), Promise.resolve(answers.shift() ?? accept)),
+      renderDiagram: () => Promise.resolve({ images: [image] }),
+    }
+  );
+  assert.equal(result.plan.topics.length, 1);
+  assert.match(calls[1].content, /missing required fields/);
+  assert.equal(calls.length, 3, 'the plan, its one retry, then the intent call');
+});

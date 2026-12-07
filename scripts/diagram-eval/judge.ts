@@ -7,7 +7,8 @@ import type { DiagramLabel } from './scenarios';
 /**
  * The diagram eval's judge (design §7): one model call per shown diagram. It sees the rendered PNGs (light and dark;
  * an illustration's frames too), the intent, the label when the diagram matched one, and the PR's diff. It scores four
- * things from 1 to 5 and says whether the diagram is wrong.
+ * things from 1 to 5 and says whether the diagram is wrong. Two worded clarity anchors (a 5 and a 3) calibrate the
+ * scale, because without them the judge gave almost every diagram exactly 4.
  */
 export const JUDGE_PROMPT = `You judge one diagram from an AI code-review tool. The tool explains a pull request; the diagram sits above the code to give the reader a mental model before they read the diff.
 
@@ -33,6 +34,15 @@ Score each from 1 (bad) to 5 (excellent):
 - mentalModel: after looking at it, a reader can answer the question and predict behaviour the takeaway describes, faster than from prose and code alone.
 When frame 1 of an illustration lacks the structure (for example state boxes with no transition arrows), score clarity and mentalModel at most 2, however good the later frames are, and say so in notes.
 - kindFit: the kind suits the question (sequence for order over time, architecture for structure and boundaries, illustration for state over time, a worked example, proportion or before/after), and it does not repeat what another diagram or the prose already shows.
+
+Calibration: use the whole scale.
+- 5 = a reader gets the takeaway in one pass, with no ambiguity.
+- 4 = clear, with minor polish possible.
+- 3 = something is genuinely ambiguous or needs re-reading.
+Do not default to 4: a diagram with no real problems gets 5. Give 4 only when you can name the polish it needs.
+Two anchors for clarity:
+- clarity 5: a sequence diagram of 4 participants. Every message is labelled with the real call, the one alt block shows both outcomes with their returns, the single "new — …" band names the point, and nothing needs a second look.
+- clarity 3: an architecture map. Two edge labels sit on crossing lines, so you can't tell which label belongs to which edge; one conditional call is drawn without its condition; and a construction edge adds noise.
 
 wrong is true when the picture would leave a careful reader believing something false about the code: an invented call, a reversed dependency, a wrong order, a missing condition that changes the outcome, a mislabelled state. Unclear but true is not wrong. Give the reason in one sentence; empty when wrong is false.
 
