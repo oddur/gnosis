@@ -1,7 +1,10 @@
 import {
   buildGroundingMaterial,
   checkGrounding,
+  fencedBlocks,
   removeUngroundedSentences,
+  termMarkers,
+  ungroundedInSpan,
   type GroundingMaterial,
   type GroundingSources,
   type UngroundedItem,
@@ -138,7 +141,26 @@ async function rewriteSection(
   if (text.details !== undefined)
     out.details =
       typeof value.details === 'string' && value.details.length <= 12_000 ? value.details.trim() : text.details;
+  keepsFencesAndTerms(text, out);
   return out;
+}
+
+/**
+ * A rewrite may drop an excerpt or a term marker with its sentence, but never add or change one: every fenced block it
+ * returns must be one of the original's, byte-for-byte, and every marker one the original had. Throws otherwise, so
+ * the caller removes instead.
+ */
+function keepsFencesAndTerms(before: Rewritable, after: Rewritable) {
+  const all = (text: Rewritable) => [text.title ?? '', text.narrative, text.details ?? ''].join('\n\n');
+  const fences = fencedBlocks(all(before));
+  for (const fence of fencedBlocks(all(after))) {
+    const at = fences.indexOf(fence);
+    if (at < 0) throw new Error('The rewrite added or changed a fenced block');
+    fences.splice(at, 1);
+  }
+  const markers = new Set(termMarkers(all(before)));
+  if (termMarkers(all(after)).some((marker) => !markers.has(marker)))
+    throw new Error('The rewrite added or changed a term marker');
 }
 
 export interface GroundingPassOptions {
@@ -159,6 +181,59 @@ export interface GroundingSection<T extends GroundedText> {
   sources: GroundingSources;
   /** A title to use when the section's own title still names ungrounded code after the rewrite. */
   fallbackTitle?: string;
+  /** The section's number, for the last-resort title "Section N". Defaults to its place in the list. */
+  position?: number;
+}
+
+/** What a title falls back to: the planner's title, then the section's first heading, then "Section N". */
+export interface TitleFallback {
+  fallbackTitle?: string;
+  position?: number;
+}
+
+const FUNCTION_WORDS = new Set(
+  'a about after an and are as at before between by calls does for from how in into is its of on or over per than that the through to under uses via what when where which while why with within without'.split(
+    ' '
+  )
+);
+/** A title with its ungrounded spans cut out, or undefined when what is left would not read as a title. */
+function strippedTitle(title: string, material: GroundingMaterial): string | undefined {
+  const stripped = title
+    .replace(/(`+)([^`]*)\1/g, (span: string, _ticks: string, content: string) =>
+      ungroundedInSpan(content, material).length ? ' ' : span
+    )
+    .replace(/\s+([,.;:)])/g, '$1')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  const words = stripped.split(/\s+/).filter((word) => /[A-Za-z0-9]/.test(word));
+  const last =
+    words
+      .at(-1)
+      ?.toLowerCase()
+      .replace(/[^a-z]/g, '') ?? '';
+  const first =
+    words
+      .at(0)
+      ?.toLowerCase()
+      .replace(/[^a-z]/g, '') ?? '';
+  if (
+    words.length < 3 ||
+    FUNCTION_WORDS.has(last) ||
+    ['and', 'or', 'of', 'to'].includes(first) ||
+    /[,;:]$/.test(stripped)
+  )
+    return undefined;
+  return stripped;
+}
+
+/** The first heading in Markdown that names only grounded code. */
+function firstHeading(markdown: string, material: GroundingMaterial): string | undefined {
+  for (const line of markdown.split('\n')) {
+    const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line)?.[1];
+    if (heading && !checkGrounding(heading, material).length) return heading;
+  }
+  return undefined;
 }
 
 /** What is shown when a narrative loses every sentence. */
@@ -169,7 +244,7 @@ export const REMOVED_NARRATIVE =
 export function removeUngrounded<T extends GroundedText>(
   draft: T,
   material: GroundingMaterial,
-  fallbackTitle?: string
+  titles: TitleFallback = {}
 ): { text: T; removed: number } {
   let removed = 0;
   const strip = (markdown: string) => {
@@ -180,14 +255,15 @@ export function removeUngrounded<T extends GroundedText>(
   const out = { ...draft };
   if (draft.title && checkGrounding(draft.title, material).length) {
     removed++;
+    const { fallbackTitle } = titles;
     const fallback = fallbackTitle && !checkGrounding(fallbackTitle, material).length ? fallbackTitle : undefined;
-    // Without a clean title, the backticked names go and their words stay plain text.
+    // Never empty or garbled: the planner's title, the title without its ungrounded names when it still reads as one,
+    // the section's first grounded heading, or "Section N".
     out.title =
       fallback ??
-      draft.title
-        .replace(/`[^`]*`/g, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim();
+      strippedTitle(draft.title, material) ??
+      firstHeading(draft.narrative, material) ??
+      `Section ${titles.position ?? 1}`;
   }
   out.narrative = strip(draft.narrative) || REMOVED_NARRATIVE;
   if (draft.details !== undefined) {
@@ -255,7 +331,7 @@ async function groundSection<T extends GroundedText>(
       text = section.draft;
     }
   }
-  const result = removeUngrounded(text, material, section.fallbackTitle);
+  const result = removeUngrounded(text, material, { fallbackTitle: section.fallbackTitle, position: section.position });
   stats.removed = result.removed;
   return { text: result.text, stats };
 }
@@ -274,7 +350,7 @@ export async function groundExplanationSections<T extends GroundedText>(
   const worker = async () => {
     while (next < sections.length) {
       const index = next++;
-      results[index] = await groundSection(sections[index], options);
+      results[index] = await groundSection({ position: index + 1, ...sections[index] }, options);
     }
   };
   await Promise.all(Array.from({ length: Math.min(options.concurrency ?? 4, sections.length) }, worker));
@@ -288,7 +364,11 @@ export async function groundExplanationSections<T extends GroundedText>(
  * A finished section before the check step, as the build shows it while the rest is written: what is ungrounded is
  * removed at once, with no model call, so a draft never shows it either. The final text comes from the pass.
  */
-export function groundedDraft<T extends GroundedText>(draft: T, sources: GroundingSources): T {
+export function groundedDraft<T extends GroundedText>(
+  draft: T,
+  sources: GroundingSources,
+  titles: TitleFallback = {}
+): T {
   const material = buildGroundingMaterial(sources);
-  return sectionItems(draft, material).length ? removeUngrounded(draft, material).text : draft;
+  return sectionItems(draft, material).length ? removeUngrounded(draft, material, titles).text : draft;
 }

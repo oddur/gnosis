@@ -207,3 +207,44 @@ void test('removal: table rows, quotes and indented paragraphs stay valid', () =
   const all = removeUngroundedSentences('It calls `drainBacklog`.', material);
   assert.deepEqual(all, { text: '', removed: 1 });
 });
+
+void test('a fence indented inside a list item is code: never checked, always kept', () => {
+  const markdown =
+    '- `enqueue` waits for `put`.\n\n    ```excerpt\n    src/queue/retry-queue.ts:12-14\n    ```\n\n    ```ts\n    imaginaryCall();\n    ```';
+  assert.deepEqual(checkGrounding(markdown, material), []);
+  const { text, removed } = removeUngroundedSentences(`${markdown}\n- It calls \`drainBacklog\`.`, material);
+  assert.equal(removed, 1);
+  assert.equal(text, markdown);
+});
+
+void test('repository guidance (project instructions, custom commands, agents, skills) never grounds a name', () => {
+  const withGuidance = buildGroundingMaterial({
+    diff: [QUEUE_DIFF],
+    context: [
+      '<project_claude_context>\n<project_instructions source="CLAUDE.md">Always call `auditQueue` after a change.</project_instructions>\n<custom_commands>\n- /flushQueues — flushes\n</custom_commands>\n</project_claude_context>',
+      '<custom_agents>\n- queueAuditor — reviews\n</custom_agents>',
+    ],
+  });
+  assert.deepEqual(
+    checkGrounding('It calls `auditQueue`, `flushQueues` and `queueAuditor`.', withGuidance).map((item) => item.text),
+    ['auditQueue', 'flushQueues', 'queueAuditor']
+  );
+});
+
+void test('floats compare as written: units and products are rounded before comparing', () => {
+  const floats = buildGroundingMaterial({ diff: ['--- src/a.ts\n+const delayMs = 2300;\n+const share = 0.1 * 3;\n'] });
+  assert.deepEqual(checkGrounding('It waits `2.3s`, and the share is `0.3`.', floats), []);
+  assert.deepEqual(
+    checkGrounding('It waits `2.4s`.', floats).map((item) => item.text),
+    ['2.4s']
+  );
+});
+
+void test('a heading left over a table that loses its header goes with it', () => {
+  const { text, removed } = removeUngroundedSentences(
+    '## Stores\n\n| `GhostStore` | role |\n|---|---|\n| a | b |\n\n## Limits\n\nThe limit is `64`.',
+    material
+  );
+  assert.equal(text, '## Limits\n\nThe limit is `64`.');
+  assert.equal(removed, 2);
+});

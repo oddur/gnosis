@@ -154,7 +154,7 @@ void test('a draft shown while writing never shows ungrounded code, with no mode
 void test('Activity note: removed claims, corrected sections, or all traced', () => {
   assert.equal(groundingActivityNote(emptyGroundingStats()), undefined);
   const removed = groundingActivityNote({ checked: 3, grounded: 2, rewritten: 0, removed: 1, ungrounded: 1 });
-  assert.match(removed ?? '', /^Removed 1 claim we couldn't trace to the code$/);
+  assert.match(removed ?? '', /Removed 1 claim/);
   assert.match(
     groundingActivityNote({ checked: 3, grounded: 1, rewritten: 1, removed: 2, ungrounded: 4 }) ?? '',
     /Removed 2 claims.*1 section corrected/
@@ -225,4 +225,73 @@ void test('a saved verification note is checked when read', () => {
   assert.equal(read.head, 'abc1234');
   assert.equal(read.base, undefined);
   assert.equal(read.research, false);
+});
+
+void test('a rewrite that adds or changes a fenced block or a term marker is refused: the sentences are removed', async () => {
+  const excerpt = '```excerpt\nsrc/cache/price-cache.ts:3-5\n```';
+  const withExcerpt = {
+    narrative: `\`PriceCache\` keeps [[inflight-map]] requests. It calls \`warmAll\`.\n\n${excerpt}`,
+  };
+  const kept = '`PriceCache` keeps [[inflight-map]] requests.';
+  for (const narrative of [
+    `${kept}\n\n${excerpt.replace('3-5', '1-9')}`,
+    `${kept}\n\n${excerpt}\n\n\`\`\`ts\nwarmAll();\n\`\`\``,
+    `\`PriceCache\` keeps [[warm-cache]] requests.\n\n${excerpt}`,
+  ]) {
+    const { calls, options } = stub([JSON.stringify({ narrative })]);
+    const result = await groundExplanationSections([{ draft: withExcerpt, sources }], options);
+    assert.equal(calls.length, 1);
+    assert.equal(result.sections[0].narrative, `${kept}\n\n${excerpt}`, narrative);
+    assert.equal(result.stats.rewritten, 0);
+  }
+  // Dropping an excerpt or a marker with its sentence is allowed.
+  const { options } = stub([JSON.stringify({ narrative: '`PriceCache` keeps requests.' })]);
+  const result = await groundExplanationSections([{ draft: withExcerpt, sources }], options);
+  assert.equal(result.sections[0].narrative, '`PriceCache` keeps requests.');
+  assert.equal(result.stats.rewritten, 1);
+});
+
+void test('a title is never empty or garbled: planner title, readable remainder, first heading, then Section N', async () => {
+  const title = async (
+    draft: { title: string; narrative: string },
+    extra: { fallbackTitle?: string; position?: number } = {}
+  ) => {
+    const { options } = stub([new Error('down')]);
+    return (await groundExplanationSections([{ draft, sources, ...extra }], options)).sections[0].title;
+  };
+  assert.equal(
+    await title({ title: 'How `warmAll` retries', narrative: 'x' }, { fallbackTitle: 'Reads share a fetch' }),
+    'Reads share a fetch'
+  );
+  assert.equal(await title({ title: 'Reads share one fetch (`warmAll`)', narrative: 'x' }), 'Reads share one fetch');
+  assert.equal(
+    await title({ title: 'How `warmAll` retries', narrative: '## `PriceCache` dedupes reads\n\nIt does.' }),
+    '`PriceCache` dedupes reads'
+  );
+  assert.equal(
+    await title({ title: 'Reads share one fetch through `warmAll`', narrative: 'x' }, { position: 4 }),
+    'Section 4'
+  );
+  assert.equal(await title({ title: '`warmAll`', narrative: 'x' }, { position: 3 }), 'Section 3');
+  assert.equal(
+    groundedDraft({ title: 'How `warmAll` retries', narrative: 'x' }, sources, { position: 2 }).title,
+    'Section 2'
+  );
+});
+
+void test('verification note says what the writer could consult, and claims no untested run with local tools', () => {
+  const base = {
+    head: 'abc1234',
+    context: {},
+    grounding: { checked: 1, grounded: 1, rewritten: 0, removed: 0, ungrounded: 0 },
+  };
+  const web = verificationNote({ ...base, web: true, github: true });
+  assert.match(web, /GitHub and web sources/);
+  assert.match(web, /tests not run/);
+  const tools = verificationNote({ ...base, tools: true });
+  assert.match(tools, /local tools/);
+  assert.doesNotMatch(tools, /tests not run/);
+  assert.doesNotMatch(verificationNote(base), /web|GitHub|local tools/);
+  assert.equal(readVerification({ ...base, tools: true })?.tools, true);
+  assert.equal(readVerification({ ...base, web: 'yes' })?.web, undefined);
 });

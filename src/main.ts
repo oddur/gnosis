@@ -3637,6 +3637,9 @@ async function runBackgroundGeneration(
     // The grounding check (lib/explanation-grounding-pass.ts) reads each section against what its writer was given.
     const writerSources = new Map<string, string>();
     const plannerTitles = new Map<string, string>();
+    const explanationSource = contextPackage || buildExplanationSource(indexedHunks);
+    // What the single-pass writer could consult beyond its sources, for the verification note.
+    const consulted = { web: false, github: false };
 
     if (prefs.parallelReview) {
       // ── Two-phase: planner → parallel writers ──
@@ -3912,7 +3915,11 @@ async function runBackgroundGeneration(
             // A finished topic can be read at once; code it names that its sources lack is removed already.
             explanationBuilds.topicWritten(
               reviewId,
-              groundedDraft({ ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) }, { diff: slide.diffHunks, context: [topicCtx] })
+              groundedDraft(
+                { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) },
+                { diff: slide.diffHunks, context: [topicCtx, explanationSource] },
+                { fallbackTitle: topic.title, position: slideNum }
+              )
             );
             explanationBuilds.event(reviewId, { type: 'topic', id: topicId, status: 'done' });
             reportReviewPhase({reviewId,phase:'Writing topics',completed:completedSections,total:sortedTopics.length});
@@ -3937,11 +3944,14 @@ async function runBackgroundGeneration(
         if (token) {
           mcpConfigPath = writeMcpConfig(token);
           allowedTools = ALLOWED_TOOLS;
+          consulted.web = consulted.github = true;
         } else {
           allowedTools = WEB_ONLY_TOOLS;
+          consulted.web = true;
         }
       } else if (provider === 'claude' && webResearch) {
         allowedTools = WEB_ONLY_TOOLS;
+        consulted.web = true;
       }
 
       let lastStreamPhase: string | null = null;
@@ -4039,7 +4049,6 @@ async function runBackgroundGeneration(
       else delete slide.details;
     }
     reportReviewPhase({ reviewId, phase: 'Checking explanation text' });
-    const explanationSource = contextPackage || buildExplanationSource(indexedHunks);
     resolvedSlides = await refineExplanationText({
       drafts: resolvedSlides, source: explanationSource,
       model, effort, instructions, signal,
@@ -4053,10 +4062,18 @@ async function runBackgroundGeneration(
         draft: slide,
         sources: { diff: slide.diffHunks, context: [writerSources.get(slide.id), explanationSource] },
         fallbackTitle: plannerTitles.get(slide.id),
+        position: slide.slideNumber,
       })),
       groundingOptions
     );
+    // A rewrite may move or drop an excerpt: they show only the section's own lines again.
     resolvedSlides = groundedSections.sections;
+    for (const slide of resolvedSlides) {
+      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      slide.narrative = text.narrative;
+      if (text.details) slide.details = text.details;
+      else delete slide.details;
+    }
     let groundingStats = groundedSections.stats;
     const sectionsNote = groundingActivityNote(groundingStats);
     if (sectionsNote) explanationBuilds.event(reviewId, { type: 'grounding', note: sectionsNote });
@@ -4235,6 +4252,9 @@ async function runBackgroundGeneration(
           importedFiles: Object.keys(neighborFiles).length,
         },
         grounding: groundingStats,
+        ...(consulted.web || aiResult?.webSources?.length ? { web: true } : {}),
+        ...(consulted.github ? { github: true } : {}),
+        ...(localToolsOn ? { tools: true } : {}),
       },
       projectClaudeContext: projectClaudeContext ?? undefined,
       changedFiles: fileMetadata,

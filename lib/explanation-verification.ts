@@ -14,9 +14,13 @@ export interface ExplanationVerification {
   context: { definitions?: boolean; fileContents?: boolean; importedFiles?: number };
   /** The grounding check's counts (lib/explanation-grounding-pass.ts). */
   grounding: GroundingStats;
-  /** Step A runs no research and no tests; step B sets research when it runs. */
+  /** Step A runs no research step; step B sets this when it runs. */
   research?: boolean;
-  testsRun?: boolean;
+  /** The writer could search the web, or read GitHub (the single-pass writer's tools). */
+  web?: boolean;
+  github?: boolean;
+  /** Local tool mode: the writer could read the tree and run commands, tests included. */
+  tools?: boolean;
 }
 
 const short = (sha: string) => sha.slice(0, 7);
@@ -45,7 +49,15 @@ export function verificationNote(v: ExplanationVerification): string {
     : v.head
       ? `Read head ${short(v.head)}${v.base ? ` against base ${short(v.base)}` : ''}`
       : 'Read the change';
-  const notDone = [!v.research && 'No research step', !v.testsRun && 'tests not run'].filter(Boolean).join('; ');
+  const consulted = [v.github && 'GitHub', v.web && 'web'].filter(Boolean).join(' and ');
+  const notDone = [
+    consulted && `the writer could consult ${consulted} sources`,
+    v.tools && 'the writer could use local tools, tests included',
+    !v.research && 'no research step',
+    !v.tools && 'tests not run',
+  ]
+    .filter(Boolean)
+    .join('; ');
   return [
     `${commits}, with ${contextText(v.context)}.`,
     `${groundingText(v.grounding)}.`,
@@ -82,6 +94,8 @@ export function readVerification(value: unknown): ExplanationVerification | unde
     },
     grounding: grounding as GroundingStats,
     research: v.research === true,
-    testsRun: v.testsRun === true,
+    ...(v.web === true ? { web: true } : {}),
+    ...(v.github === true ? { github: true } : {}),
+    ...(v.tools === true ? { tools: true } : {}),
   };
 }

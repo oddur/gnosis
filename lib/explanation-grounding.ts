@@ -57,6 +57,12 @@ export interface GroundingSources {
 
 /** Context blocks that are prose for the writer, not code: they never ground a name. */
 const PROSE_TAGS = [
+  // Repository guidance (CLAUDE.md and .claude/): instructions about the code, not the code.
+  'project_claude_context',
+  'project_instructions',
+  'custom_commands',
+  'custom_agents',
+  'custom_skills',
   'story_arc',
   'narrative_brief',
   'topic',
@@ -85,8 +91,11 @@ function splitWords(identifier: string): string[] {
 function canonicalNumber(text: string): string | undefined {
   const clean = text.replace(/[_,](?=\d)/g, '');
   const value = /^0x[0-9a-f]+$/i.test(clean) ? parseInt(clean, 16) : Number(clean);
-  return Number.isFinite(value) ? String(value) : undefined;
+  return Number.isFinite(value) ? numberKey(value) : undefined;
 }
+
+/** A float as compared: rounded to 12 significant digits, so `2.3 * 1000` and `0.1 * 3` compare as written. */
+const numberKey = (value: number) => String(Number(value.toPrecision(12)));
 
 /** Lines that frame the material rather than hold code: hunk headers and file markers carry line numbers, not values. */
 const FRAME_LINE = /^(?:@@|--- |\+\+\+ |diff --git |\s*<\/?file\b|index [0-9a-f]+\.\.)/;
@@ -97,7 +106,7 @@ function collectNumbers(text: string, into: Set<string>) {
     // A chain such as `30 * 1000` or `60 * 60 * 1_000` also gives its product.
     for (const chain of line.matchAll(/\d[\d_]*(?:\.\d+)?(?:\s*\*\s*\d[\d_]*(?:\.\d+)?)+/g)) {
       const product = chain[0].split('*').reduce((total, part) => total * Number(part.trim().replace(/_/g, '')), 1);
-      if (Number.isFinite(product)) into.add(String(product));
+      if (Number.isFinite(product)) into.add(numberKey(product));
     }
     for (const match of line.matchAll(/(?<![\w$.])(?:0x[0-9a-fA-F]+|\d[\d_]*(?:\.\d+)?(?:e[+-]?\d+)?)/g)) {
       const value = canonicalNumber(match[0]);
@@ -316,7 +325,7 @@ function numberGrounded(text: string, check: Check): boolean {
   if (value === undefined) return false;
   const factors = UNIT_FACTORS[unitKey(match[1]) ?? ''] ?? [1];
   // The sign may sit apart from the digits in the code (`- 1`, a diff's removed-line marker): the magnitude is enough.
-  const found = factors.some((factor) => material.numbers.has(String(Math.abs(Number(value)) * factor)));
+  const found = factors.some((factor) => material.numbers.has(numberKey(Math.abs(Number(value)) * factor)));
   return found || inAuthor(check, (author) => hasWord(author.flat, raw));
 }
 
@@ -466,7 +475,8 @@ export function ungroundedInSpan(
 
 // ── Markdown: blocks, sentences and inline code ─────────────────────────────
 
-const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+// A fence at any indent: inside a list item it is indented, and it is still code, never prose.
+const FENCE = /^\s*(`{3,}|~{3,})/;
 const HEADING = /^\s{0,3}#{1,6}\s/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)/;
 const TABLE = /^\s*\|/;
@@ -487,7 +497,7 @@ function parseBlocks(markdown: string): Block[] {
     const line = lines[i];
     const fence = FENCE.exec(line);
     if (fence) {
-      const close = new RegExp(`^\\s{0,3}${fence[1][0] === '`' ? '`' : '~'}{${fence[1].length},}\\s*$`);
+      const close = new RegExp(`^\\s*${fence[1][0] === '`' ? '`' : '~'}{${fence[1].length},}\\s*$`);
       const body = [line];
       i++;
       while (i < lines.length) {
@@ -523,6 +533,16 @@ function parseBlocks(markdown: string): Block[] {
   }
   return blocks;
 }
+
+/** The fenced blocks of Markdown (excerpts and any other code), each with its lines' indentation removed. */
+export function fencedBlocks(markdown: string): string[] {
+  return parseBlocks(markdown)
+    .filter((block) => block.type === 'raw')
+    .map((block) => block.lines.map((line) => line.trim()).join('\n'));
+}
+
+/** Term markers, `[[term-id]]` or `[[term-id|shown text]]` (lib/explanation-terms.ts), as written. */
+export const termMarkers = (text: string): string[] => text.match(/\[\[[a-z][a-z0-9-]*(?:\|[^\]]*)?\]\]/g) ?? [];
 
 /** Inline code spans, with where they sit. */
 function codeSpans(text: string): { start: number; end: number; content: string }[] {
@@ -635,13 +655,17 @@ export function removeUngroundedSentences(
         break;
       }
       case 'table': {
+        // A table whose header, or every body row, names ungrounded code goes whole; its heading may go with it.
+        const body = block.lines.length - Math.min(2, block.lines.length);
         if (sentenceItems(block.lines[0], material).length) {
-          removed += block.lines.length - (block.lines.length > 1 ? 1 : 0);
+          removed += Math.max(1, body);
+          out.push({ type: 'blank', lines: [''], emptied: true });
           break;
         }
         const rows = block.lines.filter((row, index) => index < 2 || !sentenceItems(row, material).length);
         removed += block.lines.length - rows.length;
-        out.push({ ...block, lines: rows });
+        if (body > 0 && rows.length <= 2) out.push({ type: 'blank', lines: [''], emptied: true });
+        else out.push({ ...block, lines: rows });
         break;
       }
       case 'paragraph':
