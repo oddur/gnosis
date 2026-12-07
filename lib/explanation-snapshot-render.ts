@@ -4,6 +4,7 @@ import { DIFF_HIGHLIGHTER } from './diff-highlighter';
 import { renderDiagramMermaid } from './mermaid';
 import { renderD2 } from './d2';
 import { DIAGRAM_TOKENS } from './diagram-theme';
+import { fileIcon } from './file-icons';
 import { codePalette, type PaletteTheme } from './code-palette';
 import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from './review-diff';
 import { reviewDiffRenderOptions, reviewDiffTheme } from '../components/ReviewDiff';
@@ -24,6 +25,10 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
     mermaid: (source, dark, kind) => renderDiagramMermaid(source, dark, kind, DIAGRAM_TOKENS[dark ? 'dark' : 'light']),
     d2: renderD2,
     theme: reviewDiffTheme,
+    icon: (path) => {
+      const { name, dark } = fileIcon(path);
+      return { name, dark };
+    },
     palette: async (theme) => codePalette((await getResolvedOrResolveTheme(theme, DIFF_HIGHLIGHTER)) as PaletteTheme),
     diff: (file) => Promise.all(file.hunks.map((hunk) => renderHunk(file, hunk, appearance))),
   };

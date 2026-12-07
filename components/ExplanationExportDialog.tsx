@@ -4,19 +4,26 @@ import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
 import { LoadingIndicator } from './LoadingState';
 import { toast } from './ui/toast';
-import { formatBytes, snapshotBytes, type ExplanationSnapshot, type SnapshotCode } from '../lib/explanation-snapshot';
+import {
+  exportPrivacyWarnings,
+  formatBytes,
+  snapshotBytes,
+  type ExplanationExportInfo,
+  type ExplanationSnapshot,
+  type SnapshotCode,
+} from '../lib/explanation-snapshot';
 import type { ReviewGuide } from '../lib/types';
 
 const CODE_OPTIONS: { value: SnapshotCode; label: string; description: string }[] = [
   { value: 'diffs', label: 'Diffs', description: 'Each section’s code, as the Explanation tab shows it.' },
-  { value: 'none', label: 'No code', description: 'Prose and diagrams only. No code or diffs are in the file.' },
+  { value: 'none', label: 'No code', description: 'No code blocks or diffs; names of functions and files in the prose stay.' },
 ];
 
 export interface ExplanationExportActions {
   /** The snapshot for the open scope; no model calls (lib/explanation-snapshot-build.ts). */
   build: (code: SnapshotCode) => Promise<ExplanationSnapshot>;
   /** The reader's size and which repositories are private (src/explanation-export.ts). */
-  info: (repos: string[]) => Promise<{ readerBytes: number; privateRepos: string[] | null }>;
+  info: (repos: string[]) => Promise<ExplanationExportInfo>;
   /** Writes the file through the native save dialog; the path, or null when cancelled. */
   save: (snapshot: ExplanationSnapshot) => Promise<string | null>;
 }
@@ -46,30 +53,34 @@ export function ExplanationExportDialog({
   const id = useId();
   const [code, setCode] = useState<SnapshotCode>('diffs');
   const [built, setBuilt] = useState<{ code: SnapshotCode; snapshot?: ExplanationSnapshot; error?: string }>();
-  const [info, setInfo] = useState<{ readerBytes: number; privateRepos: string[] | null }>();
+  const [info, setInfo] = useState<ExplanationExportInfo>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const cache = useRef(new Map<SnapshotCode, Promise<ExplanationSnapshot>>());
-  // A new explanation, or the dialog opening again, builds again.
+  // A new explanation or new actions, or the dialog opening again, build again.
+  const [generation, setGeneration] = useState(0);
   useEffect(() => {
-    if (!open) {
-      cache.current.clear();
-      setBuilt(undefined);
-      setError('');
-      setCode('diffs');
-    }
-  }, [open, review.reviewId]);
+    cache.current.clear();
+    setBuilt(undefined);
+    setError('');
+    if (!open) setCode('diffs');
+    setGeneration((n) => n + 1);
+  }, [open, review.reviewId, actions]);
+  const repos = explanationRepos(review);
+  const repoKey = repos.join(' ');
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    actions.info(explanationRepos(review)).then(
+    setInfo(undefined);
+    actions.info(repos).then(
       (next) => !cancelled && setInfo(next),
-      () => !cancelled && setInfo({ readerBytes: 0, privateRepos: null })
+      // The check itself failed: every repository is unknown, and so treated as private.
+      () => !cancelled && setInfo({ readerBytes: 0, repos: repos.map((repo) => ({ repo, private: null })) })
     );
     return () => {
       cancelled = true;
     };
-  }, [open, review.prUrl]);
+  }, [open, repoKey, actions]);
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -86,12 +97,14 @@ export function ExplanationExportDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, code]);
+  }, [open, code, generation]);
   const snapshot = built?.code === code ? built.snapshot : undefined;
   const size = snapshot && info ? snapshotBytes(snapshot) + info.readerBytes : undefined;
-  const privateRepos = info?.privateRepos ?? [];
+  const warnings = info ? exportPrivacyWarnings(info.repos, code) : [];
+  // Export waits for the privacy check: its warning must be read before the file is written.
+  const ready = !!snapshot && !!info && !saving;
   async function save() {
-    if (!snapshot || saving) return;
+    if (!snapshot || !info || saving) return;
     setSaving(true);
     setError('');
     try {
@@ -155,15 +168,17 @@ export function ExplanationExportDialog({
             <LoadingIndicator announce={false}>Estimating size…</LoadingIndicator>
           )}
         </p>
-        {privateRepos.length > 0 && (
-          <p className="explanation-export-warning" role="note" data-export-private="">
-            <TriangleAlert size={16} aria-hidden="true" />
-            <span>
-              {code === 'diffs'
-                ? `This file contains code from ${privateRepos.join(', ')}. Anyone with the file can read it.`
-                : `This file describes changes in ${privateRepos.join(', ')}. Anyone with the file can read it.`}
-            </span>
+        {!info ? (
+          <p className="explanation-export-check" data-export-privacy="pending">
+            <LoadingIndicator announce={false}>Checking whether the repository is private…</LoadingIndicator>
           </p>
+        ) : (
+          warnings.map((warning) => (
+            <p key={warning} className="explanation-export-warning" role="note" data-export-private="">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <span>{warning}</span>
+            </p>
+          ))
         )}
         {error && (
           <p className="explanation-export-error" role="alert">
@@ -174,7 +189,7 @@ export function ExplanationExportDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={() => void save()} disabled={!snapshot || saving}>
+          <Button onClick={() => void save()} disabled={!ready}>
             {saving ? 'Exporting…' : 'Export…'}
           </Button>
         </DialogFooter>

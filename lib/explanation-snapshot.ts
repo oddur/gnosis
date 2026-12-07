@@ -4,6 +4,7 @@ import { normalizeMechanism, type MechanismScene } from './mechanism';
 import { normalizeD2Diagram } from './diagram-spec';
 import type { D2DiagramSpec } from './types';
 import type { CodePalette } from './code-palette';
+import { showHiddenCharacters } from './visible-characters';
 
 /**
  * An explanation snapshot: what the Explanation tab shows for one scope (a PR or a stack), as one versioned,
@@ -102,6 +103,8 @@ export interface SnapshotFile {
   status?: 'added' | 'deleted' | 'modified' | 'renamed';
   additions: number;
   deletions: number;
+  /** The file type icon for the dark code-tier header, as an SVG data URL (lib/file-icons.ts). */
+  icon?: { name: string; dark: string };
   /** The hunks the section shows, in order; the unchanged lines between them are a gap. */
   hunks: SnapshotHunk[];
 }
@@ -146,7 +149,9 @@ export const SNAPSHOT_LIMITS = {
   sections: 200,
   filesPerSection: 200,
   hunksPerFile: 400,
-  diagramsPerPlace: 6,
+  /** A place's diagrams (lib/explanation-diagrams.ts keeps 4); a single section also shows the overview's: 4 + 4. */
+  diagramsPerPlace: 4,
+  diagramsMerged: 8,
   checks: 30,
   terms: 200,
   prs: 50,
@@ -368,6 +373,15 @@ function validateHunk(v: unknown): SnapshotHunk {
   };
 }
 
+/** An icon is an SVG data URL, shown in an <img>, where it can't run anything. */
+function validateIcon(v: unknown): { name: string; dark: string } {
+  const icon = object(v, 'file icon');
+  const name = string(icon.name, 'file icon name', 80);
+  const dark = string(icon.dark, 'file icon', 20_000);
+  if (!/^[\w.-]+$/.test(name) || !dark.startsWith('data:image/svg+xml,')) fail('file icon is malformed');
+  return { name, dark };
+}
+
 const STATUSES = ['added', 'deleted', 'modified', 'renamed'] as const;
 function validateFile(v: unknown): SnapshotFile {
   const file = object(v, 'file');
@@ -378,11 +392,12 @@ function validateFile(v: unknown): SnapshotFile {
     status,
     additions: count(file.additions, 'file additions'),
     deletions: count(file.deletions, 'file deletions'),
+    icon: file.icon === undefined ? undefined : validateIcon(file.icon),
     hunks: list(file.hunks, 'file hunks', SNAPSHOT_LIMITS.hunksPerFile).map(validateHunk),
   });
 }
 
-function validateSection(v: unknown, code: SnapshotCode, sections: number): SnapshotSection {
+function validateSection(v: unknown, code: SnapshotCode, sections: number, diagramLimit: number): SnapshotSection {
   const section = object(v, 'section');
   const files = list(section.files ?? [], 'section files', SNAPSHOT_LIMITS.filesPerSection).map(validateFile);
   if (code === 'none' && files.length) fail('a snapshot without code has section files');
@@ -400,7 +415,7 @@ function validateSection(v: unknown, code: SnapshotCode, sections: number): Snap
     narrative: string(section.narrative, 'section narrative'),
     details: optionalString(section.details, 'section details'),
     checks: list(section.checks ?? [], 'section checks', SNAPSHOT_LIMITS.checks).map((c) => string(c, 'check', 4000)),
-    diagrams: list(section.diagrams ?? [], 'section diagrams', SNAPSHOT_LIMITS.diagramsPerPlace).map((d) => validateDiagram(d, code)),
+    diagrams: list(section.diagrams ?? [], 'section diagrams', diagramLimit).map((d) => validateDiagram(d, code)),
     d2: section.d2 === undefined ? undefined : validateD2(section.d2, code),
     mechanism: mechanism && code === 'none' ? withoutMechanismEvidence(mechanism) : mechanism,
     files,
@@ -426,7 +441,8 @@ function validateCodeTheme(v: unknown): ExplanationSnapshot['codeTheme'] {
   let palette: CodePalette | undefined;
   if (theme.palette !== undefined) {
     const raw = object(theme.palette, 'code palette');
-    const entries = Object.entries(raw).map(([key, value]) => {
+    // A colour the theme has none for (`keyword`) is left out, as JSON leaves out undefined.
+    const entries = Object.entries(raw).filter(([, value]) => value !== undefined && value !== null).map(([key, value]) => {
       if (!/^[a-zA-Z]{1,40}$/.test(key)) fail('code palette key is malformed');
       const colour = string(value, 'code palette colour', 100);
       if (!HEX_OR_FUNCTION.test(colour.trim())) fail('code palette colour is malformed');
@@ -459,7 +475,10 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
     if (root.version !== SNAPSHOT_VERSION) fail(`snapshot version ${String(root.version)} is not supported`);
     const meta = validateMeta(root.meta);
     const sectionsRaw = list(root.sections, 'sections', SNAPSHOT_LIMITS.sections);
-    const sections = sectionsRaw.map((s) => validateSection(s, meta.code, sectionsRaw.length));
+    // One section without an overview shows the overview's diagrams with its own (lib/explanation-snapshot-build.ts).
+    const merged = root.overview === undefined && sectionsRaw.length === 1;
+    const diagramLimit = merged ? SNAPSHOT_LIMITS.diagramsMerged : SNAPSHOT_LIMITS.diagramsPerPlace;
+    const sections = sectionsRaw.map((s) => validateSection(s, meta.code, sectionsRaw.length, diagramLimit));
     if (!sections.length) fail('the snapshot has no sections');
     if (new Set(sections.map((s) => s.id)).size !== sections.length) fail('section ids repeat');
     const overview =
@@ -502,11 +521,29 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });
     if (snapshotBytes(snapshot) > SNAPSHOT_LIMITS.total) fail('the snapshot is too large');
-    return { ok: true, snapshot };
+    return { ok: true, snapshot: withVisibleCharacters(snapshot) };
   } catch (error) {
     if (error instanceof Invalid) return { ok: false, error: error.message };
     throw error;
   }
+}
+
+/**
+ * Markup and data the reader does not show as text: drawings and highlighted HTML (sanitized when shown, with markers
+ * in the code), stylesheets, links, colours and identifiers it looks things up by.
+ */
+const NOT_TEXT = new Set(['html', 'svg', 'light', 'dark', 'styles', 'url', 'palette', 'id', 'sectionId', 'headSha', 'baseSha', 'icon']);
+
+/**
+ * Every string the reader shows as text, once, with bidi controls and invisible characters as visible markers
+ * (lib/visible-characters.ts): titles, prose, paths, diagram text, terms, PR titles. Diagram and D2 sources are text
+ * too: the stack's text version reads them.
+ */
+function withVisibleCharacters<T>(value: T, key = ''): T {
+  if (typeof value === 'string') return (NOT_TEXT.has(key) ? value : showHiddenCharacters(value)) as T;
+  if (Array.isArray(value)) return value.map((item: unknown) => withVisibleCharacters(item, key)) as T;
+  if (!value || typeof value !== 'object' || NOT_TEXT.has(key)) return value;
+  return Object.fromEntries(Object.entries(value).map(([k, item]) => [k, withVisibleCharacters(item, k)])) as T;
 }
 
 // ── Helpers shared by the dialog, the main process and the reader ─────────────────────────────────────────────────
@@ -553,4 +590,36 @@ const decodeFragment = (text: string) => {
 };
 export function formatReaderFragment(pairs: ReadonlyMap<string, string>): string {
   return [...pairs].map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
+}
+
+// ── Export as HTML: what the dialog warns about ──────────────────────────────────────────────────────────────────────
+
+/** Whether each repository in scope is private, as GitHub said: null when that could not be read. */
+export interface RepoPrivacy {
+  repo: string;
+  private: boolean | null;
+}
+
+/** The reader's size in an exported file, and each repository's privacy (src/explanation-export.ts). */
+export interface ExplanationExportInfo {
+  readerBytes: number;
+  repos: RepoPrivacy[];
+}
+
+/**
+ * The warnings the export dialog shows, one per repository that is private or whose privacy is unknown. Fail closed:
+ * a repository GitHub could not answer for is treated as private.
+ */
+export function exportPrivacyWarnings(repos: readonly RepoPrivacy[], code: SnapshotCode): string[] {
+  return repos.flatMap(({ repo, private: isPrivate }) =>
+    isPrivate === false
+      ? []
+      : isPrivate === null
+        ? [`Couldn’t check whether ${repo} is private. Treat this file as containing private code.`]
+        : [
+            code === 'diffs'
+              ? `This file contains code from ${repo}. Anyone with the file can read it.`
+              : `This file describes changes in ${repo}. Anyone with the file can read it.`,
+          ]
+  );
 }

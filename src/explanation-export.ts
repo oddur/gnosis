@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserWindow, Dialog, IpcMain } from 'electron';
-import { exportFileName, validateExplanationSnapshot } from '../lib/explanation-snapshot';
+import { exportFileName, validateExplanationSnapshot, type ExplanationExportInfo } from '../lib/explanation-snapshot';
 import { explanationExportHtml } from '../lib/explanation-export-html';
 
 /**
@@ -9,13 +9,6 @@ import { explanationExportHtml } from '../lib/explanation-export-html';
  * it here, where it is checked as untrusted input, spliced into the reader's page template (vite.reader.config.ts), and
  * written where the reader chooses in the native save dialog.
  */
-export interface ExplanationExportInfo {
-  /** The reader's size in the file, without the snapshot. */
-  readerBytes: number;
-  /** Repositories in the scope GitHub says are private; null when that could not be read. */
-  privateRepos: string[] | null;
-}
-
 export interface ExplanationExportDeps {
   ipcMain: IpcMain;
   dialog: Dialog;
@@ -43,14 +36,13 @@ export function registerExplanationExport({ ipcMain, dialog, windowOf, readerDir
   ipcMain.handle('explanation-export-info', async (_event, repos: unknown): Promise<ExplanationExportInfo> => {
     const template = readReader(readerDir);
     const names = Array.isArray(repos) ? [...new Set(repos.filter((r): r is string => typeof r === 'string' && /^[\w.-]+\/[\w.-]+$/.test(r)))].slice(0, 20) : [];
-    let privateRepos: string[] | null;
-    try {
-      const flags = await Promise.all(names.map(async (repo) => ((await isPrivateRepo(repo)) ? repo : undefined)));
-      privateRepos = flags.filter((repo): repo is string => !!repo);
-    } catch {
-      privateRepos = null;
-    }
-    return { readerBytes: Buffer.byteLength(template), privateRepos };
+    // Each repository on its own: one that GitHub can't answer for is unknown, never public.
+    const answers = await Promise.allSettled(names.map((repo) => isPrivateRepo(repo)));
+    const privacy = names.map((repo, i) => {
+      const answer = answers[i];
+      return { repo, private: answer.status === 'fulfilled' ? answer.value : null };
+    });
+    return { readerBytes: Buffer.byteLength(template), repos: privacy };
   });
 
   ipcMain.handle('export-explanation-html', async (event, value: unknown): Promise<string | null> => {

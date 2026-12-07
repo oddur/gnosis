@@ -72,6 +72,8 @@ export function exportPolicy(scripts: readonly string[]): string {
     'img-src data:',
     'font-src data:',
     "connect-src 'none'",
+    // No framed page loads from anywhere; the illustrations' srcdoc frames are not loads, and still render.
+    "frame-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
   ].join('; ');

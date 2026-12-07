@@ -49,6 +49,8 @@ export interface SnapshotRenderers {
   diff: (file: SnapshotDiffInput) => Promise<string[]>;
   /** The palette of the diffs' syntax theme, for file headers and gap bars. */
   palette?: (theme: string) => Promise<CodePalette | undefined>;
+  /** A file's type icon for the dark code-tier header (lib/file-icons.ts). Without it, the reader shows a plain file. */
+  icon?: (path: string) => { name: string; dark: string };
   /** The Pierre theme the section's saved hunks were highlighted in (components/ReviewDiff.tsx `reviewDiffTheme`). */
   theme: (hunks: readonly DiffHunk[]) => string;
 }
@@ -120,24 +122,72 @@ function withDisplayPaths<T>(value: T, review: ReviewGuide): T {
   ) as T;
 }
 
-const FENCE = /^([ \t]*)(`{3,}|~{3,})[ \t]*excerpt[ \t]*\n([\s\S]*?)\n\1\2[ \t]*$/gm;
+/** A fence's opening line, with any blockquote or list prefix, as lib/explanation-excerpts.ts reads it. */
+const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+/** What a "No code" export shows where prose had a code block. */
+export const CODE_LEFT_OUT = '*Code left out of this export.*';
 
 /**
- * The narrative's ```excerpt fences: with code, each becomes a plain ```diff block of the lines it names; without,
- * each is removed. The tab draws them from the section's hunks, which a snapshot without code does not have.
+ * Every fenced block in Markdown, rewritten: `rewrite` gets the fence's info word and body (the container prefix
+ * removed) and returns the lines to put in its place, unprefixed, or [] to drop it. A fence that never closes runs to
+ * the end, as Markdown reads it.
+ */
+export function rewriteFences(text: string, rewrite: (info: string, body: string[]) => string[]): string {
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const open = FENCE_OPEN.exec(lines[i]);
+    if (!open) {
+      out.push(lines[i]);
+      continue;
+    }
+    const [, prefix, fence, info] = open;
+    const quote = prefix.replace(/[ \t]+$/, '');
+    const body: string[] = [];
+    let j = i + 1;
+    for (; j < lines.length; j++) {
+      const line = lines[j].startsWith(quote) ? lines[j].slice(quote.length) : lines[j];
+      const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) break;
+      // The container's own indent comes off each line; it goes back on with the prefix.
+      body.push(line.replace(new RegExp(`^[ \\t]{0,${prefix.length - quote.length}}`), ''));
+    }
+    out.push(...rewrite(info, body).map((line) => `${prefix}${line}`));
+    i = j;
+  }
+  return out.join('\n');
+}
+
+/** A fence that no run of backticks in `lines` can close. */
+export function fenceFor(lines: readonly string[]): string {
+  const longest = Math.max(0, ...lines.flatMap((line) => (line.match(/`+/g) ?? []).map((run) => run.length)));
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+/**
+ * The prose's fenced blocks. With code, an ```excerpt fence becomes a plain diff block of the lines it names (the tab
+ * draws it from the section's hunks), and other code blocks stay. Without, every code block becomes a quiet note:
+ * inline code spans stay, as they name functions and files.
  */
 export function resolveExcerptFences(text: string, hunks: readonly DiffHunk[], scope: ExcerptScope, code: SnapshotCode): string {
-  return text
-    .replace(FENCE, (_match, indent: string, fence: string, body: string) => {
-      if (code === 'none') return '';
-      const excerpt = resolveExcerptFence(body, hunks, scope);
-      if (!excerpt) return '';
-      const lines = excerpt.hunks.flatMap((hunk) => [hunk.header, ...hunk.content.split('\n')]);
-      return [`${indent}${fence}diff`, ...lines.map((line) => `${indent}${line}`), `${indent}${fence}`].join('\n');
-    })
+  return rewriteFences(text, (info, body) => {
+    if (code === 'none') return [CODE_LEFT_OUT];
+    if (info !== 'excerpt') {
+      const fence = fenceFor(body);
+      return [`${fence}${info}`, ...body, fence];
+    }
+    const excerpt = resolveExcerptFence(body.join('\n'), hunks, scope);
+    if (!excerpt) return [];
+    const lines = excerpt.hunks.flatMap((hunk) => [hunk.header, ...hunk.content.split('\n')]);
+    const fence = fenceFor(lines);
+    return [`${fence}diff`, ...lines, fence];
+  })
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
+
+/** Markdown with no code blocks when the export has no code; as written otherwise. */
+const withoutCodeBlocks = (text: string, code: SnapshotCode) => (code === 'none' ? resolveExcerptFences(text, [], {}, 'none') : text);
 
 /** "What to check" as the tab lists it: the structured checks, else the focus split into sentences. */
 export function sectionChecks(slide: Pick<Slide, 'reviewChecks' | 'reviewFocus'>): string[] {
@@ -206,6 +256,18 @@ async function snapshotD2(slide: Slide, code: SnapshotCode, renderers: SnapshotR
   }
 }
 
+/**
+ * The sections that show a section's code, numbered as the snapshot numbers them: drafts are not exported, so a later
+ * section moves up, and a section still being written is not a place to point to.
+ */
+export function shownIn(slide: Pick<Slide, 'shownIn'>, slides: readonly Slide[], written: readonly Slide[]): number[] {
+  return (slide.shownIn ?? []).flatMap((n) => {
+    const target = slides[n - 1] as Slide | undefined;
+    const position = target ? written.indexOf(target) : -1;
+    return position < 0 ? [] : [position + 1];
+  });
+}
+
 /** The snapshot of what the Explanation tab shows for this explanation. */
 export async function buildExplanationSnapshot(
   review: ReviewGuide,
@@ -250,6 +312,7 @@ export async function buildExplanationSnapshot(
             ...(input.status ? { status: input.status } : {}),
             additions: rows.filter((row) => row.type === '+').length,
             deletions: rows.filter((row) => row.type === '-').length,
+            ...(renderers.icon ? { icon: renderers.icon(input.path) } : {}),
             hunks: input.hunks.map((hunk, i) => ({
               oldStart: hunk.oldStart,
               newStart: hunk.newStart,
@@ -271,23 +334,25 @@ export async function buildExplanationSnapshot(
       title: showHiddenCharacters(slide.title),
       narrative: showHiddenCharacters(narrative),
       ...(details ? { details: showHiddenCharacters(details) } : {}),
-      checks: checks.map(showHiddenCharacters),
+      checks: checks.map((check) => showHiddenCharacters(withoutCodeBlocks(check, code))),
       diagrams: await snapshotDiagrams(review, diagrams, code, renderers),
       ...(d2 ? { d2 } : {}),
       ...(mechanism ? { mechanism: code === 'none' ? stripMechanism(mechanism) : mechanism } : {}),
       files,
-      ...(slide.shownIn?.length && code === 'diffs' ? { shownIn: slide.shownIn.filter((n) => n >= 1 && n <= review.slides.length) } : {}),
+      ...(code === 'diffs' && shownIn(slide, review.slides, written).length ? { shownIn: shownIn(slide, review.slides, written) } : {}),
     });
   }
   if (!sections.length) throw new Error('This explanation has no written sections yet.');
   const overview = single
     ? undefined
     : {
-        summary: showHiddenCharacters(review.summary),
+        summary: showHiddenCharacters(withoutCodeBlocks(review.summary, code)),
         diagrams: await snapshotDiagrams(review, readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), code, renderers),
       };
   const theme = [...themes][0];
-  const palette = theme && renderers.palette ? await renderers.palette(theme).catch(() => undefined) : undefined;
+  const found = theme && renderers.palette ? await renderers.palette(theme).catch(() => undefined) : undefined;
+  // A theme without a keyword colour has `keyword: undefined`: no key at all, so the snapshot validates in memory too.
+  const palette = found && (Object.fromEntries(Object.entries(found).filter(([, value]) => typeof value === 'string')) as unknown as CodePalette);
   const first = prs[0];
   return {
     format: SNAPSHOT_FORMAT,
@@ -306,7 +371,9 @@ export async function buildExplanationSnapshot(
       code,
     },
     ...(overview ? { overview } : {}),
-    ...(terms && Object.keys(terms).length ? { terms } : {}),
+    ...(terms && Object.keys(terms).length
+      ? { terms: Object.fromEntries(Object.entries(terms).map(([id, term]) => [id, { ...term, text: withoutCodeBlocks(term.text, code) }])) }
+      : {}),
     sections,
     ...(theme ? { codeTheme: { name: theme, ...(palette ? { palette } : {}), styles: [...styles] } } : {}),
   };

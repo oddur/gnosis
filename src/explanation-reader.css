@@ -5,7 +5,28 @@
 */
 @import './globals.css';
 
+/* Tailwind's utilities for the reader's own components only (vite.reader.config.ts sets source(none)). */
 @source "../components/ExplanationSnapshotView.tsx";
+@source "../components/Markdown.tsx";
+@source "../components/MarkdownHeadings.tsx";
+@source "../components/ExplanationDiagrams.tsx";
+@source "../components/D2Diagram.tsx";
+@source "../components/MechanismDiagram.tsx";
+@source "../components/SvgIllustration.tsx";
+@source "../components/DiagramExplorer.tsx";
+@source "../components/DiagramInspector.tsx";
+@source "../components/DiagramViewport.tsx";
+@source "../components/DiagramCanvas.tsx";
+@source "../components/MermaidDiagram.tsx";
+@source "../components/ExplanationTerm.tsx";
+@source "../components/DiffFileHeader.tsx";
+@source "../components/DiffStats.tsx";
+@source "../components/FileTypeIcon.tsx";
+@source "../components/LoadingState.tsx";
+@source "../components/SymbolLink.tsx";
+@source "../components/NarrativeCheckMark.tsx";
+@source "../components/ui/button.tsx";
+@source "../components/ui/dialog.tsx";
 
 @layer base {
   html,

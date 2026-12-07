@@ -151,7 +151,7 @@ declare global {
       deleteReview: (id: string) => Promise<void>;
       deleteAllReviews: () => Promise<void>;
       exportReview: (id: string) => Promise<string | null>;
-      explanationExportInfo: (repos: string[]) => Promise<{ readerBytes: number; privateRepos: string[] | null }>;
+      explanationExportInfo: (repos: string[]) => Promise<import('../lib/explanation-snapshot').ExplanationExportInfo>;
       exportExplanationHtml: (snapshot: unknown) => Promise<string | null>;
       importReview: () => Promise<ReviewHistoryEntry | null>;
       /** Settings › Diagnostics › Sync health. Optional: preview fixtures may leave it out. */

@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
 import fs from 'node:fs';
 import { readerTemplate } from './lib/explanation-export-html';
+import { pruneCss } from './lib/css-prune';
 
 /**
  * The exported explanation's reader (src/explanation-reader.tsx), built once into a page template with one data slot
@@ -17,26 +18,46 @@ import { readerTemplate } from './lib/explanation-export-html';
  */
 const NOT_IN_READER = ['mermaid', '@mermaid-js/layout-elk', '@d2lang/d2', 'web-tree-sitter'];
 
+/**
+ * Rules for screens the exported reader never shows: the queue, PR workspaces, conflicts, chat, settings, briefings,
+ * onboarding and the menu bar. A rule goes only when all of its selectors start with one of these (lib/css-prune.ts).
+ */
+const READER_DROPS =
+  /^\.(?:pr|conflict|stack|queue|feedback|workflow|chat|github|workbench|morning|repository|commit|guided|setup|checks?|newspaper|local|global|conversation|triage|settings|activity|briefing|timeline|overview|agent|entity|task|model|sidebar|restack|getting|snooze|quick|saved|merge|recent|update|menubar|onboarding|notification|command|palette|tour|workspace|staged|suggestion|since|label|people|milestone|star|mute|inactivity|lfs|harness|clone|editor|sync|preload|account|titlebar)(?:[-_][\w-]*)?(?![\w-])/;
+
 const offline: Plugin = {
   name: 'explanation-reader-offline',
   enforce: 'pre',
   resolveId(id) {
     if (NOT_IN_READER.includes(id)) return `\0reader-absent:${id}`;
+    // The reader's file icons come from the snapshot (lib/file-icon-source.ts), not the whole icon set.
+    if (/(?:^|\/)lib\/file-icons(?:\.ts)?$/.test(id)) return '\0reader-file-icons';
+    // Its classes never conflict, so a plain join stands in for tailwind-merge.
+    if (id === 'tailwind-merge') return '\0reader-tailwind-merge';
     return null;
   },
   load(id) {
+    if (id === '\0reader-file-icons')
+      return "export function fileIcon() { return { name: 'file', light: '', dark: '' }; }";
+    if (id === '\0reader-tailwind-merge')
+      return "export const twMerge = (...classes) => classes.filter(Boolean).join(' ');";
     if (!id.startsWith('\0reader-absent:')) return null;
     const name = id.slice('\0reader-absent:'.length);
     return `const absent = () => { throw new Error(${JSON.stringify(`${name} is not part of the exported reader.`)}); };
 export default new Proxy({}, { get: absent });
 export const D2 = absent;`;
   },
-  // The app's stylesheet without its font files, which would be requests from the file: the reader uses the system's
-  // fonts. Tailwind reads @imports itself, so the app's sheet is inlined here, before it.
+  // The reader's part of the app's stylesheet: no font files, which would be requests from the file (the reader uses
+  // the system's fonts); no rules for screens the reader never shows (READER_DROPS); and Tailwind's utilities only for
+  // the reader's own files (src/explanation-reader.css). Tailwind reads @imports itself, so the sheet is inlined here.
   transform(code, id) {
     if (!id.replace(/\\/g, '/').split('?')[0].endsWith('/src/explanation-reader.css')) return null;
-    const app = fs.readFileSync(path.resolve(__dirname, 'src/globals.css'), 'utf8').replace(/@import\s+'\.\/(?:code-)?fonts\.css';/g, '');
-    return code.replace("@import './globals.css';", app);
+    const app = fs
+      .readFileSync(path.resolve(__dirname, 'src/globals.css'), 'utf8')
+      .replace(/@import\s+'\.\/(?:code-)?fonts\.css';/g, '')
+      .replace("@import 'tailwindcss';", "@import 'tailwindcss' source(none);")
+      .replace(/@source\s+"[^"]*";/g, '');
+    return code.replace("@import './globals.css';", pruneCss(app, READER_DROPS));
   },
 };
 

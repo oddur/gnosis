@@ -33,13 +33,14 @@ build(params.get('code') === 'none' ? 'none' : 'diffs').then(
 const root = document.getElementById('root');
 if (root && params.has('dialog'))
   createRoot(root).render(
+    // Stable actions: new ones would build again (components/ExplanationExportDialog.tsx).
     <ExplanationExportDialog
       open
       onOpenChange={() => {}}
       review={review}
       actions={{
         build,
-        info: () => Promise.resolve({ readerBytes: 1_890_000, privateRepos: params.has('public') ? [] : ['klang/engine'] }),
+        info: (repos) => Promise.resolve({ readerBytes: 1_890_000, repos: repos.map((repo) => ({ repo, private: params.has('public') ? false : true })) }),
         save: () => Promise.resolve(null),
       }}
     />

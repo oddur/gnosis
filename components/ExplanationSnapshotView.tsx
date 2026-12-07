@@ -7,8 +7,8 @@ import { MechanismDiagram } from './MechanismDiagram';
 import { DiffFileHeader } from './DiffFileHeader';
 import { TermContext, TermSectionContext, type TermSource } from './ExplanationTerm';
 import { DiagramSourceContext, type DiagramSources } from '../lib/diagram-sources';
-import { termMarkdown as termMarkdownRaw } from '../lib/explanation-terms';
-import { showHiddenCharacters } from '../lib/visible-characters';
+import { FileIconContext, type FileIcon } from '../lib/file-icon-source';
+import { termMarkdown } from '../lib/explanation-terms';
 import { markHere } from '../lib/diff-here';
 import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
@@ -112,13 +112,24 @@ const asDiagrams = (diagrams: readonly SnapshotDiagram[]): ExplanationDiagram[] 
   }));
 
 const shortSha = (sha?: string) => sha?.slice(0, 7);
-/** Prose as the tab renders it, with hidden characters shown: a snapshot is untrusted (lib/visible-characters.ts). */
-const termMarkdown = (markdown: string, terms: ExplanationSnapshot['terms']) => termMarkdownRaw(showHiddenCharacters(markdown), terms);
+/** A plain page outline, for a file the snapshot has no icon for. */
+const PLAIN_FILE: FileIcon = {
+  name: 'file',
+  light: '',
+  dark: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="#9aa4b2" stroke-width="1.2"><path d="M4 1.5h5.5L13 5v9.5H4z"/><path d="M9.5 1.5V5H13"/></svg>')}`,
+};
 
 export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSnapshot }) {
   const [theme, toggleTheme, followsSystem] = useTheme();
   const desktop = useMedia(DESKTOP);
   const sources = useMemo(() => snapshotSources(snapshot), [snapshot]);
+  // The snapshot's own file icons; a file without one shows the plain file icon.
+  const icons = useMemo(() => {
+    const byPath = new Map<string, FileIcon>();
+    for (const file of snapshot.sections.flatMap((section) => section.files))
+      if (file.icon) byPath.set(file.path, { name: file.icon.name, light: file.icon.dark, dark: file.icon.dark });
+    return (path: string) => byPath.get(path) ?? PLAIN_FILE;
+  }, [snapshot]);
   const { meta, sections } = snapshot;
   const first = snapshot.overview ? 0 : 1;
   const last = sections.length;
@@ -221,6 +232,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const outlineId = useId();
   return (
     <DiagramSourceContext.Provider value={sources}>
+      <FileIconContext.Provider value={icons}>
       <TermContext.Provider value={termSource}>
         {palette && <style>{palette}</style>}
         <div className="snapshot-reader" data-theme={theme} data-code={meta.code}>
@@ -240,7 +252,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                 )}
                 <time dateTime={generated}>{new Date(generated).toLocaleDateString(undefined, { dateStyle: 'medium' })}</time>
               </p>
-              <h1 className="snapshot-title">{showHiddenCharacters(meta.title)}</h1>
+              <h1 className="snapshot-title">{meta.title}</h1>
             </div>
             <div className="snapshot-header-actions">
               {discuss && (
@@ -333,6 +345,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
           </footer>
         </div>
       </TermContext.Provider>
+      </FileIconContext.Provider>
     </DiagramSourceContext.Provider>
   );
 }
@@ -445,7 +458,7 @@ function SnapshotSectionView({
             <ul className="slide-prose review-checks-list">
               {section.checks.map((check, i) => (
                 <li key={i} className="review-checks-item">
-                  <Markdown className="review-focus-markdown">{showHiddenCharacters(check)}</Markdown>
+                  <Markdown className="review-focus-markdown">{check}</Markdown>
                 </li>
               ))}
             </ul>

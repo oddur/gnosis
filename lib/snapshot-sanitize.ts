@@ -36,20 +36,46 @@ const SVG_CONFIG: Config = {
 
 /** In-page references and bundled data images only. */
 const SAFE_HREF = /^(?:#|data:image\/(?:png|gif|jpeg|webp);)/i;
-/** A url() to anything but an in-page reference or data. */
-const REMOTE_URL = /url\(\s*(?!['"]?(?:#|data:))/i;
+/** A url() to anything but an in-page reference or data, in CSS already unescaped. */
+const REMOTE_URL = /url\(\s*(?!['"]?\s*(?:#|data:))/i;
+/** Anything else in CSS that can load or run. */
+const LOADS = /@import|expression\(|image-set\(|-webkit-image-set\(|src\(/i;
+
+/**
+ * CSS as the browser reads it, for testing: comments removed and escapes decoded, so `u\72l(` and `url/**\/(` read as
+ * `url(`.
+ */
+export function unescapeCss(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\([0-9a-f]{1,6})[ \t\n\r\f]?/gi, (_match, hex: string) => {
+      const code = parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '�';
+    })
+    .replace(/\\([^\n])/g, '$1');
+}
+
+/** Whether a value, read as CSS, could make a request. */
+const loads = (value: string) => {
+  const css = unescapeCss(value);
+  return REMOTE_URL.test(css) || LOADS.test(css);
+};
 
 export function createSnapshotSanitizer(window: WindowLike): SnapshotSanitizer {
   const purify = createDOMPurify(window);
   purify.addHook('uponSanitizeAttribute', (_node, data) => {
     const name = data.attrName.toLowerCase();
     if ((name === 'href' || name === 'xlink:href') && !SAFE_HREF.test(data.attrValue.trim())) data.keepAttr = false;
-    if (name === 'style' && (REMOTE_URL.test(data.attrValue) || /expression\(|@import/i.test(data.attrValue))) data.keepAttr = false;
+    // Every attribute, not only style: SVG's fill, stroke, filter, mask, clip-path and marker-* take url() too.
+    if (/url|\\|@import|image-set|src\(|expression/i.test(data.attrValue) && loads(data.attrValue)) data.keepAttr = false;
   });
   purify.addHook('uponSanitizeElement', (node, data) => {
-    // A <style> inside a drawing may restyle the drawing; never load anything.
-    if (data.tagName === 'style' && node.textContent && (REMOTE_URL.test(node.textContent) || /@import/i.test(node.textContent)))
-      node.textContent = node.textContent.replace(/@import[^;]*;?/gi, '').replace(/url\(\s*(?!['"]?(?:#|data:))[^)]*\)/gi, 'none');
+    // A <style> inside a drawing may restyle the drawing; it never loads anything.
+    if (data.tagName !== 'style' || !node.textContent || !loads(node.textContent)) return;
+    node.textContent = unescapeCss(node.textContent)
+      .replace(/@import[^;]*;?/gi, '')
+      .replace(/url\(\s*(?!['"]?\s*(?:#|data:))[^)]*\)/gi, 'none')
+      .replace(/(?:-webkit-)?image-set\([^)]*\)|src\([^)]*\)|expression\([^)]*\)/gi, 'none');
   });
   let marking = false;
   // In code, bidi controls and invisible characters show as markers (lib/visible-characters.ts).
