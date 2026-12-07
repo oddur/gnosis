@@ -18,6 +18,7 @@ import { findingsBlock, normalizeOpenQuestions, researcherMessage, researcherSys
 import { createResearchRepos } from '../src/research-repo';
 import { createResearchRunner, researchCallBudget, resultRevs, RESEARCH_WRITE_MARGIN_MS } from '../src/research-runner';
 import { createResearchService, type ResearchRun } from '../src/research-service';
+import { RESEARCH_TOOL_DEFINITIONS } from '../lib/research-tools-types';
 
 /**
  * The research runner (src/research-runner.ts) against a real research service over a temporary Git repository: a
@@ -516,4 +517,15 @@ void test('end to end: planned questions, research, checked findings, the writer
   );
   assert.equal(grounded.sections[0].narrative, 'Discounts above 50 now throw. Only `checkout` calls it [F1].');
   assert.equal(grounded.stats.removed, 1);
+});
+
+void test('the researcher prompt names exactly the tools the MCP server defines', () => {
+  const prompt = researcherSystem(10);
+  const defined = new Set(RESEARCH_TOOL_DEFINITIONS.map((tool) => tool.name as string));
+  for (const name of defined) assert.match(prompt, new RegExp(`\\b${name}\\b`), `the prompt names ${name}`);
+  // Every tool-like name (snake_case) the prompt mentions is a defined tool, so a renamed tool cannot linger.
+  const mentioned = [...prompt.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map((match) => match[0]);
+  assert.ok(mentioned.length >= 2);
+  for (const name of mentioned) assert.ok(defined.has(name), `${name} is not a research tool`);
+  assert.doesNotMatch(prompt, /(?<!gh_)\bpr_discussion\b/);
 });

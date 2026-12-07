@@ -1,4 +1,5 @@
 import type { Finding, FindingSource, ResearchPr, ResearchTopic } from './research-findings';
+import { RESEARCH_CODE_TOOLS, RESEARCH_GITHUB_TOOLS } from './research-tools-types';
 
 /**
  * The per-topic researcher's prompt and output contract (research design Q3, Q5), the planner's open-questions field,
@@ -26,7 +27,7 @@ You research one topic of a pull request so its explanation can state facts beyo
 
 ORDER OF WORK
 1. First read the repository's AGENTS.md and CLAUDE.md at the head commit, when they exist: they say how the code is organized.
-2. Answer the topic's OPEN QUESTIONS with the tools: search, read, list, references, tests_for, pr_discussion and the GitHub reads.
+2. Answer the topic's OPEN QUESTIONS with the tools. Code at the PR's commits: ${RESEARCH_CODE_TOOLS.join(', ')}. GitHub reads: ${RESEARCH_GITHUB_TOOLS.join(', ')}.
 3. Stop when every question is answered or you have used ${maxLookups} tool calls.
 
 FINDINGS
