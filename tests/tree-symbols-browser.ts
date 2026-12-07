@@ -723,7 +723,12 @@ void app.whenReady().then(async () => {
     assert.equal(await hoverReady(tasksRow, 'export function start()', 'start'), 'none', 'A name at its own definition is no link to itself');
     // Without ⌘ a linking name under the pointer has a dotted underline, saying ⌘-click goes there.
     assert.equal(await hover(tasksRow, call, 'flush', false), 'none');
-    assert.deepEqual(await js('window.diffNames("gnosis-symbol-link-hint")'), ['flush'], 'A dotted underline without ⌘');
+    // The hover above scrolled the line into view; the scroll's follow-up frame can repaint the hover after this read,
+    // so wait for the dotted underline rather than reading it at once (one Windows run read [] here).
+    await waitStep(
+      `JSON.stringify(window.diffNames("gnosis-symbol-link-hint"))==='["flush"]'`,
+      `({hint:window.diffNames("gnosis-symbol-link-hint"),strong:window.diffNames("gnosis-symbol-link"),at:window.diffAt(${diffArgs(tasksRow, call, 'flush')}).state})`
+    );
     // ⌘ held on its own: every linking name in the rows on screen underlines, and so does every link in review text.
     await js("window.symbolKey('keydown','Meta')");
     await waitStep(
