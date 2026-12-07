@@ -4,11 +4,11 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 
 | Eval | Command | Scenarios | Harness docs |
 |---|---|---|---|
-| Explanation diagrams | `npm run eval:diagrams-v2 -- --yes --runs 3 --parallel 3` | `tests/fixtures/diagram-eval/` (12) | `docs/diagram-evals.md` |
+| Explanation diagrams | `npm run eval:diagrams-v2 -- --yes --runs 3 --parallel 3` | `tests/fixtures/diagram-eval/` (14) | `docs/diagram-evals.md` |
 | Explanation shapes | `npm run eval:shapes -- --yes` | `tests/fixtures/shape-eval.json` (63) | `docs/explanation-shapes.md` |
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
 
-All three make real model calls and ask before they start. A diagram run of 3 × 12 scenarios is about 275 calls, and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+All three make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
 ## Hallucinations (grounding)
 

@@ -1,6 +1,6 @@
 # Diagram evals
 
-`npm run eval:diagrams-v2` runs twelve synthetic pull requests through the explanation diagram pipeline, renders every diagram in light and dark, asks a judge model about each shown diagram, and checks the result against the quality bar. It writes a gallery for a person to review. The design it measures is the explanation diagrams design (§7 evals, §8.7 bar); docs/diagrams.md covers the pipeline itself.
+`npm run eval:diagrams-v2` runs fourteen synthetic pull requests through the explanation diagram pipeline, renders every diagram in light and dark, asks a judge model about each shown diagram, and checks the result against the quality bar. It writes a gallery for a person to review. The design it measures is the explanation diagrams design (§7 evals, §8.7 bar); docs/diagrams.md covers the pipeline itself.
 
 ## Run it
 
@@ -23,7 +23,7 @@ Rendering runs Electron with hidden windows on this machine, through the app's o
 
 ## What it costs
 
-About 150 model calls a run with all twelve scenarios: one planner call per scenario, then per diagram a generation, a review, a repair now and then, and one judge call. The two "none" scenarios cost one call each when the planner gets them right. The harness counts every call that goes through it and estimates tokens (four characters a token, about 1,600 per image). The pipeline also reports its own count; the summary prints both, and a gap means a call bypassed the injected `generate`. The design's budget is about 700 calls for the whole tuning effort, so plan on four or five runs. A `--runs 3` check costs about 450.
+About 175 model calls a run with all fourteen scenarios: one planner call per scenario, then per diagram a generation, a review, a repair now and then (and, after a repair that stays wrong, one smaller fallback with its review), and one judge call. The two "none" scenarios cost one call each when the planner gets them right. The harness counts every call that goes through it and estimates tokens (four characters a token, about 1,600 per image). The pipeline also reports its own count; the summary prints both, and a gap means a call bypassed the injected `generate`. The design's budget is about 700 calls for the whole tuning effort, so plan on four or five runs. A `--runs 3` check costs about 525.
 
 ## Read the results
 

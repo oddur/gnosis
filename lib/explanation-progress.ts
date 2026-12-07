@@ -37,7 +37,10 @@ export interface ExplanationProgress {
   /** Live detail for the running context stage, such as file loading or a rate-limit wait. */
   note?: string;
   topics: TopicProgress[];
-  /** Diagrams being drawn beside the topics. A dropped one is done, with its reason as a note. */
+  /**
+   * Diagrams being drawn beside the topics. A dropped one is a warning and a not drawn one is cancelled, each with its
+   * reason as a note; a drawn one is done.
+   */
   diagrams?: (TopicProgress & { note?: string })[];
   /** The grounding check's note, shown on the check step. */
   grounding?: string;
@@ -127,7 +130,15 @@ export function reduceExplanationProgress(state: ExplanationProgress, event: Exp
     }
     case 'diagram': {
       const status: ActivityStepStatus =
-        event.status === 'queued' ? 'queued' : event.status === 'drawing' ? 'running' : event.status === 'skipped' ? 'cancelled' : 'done';
+        event.status === 'queued'
+          ? 'queued'
+          : event.status === 'drawing'
+            ? 'running'
+            : event.status === 'skipped'
+              ? 'cancelled'
+              : event.status === 'dropped'
+                ? 'warning'
+                : 'done';
       const next = { id: event.id, title: event.title, status, ...(event.note ? { note: event.note } : {}) };
       const diagrams = state.diagrams ?? [];
       return {
@@ -237,19 +248,30 @@ export function explanationSteps(state: ExplanationProgress): ActivityStep[] {
   const diagrams = state.diagrams ?? [];
   if (!diagrams.length) return steps;
   // Diagrams are drawn beside the topics, so their row follows "Write topics".
-  const drawn = diagrams.filter((d) => d.status === 'done' && !d.note).length;
-  const dropped = diagrams.filter((d) => d.status === 'done' && d.note).length;
+  const drawn = diagrams.filter((d) => d.status === 'done').length;
+  const dropped = diagrams.filter((d) => d.status === 'warning').length;
+  const skipped = diagrams.filter((d) => d.status === 'cancelled' && d.note).length;
   const pending = diagrams.some((d) => d.status === 'running' || d.status === 'queued');
   const row: ActivityStep = {
     id: 'diagrams',
     title: 'Draw diagrams',
-    status: pending ? (state.cancelled ? 'cancelled' : state.finished ? 'queued' : 'running') : 'done',
-    meta: [`${drawn} of ${diagrams.length}`, dropped && `${dropped} dropped`].filter(Boolean).join(' · '),
+    // A drop is never a success: the row shows a warning once the rest are finished.
+    status: pending ? (state.cancelled ? 'cancelled' : state.finished ? 'queued' : 'running') : dropped ? 'warning' : 'done',
+    meta: [`${drawn} of ${diagrams.length}`, dropped && `${dropped} dropped`, skipped && `${skipped} not drawn`]
+      .filter(Boolean)
+      .join(' · '),
     subtasks: diagrams.map((d) => ({
       id: d.id,
       title: d.title,
       status: d.status,
-      ...(d.status === 'running' ? { meta: 'drawing' } : d.note ? { meta: d.note } : {}),
+      ...(d.status === 'running'
+        ? { meta: 'drawing' }
+        : d.status === 'warning'
+          ? { meta: 'dropped' }
+          : d.status === 'cancelled' && d.note
+            ? { meta: 'not drawn' }
+            : {}),
+      ...(d.note && (d.status === 'warning' || d.status === 'cancelled') ? { note: d.note } : {}),
     })),
   };
   const at = steps.findIndex((step) => step.id === 'topics');

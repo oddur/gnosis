@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DIAGRAM_GRACE_MS, DRAW_CONTEXT_BUDGET } from '../lib/diagram-pipeline';
+import { DIAGRAM_GRACE_MS, DRAW_CONTEXT_BUDGET, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
 import { normalizeDiagramIntent, readExplanationDiagrams, type DiagramIntent } from '../lib/explanation-diagrams';
 import { DIAGRAM_CRITIC_PROMPT } from '../lib/illustration-review';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
@@ -80,4 +80,125 @@ void test('single-shot sections keep their own diagram fields; written sections 
   });
   assert.deepEqual(overview.overviewDiagramPlan?.intents.map((i) => i.id), ['o']);
   assert.equal(onRequest.diagramPlan?.context, 'code');
+});
+
+void test('Activity gets the reason a diagram was dropped, as a warning, not the word "dropped"', async () => {
+  const activities = createActivityService();
+  activities.start({ id: 'review:d', kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
+  const builds = createExplanationBuilds(activities);
+  const omit = JSON.stringify({ verdict: 'omit', findings: ['The code has no such call.'] });
+  const result = await startExplanationDiagrams({
+    reviewId: 'd',
+    places: [{ placeId: 'slide-1', title: 'One', intents: [intent('map')], context: 'code' }],
+    builds,
+    keyFor: (_place, i) => i.id,
+    deps: {
+      generate: (options) => Promise.resolve(options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? omit : ARCH),
+      model: DEFAULT_CODEX_MODEL,
+      renderMermaid: () => Promise.resolve({ issues: [], images: [image], parsed: true }),
+    },
+  });
+  assert.equal(result.notes.length, 1);
+  assert.match(result.notes[0], /dropped/);
+  assert.match(result.notes[0], /The code has no such call\./);
+  const row = activities.list().find((task) => task.id === 'review:d')?.steps?.find((step) => step.id === 'diagrams');
+  assert.ok(row);
+  assert.equal(row.status, 'warning');
+  assert.deepEqual(row.subtasks?.map((d) => [d.status, d.meta, d.note]), [
+    ['warning', 'dropped', 'The reviewer rejected it: The code has no such call.'],
+  ]);
+  builds.clear('d');
+});
+
+/** An overview map whose full drawing (LR) is too wide and whose high-level map (TB) passes, with recorded saves. */
+async function overviewRun(
+  id: string,
+  extra: { places?: (DiagramPlace & { title: string })[]; deps?: Partial<DiagramPipelineDeps>; mapTitle?: string } = {}
+) {
+  const activities = createActivityService();
+  activities.start({ id: `review:${id}`, kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
+  const builds = createExplanationBuilds(activities);
+  const accept = JSON.stringify({ verdict: 'accept', findings: [] });
+  const MAP = JSON.stringify({ title: 'Map', mermaid: 'flowchart TB\n  A[one]:::changed --> B[two]:::added' });
+  const saved: [string, string][] = [];
+  const statuses: string[] = [];
+  const map = { ...intent('map'), ...(extra.mapTitle ? { title: extra.mapTitle } : {}) };
+  const result = await startExplanationDiagrams({
+    reviewId: id,
+    places: [{ placeId: 'overview', title: 'Overview', intents: [map], context: 'code' }, ...(extra.places ?? [])],
+    builds: {
+      ...builds,
+      event: (reviewId, event) => {
+        if (event.type === 'diagram' && event.id === 'map') statuses.push(event.status);
+        builds.event(reviewId, event);
+      },
+    },
+    keyFor: (_place, i) => i.id,
+    checkpoint: {
+      diagram: () => undefined,
+      setDiagram: (key, value) => (saved.push([key, value.status]), Promise.resolve()),
+    },
+    deps: {
+      generate: (options) =>
+        Promise.resolve(options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? accept : options.content.includes('HIGH-LEVEL') ? MAP : ARCH),
+      model: DEFAULT_CODEX_MODEL,
+      concurrency: 1,
+      renderMermaid: (source) =>
+        Promise.resolve(source.startsWith('flowchart LR') ? { issues: ['Too wide'], images: [] } : { issues: [], images: [image], parsed: true }),
+      ...extra.deps,
+    },
+  });
+  const row = activities.list().find((task) => task.id === `review:${id}`)?.steps?.find((step) => step.id === 'diagrams');
+  builds.clear(id);
+  return { result, saved, statuses, row };
+}
+
+void test('an overview map drop is reported at once and saved once its high-level rescue settles', async () => {
+  const { result, saved, statuses, row } = await overviewRun('o');
+  assert.deepEqual(statuses, ['queued', 'drawing', 'dropped', 'drawing', 'done']);
+  assert.deepEqual(saved, [['map', 'ready']], 'the held drop is not saved; the rescue result is');
+  assert.deepEqual(result.ready.get('overview')?.map((d) => d.id), ['map']);
+  assert.equal(result.dropped.size, 0);
+  assert.deepEqual(result.notes, []);
+  assert.equal(row?.status, 'done');
+});
+
+void test('a pause before or during the rescue saves nothing, so a retry draws the map again', async () => {
+  let paused = false;
+  const pauseFrom = (error: unknown) => (paused = /usage limit/.test(String(error)));
+  const during = await overviewRun('p1', {
+    deps: {
+      generate: (options) =>
+        options.content.includes('HIGH-LEVEL') ? Promise.reject(new Error('You hit your usage limit')) : Promise.resolve(ARCH),
+      paused: () => paused,
+      pauseFrom,
+    },
+  });
+  assert.deepEqual(during.saved, []);
+  assert.deepEqual(during.result.skipped.get('overview')?.map((i) => i.id), ['map']);
+  assert.equal(during.result.dropped.size, 0);
+  assert.deepEqual(during.statuses, ['queued', 'drawing', 'dropped', 'drawing', 'skipped']);
+  // A pause that began after the drop, before the rescue: not drawn either, with no rescue call.
+  let draws = 0;
+  const after = await overviewRun('p2', {
+    deps: {
+      generate: () => (draws++, Promise.resolve(ARCH)),
+      paused: () => draws >= 2,
+    },
+  });
+  assert.equal(draws, 2, 'no rescue call');
+  assert.deepEqual(after.saved, []);
+  assert.deepEqual(after.result.skipped.get('overview')?.map((i) => i.id), ['map']);
+  assert.deepEqual(after.statuses, ['queued', 'drawing', 'dropped', 'skipped']);
+});
+
+void test('a rescue replaces only its own note when two diagrams have the same title and reason', async () => {
+  const { result } = await overviewRun('n', {
+    mapTitle: 'Map',
+    places: [{ placeId: 'slide-1', title: 'One', intents: [{ ...intent('twin'), title: 'Map' }], context: 'code' }],
+  });
+  assert.deepEqual(result.ready.get('overview')?.map((d) => d.id), ['map']);
+  assert.deepEqual(result.dropped.get('slide-1'), ['twin']);
+  assert.equal(result.notes.length, 1, 'the section diagram keeps its warning');
+  assert.match(result.notes[0], /Map/);
 });

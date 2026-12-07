@@ -11,7 +11,10 @@ import {
 } from '../lib/explanation-progress';
 import { createActivityService } from '../src/activity-service';
 import { createExplanationBuilds } from '../src/explanation-builds';
-import { sanitizeSteps } from '../lib/activity';
+import { sanitizeSteps, type ActivityTask } from '../lib/activity';
+import { createElement, Fragment } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { explanationRows, oneLine } from '../components/ExplanationBuild';
 import type { Slide } from '../lib/types';
 
 const must = <T,>(value: T | undefined | null): T => {
@@ -242,10 +245,16 @@ void test('diagrams get a row after the topics, and the draft holds a placeholde
   assert.equal(steps[at - 1].id, 'topics');
   assert.equal(steps[at].status, 'running');
   assert.equal(steps[at].meta, '1 of 2');
-  const finished = explanationSteps(reduceExplanationProgress(state, { type: 'diagram', id: 'b', title: 'Who waits', status: 'dropped', note: 'dropped' }));
-  const row = finished.find((step) => step.id === 'diagrams');
-  assert.equal(row?.status, 'done');
-  assert.equal(row?.meta, '1 of 2 · 1 dropped');
+  const reason = 'Still wrong after one repair: the reply is drawn after the write, but the handler returns first.';
+  const finished = explanationSteps(reduceExplanationProgress(state, { type: 'diagram', id: 'b', title: 'Who waits', status: 'dropped', note: reason }));
+  const row = must(finished.find((step) => step.id === 'diagrams'));
+  // A drop is a warning, never the success check, and it carries its reason.
+  assert.equal(row.status, 'warning');
+  assert.equal(row.meta, '1 of 2 · 1 dropped');
+  assert.deepEqual(row.subtasks?.map((d) => [d.id, d.status, d.meta, d.note]), [
+    ['a', 'done', undefined, undefined],
+    ['b', 'warning', 'dropped', reason],
+  ]);
 
   const activities = createActivityService();
   activities.start({ id: 'review:r2', kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
@@ -259,6 +268,77 @@ void test('diagrams get a row after the topics, and the draft holds a placeholde
   builds.diagramFinished('r2', 'overview', 'o2');
   const draft = builds.draft('r2');
   assert.deepEqual(draft?.overviewDiagrams?.map((d) => d.id), ['o1']);
-  assert.equal(draft?.overviewDiagramPlan, undefined, 'a dropped diagram leaves no placeholder');
+  assert.equal(draft.overviewDiagramPlan, undefined, 'a dropped diagram leaves no placeholder');
   builds.clear('r2');
 });
+
+void test('a dropped diagram is a warning with its reason; a diagram not drawn says why; all drawn is done', () => {
+  const run = (events: ExplanationEvent[]) => events.reduce(reduceExplanationProgress, initialExplanationProgress());
+  const row = (events: ExplanationEvent[]) => must(explanationSteps(run(events)).find((step) => step.id === 'diagrams'));
+  const drawn = row([
+    { type: 'diagram', id: 'a', title: 'Map', status: 'queued' },
+    { type: 'diagram', id: 'a', title: 'Map', status: 'done' },
+  ]);
+  assert.equal(drawn.status, 'done');
+  assert.equal(drawn.meta, '1 of 1');
+  const late = 'Not finished in time; it can be drawn from the explanation.';
+  const skipped = row([
+    { type: 'diagram', id: 'a', title: 'Map', status: 'done' },
+    { type: 'diagram', id: 'b', title: 'Poll loop', status: 'skipped', note: late },
+  ]);
+  // Not drawn is not a failure: the row is done, and the diagram says why it was not drawn.
+  assert.equal(skipped.status, 'done');
+  assert.equal(skipped.meta, '1 of 2 · 1 not drawn');
+  assert.deepEqual(skipped.subtasks?.[1], { id: 'b', title: 'Poll loop', status: 'cancelled', meta: 'not drawn', note: late });
+  const both = row([
+    { type: 'diagram', id: 'a', title: 'Map', status: 'dropped', note: 'Failed its checks after one fix: too wide.' },
+    { type: 'diagram', id: 'b', title: 'Poll loop', status: 'skipped', note: late },
+  ]);
+  assert.equal(both.status, 'warning');
+  assert.equal(both.meta, '0 of 2 · 1 dropped · 1 not drawn');
+  // Still drawing: the row runs, whatever has been dropped so far.
+  const running = row([
+    { type: 'diagram', id: 'a', title: 'Map', status: 'dropped', note: 'x' },
+    { type: 'diagram', id: 'b', title: 'Poll loop', status: 'drawing' },
+  ]);
+  assert.equal(running.status, 'running');
+  // The warning status and the note survive the IPC sanitizer.
+  assert.deepEqual(sanitizeSteps([both]), [both]);
+});
+
+void test('Activity rows show a dropped diagram as a warning with its reason on one line and in full on hover', () => {
+  const reason = `Still wrong after one repair: ${'the poll result is drawn as a self-call on the worker, '.repeat(5)}end.`;
+  const task = {
+    id: 'review:r9',
+    kind: 'review',
+    title: 'PR',
+    detail: 'Done',
+    status: 'completed',
+    updatedAt: new Date(0).toISOString(),
+    canCancel: false,
+    canRetry: false,
+    steps: explanationSteps(
+      run2([
+        { type: 'diagram', id: 'a', title: 'Map', status: 'done' },
+        { type: 'diagram', id: 'b', title: 'Poll loop', status: 'dropped', note: reason },
+      ])
+    ),
+  } as ActivityTask;
+  const rows = explanationRows(task, {});
+  const diagrams = must(rows.find((r) => r.id === 'diagrams'));
+  assert.equal(diagrams.status, 'warning');
+  assert.equal(diagrams.collapsed, false, 'a warning stays open');
+  const dropped = must(diagrams.subtasks?.find((r) => r.id === 'b'));
+  assert.equal(dropped.status, 'warning');
+  const html = renderToStaticMarkup(createElement(Fragment, null, dropped.footer));
+  assert.match(html, /class="task-row-note"/);
+  assert.ok(html.includes(`title="${reason}"`), 'the full reason is the title');
+  const line = oneLine(reason);
+  assert.ok(line.length <= 161 && line.endsWith('…') && !line.includes('\n'));
+  assert.equal(oneLine('Short  reason\nhere.'), 'Short reason here.');
+  // A finished row with every diagram drawn folds, and its toggle counts diagrams.
+  const done = explanationRows({ ...task, steps: explanationSteps(run2([{ type: 'diagram', id: 'a', title: 'Map', status: 'done' }])) }, {});
+  assert.equal(done.find((r) => r.id === 'diagrams')?.collapsedLabel, '1 diagram');
+});
+
+const run2 = (events: ExplanationEvent[]) => events.reduce(reduceExplanationProgress, initialExplanationProgress());

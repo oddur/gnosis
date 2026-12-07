@@ -1,0 +1,56 @@
+{
+  "id": "usage-billing-stages",
+  "change": "A large change across several stages of one pipeline",
+  "title": "Bill metered usage in stages: collect, store, rate, invoice and close the period",
+  "description": "Usage billing was a single nightly script. It is now split into stages that each own one step: UsageCollector checks and records usage events into MeterStore; RatingEngine sums an account's usage per meter and prices it with the tiers in PriceBook; InvoiceBuilder turns the rated lines into an invoice and saves it once; ClosePeriodJob runs every night, builds every account's invoice for the period and mails the new ones.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "Six new parts in one pipeline: without a map the reader cannot place each section.",
+      "diagrams": [
+        {
+          "kind": "architecture",
+          "mustInclude": ["UsageCollector", "MeterStore", "RatingEngine", "PriceBook", "InvoiceBuilder", "ClosePeriodJob"],
+          "mustShow": [
+            "UsageCollector writes usage into MeterStore",
+            "ClosePeriodJob drives InvoiceBuilder, which rates through RatingEngine and saves to InvoiceStore",
+            "RatingEngine reads MeterStore and PriceBook"
+          ],
+          "why": "A large change needs one high-level map of its stages, components rather than functions."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "collecting and storing usage",
+      "files": ["src/billing/usage-collector.ts", "src/billing/meter-store.ts"],
+      "why": "A validation loop and a deduplicating append read faster as code.",
+      "diagrams": "none"
+    },
+    {
+      "place": "topic",
+      "hint": "rating usage with tiered prices",
+      "files": ["src/billing/rating-engine.ts", "src/billing/price-book.ts"],
+      "why": "Per-meter sums and tier arithmetic are short; a worked example in prose is enough.",
+      "diagrams": "none",
+      "alsoAcceptable": ["illustration", "sequence"]
+    },
+    {
+      "place": "topic",
+      "hint": "closing a period: build, save and mail invoices",
+      "files": ["src/billing/close-period-job.ts", "src/billing/invoice-builder.ts"],
+      "why": "The job's per-account order and its skip for an invoice already saved decide whether anyone is billed twice.",
+      "diagrams": [
+        {
+          "kind": "sequence",
+          "mustInclude": ["ClosePeriodJob", "InvoiceBuilder", "RatingEngine", "InvoiceStore", "InvoiceMailer"],
+          "mustShow": [
+            "for each account, build finds an existing invoice first and returns it without rating or mailing",
+            "otherwise it rates the period, saves the invoice, and the job mails it"
+          ],
+          "why": "The order of find, rate, save and send is what makes a rerun safe."
+        }
+      ]
+    }
+  ]
+}
