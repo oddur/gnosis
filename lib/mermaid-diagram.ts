@@ -31,6 +31,11 @@ export const MERMAID_LIMITS = {
   source: 6000,
 } as const;
 
+/** A band around this share of the messages or more is refused: the whole flow is new, so the title says "(new)". */
+export const BAND_COVERAGE_LIMIT = 0.8;
+/** A band's note states its point: "new — one shared refresh", not a bare "new". */
+const BAND_POINT = /^note\s+over\s+[^:]+:\s*(?:new|changed)\s*(?:—|–|-|:)\s*\S+(?:\s+\S+)+/i;
+
 /** The colour `rect` bands are saved with. The renderer swaps it for the theme's accent tint. */
 export const CANONICAL_BAND = 'rgba(52, 95, 193, 0.08)';
 
@@ -539,10 +544,17 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
     const wholeFlowNew = /\(new\)/i.test(options.title ?? '');
     if (!bands.length && !wholeFlowNew)
       issues.push('Mark the new or changed messages with a rect band that starts with "Note over A,B: new" (or "changed"). If the whole flow is new, use no band and end the title with "(new)".');
-    if (bands.length && (wholeFlowNew || (outline.messages.length > 0 && outline.messages.every((m) => m.band))))
-      issues.push('Every message is new: remove the band and end the title with "(new)". Bands mark only the new or changed part of an existing flow.');
+    // A band marks the new part of an existing flow. Around most of the flow it adds height and says nothing.
+    const banded = outline.messages.filter((m) => m.band).length;
+    if (bands.length && (wholeFlowNew || (outline.messages.length > 0 && banded / outline.messages.length >= BAND_COVERAGE_LIMIT)))
+      issues.push(
+        `The band covers ${banded} of ${outline.messages.length} messages: nearly all of the flow is new. Remove the band and end the title with "(new)". Bands mark only the new or changed part of an existing flow.`
+      );
+    if (bands.length > 1) issues.push(`Use one band, not ${bands.length}: merge the new or changed parts into one rect.`);
     if (bands.some((first) => !/^note\s+over\s+[^:]+:\s*(?:new|changed)\b/i.test(first)))
-      issues.push('Each rect band must start with a note "new" or "changed" (Note over A,B: new …).');
+      issues.push('Each rect band must start with a note "new" or "changed" (Note over A,B: new — the point).');
+    else if (bands.some((first) => !BAND_POINT.test(first)))
+      issues.push('The band\'s note must state the point after "new" or "changed", e.g. "Note over A,B: new — one shared refresh (TokenStore.inFlight)".');
     if (/^\s*box\b/m.test(source)) issues.push('Do not use box groups; use participant order instead.');
   } else {
     if (!/^(?:flowchart|graph)\s+(?:LR|TB|TD|RL|BT)\b/.test(first))

@@ -27,7 +27,7 @@ const ARCH = JSON.stringify({
 });
 const SEQ = JSON.stringify({
   title: 'Fetch',
-  mermaid: 'sequenceDiagram\n  A->>B: get()\n  rect rgb(0, 0, 0)\n    Note over A,B: new\n    B-->>A: value\n  end',
+  mermaid: 'sequenceDiagram\n  A->>B: get()\n  rect rgb(0, 0, 0)\n    Note over A,B: new — value from the cache\n    B-->>A: value\n  end',
 });
 const accept = JSON.stringify({ verdict: 'accept', findings: [] });
 const repair = JSON.stringify({ verdict: 'repair', findings: ['Label the edge from H to C with the call.'] });
@@ -177,11 +177,22 @@ void test('only a finding that is still wrong after the repair drops a diagram; 
   assert.equal(outcome.status, 'dropped');
   assert.match(outcome.reason ?? '', /Still wrong after one repair: It still invents a call/);
   // A repair that is not valid keeps the reviewed diagram when it was only unclear, and drops it when it was wrong.
-  run = stub([ARCH, 'not json'], [fix('Edges cross.')]);
+  run = stub([ARCH, 'not json', 'still not json'], [fix('Edges cross.')]);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'ready');
-  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'repair']);
-  run = stub([ARCH, 'not json'], [wrong('It invents a call.')]);
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'repair', 'format']);
+  // Invalid JSON gets one format-only retry, with the parse error and the answer itself.
+  run = stub([ARCH, 'not json', ARCH], [fix('Edges cross.'), accept]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => [a.stage, a.review?.verdict]), [
+    ['generate', 'fix'],
+    ['repair', undefined],
+    ['format', 'ok'],
+  ]);
+  const format = run.calls.find((c) => c.content.startsWith('<previous_answer>'));
+  assert.match(format?.content ?? '', /<previous_answer>\nnot json\n<\/previous_answer>[\s\S]*not valid JSON[\s\S]*Return only the corrected JSON object/);
+  run = stub([ARCH, 'not json', 'still not json'], [wrong('It invents a call.')]);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'dropped');
   // A plain-text finding has no severity: it counts as wrong.

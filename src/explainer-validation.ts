@@ -68,7 +68,9 @@ export async function validateExplainerInBrowser(artifact: InteractiveExplainer,
 /** Validate every authored SVG frame in an isolated renderer at the inline pane size. */
 export async function validateSvgIllustrationInBrowser(
   illustration: import('../lib/svg-illustration').SvgIllustration,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** Explanation diagrams also lint text against shapes: no edge across a label, 4 units of padding inside a box. */
+  options: { strictLayout?: boolean } = {}
 ): Promise<IllustrationRender> {
   const { buildSvgIllustrationDocument } = await import('../lib/svg-illustration-document');
   signal?.throwIfAborted();
@@ -97,7 +99,7 @@ export async function validateSvgIllustrationInBrowser(
     return await Promise.race([
       (async () => {
         await window.loadURL('data:text/html,<html><body></body></html>');
-        const html = buildSvgIllustrationDocument(illustration, token);
+        const html = buildSvgIllustrationDocument(illustration, token, 'light', options.strictLayout === true);
         const issues: unknown = await window.webContents.executeJavaScript(`new Promise(resolve=>{
           document.body.style='margin:0';
           const frame=document.createElement('iframe');frame.id='illustration';frame.setAttribute('sandbox','allow-scripts');frame.style='width:440px;height:300px;border:0';

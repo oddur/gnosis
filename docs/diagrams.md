@@ -28,8 +28,9 @@ The overview and each section show at most one diagram of each kind, and at most
    - Mermaid. `lib/mermaid-diagram.ts` removes styling and directives (`style`, `classDef`, `linkStyle`, `click`, `%%{init}%%`) and roles it does not know. It sets every `rect` band to one canonical colour. It checks the limits: 7 participants and 14 messages; 10 nodes, 3 subgraphs, and edge labels of 1–3 words. It also checks the label lengths and the change marks: an architecture diagram marks at least one node changed, added or removed, and a sequence has at least one `rect` band, each starting with `Note over …: new` or `changed`. A diagram here always explains a change, so a sequence without a band fails, as an architecture diagram without a changed node does.
    - Security: `mermaidHazards` rejects anything that could configure the renderer or make it fetch: `%%{` or `}%%` (directives are stripped until none is left), `@{` node data, front matter, `link`/`links`/`properties`/`details` lines, styling lines, `url(`, URLs and HTML other than `<br/>`. Saved and imported diagrams are checked again on read (`normalizeExplanationDiagram`), and the reader's renderer (`renderDiagramMermaid`) refuses such a source and removes any `url()` that is not a reference inside the drawing. The offscreen renderer has no network. The app's CSP is not narrowed, because the reader loads GitHub images and avatars. Then Mermaid's own parser renders the diagram in an offscreen window, with the app's theme (`src/diagram-render.ts`).
    - Labels Mermaid would misread are made safe before parsing: `;` and `#` become `#59;` and `#35;`, and node labels with brackets or quotes are quoted (`safeSequenceLine`, `safeFlowchartLine`).
-   - A whole new flow has no band and ends its title with "(new)"; bands mark only the new part of an existing flow.
-   - SVG: the existing sanitize, render and layout lint (`validateSvgIllustrationInBrowser`). Attributes the host owns (`font-family` and similar) are removed first. Every frame keeps the same connectors, and a state model or map shows them from the first frame (`illustrationStructureIssues`).
+   - Bands: at most one per sequence, around under 80% of its messages (`BAND_COVERAGE_LIMIT`), and its note states the point ("new — one shared refresh"). A flow that is new as a whole has no band and ends its title with "(new)".
+   - SVG: the existing sanitize, render and layout lint (`validateSvgIllustrationInBrowser`). Attributes the host owns (`font-family` and similar) are removed first. Every frame keeps the same connectors, and a state model or map shows them from the first frame (`illustrationStructureIssues`). Diagrams also get the stricter layout lint (`strictLayout`): no shape edge across a label, and 4 units of padding inside a box.
+   - An answer that is not valid JSON gets one format-only retry (history stage `format`) with the parse error, before it counts as failed.
    - Evidence and links outside the section's code are dropped (`lib/diagram-evidence.ts`). A link to another file in the PR is kept, and opens in Changes.
 4. **Review, with one repair round.** A reviewer gets the rendered PNGs (light and dark for Mermaid, contact sheets for SVG), the intent, the source, a text outline and the code. It returns accept, repair or omit, with every finding at once, each marked `wrong` (false or misleading for the code) or `fix` (clarity only) (`DIAGRAM_CRITIC_PROMPT`, `parseDiagramCritique`, `lib/illustration-review.ts`). A repair addresses all findings. The second review checks the previous findings and anything wrong, and raises no new clarity findings. Only a `wrong` finding left after the repair drops a diagram; remaining `fix` findings do not. A repair that is not valid keeps the reviewed diagram if it had no `wrong` finding. A dropped diagram is never shown, and it is listed in the Activity entry's warnings.
 5. **Streaming and saving.** Drawn diagrams stream into the draft (`src/explanation-builds.ts`). Each diagram still being drawn has a placeholder there. Finished outcomes are kept in the generation checkpoint, so a retry reuses them. The checkpoint is at version 12. Once the section writers finish, diagrams still drawing get a grace (`DIAGRAM_GRACE_MS`, 3 minutes); then they stop and are kept as not drawn, with a Draw button. A slow diagram never fails the explanation. The explanation saves the drawn diagrams on the overview (`overviewDiagrams`) and on each slide (`diagrams`).
@@ -64,7 +65,7 @@ The visual language is fixed in `lib/diagram-theme.ts`, from `src/tokens.css`:
 | changed | accent outline, thicker border |
 | added | accent tint and a "new" marker |
 | removed | muted, dashed, struck label |
-| context | plain and muted |
+| context | normal ink, thin neutral border, no fill |
 | external | dashed, no fill |
 
 - Sequence messages that are new or changed sit in an accent-tinted band, with a note that says "new" or "changed".
@@ -91,7 +92,7 @@ const output = await generateExplanationDiagrams(
 );
 // output.overview: { intents: DiagramIntent[], diagrams: ExplanationDiagram[] }   (status 'ready' = shown)
 // output.sections: [{ id: 'slide-N', title, files, intents, diagrams }]
-// output.history:  [{ diagramId, stage: 'generate' | 'fix' | 'repair', mermaidParsed?, svgLintPassed?, withinLimits?,
+// output.history:  [{ diagramId, stage: 'generate' | 'fix' | 'repair' | 'format', mermaidParsed?, svgLintPassed?, withinLimits?,
 //                     issues, review?: { verdict: 'ok' | 'fix' | 'reject', findings, severity: ('wrong' | 'fix')[] } }]
 // output.dropped:  [{ diagramId, reason }]
 // output.plan, output.calls

@@ -87,7 +87,8 @@ export interface DiagramPipelineDeps {
 
 /** One generation, automatic fix or reviewer repair of a diagram, with its checks and the review it got. */
 export interface DiagramAttempt {
-  stage: 'generate' | 'fix' | 'repair';
+  /** `format`: one retry that only corrects an answer that was not valid JSON. */
+  stage: 'generate' | 'fix' | 'repair' | 'format';
   /** Mermaid only: Mermaid's parser accepted it. Unset when it never reached the parser. */
   mermaidParsed?: boolean;
   /** Illustration only: the sanitize, render and layout lint passed. */
@@ -197,12 +198,13 @@ export async function drawDiagram(
     return deps.generate({ content, systemPrompt: system, model: deps.model, effort: deps.effort, thinking: true, isolated: true, signal, ...(images ? { images } : {}) });
   };
   /** The model's answer as a diagram, or the reason it can't be one. */
-  const read = (response: string): { diagram?: ExplanationDiagram; issues: string[] } => {
+  const read = (response: string): { diagram?: ExplanationDiagram; issues: string[]; parseError?: string } => {
     let value: unknown;
     try {
       value = parseModelJson(response);
-    } catch {
-      return { issues: ['The answer was not valid JSON. Return only the JSON object.'] };
+    } catch (error) {
+      const parseError = error instanceof Error ? error.message.slice(0, 300) : 'invalid JSON';
+      return { issues: ['The answer was not valid JSON. Return only the JSON object.'], parseError };
     }
     if (value && typeof value === 'object' && 'omit' in value && typeof value.omit === 'string')
       throw new Dropped(`The model omitted it: ${value.omit.slice(0, 200)}`);
@@ -288,16 +290,32 @@ export async function drawDiagram(
     attempt.issues = [...draft.issues, ...rendered.issues];
     return { diagram, issues: attempt.issues, images: rendered.images, attempt };
   };
+  /**
+   * One model answer, checked. An answer that is not valid JSON gets one format-only retry (stage `format`): the
+   * parse error and the answer itself, asking for the corrected JSON and no other change.
+   */
+  const respond = async (stage: DiagramAttempt['stage'], content: string, images?: GenerationImage[]) => {
+    const raw = await call(content, images);
+    const draft = read(raw);
+    if (!draft.parseError) return check(stage, draft);
+    outcome.attempts.push({ stage, issues: draft.issues });
+    const corrected = read(
+      await call(
+        `<previous_answer>\n${raw.slice(0, 60_000)}\n</previous_answer>\n\nThat answer was not valid JSON (${draft.parseError}). Return only the corrected JSON object, with no other change.`
+      )
+    );
+    return check('format', corrected);
+  };
   const fixNote = (issues: string[]) =>
     `\n\nYour previous answer failed these checks. Fix exactly these problems and keep everything else:\n${issues
       .slice(0, 12)
       .map((issue) => `- ${issue}`)
       .join('\n')}`;
   try {
-    let checked = await check('generate', read(await call(base)));
+    let checked = await respond('generate', base);
     if (checked.issues.length) {
       outcome.fixed = true;
-      checked = await check('fix', read(await call(`${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`)));
+      checked = await respond('fix', `${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`);
       if (checked.issues.length) throw new Dropped(`Failed its checks after one fix: ${checked.issues.slice(0, 3).join('; ')}`);
     }
     const review = async (candidate: typeof checked, previous?: DiagramFinding[]) => {
@@ -344,7 +362,7 @@ export async function drawDiagram(
     const repair = `${base}\n\n${previousBlock(first.diagram)}\n\nA reviewer looked at the rendered diagram. Repair all of these findings and keep what works:\n${first.critique.findings
       .map((finding) => `- [${finding.severity}] ${finding.text}`)
       .join('\n')}`;
-    const repaired = await check('repair', read(await call(repair, checked.images)));
+    const repaired = await respond('repair', repair, checked.images);
     // A repair that does not pass its checks keeps the reviewed candidate, judged by what the review found.
     if (repaired.issues.length || !repaired.diagram) {
       const wrong = wrongOf(first.critique);

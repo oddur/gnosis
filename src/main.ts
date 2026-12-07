@@ -2347,7 +2347,7 @@ handleInteractive('draw-explanation-diagram', async (_event, reviewId: unknown, 
           effort,
           signal: controller.signal,
           renderMermaid: (source, kind, signal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal }),
-          renderSvg: validateSvgIllustrationInBrowser,
+          renderSvg: (illustration, signal) => validateSvgIllustrationInBrowser(illustration, signal, { strictLayout: true }),
         }
       );
     });
@@ -3800,7 +3800,7 @@ async function runBackgroundGeneration(
               stop: diagramGrace.signal,
               concurrency: DIAGRAM_CONCURRENCY,
               renderMermaid: (source, kind, renderSignal) => renderMermaidInBrowser(source, kind, { script: loadMermaidScript, signal: renderSignal }),
-              renderSvg: validateSvgIllustrationInBrowser,
+              renderSvg: (illustration, signal) => validateSvgIllustrationInBrowser(illustration, signal, { strictLayout: true }),
               paused: () => !!workbench.providerPause(provider),
               pauseFrom: (error) => {
                 const pause = providerPause(provider, error, Date.now());

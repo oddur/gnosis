@@ -8,7 +8,7 @@ import { CANONICAL_BAND, outlineFlowchart, type MermaidKind } from './mermaid-di
  * - changed: accent outline, thicker border.
  * - added: accent tint, a "new" marker.
  * - removed: muted, dashed, struck label.
- * - context: plain and muted.
+ * - context: normal ink, a thin neutral border, no fill (it is part of the picture, not disabled).
  * - external: dashed outline, no fill.
  * Status colours (green, red) are never used for added or removed, and every role has a mark besides colour.
  */
@@ -157,7 +157,8 @@ export function roleClassDefs(tokens: DiagramTokens): string {
     `classDef changed fill:${tokens.card},stroke:${tokens.ring},stroke-width:2.5px,color:${tokens.foreground}`,
     `classDef added fill:${tokens.accent},stroke:${tokens.ring},stroke-width:1.5px,color:${tokens.accentForeground}`,
     `classDef removed fill:transparent,stroke:${tokens.mutedForeground},stroke-width:1.25px,stroke-dasharray:5 4,color:${tokens.mutedForeground}`,
-    `classDef context fill:${tokens.secondary},stroke:${tokens.border},stroke-width:1px,color:${tokens.mutedForeground}`,
+    // Context is part of the picture, not disabled: normal ink, a thin neutral border, no fill. Only removed is muted.
+    `classDef context fill:transparent,stroke:${tokens.input},stroke-width:1px,color:${tokens.foreground}`,
     `classDef external fill:transparent,stroke:${tokens.mutedForeground},stroke-width:1px,stroke-dasharray:6 4,color:${tokens.mutedForeground}`,
   ].join('\n');
 }

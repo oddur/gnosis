@@ -292,3 +292,21 @@ void test('illustrations: host-owned attributes are removed, and every frame kee
   assert.ok(empty.issues.some((issue) => /keep every connector in every frame \(0, 1/.test(issue)));
   assert.equal(connectorCount(`<svg><line/><polyline/>${arrow}<path d="M0 0"/></svg>`), 3);
 });
+
+void test('the prompts and the reviewer carry the clarity rules; diagrams get the stricter layout lint', async () => {
+  const { SEQUENCE_DIAGRAM_PROMPT } = await import('../lib/diagram-prompts/sequence');
+  const { ARCHITECTURE_DIAGRAM_PROMPT } = await import('../lib/diagram-prompts/architecture');
+  const { ILLUSTRATION_DIAGRAM_PROMPT } = await import('../lib/diagram-prompts/illustration');
+  const { DIAGRAM_CRITIC_PROMPT } = await import('../lib/illustration-review');
+  const { buildSvgIllustrationDocument } = await import('../lib/svg-illustration-document');
+  for (const directive of ['At most ONE band', 'OUTCOMES AND GUARDS', 'attempts < maxAttempts', 'pass-through participants', 'is "changed", not "new"'])
+    assert.ok(SEQUENCE_DIAGRAM_PROMPT.includes(directive), directive);
+  for (const directive of ['"calls or depends on"', 'looked up by', 'wiring and construction'])
+    assert.ok(ARCHITECTURE_DIAGRAM_PROMPT.includes(directive), directive);
+  assert.ok(ILLUSTRATION_DIAGRAM_PROMPT.includes('"event → state"'));
+  for (const directive of ['Outcomes:', 'Guards:', 'Edges:', 'Change marks:']) assert.ok(DIAGRAM_CRITIC_PROMPT.includes(directive), directive);
+  const strict = buildSvgIllustrationDocument(svgFixture, 'token', 'light', true);
+  assert.match(strict, /"strictLayout":true/);
+  assert.match(strict, /A shape edge crosses the label/);
+  assert.match(buildSvgIllustrationDocument(svgFixture, 'token'), /"strictLayout":false/, 'saved illustrations keep the older checks');
+});

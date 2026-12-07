@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  BAND_COVERAGE_LIMIT,
   CANONICAL_BAND,
   checkMermaid,
   escapeLabelEntities,
@@ -11,7 +12,7 @@ import {
   outlineSequence,
   sanitizeMermaid,
 } from '../lib/mermaid-diagram';
-import { DIAGRAM_TOKENS, looksLikeIdentifier, prepareMermaid } from '../lib/diagram-theme';
+import { DIAGRAM_TOKENS, looksLikeIdentifier, prepareMermaid, roleClassDefs } from '../lib/diagram-theme';
 import { normalizeExplanationDiagram } from '../lib/explanation-diagrams';
 import { renderDiagramMermaid } from '../lib/mermaid';
 
@@ -35,7 +36,7 @@ const SEQ = `sequenceDiagram
     C-->>H: snapshot
   else missing or stale
     rect rgb(255, 0, 0)
-      Note over H,F: new
+      Note over H,F: new — revalidate with the etag
       H->>F: fetch(repoId, etag)
       F-->>H: 304 Not Modified
     end
@@ -114,7 +115,7 @@ void test('limits and label lengths are enforced', () => {
   const unmarked = `flowchart LR\n  A[One] --> B[Two]`;
   assert.ok(lintMermaid(unmarked, 'architecture').issues.some((issue) => /:::changed/.test(issue)));
   assert.ok(lintMermaid(SEQ, 'architecture').issues.some((issue) => /flowchart LR/.test(issue)));
-  const unlabelledBand = SEQ.replace('Note over H,F: new', 'Note over H,F: fetch it');
+  const unlabelledBand = SEQ.replace('Note over H,F: new — revalidate with the etag', 'Note over H,F: fetch it');
   assert.ok(lintMermaid(unlabelledBand, 'sequence').issues.some((issue) => /rect band/.test(issue)));
   const many = `flowchart LR\n${Array.from({ length: 14 }, (_, i) => `  N${i}[Node ${i}]:::changed`).join('\n')}`;
   assert.ok(lintMermaid(many, 'architecture').issues.some((issue) => /Too many nodes/.test(issue)));
@@ -195,7 +196,7 @@ void test('every sequence band starts with its note, and a sequence marks at lea
   const noBand = 'sequenceDiagram\n  A->>B: get()\n  B-->>A: value';
   assert.ok(lintMermaid(noBand, 'sequence').issues.some((issue) => /rect band that starts/.test(issue)));
   const secondUnmarked =
-    'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new\n    A->>B: get()\n  end\n  rect rgb(0,0,0)\n    A->>B: again\n  end';
+    'sequenceDiagram\n  A->>B: start()\n  B-->>A: ok\n  A->>B: next()\n  B-->>A: ok\n  rect rgb(0,0,0)\n    Note over A,B: new — fetch once\n    A->>B: get()\n  end\n  rect rgb(0,0,0)\n    A->>B: again\n  end';
   assert.ok(lintMermaid(secondUnmarked, 'sequence').issues.some((issue) => /Each rect band must start/.test(issue)));
   assert.deepEqual(lintMermaid(SEQ, 'sequence').issues, []);
 });
@@ -223,7 +224,34 @@ void test('labels Mermaid would misread are escaped before parsing: semicolons, 
 void test('a whole new flow has no band and says (new) in its title; a band around everything is refused', () => {
   const plain = 'sequenceDiagram\n  A->>B: get()\n  B-->>A: value';
   assert.deepEqual(lintMermaid(plain, 'sequence', { title: 'Token refresh (new)' }).issues, []);
-  const banded = 'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new\n    A->>B: get()\n    B-->>A: value\n  end';
-  assert.ok(lintMermaid(banded, 'sequence').issues.some((issue) => /Every message is new/.test(issue)));
-  assert.ok(lintMermaid(banded, 'sequence', { title: 'Refresh (new)' }).issues.some((issue) => /remove the band/.test(issue)));
+  const banded = 'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new — fetch once\n    A->>B: get()\n    B-->>A: value\n  end';
+  assert.ok(lintMermaid(banded, 'sequence').issues.some((issue) => /covers 2 of 2 messages/.test(issue)));
+  assert.ok(lintMermaid(banded, 'sequence', { title: 'Refresh (new)' }).issues.some((issue) => /Remove the band/.test(issue)));
+});
+
+void test('one band, around under 80% of the flow, whose note states the point', () => {
+  const flow = (banded: number, total: number, note = 'Note over A,B: new — one shared refresh') => {
+    const plain = Array.from({ length: total - banded }, (_, i) => `  A->>B: step${i}()`);
+    const inBand = Array.from({ length: banded }, (_, i) => `    A->>B: band${i}()`);
+    return ['sequenceDiagram', ...plain, '  rect rgb(0,0,0)', `    ${note}`, ...inBand, '  end'].join('\n');
+  };
+  const issues = (source: string) => lintMermaid(source, 'sequence').issues;
+  assert.deepEqual(issues(flow(3, 6)), []);
+  assert.ok(issues(flow(5, 6)).some((issue) => /covers 5 of 6 messages/.test(issue)), '83% is the whole flow');
+  assert.ok(issues(flow(4, 5)).some((issue) => /covers 4 of 5/.test(issue)), 'exactly 80% is refused');
+  assert.ok(issues(flow(2, 6, 'Note over A,B: new')).some((issue) => /must state the point/.test(issue)), 'a bare "new" says nothing');
+  assert.deepEqual(issues(flow(2, 6, 'Note over A,B: changed: retries twice now')), []);
+  assert.equal(BAND_COVERAGE_LIMIT, 0.8);
+});
+
+void test('context nodes read in normal ink with a thin neutral border; only removed is muted', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    const tokens = DIAGRAM_TOKENS[theme];
+    const defs = roleClassDefs(tokens).split('\n');
+    const context = defs.find((line) => line.startsWith('classDef context')) ?? '';
+    assert.match(context, new RegExp(`fill:transparent,stroke:${tokens.input},stroke-width:1px,color:${tokens.foreground}$`));
+    assert.doesNotMatch(context, new RegExp(tokens.mutedForeground));
+    assert.match(defs.find((line) => line.startsWith('classDef removed')) ?? '', new RegExp(`color:${tokens.mutedForeground}`));
+    assert.match(defs.find((line) => line.startsWith('classDef external')) ?? '', /stroke-dasharray:6 4/);
+  }
 });

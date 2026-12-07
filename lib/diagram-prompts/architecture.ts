@@ -31,7 +31,9 @@ What it shows:
 - "flowchart LR" for a pipeline, "flowchart TB" for a layered stack. Define nodes in reading order, so the layout keeps them in order.
 
 EDGES
+- Every arrow means "calls or depends on", from the caller or importer to the callee or dependency. Never draw passive edges such as "re-exported by" or "looked up by": rewrite "ExporterRegistry -->|looked up by| exportResults" as "exportResults -->|get(format)| ExporterRegistry", and "parts -->|re-exported by| notes.ts" as "notes.ts -->|re-exports| parts".
 - Draw an edge only for a call, import or dependency the code shows. An import is not a call.
+- Leave out wiring and construction edges ("creates", "registers at startup") unless the change is about wiring: the request path must dominate.
 - Dynamic dispatch goes to the interface, registry or map the code looks up, not to the implementations behind it: exportResults --> ExporterRegistry, and the registry does not call each exporter.
 - About 10 edges at most. Leave out edges that repeat what another edge implies.
 - Label only edges whose meaning isn't obvious, with 1–3 words: calls, reads, writes, emits, owns. Use -.-> for asynchronous or indirect effects, --> for direct calls.

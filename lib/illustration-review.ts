@@ -138,6 +138,10 @@ Check, in this order:
 1. Accuracy. Every component, edge, participant, message, value and boundary is supported by the code. Nothing is invented; an import is not a call; dynamic dispatch goes through the interface or registry the code names. Change marks agree with the diff: in an architecture diagram, nodes marked changed, added or removed really are; in a sequence, messages in a "new" or "changed" band really are new or changed.
 2. The question. A reader can answer the intent's question from the picture and predict the takeaway.
 3. Clarity. Labels are readable at the rendered size, use the code's real names, and do not overlap; the reading order is obvious; nothing that does not serve the takeaway crowds it; the limits (a sequence's 7 participants and 14 messages, an architecture's ~10 nodes) hold.
+   - Outcomes: every call whose result matters to the takeaway shows its return or result (a miss returns undefined, a retried send returns 200).
+   - Guards: each guard label states the actual condition, with the code's names ("attempts < maxAttempts", "retryable = status ≥ 500 or 429"), not a value one caller passes.
+   - Edges: in an architecture diagram every arrow means "calls or depends on", from caller to callee; a passive edge ("looked up by", "re-exported by") is a finding.
+   - Change marks: at most one band, its note states the point (not a bare "new"), and it covers only what the PR adds or changes; a modified handler is "changed".
 4. Kind. The kind fits the question: a sequence for order over time, architecture for structure and boundaries, an illustration only for what those two cannot show.
 For an illustration, also apply:
 ${VISUAL_COMPREHENSION_DIRECTIVE}
