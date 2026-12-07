@@ -53,14 +53,14 @@ export function startExplanationDiagrams(options: {
       push(result.skipped, placeId, intent);
       // Not drawn (a usage pause, the grace, an unavailable review): it keeps a Draw button, and Activity says why.
       if (outcome.reason) result.notes.push(`Diagram “${intent.title}” was not drawn: ${outcome.reason}`);
-      builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'skipped', note: 'not drawn' });
+      builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'skipped', note: outcome.reason ?? 'Not drawn.' });
       return;
     }
     push(result.dropped, placeId, intent.id);
     const reason = outcome.reason ?? 'It did not pass its checks.';
     result.notes.push(`Diagram “${intent.title}” was dropped: ${reason}`);
     console.log(`[diagrams] ${reviewId}: dropped ${intent.id}: ${reason}`);
-    builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'dropped', note: 'dropped' });
+    builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'dropped', note: reason });
   };
   // Saved outcomes from an earlier attempt are applied as they are; the rest are drawn.
   const places: DiagramPlace[] = [];
@@ -82,6 +82,8 @@ export function startExplanationDiagrams(options: {
   if (!places.length) return Promise.resolve(result);
   return drawDiagrams(places, {
     ...options.deps,
+    // A diagram kept from an earlier attempt is shown, so the overview needs no high-level rescue.
+    ...(result.ready.size ? { shownBefore: true } : {}),
     onStart: (placeId, intent) => builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'drawing' }),
     onResult: (outcome) => {
       finish(outcome.placeId, outcome.intent, outcome);

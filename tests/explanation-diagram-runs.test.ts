@@ -81,3 +81,29 @@ void test('single-shot sections keep their own diagram fields; written sections 
   assert.deepEqual(overview.overviewDiagramPlan?.intents.map((i) => i.id), ['o']);
   assert.equal(onRequest.diagramPlan?.context, 'code');
 });
+
+void test('Activity gets the reason a diagram was dropped, as a warning, not the word "dropped"', async () => {
+  const activities = createActivityService();
+  activities.start({ id: 'review:d', kind: 'review', title: 'PR', detail: 'Preparing review' }, {});
+  const builds = createExplanationBuilds(activities);
+  const omit = JSON.stringify({ verdict: 'omit', findings: ['The code has no such call.'] });
+  const result = await startExplanationDiagrams({
+    reviewId: 'd',
+    places: [{ placeId: 'slide-1', title: 'One', intents: [intent('map')], context: 'code' }],
+    builds,
+    keyFor: (_place, i) => i.id,
+    deps: {
+      generate: (options) => Promise.resolve(options.systemPrompt === DIAGRAM_CRITIC_PROMPT ? omit : ARCH),
+      model: DEFAULT_CODEX_MODEL,
+      renderMermaid: () => Promise.resolve({ issues: [], images: [image], parsed: true }),
+    },
+  });
+  assert.deepEqual(result.notes, ['Diagram “map” was dropped: The reviewer rejected it: The code has no such call.']);
+  const row = activities.list().find((task) => task.id === 'review:d')?.steps?.find((step) => step.id === 'diagrams');
+  assert.ok(row);
+  assert.equal(row.status, 'warning');
+  assert.deepEqual(row.subtasks?.map((d) => [d.status, d.meta, d.note]), [
+    ['warning', 'dropped', 'The reviewer rejected it: The code has no such call.'],
+  ]);
+  builds.clear('d');
+});

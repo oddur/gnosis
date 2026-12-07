@@ -1,0 +1,50 @@
+{
+  "id": "standby-failover",
+  "change": "A poll loop on another service's API that wakes on a reason",
+  "title": "Let a standby node take over when the leader's lease runs out or an operator asks",
+  "description": "A standby node had no way to become leader on its own. A new StandbyWatcher polls the cluster registry's status API until it has a wake reason: the leader's lease ran out, an operator requested a failover to this node, or the node is shutting down. Then it takes the leader lock, saves its new role and releases the lock. The operator's failover request is only queued and answered at once; the watcher acts on it at its next poll.",
+  "places": [
+    {
+      "place": "overview",
+      "why": "A new watcher, a new request queue and a new registry call: the map shows who polls whom and where a request waits.",
+      "diagrams": [
+        {
+          "kind": "architecture",
+          "mustInclude": ["FailoverController", "FailoverQueue", "StandbyWatcher", "ClusterRegistryClient"],
+          "mustShow": [
+            "FailoverController enqueues into FailoverQueue",
+            "StandbyWatcher polls ClusterRegistryClient and reads FailoverQueue",
+            "StandbyWatcher promotes through LeaderLock and RoleStore"
+          ],
+          "why": "Which component acts on a failover request, and which only records it, is a structure question."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the standby watcher's poll loop and its wake reasons",
+      "files": ["src/failover/standby-watcher.ts", "src/failover/wake-reason.ts"],
+      "why": "A loop over another component's API that ends for one of several reasons, then a lock-guarded promotion.",
+      "diagrams": [
+        {
+          "kind": "sequence",
+          "mustInclude": ["StandbyWatcher", "ClusterRegistryClient", "FailoverQueue", "wakeReason", "LeaderLock"],
+          "mustShow": [
+            "each poll calls fetchStatus on ClusterRegistryClient (its own participant, not a self-call), peeks FailoverQueue, then asks wakeReason",
+            "inside the loop: none sleeps pollMs and polls again; shutdown returns; leader-lost or failover-requested promotes",
+            "promotion acquires the lock, saves the role, then releases the lock, and only then completes the request"
+          ],
+          "why": "The order of the poll, the per-poll wake reasons and the lock steps are what a reviewer must check."
+        }
+      ]
+    },
+    {
+      "place": "topic",
+      "hint": "the failover request and its queue",
+      "files": ["src/failover/failover-controller.ts", "src/failover/failover-queue.ts"],
+      "why": "requestFailover only enqueues and answers accepted; a few lines of code say that faster than a picture.",
+      "diagrams": "none",
+      "alsoAcceptable": ["sequence"]
+    }
+  ]
+}

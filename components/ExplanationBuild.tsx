@@ -59,6 +59,15 @@ function failedCount(meta?: string) {
   );
 }
 
+/** A reason on one line for a row: whitespace folded, cut at a word near 160 characters. The full text is its title. */
+export function oneLine(text: string, max = 160) {
+  const line = text.replace(/\s+/g, ' ').trim();
+  if (line.length <= max) return line;
+  const cut = line.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s.,;:]+$/, '')}…`;
+}
+
 /** Explanation stages as Task Rows; topics carry Read and Retry actions. */
 export function explanationRows(task: ActivityTask, { onRead, onRetry, pending }: ExplanationRowActions): TaskRowModel[] {
   const running = isActiveTask(task);
@@ -72,6 +81,12 @@ export function explanationRows(task: ActivityTask, { onRead, onRetry, pending }
         status: topic.status,
         meta: topic.status === 'failed' ? 'failed' : topic.meta,
         error: topic.error,
+        // Why a diagram was dropped or not drawn: one line, the full reason on hover.
+        footer: topic.note ? (
+          <p className="task-row-note" title={topic.note}>
+            {oneLine(topic.note)}
+          </p>
+        ) : undefined,
         actions:
           topic.status === 'done' && running && onRead && slideId ? (
             <button
@@ -104,9 +119,11 @@ export function explanationRows(task: ActivityTask, { onRead, onRetry, pending }
       meta: failedCount(step.meta),
       error: step.error,
       subtasks,
-      // A finished group folds into one line; its topics stay one click away for Read.
+      // A finished group folds into one line; its topics stay one click away for Read. A warning stays open.
       collapsed: step.status === 'done' && !!subtasks?.length,
-      collapsedLabel: subtasks && `${subtasks.length} ${subtasks.length === 1 ? 'topic' : 'topics'}`,
+      collapsedLabel:
+        subtasks &&
+        `${subtasks.length} ${step.id === 'diagrams' ? 'diagram' : 'topic'}${subtasks.length === 1 ? '' : 's'}`,
     };
   });
 }
