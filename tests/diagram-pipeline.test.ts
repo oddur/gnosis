@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { drawDiagram, drawDiagrams, generateExplanationDiagrams, UNREVIEWED, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
+import { drawDiagram, drawDiagrams, generateExplanationDiagrams, repairRequest, UNREVIEWED, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
 import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique } from '../lib/illustration-review';
-import { normalizeDiagramIntent, type DiagramIntent } from '../lib/explanation-diagrams';
+import { normalizeDiagramIntent, type DiagramIntent, type ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { GenerateOptions } from '../lib/provider';
 import { SEQUENCE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/sequence';
 import { ARCHITECTURE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/architecture';
@@ -353,17 +353,20 @@ void test('the eval hook plans with the injected model, then draws, checks and r
     { title: 'Cache', description: '', hunks: [hunk], hunkIndex: 'hunk-0', plannerContext: 'PR', provider: 'codex', model: DEFAULT_CODEX_MODEL },
     {
       generate: (() => {
-        const answers = [JSON.stringify(plan), JSON.stringify({ overview: intents.overview, sections: [] }), ARCH, ARCH];
+        const answers = [JSON.stringify(plan), JSON.stringify({ overview: intents.overview, sections: [] }), ARCH, ARCH, ARCH];
         return () => Promise.resolve(answers.shift() ?? accept);
       })(),
       renderDiagram: () => Promise.reject(new Error('Parse error on line 2')),
     }
   );
   assert.deepEqual(broken.dropped.map((d) => d.diagramId), ['overview-arch']);
+  // Nothing else was shown, so the overview map got its one high-level fallback; it failed its checks too.
   assert.deepEqual(broken.history.map((h) => [h.stage, h.mermaidParsed]), [
     ['generate', false],
     ['fix', false],
+    ['fallback', false],
   ]);
+  assert.match(broken.dropped[0].reason, /^Failed its checks after one fix: .* A high-level map was not shown: it failed its checks/);
 });
 
 void test('fail closed: a candidate whose final attempt fails a free check is never shown', async () => {
@@ -432,4 +435,301 @@ void test('the eval hook gives a planner reply without the required fields the a
   assert.equal(result.plan.topics.length, 1);
   assert.match(calls[1].content, /missing required fields/);
   assert.equal(calls.length, 3, 'the plan, its one retry, then the intent call');
+});
+
+// ── Rescue: one smaller fallback after a repair that stays wrong (C), and the overview map (D) ─────────────────────
+
+const SMALL_SEQ = JSON.stringify({
+  title: 'Enqueue only (new)',
+  mermaid: 'sequenceDiagram\n  A->>B: enqueue(job)\n  B-->>A: accepted',
+});
+const findings = (...items: ['wrong' | 'fix', string][]) =>
+  JSON.stringify({ verdict: 'repair', findings: items.map(([severity, text]) => ({ severity, text })) });
+const ORDER = 'The reply is drawn after the store step, but enqueue returns at once; draw the reply right after enqueue and the store as a later step.';
+
+void test('a diagram still wrong after its repair gets one smaller fallback, shown when it passes', async () => {
+  const run = stub([SEQ, SEQ, SMALL_SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER]), accept]);
+  const outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.fallback, true);
+  assert.equal(outcome.reason, undefined);
+  assert.match(outcome.diagram?.mermaid ?? '', /enqueue\(job\)/, 'the fallback is what is shown');
+  assert.deepEqual(outcome.attempts.map((a) => [a.stage, a.review?.verdict, a.shown ?? false]), [
+    ['generate', 'fix', false],
+    ['repair', 'fix', false],
+    ['fallback', 'ok', true],
+  ]);
+  // The repair quotes an order finding verbatim as a restructuring instruction.
+  assert.match(run.calls[2].content, /order of events/i);
+  assert.ok(run.calls[2].content.includes(`\n> ${ORDER}`), 'the order finding is quoted verbatim');
+  // The fallback asks for a smaller diagram without the disputed part, from the repaired one.
+  const fallback = run.calls[4];
+  assert.equal(fallback.systemPrompt, SEQUENCE_DIAGRAM_PROMPT);
+  assert.match(fallback.content, /<previous_diagram>[\s\S]*SMALLER/);
+  assert.ok(fallback.content.includes(`- ${ORDER}`));
+  assert.doesNotMatch(fallback.content, /HIGH-LEVEL/, 'a section diagram is not turned into a map');
+  // A fresh review of the fallback, not a re-check of the repair's findings.
+  assert.doesNotMatch(run.calls[5].content, /previous_findings/);
+  assert.equal(outcome.calls, 6);
+});
+
+void test('a fallback that fails its checks or its review is dropped, and there is never a second one', async () => {
+  // The review finds it still wrong: dropped, with the first reason and why the fallback failed.
+  let run = stub([SEQ, SEQ, SMALL_SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER]), findings(['wrong', 'It invents a call.'])]);
+  let outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.diagram, undefined);
+  assert.match(outcome.reason ?? '', /^Still wrong after one repair: /);
+  assert.ok(outcome.reason?.includes(ORDER), 'the first reason is kept');
+  assert.match(outcome.reason ?? '', /fallback[\s\S]*It invents a call\./);
+  assert.equal(outcome.calls, 6, 'one fallback and one review, then stop');
+  assert.equal(outcome.attempts.filter((a) => a.stage === 'fallback').length, 1);
+  // It fails a free check: no fix and no review for it.
+  run = stub([SEQ, SEQ, SMALL_SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER])]);
+  let renders = 0;
+  outcome = await drawDiagram(
+    place([]),
+    intent('s', 'sequence'),
+    deps(run.generate, {
+      renderMermaid: () => Promise.resolve(++renders === 3 ? { issues: ['Parse error on line 2'], images: [] } : { issues: [], images: [image] }),
+    })
+  );
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /A smaller fallback was not shown: it failed its checks: .*Parse error/);
+  assert.equal(outcome.calls, 5);
+  // The reviewer rejects it outright.
+  run = stub([SEQ, SEQ, SMALL_SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER]), omit]);
+  outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /was not shown: the reviewer rejected it/);
+  // A repair that failed its checks, on a diagram that was wrong, also gets the fallback (from the reviewed diagram).
+  run = stub([SEQ, 'not json', 'still not json', SMALL_SEQ], [findings(['wrong', ORDER]), accept]);
+  outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'repair', 'format', 'fallback']);
+  // Worst case: the fallback adds one drawing, one format retry, one review and one review-format retry.
+  run = stub([SEQ, SEQ, 'not json', 'still not json'], [findings(['wrong', ORDER]), findings(['wrong', ORDER])]);
+  outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.calls, 6);
+  run = stub([SEQ, SEQ, SMALL_SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER]), 'nope', 'nope']);
+  outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped', 'an unavailable review of the fallback keeps the drop, not a skip');
+  assert.match(outcome.reason ?? '', /its review was unavailable/);
+  assert.equal(outcome.calls, 7);
+});
+
+void test('no fallback at a usage pause; a pause during it skips the diagram; the grace keeps it dropped', async () => {
+  let run = stub([SEQ, SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER])]);
+  let outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate, { paused: () => true }));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.fallback, undefined);
+  assert.match(outcome.reason ?? '', /^Still wrong after one repair: /);
+  assert.doesNotMatch(outcome.reason ?? '', /fallback/);
+  assert.equal(outcome.calls, 4);
+  // A usage limit hit by the fallback call is a pause: the diagram is skipped, so it stays drawable.
+  let paused = false;
+  run = stub([SEQ, SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER])]);
+  const limited = (options: GenerateOptions) =>
+    options.content.includes('SMALLER') ? Promise.reject(new Error('You hit your usage limit')) : run.generate(options);
+  const [result] = await drawDiagrams([place([intent('s', 'sequence')])], {
+    ...deps(limited),
+    paused: () => paused,
+    pauseFrom: (error) => (paused = /usage limit/.test(String(error))),
+  });
+  assert.equal(result.status, 'skipped');
+  // The grace ran out during the fallback: still dropped for its first reason, not lost.
+  const stop = new AbortController();
+  run = stub([SEQ, SEQ], [findings(['wrong', ORDER]), findings(['wrong', ORDER])]);
+  const late = (options: GenerateOptions) => {
+    if (options.content.includes('SMALLER')) {
+      stop.abort();
+      options.signal?.throwIfAborted();
+    }
+    return run.generate(options);
+  };
+  outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(late, { stop: stop.signal }));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /^Still wrong after one repair: .* was not shown: the time for diagrams ran out/);
+});
+
+void test('clarity findings never drop a diagram: a self-call, a missing participant, a misplaced loop note', async () => {
+  // As the reviewer now grades them (lib/illustration-review.ts): all "fix", so the repaired diagram is shown.
+  const clarity = findings(
+    ['fix', 'The read through Scheduler.status() is drawn as a self-call on Worker; add Scheduler as a participant.'],
+    ['fix', 'The loop note after the loop does not say which wake reason ends each poll.']
+  );
+  let run = stub([SEQ, SEQ], [clarity, findings(['fix', 'Scheduler is still drawn as a self-call.'])]);
+  let outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.fallback, undefined);
+  assert.equal(outcome.calls, 4);
+  assert.deepEqual(outcome.attempts.map((a) => [a.stage, a.shown ?? false]), [
+    ['generate', false],
+    ['repair', true],
+  ]);
+  // The repair carries no order instruction for clarity findings.
+  assert.doesNotMatch(run.calls[2].content, /order of events/i);
+  // The critic's definitions: "wrong" only for what the code contradicts; the rest is "fix".
+  const severity = (name: string) => DIAGRAM_CRITIC_PROMPT.split('\n').find((line) => line.startsWith(`- "${name}":`)) ?? '';
+  assert.match(severity('wrong'), /contradicts/);
+  assert.match(severity('fix'), /self-call/);
+  assert.match(severity('fix'), /missing participant/);
+  // An omission that makes the picture false (a part looks unreachable) is "wrong"; plain incompleteness is "fix".
+  assert.match(severity('wrong'), /omission/);
+  assert.match(severity('wrong'), /unreachable/);
+  // So a reviewed diagram missing an edge the question depends on is not shown when its repair fails its checks.
+  const missing = findings(['wrong', 'InvoiceBuilder looks unreachable: the edge from ClosePeriodJob (build) is missing.']);
+  run = stub([ARCH, 'not json', 'still not json', 'not json', 'still not json'], [missing]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.equal(outcome.diagram, undefined);
+  assert.ok(outcome.attempts.every((a) => !a.shown), 'the reviewed diagram without the edge is never shown');
+  assert.match(outcome.reason ?? '', /unreachable/);
+  // A repair whose answer fails its checks keeps a fix-only reviewed diagram, with no fallback.
+  run = stub([SEQ, 'not json', 'still not json'], [clarity]);
+  outcome = await drawDiagram(place([]), intent('s', 'sequence'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.fallback, undefined);
+});
+
+void test('when nothing else is shown, a dropped overview map gets one high-level map; otherwise it stays dropped', async () => {
+  const wide = 'Too wide to read beside the code (1900px).';
+  const overview = intent('overview-arch');
+  const section = intent('t1-seq', 'sequence');
+  const MAP = JSON.stringify({ title: 'Map', mermaid: 'flowchart TB\n  W[worker module]:::changed --> S[scheduler module]:::context' });
+  /** The overview's full map is too wide twice; the section gets `sectionReview`; the high-level map renders. */
+  const scenario = (sectionReview: string) => {
+    const calls: GenerateOptions[] = [];
+    const generate = (options: GenerateOptions) => {
+      calls.push(options);
+      if (options.systemPrompt === DIAGRAM_CRITIC_PROMPT)
+        return Promise.resolve(options.content.includes('"kind":"sequence"') ? sectionReview : accept);
+      if (options.content.includes('HIGH-LEVEL')) return Promise.resolve(MAP);
+      return Promise.resolve(options.systemPrompt === SEQUENCE_DIAGRAM_PROMPT ? SEQ : ARCH);
+    };
+    const renderMermaid = (source: string) =>
+      Promise.resolve(source.startsWith('flowchart LR') ? { issues: [wide], images: [] } : { issues: [], images: [image] });
+    return { calls, deps: deps(generate, { renderMermaid, concurrency: 2 }) };
+  };
+  let s = scenario(omit);
+  const streamed: string[] = [];
+  const started: string[] = [];
+  let outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
+    ...s.deps,
+    onStart: (_placeId, i) => started.push(i.id),
+    onResult: (result) => streamed.push(`${result.intent.id}:${result.status}`),
+  });
+  assert.deepEqual(outcomes.map((o) => o.status), ['ready', 'dropped']);
+  // The drop is reported at once (so it is saved); the rescue starts it again and its result replaces the drop.
+  assert.deepEqual(streamed.filter((line) => line.startsWith('overview-arch')), ['overview-arch:dropped', 'overview-arch:ready']);
+  assert.equal(streamed.at(-1), 'overview-arch:ready');
+  assert.equal(started.filter((id) => id === 'overview-arch').length, 2);
+  assert.equal(outcomes[0].fallback, true);
+  assert.equal(outcomes[0].failedChecks, undefined, 'a shown map is not marked as failed');
+  assert.equal(outcomes[0].held, undefined);
+  assert.match(outcomes[0].diagram?.mermaid ?? '', /^flowchart TB/);
+  assert.deepEqual(outcomes[0].attempts.map((a) => [a.stage, a.shown ?? false]), [
+    ['generate', false],
+    ['fix', false],
+    ['fallback', true],
+  ]);
+  const ask = s.calls.find((c) => c.content.includes('HIGH-LEVEL'));
+  assert.match(ask?.content ?? '', /HIGH-LEVEL/);
+  assert.match(ask?.content ?? '', /not functions/);
+  assert.match(ask?.content ?? '', /4 to 6 nodes/);
+  assert.ok(ask?.content.includes(wide), 'the map is told why the full one failed');
+  assert.equal(outcomes[0].calls, 4, 'two drawings, the map and its review');
+
+  // A section diagram was shown: the overview stays dropped, with no extra call.
+  s = scenario(accept);
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], s.deps);
+  assert.deepEqual(outcomes.map((o) => o.status), ['dropped', 'ready']);
+  assert.equal(outcomes[0].calls, 2);
+  assert.equal(s.calls.filter((c) => c.content.includes('HIGH-LEVEL')).length, 0);
+  // So does one kept from an earlier attempt.
+  s = scenario(omit);
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], { ...s.deps, shownBefore: true });
+  assert.equal(outcomes[0].status, 'dropped');
+  assert.equal(outcomes[0].calls, 2);
+  // A section architecture diagram is never turned into a map.
+  s = scenario(omit);
+  outcomes = await drawDiagrams([place([intent('t1-arch')])], s.deps);
+  assert.equal(outcomes[0].status, 'dropped');
+  assert.equal(s.calls.length, 2);
+  // Only a drop from failed checks or rendering is rescued: a reviewer's omit is not.
+  const omitted = stub([ARCH, SEQ], [omit, omit]);
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], deps(omitted.generate, { concurrency: 1 }));
+  assert.deepEqual(outcomes.map((o) => o.status), ['dropped', 'dropped']);
+  assert.equal(outcomes[0].failedChecks, undefined);
+  assert.equal(omitted.calls.length, 4, 'no high-level map after an omit');
+  // A usage pause during the rescue leaves the map not drawn, so it keeps a Draw button.
+  s = scenario(omit);
+  let paused = false;
+  const pausing = (options: GenerateOptions) =>
+    options.content.includes('HIGH-LEVEL') ? Promise.reject(new Error('You hit your usage limit')) : s.deps.generate(options);
+  const last: string[] = [];
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
+    ...s.deps,
+    generate: pausing,
+    paused: () => paused,
+    pauseFrom: (error) => (paused = /usage limit/.test(String(error))),
+    onResult: (result) => last.push(`${result.intent.id}:${result.status}`),
+  });
+  assert.equal(outcomes[0].status, 'skipped');
+  assert.match(outcomes[0].reason ?? '', /usage limit/);
+  assert.equal(last.at(-1), 'overview-arch:skipped');
+  assert.equal(outcomes[0].calls, 2, 'the drawings it used are kept');
+  assert.equal(outcomes[0].attempts.length, 2);
+  // Paused after the drop but before the rescue starts: not drawn, reported, its calls and attempts kept.
+  s = scenario(omit);
+  const held: (string | boolean | undefined)[][] = [];
+  let sectionDone = false;
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
+    ...s.deps,
+    concurrency: 1,
+    paused: () => sectionDone,
+    onResult: (result) => {
+      held.push([result.intent.id, result.status, result.held]);
+      if (result.intent.id === 't1-seq') sectionDone = true;
+    },
+  });
+  assert.deepEqual(held, [
+    ['overview-arch', 'dropped', true],
+    ['t1-seq', 'dropped', undefined],
+    ['overview-arch', 'skipped', undefined],
+  ]);
+  assert.equal(outcomes[0].reason, 'The provider is paused at its usage limit.');
+  assert.equal(outcomes[0].calls, 2);
+  assert.deepEqual(outcomes[0].attempts.map((a) => a.stage), ['generate', 'fix']);
+  assert.equal(outcomes[0].failedChecks, undefined);
+  assert.equal(s.calls.filter((c) => c.content.includes('HIGH-LEVEL')).length, 0);
+  // Something else was shown: the held drop is settled as it was, once.
+  s = scenario(accept);
+  const settled: string[] = [];
+  outcomes = await drawDiagrams([place([overview], { placeId: 'overview' }), place([section])], {
+    ...s.deps,
+    onResult: (result) => settled.push(`${result.intent.id}:${result.status}:${result.held ?? false}`),
+  });
+  assert.deepEqual(settled.filter((line) => line.startsWith('overview-arch')), ['overview-arch:dropped:true', 'overview-arch:dropped:false']);
+});
+
+void test('only a sequence repair quotes order findings, and only for findings about the order of events', () => {
+  const diagram = { id: 'd', kind: 'sequence', title: 'T', status: 'ready', mermaid: 'sequenceDiagram\n  A->>B: x' } as ExplanationDiagram;
+  const order = { severity: 'wrong' as const, text: 'The store step is drawn after the reply, but the code stores first.' };
+  assert.match(repairRequest('base', diagram, [order], 'sequence'), /order of events/i);
+  assert.doesNotMatch(repairRequest('base', diagram, [order], 'architecture'), /order of events/i, 'not for architecture');
+  // Common words alone are not an order finding.
+  const plain = { severity: 'wrong' as const, text: 'The reply label names the wrong value; it returns the count before tax.' };
+  assert.doesNotMatch(repairRequest('base', diagram, [plain], 'sequence'), /order of events/i);
+  assert.doesNotMatch(repairRequest('base', diagram, [{ ...order, severity: 'fix' }], 'sequence'), /order of events/i, 'not for a fix');
+  for (const text of [
+    'The release is called before the save, but the code saves first.',
+    'The ack is returned after the write; the code returns it first.',
+    'The event is emitted before the row is stored.',
+    'The row is written after the reply in the diagram.',
+    'The callback fires before the timer is set.',
+    'The store occurs after the release here.',
+  ])
+    assert.match(repairRequest('base', diagram, [{ severity: 'wrong', text }], 'sequence'), /order of events/i, text);
 });

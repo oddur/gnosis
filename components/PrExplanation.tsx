@@ -265,7 +265,7 @@ export function PrExplanation({
   const finishedDiagrams = currentTask
     ? (taskSteps(currentTask)
         .find((step) => step.id === 'diagrams')
-        ?.subtasks?.filter((diagram) => diagram.status === 'done' || diagram.status === 'cancelled').length ?? 0)
+        ?.subtasks?.filter((diagram) => diagram.status === 'done' || diagram.status === 'warning' || diagram.status === 'cancelled').length ?? 0)
     : 0;
   useEffect(() => {
     if (!reading || !generatingId) return;
