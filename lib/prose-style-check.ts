@@ -19,7 +19,7 @@ export interface BulletOnlySection {
   heading?: string;
   items: number;
   /**
-   * The section's items are a real list: a numbered list, or two or more one-sentence items where none continues
+   * The section's items are a real list: a single item, a numbered list, or one-sentence items where none continues
    * the one before it with a reasoning connector ("So…", "Then…", "As a result…"). Otherwise it is reasoning split into bullets.
    */
   listLike: boolean;
@@ -42,12 +42,15 @@ export interface ProseStyleReport {
 
 const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*#*\s*$/;
 const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
-const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
+const LIST_ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
 const ORDERED = /^\d/;
 const TABLE = /^\s*\|/;
 const QUOTE = /^\s*>\s?/;
 /** A list item that leans on the one before it: reasoning, not a list. */
-const CONTINUES = /^(?:so|then|therefore|as a result|because of this|this means)\b/i;
+const CONTINUES = /^(?:so|then|therefore|thus|hence|as a result|because of this|this means|which means)\b/i;
+/** "May" as the month: before a day or year, or after in, of, until, since or by. */
+const MONTH_AFTER = /^\s+\d{1,4}\b/;
+const MONTH_BEFORE = /\b(?:in|of|until|since|by)\s+$/i;
 const MODALS = new RegExp(`\\b(${BANNED_MODALS.join('|')})(?:n['’]t)?\\b`, 'gi');
 const LATIN = /(?<![\w/.])(e\.g\.?|i\.e\.?|etc\b\.?)(?![\w/])/gi;
 
@@ -87,19 +90,25 @@ interface Section {
 }
 
 export function checkProseStyle(markdown: string): ProseStyleReport {
-  // Blockquote prefixes go first, so a fence inside a quote is found too.
-  const lines = markdown
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => {
-      let out = line;
-      while (QUOTE.test(out)) out = out.replace(QUOTE, '');
-      return out;
-    });
-  /** Fenced lines, with whether the fence sits inside a list item (indented under it). */
-  const inFence = new Map<number, boolean>();
-  for (const fence of findFences(lines))
-    for (let i = fence.start; i <= Math.min(fence.end, lines.length - 1); i++) inFence.set(i, fence.indent.length >= 2);
+  const raw = markdown.replace(/\r\n?/g, '\n').split('\n');
+  /** Fenced lines, with the indent of their fence's opener. */
+  const inFence = new Map<number, number>();
+  const mark = (fences: ReturnType<typeof findFences>, total: number) => {
+    for (const fence of fences)
+      for (let i = fence.start; i <= Math.min(fence.end, total - 1); i++) inFence.set(i, fence.indent.length);
+  };
+  // One quote level at a time: find the fences, then strip one `>` only outside them, and repeat. A fence's content
+  // is blanked for the next pass, so a quoted fence inside a fence never opens one.
+  let lines = raw;
+  for (;;) {
+    mark(
+      findFences(lines).filter((fence) => !inFence.has(fence.start)),
+      lines.length
+    );
+    const quoted = lines.some((line, index) => !inFence.has(index) && QUOTE.test(line));
+    lines = lines.map((line, index) => (inFence.has(index) ? '' : line.replace(QUOTE, '')));
+    if (!quoted) break;
+  }
 
   const units: Unit[] = [];
   const sections: Section[] = [{ proseLines: 0, bulletLines: 0, items: [] }];
@@ -107,6 +116,8 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
   let open: Unit | undefined;
   /** The open unit is a list item, and the list has not ended. */
   let inList = false;
+  /** The column where the open item's content starts: a fence indented this far belongs to the item. */
+  let itemColumn = 0;
   let afterBlank = false;
   const close = () => {
     if (open) units.push(open);
@@ -114,10 +125,10 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
   };
 
   lines.forEach((line, index) => {
-    const fenced = inFence.get(index);
-    if (fenced !== undefined) {
+    const fenceIndent = inFence.get(index);
+    if (fenceIndent !== undefined) {
       // A fence inside a list item keeps the item open: text indented after it still continues the item.
-      if (!(fenced && inList && open?.kind === 'item')) {
+      if (!(inList && open?.kind === 'item' && fenceIndent >= itemColumn)) {
         close();
         inList = false;
       }
@@ -151,8 +162,9 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
       if (item) {
         close();
         inList = true;
-        open = { text: item[3], kind: 'item' };
-        section.items.push({ text: item[3], ordered: ORDERED.test(item[2]) });
+        itemColumn = item[1].length + item[2].length + item[3].length;
+        open = { text: item[4], kind: 'item' };
+        section.items.push({ text: item[4], ordered: ORDERED.test(item[2]) });
         section.proseLines++;
         section.bulletLines++;
       } else if (inList && open?.kind === 'item' && (!afterBlank || /^\s{2,}/.test(line))) {
@@ -195,11 +207,17 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
     if (part.bulletLines === part.proseLines) {
       const items = part.items;
       const listLike =
+        items.length === 1 ||
         items.every((item) => item.ordered) ||
-        (items.length >= 2 &&
-          items.every(
-            (item) => splitSentences(item.text).length <= 1 && !CONTINUES.test(plainProse(item.text).trim())
-          ));
+        items.every(
+          (item) =>
+            splitSentences(item.text).length <= 1 &&
+            !CONTINUES.test(
+              plainProse(item.text)
+                .trim()
+                .replace(/^[*_]+/, '')
+            )
+        );
       report.bulletOnlySections.push({
         ...(part.heading !== undefined ? { heading: part.heading } : {}),
         items: items.length,
@@ -212,10 +230,12 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
   for (const unit of units) {
     const plain = plainProse(unit.text);
     for (const sentence of splitSentences(plain)) {
-      const start = sentence.search(/\p{L}/u);
       for (const match of sentence.matchAll(MODALS)) {
-        // "May" as the month: capitalised inside a sentence, or followed by a number.
-        if (match[0] === 'May' && (match.index !== start || /^\s+\d/.test(sentence.slice(match.index + 3)))) continue;
+        if (
+          match[0] === 'May' &&
+          (MONTH_AFTER.test(sentence.slice(match.index + 3)) || MONTH_BEFORE.test(sentence.slice(0, match.index)))
+        )
+          continue;
         report.bannedModals.push({ word: match[0].toLowerCase(), text: unit.text });
       }
     }

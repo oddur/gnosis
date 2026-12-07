@@ -7,7 +7,7 @@
  * `lib/prose-style-check.ts` measures the same rules on finished text, with no model.
  */
 
-export const PROSE_FORM_RULES = `FORM
+export const PROSE_FORM_RULES = `FORM — all prose fields (narratives, details, summary)
 - Write short, connected paragraphs. Each paragraph carries one idea from cause to consequence. Link the steps with words such as "because", "so", "then" and "as a result".
 - Use a bullet list only for parallel items: ordered steps, a set of files, independent options or risks, or three or more things of the same kind. Never split one line of reasoning into bullets.
 - Use a table only for a real mapping or comparison.

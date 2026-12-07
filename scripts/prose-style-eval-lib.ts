@@ -58,7 +58,7 @@ export function proseStyleBar(totals: ProseStyleTotals): { pass: boolean; misses
   const bar = PROSE_STYLE_BAR;
   const misses = [
     totals.bulletShare >= bar.maxBulletShare &&
-      `bullet share ${percent(totals.bulletShare)} > ${percent(bar.maxBulletShare)}`,
+      `bullet share ${percent(totals.bulletShare)} ≥ ${percent(bar.maxBulletShare)}`,
     totals.splitReasoning > bar.maxSplitReasoning && `${totals.splitReasoning} all-bullet sections that are not a list`,
     totals.bannedModals > bar.maxBannedModals && `${totals.bannedModals} banned modals`,
     totals.semicolons > bar.maxSemicolons && `${totals.semicolons} semicolons`,

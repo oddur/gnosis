@@ -56,9 +56,7 @@ void test('the Simple English rules cover the sentence, verb, word and punctuati
 void test('writers get both blocks; the passes that edit finished text get only the sentence rules', async () => {
   assert.ok(REVIEW_PROSE_DIRECTIVE.includes(PROSE_STYLE_RULES));
   assert.ok(!REVIEW_PROSE_DIRECTIVE.includes(PROSE_FORM_RULES), 'the shared writing style has no form block');
-  assert.ok(
-    REVIEW_OVERVIEW_DIRECTIVE.includes(REVIEW_PROSE_DIRECTIVE) && REVIEW_OVERVIEW_DIRECTIVE.includes(PROSE_FORM_RULES)
-  );
+  assert.ok(REVIEW_OVERVIEW_DIRECTIVE.includes(REVIEW_PROSE_DIRECTIVE));
   assert.ok(PLANNER_SYSTEM.includes(PROSE_FORM_RULES));
   assert.ok(!GROUNDING_REWRITE_DIRECTIVE.includes(PROSE_FORM_RULES), 'grounding rewrites keep unchanged text as it is');
   const calls: GenerateOptions[] = [];
@@ -72,6 +70,8 @@ void test('writers get both blocks; the passes that edit finished text get only 
     },
   });
   assert.ok(!calls[0].systemPrompt.includes(PROSE_FORM_RULES), 'refinement keeps unchanged text as it is');
+  for (const prompt of [GROUNDING_REWRITE_DIRECTIVE, calls[0].systemPrompt])
+    assert.match(prompt, /style rules only to sentences you change or add/);
   for (const text of [
     REVIEW_PROSE_DIRECTIVE,
     SLIDE_NARRATIVE_DIRECTIVE,
@@ -164,6 +164,13 @@ void test('writers, the whole-review writer, their retries and the overview pass
   }
   for (const retry of [calls[1], calls[3]]) assert.match(retry.content, /paragraphs/, 'the retry suffix');
   assert.match(calls[2].content, /paragraphs/, 'the whole-review user suffix');
+  const whole = calls[2].systemPrompt;
+  assert.ok(
+    whole.indexOf(PROSE_FORM_RULES) > whole.indexOf(SLIDE_NARRATIVE_DIRECTIVE),
+    'the form block sits with the slide part'
+  );
+  assert.equal(whole.split(PROSE_FORM_RULES).length, 2, 'once');
+  assert.match(PROSE_FORM_RULES, /^FORM — all prose fields/);
 });
 
 void test('illustrative values are marked with "for example", and the grounding check still accepts it and "e.g."', () => {
@@ -243,7 +250,24 @@ void test('the checker finds sections that are only bullets, and tells a real li
     '- The cache keeps entries.\n- This makes reads fast.\n- Then the writer clears them.'
   );
   assert.deepEqual(leaning.bulletOnlySections, [{ items: 3, listLike: false }], 'an item that continues with "Then"');
-  for (const connector of ['So', 'Therefore', 'As a result', 'Because of this', 'This means'])
+  assert.deepEqual(checkProseStyle('- One point only. It has two sentences.').bulletOnlySections, [
+    { items: 1, listLike: true },
+  ]);
+  assert.equal(
+    checkProseStyle('- A cache keeps entries.\n- **So** reads are fast.').bulletOnlySections[0].listLike,
+    false,
+    'emphasis'
+  );
+  for (const connector of [
+    'So',
+    'Therefore',
+    'Thus',
+    'Hence',
+    'Which means',
+    'As a result',
+    'Because of this',
+    'This means',
+  ])
     assert.equal(
       checkProseStyle(`- The cache keeps entries.\n- ${connector} reads are fast.`).bulletOnlySections[0].listLike,
       false,
@@ -356,12 +380,18 @@ void test('a fence inside a blockquote is code too', () => {
 });
 
 void test('the month May, hex entities and an unpaired backtick read as they should', () => {
-  const month = checkProseStyle('The release ships in May. May 5 is the date. It may slip.');
+  const month = checkProseStyle('The release ships in May. May 5 is the date. It changed by May 2024. It may slip.');
   assert.deepEqual(
     month.bannedModals.map((item) => item.word),
     ['may']
   );
   assert.equal(checkProseStyle('May the writer retry?').bannedModals.length, 1, 'a modal at the start of a sentence');
+  assert.equal(
+    checkProseStyle('The writer retries. Then it May fail.').bannedModals.length,
+    1,
+    'a capital May mid-sentence'
+  );
+  assert.equal(checkProseStyle('## Retries May fail\n\nText.').bannedModals.length, 1, 'headings too');
   assert.deepEqual(checkProseStyle('A hex entity &#x3B; and &#59; stay quiet.').semicolons, []);
   assert.equal(
     checkProseStyle('A stray ` backtick; no closer.').semicolons.length,
@@ -374,4 +404,20 @@ void test('a bullet share of exactly 40% misses the bar', () => {
   const totals = proseStyleTotals([checkProseStyle('One.\n\nTwo.\n\nThree.\n\n- `a.ts`\n- `b.ts`')]);
   assert.equal(totals.bulletShare, 0.4);
   assert.equal(proseStyleBar(totals).pass, false);
+});
+
+void test('a quoted fence inside a quoted fence stays code, and a fence joins the item it is indented under', () => {
+  const nested = checkProseStyle('> ```md\n> > ```\n> > a; b; should\n> > ```\n> ```\n> Text.');
+  assert.deepEqual([nested.semicolons, nested.bannedModals, nested.proseLines], [[], [], 1]);
+  const raw = checkProseStyle('```\n> ```\n> a; b\n```\nText.');
+  assert.deepEqual([raw.semicolons, raw.proseLines], [[], 1], 'a quote inside a raw fence is code');
+  const deep = checkProseStyle('10. An item\n\n    ```\n    code\n    ```\n\n    Its continuation.');
+  assert.equal(deep.bulletLines, 2, 'the fence sits at the content column of "10. "');
+  const shallow = checkProseStyle('10. An item\n  ```\n  code\n  ```\n    Not a continuation.');
+  assert.equal(shallow.bulletLines, 1, 'a fence left of the content column ends the item');
+});
+
+void test('the miss message matches the bar condition', () => {
+  const totals = proseStyleTotals([checkProseStyle('One.\n\nTwo.\n\nThree.\n\n- `a.ts`\n- `b.ts`')]);
+  assert.match(proseStyleBar(totals).misses[0], /40% ≥ 40%/);
 });
