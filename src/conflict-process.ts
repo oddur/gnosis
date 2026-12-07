@@ -18,8 +18,14 @@ export function runConflictProcess(
     signal?: AbortSignal;
     timeout?: number;
     maxBytes?: number;
+    /**
+     * Reads stdout as records ending in `separator` and stops the process after `count` of them, resolving with
+     * those records and `stopped: true`. Past `maxBytes` it stops too, resolving with `overflow: true` instead of
+     * failing. For listings a caller caps (research's git grep and ls-tree).
+     */
+    records?: { separator: number; count: number };
   } = {}
-): Promise<{ code: number; stdout: Buffer; stderr: string }> {
+): Promise<{ code: number; stdout: Buffer; stderr: string; stopped?: boolean; overflow?: boolean }> {
   return new Promise((resolve, reject) => {
     options.signal?.throwIfAborted();
     const grouped = process.platform !== 'win32';
@@ -36,10 +42,13 @@ export function runConflictProcess(
       err: Buffer[] = [];
     let size = 0,
       failure: Error | undefined,
+      early: 'stopped' | 'overflow' | undefined,
+      records = 0,
       forceTimer: ReturnType<typeof setTimeout> | undefined;
-    const stop = (reason: Error) => {
-      if (failure) return;
-      failure = reason;
+    const stop = (reason: Error | 'stopped' | 'overflow') => {
+      if (failure || early) return;
+      if (reason instanceof Error) failure = reason;
+      else early = reason;
       if (grouped && child.pid) {
         const pid = child.pid;
         try {
@@ -70,7 +79,30 @@ export function runConflictProcess(
       clearTimeout(forceTimer);
       options.signal?.removeEventListener('abort', abort);
     };
+    const collectRecords = (data: Buffer, wanted: { separator: number; count: number }) => {
+      if (early) return;
+      const limit = options.maxBytes ?? 32 * 1024 * 1024;
+      for (let at = data.indexOf(wanted.separator); at >= 0; at = data.indexOf(wanted.separator, at + 1)) {
+        if (++records >= wanted.count) {
+          // The records wanted must themselves fit.
+          if (size + at + 1 > limit) {
+            stop('overflow');
+            return;
+          }
+          out.push(data.subarray(0, at + 1));
+          stop('stopped');
+          return;
+        }
+      }
+      size += data.length;
+      if (size > limit) stop('overflow');
+      else out.push(data);
+    };
     const collect = (list: Buffer[], data: Buffer) => {
+      if (list === out && options.records) {
+        collectRecords(data, options.records);
+        return;
+      }
       size += data.length;
       if (size > (options.maxBytes ?? 32 * 1024 * 1024))
         stop(new Error('This conflict is too large to resolve in Gnosis.'));
@@ -88,7 +120,13 @@ export function runConflictProcess(
     child.on('close', (code) => {
       cleanup();
       if (failure) reject(failure);
-      else resolve({ code: code ?? 128, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString('utf8') });
+      else
+        resolve({
+          code: early ? 0 : (code ?? 128),
+          stdout: Buffer.concat(out),
+          stderr: Buffer.concat(err).toString('utf8'),
+          ...(early ? { [early]: true } : {}),
+        });
     });
     child.stdin.end(options.input);
   });

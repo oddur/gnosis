@@ -111,6 +111,7 @@ export async function runStoreGit(
     allowFile?: boolean;
     timeout?: number;
     maxBytes?: number;
+    records?: { separator: number; count: number };
   } = {}
 ) {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
@@ -144,7 +145,15 @@ export async function runStoreGit(
       `protocol.file.allow=${options.allowFile ? 'always' : 'never'}`,
       ...args,
     ],
-    { cwd, env, input: options.input, signal, timeout: options.timeout ?? 180_000, maxBytes: options.maxBytes }
+    {
+      cwd,
+      env,
+      input: options.input,
+      signal,
+      timeout: options.timeout ?? 180_000,
+      maxBytes: options.maxBytes,
+      records: options.records,
+    }
   );
   if (!(options.allowed ?? [0]).includes(result.code)) {
     let safe = result.stderr.replace(/AUTHORIZATION:[^\r\n]*/gi, '[redacted]');

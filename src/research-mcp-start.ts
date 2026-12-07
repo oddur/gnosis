@@ -33,6 +33,13 @@ export function startResearchMcpMode(app: ResearchModeApp): SingleInstance {
   for (const level of ['log', 'info', 'debug', 'warn'] as const)
     console[level] = (...args: unknown[]) => void process.stderr.write(format(...args) + '\n');
   for (const name of TOKEN_VARIABLES) Reflect.deleteProperty(process.env, name);
+  // No error dialog: this process has no interface. A failure is logged to stderr and the server exits.
+  const crash = (error: unknown) => {
+    process.stderr.write(`[research] ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`);
+    app.exit(1);
+  };
+  process.on('uncaughtException', crash);
+  process.on('unhandledRejection', crash);
   try {
     app.disableHardwareAcceleration();
     // No Dock icon on macOS: this process has no interface.

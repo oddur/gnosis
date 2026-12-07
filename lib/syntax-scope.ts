@@ -904,7 +904,8 @@ export function createSyntaxEngine(ts: typeof TreeSitter, files: SyntaxEngineFil
     async references(id: SyntaxLanguage, text: string, name: string): Promise<SyntaxReference[]> {
       const { language } = await load(id);
       let query = referenceQueries.get(id);
-      if (!query) {
+      // Null is cached too: a language without reference patterns.
+      if (query === undefined) {
         const sources = new Map<string, string>();
         for (const tagName of TAG_QUERIES[id]) sources.set(tagName, await files.tags(tagName));
         const source = referenceQuery(id, (tagName) => sources.get(tagName) ?? '');

@@ -196,6 +196,45 @@ void test('the channel refuses a wrong token, and the main process keeps its own
   assert.equal(calls.length, 2);
 });
 
+void test('a call refused for size costs no tool use, in the server and in the main process', async (t) => {
+  const { channel } = await channelFixture(t, { ...budget, toolUses: 1 }, (tool) =>
+    tool === 'search'
+      ? Promise.reject(new ResearchToolError('Too many matches; narrow the pattern or paths.', { uncharged: true }))
+      : Promise.resolve('ok')
+  );
+  const server = serve(t, envFor(channel.address, { ...budget, toolUses: 1 }));
+  const search = await server.request(1, 'tools/call', { name: 'search', arguments: { pattern: '.', rev: 'head' } });
+  assert.deepEqual(toolResult(search), { text: 'Too many matches; narrow the pattern or paths.', isError: true });
+  // The one tool use is still there, on both sides.
+  assert.deepEqual(toolResult(await server.request(2, 'tools/call', { name: 'list', arguments: {} })), {
+    text: '"ok"',
+    isError: false,
+  });
+  assert.equal(toolResult(await server.request(3, 'tools/call', { name: 'list', arguments: {} })).isError, true);
+});
+
+void test('the main process enforces the result-byte cap too', async (t) => {
+  const { channel } = await channelFixture(t, { ...budget, resultBytes: 50 }, () => Promise.resolve('x'.repeat(40)));
+  const direct = connectResearchChannel(channel.address, 'secret-token');
+  t.after(() => direct.close());
+  assert.equal(await direct.call('list', {}), 'x'.repeat(40));
+  await assert.rejects(direct.call('list', {}), /larger than what is left/);
+});
+
+void test('a client that goes away ends the server quietly', async (t) => {
+  const { channel } = await channelFixture(t, budget, () => Promise.resolve('ok'));
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const done = runResearchMcpServer({ input, output, env: envFor(channel.address) });
+  output.destroy(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+  input.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) + '\n');
+  await done;
+  const failing = new PassThrough();
+  const ended = runResearchMcpServer({ input: failing, output: new PassThrough(), env: envFor(channel.address) });
+  failing.destroy(new Error('read ECONNRESET'));
+  await ended;
+});
+
 void test('a server started without its channel or budget fails instead of serving', async () => {
   await assert.rejects(
     runResearchMcpServer({ input: new PassThrough(), output: new PassThrough(), env: {} }),

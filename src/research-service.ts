@@ -170,18 +170,23 @@ export async function openResearchChannel(options: {
         reply({ id, error: refused });
         return;
       }
-      options.call(tool, request.input ?? {}).then(
+      const input = request.input ?? {};
+      options.call(tool, input).then(
         (result) => {
-          options.onCall?.(tool, 'ok');
-          reply({ id, result });
+          // The run's result bytes, counted here too: what the server sends the model is this JSON.
+          const tooLarge = budget.take(Buffer.byteLength((JSON.stringify(result) as string | undefined) ?? ''));
+          options.onCall?.(tool, tooLarge ? 'refused' : 'ok');
+          reply(tooLarge ? { id, error: tooLarge } : { id, result });
         },
         (error: unknown) => {
           options.onCall?.(tool, 'error');
+          const uncharged = error instanceof ResearchToolError && error.uncharged;
+          if (uncharged) budget.refund(tool, input);
           const message =
             error instanceof ResearchToolError
               ? error.message
               : `The ${tool} tool failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 500)}`;
-          reply({ id, error: message });
+          reply({ id, error: message, ...(uncharged ? { uncharged } : {}) });
         }
       );
     });

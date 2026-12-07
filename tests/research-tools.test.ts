@@ -218,3 +218,50 @@ void test('tests_for finds references in test files, including the top-level tes
   assert.ok(isTestPath('src/__tests__/a.ts') && isTestPath('pkg/a_test.go') && isTestPath('test_a.py'));
   assert.ok(!isTestPath('lib/billing/total.ts') && !isTestPath('lib/contest/a.ts'));
 });
+
+void test('large outputs are refused for research and cost no tool use; never the conflict error', async () => {
+  const signal = new AbortController().signal;
+  const tight = createResearchTools({
+    spec,
+    // A tiny output allowance for git grep only.
+    git: (args, options) =>
+      runStoreGit(dir, args, signal, { ...options, ...(args[0] === 'grep' ? { maxBytes: 200 } : {}) }),
+    references,
+  });
+  await assert.rejects(
+    tight.search({ pattern: 'marker', rev: 'head' }),
+    (error: unknown) =>
+      error instanceof ResearchToolError &&
+      error.uncharged &&
+      error.message === 'Too many matches; narrow the pattern or paths.'
+  );
+  const few = createResearchTools({
+    spec,
+    git: (args, options) => runStoreGit(dir, args, signal, options),
+    references,
+    limits: { blobs: 3 },
+  });
+  await assert.rejects(
+    few.search({ pattern: 'x', rev: 'head', wholeRepo: true }),
+    (error: unknown) =>
+      error instanceof ResearchToolError && error.uncharged && /more than the 3 files/.test(error.message)
+  );
+  // tests_for's default scope over the limit is still searched, with Git's on-demand reads instead of a prefetch.
+  const found = await few.tests_for({ symbol: 'computeTotal', rev: 'base' });
+  assert.deepEqual(
+    found.references.map((ref) => ref.path),
+    ['lib/billing/total.test.ts', 'tests/total.test.ts']
+  );
+});
+
+void test('references stop at the reference limit', async () => {
+  const capped = createResearchTools({
+    spec,
+    git: (args, options) => runStoreGit(dir, args, new AbortController().signal, options),
+    references,
+    limits: { references: 1 },
+  });
+  const result = await capped.references({ symbol: 'computeTotal', rev: 'head', wholeRepo: true });
+  assert.equal(result.references.length, 1);
+  assert.equal(result.truncated, true);
+});

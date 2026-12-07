@@ -12,6 +12,7 @@ import {
   type ResearchChannelResponse,
   type ResearchToolName,
 } from './research-tools-types';
+import { ResearchToolError } from './research-tools';
 
 /**
  * The `gnosis_research` MCP server: JSON-RPC 2.0 over stdio, one message per line, as MCP's stdio transport is. A
@@ -45,6 +46,10 @@ export function createResearchBudget(budget: ResearchBudget, now: () => number =
         return `The research budget of ${budget.toolUses} tool uses is spent (${uses} used). Write your findings now.`;
       uses += cost;
       return undefined;
+    },
+    /** Gives back a call's cost: it was refused for size and did no work worth counting. */
+    refund(tool: ResearchToolName, input: unknown) {
+      uses = Math.max(0, uses - researchToolCost(tool, input));
     },
     /** Takes a result's size, or says why it does not fit what is left. */
     take(size: number): string | undefined {
@@ -95,6 +100,7 @@ export function createResearchMcpHandler(deps: {
     try {
       text = JSON.stringify(await deps.call(name, input));
     } catch (failure) {
+      if (failure instanceof ResearchToolError && failure.uncharged) deps.budget.refund(name, input);
       return toolText(failure instanceof Error ? failure.message : String(failure), true);
     }
     const tooLarge = deps.budget.take(Buffer.byteLength(text));
@@ -157,7 +163,8 @@ export function connectResearchChannel(address: string, token: string) {
     const waiting = pending.get(response.id);
     if (!waiting) return;
     pending.delete(response.id);
-    if ('error' in response) waiting.reject(new Error(response.error));
+    if ('error' in response)
+      waiting.reject(new ResearchToolError(response.error, { uncharged: response.uncharged === true }));
     else waiting.resolve(response.result);
   });
   const close = (reason: Error) => {
@@ -200,30 +207,42 @@ export async function runResearchMcpServer(options: {
     call: (tool, input) => channel.call(tool, input),
     budget: createResearchBudget(budget, options.now),
   });
-  const write = (response: JsonRpcResponse | undefined) => {
-    if (response) options.output.write(JSON.stringify(response) + '\n');
-  };
   const lines = readline.createInterface({ input: options.input, crlfDelay: Infinity });
+  // A client that goes away (EPIPE on stdout, an error on stdin) ends the server quietly.
+  let gone = false;
+  const quit = () => {
+    gone = true;
+    lines.close();
+  };
+  options.output.on('error', quit);
+  options.input.on('error', quit);
+  const write = (response: JsonRpcResponse | undefined) => {
+    if (response && !gone && !options.output.destroyed) options.output.write(JSON.stringify(response) + '\n');
+  };
   const inFlight = new Set<Promise<void>>();
-  for await (const line of lines) {
-    if (!line.trim()) continue;
-    let message: unknown;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
-      continue;
+  try {
+    for await (const line of lines) {
+      if (!line.trim()) continue;
+      let message: unknown;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+        continue;
+      }
+      // Calls run side by side: a slow search does not hold up a ping.
+      const task = handle(message).then(write, (failure: unknown) =>
+        write({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32603, message: failure instanceof Error ? failure.message : String(failure) },
+        })
+      );
+      inFlight.add(task);
+      void task.finally(() => inFlight.delete(task));
     }
-    // Calls run side by side: a slow search does not hold up a ping.
-    const task = handle(message).then(write, (failure: unknown) =>
-      write({
-        jsonrpc: '2.0',
-        id: null,
-        error: { code: -32603, message: failure instanceof Error ? failure.message : String(failure) },
-      })
-    );
-    inFlight.add(task);
-    void task.finally(() => inFlight.delete(task));
+  } catch {
+    // Stdin failed: the client is gone.
   }
   await Promise.all(inFlight);
   channel.close();

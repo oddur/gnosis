@@ -29,8 +29,15 @@ import type { SyntaxReference } from './syntax-scope';
 
 export type ResearchGit = (
   args: string[],
-  options?: { input?: string; allowed?: number[]; lazyFetch?: boolean; maxBytes?: number }
-) => Promise<{ code: number; stdout: Buffer; stderr: string }>;
+  options?: {
+    input?: string;
+    allowed?: number[];
+    lazyFetch?: boolean;
+    maxBytes?: number;
+    /** Stop after `count` stdout records ending in `separator` (`stopped`), or past `maxBytes` (`overflow`). */
+    records?: { separator: number; count: number };
+  }
+) => Promise<{ code: number; stdout: Buffer; stderr: string; stopped?: boolean; overflow?: boolean }>;
 
 export interface ResearchToolsDeps {
   spec: ResearchRunSpec;
@@ -39,14 +46,29 @@ export interface ResearchToolsDeps {
   prefetch?: (oids: string[]) => Promise<void>;
   /** Tree-sitter references to `symbol` in a file; undefined when its language cannot be checked. */
   references: (path: string, text: string, symbol: string) => Promise<SyntaxReference[] | undefined>;
+  /** Tests lower the caps (SEARCH_BLOB_LIMIT, REFERENCE_LIMIT). */
+  limits?: { blobs?: number; references?: number };
 }
 
 /** A refusal or failure the researcher reads: a revision outside the PR, a path outside the scope, a missing file. */
-export class ResearchToolError extends Error {}
+export class ResearchToolError extends Error {
+  /** A refusal for size (too many matches or files): the call costs no tool use. */
+  readonly uncharged: boolean;
+  constructor(message: string, options: { uncharged?: boolean } = {}) {
+    super(message);
+    this.uncharged = options.uncharged ?? false;
+  }
+}
 
 const fail = (message: string): never => {
   throw new ResearchToolError(message);
 };
+/** A refusal for size, which costs no tool use. */
+const tooLarge = (message: string): never => {
+  throw new ResearchToolError(message, { uncharged: true });
+};
+const NUL = 0;
+const NEWLINE = 10;
 
 const SYMBOL = /^[A-Za-z_$][\w$]*$/;
 /** Matches a file at most this many times, so one file cannot fill a search. */
@@ -157,6 +179,8 @@ export function numberedLines(text: string, startLine: unknown, endLine: unknown
 
 export function createResearchTools(deps: ResearchToolsDeps) {
   const { spec } = deps;
+  const blobLimit = deps.limits?.blobs ?? SEARCH_BLOB_LIMIT;
+  const referenceLimit = deps.limits?.references ?? REFERENCE_LIMIT;
   const defaultScope = touchedScope(spec.touchedPaths);
   const git = (args: string[], options?: Parameters<ResearchGit>[1]) =>
     deps.git(args, { maxBytes: OUTPUT_BYTES, ...options });
@@ -180,17 +204,23 @@ export function createResearchTools(deps: ResearchToolsDeps) {
   }
   const pathspec = (scope: string[]) => (scope.includes('') ? [] : ['--', ...scope]);
 
-  /** Fetches, in one request, the file contents a search of `scope` will read. Refuses a scope that is too large. */
-  async function prefetch(rev: string, scope: string[]) {
-    const tree = (await git(['ls-tree', '-r', '-z', rev, ...pathspec(scope)])).stdout.toString('utf8');
-    const blobs = tree
+  /**
+   * Fetches, in one request, the file contents a search of `scope` will read. The listing stops past the blob limit:
+   * a scope that large is refused when `required`, and otherwise left to Git's own on-demand fetches.
+   */
+  async function prefetch(rev: string, scope: string[], required = true) {
+    const listing = await git(['ls-tree', '-r', '-z', rev, ...pathspec(scope)], {
+      records: { separator: NUL, count: blobLimit + 1 },
+    });
+    if (listing.stopped || listing.overflow) {
+      if (!required) return;
+      tooLarge(`This search covers more than the ${blobLimit} files a search reads. Pass narrower paths.`);
+    }
+    const blobs = listing.stdout
+      .toString('utf8')
       .split('\0')
       .map((entry) => /^\d+ blob ([0-9a-f]{40,64})\t/.exec(entry)?.[1])
       .filter((oid): oid is string => !!oid);
-    if (blobs.length > SEARCH_BLOB_LIMIT)
-      fail(
-        `This search covers ${blobs.length} files, more than the ${SEARCH_BLOB_LIMIT} a search reads. Pass narrower paths.`
-      );
     if (!deps.prefetch || !blobs.length) return;
     const unique = [...new Set(blobs)];
     const check = await git(['cat-file', '--batch-check'], { input: unique.join('\n') + '\n', lazyFetch: false });
@@ -240,8 +270,9 @@ export function createResearchTools(deps: ResearchToolsDeps) {
         rev,
         ...pathspec(scope),
       ],
-      { allowed: [0, 1, 128] }
+      { allowed: [0, 1, 128], records: { separator: NEWLINE, count: SEARCH_MATCH_LIMIT + 1 } }
     );
+    if (result.overflow) tooLarge('Too many matches; narrow the pattern or paths.');
     if (result.code === 128) fail(`Git could not search for that pattern. ${result.stderr.trim().slice(0, 300)}`);
     const matches: SearchMatch[] = [];
     let truncated = false;
@@ -284,7 +315,11 @@ export function createResearchTools(deps: ResearchToolsDeps) {
       if (type.code !== 0 || type.stdout.toString('utf8').trim() !== 'tree')
         fail(`No folder ${JSON.stringify(dir)} at ${rev}.`);
     }
-    const tree = (await git(['ls-tree', '-z', rev, ...(dir ? ['--', `${dir}/`] : [])])).stdout.toString('utf8');
+    const listing = await git(['ls-tree', '-z', rev, ...(dir ? ['--', `${dir}/`] : [])], {
+      records: { separator: NUL, count: LIST_ENTRY_LIMIT + 1 },
+    });
+    if (listing.overflow) tooLarge(`${JSON.stringify(dir)} is too large to list; list a folder inside it.`);
+    const tree = listing.stdout.toString('utf8');
     const entries: ListEntry[] = [];
     let truncated = false;
     for (const entry of tree.split('\0')) {
@@ -308,28 +343,36 @@ export function createResearchTools(deps: ResearchToolsDeps) {
   }
 
   /** Files at `rev` in `scope` that name `symbol` as a whole word. */
-  async function candidates(rev: string, symbol: string, scope: string[]) {
-    await prefetch(rev, scope);
+  /**
+   * Files at `rev` in `scope` that name `symbol` as a whole word, at most `limit` (`stopped` when there were more).
+   * Without `prefetchRequired`, a scope over the blob limit is searched with Git's on-demand fetches instead.
+   */
+  async function candidates(rev: string, symbol: string, scope: string[], limit: number, prefetchRequired = true) {
+    await prefetch(rev, scope, prefetchRequired);
     const result = await git(['grep', '-l', '-w', '-I', '--null', '-F', '-e', symbol, rev, ...pathspec(scope)], {
       allowed: [0, 1],
+      records: { separator: NUL, count: limit + 1 },
     });
-    return result.stdout
+    if (result.overflow) tooLarge('Too many files name this symbol; narrow the paths.');
+    const files = result.stdout
       .toString('utf8')
       .split('\0')
       .filter((object) => object.startsWith(`${rev}:`))
       .map((object) => object.slice(rev.length + 1));
+    return { files, stopped: !!result.stopped };
   }
 
   async function referencesIn(
     rev: string,
     symbol: string,
     scope: string[],
-    files: string[]
+    files: string[],
+    stopped: boolean
   ): Promise<ReferencesResult> {
     const references: ReferenceMatch[] = [];
     const unchecked: string[] = [];
-    let truncated = files.length > REFERENCE_FILE_LIMIT;
-    for (const file of files.slice(0, REFERENCE_FILE_LIMIT)) {
+    let truncated = stopped || files.length > REFERENCE_FILE_LIMIT;
+    files: for (const file of files.slice(0, REFERENCE_FILE_LIMIT)) {
       let text: string;
       try {
         text = await fileText(rev, file);
@@ -347,9 +390,9 @@ export function createResearchTools(deps: ResearchToolsDeps) {
       }
       const lines = linesOf(text);
       for (const { line, kind } of found) {
-        if (references.length >= REFERENCE_LIMIT) {
+        if (references.length >= referenceLimit) {
           truncated = true;
-          break;
+          break files;
         }
         const row = lines[line - 1] ?? '';
         references.push({
@@ -376,7 +419,8 @@ export function createResearchTools(deps: ResearchToolsDeps) {
     const rev = pinnedRev(spec, input.rev);
     const symbol = symbolOf(input.symbol);
     const scope = scopeOf(input);
-    return referencesIn(rev, symbol, scope, await candidates(rev, symbol, scope));
+    const found = await candidates(rev, symbol, scope, REFERENCE_FILE_LIMIT);
+    return referencesIn(rev, symbol, scope, found.files, found.stopped);
   }
 
   async function testsFor(raw: unknown): Promise<ReferencesResult> {
@@ -384,14 +428,19 @@ export function createResearchTools(deps: ResearchToolsDeps) {
     const rev = pinnedRev(spec, input.rev);
     const symbol = symbolOf(input.symbol);
     // The PR's folders, and the repository's top-level test folders.
-    const root = (await git(['ls-tree', '-z', rev])).stdout.toString('utf8');
+    const root = (
+      await git(['ls-tree', '-z', rev], { records: { separator: NUL, count: LIST_ENTRY_LIMIT } })
+    ).stdout.toString('utf8');
     const testFolders = root
       .split('\0')
       .map((entry) => /^\d+ tree [0-9a-f]+\t(.+)$/s.exec(entry)?.[1])
       .filter((name): name is string => !!name && TEST_FOLDER.test(name));
     const scope = scopeOf(input, testFolders);
-    const files = (await candidates(rev, symbol, scope)).filter(isTestPath);
-    return referencesIn(rev, symbol, scope, files);
+    // The default scope includes whole test folders, which may be larger than a search prefetches: Git then fetches
+    // only what it reads. Test files are picked from a longer candidate list, since most candidates are not tests.
+    const asked = input.wholeRepo === true || (input.paths !== undefined && input.paths !== null);
+    const found = await candidates(rev, symbol, scope, SEARCH_BLOB_LIMIT, asked);
+    return referencesIn(rev, symbol, scope, found.files.filter(isTestPath), found.stopped);
   }
 
   const tools = { search, read, list, references, tests_for: testsFor } satisfies Record<

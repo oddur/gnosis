@@ -92,6 +92,7 @@ export function createResearchRepos(deps: ResearchReposDeps) {
         allowed: options.allowed,
         lazyFetch: options.lazyFetch,
         maxBytes: options.maxBytes,
+        records: options.records,
         allowFile: !!deps.remote,
         timeout: 60_000,
       });
@@ -201,6 +202,8 @@ export function createResearchRepos(deps: ResearchReposDeps) {
       return { status: 'unavailable', reason: 'The PR’s commits are not full SHAs.' };
     const { account, token } = deps.context();
     if (!account) return { status: 'unavailable', reason: 'Not signed in to GitHub.' };
+    // Before the hold: a cancelled call must not keep the clone from eviction.
+    if (signal?.aborted) return { status: 'unavailable', reason: 'Research was cancelled.' };
     const full = `${owner}/${repo}`;
     const gitDir = conflictStoreDirectory(deps.directory(), account, full);
     const release = hold(gitDir);
@@ -216,7 +219,6 @@ export function createResearchRepos(deps: ResearchReposDeps) {
       }, limit);
     });
     try {
-      if (signal?.aborted) return { status: 'unavailable', reason: 'Research was cancelled.' };
       const preparing = prepare(gitDir, full, [...new Set([baseSha, headSha])], token, controller.signal);
       // After a timeout the stopped preparation still rejects; nothing waits for it then.
       preparing.catch(() => {});

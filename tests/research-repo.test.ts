@@ -155,3 +155,26 @@ void test('clones stay under the cap: the least recently used goes first, and on
   await repos.clear();
   assert.equal(await repos.size(), 0);
 });
+
+void test('a cancelled call holds nothing: clear and evict can still remove the clone', async (t) => {
+  const f = await fixture(t, ['shop']);
+  const repos = f.make();
+  const { baseSha, headSha } = f.remote('acme/shop');
+  ready(await repos.ensureResearchRepo('acme', 'shop', baseSha, headSha)).release();
+  const stopped = new AbortController();
+  stopped.abort();
+  assert.equal(
+    (await repos.ensureResearchRepo('acme', 'shop', baseSha, headSha, stopped.signal)).status,
+    'unavailable'
+  );
+  f.setCap(1);
+  await repos.evict();
+  assert.equal(await f.exists(f.folder('acme/shop')), false, 'evicted');
+  ready(await repos.ensureResearchRepo('acme', 'shop', baseSha, headSha)).release();
+  assert.equal(
+    (await repos.ensureResearchRepo('acme', 'shop', baseSha, headSha, stopped.signal)).status,
+    'unavailable'
+  );
+  await repos.clear();
+  assert.equal(await repos.size(), 0, 'cleared');
+});

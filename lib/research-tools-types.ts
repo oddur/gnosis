@@ -26,8 +26,10 @@ export const isResearchToolName = (value: unknown): value is ResearchToolName =>
 
 /** The PR a run is pinned to. Tools accept only its repository and its two commits. */
 export interface ResearchRunSpec {
-  /** `owner/name`. */
+  /** `owner/name`: the base repository. */
   repo: string;
+  /** The head repository when it is a fork, `owner/name`. */
+  headRepo?: string;
   number: number;
   baseSha: string;
   headSha: string;
@@ -307,7 +309,10 @@ export interface ResearchChannelRequest {
   tool: ResearchToolName;
   input: unknown;
 }
-export type ResearchChannelResponse = { id: number; result: unknown } | { id: number; error: string };
+/** `uncharged`: refused for size, so the call costs no tool use. */
+export type ResearchChannelResponse =
+  | { id: number; result: unknown }
+  | { id: number; error: string; uncharged?: boolean };
 
 // ── Tool definitions, for the MCP server's tools/list ────────────────────────
 
