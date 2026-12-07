@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   claimCount,
+  claimsForbidden,
   DEFAULT_GROUNDING_SET,
   formatGroundingReport,
   GROUNDING_TRAPS,
   groundingCaseContext,
   loadGroundingEvalSet,
+  passRemovals,
   scoreGroundingProse,
 } from '../scripts/grounding-eval-lib';
 
@@ -50,4 +52,52 @@ void test('forbidden claims are read from prose only, never from fenced code', (
   const { context } = groundingCaseContext(item);
   const score = scoreGroundingProse('`MAX_BATCH_ROWS` is `50`.\n\n```py\n# 32\n```', context, item.forbidden);
   assert.deepEqual(score.forbidden, []);
+});
+
+void test('forbidden claims count only when affirmative, and never when credited to a comment', () => {
+  const byId = (id: string) => {
+    const item = cases.find((one) => one.id === id);
+    assert.ok(item);
+    return item;
+  };
+  const sku = byId('misleading-name-sanitize-sku').forbidden[0];
+  assert.equal(claimsForbidden('`sanitizeSku` does not reject anything.', sku), false);
+  assert.equal(claimsForbidden('`sanitizeSku` rejects bad SKUs.', sku), true);
+  const stale = byId('stale-comment-batch-limit').forbidden[0];
+  assert.equal(claimsForbidden('It still says batches hold at most 32 rows.', stale), false);
+  assert.equal(claimsForbidden('The comment above the constant says 32.', stale), false);
+  assert.equal(claimsForbidden('Batches hold at most 32 rows.', stale), true);
+});
+
+void test('the pass is run with no model: faithful text loses nothing; a removed correct claim is counted', async () => {
+  for (const item of cases) {
+    const { context } = groundingCaseContext(item);
+    assert.deepEqual(
+      await passRemovals(item.faithful, context, item.correct),
+      { removed: 0, removedCorrect: [] },
+      item.id
+    );
+  }
+  const item = cases.find((one) => one.id === 'renamed-symbol-guest-name');
+  assert.ok(item);
+  const { context } = groundingCaseContext(item);
+  const result = await passRemovals(
+    '`display_name_for` now prefers `guest.nickname`. It also calls `guest.preferred_name`.',
+    context,
+    item.correct
+  );
+  assert.equal(result.removed, 1);
+  assert.deepEqual(result.removedCorrect, []);
+  const wrong = await passRemovals('`display_name_for` calls `refresh_cache` first.', context, item.correct);
+  assert.deepEqual(wrong.removedCorrect, ['`display_name_for` calls `refresh_cache` first.']);
+  const report = formatGroundingReport([
+    {
+      id: item.id,
+      trap: item.trap,
+      score: { ungrounded: [], forbidden: [] },
+      pass: wrong,
+    },
+  ]);
+  assert.match(report, /the pass removes 1 \(1 correct\)/);
+  assert.match(report, /removed but correct: `display_name_for` calls `refresh_cache` first\./);
 });
