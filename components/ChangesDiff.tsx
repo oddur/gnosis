@@ -22,6 +22,7 @@ import {
 import { applyCodePalette } from '../lib/diff-code-palette';
 import { HERE_CSS, WRITTEN_CSS, clearHere, markHere, markSection, markWritten, reapplyHere } from '../lib/diff-here';
 import { LoadingIndicator } from './LoadingState';
+import { DIFF_HOST_STYLE as diffStyle } from '../lib/diff-host-style';
 import { KeptFileDiff } from './KeptFileDiff';
 import { FLAT_TOKEN_CSS, FLAT_TOKENS } from '../lib/diff-token-flatten';
 import { diffRenderCacheKey } from '../lib/diff-render-key';
@@ -75,7 +76,7 @@ const parse = (patch: string) => processFile(patch, { throwOnError: true });
  * A hunk scrolls sideways only when its lines overflow, with the app's thin scrollbar, and otherwise ends with the
  * same padding it starts with. Wrapped lines never overflow.
  */
-const CHANGES_CSS = `[data-code] {
+export const CHANGES_CSS = `[data-code] {
   overflow-x: auto;
   scrollbar-gutter: auto;
   scrollbar-width: thin;
@@ -127,11 +128,6 @@ ${FLAT_TOKEN_CSS}
 :host([data-symbol-link-hover]) [data-line] { cursor: pointer; }`;
 const NO_ANNOTATIONS: never[] = [];
 const NO_RAILS: readonly ScopeRail[] = [];
-const diffStyle = {
-  '--diffs-font-family': 'var(--font-mono)',
-  '--diffs-font-size': 'var(--type-code)',
-  '--diffs-line-height': 'var(--leading-code)',
-};
 const lines = (n: number) => `${n.toLocaleString()} ${n === 1 ? 'line' : 'lines'}`;
 
 

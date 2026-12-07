@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { app, BrowserWindow, session } from 'electron';
+import { captureStill, loadWorkbenchPage, screenshotsEnabled, settleStill, waitFor } from './workbench-ready';
+import { explanationExportHtml } from '../lib/explanation-export-html';
+import type { ExplanationSnapshot } from '../lib/explanation-snapshot';
+
+/**
+ * Export as HTML (docs: Exporting an explanation): the fixture page builds a snapshot of a synthetic explanation with the
+ * app's renderers (tests/fixtures/explanation-export-page.tsx); it goes into the reader's page template as the main
+ * process does it (src/explanation-export.ts), and the file opens from disk in a window of its own. Checks: the
+ * sections render, the diagrams draw in both themes, J and K move between sections, `#s=` opens a section, the code and
+ * its gaps show, phones fold the code under the prose, and the page makes no network request and breaks no policy.
+ */
+void app.whenReady().then(async () => {
+  const fixture = new BrowserWindow({ width: 1200, height: 800, show: true, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'gnosis-explanation-export-'));
+  const shots = path.resolve('.impeccable/review/explanation-export');
+  try {
+    const template = fs.readFileSync(process.env.GNOSIS_READER_TEMPLATE ?? '', 'utf8');
+    const build = async (code: 'diffs' | 'none') => {
+      await loadWorkbenchPage(fixture, `${(process.env.GNOSIS_WORKBENCH_URL ?? '').replace('workbench.html', 'explanation-export.html')}?code=${code}`, {
+        ready: "document.documentElement.dataset.snapshotBuilt !== undefined",
+      });
+      const error = (await fixture.webContents.executeJavaScript('window.__snapshotError ?? ""')) as string;
+      assert.equal(error, '', 'the snapshot builds');
+      const snapshot = JSON.parse((await fixture.webContents.executeJavaScript('window.__snapshotJson')) as string) as ExplanationSnapshot;
+      const file = path.join(out, `${code}.html`);
+      fs.writeFileSync(file, explanationExportHtml(template, snapshot));
+      return pathToFileURL(file).href;
+    };
+    const fileUrl = await build('diffs');
+    const noCodeUrl = await build('none');
+    fixture.destroy();
+
+    // The exported file, in a session of its own that records every request the page makes.
+    const requests: string[] = [];
+    const policy: string[] = [];
+    const reader = session.fromPartition('explanation-export-check');
+    reader.webRequest.onBeforeRequest((details, callback) => {
+      requests.push(details.url);
+      callback({});
+    });
+    const win = new BrowserWindow({ width: 1440, height: 900, show: true, webPreferences: { session: reader, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+    win.webContents.on('console-message', (event) => {
+      if (/Content Security Policy|Refused to/i.test(event.message)) policy.push(event.message);
+    });
+    const js = <T = unknown>(code: string) =>
+      win.webContents.executeJavaScript(code).catch((e: unknown) => {
+        throw new Error(`${code}: ${String(e)}`);
+      }) as Promise<T>;
+    const dump =
+      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,hash:location.hash,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:document.querySelectorAll('[data-snapshot-section]').length,width:innerWidth})";
+    const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
+    const capture = async (name: string) => {
+      if (!screenshotsEnabled()) return settleStill(win);
+      fs.mkdirSync(shots, { recursive: true });
+      fs.writeFileSync(path.join(shots, `${name}.png`), (await captureStill(win)).toPNG());
+    };
+    const open = async (url: string) => {
+      await win.loadURL(url);
+      await wait("document.documentElement.dataset.snapshotReady !== undefined || document.documentElement.dataset.snapshotError !== undefined", 'the reader starts');
+      assert.equal(await js('document.documentElement.dataset.snapshotError ?? ""'), '', 'the snapshot reads');
+    };
+    const rendered = (theme: 'light' | 'dark') =>
+      `(()=>{const d=[...document.querySelectorAll('.explanation-diagram-mermaid')];return d.length===5&&d.every(e=>e.dataset.rendered==='${theme}'&&e.querySelector('svg'))})()`;
+
+    await open(fileUrl);
+    // The overview and three sections, with their titles.
+    assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 4);
+    assert.deepEqual(await js("[...document.querySelectorAll('.snapshot-prose > h2')].map(h=>h.textContent)"), [
+      'Change overview',
+      'Bound work before it reaches the worker',
+      'Adapt batches without changing order',
+      'Verify cancellation and recovery',
+    ]);
+    assert.match(await js<string>("document.querySelector('.snapshot-discuss').href"), /^https:\/\/github\.com\/klang\/engine\/pull\/120$/);
+    assert.match(await js<string>("document.querySelector('.snapshot-footer a').textContent"), /Made with Gnosis/);
+    assert.equal(await js("!!document.querySelector('textarea, [contenteditable=true], input[type=checkbox]')"), false, 'nothing to edit');
+
+    // Every Mermaid diagram draws for the page's theme, then for the other one after the toggle.
+    const first = (await js<boolean>("document.documentElement.classList.contains('dark')")) ? 'dark' : 'light';
+    const second = first === 'dark' ? 'light' : 'dark';
+    await wait(rendered(first), `diagrams draw in ${first}`);
+    await capture(`desktop-${first}`);
+    await js("document.querySelector('[data-theme-toggle]').click()");
+    await wait(`document.documentElement.classList.contains('dark')===${second === 'dark'}`, 'the theme toggles');
+    await wait(rendered(second), `diagrams draw in ${second}`);
+    await capture(`desktop-${second}`);
+
+    // The code: two hunks of one file, the unchanged lines between them as a bar, the bidi override as a marker.
+    const hunks = "[...document.querySelectorAll('[data-snapshot-section=\"1\"] [data-snapshot-hunk]')]";
+    await wait(`${hunks}.length===2&&${hunks}.every(h=>h.shadowRoot?.querySelector('[data-line]'))`, 'the section shows its code');
+    assert.equal(await js("document.querySelector('[data-snapshot-section=\"1\"] [data-snapshot-gap]').textContent"), '36 unchanged lines');
+    assert.match(await js<string>(`${hunks}[1].shadowRoot.textContent`), /\[U\+202E\]/);
+    assert.equal(await js(`${hunks}.some(h=>h.shadowRoot.querySelector('script, img, a'))`), false);
+
+    // J and K move between sections and write the section into the fragment.
+    const key = (k: string) => js(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
+    await js('window.scrollTo(0, 0)');
+    await key('j');
+    await wait("document.documentElement.dataset.readerSection==='1'&&location.hash==='#s=1'", 'J goes to section 1');
+    await key('j');
+    await wait("document.documentElement.dataset.readerSection==='2'&&location.hash==='#s=2'", 'J goes to section 2');
+    await key('k');
+    await wait("document.documentElement.dataset.readerSection==='1'&&location.hash==='#s=1'", 'K goes back to section 1');
+
+    // A diagram node with a link lands on its line in this section's code.
+    await js("document.querySelector('[data-snapshot-section=\"1\"] [data-diagram-id=t1-arch] .dg-linked').dispatchEvent(new MouseEvent('click',{bubbles:true}))");
+    await wait(`${hunks}.some(h=>h.shadowRoot.querySelector('[data-here]'))`, 'the linked line is marked');
+
+    // `#s=3` opens section 3, and the fragment keeps other keys, as a shared link's `key=` will be.
+    await open(`${fileUrl}#key=abc&s=3`);
+    await wait(
+      `(()=>{const top=document.querySelector('[data-snapshot-section="3"]').getBoundingClientRect().top;return document.documentElement.dataset.readerSection==='3'&&top>=0&&top<200})()`,
+      'the fragment opens section 3'
+    );
+    await key('k');
+    await wait("location.hash==='#key=abc&s=2'", 'the key stays in the fragment');
+    // The illustration plays in its sandboxed frame.
+    await wait("!!document.querySelector('[data-snapshot-section=\"3\"] iframe[sandbox=\"allow-scripts\"]')", 'the illustration has its frame');
+
+    // A phone: prose first, the diagrams and code folded under each section.
+    win.setSize(390, 844);
+    await wait('innerWidth<=400', 'the window is phone-sized');
+    await open(fileUrl);
+    await wait("document.querySelectorAll('.snapshot-fold').length===4&&[...document.querySelectorAll('.snapshot-fold')].every(f=>!f.open)", 'the code folds');
+    await capture('phone');
+    await js("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold > summary').click()");
+    await wait("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold').open&&!!document.querySelector('[data-snapshot-section=\"1\"] [data-snapshot-hunk]')", 'the fold opens');
+
+    // Without code: no diffs, the same sections.
+    win.setSize(1440, 900);
+    await wait('innerWidth>=1400');
+    await open(noCodeUrl);
+    assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 4);
+    assert.equal(await js("document.querySelectorAll('[data-snapshot-hunk], [data-snapshot-file]').length"), 0);
+
+    // Nothing but the files themselves was requested, and the policy refused nothing.
+    const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));
+    assert.deepEqual(remote, [], 'no network requests');
+    assert.deepEqual(policy, [], 'no policy violations');
+    console.log('explanation-export: all checks passed');
+    app.exit(0);
+  } catch (error) {
+    console.error(error);
+    app.exit(1);
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});

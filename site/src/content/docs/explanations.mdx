@@ -135,3 +135,23 @@ An explanation can have diagrams: D2, Mermaid, mechanism diagrams and SVG pictur
 />
 
 For some sections, select **Create interactive explanation**. Gnosis writes an interactive diagram that shows how the code works. Select **Open interactive explanation** to open it again later.
+
+## Export an explanation as HTML
+
+You can save an explanation as one HTML file and send it to a person who does not use Gnosis. The file opens in any browser, also offline.
+
+1. In the explanation's toolbar, open the **Explanation actions** menu (**⋯**) and select **Export as HTML…**.
+2. Under **Code**, select **Diffs** to include the code of each section, or **No code** to include only the text and the diagrams.
+3. Read the estimated size. When the PR is in a private repository, the dialog shows a warning: anyone with the file can read what is in it.
+4. Select **Export…**, then select where to save the file. The default name is `<repo>-pr<N>-explanation.html`.
+
+The file has the overview, the sections and their "What to check" lists, the diagrams in light and dark, the illustrations that were already made, and each section's diffs. It does not have your chat, notes, draft comments, review decisions or Viewed marks. Diagrams that were not drawn are not in the file. An export never sends anything to an AI model.
+
+In the file:
+
+- On a wide screen, the text is on the left and the diagrams and code are on the right. On a phone, the diagrams and code are folded under each section.
+- Press **J** for the next section and **K** for the previous one. A link that ends in `#s=3` opens section 3.
+- Select **Discuss on the PR →** to comment on GitHub. The file is read-only.
+- Select the sun or moon button to change between the light and dark theme. The file follows your system's theme until you change it.
+
+The file loads nothing from the network, and bidi-control and invisible characters in code and text show as markers such as `[U+202E]`.

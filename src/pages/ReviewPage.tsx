@@ -25,7 +25,9 @@ import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/Di
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
-import { ArrowLeft, X } from 'lucide-react';
+import { ArrowLeft, FileDown, X } from 'lucide-react';
+import { EntryActions } from '../../components/EntryActions';
+import { ExplanationExportDialog, type ExplanationExportActions } from '../../components/ExplanationExportDialog';
 import { Button } from '../../components/ui/button';
 import { Markdown } from '../../components/Markdown';
 import { DiffAppearanceMenu } from '../../components/DiffAppearanceMenu';
@@ -236,6 +238,7 @@ function ReviewPageContent({
   const [preferenceError, setPreferenceError] = useState('');
   const diffAppearance = useDiffAppearance(prefs?.diffAppearance);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [exploreOpen, setExploreOpen] = useSessionDraft('explore-open', exploreInitially ?? false);
   const generatingExplainers = useRef(new Set<string>());
@@ -1093,6 +1096,22 @@ function ReviewPageContent({
     onOpenSection: (section: number, filePath: string, line?: number) => inspectCode(section, filePath, line),
     onOpenChangesFile,
   };
+  // Export as HTML (components/ExplanationExportDialog.tsx). The snapshot's builder and renderers load when it opens.
+  const exportActions = useMemo<ExplanationExportActions>(
+    () => ({
+      build: async (code) => {
+        const [{ buildExplanationSnapshot }, { appSnapshotRenderers }] = await Promise.all([
+          import('../../lib/explanation-snapshot-build'),
+          import('../../lib/explanation-snapshot-render'),
+        ]);
+        return buildExplanationSnapshot(review, { code, gnosisVersion: 'unknown', appearance: diffAppearance }, appSnapshotRenderers(diffAppearance));
+      },
+      info: (repos) => window.electronAPI.explanationExportInfo(repos),
+      save: (snapshot) => window.electronAPI.exportExplanationHtml(snapshot),
+    }),
+    [review, diffAppearance]
+  );
+  const canExport = !isLocal && !review.draft && !isWorktreeUrl(review.prUrl);
   const readerActions = (
     <div className="review-toolbar">
       <div className="explanation-diff-controls" role="group" aria-label="Diff display">
@@ -1145,6 +1164,14 @@ function ReviewPageContent({
         </div>
       )}
       {!isLocal && sharedReview.controls}
+      {canExport && (
+        <EntryActions
+          label="Explanation actions"
+          triggerTitle="Explanation actions"
+          buttonClassName="explanation-menu-trigger"
+          groups={[[{ label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) }]]}
+        />
+      )}
       {isWorktreeUrl(review.prUrl) && (
         <span
           className="local-comments-off review-local-note"
@@ -1371,6 +1398,9 @@ function ReviewPageContent({
         }}
       />
 
+      {canExport && (
+        <ExplanationExportDialog open={active && exportOpen} onOpenChange={setExportOpen} review={review} actions={exportActions} />
+      )}
       <ShortcutOverlay open={active && shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       {!commandCenter && (
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={paletteCommands} />

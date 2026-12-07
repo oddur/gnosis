@@ -1,0 +1,46 @@
+import { createRoot } from 'react-dom/client';
+import '../../src/globals.css';
+import { applyTheme } from '../../lib/theme';
+import { applyFixtureTheme } from './fixture-theme';
+import { exportFixtureReview } from './explanation-export';
+import { buildExplanationSnapshot } from '../../lib/explanation-snapshot-build';
+import { appSnapshotRenderers } from '../../lib/explanation-snapshot-render';
+import { ExplanationExportDialog } from '../../components/ExplanationExportDialog';
+import type { ExplanationSnapshot, SnapshotCode } from '../../lib/explanation-snapshot';
+
+/**
+ * Export as HTML on synthetic data (tests/explanation-export-browser.ts): builds the fixture explanation's snapshot
+ * with the app's own renderers (Mermaid in both themes, Pierre's highlighting), as the Explanation tab's menu does, and
+ * leaves its JSON on `window.__snapshotJson`. `?code=none` builds it without code; `?dialog` shows the export dialog.
+ */
+applyTheme('system');
+applyFixtureTheme();
+const params = new URLSearchParams(location.search);
+const review = exportFixtureReview();
+const build = (code: SnapshotCode) =>
+  buildExplanationSnapshot(review, { code, gnosisVersion: 'fixture', now: new Date('2026-11-20T12:00:00Z') }, appSnapshotRenderers());
+const state = window as unknown as { __snapshotJson?: string; __snapshotError?: string };
+build(params.get('code') === 'none' ? 'none' : 'diffs').then(
+  (snapshot: ExplanationSnapshot) => {
+    state.__snapshotJson = JSON.stringify(snapshot);
+    document.documentElement.dataset.snapshotBuilt = '';
+  },
+  (error: unknown) => {
+    state.__snapshotError = String(error);
+    document.documentElement.dataset.snapshotBuilt = 'error';
+  }
+);
+const root = document.getElementById('root');
+if (root && params.has('dialog'))
+  createRoot(root).render(
+    <ExplanationExportDialog
+      open
+      onOpenChange={() => {}}
+      review={review}
+      actions={{
+        build,
+        info: () => Promise.resolve({ readerBytes: 1_890_000, privateRepos: params.has('public') ? [] : ['klang/engine'] }),
+        save: () => Promise.resolve(null),
+      }}
+    />
+  );

@@ -1,0 +1,556 @@
+import { DIAGRAM_KINDS, normalizeExplanationDiagram, type DiagramKind, type DiagramLink } from './explanation-diagrams';
+import type { SvgIllustration } from './svg-illustration';
+import { normalizeMechanism, type MechanismScene } from './mechanism';
+import { normalizeD2Diagram } from './diagram-spec';
+import type { D2DiagramSpec } from './types';
+import type { CodePalette } from './code-palette';
+
+/**
+ * An explanation snapshot: what the Explanation tab shows for one scope (a PR or a stack), as one versioned,
+ * self-contained JSON value. "Export as HTML" inlines it in a file with the static reader (src/explanation-reader.tsx);
+ * a shared link will encrypt and upload the same value. It never holds chat, local notes, drafts, review decisions or
+ * viewed state, and building it makes no model call (lib/explanation-snapshot-build.ts).
+ *
+ * A snapshot is untrusted input wherever it is read: `validateExplanationSnapshot` rebuilds it from known fields,
+ * drops the rest, and rejects malformed data. Its SVG and HTML strings are sanitized again when they are shown
+ * (lib/snapshot-sanitize.ts).
+ */
+export const SNAPSHOT_FORMAT = 'gnosis-explanation';
+export const SNAPSHOT_VERSION = 1;
+
+/** Diffs: each section's code, pre-highlighted. None: no diff or code text anywhere in the snapshot. */
+export type SnapshotCode = 'diffs' | 'none';
+
+export interface SnapshotPr {
+  number: number;
+  title: string;
+  url: string;
+  repo: string;
+  author?: string;
+  headSha?: string;
+}
+
+export interface SnapshotMeta {
+  /** The PR's title, or the stack's. */
+  title: string;
+  /** `owner/name` of the PR, or of the stack's first PR. */
+  repo: string;
+  author: string;
+  /** The PRs in scope: one, or each PR of a stack. */
+  prs: SnapshotPr[];
+  scope: 'pr' | 'stack';
+  headSha?: string;
+  baseSha?: string;
+  /** When the explanation was written (ISO). */
+  generatedAt?: string;
+  /** When the snapshot was built (ISO). */
+  exportedAt: string;
+  gnosisVersion: string;
+  code: SnapshotCode;
+}
+
+/** A diagram's drawing for each theme. `topToBottom` is the same diagram turned for a narrow column. */
+export interface SnapshotSvgs {
+  light: string;
+  dark: string;
+  topToBottom?: { light: string; dark: string };
+}
+
+/** A D2 diagram's rendered frames for each theme (lib/d2.ts `D2Render`). */
+export interface SnapshotD2Frame {
+  id: string;
+  name: string;
+  animated: boolean;
+  svg: string;
+  entities: { id: string; label: string; src?: string; dst?: string; emphasized: boolean }[];
+  notes: { subject: string; text: string }[];
+  layoutId?: string;
+}
+
+export interface SnapshotDiagram {
+  id: string;
+  kind: DiagramKind;
+  title: string;
+  question: string;
+  takeaway: string;
+  /** A sequence or architecture: its Mermaid source (for the text version and hover) and its drawings. */
+  mermaid?: { source: string; svg: SnapshotSvgs };
+  /** An illustration already generated: shown in a sandboxed frame, as in the app. */
+  illustration?: SvgIllustration;
+  /** Node → code in this page. Absent with `code: 'none'`. */
+  links?: DiagramLink[];
+}
+
+/** A walkthrough or map drawn with D2 in an older explanation, pre-rendered. */
+export interface SnapshotD2 {
+  spec: D2DiagramSpec;
+  frames: { light: SnapshotD2Frame[]; dark: SnapshotD2Frame[] };
+}
+
+/** One hunk as the section shows it: its first lines and counts, and Pierre's pre-highlighted HTML. */
+export interface SnapshotHunk {
+  oldStart: number;
+  newStart: number;
+  oldLines: number;
+  newLines: number;
+  html: string;
+}
+
+export interface SnapshotFile {
+  path: string;
+  previousPath?: string;
+  status?: 'added' | 'deleted' | 'modified' | 'renamed';
+  additions: number;
+  deletions: number;
+  /** The hunks the section shows, in order; the unchanged lines between them are a gap. */
+  hunks: SnapshotHunk[];
+}
+
+export interface SnapshotSection {
+  id: string;
+  title: string;
+  /** Markdown. Excerpt fences are resolved to plain code, or removed with `code: 'none'`. */
+  narrative: string;
+  details?: string;
+  /** "What to check". */
+  checks: string[];
+  diagrams: SnapshotDiagram[];
+  d2?: SnapshotD2;
+  mechanism?: MechanismScene;
+  files: SnapshotFile[];
+  /** Sections (1-based) that show this section's code. */
+  shownIn?: number[];
+}
+
+export interface ExplanationSnapshot {
+  format: typeof SNAPSHOT_FORMAT;
+  version: typeof SNAPSHOT_VERSION;
+  meta: SnapshotMeta;
+  /** The change overview. Absent for a single-section explanation, which has none. */
+  overview?: { summary: string; diagrams: SnapshotDiagram[] };
+  terms?: Record<string, { name: string; text: string; sectionId?: string }>;
+  sections: SnapshotSection[];
+  /** The diffs' syntax theme and the palette its file headers and gap bars take (lib/code-palette.ts). */
+  codeTheme?: {
+    name: string;
+    palette?: CodePalette;
+    /** Pierre's stylesheets for the diffs (its core, the theme, and ChangesDiff's `CHANGES_CSS`), once for all hunks. */
+    styles?: string[];
+  };
+}
+
+// ── Validation ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Limits of a valid snapshot: a shared link allows 10 MB compressed, so anything near these is malformed. */
+export const SNAPSHOT_LIMITS = {
+  sections: 200,
+  filesPerSection: 200,
+  hunksPerFile: 400,
+  diagramsPerPlace: 6,
+  checks: 30,
+  terms: 200,
+  prs: 50,
+  text: 200_000,
+  svg: 4_000_000,
+  html: 4_000_000,
+  total: 60_000_000,
+} as const;
+
+class Invalid extends Error {}
+const fail = (message: string): never => {
+  throw new Invalid(message);
+};
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const object = (v: unknown, what: string) => (isObject(v) ? v : fail(`${what} is not an object`));
+function string(v: unknown, what: string, limit: number = SNAPSHOT_LIMITS.text): string {
+  if (typeof v !== 'string') return fail(`${what} is not text`);
+  if (v.length > limit) return fail(`${what} is too long`);
+  return v;
+}
+const optionalString = (v: unknown, what: string, limit?: number) => (v === undefined ? undefined : string(v, what, limit));
+function list(v: unknown, what: string, limit: number): unknown[] {
+  if (!Array.isArray(v)) return fail(`${what} is not a list`);
+  if (v.length > limit) return fail(`${what} has too many items`);
+  return v;
+}
+function count(v: unknown, what: string): number {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) return fail(`${what} is not a count`);
+  return v;
+}
+const sha = (v: unknown, what: string) => {
+  const value = optionalString(v, what, 64);
+  if (value !== undefined && !/^[0-9a-f]{4,64}$/i.test(value)) fail(`${what} is not a commit`);
+  return value;
+};
+const date = (v: unknown, what: string) => {
+  const value = optionalString(v, what, 40);
+  if (value !== undefined && Number.isNaN(Date.parse(value))) fail(`${what} is not a date`);
+  return value;
+};
+/**
+ * A PR's page and nothing else: `https://<host>/<owner>/<repo>/pull/<n>`, with no credentials, query or fragment. A git
+ * remote URL can carry a token, and a local path names the reader's machine; neither may be in a snapshot.
+ */
+const prUrl = (v: unknown, what: string) => {
+  const value = string(v, what, 2000);
+  let url: URL | undefined;
+  try {
+    url = new URL(value);
+  } catch {
+    url = undefined;
+  }
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !/^\/[\w.-]+\/[\w.-]+\/pull\/\d+\/?$/.test(url.pathname))
+    fail(`${what} is not a PR's page`);
+  return value;
+};
+const repoName = (v: unknown, what: string) => {
+  const value = string(v, what, 300);
+  if (!/^[\w.-]+\/[\w.-]+$/.test(value)) fail(`${what} is not owner/name`);
+  return value;
+};
+const defined = <T extends object>(value: T): T =>
+  Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
+
+function validatePr(v: unknown, i: number): SnapshotPr {
+  const pr = object(v, `PR ${i + 1}`);
+  return defined({
+    number: count(pr.number, 'PR number'),
+    title: string(pr.title, 'PR title', 1000),
+    url: prUrl(pr.url, 'PR link'),
+    repo: repoName(pr.repo, 'PR repository'),
+    author: optionalString(pr.author, 'PR author', 200),
+    headSha: sha(pr.headSha, 'PR head'),
+  });
+}
+
+function validateMeta(v: unknown): SnapshotMeta {
+  const meta = object(v, 'meta');
+  const code = meta.code === 'diffs' || meta.code === 'none' ? meta.code : fail('meta.code is unknown');
+  const scope = meta.scope === 'pr' || meta.scope === 'stack' ? meta.scope : fail('meta.scope is unknown');
+  const prs = list(meta.prs, 'meta.prs', SNAPSHOT_LIMITS.prs).map(validatePr);
+  if (!prs.length) fail('meta.prs is empty');
+  return defined({
+    title: string(meta.title, 'meta.title', 1000),
+    repo: repoName(meta.repo, 'meta.repo'),
+    author: string(meta.author, 'meta.author', 200),
+    prs,
+    scope,
+    headSha: sha(meta.headSha, 'meta.headSha'),
+    baseSha: sha(meta.baseSha, 'meta.baseSha'),
+    generatedAt: date(meta.generatedAt, 'meta.generatedAt'),
+    exportedAt: date(meta.exportedAt, 'meta.exportedAt') ?? fail('meta.exportedAt is missing'),
+    gnosisVersion: string(meta.gnosisVersion, 'meta.gnosisVersion', 60),
+    code,
+  });
+}
+
+const svgString = (v: unknown, what: string) => {
+  const value = string(v, what, SNAPSHOT_LIMITS.svg);
+  if (!/^\s*<svg[\s>]/i.test(value)) fail(`${what} is not an SVG`);
+  return value;
+};
+
+function validateSvgs(v: unknown, what: string): SnapshotSvgs {
+  const svgs = object(v, what);
+  const turned = svgs.topToBottom === undefined ? undefined : object(svgs.topToBottom, `${what} top to bottom`);
+  return defined({
+    light: svgString(svgs.light, `${what} light`),
+    dark: svgString(svgs.dark, `${what} dark`),
+    topToBottom: turned && { light: svgString(turned.light, `${what} turned light`), dark: svgString(turned.dark, `${what} turned dark`) },
+  });
+}
+
+function validateDiagram(v: unknown, code: SnapshotCode): SnapshotDiagram {
+  const value = object(v, 'diagram');
+  const kind = (DIAGRAM_KINDS as readonly unknown[]).includes(value.kind) ? (value.kind as DiagramKind) : fail('diagram kind is unknown');
+  const mermaid = value.mermaid === undefined ? undefined : object(value.mermaid, 'diagram drawing');
+  // The app's own checks: a Mermaid source that could configure the renderer, or an illustration out of bounds, is out.
+  const checked = normalizeExplanationDiagram({
+    id: value.id,
+    kind,
+    title: value.title,
+    question: value.question,
+    takeaway: value.takeaway,
+    status: 'ready',
+    ...(mermaid ? { mermaid: mermaid.source } : {}),
+    ...(value.illustration !== undefined ? { svgIllustration: value.illustration } : {}),
+    ...(code === 'diffs' && value.links !== undefined ? { links: value.links } : {}),
+  });
+  if (!checked) return fail('diagram is malformed');
+  if (mermaid && !checked.mermaid) fail('diagram drawing is malformed');
+  if (value.illustration !== undefined && !checked.svgIllustration) fail('illustration is malformed');
+  if (!checked.mermaid && !checked.svgIllustration) fail('diagram has nothing to show');
+  return defined({
+    id: checked.id,
+    kind: checked.kind,
+    title: checked.title,
+    question: checked.question,
+    takeaway: checked.takeaway,
+    mermaid: checked.mermaid && mermaid ? { source: checked.mermaid, svg: validateSvgs(mermaid.svg, 'diagram drawing') } : undefined,
+    illustration: checked.svgIllustration && (code === 'none' ? withoutEvidence(checked.svgIllustration) : checked.svgIllustration),
+    links: code === 'diffs' && checked.links?.length ? checked.links : undefined,
+  });
+}
+
+/** A copy without its click-to-code target. */
+export function omitEvidence<T extends { evidence?: unknown }>(item: T): Omit<T, 'evidence'> {
+  const copy = { ...item };
+  delete copy.evidence;
+  return copy;
+}
+
+/** An illustration with no click-to-code: its frames' and its map's evidence removed. */
+export function withoutEvidence(illustration: SvgIllustration): SvgIllustration {
+  return {
+    ...illustration,
+    scenarios: illustration.scenarios.map((scenario) => ({
+      ...scenario,
+      frames: scenario.frames.map(omitEvidence),
+    })),
+    ...(illustration.exploration
+      ? {
+          exploration: {
+            ...illustration.exploration,
+            entities: illustration.exploration.entities.map(omitEvidence),
+            relationships: illustration.exploration.relationships.map(omitEvidence),
+          },
+        }
+      : {}),
+  } as SvgIllustration;
+}
+
+function validateD2Frame(v: unknown): SnapshotD2Frame {
+  const frame = object(v, 'D2 frame');
+  return defined({
+    id: string(frame.id, 'D2 frame id', 200),
+    name: string(frame.name, 'D2 frame name', 300),
+    animated: frame.animated === true,
+    svg: svgString(frame.svg, 'D2 frame'),
+    entities: list(frame.entities, 'D2 entities', 500).map((e) => {
+      const entity = object(e, 'D2 entity');
+      return defined({
+        id: string(entity.id, 'D2 entity id', 300),
+        label: string(entity.label, 'D2 entity label', 300),
+        src: optionalString(entity.src, 'D2 entity source', 300),
+        dst: optionalString(entity.dst, 'D2 entity target', 300),
+        emphasized: entity.emphasized === true,
+      });
+    }),
+    notes: list(frame.notes, 'D2 notes', 100).map((n) => {
+      const note = object(n, 'D2 note');
+      return { subject: string(note.subject, 'D2 note subject', 300), text: string(note.text, 'D2 note', 2000) };
+    }),
+    layoutId: optionalString(frame.layoutId, 'D2 layout', 200),
+  });
+}
+
+function validateD2(v: unknown, code: SnapshotCode): SnapshotD2 {
+  const d2 = object(v, 'D2 diagram');
+  const spec = normalizeD2Diagram(d2.spec) ?? fail('D2 diagram is malformed');
+  const frames = object(d2.frames, 'D2 frames');
+  return {
+    spec: code === 'none' && spec.steps ? { ...spec, steps: spec.steps.map(omitEvidence) } : spec,
+    frames: {
+      light: list(frames.light, 'D2 light frames', 24).map(validateD2Frame),
+      dark: list(frames.dark, 'D2 dark frames', 24).map(validateD2Frame),
+    },
+  };
+}
+
+function validateHunk(v: unknown): SnapshotHunk {
+  const hunk = object(v, 'hunk');
+  return {
+    oldStart: count(hunk.oldStart, 'hunk start'),
+    newStart: count(hunk.newStart, 'hunk start'),
+    oldLines: count(hunk.oldLines, 'hunk length'),
+    newLines: count(hunk.newLines, 'hunk length'),
+    html: string(hunk.html, 'hunk', SNAPSHOT_LIMITS.html),
+  };
+}
+
+const STATUSES = ['added', 'deleted', 'modified', 'renamed'] as const;
+function validateFile(v: unknown): SnapshotFile {
+  const file = object(v, 'file');
+  const status = file.status === undefined ? undefined : (STATUSES as readonly unknown[]).includes(file.status) ? (file.status as SnapshotFile['status']) : fail('file status is unknown');
+  return defined({
+    path: string(file.path, 'file path', 1000),
+    previousPath: optionalString(file.previousPath, 'file path', 1000),
+    status,
+    additions: count(file.additions, 'file additions'),
+    deletions: count(file.deletions, 'file deletions'),
+    hunks: list(file.hunks, 'file hunks', SNAPSHOT_LIMITS.hunksPerFile).map(validateHunk),
+  });
+}
+
+function validateSection(v: unknown, code: SnapshotCode, sections: number): SnapshotSection {
+  const section = object(v, 'section');
+  const files = list(section.files ?? [], 'section files', SNAPSHOT_LIMITS.filesPerSection).map(validateFile);
+  if (code === 'none' && files.length) fail('a snapshot without code has section files');
+  const shownIn =
+    section.shownIn === undefined
+      ? undefined
+      : list(section.shownIn, 'section shown in', sections).map((n) => {
+          const value = count(n, 'section number');
+          return value >= 1 && value <= sections ? value : fail('section number is out of range');
+        });
+  const mechanism = section.mechanism === undefined ? undefined : (normalizeMechanism(section.mechanism) ?? fail('mechanism is malformed'));
+  return defined({
+    id: string(section.id, 'section id', 200),
+    title: string(section.title, 'section title', 1000),
+    narrative: string(section.narrative, 'section narrative'),
+    details: optionalString(section.details, 'section details'),
+    checks: list(section.checks ?? [], 'section checks', SNAPSHOT_LIMITS.checks).map((c) => string(c, 'check', 4000)),
+    diagrams: list(section.diagrams ?? [], 'section diagrams', SNAPSHOT_LIMITS.diagramsPerPlace).map((d) => validateDiagram(d, code)),
+    d2: section.d2 === undefined ? undefined : validateD2(section.d2, code),
+    mechanism: mechanism && code === 'none' ? withoutMechanismEvidence(mechanism) : mechanism,
+    files,
+    shownIn: shownIn?.length ? shownIn : undefined,
+  });
+}
+
+function withoutMechanismEvidence(scene: MechanismScene): MechanismScene {
+  return {
+    ...scene,
+    scenarios: scene.scenarios.map((scenario) => ({
+      ...scenario,
+      events: scenario.events.map(omitEvidence),
+    })),
+  };
+}
+
+const HEX_OR_FUNCTION = /^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab|color)\([\d\s.,%/a-z-]{1,80}\))$/i;
+function validateCodeTheme(v: unknown): ExplanationSnapshot['codeTheme'] {
+  const theme = object(v, 'code theme');
+  const name = string(theme.name, 'code theme name', 80);
+  if (!/^[\w-]+$/.test(name)) fail('code theme name is malformed');
+  let palette: CodePalette | undefined;
+  if (theme.palette !== undefined) {
+    const raw = object(theme.palette, 'code palette');
+    const entries = Object.entries(raw).map(([key, value]) => {
+      if (!/^[a-zA-Z]{1,40}$/.test(key)) fail('code palette key is malformed');
+      const colour = string(value, 'code palette colour', 100);
+      if (!HEX_OR_FUNCTION.test(colour.trim())) fail('code palette colour is malformed');
+      return [key, colour.trim()] as const;
+    });
+    palette = Object.fromEntries(entries) as unknown as CodePalette;
+  }
+  const styles =
+    theme.styles === undefined
+      ? undefined
+      : list(theme.styles, 'diff styles', 12).map((css) => {
+          const value = string(css, 'diff style', 400_000);
+          // A stylesheet never loads anything: no imports, and no url() but in-page references and data.
+          if (/@import/i.test(value) || /url\(\s*(?!['"]?(?:#|data:))/i.test(value) || /<\//.test(value)) fail('diff style loads content');
+          return value;
+        });
+  return defined({ name, palette, styles });
+}
+
+export type SnapshotValidation = { ok: true; snapshot: ExplanationSnapshot } | { ok: false; error: string };
+
+/**
+ * A snapshot read from anywhere (the save path, a file, a link), rebuilt from its known fields. Unknown fields are
+ * dropped; a wrong type, an unknown version, a broken diagram or an out-of-range value rejects the whole snapshot.
+ */
+export function validateExplanationSnapshot(value: unknown): SnapshotValidation {
+  try {
+    const root = object(value, 'snapshot');
+    if (root.format !== SNAPSHOT_FORMAT) fail('not an explanation snapshot');
+    if (root.version !== SNAPSHOT_VERSION) fail(`snapshot version ${String(root.version)} is not supported`);
+    const meta = validateMeta(root.meta);
+    const sectionsRaw = list(root.sections, 'sections', SNAPSHOT_LIMITS.sections);
+    const sections = sectionsRaw.map((s) => validateSection(s, meta.code, sectionsRaw.length));
+    if (!sections.length) fail('the snapshot has no sections');
+    if (new Set(sections.map((s) => s.id)).size !== sections.length) fail('section ids repeat');
+    const overview =
+      root.overview === undefined
+        ? undefined
+        : (() => {
+            const raw = object(root.overview, 'overview');
+            return {
+              summary: string(raw.summary, 'overview summary'),
+              diagrams: list(raw.diagrams ?? [], 'overview diagrams', SNAPSHOT_LIMITS.diagramsPerPlace).map((d) => validateDiagram(d, meta.code)),
+            };
+          })();
+    let terms: ExplanationSnapshot['terms'];
+    if (root.terms !== undefined) {
+      const raw = object(root.terms, 'terms');
+      const entries = Object.entries(raw);
+      if (entries.length > SNAPSHOT_LIMITS.terms) fail('too many terms');
+      terms = Object.fromEntries(
+        entries.map(([id, t]) => {
+          if (!/^[\w-]{1,80}$/.test(id)) fail('term id is malformed');
+          const term = object(t, 'term');
+          return [
+            id,
+            defined({
+              name: string(term.name, 'term name', 200),
+              text: string(term.text, 'term', 4000),
+              sectionId: optionalString(term.sectionId, 'term section', 200),
+            }),
+          ];
+        })
+      );
+    }
+    const snapshot: ExplanationSnapshot = defined({
+      format: SNAPSHOT_FORMAT,
+      version: SNAPSHOT_VERSION,
+      meta,
+      overview,
+      terms,
+      sections,
+      codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
+    });
+    if (snapshotBytes(snapshot) > SNAPSHOT_LIMITS.total) fail('the snapshot is too large');
+    return { ok: true, snapshot };
+  } catch (error) {
+    if (error instanceof Invalid) return { ok: false, error: error.message };
+    throw error;
+  }
+}
+
+// ── Helpers shared by the dialog, the main process and the reader ─────────────────────────────────────────────────
+
+/** The snapshot's size as UTF-8 JSON. */
+export function snapshotBytes(snapshot: ExplanationSnapshot): number {
+  return new TextEncoder().encode(JSON.stringify(snapshot)).length;
+}
+
+/** "1.4 MB", "320 KB". */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** `<repo>-pr<N>-explanation.html`; a stack is named after its first PR. Safe on every platform. */
+export function exportFileName(meta: Pick<SnapshotMeta, 'repo' | 'prs'>): string {
+  const repo = (meta.repo.split('/').pop() ?? 'explanation').replace(/[^\w.-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'repository';
+  const number = meta.prs[0]?.number;
+  return `${repo}${number ? `-pr${number}` : ''}-explanation.html`;
+}
+
+/**
+ * The reader's URL fragment as key=value pairs: `#s=3` now, `#key=…&s=3` once links carry their key. Unknown keys
+ * are kept, so a link's key is never dropped when the section changes.
+ */
+export function parseReaderFragment(hash: string): Map<string, string> {
+  const pairs = new Map<string, string>();
+  for (const part of hash.replace(/^#/, '').split('&')) {
+    if (!part) continue;
+    const at = part.indexOf('=');
+    const key = decodeFragment(at < 0 ? part : part.slice(0, at));
+    if (key) pairs.set(key, decodeFragment(at < 0 ? '' : part.slice(at + 1)));
+  }
+  return pairs;
+}
+const decodeFragment = (text: string) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+export function formatReaderFragment(pairs: ReadonlyMap<string, string>): string {
+  return [...pairs].map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
+}
