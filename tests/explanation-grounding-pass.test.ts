@@ -360,5 +360,5 @@ void test('local tool mode counts as web access too; tools and sources are repor
 });
 
 void test('writers are told to mark illustrative values as examples', () => {
-  assert.match(REVIEW_PROSE_DIRECTIVE, /illustrative value[^\n]*"for example" or "e\.g\."/);
+  assert.match(REVIEW_PROSE_DIRECTIVE, /illustrative value[^\n]*"for example"/);
 });

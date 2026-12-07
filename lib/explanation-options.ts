@@ -270,7 +270,7 @@ const styleInstructions: Record<ExplanationStyle, string> = {
 export function explanationInstructions(options: ExplanationPreferences, globalInstructions = ''): string {
   return [
     `Explanation style: ${EXPLANATION_STYLES.find((s) => s.value === options.style)?.label ?? 'Concise'}. ${styleInstructions[options.style]}`,
-    'For every style: use clear, concise prose and structured Markdown. Prefer useful bullets over long paragraphs. Explain the change at the right level; avoid filler. Use diagrams only when they clarify a mechanism or relationship.',
+    'For every style: use clear, concise prose and structured Markdown. Write short, connected paragraphs, and use a list only for parallel items. Explain the change at the right level; avoid filler. Use diagrams only when they clarify a mechanism or relationship.',
     options.style === 'custom' ? `Custom explanation instructions:\n${options.customInstructions.trim()}` : '',
     globalInstructions.trim() ? `User and repository conventions (also apply):\n${globalInstructions.trim()}` : '',
   ]

@@ -251,7 +251,7 @@ export const DETAILS_DIRECTIVE = `DETAILS — details
 "details" is optional depth, shown collapsed under the narrative: edge cases, other triggers, cleanup or ordering detail, and what the tests assert.
 - Essential qualifications stay in the narrative. A reader who never opens the details must not be misled.
 - Never restate the narrative or the code in other words. Add only what the visible text leaves out.
-- Use short Markdown bullets. Excerpt fences and term markers follow the narrative's rules, and its excerpts count toward the same limit.
+- Use a list for parallel items, such as separate edge cases. Keep connected reasoning in short paragraphs. Excerpt fences and term markers follow the narrative's rules, and its excerpts count toward the same limit.
 - Return "" when there is nothing worth adding. Most sections need none.
 `;
 

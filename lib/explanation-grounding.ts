@@ -643,7 +643,7 @@ export function markdownHeadings(markdown: string): string[] {
 export const termMarkers = (text: string): string[] => text.match(/\[\[[a-z][a-z0-9-]*(?:\|[^\]]*)?\]\]/g) ?? [];
 
 /** Inline code spans, with where they sit. */
-function codeSpans(text: string): { start: number; end: number; content: string }[] {
+export function codeSpans(text: string): { start: number; end: number; content: string }[] {
   const spans: { start: number; end: number; content: string }[] = [];
   const re = /(?<!\\)(`+)([\s\S]*?[^`])\1(?!`)/g;
   for (const match of text.matchAll(re)) {
