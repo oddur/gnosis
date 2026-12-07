@@ -135,6 +135,12 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const last = sections.length;
   const main = useRef<HTMLElement>(null);
   const [current, setCurrent] = useState(first);
+  /**
+   * The section a jump is taking the page to, until its scroll ends or the reader scrolls: J and K step from it, so a
+   * key pressed while a smooth scroll is still on its way goes on from where that jump goes, not from the page's
+   * position mid-scroll.
+   */
+  const heading = useRef<number | undefined>(undefined);
   const sectionElement = (index: number) => main.current?.querySelector<HTMLElement>(`[data-snapshot-section="${index}"]`);
   const go = useCallback(
     (requested: number, { focus = true, updateUrl = true }: { focus?: boolean; updateUrl?: boolean } = {}) => {
@@ -142,6 +148,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       const target = sectionElement(index);
       if (!target) return;
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      heading.current = index;
       target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
       if (focus) target.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
       setCurrent(index);
@@ -205,20 +212,35 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       const key = event.key.toLowerCase();
       if (key !== 'j' && key !== 'k') return;
       event.preventDefault();
-      go(reading() + (key === 'j' ? 1 : -1));
+      document.documentElement.dataset.readerKey = key;
+      go((heading.current ?? reading()) + (key === 'j' ? 1 : -1));
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [go, reading]);
   useEffect(() => {
     let frame = 0;
+    // While a jump scrolls, the section shown is where it goes; the page's position takes over when it ends.
     const scroll = () => {
+      if (heading.current !== undefined) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => setCurrent(reading()));
     };
+    const arrived = () => {
+      heading.current = undefined;
+      scroll();
+    };
+    // The reader scrolling on their own ends a jump's hold.
+    const own = () => {
+      heading.current = undefined;
+    };
     window.addEventListener('scroll', scroll, { passive: true });
+    window.addEventListener('scrollend', arrived, { passive: true });
+    for (const event of ['wheel', 'touchstart', 'pointerdown'] as const) window.addEventListener(event, own, { passive: true });
     return () => {
       window.removeEventListener('scroll', scroll);
+      window.removeEventListener('scrollend', arrived);
+      for (const event of ['wheel', 'touchstart', 'pointerdown'] as const) window.removeEventListener(event, own);
       cancelAnimationFrame(frame);
     };
   }, [reading]);

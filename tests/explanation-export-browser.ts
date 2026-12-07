@@ -53,7 +53,7 @@ void app.whenReady().then(async () => {
         throw new Error(`${code}: ${String(e)}`);
       }) as Promise<T>;
     const dump =
-      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,hash:location.hash,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:document.querySelectorAll('[data-snapshot-section]').length,width:innerWidth})";
+      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,position:document.querySelector('.snapshot-position')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
     const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
     const capture = async (name: string) => {
       if (!screenshotsEnabled()) return settleStill(win);
