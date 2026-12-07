@@ -155,16 +155,22 @@ void test('the reviewer gets one repair round; a second rejection or an omit dro
   assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'review-format']);
   assert.match(run.calls[2].content, /<previous_answer>[\s\S]*not valid JSON/);
   assert.equal(run.calls[2].systemPrompt, DIAGRAM_CRITIC_PROMPT);
-  // Still unreadable, or the call fails: the diagram passed every free check, so it is shown, and history says so.
+  // Still unreadable, or the call fails: fail closed. Not shown, and skipped (not dropped), so it stays drawable.
   run = stub([ARCH], ['looks fine', 'still fine']);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
-  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.status, 'skipped');
+  assert.equal(outcome.diagram, undefined);
+  assert.equal(outcome.reason, UNREVIEWED);
   assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'review-format', 'review']);
   assert.deepEqual(outcome.attempts.at(-1)?.issues, [UNREVIEWED]);
   run = stub([ARCH], []);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
-  assert.equal(outcome.status, 'ready');
+  assert.equal(outcome.status, 'skipped');
   assert.match(outcome.attempts[1].issues[0], /review call failed/);
+  // After a repair too: an unavailable second review never shows the repaired diagram.
+  run = stub([ARCH, ARCH], [JSON.stringify({ verdict: 'repair', findings: [{ severity: 'fix', text: 'Edges cross.' }] }), 'nope', 'nope']);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'skipped');
   // The model may decline.
   run = stub([JSON.stringify({ omit: 'No such flow in this code.' })], []);
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));

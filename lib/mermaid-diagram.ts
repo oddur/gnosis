@@ -21,9 +21,10 @@ export const MERMAID_LIMITS = {
   labelLine: 36,
   /** Characters in a whole node label, all lines together. */
   label: 72,
-  /** Words and characters in an edge label. */
+  /** Words and characters in an edge label's verb, and characters in its optional "(condition)". */
   edgeWords: 3,
   edgeChars: 32,
+  edgeCondition: 40,
   /** Characters in a sequence message or note. */
   message: 64,
   note: 90,
@@ -494,6 +495,21 @@ export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
 const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
 
 /**
+ * An edge label within limits: a 1–3 word verb, plus an optional trailing condition in parentheses that is not
+ * counted as words ("upsert on miss (prefsReadFromTable)"). A conditional call carries its condition.
+ */
+function edgeLabelFits(label: string): boolean {
+  const match = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(label);
+  const verb = (match ? match[1] : label).trim();
+  const condition = match ? match[2].trim() : '';
+  return (
+    words(verb) <= MERMAID_LIMITS.edgeWords &&
+    verb.length <= MERMAID_LIMITS.edgeChars &&
+    condition.length <= MERMAID_LIMITS.edgeCondition
+  );
+}
+
+/**
  * Syntax that can configure the renderer or make it fetch: init directives, front matter, node data (`@{ img: … }`),
  * sequence `link`/`links`/`properties`/`details` lines, CSS `url(…)`, script URLs and styling lines. The renderer
  * never draws a source with any of them (lib/mermaid.ts), and a saved or imported diagram with one is not shown
@@ -572,15 +588,25 @@ export function lintMermaid(source: string, kind: MermaidKind, options: { title?
         if (line.length > MERMAID_LIMITS.labelLine) issues.push(`Node label line too long: "${line.slice(0, 50)}".`);
     }
     for (const edge of outline.edges)
-      if (edge.label && (words(edge.label) > MERMAID_LIMITS.edgeWords || edge.label.length > MERMAID_LIMITS.edgeChars))
-        issues.push(`Edge label "${edge.label}" must be 1–3 words.`);
+      if (edge.label && !edgeLabelFits(edge.label))
+        issues.push(`Edge label "${edge.label}" must be 1–3 words, plus an optional short condition in parentheses.`);
+    // Sibling edges from one node, some labelled and some not, read as different relationships. Dashed edges (an old
+    // path, a removed call) already look different, so they don't count.
+    const outgoing = new Map<string, FlowEdge[]>();
+    for (const edge of outline.edges)
+      if (!edge.dashed) outgoing.set(edge.from, [...(outgoing.get(edge.from) ?? []), edge]);
+    for (const [from, edges] of outgoing)
+      if (edges.some((edge) => edge.label) && edges.some((edge) => !edge.label))
+        issues.push(
+          `Edges from ${from} are partly labelled: label every edge from ${from}, or group its targets in a subgraph with one labelled edge to the group.`
+        );
     if (!outline.nodes.some((node) => node.role === 'changed' || node.role === 'added' || node.role === 'removed'))
       issues.push('Mark the changed, added or removed nodes with :::changed, :::added or :::removed.');
   }
   return { outline, issues: [...new Set(issues)] };
 }
 
-/** Within design §6's limits: participants and messages, or nodes, subgraphs and 1–3 word edge labels. */
+/** Within design §6's limits: participants and messages, or nodes, subgraphs and 1–3 word edge labels (plus a condition). */
 export function mermaidWithinLimits(outline: MermaidOutline): boolean {
   if (outline.kind === 'sequence')
     return (
@@ -591,7 +617,7 @@ export function mermaidWithinLimits(outline: MermaidOutline): boolean {
     outline.nodes.length <= MERMAID_LIMITS.architecture.nodes &&
     outline.subgraphs.length <= MERMAID_LIMITS.architecture.subgraphs &&
     outline.edges.length <= MERMAID_LIMITS.architecture.edges &&
-    outline.edges.every((edge) => !edge.label || words(edge.label) <= MERMAID_LIMITS.edgeWords)
+    outline.edges.every((edge) => !edge.label || edgeLabelFits(edge.label))
   );
 }
 

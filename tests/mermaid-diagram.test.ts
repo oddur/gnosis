@@ -8,6 +8,7 @@ import {
   lintMermaid,
   mermaidHazards,
   mermaidOutlineText,
+  mermaidWithinLimits,
   outlineFlowchart,
   outlineSequence,
   sanitizeMermaid,
@@ -123,6 +124,15 @@ void test('limits and label lengths are enforced', () => {
   assert.ok(lintMermaid(crowded, 'sequence').issues.some((issue) => /participants/.test(issue)));
   const chatty = `flowchart LR\n  A[One]:::changed -->|reads the whole cache from disk| B[Two]`;
   assert.ok(lintMermaid(chatty, 'architecture').issues.some((issue) => /1–3 words/.test(issue)));
+  // A condition in parentheses is not counted as words: a conditional call carries it.
+  const conditional = `flowchart LR\n  A[get]:::changed -->|upsert on miss (prefsReadFromTable)| B[table]\n  A -->|reads (flag off)| C[cache]`;
+  assert.deepEqual(lintMermaid(conditional, 'architecture').issues, []);
+  assert.ok(mermaidWithinLimits(lintMermaid(conditional, 'architecture').outline));
+  // Sibling edges, some labelled and some not, read as different relationships.
+  const siblings = `flowchart LR\n  R[register]:::changed -->|register| X[csv]\n  R --> Y[json]`;
+  assert.ok(lintMermaid(siblings, 'architecture').issues.some((issue) => /partly labelled/.test(issue)));
+  const grouped = `flowchart LR\n  R[register]:::changed -->|register| X[csv]\n  R -->|register| Y[json]`;
+  assert.ok(!lintMermaid(grouped, 'architecture').issues.some((issue) => /partly labelled/.test(issue)));
   const unmarked = `flowchart LR\n  A[One] --> B[Two]`;
   assert.ok(lintMermaid(unmarked, 'architecture').issues.some((issue) => /:::changed/.test(issue)));
   assert.ok(lintMermaid(SEQ, 'architecture').issues.some((issue) => /flowchart LR/.test(issue)));
@@ -299,6 +309,8 @@ void test('the planner maps the overview when a component is inserted between ot
     'dual writes, caches, fallbacks',
     'adds or rewires two or more components',
     'Return [] for small, local or obvious changes',
+    'at most ONE diagram each, unless a second answers a clearly different question',
+    'A sequence and an illustration of the same flow are redundant',
   ])
     assert.ok(DIAGRAM_INTENT_DIRECTIVE.includes(directive), directive);
 });

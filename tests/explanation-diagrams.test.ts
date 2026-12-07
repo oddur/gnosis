@@ -327,8 +327,18 @@ void test('the prompts and the reviewer carry the clarity rules; diagrams get th
   const { buildSvgIllustrationDocument } = await import('../lib/svg-illustration-document');
   for (const directive of ['At most ONE band', 'OUTCOMES AND GUARDS', 'attempts < maxAttempts', 'pass-through participants', 'is "changed", not "new"'])
     assert.ok(SEQUENCE_DIAGRAM_PROMPT.includes(directive), directive);
-  for (const directive of ['"calls or depends on"', 'looked up by', 'wiring and construction'])
+  for (const directive of [
+    '"calls or depends on"',
+    'looked up by',
+    'wiring and construction',
+    'never a data hand-off',
+    '"upsert on miss (prefsReadFromTable)"',
+    'group them in a subgraph',
+    'in the order of the main path',
+  ])
     assert.ok(ARCHITECTURE_DIAGRAM_PROMPT.includes(directive), directive);
+  for (const directive of ['A reversed or invented direction', 'without its condition', 'makes a label ambiguous', 'Crossings:'])
+    assert.ok(DIAGRAM_CRITIC_PROMPT.includes(directive), directive);
   assert.ok(ILLUSTRATION_DIAGRAM_PROMPT.includes('"event → state"'));
   for (const directive of ['Outcomes:', 'Guards:', 'Edges:', 'Change marks:']) assert.ok(DIAGRAM_CRITIC_PROMPT.includes(directive), directive);
   const strict = buildSvgIllustrationDocument(svgFixture, 'token', 'light', true);

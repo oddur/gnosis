@@ -140,7 +140,8 @@ Check, in this order:
 3. Clarity. Labels are readable at the rendered size, use the code's real names, and do not overlap; the reading order is obvious; nothing that does not serve the takeaway crowds it; the limits (a sequence's 7 participants and 14 messages, an architecture's ~10 nodes) hold.
    - Outcomes: every call whose result matters to the takeaway shows its return or result (a miss returns undefined, a retried send returns 200).
    - Guards: each guard label states the actual condition, with the code's names ("attempts < maxAttempts", "retryable = status ≥ 500 or 429"), not a value one caller passes.
-   - Edges: in an architecture diagram every arrow means "calls or depends on", from caller to callee; a passive edge ("looked up by", "re-exported by") is a finding.
+   - Edges: in an architecture diagram every arrow means "calls or depends on", from caller to callee; a passive edge ("looked up by", "re-exported by") is a finding. A reversed or invented direction (a value handed into a function drawn as an edge from the receiver to its producer) is "wrong". A conditional call or write drawn without its condition ("upsert on miss (flag)") is "wrong": it claims the call always happens. Unlabelled sibling edges beside a labelled one that read as another relationship are a "fix".
+   - Crossings: an edge crossing that makes a label ambiguous (a reader could pair the label with the wrong edge) is "wrong"; a crossing that leaves every label clear is a "fix".
    - Change marks: at most one band, its note states the point (not a bare "new"), and it covers only what the PR adds or changes; a modified handler is "changed".
    - Values: the configured values the code sets (maxAttempts, delays, thresholds) appear where they decide behaviour.
    - Waits: sleeps, waits and backoff are explicit steps, not implied.

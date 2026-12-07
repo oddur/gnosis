@@ -51,6 +51,8 @@ export function startExplanationDiagrams(options: {
     builds.diagramFinished(reviewId, placeId, intent.id);
     if (outcome.status === 'skipped') {
       push(result.skipped, placeId, intent);
+      // Not drawn (a usage pause, the grace, an unavailable review): it keeps a Draw button, and Activity says why.
+      if (outcome.reason) result.notes.push(`Diagram “${intent.title}” was not drawn: ${outcome.reason}`);
       builds.event(reviewId, { type: 'diagram', id: intent.id, title: intent.title, status: 'skipped', note: 'not drawn' });
       return;
     }

@@ -214,7 +214,9 @@ export function countMermaid(source: string): MermaidCounts {
     for (const label of [...line.matchAll(/\|([^|]*)\|/g), ...line.matchAll(/--\s+([^-][^>]*?)\s+-->/g)].map((match) =>
       match[1].trim()
     ))
-      if (label.split(/\s+/).filter(Boolean).length > LIMITS.edgeLabelWords) counts.longEdgeLabels.push(label);
+      // A trailing "(condition)" is not counted: a conditional call carries its condition.
+      if (label.replace(/\s*\([^()]*\)\s*$/, '').split(/\s+/).filter(Boolean).length > LIMITS.edgeLabelWords)
+        counts.longEdgeLabels.push(label);
     line = line
       .replace(/\|[^|]*\|/g, ' ')
       .replace(/--\s+[^-][^>]*?\s+-->/g, ' --> ')

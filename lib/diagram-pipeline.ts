@@ -168,10 +168,15 @@ const previousBlock = (diagram: ExplanationDiagram) =>
 
 const VERDICTS = { accept: 'ok', repair: 'fix', omit: 'reject' } as const;
 
-/** History note for a diagram shown without a review: it passed every free check, and the reviewer was unavailable. */
-export const UNREVIEWED = 'The review was unavailable; shown because the diagram passed every free check.';
+/**
+ * History note for a diagram the reviewer could not review, even after its format retry. Fail closed: it is not shown;
+ * it stays in the plan as not drawn, so the reader can Draw it again.
+ */
+export const UNREVIEWED = 'The review was unavailable; not shown, and kept so it can be drawn again.';
 
 class Dropped extends Error {}
+/** The review was unavailable: the diagram is not shown and stays drawable (status `skipped`). */
+class Unreviewed extends Error {}
 
 const skippedOutcome = (placeId: string, intent: DiagramIntent, reason: string): DiagramOutcome => ({
   placeId,
@@ -375,9 +380,8 @@ export async function drawDiagram(
         outcome.attempts.push({ stage: 'review', issues: [`The review call failed: ${error instanceof Error ? error.message.slice(0, 300) : String(error)}`] });
       }
       if (!critique) {
-        // No review: a diagram that passed every free check is shown, and the history says it went unreviewed.
         outcome.attempts.push({ stage: 'review', issues: [UNREVIEWED] });
-        return { diagram, critique: undefined };
+        throw new Unreviewed(UNREVIEWED);
       }
       candidate.attempt.review = {
         verdict: VERDICTS[critique.verdict],
@@ -393,7 +397,7 @@ export async function drawDiagram(
       return outcome;
     };
     const first = await review(checked);
-    if (!first.critique || first.critique.verdict === 'accept') return show(first.diagram);
+    if (first.critique.verdict === 'accept') return show(first.diagram);
     if (first.critique.verdict === 'omit')
       throw new Dropped(`The reviewer rejected it: ${first.critique.findings[0]?.text ?? 'no faithful diagram'}`);
     // One repair for every finding at once.
@@ -409,7 +413,6 @@ export async function drawDiagram(
       return show(first.diagram);
     }
     const second = await review(repaired, first.critique.findings);
-    if (!second.critique) return show(second.diagram);
     if (second.critique.verdict === 'omit')
       throw new Dropped(`The reviewer rejected the repair: ${second.critique.findings[0]?.text ?? 'no faithful diagram'}`);
     // Only what is still wrong drops a diagram; a remaining clarity finding does not.
@@ -417,8 +420,8 @@ export async function drawDiagram(
     if (wrong.length) throw new Dropped(`Still wrong after one repair: ${wrong[0].text}`);
     return show(second.diagram);
   } catch (error) {
-    if (error instanceof Dropped) {
-      outcome.status = 'dropped';
+    if (error instanceof Dropped || error instanceof Unreviewed) {
+      outcome.status = error instanceof Unreviewed ? 'skipped' : 'dropped';
       outcome.reason = error.message;
       delete outcome.diagram;
       return outcome;
