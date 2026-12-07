@@ -339,7 +339,7 @@ export function draftDiagram(
   if (diagramFormat(intent) === 'mermaid') {
     if (typeof value.mermaid !== 'string' || !value.mermaid.trim()) return { issues: ['"mermaid" must be the diagram source.'] };
     const kind: MermaidKind = intent.kind === 'sequence' ? 'sequence' : 'architecture';
-    const checked = checkMermaid(value.mermaid, kind);
+    const checked = checkMermaid(value.mermaid, kind, { title });
     const known = new Set(
       checked.outline.kind === 'sequence' ? checked.outline.participants.map((p) => p.id) : checked.outline.nodes.map((n) => n.id)
     );
@@ -347,9 +347,53 @@ export function draftDiagram(
     const kept = links.filter((link) => known.has(link.node));
     return { diagram: { ...base, mermaid: checked.source, ...(kept.length ? { links: kept } : {}) }, issues };
   }
-  const svg = normalizeSvgIllustration(value.svgIllustration);
+  const svg = normalizeSvgIllustration(withoutHostAttributes(value.svgIllustration));
   if (!svg) return { issues: ['"svgIllustration" is missing or invalid: check version, plan, scenarios, frames and size limits.'] };
-  return { diagram: { ...base, svgIllustration: svg }, issues: [] };
+  return { diagram: { ...base, svgIllustration: svg }, issues: illustrationStructureIssues(svg, intent) };
+}
+
+/** Presentation attributes the host owns (fonts, text rendering): removed, not rejected. */
+const HOST_ATTRIBUTES = /\s(?:font-family|font-style|font-stretch|letter-spacing|word-spacing|text-rendering|shape-rendering)\s*=\s*(?:"[^"]*"|'[^']*')/gi;
+
+/** The model's illustration with the attributes the host owns removed from every frame. */
+export function withoutHostAttributes(value: unknown): unknown {
+  if (!object(value) || !Array.isArray(value.scenarios)) return value;
+  return {
+    ...value,
+    scenarios: value.scenarios.map((scenario: unknown) =>
+      object(scenario) && Array.isArray(scenario.frames)
+        ? {
+            ...scenario,
+            frames: scenario.frames.map((frame: unknown) =>
+              object(frame) && typeof frame.svg === 'string' ? { ...frame, svg: frame.svg.replace(HOST_ATTRIBUTES, '') } : frame
+            ),
+          }
+        : scenario
+    ),
+  };
+}
+
+/** Connectors in a frame: lines, polylines and paths with an arrow marker. */
+export const connectorCount = (svg: string) =>
+  (svg.match(/<(?:line|polyline)\b/gi)?.length ?? 0) + (svg.match(/<path\b[^>]*marker-(?:end|start)/gi)?.length ?? 0);
+
+/**
+ * The structure stays visible in every frame: frames change emphasis, values and position, never which connectors
+ * exist. A map or a state diagram shows its connectors from the first, resting frame.
+ */
+export function illustrationStructureIssues(svg: SvgIllustration, intent: Pick<DiagramIntent, 'needs' | 'title' | 'question'>): string[] {
+  const issues: string[] = [];
+  const structural = !!intent.needs?.includes('interactive') || /\bstates?\b|state machine|lifecycle|transition/i.test(`${intent.title} ${intent.question}`);
+  for (const scenario of svg.scenarios) {
+    const counts = scenario.frames.map((frame) => connectorCount(frame.svg));
+    if (structural && counts[0] === 0)
+      issues.push(`Scenario "${scenario.title}": the first frame must show the whole structure, with every transition or link drawn.`);
+    if (counts.some((count) => count !== counts[0]))
+      issues.push(
+        `Scenario "${scenario.title}": keep every connector in every frame (${counts.join(', ')} by frame). Frames change emphasis, values and positions, never the structure.`
+      );
+  }
+  return issues;
 }
 
 /** A place's planned diagrams that can still be drawn: not drawn yet, not dropped, with the code to draw from. */

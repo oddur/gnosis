@@ -111,6 +111,8 @@ export function labelText(raw: string): string {
   return text
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<[^>]*>/g, '')
+    .replace(/#quot;/g, '"')
+    .replace(/#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)))
     .replace(/&quot;/g, '"')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -351,6 +353,98 @@ export function outlineSequence(source: string): SequenceOutline {
 export const outlineMermaid = (source: string, kind: MermaidKind): MermaidOutline =>
   kind === 'sequence' ? outlineSequence(source) : outlineFlowchart(source);
 
+/** `#` and `;` in label text as Mermaid entity codes (`#35;`, `#59;`); entities already written are kept. */
+export function escapeLabelEntities(text: string): string {
+  return text
+    .split(/(#(?:\d{2,}|[a-zA-Z]{2,});)/)
+    .map((part, index) => (index % 2 ? part : part.replace(/[#;]/g, (char) => (char === '#' ? '#35;' : '#59;'))))
+    .join('');
+}
+
+const UNSAFE_LABEL = /[;#"()[\]{}|]/;
+
+/** A node label Mermaid reads as written: quoted with its specials as entities when it holds any. */
+function safeNodeLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^".*"$/s.test(trimmed)) return `"${escapeLabelEntities(trimmed.slice(1, -1).replace(/"/g, '#quot;'))}"`;
+  if (!UNSAFE_LABEL.test(trimmed.replace(/<br\s*\/?>/gi, ''))) return raw;
+  return `"${escapeLabelEntities(trimmed.replace(/"/g, '#quot;'))}"`;
+}
+
+const CLOSERS: Record<string, string> = { '[': ']', '(': ')', '{': '}' };
+
+/**
+ * One flowchart line with every label safe to parse: a node label holding `;`, `#`, quotes or brackets is quoted
+ * with entities (`A[for (;;)]` → `A["for (#59;#59;)"]`), and edge labels get entities. Mermaid otherwise reads `;` as
+ * the end of a statement and `#` as the start of an entity, and drops or breaks the label.
+ */
+export function safeFlowchartLine(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    const char = line[i];
+    if (char === '|') {
+      const end = line.indexOf('|', i + 1);
+      if (end < 0) return out + line.slice(i);
+      out += `|${escapeLabelEntities(line.slice(i + 1, end))}|`;
+      i = end + 1;
+      continue;
+    }
+    const id = /^[A-Za-z0-9_]\w*/.exec(line.slice(i))?.[0];
+    if (!id || (i > 0 && /\w/.test(line[i - 1]))) {
+      out += char;
+      i++;
+      continue;
+    }
+    out += id;
+    i += id.length;
+    const shape = SHAPES.find(([open]) => line.startsWith(open, i));
+    if (!shape || line.startsWith(':::', i)) continue;
+    const [open, close] = shape;
+    const start = i + open.length;
+    let end = -1;
+    if (line[start] === '"') {
+      const quote = line.indexOf('"', start + 1);
+      end = quote < 0 ? -1 : line.indexOf(close, quote + 1);
+    } else {
+      // The label runs to the shape's close at depth 0, so brackets inside it stay with it.
+      const bracket = open.at(-1) ?? '';
+      const closer = CLOSERS[bracket];
+      let depth = 0;
+      for (let j = start; j < line.length; j++) {
+        if (line.startsWith(close, j) && depth === 0) {
+          end = j;
+          break;
+        }
+        if (closer && line[j] === bracket) depth++;
+        else if (closer && line[j] === closer) depth = Math.max(0, depth - 1);
+      }
+    }
+    if (end < 0) {
+      out += line.slice(i);
+      return out;
+    }
+    out += open + safeNodeLabel(line.slice(start, end)) + close;
+    i = end + close.length;
+  }
+  return out;
+}
+
+const SEQUENCE_TEXT = /^(\s*(?:note\s+(?:over|left of|right of)\s+[^:]+|.+?(?:-->>|->>|-->|->|--x|-x|--\)|-\))[+-]?\s*[^:]+?)\s*:)(.*)$/i;
+const SEQUENCE_BLOCK = /^(\s*(?:alt|else|opt|loop|par|and|critical|option|break)\b)(.*)$/;
+
+/** One sequence line with its message, note or block text safe to parse (`loop for (;;)` → `loop for (#59;#59;)`). */
+export function safeSequenceLine(line: string): string {
+  if (/^\s*rect\b/.test(line)) return line;
+  const alias = /^(\s*(?:participant|actor)\s+\S+\s+as\s+)(.*)$/.exec(line);
+  if (alias) return alias[1] + escapeLabelEntities(alias[2]);
+  const text = SEQUENCE_TEXT.exec(line);
+  if (text) return text[1] + escapeLabelEntities(text[2]);
+  const block = SEQUENCE_BLOCK.exec(line);
+  if (block) return block[1] + escapeLabelEntities(block[2]);
+  return line;
+}
+
 /**
  * The source we keep: fences, init directives, comments, styling (`style`, `classDef`, `linkStyle`), `click` lines and
  * unknown roles removed; markup other than `<br/>` dropped from labels; every `rect` band in the canonical colour.
@@ -384,6 +478,8 @@ export function sanitizeMermaid(raw: string, kind: MermaidKind): string {
     }
     // Inline styling the model may put in a label.
     line = line.replace(/<(?!br\s*\/?>)\/?[a-z][^>]*>/gi, '');
+    // Labels Mermaid would misread: ";" ends a statement and "#" starts an entity.
+    line = kind === 'sequence' ? safeSequenceLine(line) : safeFlowchartLine(line.replace(/;\s*$/, ''));
     lines.push(line);
   }
   source = lines.join('\n');
@@ -412,7 +508,7 @@ export function mermaidHazards(source: string): string[] {
 }
 
 /** The free checks for a kept source: header, limits, label lengths, band notes. Mermaid's parser runs separately. */
-export function lintMermaid(source: string, kind: MermaidKind): { outline: MermaidOutline; issues: string[] } {
+export function lintMermaid(source: string, kind: MermaidKind, options: { title?: string } = {}): { outline: MermaidOutline; issues: string[] } {
   const issues: string[] = [];
   const first = source.split('\n').find((line) => line.trim())?.trim() ?? '';
   if (source.length > MERMAID_LIMITS.source) issues.push(`Source too long (${source.length} characters, limit ${MERMAID_LIMITS.source}).`);
@@ -439,7 +535,12 @@ export function lintMermaid(source: string, kind: MermaidKind): { outline: Merma
     // here explains a change, so it has at least one band, as an architecture diagram has a changed node.
     const lines = source.split('\n').map((line) => line.trim()).filter(Boolean);
     const bands = lines.flatMap((line, index) => (/^rect\b/.test(line) ? [lines[index + 1] ?? ''] : []));
-    if (!bands.length) issues.push('Mark the new or changed messages with a rect band that starts with "Note over A,B: new" (or "changed").');
+    // A flow that is new as a whole has no band: its title says "(new)". Bands mark the new part of an existing flow.
+    const wholeFlowNew = /\(new\)/i.test(options.title ?? '');
+    if (!bands.length && !wholeFlowNew)
+      issues.push('Mark the new or changed messages with a rect band that starts with "Note over A,B: new" (or "changed"). If the whole flow is new, use no band and end the title with "(new)".');
+    if (bands.length && (wholeFlowNew || (outline.messages.length > 0 && outline.messages.every((m) => m.band))))
+      issues.push('Every message is new: remove the band and end the title with "(new)". Bands mark only the new or changed part of an existing flow.');
     if (bands.some((first) => !/^note\s+over\s+[^:]+:\s*(?:new|changed)\b/i.test(first)))
       issues.push('Each rect band must start with a note "new" or "changed" (Note over A,B: new …).');
     if (/^\s*box\b/m.test(source)) issues.push('Do not use box groups; use participant order instead.');
@@ -483,9 +584,9 @@ export function mermaidWithinLimits(outline: MermaidOutline): boolean {
 }
 
 /** Sanitize, then lint. */
-export function checkMermaid(raw: string, kind: MermaidKind): MermaidCheck {
+export function checkMermaid(raw: string, kind: MermaidKind, options: { title?: string } = {}): MermaidCheck {
   const source = sanitizeMermaid(raw, kind);
-  const { outline, issues } = lintMermaid(source, kind);
+  const { outline, issues } = lintMermaid(source, kind, options);
   return { source, outline, issues };
 }
 

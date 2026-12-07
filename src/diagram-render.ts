@@ -1,6 +1,6 @@
 import { BrowserWindow } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { DIAGRAM_TOKENS, mermaidConfig, prepareMermaid } from '../lib/diagram-theme';
+import { DIAGRAM_TOKENS, markBandNotes, mermaidConfig, prepareMermaid } from '../lib/diagram-theme';
 import type { MermaidKind } from '../lib/mermaid-diagram';
 import type { MermaidRender } from '../lib/diagram-pipeline';
 import type { GenerationImage } from '../lib/provider';
@@ -66,6 +66,7 @@ export async function renderMermaidInBrowser(source: string, kind: MermaidKind, 
             catch (error) { return { error: String(error && error.message || error).slice(0, 600) }; }
             document.body.style.background = ${JSON.stringify(tokens.card)};
             document.body.innerHTML = '<div id="host" style="display:inline-block;padding:16px">' + svg + '</div>';
+            (${markBandNotes.toString()})(document.querySelector('#host svg'));
             await document.fonts.ready;
             await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
             const host = document.getElementById('host').getBoundingClientRect();

@@ -1,5 +1,5 @@
 import { MERMAID_LIMITS } from '../mermaid-diagram';
-import { DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE } from './shared';
+import { DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
 
 /** The prompt for one architecture diagram (a Mermaid flowchart with role classes and subgraph boundaries). */
 export const ARCHITECTURE_DIAGRAM_PROMPT = `You draw ONE Mermaid architecture diagram (a flowchart) for a code review explanation. It answers the question in <diagram_intent>: which components exist, how they relate, what this change adds or changes, and where the boundaries are.
@@ -27,8 +27,14 @@ What it shows:
 - "flowchart LR" for a pipeline or call chain, "flowchart TB" for layers. Node ids are short letters or digits; the label is the real identifier.
 - Every node gets exactly one role class: :::changed (exists before, modified here), :::added (new in this change), :::removed (deleted by this change), :::context (unchanged, shown so the change makes sense), :::external (outside the codebase: a service, a library, the user).
 - A label may add a second line with a short role: Cache["SnapshotCache<br/>last snapshot per repo"]. Keep labels short; no other markup.
-- Subgraphs mark real boundaries (process, service, package, trust), with a plain label: subgraph main [Main process]. Do not draw a subgraph for a single node.
-- Edge labels are 1–3 words naming the relationship: calls, reads, writes, emits, owns. Use -.-> for asynchronous or indirect effects, --> for direct calls.
+- Subgraphs mark real boundaries (process, service, package, trust), with a plain label: subgraph main [Main process]. Do not draw a subgraph for a single node. Clustering related nodes in a subgraph also keeps edges from crossing.
+- "flowchart LR" for a pipeline, "flowchart TB" for a layered stack. Define nodes in reading order, so the layout keeps them in order.
+
+EDGES
+- Draw an edge only for a call, import or dependency the code shows. An import is not a call.
+- Dynamic dispatch goes to the interface, registry or map the code looks up, not to the implementations behind it: exportResults --> ExporterRegistry, and the registry does not call each exporter.
+- About 10 edges at most. Leave out edges that repeat what another edge implies.
+- Label only edges whose meaning isn't obvious, with 1–3 words: calls, reads, writes, emits, owns. Use -.-> for asynchronous or indirect effects, --> for direct calls.
 
 HARD LIMITS
 - ${MERMAID_LIMITS.architecture.nodes} nodes at most, ${MERMAID_LIMITS.architecture.subgraphs} subgraphs at most, ${MERMAID_LIMITS.architecture.edges} edges at most. A label line fits in ${MERMAID_LIMITS.labelLine} characters.
@@ -37,5 +43,7 @@ HARD LIMITS
 - links: one per node that maps to a definition, using an exact path and a new-side line from the code you were given.
 
 ${DIAGRAM_NO_STYLE_RULE}
+
+${DIAGRAM_SYNTAX_RULE}
 
 ${DIAGRAM_FAITHFUL_RULES}`;

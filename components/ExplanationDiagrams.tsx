@@ -7,7 +7,7 @@ import { SvgIllustration } from './SvgIllustration';
 import { MermaidDiagram } from './MermaidDiagram';
 import { LoadingIndicator } from './LoadingState';
 import { renderDiagramMermaid } from '../lib/mermaid';
-import { looksLikeIdentifier } from '../lib/diagram-theme';
+import { looksLikeIdentifier, markBandNotes } from '../lib/diagram-theme';
 import { outlineFlowchart, outlineSequence } from '../lib/mermaid-diagram';
 import {
   diagramTextAlternative,
@@ -437,9 +437,11 @@ function MermaidArt({
       svg.style.minWidth = `${Math.ceil(width * READABLE_SCALE)}px`;
     }
     // Participants named by an identifier read in the code font, as flowchart nodes do (lib/diagram-theme.ts).
-    if (kind === 'sequence')
+    if (kind === 'sequence') {
       for (const text of svg.querySelectorAll<SVGTextElement>('text.actor'))
         if (looksLikeIdentifier(text.textContent)) text.classList.add('dg-ident-text');
+      markBandNotes(svg);
+    }
     svg.setAttribute('role', 'img');
     svg.setAttribute('aria-label', diagram.title);
     svg.removeAttribute('aria-roledescription');

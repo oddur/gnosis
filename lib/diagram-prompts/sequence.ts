@@ -1,5 +1,5 @@
 import { MERMAID_LIMITS } from '../mermaid-diagram';
-import { DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE } from './shared';
+import { DIAGRAM_FAITHFUL_RULES, DIAGRAM_NO_STYLE_RULE, DIAGRAM_OMIT_RULE, DIAGRAM_SYNTAX_RULE } from './shared';
 
 /** The prompt for one sequence diagram (Mermaid `sequenceDiagram`). */
 export const SEQUENCE_DIAGRAM_PROMPT = `You draw ONE Mermaid sequence diagram for a code review explanation. It answers the question in <diagram_intent> so the reader can predict the takeaway.
@@ -33,7 +33,11 @@ CHANGE MARKING (fixed convention, use it exactly)
 - Wrap each run of messages this change adds in one block: "rect rgb(0, 0, 0)" then, as its first line, "Note over <first participant>,<last participant>: new", the messages, then "end".
 - For messages that exist before the change but now behave differently, the note says "changed" instead, followed by at most 5 words saying how ("changed: retries twice").
 - Unchanged messages stay outside bands; keep only the ones the reader needs for context. The band colour you write is replaced by the host.
-- Every diagram has at least one band: it explains this change. Every band starts with its note.
+- Bands mark the new or changed part of an existing flow, and every band starts with its note. When every message is new (the whole flow is new), use no band and end the title with "(new)".
+
+FOCUS
+- Show the main path, and one alt for the key branch. Push secondary branches, retries of retries and error details to the prose.
+- Over the limit? First merge a call and its return into one message where the return adds nothing ("get(id) → snapshot"), then omit trivial steps.
 
 HARD LIMITS
 - ${MERMAID_LIMITS.sequence.participants} participants at most, ${MERMAID_LIMITS.sequence.messages} messages at most. A participant label fits in ${MERMAID_LIMITS.labelLine} characters, a message in ${MERMAID_LIMITS.message}, a note in ${MERMAID_LIMITS.note}.
@@ -41,5 +45,7 @@ HARD LIMITS
 - links: one per participant that maps to a definition, using an exact path and a new-side line from the code you were given.
 
 ${DIAGRAM_NO_STYLE_RULE}
+
+${DIAGRAM_SYNTAX_RULE}
 
 ${DIAGRAM_FAITHFUL_RULES}`;

@@ -181,6 +181,9 @@ export function diagramThemeCss(tokens: DiagramTokens): string {
     `.node rect{rx:6px;ry:6px;}`,
     // Mermaid writes sequence text sizes inline; these win so a sequence reads at the flowchart's scale.
     `.messageText{font-size:13px !important;}`,
+    // A band's "new" or "changed" note is a chip in the accent tint (markBandNotes), not a blank grey row.
+    `rect.note.dg-band-note{fill:${tokens.accent} !important;stroke:${tokens.ring} !important;stroke-width:1px !important;}`,
+    `text.noteText.dg-band-note-text,text.noteText.dg-band-note-text>tspan{fill:${tokens.accentForeground} !important;font-weight:600 !important;letter-spacing:.02em;}`,
     `.noteText,.noteText>tspan{font-size:12px !important;color:${tokens.mutedForeground};}`,
     `.loopText,.loopText>tspan,.labelText,.labelText>tspan{font-size:12px !important;font-weight:600;}`,
     `text.actor,text.actor>tspan{font-size:13px !important;font-weight:600;}`,
@@ -202,8 +205,8 @@ export function mermaidConfig(tokens: DiagramTokens, dark: boolean) {
       htmlLabels: true,
       curve: 'basis' as const,
       padding: 14,
-      nodeSpacing: 36,
-      rankSpacing: 48,
+      nodeSpacing: 44,
+      rankSpacing: 56,
       diagramPadding: 12,
       useMaxWidth: false,
     },
@@ -298,3 +301,33 @@ function replaceNodeLabel(source: string, id: string, open: string, close: strin
 }
 
 export const MERMAID_BAND = CANONICAL_BAND;
+
+/**
+ * Marks a sequence band's note ("new …" or "changed …") as a chip: the accent tint, sized to its text, centred where
+ * Mermaid drew the note. Self-contained (no imports, no closure), so the offscreen renderer runs it from its source
+ * (src/diagram-render.ts) as the reader runs it.
+ */
+export function markBandNotes(root: Element): void {
+  const texts = Array.from(root.querySelectorAll('text.noteText'));
+  for (const text of texts) {
+    const label = (text.textContent || '').trim();
+    if (!/^(?:new|changed)\b/i.test(label)) continue;
+    const group = text.parentElement;
+    const rect = group ? group.querySelector('rect.note') : null;
+    text.setAttribute('class', `${text.getAttribute('class') || ''} dg-band-note-text`);
+    if (!rect) continue;
+    rect.setAttribute('class', `${rect.getAttribute('class') || ''} dg-band-note`);
+    try {
+      const box = (text as SVGGraphicsElement).getBBox();
+      const width = Math.ceil(box.width + 20);
+      const height = Math.ceil(box.height + 8);
+      rect.setAttribute('x', String(Math.round(box.x + box.width / 2 - width / 2)));
+      rect.setAttribute('y', String(Math.round(box.y + box.height / 2 - height / 2)));
+      rect.setAttribute('width', String(width));
+      rect.setAttribute('height', String(height));
+      rect.setAttribute('rx', String(Math.round(height / 2)));
+    } catch {
+      // Not laid out (a detached node): the tint alone marks it.
+    }
+  }
+}

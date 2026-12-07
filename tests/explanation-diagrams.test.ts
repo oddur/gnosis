@@ -15,6 +15,8 @@ import {
   drawableIntents,
   plannedIntent,
   withoutDrawContext,
+  draftDiagram,
+  connectorCount,
   type DiagramIntent,
 } from '../lib/explanation-diagrams';
 import type { ReviewGuide } from '../lib/types';
@@ -258,4 +260,35 @@ void test('explorable maps name added and removed parts', () => {
   });
   assert.deepEqual(exploration?.entities.map((e) => EXPLORATION_CHANGE_LABEL[e.change].short), ['New', 'Removed', 'Context']);
   assert.equal(normalizeDiagramExploration({ kind: 'architecture', entities: [{ id: 'a', label: 'A', summary: 's', change: 'moved' }], relationships: [] }), null);
+});
+
+void test('illustrations: host-owned attributes are removed, and every frame keeps the structure', () => {
+  const frame = (svg: string, title = 'F') => ({ title, caption: 'C', svg });
+  const illustration = (frames: ReturnType<typeof frame>[]) => ({
+    version: 1,
+    title: 'States',
+    takeaway: 'Closed opens after five failures.',
+    assumptions: 'Illustrative.',
+    plan: { question: 'q', visualApproach: 'v', whyThisForm: 'w', encodings: 'e', motion: '' },
+    scenarios: [{ id: 's', title: 'Breaker', input: 'i', frames }],
+  });
+  const states = normalizeDiagramIntent(
+    { id: 'st', kind: 'illustration', title: 'Breaker states', question: 'When does the breaker open?', takeaway: 't', needs: ['motion'], focus: [], evidence: [] },
+    'st'
+  ) as DiagramIntent;
+  const arrow = '<path d="M0 0L10 10" marker-end="url(#a)"/>';
+  // font-family is the host's: removed, and the drawing passes.
+  const fonts = draftDiagram(states, {
+    svgIllustration: illustration([frame(`<svg viewBox="0 0 560 320"><text font-family="Arial" font-weight="600">Open</text>${arrow}</svg>`)]),
+  });
+  assert.deepEqual(fonts.issues, []);
+  assert.doesNotMatch(fonts.diagram?.svgIllustration?.scenarios[0].frames[0].svg ?? '', /font-family/);
+  assert.match(fonts.diagram?.svgIllustration?.scenarios[0].frames[0].svg ?? '', /font-weight="600"/);
+  // A first frame without the transitions teaches nothing; frames that add connectors reveal structure piece by piece.
+  const empty = draftDiagram(states, {
+    svgIllustration: illustration([frame('<svg viewBox="0 0 560 320"><rect/></svg>'), frame(`<svg viewBox="0 0 560 320"><rect/>${arrow}</svg>`)]),
+  });
+  assert.ok(empty.issues.some((issue) => /first frame must show the whole structure/.test(issue)));
+  assert.ok(empty.issues.some((issue) => /keep every connector in every frame \(0, 1/.test(issue)));
+  assert.equal(connectorCount(`<svg><line/><polyline/>${arrow}<path d="M0 0"/></svg>`), 3);
 });

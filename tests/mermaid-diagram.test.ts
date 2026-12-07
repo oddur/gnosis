@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   CANONICAL_BAND,
   checkMermaid,
+  escapeLabelEntities,
   lintMermaid,
   mermaidHazards,
   mermaidOutlineText,
@@ -197,4 +198,32 @@ void test('every sequence band starts with its note, and a sequence marks at lea
     'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new\n    A->>B: get()\n  end\n  rect rgb(0,0,0)\n    A->>B: again\n  end';
   assert.ok(lintMermaid(secondUnmarked, 'sequence').issues.some((issue) => /Each rect band must start/.test(issue)));
   assert.deepEqual(lintMermaid(SEQ, 'sequence').issues, []);
+});
+
+void test('labels Mermaid would misread are escaped before parsing: semicolons, # and brackets', () => {
+  const seq = sanitizeMermaid(
+    'sequenceDiagram\n  participant A as ApiClient.get() #1\n  loop for (;;)\n    W->>Q: claim(now); retry #2\n  end\n  Note over A,W: new; #3',
+    'sequence'
+  );
+  assert.match(seq, /loop for \(#59;#59;\)/);
+  assert.match(seq, /participant A as ApiClient.get\(\) #35;1/);
+  assert.match(seq, /W->>Q: claim\(now\)#59; retry #35;2/);
+  assert.match(seq, /Note over A,W: new#59; #35;3/);
+  const outline = outlineSequence(seq);
+  assert.equal(outline.messages[0].text, 'claim(now); retry #2', 'the text version reads the real characters');
+  const flow = sanitizeMermaid('flowchart LR\n  A[run(for (;;))]:::changed -->|retry #2; later| B("quoted #1")\n  C[plain label]:::added;', 'architecture');
+  assert.match(flow, /A\["run\(for \(#59;#59;\)\)"\]:::changed/);
+  assert.match(flow, /\|retry #35;2#59; later\|/);
+  assert.match(flow, /B\("quoted #35;1"\)/);
+  assert.match(flow, /C\[plain label\]:::added$/m, 'a safe label and a trailing ";" separator');
+  assert.deepEqual(outlineFlowchart(flow).nodes.map((n) => n.label), ['run(for (;;))', 'quoted #1', 'plain label']);
+  assert.equal(escapeLabelEntities('#quot; and #35; stay'), '#quot; and #35; stay');
+});
+
+void test('a whole new flow has no band and says (new) in its title; a band around everything is refused', () => {
+  const plain = 'sequenceDiagram\n  A->>B: get()\n  B-->>A: value';
+  assert.deepEqual(lintMermaid(plain, 'sequence', { title: 'Token refresh (new)' }).issues, []);
+  const banded = 'sequenceDiagram\n  rect rgb(0,0,0)\n    Note over A,B: new\n    A->>B: get()\n    B-->>A: value\n  end';
+  assert.ok(lintMermaid(banded, 'sequence').issues.some((issue) => /Every message is new/.test(issue)));
+  assert.ok(lintMermaid(banded, 'sequence', { title: 'Refresh (new)' }).issues.some((issue) => /remove the band/.test(issue)));
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { drawDiagram, drawDiagrams, generateExplanationDiagrams, type DiagramPipelineDeps, type DiagramPlace } from '../lib/diagram-pipeline';
-import { DIAGRAM_CRITIC_PROMPT } from '../lib/illustration-review';
+import { DIAGRAM_CRITIC_PROMPT, parseDiagramCritique } from '../lib/illustration-review';
 import { normalizeDiagramIntent, type DiagramIntent } from '../lib/explanation-diagrams';
 import type { GenerateOptions } from '../lib/provider';
 import { SEQUENCE_DIAGRAM_PROMPT } from '../lib/diagram-prompts/sequence';
@@ -135,7 +135,8 @@ void test('the reviewer gets one repair round; a second rejection or an omit dro
       ['repair', 'ok', true, true],
     ]
   );
-  assert.match(run.calls[2].content, /Repair exactly these findings[\s\S]*Label the edge/);
+  assert.match(run.calls[2].content, /Repair all of these findings[\s\S]*\[wrong\] Label the edge/);
+  assert.match(run.calls[3].content, /"previous_findings":\[\{"severity":"wrong","text":"Label the edge/, 'the second review checks the first');
   assert.deepEqual(run.calls[2].images, [image], 'the repair call sees the rendered diagram');
   assert.equal(outcome.calls, 4);
   run = stub([ARCH, ARCH], [repair, repair]);
@@ -155,6 +156,38 @@ void test('the reviewer gets one repair round; a second rejection or an omit dro
   outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
   assert.equal(outcome.status, 'dropped');
   assert.match(outcome.reason ?? '', /No such flow/);
+});
+
+void test('only a finding that is still wrong after the repair drops a diagram; clarity findings never do', async () => {
+  const fix = (text: string) => JSON.stringify({ verdict: 'repair', findings: [{ severity: 'fix', text }] });
+  const wrong = (text: string) =>
+    JSON.stringify({ verdict: 'repair', findings: [{ severity: 'wrong', text }, { severity: 'fix', text: 'Labels overlap.' }] });
+  // A new cosmetic finding after the repair still shows the diagram.
+  let run = stub([ARCH, ARCH], [fix('Edges cross.'), fix('One label is long.')]);
+  let outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.review?.severity), [['fix'], ['fix']]);
+  // The first review lists every finding; the repair gets them all.
+  run = stub([ARCH, ARCH], [wrong('It invents a call.'), fix('Edges cross.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready', 'the wrong finding was repaired');
+  assert.match(run.calls[2].content, /\[wrong\] It invents a call\.\n- \[fix\] Labels overlap\./);
+  run = stub([ARCH, ARCH], [wrong('It invents a call.'), wrong('It still invents a call.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  assert.match(outcome.reason ?? '', /Still wrong after one repair: It still invents a call/);
+  // A repair that is not valid keeps the reviewed diagram when it was only unclear, and drops it when it was wrong.
+  run = stub([ARCH, 'not json'], [fix('Edges cross.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'ready');
+  assert.deepEqual(outcome.attempts.map((a) => a.stage), ['generate', 'repair']);
+  run = stub([ARCH, 'not json'], [wrong('It invents a call.')]);
+  outcome = await drawDiagram(place([]), intent('a'), deps(run.generate));
+  assert.equal(outcome.status, 'dropped');
+  // A plain-text finding has no severity: it counts as wrong.
+  assert.deepEqual(parseDiagramCritique(JSON.stringify({ verdict: 'repair', findings: ['Unclear.'] })).findings, [
+    { severity: 'wrong', text: 'Unclear.' },
+  ]);
 });
 
 void test('diagrams run a few at a time and stream their results', async () => {

@@ -2,7 +2,7 @@ import type { GenerateOptions, GenerationImage } from './provider';
 import type { ModelId, PlannerOutput, Provider, TopicPlan } from './types';
 import type { Effort } from './effort';
 import type { IllustrationRender } from './illustration-review';
-import { critiqueDiagram } from './illustration-review';
+import { critiqueDiagram, type DiagramCritique, type DiagramFinding } from './illustration-review';
 import { parseModelJson } from './json-repair';
 import { prioritizeDiff } from './prompt-budget';
 import type { SvgIllustration } from './svg-illustration';
@@ -96,8 +96,11 @@ export interface DiagramAttempt {
   withinLimits?: boolean;
   /** Every problem the free checks found. */
   issues: string[];
-  /** The review of this attempt's render: ok (accepted), fix (repair asked) or reject (omit). */
-  review?: { verdict: 'ok' | 'fix' | 'reject'; findings: string[] };
+  /**
+   * The review of this attempt's render: ok (accepted), fix (repair asked) or reject (omit). `severity` runs beside
+   * `findings`: "wrong" is false or misleading for the code, "fix" is clarity only.
+   */
+  review?: { verdict: 'ok' | 'fix' | 'reject'; findings: string[]; severity: ('wrong' | 'fix')[] };
 }
 
 export interface DiagramOutcome {
@@ -297,9 +300,9 @@ export async function drawDiagram(
       checked = await check('fix', read(await call(`${base}\n\n${checked.diagram ? previousBlock(checked.diagram) : ''}${fixNote(checked.issues)}`)));
       if (checked.issues.length) throw new Dropped(`Failed its checks after one fix: ${checked.issues.slice(0, 3).join('; ')}`);
     }
-    for (let round = 0; ; round++) {
-      const diagram = checked.diagram;
-      if (!diagram || !checked.images.length) throw new Dropped('It could not be rendered for review.');
+    const review = async (candidate: typeof checked, previous?: DiagramFinding[]) => {
+      const diagram = candidate.diagram;
+      if (!diagram || !candidate.images.length) throw new Dropped('It could not be rendered for review.');
       outcome.calls++;
       const critique = await critiqueDiagram({
         content: JSON.stringify({
@@ -307,8 +310,9 @@ export async function drawDiagram(
           diagram: diagram.mermaid ? { title: diagram.title, mermaid: diagram.mermaid } : { svgIllustration: diagram.svgIllustration },
           outline: diagramTextAlternative(diagram),
           code: place.context,
+          ...(previous ? { previous_findings: previous } : {}),
         }),
-        images: checked.images,
+        images: candidate.images,
         model: deps.model,
         effort: deps.effort,
         generate: deps.generate,
@@ -318,21 +322,42 @@ export async function drawDiagram(
         if (deps.pauseFrom?.(error)) throw error;
         throw new Dropped(`The review was unavailable: ${error instanceof Error ? error.message : String(error)}`);
       });
-      checked.attempt.review = { verdict: VERDICTS[critique.verdict], findings: critique.findings };
-      if (critique.verdict === 'accept') {
-        outcome.status = 'ready';
-        outcome.diagram = diagram;
-        return outcome;
-      }
-      if (critique.verdict === 'omit') throw new Dropped(`The reviewer rejected it: ${critique.findings[0] ?? 'no faithful diagram'}`);
-      if (round > 0) throw new Dropped(`The reviewer still found problems after one repair: ${critique.findings[0] ?? ''}`);
-      outcome.repaired = true;
-      const repair = `${base}\n\n${previousBlock(diagram)}\n\nA reviewer looked at the rendered diagram. Repair exactly these findings and keep what works:\n${critique.findings
-        .map((finding) => `- ${finding}`)
-        .join('\n')}`;
-      checked = await check('repair', read(await call(repair, checked.images)));
-      if (checked.issues.length) throw new Dropped(`The repair failed its checks: ${checked.issues.slice(0, 3).join('; ')}`);
+      candidate.attempt.review = {
+        verdict: VERDICTS[critique.verdict],
+        findings: critique.findings.map((finding) => finding.text),
+        severity: critique.findings.map((finding) => finding.severity),
+      };
+      return { diagram, critique };
+    };
+    const wrongOf = (critique: DiagramCritique) => critique.findings.filter((finding) => finding.severity === 'wrong');
+    const show = (diagram: ExplanationDiagram) => {
+      outcome.status = 'ready';
+      outcome.diagram = diagram;
+      return outcome;
+    };
+    const first = await review(checked);
+    if (first.critique.verdict === 'accept') return show(first.diagram);
+    if (first.critique.verdict === 'omit')
+      throw new Dropped(`The reviewer rejected it: ${first.critique.findings[0]?.text ?? 'no faithful diagram'}`);
+    // One repair for every finding at once.
+    outcome.repaired = true;
+    const repair = `${base}\n\n${previousBlock(first.diagram)}\n\nA reviewer looked at the rendered diagram. Repair all of these findings and keep what works:\n${first.critique.findings
+      .map((finding) => `- [${finding.severity}] ${finding.text}`)
+      .join('\n')}`;
+    const repaired = await check('repair', read(await call(repair, checked.images)));
+    // A repair that does not pass its checks keeps the reviewed candidate, judged by what the review found.
+    if (repaired.issues.length || !repaired.diagram) {
+      const wrong = wrongOf(first.critique);
+      if (wrong.length) throw new Dropped(`The repair failed its checks, and the diagram was wrong: ${wrong[0].text}`);
+      return show(first.diagram);
     }
+    const second = await review(repaired, first.critique.findings);
+    if (second.critique.verdict === 'omit')
+      throw new Dropped(`The reviewer rejected the repair: ${second.critique.findings[0]?.text ?? 'no faithful diagram'}`);
+    // Only what is still wrong drops a diagram; a remaining clarity finding does not.
+    const wrong = wrongOf(second.critique);
+    if (wrong.length) throw new Dropped(`Still wrong after one repair: ${wrong[0].text}`);
+    return show(second.diagram);
   } catch (error) {
     if (error instanceof Dropped) {
       outcome.status = 'dropped';
