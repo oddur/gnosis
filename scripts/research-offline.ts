@@ -75,6 +75,7 @@ export function createOfflineResearch(options: {
   return {
     deps: {
       readAtRev: runner.readAtRev,
+      blobIds: runner.blobIds,
       runResearch: async (...args: Parameters<typeof runner.runResearch>) => {
         const raw = await runner.runResearch(...args);
         options.onRaw?.(raw);

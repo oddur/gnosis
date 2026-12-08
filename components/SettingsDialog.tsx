@@ -242,7 +242,7 @@ export function SettingsDialog({
   }, [open, section]);
   const [briefingDailyLimit, setBriefingDailyLimit] = useState(10);
   const [parallelReview, setParallelReview] = useState(false);
-  const [research, setResearch] = useState<ResearchMode>('off');
+  const [research, setResearch] = useState<ResearchMode>(researchMode(undefined));
   const [claudeContext, setClaudeContext] = useState(true);
   const [analytics, setAnalytics] = useState(true);
   const [proactiveReviewOverrides, setProactiveReviewOverrides] = useState(false);

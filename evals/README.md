@@ -35,6 +35,8 @@ All six make real model calls and ask before they start. A diagram run of 3 × 1
 
 For each case, the script runs the research step (`lib/research-pipeline.ts`) with the real research service, clone and MCP server (`src/research-runner.ts`), with the case's open questions. The MCP server runs under Node (`scripts/research-mcp-stdio.ts`). GitHub reads are off, so the `gh_*` tools answer "not found". A section writer then explains the PR with the checked findings beside the diff.
 
+Then the script runs the research step for the case again, at the same commits, with the findings cache (`lib/research-cache.ts`) that the first pass filled. **This second pass must make 0 research calls.** The cached findings are checked again against the commits, with no model call. A case whose second pass makes a call fails. The report gives each case's research calls and lookups for both passes, and the totals.
+
 **The bar:** in every case, the needed fact is stated with an `[F#]` that names a checked fact, and the text has 0 ungrounded claims. Ungrounded claims are names that no source holds, references to unknown findings or to open questions, and the case's forbidden claims. The scorer is `scripts/research-eval-lib.ts`. The unit tests (`tests/research-eval-set.test.ts`) check, with no model call, that each case's repository builds, that its example finding passes the citation check, and that the scorer passes the faithful answer and flags the tempting one. They also check that without the finding, the faithful answer fails.
 
 **Diagnostics:** each run writes one JSON file per case to `.impeccable/research-eval/<timestamp>/<case>.json` (gitignored) and prints the folder. A file holds:
@@ -49,7 +51,7 @@ For each case, the script runs the research step (`lib/research-pipeline.ts`) wi
 - a researcher with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens and 2–4k output tokens.
 - a writer, about 10k input tokens and 1–2k output tokens.
 
-In all, about 200–350k input tokens and 10–20k output tokens. A run takes a few minutes. Options are `--provider claude|codex`, `--model <id>` and `--effort <level>`. No baseline has been run yet.
+In all, about 200–350k input tokens and 10–20k output tokens. The second passes add no model calls and no tokens, only reads of blob ids and cited lines from the clone. A run takes a few minutes. Options are `--provider claude|codex`, `--model <id>` and `--effort <level>`. No baseline has been run yet.
 
 ## Comprehension
 

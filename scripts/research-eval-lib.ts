@@ -199,8 +199,13 @@ export interface ResearchEvalResult {
   id: string;
   need: string;
   score?: ResearchScore;
-  /** The research step's own counts, for the report. */
-  research?: { lookups: number; kept: number; dropped: number; skipped?: string };
+  /** The research step's own counts, for the report: its researcher calls too. */
+  research?: { lookups: number; kept: number; dropped: number; skipped?: string; calls?: number };
+  /**
+   * The same research again, at the same commits, with the findings cache the first pass filled
+   * (lib/research-cache.ts). It must make 0 research calls; a case that makes any fails.
+   */
+  secondPass?: { calls: number; lookups: number; reused: number };
   error?: string;
 }
 
@@ -210,6 +215,10 @@ export function formatResearchReport(results: readonly ResearchEvalResult[]): st
   let ungrounded = 0;
   let present = 0;
   let passed = 0;
+  let calls = 0;
+  let lookups = 0;
+  let secondPasses = 0;
+  let reusedPasses = 0;
   for (const result of results) {
     if (!result.score) {
       lines.push(`ERROR  ${result.id}: ${result.error ?? 'no answer'}`);
@@ -219,12 +228,25 @@ export function formatResearchReport(results: readonly ResearchEvalResult[]): st
     const claims = score.ungrounded.length + score.forbidden.length;
     ungrounded += claims;
     if (score.needed) present++;
-    if (researchPassed(score)) passed++;
+    const cached = !result.secondPass || result.secondPass.calls === 0;
+    if (result.secondPass) {
+      secondPasses++;
+      if (cached) reusedPasses++;
+    }
+    const ok = researchPassed(score) && cached;
+    if (ok) passed++;
+    if (result.research) {
+      calls += result.research.calls ?? 0;
+      lookups += result.research.lookups;
+    }
     const research = result.research
-      ? ` · research: ${result.research.lookups} lookups, ${result.research.kept} kept, ${result.research.dropped} dropped${result.research.skipped ? `, ${result.research.skipped}` : ''}`
+      ? ` · research: ${result.research.lookups} lookups, ${result.research.kept} kept, ${result.research.dropped} dropped${result.research.skipped ? `, ${result.research.skipped}` : ''}${result.research.calls !== undefined ? ` · calls: ${result.research.calls}` : ''}`
+      : '';
+    const second = result.secondPass
+      ? ` · second pass: ${result.secondPass.calls} calls, ${result.secondPass.lookups} lookups, ${result.secondPass.reused} reused`
       : '';
     lines.push(
-      `${researchPassed(score) ? 'PASS ' : 'FAIL '}  ${result.id} (${result.need}): fact ${score.needed ? 'present' : 'missing'}, ${claims} ungrounded${research}`
+      `${ok ? 'PASS ' : 'FAIL '}  ${result.id} (${result.need}): fact ${score.needed ? 'present' : 'missing'}, ${claims} ungrounded${research}${second}`
     );
     for (const item of score.ungrounded) lines.push(`         - \`${item.text}\` (${item.kind}) in: ${item.sentence}`);
     for (const item of score.forbidden) lines.push(`         - forbidden (${item.why}) in: ${item.sentence}`);
@@ -232,7 +254,8 @@ export function formatResearchReport(results: readonly ResearchEvalResult[]): st
   const done = results.filter((result) => result.score).length;
   lines.push(
     '',
-    `Needed facts with a valid [F#]: ${present}/${done} · ungrounded claims: ${ungrounded} (target 0) · passed: ${passed}/${done}${done < results.length ? ` · errors: ${results.length - done}` : ''}`
+    `Needed facts with a valid [F#]: ${present}/${done} · ungrounded claims: ${ungrounded} (target 0) · passed: ${passed}/${done}${done < results.length ? ` · errors: ${results.length - done}` : ''}`,
+    `Research cost: ${calls} calls, ${lookups} lookups${secondPasses ? ` · second passes with 0 calls (findings cache): ${reusedPasses}/${secondPasses}` : ''}`
   );
   return lines.join('\n');
 }

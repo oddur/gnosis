@@ -307,6 +307,7 @@ void test('research runs per topic with questions, checks findings and numbers t
     kept: 4,
     dropped: 1,
     downgraded: 1,
+    calls: 2,
     callers: ['PriceCache'],
   });
   assert.deepEqual(
@@ -408,9 +409,9 @@ void test('research runs 3 at a time', async () => {
   assert.equal(researchBudget(7), 25);
 });
 
-void test('the setting is Off unless Automatic, and Activity shows a research row after planning', () => {
-  assert.equal(researchMode(undefined), 'off');
-  assert.equal(researchMode('on'), 'off');
+void test('the setting is Automatic unless Off, and Activity shows a research row after planning', () => {
+  assert.equal(researchMode(undefined), 'automatic');
+  assert.equal(researchMode('off'), 'off');
   assert.equal(researchMode('automatic'), 'automatic');
   let state = reduceExplanationProgress(initialExplanationProgress(), {
     type: 'plan',

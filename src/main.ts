@@ -218,7 +218,8 @@ import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { excerptTally as createExcerptTally, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
-import { findingMaterial, openPoints, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
 import { evidenceInSection, sectionDiagramEvidence } from '../lib/diagram-evidence';
@@ -3656,10 +3657,28 @@ async function runBackgroundGeneration(
     const explanationSource = contextPackage || buildExplanationSource(indexedHunks);
     // What the single-pass writer could consult beyond its sources, for the verification note.
     const consulted = { web: false, github: false };
-    // Research before writing (lib/research-pipeline.ts): Off by default; on the two-phase path only.
-    const researchOn = prefs.parallelReview && researchMode(prefs.researchBeforeWriting) === 'automatic';
+    // Research before writing (lib/research-pipeline.ts): Automatic unless the user chose Off; on the two-phase path
+    // only, and only for a PR's pinned commits. With the setting on but sections written in one pass, or local changes
+    // with no PR commits, the note and Activity say why research was skipped.
+    const researchWanted = researchMode(prefs.researchBeforeWriting) === 'automatic';
+    const researchPinned = !worktree && !!prData.baseRepo && !!prData.baseSha && !!prData.headSha;
+    const researchOn = prefs.parallelReview && researchWanted && researchPinned;
     let research: ResearchOutcome | undefined;
-    let researchSummary: ResearchSummary | undefined;
+    const researchSkip: ResearchSummary['skipped'] = !researchWanted
+      ? undefined
+      : !researchPinned
+        ? 'local'
+        : !prefs.parallelReview
+          ? 'single-pass'
+          : undefined;
+    let researchSummary: ResearchSummary | undefined = researchSkip
+      ? { topics: 0, planned: 0, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: researchSkip }
+      : undefined;
+    // The PR's size for research's tier (lib/research-pipeline.ts `researchTier`): every changed file and line.
+    const researchChange = {
+      lines: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
+      paths: allChangedFiles.map((file) => file.filename),
+    };
     // A local Update's kept sections keep the findings they cite, under the same ids; new ones are numbered after.
     // The reused summary counts too.
     const keptTexts = update ? [...update.kept, { narrative: update.previous.summary }] : [];
@@ -3693,7 +3712,8 @@ async function runBackgroundGeneration(
         (chunk, isThinking) => broadcastToAllWindows('review-progress', { reviewId, chunk, isThinking }),
         thinking ?? false,
         signal,
-        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, openQuestions: researchOn },
+        // A tiny PR, or one of only docs, config or tests, is never researched: its planner is not asked for questions.
+        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, openQuestions: researchOn && researchChange.lines >= TINY_CHANGE_LINES && !onlyDocsConfigOrTests(researchChange.paths) },
         noiseLevel,
         presetShape,
       ));
@@ -3768,6 +3788,9 @@ async function runBackgroundGeneration(
       explanationBuilds.draftBase(reviewId, draftBase);
       // Research (lib/research-pipeline.ts) runs beside the diagram plan, within its own 2-minute limit; the writers
       // wait for it. Unavailable, failed or timed out, they write without findings and the note says so.
+      // Local changes have no PR commits to research at: Activity says so.
+      if (!researchOn && researchSummary?.skipped === 'local')
+        explanationBuilds.event(reviewId, { type: 'research', status: 'skipped', note: researchActivityNote(researchSummary) });
       const researchWork = researchOn
         ? runTopicResearch({
             topics: sortedTopics.map((topic, idx) => ({
@@ -3789,9 +3812,9 @@ async function runBackgroundGeneration(
               touchedPaths: allChangedFiles.map((file) => file.filename),
             },
             model: { provider, model, effort },
-            // A local working tree has no pinned commits to research at.
-            deps: !worktree && prData.baseRepo && prData.baseSha && prData.headSha ? registeredResearchDeps() : undefined,
+            deps: registeredResearchDeps(),
             signal,
+            change: researchChange,
             firstNumber: nextFindingNumber(update?.previous.findings, keptTexts.map(keptText)),
             onEvent: (event) => {
               if (event.type === 'start') reportReviewPhase({ reviewId, phase: 'Researching topics' });
@@ -4023,6 +4046,9 @@ async function runBackgroundGeneration(
     } else {
       // ── Single-shot: existing approach ──
       reportReviewPhase( { reviewId, phase: 'Generating review' });
+      // Research needs the plan; say so rather than skip it silently.
+      if (researchSummary?.skipped)
+        explanationBuilds.event(reviewId, { type: 'research', status: 'skipped', note: researchActivityNote(researchSummary) });
 
       let mcpConfigPath: string | undefined;
       let allowedTools: string[] | undefined;
@@ -4369,7 +4395,7 @@ async function runBackgroundGeneration(
         },
         grounding: groundingStats,
         excerpts: excerptCounts,
-        ...(researchOn ? { research: true, ...(researchSummary ? { researchRun: researchSummary } : {}) } : {}),
+        ...(researchOn || researchSummary ? { research: true, ...(researchSummary ? { researchRun: researchSummary } : {}) } : {}),
         ...writerAccess({
           localTools: localToolsOn,
           webTools: consulted.web,
@@ -5590,20 +5616,34 @@ const research = createResearchService({
     conflictChecks.references(file, text, symbol, disabledLanguages(codeIntelligenceSettings(loadPreferences()))),
   server: () => ({ command: process.execPath, args: app.isPackaged ? [RESEARCH_MCP_FLAG] : [app.getAppPath(), RESEARCH_MCP_FLAG] }),
 });
-// The research step's runner and citation reads (src/research-runner.ts). "Research before writing" stays Off until
-// the user turns it on in Settings.
-registerResearchDeps(createResearchRunner({
-  service: research,
-  repos: researchRepos,
-  github: () => getGitHubClient(getResolvedToken() ?? ''),
-  generate: (name) => {
-    const chosen = getProvider(name) as ReturnType<typeof getProvider> | undefined;
-    return chosen ? (options) => chosen.generate(options) : undefined;
+// Checked findings kept across PRs and regenerations (lib/research-cache.ts), in one file in the app's data folder.
+// Settings › Research clones › Clear empties it with the clones.
+const researchFindingsFile = () => path.join(app.getPath('userData'), 'research-findings.json');
+const researchFindings = createFindingsCache({
+  read: () => fs.promises.readFile(researchFindingsFile(), 'utf8').catch(() => undefined),
+  write: async (text) => {
+    const temp = `${researchFindingsFile()}.${process.pid}.tmp`;
+    await fs.promises.writeFile(temp, text);
+    await fs.promises.rename(temp, researchFindingsFile());
   },
-}));
+});
+// The research step's runner, citation reads and blob ids (src/research-runner.ts), with the findings cache.
+// "Research before writing" is Automatic unless the user turns it off in Settings.
+registerResearchDeps({
+  ...createResearchRunner({
+    service: research,
+    repos: researchRepos,
+    github: () => getGitHubClient(getResolvedToken() ?? ''),
+    generate: (name) => {
+      const chosen = getProvider(name) as ReturnType<typeof getProvider> | undefined;
+      return chosen ? (options) => chosen.generate(options) : undefined;
+    },
+  }),
+  cache: researchFindings,
+});
 ipcMain.handle('research-clones-size', () => researchRepos.size());
 ipcMain.handle('research-clones-clear', async () => {
-  await researchRepos.clear();
+  await Promise.all([researchRepos.clear(), researchFindings.clear()]);
   return researchRepos.size();
 });
 // Settings › Diagnostics › Conflict resolution stats: counts only, on this computer (#445 item 2).
