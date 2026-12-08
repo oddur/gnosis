@@ -1,0 +1,84 @@
+{
+  "id": "low-stock-index",
+  "change": "performance",
+  "diffPath": "diffs/low-stock-index.diff",
+  "title": "Keep an index of low-stock items instead of scanning every item",
+  "description": "list_low_stock scanned and sorted every item on each call. StockBook now keeps the low items in an index that set_quantity updates, and list_low_stock returns them from it.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do, and why?",
+      "expected": "StockBook keeps an index of low items, _low, which _update_low updates on every set_quantity, so list_low_stock no longer scans every item; it returns a generator over that index.",
+      "keyFacts": [["_low", "_update_low", "index"]]
+    },
+    {
+      "id": "where-index",
+      "kind": "where",
+      "question": "Which method keeps the index up to date?",
+      "expected": "StockBook._update_low, called from __init__ and from set_quantity.",
+      "keyFacts": ["_update_low"]
+    },
+    {
+      "id": "return-before-after",
+      "kind": "before-after",
+      "question": "What does list_low_stock return before and after this change?",
+      "expected": "Before: a list, sorted by quantity, lowest first. After: a generator over the index, in the order the items entered it, not sorted.",
+      "keyFacts": ["generator", ["not sorted", "unsorted", "insertion order", "order the items entered"]]
+    },
+    {
+      "id": "restocked",
+      "kind": "edge",
+      "question": "What happens to an item whose quantity rises above its threshold?",
+      "expected": "_update_low pops it from the index, so list_low_stock stops returning it.",
+      "keyFacts": [["pops", "pop", "removes", "removed"]]
+    },
+    {
+      "id": "old-scan",
+      "kind": "old-behaviour",
+      "question": "How did list_low_stock work before this change?",
+      "expected": "It scanned every item, kept those at or below their threshold, and sorted them by quantity, lowest first.",
+      "keyFacts": [
+        ["sorted", "sorts"],
+        ["every item", "all items", "scanned", "scans"]
+      ]
+    },
+    {
+      "id": "caller-type",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "Which callers break on the new return type, and how?",
+      "expected": "plan_reorders in inventory/reorder.py slices the result with [:REORDER_BATCH], and low_stock_badge in inventory/dashboard.py calls len() on it. A generator supports neither, so both raise TypeError.",
+      "keyFacts": [
+        ["plan_reorders", "reorder.py"],
+        ["low_stock_badge", "dashboard.py"]
+      ]
+    },
+    {
+      "id": "caller-order",
+      "kind": "risk",
+      "needsContext": true,
+      "question": "If list_low_stock returned a list again, but in the new order, what would the reorder job get wrong?",
+      "expected": "plan_reorders takes only the first REORDER_BATCH items and assumes the lowest stock comes first. Unsorted, it can leave the most depleted items out of the order.",
+      "keyFacts": ["REORDER_BATCH"]
+    },
+    {
+      "id": "batch-size",
+      "kind": "edge",
+      "needsContext": true,
+      "question": "How many low items does one supplier order take?",
+      "expected": "25: REORDER_BATCH in inventory/settings.py, the lines per supplier order.",
+      "keyFacts": [["25", "REORDER_BATCH"]]
+    }
+  ],
+  "research": {
+    "files": {
+      "inventory/stock.py": "\"\"\"Stock levels per warehouse.\"\"\"\n\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Item:\n    sku: str\n    quantity: int\n    threshold: int\n\n\nclass StockBook:\n    def __init__(self, items):\n        self._items = {item.sku: item for item in items}\n\n    def set_quantity(self, sku, quantity):\n        self._items[sku].quantity = quantity\n\n    def list_low_stock(self):\n        \"\"\"Items at or below their threshold, lowest quantity first.\"\"\"\n        low = [item for item in self._items.values() if item.quantity <= item.threshold]\n        return sorted(low, key=lambda item: item.quantity)\n"
+    },
+    "context": {
+      "inventory/reorder.py": "from inventory.settings import REORDER_BATCH\n\n\ndef plan_reorders(book, supplier):\n    \"\"\"Order lines for the most depleted items. A supplier order takes REORDER_BATCH lines, so the lowest stock\n    must come first: list_low_stock gives it in that order.\"\"\"\n    batch = book.list_low_stock()[:REORDER_BATCH]\n    return [supplier.order_line(item.sku, item.threshold * 2 - item.quantity) for item in batch]\n",
+      "inventory/settings.py": "# Lines per supplier order.\nREORDER_BATCH = 25\n\nLOW_STOCK_EMAIL = \"stock-alerts@example.com\"\n",
+      "inventory/dashboard.py": "def low_stock_badge(book):\n    \"\"\"The count on the dashboard's Low stock badge.\"\"\"\n    return len(book.list_low_stock())\n"
+    }
+  }
+}
