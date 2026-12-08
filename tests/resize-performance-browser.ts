@@ -119,6 +119,7 @@ void app.whenReady().then(async () => {
       `(()=>{const c=document.querySelector('.explanation-document');c.scrollTop+=${topic8};return ${topic8}})()`
     );
     await steady('after a scrollbar drag');
+    await waitSettled(win.webContents, 'explanation-sections');
     const settled = await js<number>(topic8);
     assert.ok(Math.abs(settled - landed) <= 1, `The content stays where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}`);
     await wait(`${selectedSection}===${readingSection}`);
@@ -142,6 +143,7 @@ void app.whenReady().then(async () => {
       await debug.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: -400 });
       await wait('window.wheelEnded');
       await steady(`after wheel ${step + 1}`);
+      await waitSettled(win.webContents, 'explanation-sections');
       if (!(await js<boolean>(readingResized))) {
         measured++;
         const after = await js<number>(readingAt);
@@ -180,7 +182,7 @@ void app.whenReady().then(async () => {
       const members=review.snapshot?.subject?.members??[];
       const prefix=i=>members.length>1?'PR-'+members[i%members.length].repo.replace(/\\//g,'~')+'-'+members[i%members.length].number+'/':'';
       const rows=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('\\n');
-      const file=(path,i,n=40)=>({filePath:prefix(i)+path,hunkHeader:'@@ -1,'+n+' +1,'+(n+1)+' @@',content:rows(n,j=>j===n/2?'-old '+i+'\\n+new '+i+'\\n+extra '+i:' line '+j+' of file '+i),language:'typescript',renderedHtml:''});
+      const file=(path,i)=>({filePath:prefix(i)+path,hunkHeader:'@@ -1,40 +1,41 @@',content:rows(40,j=>j===20?'-old '+i+'\\n+new '+i+'\\n+extra '+i:' line '+j+' of file '+i),language:'typescript',renderedHtml:''});
       const huge={filePath:prefix(0)+'src/generated/huge.ts',hunkHeader:'@@ -0,0 +1,3000 @@',content:rows(3000,j=>'+export const value'+(j+1)+' = '+(j+1)+'; // marker'+(j+1)),language:'typescript',renderedHtml:''};
       const many=(slide)=>Array.from({length:150},(_,i)=>file('src/topic'+slide+'/module'+i+'.ts',slide*1000+i));
       const prose=(n,word)=>Array.from({length:n},(_,i)=>'Paragraph '+i+' explains how '+word+' moves through the layout service and why the wallet keeps its state.').join('\\n\\n');
@@ -190,7 +192,7 @@ void app.whenReady().then(async () => {
         if(n===8)return topic(n,many(8),prose(60,'the sticky column'));
         if(n===9)return topic(n,[...many(9).slice(0,149),huge],prose(3,'the large file'));
         // Short: it never reaches the reading line, so only the bottom-of-page rule reads it.
-        if(n===10)return topic(n,[file('src/last.ts',10000,2)],'The last topic holds needleinlasttopic so find-in-page has to reach skipped content.');
+        if(n===10)return topic(n,[],'The last topic holds needleinlasttopic so find-in-page has to reach skipped content.');
         // Prose only, about 1,300px against the 900px estimate a section holds until it renders.
         if(n===3||n===5)return topic(n,[],prose(30,'topic '+n));
         return topic(n,[file('src/small'+n+'a.ts',n*10),file('src/small'+n+'b.ts',n*10+1)],prose(2,'topic '+n));

@@ -19,7 +19,7 @@ import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
 import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
-import { keepReadingPlace, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
+import { keepReadingPlace, NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
@@ -664,7 +664,7 @@ function PairedSection({
           observer.disconnect();
         }
       },
-      { root: element.closest('.explanation-document'), rootMargin: '1200px' }
+      { root: element.closest('.explanation-document'), rootMargin: `${NEAR_VIEW}px` }
     );
     observer.observe(element);
     return () => observer.disconnect();
