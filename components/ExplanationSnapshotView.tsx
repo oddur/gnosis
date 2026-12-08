@@ -19,9 +19,10 @@ import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
+import { isReaderKey, navHandBack, navJump, navScrolled, navStart, navStep, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, holdsPlace, landsInPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotSection } from '../lib/explanation-snapshot';
+import { formatReaderFragment, holdsPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotSection } from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
@@ -64,6 +65,21 @@ function useTheme(): [Theme, () => void, boolean] {
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
   return [theme, () => setChosen(theme === 'dark' ? 'light' : 'dark'), !chosen];
+}
+
+/**
+ * The navigation state, for the browser checks' timeout dumps: the current section and where it came from, and each J
+ * or K with the section it stepped from and the document's scroll then.
+ */
+const navDebug = { index: 0, source: 'scroll' as ReaderNav['source'], keys: [] as { key: string; from: number; source: string; scrollTop: number }[] };
+function noteNav(nav: ReaderNav) {
+  navDebug.index = nav.index;
+  navDebug.source = nav.source;
+  (window as unknown as { __readerNav?: typeof navDebug }).__readerNav = navDebug;
+}
+function noteKey(key: string, nav: ReaderNav, scrollTop: number) {
+  navDebug.keys = [...navDebug.keys.slice(-9), { key, from: nav.index, source: nav.source, scrollTop: Math.round(scrollTop) }];
+  noteNav(nav);
 }
 
 /** The section in the URL fragment (`#s=3`); 0 is the overview. */
@@ -153,52 +169,36 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const first = snapshot.overview ? 0 : 1;
   const last = sections.length;
   const main = useRef<HTMLElement>(null);
+  // The section the reader is at, as the tab keeps it (lib/reader-navigation.ts): navigations set it and step from it;
+  // only the reader's own scrolling hands it back to the page's position.
   const [current, setCurrent] = useState(first);
-  /**
-   * The section a jump is taking the page to, until its scroll ends or the reader scrolls: J and K step from it, so a
-   * key pressed while a smooth scroll is still on its way goes on from where that jump goes, not from the page's
-   * position mid-scroll.
-   */
-  const heading = useRef<number | undefined>(undefined);
+  const nav = useRef<ReaderNav>(navStart(first));
+  const setNav = useCallback((next: ReaderNav) => {
+    nav.current = next;
+    setCurrent(next.index);
+    document.documentElement.dataset.readerSection = String(next.index);
+    noteNav(next);
+  }, []);
   const sectionElement = (index: number) => main.current?.querySelector<HTMLElement>(`[data-snapshot-section="${index}"]`);
   const go = useCallback(
     (
       requested: number,
-      { focus = true, updateUrl = true, hold = true }: { focus?: boolean; updateUrl?: boolean; hold?: boolean } = {}
+      { focus = true, updateUrl = true, instant = false }: { focus?: boolean; updateUrl?: boolean; instant?: boolean } = {}
     ) => {
       const index = Math.max(first, Math.min(last, requested));
       const target = sectionElement(index);
       if (!target) return;
+      setNav(navJump(index));
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      // Already in place, the scroll never starts and never ends: no hold. Decided before scrolling, from where the
-      // section would land; a smooth scroll that has not moved yet is still on its way, and holds until it ends.
-      const page = main.current;
-      const scroller = page && page.scrollHeight > page.clientHeight ? page : document.scrollingElement;
-      // A fragment's section holds its place on its own (`open`), and J and K step from where the page is.
-      heading.current =
-        hold &&
-        scroller &&
-        landsInPlace({
-          targetTop: target.getBoundingClientRect().top,
-          scrollerTop: scroller === page ? page.getBoundingClientRect().top : 0,
-          scrollTop: scroller.scrollTop,
-          padding:
-            (parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0) + (parseFloat(getComputedStyle(target).scrollMarginTop) || 0),
-          maxScroll: scroller.scrollHeight - scroller.clientHeight,
-        })
-          ? undefined
-          : index;
-      target.scrollIntoView({ block: 'start', behavior: reduced || !hold ? 'auto' : 'smooth' });
+      target.scrollIntoView({ block: 'start', behavior: reduced || instant ? 'auto' : 'smooth' });
       if (focus) target.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
-      setCurrent(index);
       if (updateUrl) {
         const pairs = parseReaderFragment(window.location.hash);
         pairs.set('s', String(index));
         history.replaceState(null, '', `#${formatReaderFragment(pairs)}`);
       }
-      document.documentElement.dataset.readerSection = String(index);
     },
-    [first, last]
+    [first, last, setNav]
   );
   // The section the page is at: the last whose top has passed the header.
   const reading = useCallback(() => {
@@ -216,7 +216,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     const open = () => {
       const index = fragmentSection();
       if (index === undefined) return;
-      go(index, { focus: false, updateUrl: false, hold: false });
+      go(index, { focus: false, updateUrl: false, instant: true });
       // Diagrams and code above the section take their height as they mount: keep the section in place until the
       // page stops growing, the reader scrolls, or anything else moves the page from where this put it.
       follow?.();
@@ -269,44 +269,62 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (key !== 'j' && key !== 'k') return;
       event.preventDefault();
       document.documentElement.dataset.readerKey = key;
-      go((heading.current ?? reading()) + (key === 'j' ? 1 : -1));
+      noteKey(key, nav.current, main.current?.scrollTop ?? 0);
+      go(navStep(nav.current, key === 'j' ? 1 : -1, first, last).index);
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [go, reading]);
+  }, [go, first, last]);
   useEffect(() => {
     let frame = 0;
-    // While a jump scrolls, the section shown is where it goes; the page's position takes over when it ends.
+    const page = () => main.current;
+    // The page's position, once the reader has scrolled on their own: every scroll of the document (or of the page, on
+    // a phone), read once a frame. A diagram or a wide line scrolling inside it is not the reader moving on.
     const scroll = (event: Event) => {
-      // Only the document's own scroll (or the page's, on a phone): a diagram or a wide line scrolling inside it is not
-      // the reader moving on.
-      if (event.target !== main.current && event.target !== document) return;
-      if (heading.current !== undefined) return;
+      if (event.target !== page() && event.target !== document) return;
+      if (nav.current.source === 'jump') return;
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setCurrent(reading()));
+      frame = requestAnimationFrame(() => setNav(navScrolled(nav.current, reading())));
     };
-    const arrived = (event: Event) => {
-      if (event.target !== main.current && event.target !== document) return;
-      heading.current = undefined;
-      scroll(event);
+    // The reader's own scrolling hands the section back to the page's position (lib/reader-navigation.ts).
+    const own = () => setNav(navHandBack(reading()));
+    const key = (event: KeyboardEvent) => {
+      if (isReaderKey(event)) own();
     };
-    // The reader scrolling on their own ends a jump's hold.
-    const own = (event: Event) => {
-      // J and K themselves keep it; any other key may scroll the document (Space, arrows, Page Down).
-      if (event instanceof KeyboardEvent && /^[jk]$/i.test(event.key)) return;
-      heading.current = undefined;
+    // Dragging: the scrollbar (a press on the scroller itself), or the page with a pointer held down.
+    let pressed: { x: number; y: number } | undefined;
+    const down = (event: PointerEvent) => {
+      if (event.target === page() || event.target === document.documentElement) own();
+      else pressed = { x: event.clientX, y: event.clientY };
+    };
+    const move = (event: PointerEvent) => {
+      if (pressed && event.buttons && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 8) {
+        pressed = undefined;
+        own();
+      }
+    };
+    const up = () => {
+      pressed = undefined;
     };
     // The document scrolls, not the window: scroll events do not bubble, so they are caught on their way down.
     document.addEventListener('scroll', scroll, { capture: true, passive: true });
-    document.addEventListener('scrollend', arrived, { capture: true, passive: true });
-    for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) window.addEventListener(event, own, { passive: true });
+    window.addEventListener('wheel', own, { passive: true });
+    window.addEventListener('touchstart', own, { passive: true });
+    window.addEventListener('keydown', key);
+    window.addEventListener('pointerdown', down, { passive: true });
+    window.addEventListener('pointermove', move, { passive: true });
+    window.addEventListener('pointerup', up, { passive: true });
     return () => {
       document.removeEventListener('scroll', scroll, { capture: true });
-      document.removeEventListener('scrollend', arrived, { capture: true });
-      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const) window.removeEventListener(event, own);
+      window.removeEventListener('wheel', own);
+      window.removeEventListener('touchstart', own);
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('pointerdown', down);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
       cancelAnimationFrame(frame);
     };
-  }, [reading]);
+  }, [reading, setNav]);
   const termSource = useMemo<TermSource>(() => {
     const byId = new Map(sections.map((section, index) => [section.id, { index: index + 1, title: section.title }]));
     return { terms: snapshot.terms ?? {}, section: (id) => byId.get(id), openSection: (index) => go(index) };
