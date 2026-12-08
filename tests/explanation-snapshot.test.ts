@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   SNAPSHOT_LIMITS,
@@ -641,6 +642,8 @@ void test("each exported hunk carries the counts its header shows, as the tab's 
     ['deleted past the old lines', (s) => (s.sections[0].files[0].hunks[0].deleted = 99)],
     ['negative', (s) => (s.sections[0].files[0].hunks[0].added = -1)],
     ['not a count', (s) => ((s.sections[0].files[0].hunks[0] as { deleted: unknown }).deleted = '1')],
+    // 8 new lines with 6 added leave 2 unchanged; 3 old lines with 2 deleted leave 1: the sides disagree.
+    ['counts that leave the sides different', (s) => (s.sections[0].files[0].hunks[0].deleted = 2)],
   ];
   for (const [name, mutate] of broken) {
     const copy = structuredClone(snapshot);
@@ -650,6 +653,15 @@ void test("each exported hunk carries the counts its header shows, as the tab's 
   const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
   assert.ok(read.ok);
   assert.equal(read.snapshot.sections[0].files[0].hunks[1].added, 1);
+});
+
+void test('printed, the reader is the whole document: nothing scrolls in a box, sticks or pins', () => {
+  const css = readFileSync(new URL('../src/explanation-reader.css', import.meta.url), 'utf8');
+  const print = [...css.matchAll(/@media print \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join('\n');
+  assert.match(print, /\.snapshot-reader \{ height: auto; \}/);
+  assert.match(print, /\.explanation-split,\s*\.snapshot-reader \.explanation-document \{ overflow: visible; flex: none; \}/);
+  for (const sticky of ['.explanation-column[data-sticky]', '.review-file-group > .changes-file-header', '.diff-hunk > .diff-gap[data-hunk-header]'])
+    assert.ok(print.includes(sticky) && /\{ position: static; \}/.test(print), `${sticky} is static in print`);
 });
 
 void test('every string the reader shows has hidden characters as markers after validation', async () => {

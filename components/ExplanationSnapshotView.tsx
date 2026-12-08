@@ -211,11 +211,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         clearTimeout(timer);
       };
       const timer = setTimeout(stop, 3000);
-      observer.observe(page);
+      // The document scrolls in a box of its own size: what grows is its content.
+      for (const child of page.children) observer.observe(child);
       for (const event of ['wheel', 'keydown', 'pointerdown', 'touchstart']) window.addEventListener(event, stop, { passive: true });
       follow = stop;
     };
     open();
+    // Keys scroll the document from the start, as they would scroll a page: it takes focus when nothing else has it.
+    if (document.activeElement === document.body || !document.activeElement) main.current?.focus({ preventScroll: true });
     document.documentElement.dataset.snapshotReady = '';
     window.addEventListener('hashchange', open);
     return () => {
@@ -241,14 +244,17 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   useEffect(() => {
     let frame = 0;
     // While a jump scrolls, the section shown is where it goes; the page's position takes over when it ends.
-    const scroll = () => {
+    const scroll = (event: Event) => {
+      // Only the document's own scroll: a diagram or a wide line scrolling inside it is not the reader moving on.
+      if (event.target !== main.current) return;
       if (heading.current !== undefined) return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => setCurrent(reading()));
     };
-    const arrived = () => {
+    const arrived = (event: Event) => {
+      if (event.target !== main.current) return;
       heading.current = undefined;
-      scroll();
+      scroll(event);
     };
     // The reader scrolling on their own ends a jump's hold.
     const own = () => {
@@ -673,7 +679,7 @@ function usePinnedHeaders() {
         (entries) => {
           for (const entry of entries) {
             const top = entry.rootBounds?.top ?? 0;
-            (entry.target as HTMLElement).toggleAttribute('data-stuck', entry.intersectionRatio < 1 && entry.boundingClientRect.top <= top + 1);
+            (entry.target as HTMLElement).toggleAttribute('data-stuck', entry.isIntersecting && entry.intersectionRatio < 1 && entry.boundingClientRect.top <= top + 1);
           }
         },
         { root: scroller, rootMargin: `${-(height - 1 - air) - 1}px 0px 0px 0px`, threshold: STUCK_THRESHOLDS }
