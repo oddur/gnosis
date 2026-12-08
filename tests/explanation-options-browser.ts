@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { app, BrowserWindow } from 'electron';
 import { captureStill, loadWorkbenchPage, waitFor, screenshotsEnabled, settleStill } from './workbench-ready';
 import fs from 'node:fs';
+import { menuAction } from './entry-menu-helpers';
 import path from 'node:path';
 // One line per finished page: how many requests and module scripts each load made (tests/electron-test-shim.ts), to
 // explain the stalled workbench load after these pages (#663).
@@ -345,6 +346,42 @@ void app.whenReady().then(async () => {
     await wait("!!document.querySelector('.explanation-noise-outdated')");
     assert.equal(await js("document.querySelector('.explanation-noise-outdated').dataset.outdated"), 'noise', 'No style notice for a style chosen for this explanation');
     assert.equal(await js("!!document.querySelector('.explanation-style-outdated')"), false);
+    // Regenerate with different settings (lib/explanation-regenerate.ts): the ⋯ menu opens the setup on this
+    // explanation's own settings, Regenerate writes a new version, and the earlier one stays selectable.
+    await openExplanation('regenerate-versions');
+    await js(`(()=>{const setup=window.electronAPI.getExplanationSetup;window.electronAPI.getExplanationSetup=async r=>{window.setupRequest=r;return setup(r)}})()`);
+    await capture('regenerate-menu');
+    await menuAction(js, 'Explanation actions', 'Regenerate with different settings…');
+    const regenerateDialog = '.explanation-setup-dialog';
+    await wait(`!!document.querySelector('${regenerateDialog} .explanation-setup-footer')`);
+    assert.equal(await js('window.setupRequest.previousReviewId'), 'workbench-review');
+    assert.equal(await js(`document.querySelector('${regenerateDialog} [aria-label="Explanation shape"]').textContent`), 'Bugfix', 'The shape it was written with');
+    assert.match(await js<string>(`document.querySelector('${regenerateDialog} [aria-label="Explanation model"]').textContent`), /Sonnet 5\.5/, 'The model it was written with');
+    assert.equal(await js(`document.querySelector('${regenerateDialog} .explanation-remember input').checked`), false, 'Remember stays off');
+    const regenerateSummary = `document.querySelector('${regenerateDialog} [data-regenerate-summary]')?.textContent`;
+    assert.match(await js<string>(regenerateSummary), /Same settings/);
+    assert.equal(
+      await js(`[...document.querySelectorAll('${regenerateDialog} button')].some(b=>b.textContent.trim()==='Regenerate')`),
+      true,
+      'Regenerate, even with the same settings'
+    );
+    await js(`window.selectOption('${regenerateDialog} [aria-label="Explanation shape"]', 'ui')`);
+    await wait(`/Bugfix → UI/.test(${regenerateSummary})`);
+    await capture('regenerate-form');
+    await js(`[...document.querySelectorAll('${regenerateDialog} button')].find(b=>b.textContent.trim()==='Regenerate').click()`);
+    await wait(`!document.querySelector('${regenerateDialog}')`);
+    const versionRequests = await js<GenerateRequest[]>('window.regenerateRequests');
+    assert.equal(versionRequests.length, 1);
+    assert.equal(versionRequests[0].explanationOptions.shape, 'ui');
+    assert.equal(versionRequests[0].explanationOptions.model, 'claude-sonnet-5-5', 'An unchanged setting is kept');
+    assert.equal(versionRequests[0].rememberExplanationOptions, false);
+    // The new version is ready beside the one on screen; both stay selectable.
+    const version = `document.querySelector('[aria-label="Explanation version"]')?.textContent`;
+    await wait(`${version}==='Version 1 of 2'`);
+    await js(`window.selectOption('[aria-label="Explanation version"]', 'regenerated-1')`);
+    await wait(`${version}==='Version 2 of 2'&&document.querySelector('.explanation-introduction')?.textContent.includes('Regenerated version 2')`);
+    await js(`window.selectOption('[aria-label="Explanation version"]', 'workbench-review')`);
+    await wait(`${version}==='Version 1 of 2'&&!document.querySelector('.explanation-introduction')?.textContent.includes('Regenerated version')`);
     console.log(
       'Explanation setup passed: scope, styles, model and effort, Reduce noise, overrides, restore, saved answer and push update, cancel, errors, bulk retry, responsive layout.'
     );
@@ -359,6 +396,7 @@ void app.whenReady().then(async () => {
 });
 interface GenerateRequest {
   rememberExplanationOptions: boolean;
+  previousReviewId?: string;
   explanationModelChosen?: boolean;
   explanationOptions: {
     style: string;

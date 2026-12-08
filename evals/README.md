@@ -9,8 +9,9 @@ Results from model-backed evals, kept so a later run can be compared with them. 
 | Hallucinations (grounding) | `npm run eval:grounding -- --yes` | `tests/fixtures/grounding-eval.json` (5) | below |
 | Research before writing | `npm run eval:research -- --yes` | `tests/fixtures/research-eval.json` (3) | below |
 | Schema model reader | `npm run eval:schema-model -- --yes` | `tests/fixtures/schema-model-eval/` (5) | below |
+| Comprehension | `npm run eval:comprehension -- --yes` | `tests/fixtures/comprehension-eval/` (9) | below |
 
-All five make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
+All six make real model calls and ask before they start. A diagram run of 3 × 14 scenarios is about 525 calls (about 175 a run), and an hour or two with `--parallel 3`. A shape run is one call per case. Keep the machine awake while one runs: a sleeping laptop stalls the calls.
 
 ## Hallucinations (grounding)
 
@@ -51,6 +52,138 @@ Then the script runs the research step for the case again, at the same commits, 
 - a writer, about 10k input tokens and 1–2k output tokens.
 
 In all, about 200–350k input tokens and 10–20k output tokens. The second passes add no model calls and no tokens, only reads of blob ids and cited lines from the clone. A run takes a few minutes. Options are `--provider claude|codex`, `--model <id>` and `--effort <level>`. No baseline has been run yet.
+
+## Comprehension
+
+`npm run eval:comprehension` measures how well a reader understands a PR from its explanation alone. For each case:
+
+1. The app's explanation pipeline explains the diff (`scripts/comprehension-eval/pipeline.ts`). It makes the same library calls as the app's two-phase path in `src/main.ts`, in the same order: the planner, one writer per topic in parallel, the excerpt check, the text edit, the grounding pass, the final overview, and the overview's grounding. It uses the default explanation options: Concise, with review checks.
+2. A reader model answers the case's questions from the explanation's text only. It gets no diff and no repository, and its call is isolated, with no tools. The text is the overview, then each section's title, narrative, details and checks, as Markdown. Each code excerpt is replaced by the diff lines it names. The text is cut into numbered passages (`[P3]`), and the reader lists the passages it relied on. When the explanation does not say, it answers "not stated".
+3. A judge grades each answer against the expected answer with a strict rubric: correct, partial, wrong or not-stated. A single false claim makes an answer wrong. The judge sees the questions, the expected answers and the reader's answers, but not the explanation or the code.
+
+Some things differ from the app because the cases are diffs only:
+- there are no file contents or definitions beside the hunks;
+- Reduce noise is off;
+- diagrams are off, because the reader reads text only;
+- research before writing is off by default. `--research` turns it on, against a repository made for each case (see below).
+
+**Cases** (`tests/fixtures/comprehension-eval/<id>.json`): nine synthetic PRs. Each case reuses a diff from another eval's fixtures by its relative path:
+
+| Case | Change | Diff |
+|---|---|---|
+| `pagination-last-page` | bugfix | shape-eval |
+| `import-batch-size` | config (a stale comment holds an old value) | grounding-eval |
+| `thumbnail-cancel` | concurrency | shape-eval |
+| `sku-parse-result` | API change | shape-eval |
+| `discount-policy` | refactor | shape-eval |
+| `prefs-dual-write` | feature with a migration | diagram-eval |
+| `project-archived-at` | data model change | shape-eval |
+| `customer-summary-queries` | performance | shape-eval |
+| `token-refresh` | multi-file, client and server | diagram-eval |
+
+Each case has 6–8 questions, at least one of each kind:
+- `what`: what changed and why;
+- `risk`: what can break;
+- `where`: the function or line to look at first;
+- `before-after`: the behaviour before and after;
+- `edge`: a condition or edge case;
+- `old-behaviour`: what the old code does.
+
+A question has a short `expected` answer, optional `acceptable` variants, and `keyFacts`. A key fact is a string, or a list of alternatives. The loader refuses a key fact that matches almost any answer: shorter than 3 characters, or a common word such as "now" or "kept". A bare number is allowed, because it matches only at word edges: `4` never matches `40`. A question can also have `wrongFacts`: patterns of the tempting wrong claim.
+
+**Deterministic checks** (`scripts/comprehension-eval/judge.ts`):
+- An answer of "not stated", or an empty answer, is not-stated, whatever the judge says.
+- A "correct" answer that names none of its key facts drops to partial. Key facts match at word edges, without regard to case.
+- A wrong-fact match does not change the verdict. The report lists it, for you to check.
+- The judge's reply is read leniently: a verdict in other words ("incorrect", "not stated", "partially correct"), an id in other case or with underscores, `questionId` or `grade` as keys, or an object keyed by id. Anything else is not a grade.
+- When the reply leaves questions ungraded, one retry asks for only those questions, with their ids and the four verdicts spelled out. A question still ungraded after the retry is unscored, "not stated" ones too. Unscored answers are counted, and the rates leave them out. The dump keeps every judge reply in full (`judgeRaws`).
+
+**Metrics**, per case (pooled over its runs), per run, and pooled over all (`scripts/comprehension-eval/metrics.ts`):
+- **misled rate**: wrong answers / scored answers. **This is the most important number.** A wrong answer means that the explanation misled the reader. The report lists every wrong answer.
+- **accuracy**: (correct + 0.5 × partial) / scored answers.
+- **not-stated rate**: these answers score 0 for accuracy, but are counted apart from wrong.
+- **accuracy and misled rate by question kind**.
+- **reading cost**, over correct and partial answers: the words before the deepest passage the answer relied on (mean and median), and the share answered from the first screen. The first screen is the overview's first 120 words. A correct or partial answer that cites no known passage is counted as "uncited".
+- **explanation length** in words.
+
+**Options:**
+- `--runs N` explains and grades every case N times.
+- `--parallel N` runs N case runs at a time (default 2). Writers in a case also run in parallel, as in the app.
+- `--cases a,b` runs only the named cases.
+- `--variant <name>` sets a directive variant (see below).
+- `--research` turns on research before writing (see below).
+- `--provider claude|codex`, `--model <id>` and `--effort <level>` set the model. The reader and the judge use the same model.
+
+**Variants** (`evals/comprehension-variants/<name>.json`, or a path to a `.json` file) change directives without a code edit. A variant sets one or more fields. Each field replaces a text in every system prompt that holds it:
+- `overviewDirective` replaces `REVIEW_OVERVIEW_DIRECTIVE` (`lib/review-overview.ts`): in the planner's prompt, which drafts the overview, and in the final overview pass.
+- `writerDirective` replaces `SLIDE_NARRATIVE_DIRECTIVE` (`lib/review-overview.ts`): the section writer's directive for its narrative.
+- `sectionRecipe` replaces `BASELINE_RECIPE` (`lib/explanation-shape.ts`): in the writer's recipe, and in the planner's prompt, which plans the sections by it.
+
+In a field, `{{BASELINE}}` stands for today's text. The eval applies all fields in one pass where the model calls go out, so text that one field puts in is never replaced by another. The report says when a field was applied to no call. The variants:
+- `answer-first`: today's overview, then answer first. It scored 84% accuracy and 0% misled against the baseline's 85% and 1% (2 runs each), but its "what" accuracy fell from 100% to 87%.
+- `answer-first-v2`: today's purpose sentence and paragraph first, with an opening sentence that says what changed. Then three one-sentence lines, **What changed**, **What can break** and **Look first**, each ending with its section.
+- `old-behaviour-rule`: a writer directive. When a section changes behaviour, it states in one sentence what the old code did, before what changed, and cites the removed lines or a finding. It won the first baseline (below). #735 moves the rule into the app's writer directive.
+
+```
+npm run eval:comprehension -- --yes --runs 2
+npm run eval:comprehension -- --yes --runs 2 --variant answer-first-v2
+npm run eval:comprehension -- --yes --runs 2 --variant old-behaviour-rule
+npm run eval:comprehension -- --yes --runs 2 --research
+```
+
+**Research mode** (`--research`) runs the research step as the app does with research on:
+1. For each case, the eval makes a Git repository with a base commit and a head commit (`scripts/comprehension-eval/repo.ts`, written by `materializeResearchCase` in `scripts/research-eval-lib.ts`).
+   - The files the diff changes come from the diff: each hunk's old side at its line numbers, blank lines between hunks, and the head is the base with the hunks applied.
+   - A case's `research.files` gives a changed file's whole base text where the lines before the first hunk matter, such as the type a hunk sits in.
+   - Its `research.context` adds files outside the diff to the base: callers, definitions, configuration. All of it is invented.
+   - The old code that each old-behaviour question asks about is in the base commit. A unit test checks this.
+2. The planner lists open questions per topic.
+3. `runTopicResearch` runs the real research step: the research service, the clone and the MCP server under Node (`scripts/research-offline.ts`, shared with the research eval). GitHub reads are off.
+4. Each writer gets its topic's checked findings, and the grounding pass accepts them.
+5. The reader sees each section's text, then the findings its text cites (`[F2]`), with their claims and cited lines.
+
+The writers still get no file contents, so the two modes differ only by research. The report adds the researcher calls and the lookups, in total and per case. The dumps hold each case's research summary, findings and open questions.
+
+**Output:** the report prints:
+- a line per case, per run (with `--runs` above 1) and pooled;
+- accuracy by kind;
+- the misled answers;
+- the wrong-fact flags to check;
+- the calls by step, with tokens estimated from characters.
+
+Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].json` (gitignored). The file holds the plan, the explanation as Markdown with its passages and word offsets, the reader's raw reply, every judge reply, research's findings (with `--research`), each answer with its question, expected answer, judge verdict and reason, key and wrong facts, and override, the case's metrics, and every model call. `summary.json` holds the pooled and per-case metrics and the call totals.
+
+**Cost:** the script prints an estimate before it runs and asks first. Per case and run:
+- planner: 1 call;
+- writers: 1 call per topic, usually 1–3;
+- text edit: 1 call;
+- grounding rewrites: 0 calls when every section is grounded, at most 1 per section and 1 for the overview;
+- overview: 1 call;
+- reader: 1 call;
+- judge: 1 call, and 1 retry only for questions its reply left ungraded;
+- with `--research`, researchers: 1 call per topic with open questions (0 to T), each with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens.
+
+The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. With `--research`, one run is about 88 calls (typical range 62–105), about 1.8M input and 150k output tokens. Most of the input is the researchers' turns. `--runs 2` doubles these figures. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules and lenient judge reading, the metrics, the reading cost, the variant fields, each case's research repository (built with Git and compared with the case's base and head), and the CLI's options.
+
+### First baseline, 2026-12-08
+
+Two runs of each configuration over the nine cases, model `claude-opus-5-5`, with the same reader and judge. The cells left as — were not reported for that run.
+
+| Configuration | Accuracy | Misled | Not stated | Old-behaviour accuracy | "What" accuracy | First screen |
+|---|---|---|---|---|---|---|
+| Baseline | 85% | 1% | 7% | 61% | 100% | 10% |
+| `--research` | 85% | — | — | 61% | — | — |
+| `--variant answer-first-v2` | no gain | — | — | — | 88% | — |
+| `--variant old-behaviour-rule` | **91%** | — | **3%** | **81%** | — | — |
+
+An earlier pair of runs of `answer-first` (v1) gave 84% accuracy, 0% misled, 87% "what" accuracy and 12% first screen.
+
+What it showed:
+- **Old behaviour was the gap.** Baseline explanations answered only 61% of the old-behaviour questions. The old-behaviour rule raised that to 81%, and accuracy overall to 91%. It also halved the not-stated rate. Its explanations were the same length as the baseline's.
+- **Research did not help these cases.** The old code each question asks about is already in the diff, so the findings added nothing a reader needed.
+- **Neither answer-first overview gained.** Both lowered "what" accuracy (87% and 88%, against 100%).
+
+The `empty-code` question of `sku-parse-result` had a wrong expected answer in these runs. It said that `unwrap_or_default` falls back to the default. In fact, splitting an empty string yields one empty part, so the family is empty and fails the length check. The expected answer is fixed. The result is the same, Err(SkuError::Family), so the numbers above stand within about one answer.
 
 ## Explanation diagrams, 2026-12-07
 

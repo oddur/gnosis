@@ -51,6 +51,19 @@ Set the defaults for each repository in <Setting name="Explanations" section="Re
 
 When you change a repository's **Reduce noise** level or its explanation **style** (including the instructions of the **Custom** style), the explanations that used the repository's setting show an out-of-date notice with **Regenerate**. Regenerate uses the repository's new setting. An explanation whose level or style you chose for it alone keeps it, and shows no notice.
 
+### Regenerate with different settings
+
+To try a different shape, model, style or set of files on an explanation that you have:
+
+1. Open the **Explanation actions** menu (**⋯**) and select **Regenerate with different settings…**. You can also use the command palette, or press **⌘ ⇧ G** (**Ctrl Shift G** on Windows and Linux).
+2. The options show the settings that this explanation used. A setting that the explanation did not save shows the current default, with a note.
+3. Change the settings. The line above **Regenerate** shows what changes, for example "Changes: shape Refactor → Bugfix · model Opus 5.5 → Sonnet 5.5". If you change nothing, Gnosis writes a fresh version with the same settings.
+4. Select **Regenerate**.
+
+**Remember for this repository** is off, so the repository's defaults do not change. Select it to keep the new settings as the defaults.
+
+Regenerate writes a new version. Gnosis keeps the earlier versions: when an explanation has more than one, use **Version N of M** in the toolbar to open another version.
+
 ## Read an explanation
 
 <DocShot

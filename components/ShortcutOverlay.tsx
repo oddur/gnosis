@@ -42,6 +42,7 @@ const shortcutGroups = (): ShortcutGroup[] => [
       { keys: DIFF_LAYOUT_KEYS.unified, label: 'Switch to unified diff' },
       { keys: DIFF_LAYOUT_KEYS.split, label: 'Switch to split diff' },
       { keys: QUIET_CHANGES_KEY, label: 'Show or hide quiet changes (whitespace, formatting, comments)' },
+      { keys: isMac() ? '⌘ ⇧ G' : 'Ctrl Shift G', label: 'Regenerate the explanation with different settings' },
     ],
   },
   {

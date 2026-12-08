@@ -218,7 +218,11 @@ export function resolveExcerptFence(
  * A fence's opening line: any container prefix (blockquote markers, list indentation), the fence, its info word. The
  * prefix lets excerpts in quotes and nested lists count toward the section's limit too.
  */
-const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+export const FENCE_OPEN = /^((?:[ \t]*>)*[ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+
+/** The line that closes a fence opened with `marker`: the same character, at least as long, after any quote prefix. */
+export const fenceClosing = (marker: string) =>
+  new RegExp(`^(?:[ \\t]*>)*[ \\t]*${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`);
 
 /** What the excerpt check did, counted over the excerpt fences it met (lib/explanation-excerpt-relevance.ts). */
 export interface ExcerptStats {
@@ -289,7 +293,7 @@ export function normalizeNarrativeExcerpts(
     }
     ended = true;
     const [, prefix, marker, info] = open;
-    const closing = new RegExp(`^(?:[ \\t]*>)*[ \\t]*${marker[0] === '`' ? '`' : '~'}{${marker.length},}[ \\t]*$`);
+    const closing = fenceClosing(marker);
     let close = i + 1;
     while (close < lines.length && !closing.test(lines[close])) close++;
     if (info !== 'excerpt') {

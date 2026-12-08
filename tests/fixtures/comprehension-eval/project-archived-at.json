@@ -1,0 +1,77 @@
+{
+  "id": "project-archived-at",
+  "change": "data-model",
+  "diffPath": "../shape-eval/data-sql-archived-at.diff",
+  "title": "Store when a project was archived",
+  "description": "Replaces `projects.archived` (boolean) with `archived_at` (timestamp). Existing archived projects get their `updated_at`, which is the best we have. The API keeps `archived` and adds `archivedAt`. Down migration included.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What does this change do?",
+      "expected": "It replaces the boolean projects.archived column with an archived_at timestamp. Projects archived before the migration get archived_at = updated_at. The API keeps `archived`, now derived from archived_at, and adds `archivedAt`.",
+      "keyFacts": ["archived_at"]
+    },
+    {
+      "id": "drop-column",
+      "kind": "risk",
+      "question": "What can break when this migration runs?",
+      "expected": "The up migration drops the archived column, so any code or query that still reads or writes `archived` (an older deploy, a report) fails. The archive times of older projects are only approximate (their updated_at), and the down migration loses the timestamps.",
+      "acceptable": ["Dropping the archived column breaks anything that still uses it."],
+      "keyFacts": [
+        [
+          "drops the archived column",
+          "drop column",
+          "removes the archived column",
+          "archived column is dropped",
+          "no longer exists"
+        ]
+      ]
+    },
+    {
+      "id": "where-archive",
+      "kind": "where",
+      "question": "Which store method changed its SQL, and how?",
+      "expected": "Store.ArchiveProject: it now sets archived_at = now() and updated_at = now(), only WHERE archived_at IS NULL.",
+      "keyFacts": ["ArchiveProject"]
+    },
+    {
+      "id": "archive-twice",
+      "kind": "before-after",
+      "question": "What happens when a project that is already archived is archived again, before and after the change?",
+      "expected": "Before: archived stays true and updated_at moves to now. After: the WHERE archived_at IS NULL condition matches no row, so nothing changes: the first archive time and updated_at are kept.",
+      "keyFacts": [
+        ["archived_at IS NULL", "IS NULL", "no row", "nothing changes", "not overwritten", "first archive time"]
+      ]
+    },
+    {
+      "id": "backfill",
+      "kind": "edge",
+      "question": "What archived_at do projects that were archived before the migration get?",
+      "expected": "Their updated_at, the last update time, since the real archive time is not known.",
+      "keyFacts": ["updated_at"]
+    },
+    {
+      "id": "old-api-field",
+      "kind": "old-behaviour",
+      "question": "Where did the API's `archived` field get its value before this change?",
+      "expected": "Straight from the Project.Archived bool, read from the archived column. Now it is p.Archived(), which reports whether ArchivedAt is set.",
+      "keyFacts": [["Project.Archived", "archived column", "bool", "boolean"]]
+    },
+    {
+      "id": "active-project-json",
+      "kind": "edge",
+      "question": "What does the API return for a project that is not archived?",
+      "expected": "archived: false and no archivedAt field, since archivedAt is omitted when empty (omitempty).",
+      "keyFacts": [["omitempty", "omitted", "no archivedAt", "left out", "absent", "not included"]]
+    }
+  ],
+  "research": {
+    "files": {
+      "internal/store/projects.go": "package store\n\nimport (\n\t\"context\"\n\t\"time\"\n\n\t\"github.com/jackc/pgx/v5\"\n)\n\n// Project is a row of the projects table.\n// Archived projects are left out of the active list (projects_active_idx).\ntype Project struct {\n\tID          string\n\tWorkspaceID string\n\tName        string\n\tArchived    bool\n\tUpdatedAt   time.Time\n}\n\nconst projectColumns = `id, workspace_id, name, archived, updated_at`\n\nfunc scanProject(row pgx.Row) (Project, error) {\n\tvar p Project\n\terr := row.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Archived, &p.UpdatedAt)\n\treturn p, err\n}\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\t_, err := s.db.Exec(ctx, `UPDATE projects SET archived = true, updated_at = now() WHERE id = $1`, id)\n\treturn err\n}\n"
+    },
+    "context": {
+      "internal/store/active.go": "package store\n\nimport \"context\"\n\n// ActiveProjects lists a workspace's projects that are not archived, by name.\nfunc (s *Store) ActiveProjects(ctx context.Context, workspaceID string) ([]Project, error) {\n\trows, err := s.db.Query(ctx, `SELECT `+projectColumns+` FROM projects WHERE workspace_id = $1 AND NOT archived ORDER BY name`, workspaceID)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tdefer rows.Close()\n\tvar projects []Project\n\tfor rows.Next() {\n\t\tp, err := scanProject(rows)\n\t\tif err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\tprojects = append(projects, p)\n\t}\n\treturn projects, rows.Err()\n}\n"
+    }
+  }
+}

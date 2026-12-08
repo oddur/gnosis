@@ -1,0 +1,4 @@
+{
+  "description": "Draft: today's overview directive, then answer first: the behaviour change, where it lives, and the main risk",
+  "overviewDirective": "{{BASELINE}}\nANSWER FIRST: The first two sentences give a reviewer the answer before the code: what behaves differently now (before and after), and the function or file where that change lives, in backticks. Then, in one sentence, what can break and under which condition. The rest of the overview follows."
+}

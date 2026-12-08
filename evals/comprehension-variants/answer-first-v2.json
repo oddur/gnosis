@@ -1,0 +1,4 @@
+{
+  "description": "Today's purpose sentence and connecting paragraph first, then three reviewer lines that point to the sections",
+  "overviewDirective": "{{BASELINE}}\nREVIEWER LINES: Keep the purpose sentence and the short connecting paragraph first, as above. The opening sentence must say what changed. After the paragraph, add exactly three lines, each one sentence, in this order and with these bold labels:\n**What changed:** the behaviour that is different now, before and after.\n**What can break:** the main risk, with the condition under which it happens.\n**Look first:** the function or file to read first, in backticks.\nEnd each line with the section that explains it, as (section 2). Do not repeat the paragraph in these lines."
+}

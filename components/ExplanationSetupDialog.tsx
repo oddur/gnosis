@@ -22,9 +22,15 @@ import { PROVIDERS } from '../lib/models';
 import { effortLabels } from '../lib/effort';
 import type { GenerateReviewRequest } from '../lib/types';
 import { shapeChoiceChanges } from '../lib/explanation-shape';
+import { changeSummary, defaultedText, regenerateChanges, setupSubmitLabel } from '../lib/explanation-regenerate';
 
-/** An option the setup focuses when it opens: "Change" on an explanation's shape line focuses Shape. */
-export type ExplanationSetupFocus = 'shape';
+/**
+ * How the setup opens for an explanation that exists; each reads Regenerate and says what changes
+ * (lib/explanation-regenerate.ts). `shape`: "Change" on its shape line, with Shape focused. `settings`: "Regenerate
+ * with different settings…", on the explanation's own settings. `regenerate`: an out-of-date notice's Regenerate,
+ * following the repository's new choices.
+ */
+export type ExplanationSetupFocus = 'shape' | 'settings' | 'regenerate';
 
 function FileCheckbox({
   checked,
@@ -241,8 +247,11 @@ function PrivacyFiles({
   );
 }
 
-/** A setup in the dialog. `updated` marks one that GitHub replaced after it showed from saved data. */
-type SetupEntry = ExplanationSetup & { updated?: boolean };
+/**
+ * A setup in the dialog. `updated` marks one that GitHub replaced after it showed from saved data. `before`: for an
+ * existing explanation, the settings it was written with, which the change summary compares against.
+ */
+type SetupEntry = ExplanationSetup & { updated?: boolean; before?: ExplanationOptions };
 /** Show the loading state only when options take longer than this, so a saved answer never flashes it. */
 const LOADING_DELAY_MS = 150;
 /** A newer setup keeps the reader's choices: style, filters, and file choices for files that still exist. */
@@ -255,6 +264,10 @@ function updatedSetup(entry: SetupEntry, next: ExplanationSetup): SetupEntry {
       fileOverrides: Object.fromEntries(Object.entries(entry.options.fileOverrides).filter(([path]) => paths.has(path))),
     },
     restored: entry.restored,
+    written: entry.written,
+    defaulted: entry.defaulted,
+    writtenShape: entry.writtenShape,
+    before: entry.before,
     updated: true,
   };
 }
@@ -295,6 +308,9 @@ export function ExplanationSetupForm({
   const [common, setCommon] = useState<ExplanationOptions>();
   // Local work lists its files at once: what is sent is the point of the dialog (docs/local-work.md, item 7).
   const local = requests.length === 1 ? requests[0].localWork : undefined;
+  // Opened for an existing explanation: Generate reads Regenerate, with a line that says what changes. Local work keeps
+  // its Update, which reuses the sections whose code did not change.
+  const regenerate = !!focus && requests.length === 1 && !local;
   const [expanded, setExpanded] = useState(!!local);
   // Inline, on the empty Explanation tab, the choices fold under Options (#690): one Generate explanation leads, with
   // the repository's defaults. Local work opens them, because choosing the files is the point there.
@@ -346,7 +362,12 @@ export function ExplanationSetupForm({
       if (!lifetime.signal.aborted) {
         clearTimeout(timer);
         loaded = true;
-        setSetups(result);
+        // An existing explanation: "Regenerate with different settings…" opens on its own settings.
+        const entries: SetupEntry[] = result.map((entry) =>
+          regenerate ? { ...entry, options: (focus === 'settings' && entry.written) || entry.options, before: entry.written ?? entry.options } : entry
+        );
+        result.splice(0, result.length, ...entries);
+        setSetups(entries);
         setCommon(result.at(0)?.options);
         early.forEach(apply);
       }
@@ -402,6 +423,7 @@ export function ExplanationSetupForm({
   const shapeChanged = shapeOffered && !!setup?.writtenShape && !!options && shapeChoiceChanges(setup.writtenShape, options.shape);
   // "Change" on the shape line: Shape takes focus once the setup shows, after the dialog's own initial focus.
   useEffect(() => {
+    if (focus === 'settings' && inline && setup) setOptionsOpen(true);
     if (focus !== 'shape' || focused.current || !setup || !shapeOffered) return;
     focused.current = true;
     if (inline) setOptionsOpen(true);
@@ -464,21 +486,27 @@ export function ExplanationSetupForm({
         </Button>
       )}
       <Button disabled={busy || invalid} onClick={() => void generate()}>
-        {busy
-          ? 'Starting…'
-          : completed
-            ? 'Retry remaining'
-            : shapeChanged
-              ? 'Regenerate'
-              : local
-              ? local.update
-                ? 'Update explanation'
-                : 'Explain'
-              : requests.length > 1
-                ? `Generate ${requests.length} explanations`
-                : 'Generate explanation'}
+        {setupSubmitLabel({ busy, completed, regenerate: regenerate || shapeChanged, local, count: requests.length })}
       </Button>
     </div>
+  );
+  // What Regenerate changes against the explanation's settings, or that the same settings write a fresh version.
+  const summary =
+    regenerate && setup?.before && options
+      ? changeSummary(
+          regenerateChanges({
+            before: setup.before,
+            after: options,
+            writtenShape: setup.writtenShape,
+            files: setup.files,
+            reviewModel: requests[0],
+          })
+        )
+      : '';
+  const summaryLine = summary && (
+    <p className="explanation-regenerate-summary" role="status" data-regenerate-summary>
+      {summary}
+    </p>
   );
   // What Generate explanation will use, in one line under it: the style, the model and effort, the files, and where
   // the work shows. An explanation does not count against the daily briefing limit (Help, "Daily briefing limit").
@@ -519,6 +547,7 @@ export function ExplanationSetupForm({
           {inline && (
             <div className="explanation-quick-start" data-explanation-quick-start>
               {footer}
+              {summaryLine}
               {plan && <p className="explanation-setup-plan" data-explanation-plan>{plan}</p>}
             </div>
           )}
@@ -555,6 +584,11 @@ export function ExplanationSetupForm({
                 {setup.restored && (
                   <p className="explanation-setup-note">
                     Using this explanation’s previous choices. New files follow these filters.
+                  </p>
+                )}
+                {regenerate && setup.defaulted && (
+                  <p className="explanation-setup-note explanation-setup-defaulted" data-setup-defaulted>
+                    {defaultedText(setup.defaulted)}
                   </p>
                 )}
                 <PrivacyFiles files={setup.files} options={options} onChange={change} />
@@ -703,6 +737,7 @@ export function ExplanationSetupForm({
               </p>
             )}
           </div>
+          {!inline && summaryLine}
           {!inline && footer}
         </>
       )}
@@ -748,7 +783,9 @@ export function ExplanationSetupDialog({
           heading={(title) => (
             <DialogHeader>
               <DialogTitle>
-                {local
+                {focus && requests.length === 1 && !local
+                  ? 'Regenerate explanation'
+                  : local
                   ? local.update
                     ? 'Update explanation'
                     : 'Explain local work'

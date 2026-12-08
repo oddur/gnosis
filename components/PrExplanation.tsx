@@ -19,6 +19,7 @@ import { isActiveTask, type ActivityTask } from '../lib/activity';
 import { countRender } from '../lib/render-count';
 import { NOISE_LEVELS } from '../lib/explanation-options';
 import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
+import { explanationVersions } from '../lib/explanation-regenerate';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
 export function PrExplanation({
@@ -386,6 +387,15 @@ export function PrExplanation({
       setLoadError(String(e));
     }
   }
+  // Versions (oldest is 1): regenerating writes a new one and keeps the rest, so each stays selectable.
+  const versionsKey = entries.map((entry) => `${entry.id}@${entry.savedAt}@${entry.status ?? ''}`).join(',');
+  const versions = useMemo(() => explanationVersions(entries), [versionsKey]);
+  const selectVersion = (id: string) => {
+    if (id === review?.reviewId) return;
+    setInitialSlideId(undefined);
+    setLoadError('');
+    setSelectedId(id);
+  };
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
@@ -540,7 +550,7 @@ export function PrExplanation({
               </>
             )}
           </span>
-          <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
+          <Button size="sm" onClick={() => generate('regenerate')} disabled={limited.length > 0}>
             Regenerate
           </Button>
         </div>
@@ -570,7 +580,9 @@ export function PrExplanation({
             initialPreferences={preferences ?? undefined}
             onBack={onBack}
             onReReview={(_prUrl, _previousReviewId, focus) => generate(focus)}
+            versions={!readingDraft && versions && shownReview.reviewId ? { list: versions, current: shownReview.reviewId, onSelect: selectVersion } : undefined}
             regenerating={running}
+            regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
             onShowActivity={onShowActivity}
             onOpenChanges={onOpenChanges}

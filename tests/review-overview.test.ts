@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { finalizeReviewOverview, generateReviewGuide, generateSlide, planReview } from '../lib/agent';
-import { REVIEW_OVERVIEW_DIRECTIVE } from '../lib/review-overview';
+import { OLD_BEHAVIOUR_DIRECTIVE, REVIEW_OVERVIEW_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from '../lib/review-overview';
 import { getProvider, type GenerateOptions } from '../lib/provider';
 import { DEFAULT_CODEX_MODEL } from '../lib/models';
 
@@ -331,4 +331,40 @@ void test('surrounding source follows changed lines near the end of a large file
   );
   assert.ok(context.includes('900: important_changed_function();'));
   assert.ok(context.length < 20_000);
+});
+
+void test('writers state the old behaviour before the change; the planner and the overview pass do not get the rule', async (t) => {
+  const calls: GenerateOptions[] = [];
+  t.mock.method(getProvider('codex'), 'generate', (options: GenerateOptions) => {
+    calls.push(options);
+    return Promise.resolve(
+      JSON.stringify({
+        narrative: 'A change.',
+        summary: 'A change.',
+        riskLevel: 'low',
+        prTitle: 'T',
+        slides: [],
+        topics: [{ title: 'T', hunkIds: [] }],
+      })
+    );
+  });
+  const options = { providerName: 'codex' as const, model: DEFAULT_CODEX_MODEL };
+  await generateSlide({ ...options, topicContext: 'Synthetic change' });
+  await generateReviewGuide({
+    ...options,
+    contextPackage: 'Synthetic change',
+    prUrl: 'https://github.com/example/repo/pull/1',
+  });
+  await planReview('hunk-0', 'Synthetic change', 'codex', DEFAULT_CODEX_MODEL);
+  await finalizeReviewOverview({ ...options, title: 'T', draft: 'D', riskRationale: '', topics: [] });
+  const [writer, whole, planner, overview] = calls.map((call) => call.systemPrompt);
+  // The section writers' narrative directive carries the rule, so both writer paths get it, once.
+  assert.ok(SLIDE_NARRATIVE_DIRECTIVE.includes(OLD_BEHAVIOUR_DIRECTIVE));
+  for (const prompt of [writer, whole]) assert.equal(prompt.split(OLD_BEHAVIOUR_DIRECTIVE).length, 2);
+  for (const prompt of [planner, overview]) assert.ok(!prompt.includes(OLD_BEHAVIOUR_DIRECTIVE));
+  // What it asks: the old code first, named, with its removed lines or a base-side finding; skipped for new code.
+  assert.match(OLD_BEHAVIOUR_DIRECTIVE, /what the old code did, before/);
+  assert.match(OLD_BEHAVIOUR_DIRECTIVE, /removed lines/);
+  assert.match(OLD_BEHAVIOUR_DIRECTIVE, /finding/);
+  assert.match(OLD_BEHAVIOUR_DIRECTIVE, /no old behaviour skips/);
 });
