@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFINITIONS_TIMEOUT_MS, SCHEMA_TIMEOUT_MS, buildExplanationSnapshot, sectionDiffInputs, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import { DEFINITIONS_TIMEOUT_MS, SCHEMA_TIMEOUT_MS, buildExplanationSnapshot, noiseImports, sectionDiffInputs, type SnapshotNoiseInput, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import { DEFAULT_DIFF_APPEARANCE } from '../lib/review-diff';
 import type { MoveMark } from '../lib/moved-symbols-core';
 import type { SyntaxDefinition } from '../lib/syntax-scope';
 import { noiseFilterOf } from '../lib/review-diff';
@@ -310,4 +311,73 @@ void test("the outline takes the file's moves and quiet changes, and the tab's g
   const snapshot = await buildExplanationSnapshot(generated, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers({ definitions: () => Promise.resolve(WORKER_DEFINITIONS) }));
   assert.equal(snapshot.sections[1].files[0].path, 'src/worker.generated.ts');
   assert.equal(snapshot.sections[1].files[0].outline, undefined);
+});
+
+/** The worker's new side, as the fixture's hunk shows it. */
+const WORKER_AFTER = ['export function start() {', '  return begin();', '}', 'export const LIMIT = 4;', 'export function pause() {', '  await wait();', '}', 'export function stop() {', '  halt(true);', '}', ''].join('\n');
+
+void test('a renamed file whose only change is whitespace has its quiet changes compared, as the tab compares them', async () => {
+  const review = exportParityFixtureReview();
+  const worker = review.changedFiles?.find((file) => file.filename.endsWith('src/worker.ts'));
+  assert.ok(worker);
+  Object.assign(worker, { status: 'renamed', previousFilename: worker.filename.replace('worker.ts', 'old-worker.ts') });
+  const asked: SnapshotNoiseInput[] = [];
+  const snapshot = await buildExplanationSnapshot(
+    review,
+    { code: 'diffs', gnosisVersion: '1', now: NOW },
+    renderers({
+      definitions: (file) => Promise.resolve(file.path.endsWith('worker.ts') ? { ...WORKER_DEFINITIONS, afterText: WORKER_AFTER } : exportParityDefinitions(file.path)),
+      // Every change of the worker in section 2 is whitespace.
+      noise: (file) => {
+        asked.push(file);
+        return Promise.resolve([
+          { oldStart: 2, oldCount: 1, newStart: 2, newCount: 1, kind: 'whitespace' as const },
+          { oldStart: 5, oldCount: 1, newStart: 6, newCount: 1, kind: 'whitespace' as const },
+        ]);
+      },
+    })
+  );
+  assert.equal(snapshot.sections[1].files[0].status, 'renamed');
+  assert.deepEqual(asked[0]?.status, 'renamed', 'compared, though not modified');
+  assert.deepEqual(snapshot.sections[1].files[0].outline, [], 'its whitespace is quiet: no symbol');
+  assert.equal(snapshot.sections[1].symbols, undefined);
+  // A whole added or deleted side is never compared, as in the tab: the added test file is not asked for.
+  assert.ok(!asked.some((file) => file.path.endsWith('command-queue.test.ts')));
+});
+
+void test('an import-only change gets no outline entry while imports are hidden, compared with the patch and old text', async () => {
+  const review = exportParityFixtureReview();
+  const prefix = review.changedFiles?.[0].filename.replace('src/command-queue.ts', '') ?? '';
+  const path = `${prefix}src/imports.ts`;
+  review.changedFiles = [...(review.changedFiles ?? []), { filename: path, status: 'modified', additions: 1, deletions: 1 }];
+  review.slides[0].diffHunks = [
+    ...review.slides[0].diffHunks,
+    { filePath: path, hunkHeader: '@@ -1,2 +1,2 @@', content: ['-import { a } from "./a";', '+import { a, b } from "./a";', ' export function use() {}'].join('\n'), language: 'typescript', renderedHtml: '' },
+  ];
+  review.slides[0].affectedFiles = [...review.slides[0].affectedFiles, path];
+  const beforeText = 'import { a } from "./a";\nexport function use() {}\n';
+  const definitions = { after: [{ kind: 'function' as const, name: 'use', label: 'use()', crumb: 'function use', crumbKeyword: 'function', start: 2, end: 2, signatureEnd: 2 }] };
+  const asked: SnapshotNoiseInput[] = [];
+  const outline = async (hideImports: boolean) => {
+    const snapshot = await buildExplanationSnapshot(
+      review,
+      { code: 'diffs', gnosisVersion: '1', now: NOW, appearance: { ...DEFAULT_DIFF_APPEARANCE, hideImports } },
+      renderers({
+        definitions: (file) =>
+          Promise.resolve(file.path === 'src/imports.ts' ? { ...definitions, afterText: 'import { a, b } from "./a";\nexport function use() {}\n', beforeText } : exportParityDefinitions(file.path)),
+        noise: (file) => {
+          asked.push(file);
+          return Promise.resolve(file.path === 'src/imports.ts' ? [{ oldStart: 1, oldCount: 1, newStart: 1, newCount: 1, kind: 'imports' as const }] : []);
+        },
+      })
+    );
+    return snapshot.sections[0].files.find((file) => file.path === 'src/imports.ts')?.outline?.map((symbol) => symbol.id);
+  };
+  assert.deepEqual(await outline(false), [TOP_LEVEL_ID], 'shown, the import change is the top level');
+  assert.deepEqual(await outline(true), [], 'hidden, it is quiet');
+  // The tab's input (components/useDiffFileModel.tsx `importsRequest`): the shown hunks' patch and the old text.
+  const input = asked.find((file) => file.path === 'src/imports.ts');
+  assert.ok(input);
+  assert.equal(input.beforeText, beforeText);
+  assert.deepEqual(noiseImports(input), { path: 'src/imports.ts', patch: [{ oldStart: 1, newStart: 1, rows: [{ type: '-', text: 'import { a } from "./a";' }, { type: '+', text: 'import { a, b } from "./a";' }, { type: ' ', text: 'export function use() {}' }] }], before: beforeText });
 });

@@ -962,7 +962,7 @@ function TrailingGap({ gap, file, actions }: { gap: SnapshotGap; file: string; a
     <div
       className="diff-gap"
       role="group"
-      aria-label={hiddenIn ? hiddenLabel({ gap: targets }) : elsewhere ? ELSEWHERE : 'Changes hidden'}
+      aria-label={withUnnamed(hiddenIn ? hiddenLabel({ gap: targets }) : elsewhere ? ELSEWHERE : '', gap.unnamed)}
       data-trailing=""
       data-hidden-in={hiddenIn || gap.unnamed || undefined}
       data-elsewhere={targets.elsewhere}
@@ -974,6 +974,9 @@ function TrailingGap({ gap, file, actions }: { gap: SnapshotGap; file: string; a
     </div>
   );
 }
+
+/** A gap's label with "Changes hidden" for the changes it cannot name, when it holds any. */
+const withUnnamed = (label: string, unnamed: boolean | undefined) => (unnamed ? (label ? `${label}; changes hidden` : 'Changes hidden') : label);
 
 /** Changes hidden in a gap that the export cannot name (a draft section shows them), in the outside target's style. */
 function UnnamedChanges({ after }: { after: boolean }) {
@@ -1055,11 +1058,11 @@ function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidde
   const lines = hidden > 0 ? `${hidden.toLocaleString()} ${hidden === 1 ? 'line' : 'lines'} hidden` : '';
   const label =
     targets && hiddenIn
-      ? hiddenLabel({ gap: targets, hidden: hidden > 0 ? hidden : undefined })
+      ? withUnnamed(hiddenLabel({ gap: targets, hidden: hidden > 0 ? hidden : undefined }), hunk.gap?.unnamed)
       : elsewhere
-        ? ELSEWHERE
+        ? withUnnamed(ELSEWHERE, hunk.gap?.unnamed)
         : hunk.gap?.unnamed
-          ? `${lines ? `${lines}: c` : 'C'}hanges hidden`
+          ? withUnnamed(lines, true)
           : lines || 'Hunk';
   const controls =
     targets && hiddenIn
@@ -1068,7 +1071,7 @@ function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidde
         ? elsewhereBody(targets, actions.onShowElsewhere)
         : lines && <span className="diff-gap-count">{lines}</span>;
   // Changes a section shows that is not in this export (a draft): hidden, with nowhere to name.
-  const unnamed = hunk.gap?.unnamed && <UnnamedChanges after={hiddenIn || elsewhere} />;
+  const unnamed = hunk.gap?.unnamed && <UnnamedChanges after={hiddenIn || elsewhere || !!lines} />;
   return (
     <div
       className="diff-gap"

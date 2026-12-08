@@ -10,12 +10,11 @@ import { withoutCheckMarks } from './narrative-review';
 import { sliceOwners, rangeBlockHunks } from './explanation-ranges';
 import { elsewhereChanges, groupSlideHunks } from './slide-file-groups';
 import { LFS_VERSION } from './git-lfs';
-import { sectionSchemaGroups } from './schema-card-groups';
+import { schemaRequestKey, sectionSchemaGroups } from './schema-card-groups';
 import { snapshotSchemaReports, validateSnapshotSchema } from './explanation-snapshot-schema';
 import type { MigrationReport, SchemaReport, SchemaReportRequest } from './schema-diff';
-import { schemaRequestKey } from './schema-card-groups';
 import type { MoveMark } from './moved-symbols-core';
-import { noiseFilterOn, quietLines, type NoiseBlock } from './semantic-noise';
+import { noiseFilterOn, patchHunks, quietLines, type NoiseBlock } from './semantic-noise';
 import { syntaxLanguage } from './syntax-scope';
 import { pathFileKinds } from './file-kinds';
 import { snapshotGaps, snapshotOutline, snapshotSectionSymbols, type BlockOutline } from './explanation-snapshot-code';
@@ -82,7 +81,7 @@ export interface SnapshotRenderers {
    */
   definitions?: (
     file: SnapshotDefinitionsInput
-  ) => Promise<{ after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterText?: string } | undefined>;
+  ) => Promise<{ after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterText?: string; beforeText?: string } | undefined>;
   /** The palette of the diffs' syntax theme, for file headers and gap bars. */
   palette?: (theme: string) => Promise<CodePalette | undefined>;
   /** A file's type icon for the dark code-tier header (lib/file-icons.ts). Without it, the reader shows a plain file. */
@@ -102,7 +101,7 @@ export interface SnapshotRenderers {
    * A file's quiet changes (#396), compared as the tab's diff compares them (lib/use-semantic-noise.ts): asked only
    * while the reader's appearance hides some, with the new side the hunks were checked against.
    */
-  noise?: (file: SnapshotDefinitionsInput & { hunks: GapHunk[]; afterText: string }) => Promise<readonly NoiseBlock[] | undefined>;
+  noise?: (file: SnapshotNoiseInput) => Promise<readonly NoiseBlock[] | undefined>;
 }
 
 /** One file block of a section, as its code column shows it. */
@@ -112,6 +111,25 @@ export interface SnapshotDiffInput {
   theme: string;
   /** The hunks the section shows (lib/review-gap-hunks.ts), the same ones ReviewDiff hands to ChangesDiff. */
   hunks: GapHunk[];
+}
+
+/**
+ * What the tab's diff compares a file's quiet changes with (components/useDiffFileModel.tsx `useSemanticNoise`): its
+ * shown hunks against the new side, and for a modified file its patch and old text, so imports compare as imports.
+ */
+export interface SnapshotNoiseInput extends SnapshotDefinitionsInput {
+  hunks: GapHunk[];
+  afterText: string;
+  status?: string;
+  /** The shown hunks' patch (ReviewDiff `saved.patch`). */
+  patch: string;
+  beforeText?: string;
+}
+
+/** The imports input the tab's diff gives a topic's quiet-change comparison: a modified file's patch and old text. */
+export function noiseImports(file: Pick<SnapshotNoiseInput, 'path' | 'status' | 'patch' | 'beforeText'>) {
+  const patch = file.status === 'modified' ? patchHunks(file.patch) : undefined;
+  return patch && { path: file.path, patch, before: file.beforeText };
 }
 
 /** The revision a section's file was written against (lib/review-threads.ts `reviewDiffSource`), as ReviewDiff reads it. */
@@ -444,17 +462,22 @@ function sectionSchemas(review: ReviewGuide, slides: readonly Slide[], renderers
     const key = schemaRequestKey(request);
     let found = reads.get(key);
     if (!found) {
-      found = new Promise<SchemaReport | undefined>((resolve) => {
+      // The read holds its place until it settles, however long; its result waits only as long as the budget, which
+      // runs from when it was asked for, so a read still queued behind hung ones is given up too.
+      const queued = new Promise<SchemaReport>((resolve, reject) => {
         queue.push(() => {
           running++;
-          void withinBudget(() => read(request), SCHEMA_TIMEOUT_MS).then((report) => {
-            running--;
-            resolve(report);
-            next();
-          });
+          Promise.resolve()
+            .then(() => read(request))
+            .then(resolve, reject)
+            .finally(() => {
+              running--;
+              next();
+            });
         });
         next();
       });
+      found = withinBudget(() => queued, SCHEMA_TIMEOUT_MS);
       reads.set(key, found);
     }
     return found;
@@ -548,7 +571,7 @@ export async function buildExplanationSnapshot(
           const symbols = linker.hunkSymbols(filePath, input.hunks);
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           // The outline above the file and its share of the Symbols line, as the tab's diff lists them once parsed.
-          const outline = (await outlineOf(review, filePath, input.path, gapHunks, definitions, fileLength, input.status, appearance, renderers)) ?? undefined;
+          const outline = (await outlineOf(review, filePath, input.path, gapHunks, patch, definitions, fileLength, input.status, appearance, renderers)) ?? undefined;
           if (outline) outlines[block] = { filePath, path: input.path, listing: outline.listing };
           // Gaps over changes the section shows elsewhere or leaves out (#563), numbered as this export numbers sections.
           const gaps = snapshotGaps(gapHunks, { hidden, elsewhere, expandable, afterLines: fileLength }, (target) =>
@@ -751,7 +774,8 @@ async function fileDefinitions(review: ReviewGuide, filePath: string, hunks: rea
     before ? withinBudget(() => read({ ...source, before: true }), DEFINITIONS_TIMEOUT_MS) : Promise.resolve(undefined),
   ]);
   if (!after && !old?.before) return undefined;
-  return { ...(after ?? {}), ...(old?.before ? { before: old.before } : {}) };
+  const beforeText = after?.beforeText ?? old?.beforeText;
+  return { ...(after ?? {}), ...(old?.before ? { before: old.before } : {}), ...(beforeText !== undefined ? { beforeText } : {}) };
 }
 
 /**
@@ -764,6 +788,7 @@ async function outlineOf(
   filePath: string,
   path: string,
   hunks: GapHunk[],
+  patch: string,
   definitions: Awaited<ReturnType<typeof fileDefinitions>>,
   fileLength: number | undefined,
   status: string | undefined,
@@ -775,11 +800,26 @@ async function outlineOf(
   const source = reviewDiffSource(review, filePath);
   const marks = source && renderers.moves?.({ ...source, before: false });
   // Quiet changes are compared only where the tab compares them: a modified file whose new side is the code shown.
+  // The tab's rule: never for a whole added or deleted side, and only once the new side matches the hunks.
   const filter = noiseFilterOf(appearance);
   const noise = renderers.noise;
+  const afterText = fileLength !== undefined ? definitions?.afterText : undefined;
+  const whole = status === 'added' || status === 'deleted';
   const blocks =
-    noise && source && noiseFilterOn(filter) && status === 'modified' && fileLength !== undefined && definitions?.afterText !== undefined
-      ? await withinBudget(() => noise({ ...source, before: false, hunks, afterText: definitions.afterText as string }), DEFINITIONS_TIMEOUT_MS)
+    noise && source && noiseFilterOn(filter) && !whole && afterText !== undefined
+      ? await withinBudget(
+          () =>
+            noise({
+              ...source,
+              before: false,
+              hunks,
+              afterText,
+              patch,
+              ...(status ? { status } : {}),
+              ...(definitions?.beforeText !== undefined ? { beforeText: definitions.beforeText } : {}),
+            }),
+          DEFINITIONS_TIMEOUT_MS
+        )
       : undefined;
   return snapshotOutline(hunks, definitions, status, { marks: marks ?? undefined, quietLines: blocks ? quietLines(blocks, filter) : undefined });
 }

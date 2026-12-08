@@ -10,7 +10,7 @@ import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from './review-diff';
 import { reviewDiffRenderOptions, reviewDiffTheme } from '../components/ReviewDiff';
 import { CHANGES_CSS } from '../components/ChangesDiff';
 import type { GapHunk } from './diff-gaps';
-import type { SnapshotDefinitionsInput, SnapshotDiffInput, SnapshotRenderers } from './explanation-snapshot-build';
+import { noiseImports, type SnapshotDefinitionsInput, type SnapshotDiffInput, type SnapshotRenderers } from './explanation-snapshot-build';
 import { inspectionFiles } from './inspection-cache';
 import { readDefinitions, readNoise } from './syntax-scope-client';
 import { peekFileMoves } from './moved-symbols-store';
@@ -57,7 +57,10 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
         text: file.afterText,
         hunks: file.hunks,
         priority: 'prefetch',
+        // A topic's few hunks, as the tab's diff asks (components/useDiffFileModel.tsx): its patch and old text, so
+        // imports compare as such and the tab's comparison is reused.
         whole: false,
+        imports: noiseImports(file),
       });
     },
   };
@@ -94,7 +97,14 @@ async function fileDefinitions(file: SnapshotDefinitionsInput) {
   ]);
   // The new side's text too: where it is the code the hunks show, the hunks' gaps end where it does, as the tab's do.
   const afterText = contents.after.kind === 'text' ? contents.after.content : undefined;
-  return { ...(after ? { after } : {}), ...(before ? { before } : {}), ...(afterText !== undefined ? { afterText } : {}) };
+  // The old text too, for the quiet changes' imports comparison (it is read with the new side either way).
+  const beforeText = contents.before.kind === 'text' ? contents.before.content : undefined;
+  return {
+    ...(after ? { after } : {}),
+    ...(before ? { before } : {}),
+    ...(afterText !== undefined ? { afterText } : {}),
+    ...(beforeText !== undefined ? { beforeText } : {}),
+  };
 }
 
 /** One shown hunk as a patch of its own, so the reader can put a gap bar between hunks. */
