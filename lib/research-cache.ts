@@ -10,21 +10,23 @@ import {
 } from './research-findings';
 
 /**
- * The findings cache: checked research findings kept across PRs and regenerations, so a question research already
- * answered is not researched again. It is the step's big cost saver.
+ * The findings cache: checked research findings from the previous run at the same commits, so Regenerate and retries
+ * do not research again. It is the step's big cost saver.
  *
- * - A record holds what one research call found for one open question, at one PR's base and head: the repository,
- *   both commits, the question (normalized), the topic's files, and each finding with the blob id of every file it
- *   cites, on the side (base or head) it cites.
- * - A cached finding is reused only when every file it cites has the same blob at the current PR's commit on the same
- *   side. Its citations then move to the current commits, and it is checked again with `checkFindings`, exactly like
- *   a new finding: a bad citation drops it (fail closed). A finding with no citation (an open question, an uncited
- *   author claim) is reused only at the very same two commits.
- * - A question counts as answered when at least one of its cached findings survives, or when it was researched at the
- *   same two commits (even with nothing found). Only unanswered questions go to the model.
- * - Regenerating at the same commits may plan the questions in other words. When none of a topic's questions match, a
- *   record at the same two commits for a topic with exactly the same files answers the topic.
- * - Findings citing another repository are never cached: their commits cannot be checked the same way.
+ * - A record holds what one research call found for one open question of one topic: the repository, the PR's base
+ *   and head commits, the topic's files, the question (normalized) and its position in the topic, and each finding
+ *   with the blob id of every file it cites, on the side (base or head) it cites.
+ * - Reuse is at the same repository, base and head only. A question like "who calls X" depends on files a finding
+ *   does not cite, so an unchanged cited file does not prove the finding still holds on another commit. The blob ids
+ *   stay in the records so that a safer rule across PRs can come later; today they are checked again too.
+ * - A record is found only for a topic with exactly the same files, so a finding never attaches to an unrelated topic.
+ * - A reused finding is checked again with `checkFindings`, exactly like a new finding: a bad citation drops it
+ *   (fail closed).
+ * - A question counts as answered when a record has the same question and at least one of its findings survives, or
+ *   was researched with nothing found. When the planner words a question differently, the record at the same position
+ *   answers it only through a finding that survives. Only unanswered questions go to the model.
+ * - A question is not recorded when the parser rejected or the citation check dropped any of its findings, and
+ *   findings citing another repository are never cached: such questions are researched again.
  *
  * Least recently used records go first past `maxRecords` or `maxBytes`. Storage is injected (src/main.ts keeps it in
  * the app's data folder); Settings › Research clones › Clear empties it.
@@ -32,7 +34,7 @@ import {
 
 export const FINDINGS_CACHE_MAX_RECORDS = 2000;
 export const FINDINGS_CACHE_MAX_BYTES = 4 * 1024 * 1024;
-const VERSION = 1;
+const VERSION = 2;
 
 export type CacheSide = 'base' | 'head';
 
@@ -58,6 +60,8 @@ export interface CacheRecord {
   question: string;
   /** The topic's files, sorted. */
   files: string[];
+  /** The question's index among its topic's questions. */
+  position: number;
   findings: CachedFinding[];
 }
 
@@ -78,8 +82,8 @@ export function normalizeQuestion(question: string): string {
 }
 
 const SHA = /^[0-9a-f]{40,64}$/;
-const recordKey = (r: Pick<CacheRecord, 'repo' | 'base' | 'head' | 'question'>) =>
-  `${r.repo}\0${r.base}\0${r.head}\0${r.question}`;
+const recordKey = (r: Pick<CacheRecord, 'repo' | 'base' | 'head' | 'files' | 'question'>) =>
+  `${r.repo}\0${r.base}\0${r.head}\0${r.files.join('\n')}\0${r.question}`;
 const sameFiles = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((file, index) => file === b[index]);
 const sortedFiles = (files: readonly string[]) => [...new Set(files)].sort();
@@ -92,6 +96,7 @@ function readRecord(value: unknown): CacheRecord | undefined {
   if (typeof r.base !== 'string' || !SHA.test(r.base) || typeof r.head !== 'string' || !SHA.test(r.head))
     return undefined;
   if (!Array.isArray(r.files) || !r.files.every((file) => typeof file === 'string')) return undefined;
+  if (!Number.isSafeInteger(r.position) || (r.position as number) < 0) return undefined;
   if (!Array.isArray(r.findings)) return undefined;
   const findings: CachedFinding[] = [];
   for (const item of r.findings as unknown[]) {
@@ -117,7 +122,15 @@ function readRecord(value: unknown): CacheRecord | undefined {
     }
     findings.push({ claim: f.claim, kind: f.kind, checked: f.checked, citations });
   }
-  return { repo: r.repo, base: r.base, head: r.head, question: r.question, files: r.files, findings };
+  return {
+    repo: r.repo,
+    base: r.base,
+    head: r.head,
+    question: r.question,
+    files: r.files,
+    position: r.position as number,
+    findings,
+  };
 }
 
 export interface FindingsCacheOptions {
@@ -184,17 +197,7 @@ export function createFindingsCache(storage: FindingsStorage | undefined, option
   }
 
   return {
-    /** The records for a question in a repository, the most recently used first. */
-    async forQuestion(repo: string, question: string): Promise<CacheRecord[]> {
-      await load();
-      const wanted = normalizeQuestion(question);
-      const key = repo.toLowerCase();
-      return [...records.values()]
-        .map((entry) => entry.record)
-        .filter((record) => record.repo === key && record.question === wanted)
-        .reverse();
-    },
-    /** Records at exactly these two commits for a topic with exactly these files. */
+    /** Records at exactly these two commits for a topic with exactly these files, the most recently used first. */
     async forTopic(repo: string, base: string, head: string, files: readonly string[]): Promise<CacheRecord[]> {
       await load();
       const key = repo.toLowerCase();
@@ -243,8 +246,6 @@ export interface CacheContext {
 export interface CachedTopicAnswer {
   /** Indexes of the topic's questions the cache answered. */
   answered: Set<number>;
-  /** The whole topic was answered by a record at the same commits for the same files. */
-  byTopic: boolean;
   /** Checked again against the current commits, with ids `R1`, `R2`, … until the step numbers them. */
   findings: Finding[];
   sources: FindingSource[];
@@ -266,7 +267,7 @@ async function currentBlobs(ctx: CacheContext, paths: { base: Set<string>; head:
 }
 
 /**
- * What the cache answers for each topic's questions, checked against the current commits. Never throws for a cache
+ * What the previous run at these commits answers for each topic's questions, checked again. Never throws for a cache
  * problem: a failure reads as no answer.
  */
 export async function cachedAnswers(
@@ -275,67 +276,46 @@ export async function cachedAnswers(
 ): Promise<Map<string, CachedTopicAnswer>> {
   const { base, head } = revs(ctx.pr);
   const repo = ctx.pr.repo.toLowerCase();
-  const exact = (record: CacheRecord) => record.base === base && record.head === head;
-  // Every candidate record per topic and question, and per topic for the same-files fallback.
-  const byQuestion = new Map<string, CacheRecord[][]>();
+  // Only records at these very commits, for a topic with these very files.
   const byTopic = new Map<string, CacheRecord[]>();
   const wanted = { base: new Set<string>(), head: new Set<string>() };
-  const want = (record: CacheRecord) =>
-    record.findings.forEach((finding) => finding.citations.forEach((c) => wanted[c.side].add(c.path)));
   for (const topic of topics) {
-    const lists = await Promise.all(topic.questions.map((question) => ctx.cache.forQuestion(repo, question)));
-    byQuestion.set(topic.id, lists);
-    lists.flat().forEach(want);
     const same = await ctx.cache.forTopic(repo, base, head, topic.files);
     byTopic.set(topic.id, same);
-    same.forEach(want);
+    same.forEach((record) =>
+      record.findings.forEach((finding) => finding.citations.forEach((c) => wanted[c.side].add(c.path)))
+    );
   }
   const blobs = await currentBlobs(ctx, wanted);
-  /** A cached finding whose cited files are unchanged, moved to the current commits; undefined when any changed. */
-  const current = (record: CacheRecord, finding: CachedFinding): CachedFinding | undefined => {
-    if (!finding.citations.length) return exact(record) ? finding : undefined;
-    const moved: CachedCitation[] = [];
-    for (const c of finding.citations) {
-      if (c.repo.toLowerCase() !== repo || blobs[c.side].get(c.path) !== c.blob) return undefined;
-      moved.push({ ...c, rev: c.side === 'base' ? base : head });
-    }
-    return { ...finding, citations: moved };
-  };
+  /** A cached finding whose cited files still have their blobs; undefined when any differs or cannot be read. */
+  const current = (finding: CachedFinding): CachedFinding | undefined =>
+    finding.citations.every((c) => c.repo.toLowerCase() === repo && blobs[c.side].get(c.path) === c.blob)
+      ? finding
+      : undefined;
 
   const used: CacheRecord[] = [];
   const out = new Map<string, CachedTopicAnswer>();
   for (const topic of topics) {
-    // Per question: the most recent record with a usable finding, or one researched at these very commits.
-    const picks: { index: number; record: CacheRecord; findings: CachedFinding[]; stale: number }[] = [];
-    (byQuestion.get(topic.id) ?? []).forEach((candidates, index) => {
-      for (const record of candidates) {
-        const usable = record.findings.map((finding) => current(record, finding));
-        const kept = usable.filter((finding): finding is CachedFinding => !!finding);
-        if (kept.length || exact(record)) {
-          picks.push({ index, record, findings: kept, stale: usable.length - kept.length });
-          return;
-        }
-      }
+    const records = byTopic.get(topic.id) ?? [];
+    // Per question: the record with the same question, else (reworded) the record at the same position.
+    const picks: { index: number; record: CacheRecord; exact: boolean }[] = [];
+    topic.questions.forEach((question, index) => {
+      const normal = normalizeQuestion(question);
+      const same = records.find((record) => record.question === normal);
+      const placed = records.find((record) => record.position === index && record.findings.length > 0);
+      const record = same ?? placed;
+      if (record) picks.push({ index, record, exact: !!same });
     });
-    let topicWide = false;
-    if (!picks.length && topic.questions.length) {
-      const same = byTopic.get(topic.id) ?? [];
-      if (same.length) {
-        topicWide = true;
-        for (const record of same)
-          picks.push({
-            index: -1,
-            record,
-            findings: record.findings.map((f) => current(record, f)).filter((f): f is CachedFinding => !!f),
-            stale: 0,
-          });
-      }
-    }
     // One candidate per distinct finding, then the same citation check as new findings.
     const seen = new Map<string, { finding: Finding; questions: Set<number> }>();
     let next = 1;
+    let stale = 0;
     for (const pick of picks) {
-      for (const cached of pick.findings) {
+      for (const cached of pick.record.findings) {
+        if (!current(cached)) {
+          stale++;
+          continue;
+        }
         const key = JSON.stringify([
           cached.claim,
           cached.kind,
@@ -374,26 +354,28 @@ export async function cachedAnswers(
       : { findings: [], sources: [], counts: { kept: 0, dropped: 0, downgraded: 0 }, verdicts: [] };
     const survived = new Set(checked.findings.map((finding) => finding.id));
     const answered = new Set<number>();
-    let topicUsed = false;
     for (const pick of picks) {
       const alive = candidates.some(
         (candidate) => candidate.questions.has(pick.index) && survived.has(candidate.finding.id)
       );
-      // Researched here with nothing found still answers it; anything else needs a finding that survived.
-      if (alive || (exact(pick.record) && !pick.record.findings.length)) {
-        if (pick.index >= 0) answered.add(pick.index);
+      // Researched with nothing found answers the same question; anything else needs a finding that survived.
+      if (alive || (pick.exact && !pick.record.findings.length)) {
+        answered.add(pick.index);
         used.push(pick.record);
-        topicUsed = true;
       }
     }
-    const all = topicWide && topicUsed;
-    if (all) topic.questions.forEach((_, index) => answered.add(index));
+    // Only findings of answered questions are kept: the rest go to the model with their question.
+    const keep = new Set(
+      candidates
+        .filter((candidate) => [...candidate.questions].some((index) => answered.has(index)))
+        .map((candidate) => candidate.finding.id)
+    );
+    const findings = checked.findings.filter((finding) => keep.has(finding.id));
     out.set(topic.id, {
       answered,
-      byTopic: all,
-      findings: checked.findings,
-      sources: checked.sources,
-      stale: picks.reduce((sum, pick) => sum + pick.stale, 0) + checked.counts.dropped,
+      findings,
+      sources: checked.sources.filter((source) => keep.has(source.id)),
+      stale: stale + checked.counts.dropped,
     });
   }
   await ctx.cache.used(used).catch(() => undefined);
@@ -401,15 +383,18 @@ export async function cachedAnswers(
 }
 
 /**
- * Records what one research call found, per question it asked, so later runs can reuse it. `asked` lists the call's
- * questions in order (a finding's `question` is a 1-based index into it). A finding without a question number goes
- * with its topic's first question. A question is not recorded when any of its findings cannot be cached (it cites
- * another repository, or a cited file's blob id is unknown), so it is researched again rather than half-answered.
+ * Records what one research call found, per question it asked, so a later run at the same commits can reuse it.
+ * `asked` lists the call's questions in order (a finding's `question` is a 1-based index into it). A finding without a
+ * question number goes with its topic's first question. A question is not recorded when it is in `dropped` (1-based:
+ * the parser rejected or the citation check dropped one of its findings), or when any of its findings cannot be
+ * cached (it cites another repository, or a cited file's blob id is unknown): it is researched again rather than
+ * half-answered.
  */
 export async function recordAnswers(
   ctx: CacheContext,
-  asked: readonly { topicId: string; files: readonly string[]; question: string }[],
-  findings: readonly Finding[]
+  asked: readonly { topicId: string; files: readonly string[]; question: string; position: number }[],
+  findings: readonly Finding[],
+  dropped: ReadonlySet<number> = new Set()
 ): Promise<void> {
   const { base, head } = revs(ctx.pr);
   const repo = ctx.pr.repo.toLowerCase();
@@ -421,7 +406,7 @@ export async function recordAnswers(
       if (side && c.repo.toLowerCase() === repo) wanted[side].add(c.path);
     }
   const blobs = await currentBlobs(ctx, wanted);
-  const groups = asked.map(() => ({ findings: [] as CachedFinding[], bad: false }));
+  const groups = asked.map((_, index) => ({ findings: [] as CachedFinding[], bad: dropped.has(index + 1) }));
   for (const finding of findings) {
     let at = finding.question !== undefined ? finding.question - 1 : -1;
     if (!asked[at] || asked[at].topicId !== finding.topicId)
@@ -451,6 +436,7 @@ export async function recordAnswers(
             head,
             question: normalizeQuestion(question.question),
             files: sortedFiles(question.files),
+            position: question.position,
             findings: groups[index].findings,
           },
         ]

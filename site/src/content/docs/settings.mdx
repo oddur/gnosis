@@ -57,7 +57,7 @@ A repository setting that you do not change uses the global default.
   - A PR with fewer than 400 changed lines in at most 3 sections gets one extra AI request, with about 6 lookups.
   - A larger PR gets up to one extra AI request per section.
 
-  Gnosis keeps the answers. When a later explanation asks the same question and the cited files are unchanged, it reuses the answer and checks it again, with no AI request. Regenerating an explanation at the same commit reuses the answers, so it usually makes no new research requests. Research needs <Setting name="Write sections in parallel" section="Review" />. Set it to Off to write explanations without research.
+  Gnosis keeps the answers of the previous run at the same commit. When you regenerate an explanation, or it is retried, at the same commit, Gnosis reuses those answers and checks them again, with no AI request. Another PR, or a new commit, is researched again. Research needs <Setting name="Write sections in parallel" section="Review" />. Local changes have no PR commits, so they are written without research. Set the setting to Off to write explanations without research.
 - <Setting name="Research clones" section="Review" /> shows the disk space of the read-only copies, up to 5 GB. **Clear** removes them and the saved research answers.
 - <Setting name="Apply project's Claude conventions" section="Review" /> uses the repository's CLAUDE.md and .claude files.
 - <Setting name="Explanation model" section="Review" /> is the default model and effort for explanations, chat and interactive diagrams.

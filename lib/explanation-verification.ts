@@ -26,16 +26,16 @@ export interface ResearchSummary {
   downgraded: number;
   /** Symbols whose callers research looked up. */
   callers?: string[];
-  /** Topics the findings cache answered whole, with no research call (lib/research-cache.ts). */
+  /** Topics answered whole from the previous run at the same commits, with no research call (lib/research-cache.ts). */
   reused?: number;
   /** Researcher calls made. */
   calls?: number;
   /**
    * Why research did not run, or stopped early. `tiny` and `docs-only` are the PR-size rule
    * (lib/research-pipeline.ts `researchTier`); `single-pass` means the setting is on but sections are not written in
-   * parallel, so there was no plan to research.
+   * parallel, so there was no plan to research; `local` means local changes, with no PR commits to research at.
    */
-  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions' | 'tiny' | 'docs-only' | 'single-pass';
+  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions' | 'tiny' | 'docs-only' | 'single-pass' | 'local';
 }
 export interface ExplanationVerification {
   /** The commits read. Absent for a local working tree (`worktree`). */
@@ -109,6 +109,7 @@ const SKIPPED: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   tiny: 'Research was skipped: the change is small',
   'docs-only': 'Research was skipped: only docs, config or tests changed',
   'single-pass': 'Research was skipped: it needs “Write sections in parallel”',
+  local: 'Research needs a PR; local changes are written without it',
 };
 
 /** "Researched N topics with M lookups; K findings kept, D dropped; callers checked for …". */
@@ -118,9 +119,9 @@ export function researchText(r: ResearchSummary): string {
   const reused = r.reused ?? 0;
   const parts = [
     reused >= r.topics && reused > 0
-      ? `Researched ${topics}, all reused from earlier research with no new lookups`
+      ? `Researched ${topics}, all reused from the previous run at this commit with no new lookups`
       : reused > 0
-        ? `Researched ${topics} (${reused} reused from earlier research, ${r.topics - reused} new) with ${plural(r.lookups, 'lookup')}`
+        ? `Researched ${topics} (${reused} reused from the previous run at this commit, ${r.topics - reused} new) with ${plural(r.lookups, 'lookup')}`
         : `Researched ${topics} with ${plural(r.lookups, 'lookup')}`,
     `${plural(r.kept, 'finding')} kept, ${r.dropped} dropped${r.downgraded ? `, ${r.downgraded} uncited ${r.downgraded === 1 ? 'fact' : 'facts'} left as open points` : ''}`,
   ];

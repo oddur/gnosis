@@ -30,8 +30,9 @@ import { researcherMessage, researcherMessageAll, researcherSystem } from './res
  * - tiny PRs, and PRs that change only docs, config or tests, skip it;
  * - small PRs get one researcher call for every topic's open questions, with 6 lookups;
  * - medium and large PRs get one call per topic with open questions, 3 at a time.
- * Before any call, the findings cache (lib/research-cache.ts) answers the questions research already answered for
- * unchanged code; only the rest go to the model, and a topic the cache answers whole makes no call. All of it runs
+ * Before any call, the findings cache (lib/research-cache.ts) answers the questions the previous run at the same
+ * commits answered (Regenerate, retries); only the rest go to the model, and a topic it answers whole makes no call.
+ * All of it runs
  * within a 2-minute limit. Each call's findings, and every reused one, are checked in code before writers see them.
  * When research is unavailable, fails or runs out of time, writing goes on with whatever findings exist (possibly
  * none), and the verification note says so. Research never blocks the explanation; cancellation still cancels.
@@ -161,6 +162,7 @@ const SKIPPED_NOTE: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   tiny: 'Skipped: a small change',
   'docs-only': 'Skipped: only docs, config or tests changed',
   'single-pass': 'Needs “Write sections in parallel”; written without research',
+  local: 'Needs a PR; local changes are written without research',
 };
 
 export function researchActivityNote(summary: ResearchSummary, running = false): string {
@@ -171,8 +173,8 @@ export function researchActivityNote(summary: ResearchSummary, running = false):
   const fresh = (running ? summary.planned : summary.topics) - reused;
   return [
     plural(running ? summary.planned : summary.topics, 'topic'),
-    // "3 reused · 1 new (6 lookups)" once the cache answered a topic; else just the lookups.
-    reused > 0 && `${reused} reused`,
+    // "3 reused from the last run · 1 new (6 lookups)" once the previous run at this commit answered a topic.
+    reused > 0 && `${reused} reused from the last run`,
     reused > 0 && fresh > 0 && `${fresh} new (${plural(summary.lookups, 'lookup')})`,
     !reused && plural(summary.lookups, 'lookup'),
     !running && plural(summary.kept, 'finding'),
@@ -185,7 +187,8 @@ export function researchActivityNote(summary: ResearchSummary, running = false):
 
 /** One researcher call's topics and the questions it asks for each. */
 interface ResearchJob {
-  topics: { topic: ResearchTopicInput; questions: string[] }[];
+  /** `positions`: each question's index among its topic's open questions (the cache keeps it). */
+  topics: { topic: ResearchTopicInput; questions: string[]; positions: number[] }[];
 }
 
 /** Runs research for the planned topics and checks what it returns. Throws only when `signal` cancels. */
@@ -250,8 +253,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
           narrativeBrief: 'Every topic of this pull request, each with its own open questions.',
           files: [...new Set(job.topics.flatMap(({ topic: t }) => t.files))],
         };
-    const asked = job.topics.flatMap(({ topic: t, questions }) =>
-      questions.map((question) => ({ topicId: t.id, files: t.files, question }))
+    const asked = job.topics.flatMap(({ topic: t, questions, positions }) =>
+      questions.map((question, index) => ({ topicId: t.id, files: t.files, question, position: positions[index] }))
     );
     const questions = asked.map((item) => item.question);
     const raw = await deps.runResearch(topic, questions, {
@@ -286,9 +289,22 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
       const ids = new Set(findings.map((finding) => finding.id));
       results.set(t.id, { findings, sources: checked.sources.filter((source) => ids.has(source.id)) });
     }
+    // A question with a finding the parser rejected or the check dropped is not cached as answered. A rejected finding
+    // names no question we can trust, so then none of the call's questions are.
+    const unsure = new Set<number>(parsed.rejected ? asked.map((_, index) => index + 1) : []);
+    for (const verdict of checked.verdicts) {
+      if (verdict.outcome !== 'dropped') continue;
+      const finding = parsed.findings.find((item) => item.id === verdict.id);
+      if (finding?.question !== undefined && asked[finding.question - 1]?.topicId === finding.topicId)
+        unsure.add(finding.question);
+      else
+        asked.forEach((item, index) => {
+          if (item.topicId === finding?.topicId) unsure.add(index + 1);
+        });
+    }
     if (cacheContext)
       writes.push(
-        recordAnswers(cacheContext, asked, checked.findings).catch((error: unknown) => {
+        recordAnswers(cacheContext, asked, checked.findings, unsure).catch((error: unknown) => {
           console.warn(`[research] Could not cache findings: ${error instanceof Error ? error.message : 'failed'}`);
         })
       );
@@ -312,9 +328,10 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     }
     const open = topics.flatMap((topic) => {
       const answered = reused.get(topic.id)?.answered ?? new Set<number>();
-      const questions = (topic.openQuestions ?? []).filter((_, index) => !answered.has(index));
+      const positions = (topic.openQuestions ?? []).flatMap((_, index) => (answered.has(index) ? [] : [index]));
+      const questions = positions.map((index) => (topic.openQuestions ?? [])[index]);
       if (!questions.length) answeredWhole.add(topic.id);
-      return questions.length ? [{ topic, questions }] : [];
+      return questions.length ? [{ topic, questions, positions }] : [];
     });
     if (answeredWhole.size) progress();
     const jobs: ResearchJob[] =
@@ -353,7 +370,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   const done = topics.flatMap((topic) => {
     const fromCache = reused.get(topic.id);
     const fresh = results.get(topic.id);
-    if (!answeredWhole.has(topic.id) && !fresh) return [];
+    // A topic whose remaining call failed still keeps the findings reused for its other questions.
+    if (!answeredWhole.has(topic.id) && !fresh && !fromCache?.findings.length) return [];
     return [
       {
         topic,

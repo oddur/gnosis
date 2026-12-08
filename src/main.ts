@@ -218,7 +218,7 @@ import { generateSymbolNotes } from '../lib/symbol-notes-generate';
 import { excerptTally as createExcerptTally, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
-import { findingMaterial, onlyDocsConfigOrTests, openPoints, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
+import { findingMaterial, onlyDocsConfigOrTests, openPoints, TINY_CHANGE_LINES, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
 import { createFindingsCache } from '../lib/research-cache';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
@@ -3675,14 +3675,22 @@ async function runBackgroundGeneration(
     // What the single-pass writer could consult beyond its sources, for the verification note.
     const consulted = { web: false, github: false };
     // Research before writing (lib/research-pipeline.ts): Automatic unless the user chose Off; on the two-phase path
-    // only. With the setting on but sections written in one pass, the note and Activity say research was skipped.
+    // only, and only for a PR's pinned commits. With the setting on but sections written in one pass, or local changes
+    // with no PR commits, the note and Activity say why research was skipped.
     const researchWanted = researchMode(prefs.researchBeforeWriting) === 'automatic';
-    const researchOn = prefs.parallelReview && researchWanted;
+    const researchPinned = !worktree && !!prData.baseRepo && !!prData.baseSha && !!prData.headSha;
+    const researchOn = prefs.parallelReview && researchWanted && researchPinned;
     let research: ResearchOutcome | undefined;
-    let researchSummary: ResearchSummary | undefined =
-      researchWanted && !prefs.parallelReview
-        ? { topics: 0, planned: 0, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: 'single-pass' }
-        : undefined;
+    const researchSkip: ResearchSummary['skipped'] = !researchWanted
+      ? undefined
+      : !researchPinned
+        ? 'local'
+        : !prefs.parallelReview
+          ? 'single-pass'
+          : undefined;
+    let researchSummary: ResearchSummary | undefined = researchSkip
+      ? { topics: 0, planned: 0, lookups: 0, kept: 0, dropped: 0, downgraded: 0, skipped: researchSkip }
+      : undefined;
     // The PR's size for research's tier (lib/research-pipeline.ts `researchTier`): every changed file and line.
     const researchChange = {
       lines: allChangedFiles.reduce((sum, f) => sum + f.additions + f.deletions, 0),
@@ -3721,8 +3729,8 @@ async function runBackgroundGeneration(
         (chunk, isThinking) => broadcastToAllWindows('review-progress', { reviewId, chunk, isThinking }),
         thinking ?? false,
         signal,
-        // A PR of only docs, config or tests is never researched, so its planner is not asked for open questions.
-        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, openQuestions: researchOn && !onlyDocsConfigOrTests(researchChange.paths) },
+        // A tiny PR, or one of only docs, config or tests, is never researched: its planner is not asked for questions.
+        { cwd: toolCwd, allowedTools: toolLocalAllowed, nonStrictMcp: toolNonStrictMcp, effort, openQuestions: researchOn && researchChange.lines >= TINY_CHANGE_LINES && !onlyDocsConfigOrTests(researchChange.paths) },
         noiseLevel,
         presetShape,
       ));
@@ -3797,6 +3805,9 @@ async function runBackgroundGeneration(
       explanationBuilds.draftBase(reviewId, draftBase);
       // Research (lib/research-pipeline.ts) runs beside the diagram plan, within its own 2-minute limit; the writers
       // wait for it. Unavailable, failed or timed out, they write without findings and the note says so.
+      // Local changes have no PR commits to research at: Activity says so.
+      if (!researchOn && researchSummary?.skipped === 'local')
+        explanationBuilds.event(reviewId, { type: 'research', status: 'skipped', note: researchActivityNote(researchSummary) });
       const researchWork = researchOn
         ? runTopicResearch({
             topics: sortedTopics.map((topic, idx) => ({
@@ -3818,8 +3829,7 @@ async function runBackgroundGeneration(
               touchedPaths: allChangedFiles.map((file) => file.filename),
             },
             model: { provider, model, effort },
-            // A local working tree has no pinned commits to research at.
-            deps: !worktree && prData.baseRepo && prData.baseSha && prData.headSha ? registeredResearchDeps() : undefined,
+            deps: registeredResearchDeps(),
             signal,
             change: researchChange,
             firstNumber: nextFindingNumber(update?.previous.findings, keptTexts.map(keptText)),
@@ -4054,7 +4064,7 @@ async function runBackgroundGeneration(
       // ── Single-shot: existing approach ──
       reportReviewPhase( { reviewId, phase: 'Generating review' });
       // Research needs the plan; say so rather than skip it silently.
-      if (researchSummary?.skipped === 'single-pass')
+      if (researchSummary?.skipped)
         explanationBuilds.event(reviewId, { type: 'research', status: 'skipped', note: researchActivityNote(researchSummary) });
 
       let mcpConfigPath: string | undefined;

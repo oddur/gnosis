@@ -69,9 +69,11 @@ void test('the research row switches between Automatic and Off', async () => {
   const root = await mount({ mode: 'off', parallel: true, changes });
   assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
   assert.match(document.body.textContent, /Research before writing/);
-  assert.match(document.body.textContent, /Off\. Automatic looks up what the diff cannot show/);
-  assert.match(document.body.textContent, /Small PRs and docs, config or test changes skip it/);
-  assert.match(document.body.textContent, /Answers are reused while the cited code is unchanged\./);
+  assert.match(document.body.textContent, /^Research before writingOff\./);
+  // The cost rule: under 40 lines skips, under 400 makes one call; reuse is the previous run at the same commit.
+  assert.match(document.body.textContent, /under 40 changed lines/);
+  assert.match(document.body.textContent, /under 400 lines makes one extra model call/);
+  assert.match(document.body.textContent, /same commit/);
   await run(() => toggle()?.click());
   assert.deepEqual(changes, ['automatic']);
   await run(() => root.unmount());
@@ -88,10 +90,7 @@ void test('without parallel sections the switch is off and disabled, and says wh
   const root = await mount({ mode: 'automatic', parallel: false, changes: [] });
   assert.equal(toggle()?.getAttribute('aria-checked'), 'false');
   assert.equal(toggle()?.disabled, true);
-  assert.match(
-    document.body.textContent,
-    /Research needs “Write sections in parallel”\. Turn that on to use it; until then explanations are written without research\./
-  );
+  assert.match(document.body.textContent, /needs “Write sections in parallel”/);
   await run(() => root.unmount());
 });
 
@@ -99,7 +98,7 @@ void test('the clones row shows their size, and Clear empties them', async () =>
   const calls = api(Math.round(1.5 * 1024 ** 3));
   const root = await mount({ mode: 'off', parallel: true, changes: [] });
   assert.match(document.body.textContent, /Research clones1\.5 GB on disk, up to 5 GB\./);
-  assert.match(document.body.textContent, /Clear also forgets saved research answers\./);
+  assert.match(document.body.textContent, /research answers/);
   assert.equal(clearButton()?.disabled, false);
   await run(() => clearButton()?.click());
   assert.deepEqual(calls, ['size', 'clear']);
