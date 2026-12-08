@@ -17,7 +17,7 @@ import { deriveSlideChecks } from '../lib/review-checks';
 import { REVIEW_OVERVIEW_DIRECTIVE, REVIEW_PROSE_DIRECTIVE, SLIDE_NARRATIVE_DIRECTIVE } from '../lib/review-overview';
 import { refineExplanationText } from '../lib/review-refinement';
 import { SYMBOL_NOTES_DIRECTIVE } from '../lib/symbol-notes';
-import { formatProseStyleReport, proseStyleBar, proseStyleTotals } from '../scripts/prose-style-eval-lib';
+import { excerptTotals, formatProseStyleReport, proseStyleBar, proseStyleTotals } from '../scripts/prose-style-eval-lib';
 import type { Slide } from '../lib/types';
 
 /** The old directives that asked for bullets by default. */
@@ -350,6 +350,18 @@ void test('the eval report totals the run and applies the bar', () => {
   assert.match(text, /case-a: bullets 0\/1 lines/);
   assert.match(text, /case-b: bullets 2\/2 lines \(100%\) · all-bullet sections 1 \(1 not a list\)/);
   assert.match(text, /Style bar: MISS/);
+});
+
+void test('the eval report adds the excerpt check per section: written, tied before trimming, trimmed, dropped', () => {
+  const items = [
+    { id: 'a', text: 'One.', excerpts: { seen: 3, tied: 2, kept: 2, trimmed: 1, dropped: 1 } },
+    { id: 'a (details)', text: 'Two.' },
+    { id: 'b', text: 'Three.', excerpts: { seen: 1, tied: 0, kept: 0, trimmed: 0, dropped: 1 } },
+  ];
+  assert.deepEqual(excerptTotals(items), { sections: 2, excerpts: 4, perSection: 2, tiedShare: 0.5, trimmedShare: 0.25, droppedShare: 0.5 });
+  const text = formatProseStyleReport(items);
+  for (const term of [/excerpts 3/, /tied 2/, /2\.0 per section/, /50%/, /25%/]) assert.match(text, term);
+  assert.doesNotMatch(formatProseStyleReport([{ id: 'c', text: 'Plain.' }]), /Excerpts/, 'no line without excerpt counts');
 });
 
 void test('two one-sentence items are a list, also when they start with a pronoun', () => {
