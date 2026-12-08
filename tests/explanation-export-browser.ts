@@ -53,7 +53,7 @@ void app.whenReady().then(async () => {
         throw new Error(`${code}: ${String(e)}`);
       }) as Promise<T>;
     const dump =
-      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,position:document.querySelector('.snapshot-position')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,scroll:document.querySelector('.snapshot-document')?.scrollTop,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
+      "({ready:document.documentElement.dataset.snapshotReady,error:document.documentElement.dataset.snapshotError,section:document.documentElement.dataset.readerSection,lastKey:document.documentElement.dataset.readerKey,position:document.querySelector('.snapshot-position')?.textContent,hash:location.hash,active:document.activeElement?.outerHTML.slice(0,120),scrollY,scroll:document.querySelector('.snapshot-document')?.scrollTop,nav:window.__readerNav,dark:document.documentElement.classList.contains('dark'),rendered:[...document.querySelectorAll('.explanation-diagram-mermaid')].map(e=>e.dataset.rendered),sections:[...document.querySelectorAll('[data-snapshot-section]')].map(e=>e.dataset.snapshotSection+':'+Math.round(e.getBoundingClientRect().top)),width:innerWidth})";
     const wait = (expression: string, label?: string) => waitFor(win.webContents, expression, { label, dump });
     const capture = async (name: string) => {
       if (!screenshotsEnabled()) return settleStill(win);
@@ -203,7 +203,8 @@ void app.whenReady().then(async () => {
 
     // J and K move between sections and write the section into the fragment.
     const key = (k: string) => js(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
-    await js("document.querySelector('.snapshot-document').scrollTo(0, 0)");
+    // The reader scrolls back to the top on their own (a wheel): the page's position takes over from any earlier jump.
+    await js("window.dispatchEvent(new WheelEvent('wheel',{deltaY:-1}));document.querySelector('.snapshot-document').scrollTo(0, 0)");
     await key('j');
     await wait("document.documentElement.dataset.readerSection==='1'&&location.hash==='#s=1'", 'J goes to section 1');
     await key('j');

@@ -10,7 +10,6 @@ import {
   exportPrivacyWarnings,
   formatReaderFragment,
   holdsPlace,
-  landsInPlace,
   parseReaderFragment,
   sectionCloser,
   snapshotBytes,
@@ -39,6 +38,7 @@ import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
 import { diffGaps, hunkCounts, hunkRange, revealedParts } from '../lib/diff-gaps';
 import { reviewFileStatus } from '../lib/review-diff';
+import { isReaderKey, navHandBack, navJump, navScrolled, navStart, navStep } from '../lib/reader-navigation';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
 import { BIDI, CODE_MARKER, PRIVATE_VALUES, QUEUE_DEFINITIONS, SCRIPT_BREAKER, exportFixtureReview, exportFixtureSymbols } from './fixtures/explanation-export';
@@ -1098,24 +1098,37 @@ void test('open points in an export: transformed, then cut like the tab, and clo
   assert.deepEqual(sectionCloser({ overview: { summary: 's', diagrams: [] }, verification: 'Read head.', openPoints: ['Q?'] }, 0), {});
 });
 
-void test('a jump holds unless its section is already where it would land: decided before scrolling', () => {
-  const at = { scrollerTop: 69, padding: 20, maxScroll: 5000 };
-  // Already at the top, less the padding: in place.
-  assert.equal(landsInPlace({ ...at, targetTop: 89, scrollTop: 1200 }), true);
-  assert.equal(landsInPlace({ ...at, targetTop: 89.6, scrollTop: 1200 }), true);
-  // Below or above: the scroll moves, and the hold lasts until it ends, however long it takes to start.
-  assert.equal(landsInPlace({ ...at, targetTop: 900, scrollTop: 1200 }), false);
-  assert.equal(landsInPlace({ ...at, targetTop: -400, scrollTop: 1200 }), false);
-  // Clamped: the first section at the top of the document, or the last at its end, moves nothing.
-  assert.equal(landsInPlace({ ...at, targetTop: 300, scrollTop: 0 - 0, maxScroll: 0 }), true);
-  assert.equal(landsInPlace({ ...at, targetTop: 600, scrollTop: 5000 }), true);
-  assert.equal(landsInPlace({ ...at, targetTop: 600, scrollTop: 4000 }), false);
-});
-
 void test("a deep link's hold keeps the page only while nothing else has moved it", () => {
   assert.equal(holdsPlace(4782, 4782), true);
   assert.equal(holdsPlace(4782, 4783.5), true, 'sub-pixel and rounding');
   // The page was scrolled to the top (CI: J after Back went to the last section): the hold is over.
   assert.equal(holdsPlace(4782, 0), false);
   assert.equal(holdsPlace(0, 120), false);
+});
+
+void test("the reader's section is explicit: navigations set it and step from it, and only the reader's scrolling hands it back", () => {
+  // From the top: J, J, K, K, pressed as fast as the keys go, whatever the page's scroll is doing between them.
+  let nav = navStart(0);
+  const steps: number[] = [];
+  for (const delta of [1, 1, -1, -1]) {
+    nav = navStep(nav, delta, 0, 3);
+    steps.push(nav.index);
+    // A smooth scroll on its way, content mounting, or a script moving the page: the page reads other sections.
+    for (const at of [0, 3, 2]) nav = navScrolled(nav, at);
+  }
+  assert.deepEqual(steps, [1, 2, 1, 0]);
+  // Clamped at both ends.
+  assert.equal(navStep(navJump(3), 1, 0, 3).index, 3);
+  assert.equal(navStep(navJump(0), -1, 0, 3).index, 0);
+  // CI's failures: Back to section 3, the page scrolled to the top by a script, then J: from section 3, not from the top.
+  assert.equal(navStep(navScrolled(navJump(3), 0), 1, 0, 3).index, 3);
+  // The reader scrolls to the top on their own: the position takes over, and J goes to section 1.
+  nav = navHandBack(0);
+  assert.equal(navStep(nav, 1, 0, 3).index, 1);
+  // Once handed back, the position follows every scroll.
+  assert.deepEqual(navScrolled(navHandBack(0), 2), { index: 2, source: 'scroll' });
+  // The reader's keys: any but J, K, a bare modifier, or a shortcut.
+  for (const key of [' ', 'ArrowDown', 'PageDown', 'End', 'Home', 'Tab']) assert.equal(isReaderKey({ key }), true, key);
+  for (const event of [{ key: 'j' }, { key: 'K' }, { key: 'Shift' }, { key: 'Meta' }, { key: 'ArrowDown', metaKey: true }, { key: 'c', ctrlKey: true }])
+    assert.equal(isReaderKey(event), false, JSON.stringify(event));
 });
