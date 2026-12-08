@@ -23,7 +23,7 @@ import { topToBottomSource } from '../lib/diagram-direction';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, landsInPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
+import { formatReaderFragment, holdsPlace, landsInPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
@@ -48,7 +48,7 @@ interface CodeLine {
   side?: 'after' | 'before';
 }
 /** Shows a line of a section's code, when the section has it, and gives back where the line is. */
-type CodeLineShow = (line: CodeLine) => (() => HTMLElement | undefined) | undefined;
+type CodeLineShow = (line: CodeLine, instant?: boolean) => (() => HTMLElement | undefined) | undefined;
 /** Follows a symbol's target: an in-page fragment, or its lines on GitHub in a new tab. */
 const SymbolJumpContext = createContext<(target: string) => void>(() => {});
 
@@ -206,7 +206,10 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const heading = useRef<number | undefined>(undefined);
   const sectionElement = (index: number) => main.current?.querySelector<HTMLElement>(`[data-snapshot-section="${index}"]`);
   const go = useCallback(
-    (requested: number, { focus = true, updateUrl = true }: { focus?: boolean; updateUrl?: boolean } = {}) => {
+    (
+      requested: number,
+      { focus = true, updateUrl = true, hold = true }: { focus?: boolean; updateUrl?: boolean; hold?: boolean } = {}
+    ) => {
       const index = Math.max(first, Math.min(last, requested));
       const target = sectionElement(index);
       if (!target) return;
@@ -215,7 +218,9 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       // section would land; a smooth scroll that has not moved yet is still on its way, and holds until it ends.
       const page = main.current;
       const scroller = page && page.scrollHeight > page.clientHeight ? page : document.scrollingElement;
+      // A fragment's section holds its place on its own (`open`), and J and K step from where the page is.
       heading.current =
+        hold &&
         scroller &&
         landsInPlace({
           targetTop: target.getBoundingClientRect().top,
@@ -227,7 +232,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         })
           ? undefined
           : index;
-      target.scrollIntoView({ block: 'start', behavior: reduced ? 'auto' : 'smooth' });
+      target.scrollIntoView({ block: 'start', behavior: reduced || !hold ? 'auto' : 'smooth' });
       if (focus) target.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
       setCurrent(index);
       if (updateUrl) {
@@ -255,8 +260,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   // Each section's way to show a line of its code (its fold opened on a phone), for symbol links.
   const codeLines = useRef(new Map<number, CodeLineShow>());
   /** Shows a line of a section's code; with it, where the line is, for a hold to keep it in view. */
-  const showLine = useCallback((index: number, line: CodeLine) => {
-    const locate = codeLines.current.get(index)?.(line);
+  const showLine = useCallback((index: number, line: CodeLine, instant = false) => {
+    const locate = codeLines.current.get(index)?.(line, instant);
     if (!locate) return undefined;
     heading.current = undefined;
     setCurrent(index);
@@ -323,17 +328,28 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (index === undefined) return;
       // A symbol's line: its section's code shows it, marked, instead of the section's top.
       const line = fragmentLine(parseReaderFragment(window.location.hash));
-      const locate = line && showLine(index, line);
-      if (!locate) go(index, { focus: false, updateUrl: false });
+      const locate = line && showLine(index, line, true);
+      if (!locate) go(index, { focus: false, updateUrl: false, hold: false });
       // Diagrams and code above the section, or the line, take their height as they mount: keep the place in view
-      // until the page stops growing or the reader scrolls.
+      // until the page stops growing, the reader scrolls, or anything else moves the page from where this put it.
       follow?.();
       const page = main.current;
       if (!page) return;
-      const observer = new ResizeObserver(() =>
-        locate ? locate()?.scrollIntoView({ block: 'center' }) : sectionElement(index)?.scrollIntoView({ block: 'start' })
-      );
+      const scroller = page.scrollHeight > page.clientHeight ? page : (document.scrollingElement ?? page);
+      let held: number | undefined;
+      const place = () => {
+        if (locate) locate()?.scrollIntoView({ block: 'center' });
+        else sectionElement(index)?.scrollIntoView({ block: 'start' });
+        held = scroller.scrollTop;
+      };
+      const observer = new ResizeObserver(() => (held === undefined || holdsPlace(held, scroller.scrollTop) ? place() : stop()));
+      // Scrolled elsewhere (a link, a script, the reader): the hold is over.
+      const moved = (event: Event) => {
+        if ((event.target === page || event.target === document) && held !== undefined && !holdsPlace(held, scroller.scrollTop)) stop();
+      };
+      document.addEventListener('scroll', moved, { capture: true, passive: true });
       const stop = () => {
+        document.removeEventListener('scroll', moved, { capture: true });
         observer.disconnect();
         window.removeEventListener('wheel', stop);
         window.removeEventListener('keydown', stop);
@@ -649,7 +665,7 @@ function SnapshotSectionView({
     [section.files]
   );
   useEffect(() => {
-    codeLines.set(index, (line) => {
+    codeLines.set(index, (line, instant) => {
       if (!hasLine(line)) return undefined;
       setOpen(true);
       const locate = () => findLine(line) ?? codeRef.current?.querySelector<HTMLElement>(`[data-snapshot-file="${CSS.escape(line.filePath)}"]`) ?? undefined;
@@ -657,7 +673,7 @@ function SnapshotSectionView({
         const row = findLine(line);
         const target = locate();
         if (!target) return;
-        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        target.scrollIntoView({ block: 'center', behavior: instant ? 'auto' : 'smooth' });
         if (row) markHere([row]);
       });
       return locate;
