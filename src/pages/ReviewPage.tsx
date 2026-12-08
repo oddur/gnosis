@@ -23,7 +23,7 @@ import { useState, useCallback, useContext, useEffect, useMemo, useRef } from 'r
 import { SymbolLinkContext, SymbolLinkOverride } from '../../components/SymbolLink';
 import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/DiffSymbolLinks';
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
-import { explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
+import { explanationDiffPlace, explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
 import { ArrowLeft, FileDown, X } from 'lucide-react';
 import { EntryActions } from '../../components/EntryActions';
@@ -40,7 +40,7 @@ import { StaleBanner } from '../../components/StaleBanner';
 import { ExplanationReader, type ExplanationReaderHandle } from '../../components/ExplanationReader';
 import { readReviewState, writeReviewState } from '../../lib/renderer-review-state';
 import { explanationPositionKey } from '../../lib/use-explanation-scroll';
-import { sourceForPath, subjectForReview } from '../../lib/workbench';
+import { subjectForReview } from '../../lib/workbench';
 import { SlideView } from '../../components/SlideView';
 import { ExplainerView } from '../../components/ExplainerView';
 import { toast } from '../../components/ui/toast';
@@ -614,8 +614,6 @@ function ReviewPageContent({
   openSymbolHereRef.current = openSymbolHere;
   // A row's file is the topic's path: a stack's names its member first (sourceForPath). The diff shows the member's
   // head, or the explanation's; a local explanation's lines are only the worktree's when no file changed since.
-  const stackMembers = review.snapshot?.subject.members.length ?? 0;
-  const reviewHead = review.headSha;
   const codeMoved = isLocal && localCodeChanged !== false;
   const diffSymbolLinks = useMemo<DiffSymbolScope | undefined>(
     () =>
@@ -627,15 +625,12 @@ function ReviewPageContent({
             },
             place: (row) => {
               if (!row.path) return undefined;
-              const source = sourceForPath(review, row.path);
-              if (stackMembers >= 2 && !source.member) return undefined;
-              const headSha = (stackMembers >= 2 ? source.member?.headSha : undefined) || reviewHead;
-              if (!headSha) return undefined;
-              return { ...row, path: source.path, url: stackMembers >= 2 ? source.member?.url : undefined, headSha };
+              const place = explanationDiffPlace(review, row.path);
+              return place && { ...row, ...place };
             },
           }
         : undefined,
-    [outerSymbolLinks, codeMoved, review, stackMembers, reviewHead]
+    [outerSymbolLinks, codeMoved, review]
   );
   const inspectedTarget = useRef<number | undefined>(undefined);
   useEffect(() => {
