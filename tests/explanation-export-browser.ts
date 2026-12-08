@@ -92,11 +92,34 @@ void app.whenReady().then(async () => {
     await capture(`desktop-${second}`);
 
     // The code: two hunks of one file, the unchanged lines between them as a bar, the bidi override as a marker.
-    const hunks = "[...document.querySelectorAll('[data-snapshot-section=\"1\"] [data-snapshot-hunk]')]";
+    const hunks = "[...document.querySelectorAll('[data-snapshot-section=\"1\"] .snapshot-aside [data-snapshot-hunk]')]";
     await wait(`${hunks}.length===2&&${hunks}.every(h=>h.shadowRoot?.querySelector('[data-line]'))`, 'the section shows its code');
     assert.equal(await js("document.querySelector('[data-snapshot-section=\"1\"] [data-snapshot-gap]').textContent"), '36 unchanged lines');
     assert.match(await js<string>(`${hunks}[1].shadowRoot.textContent`), /\[U\+202E\]/);
     assert.equal(await js(`${hunks}.some(h=>h.shadowRoot.querySelector('script, img, a'))`), false);
+
+    // The narrative's excerpt, in place under its paragraph: the shared file header, then Pierre's highlighted lines in a
+    // shadow root, with token colours and added and removed line markers, as the Explanation tab draws it.
+    const excerpt = "document.querySelector('[data-snapshot-section=\"1\"] .snapshot-prose .slide-prose > [data-snapshot-excerpt=\"excerpt-1\"]')";
+    await wait(`!!${excerpt}?.querySelector('[data-snapshot-hunk]')?.shadowRoot?.querySelector('[data-line]')`, 'the excerpt draws');
+    assert.deepEqual(
+      await js(`(()=>{const e=${excerpt};const r=e.querySelector('[data-snapshot-hunk]').shadowRoot;return {
+        before:e.previousElementSibling?.textContent.startsWith('The queue puts an explicit limit'),
+        header:e.querySelector('.changes-file-header h2')?.textContent,
+        where:e.querySelector('.changes-file-stats')?.textContent.startsWith('Lines 1–3'),
+        types:[...r.querySelectorAll('[data-line]')].map(l=>l.dataset.lineType),
+        coloured:r.querySelectorAll('[data-line] span[style*="color"]').length>4,
+        plain:!!e.closest('.snapshot-prose').querySelector('pre.markdown-code-block')}})()`),
+      { before: true, header: 'src/command-queue.ts', where: true, types: ['context', 'change-deletion', 'change-addition', 'change-addition'], coloured: true, plain: false }
+    );
+    assert.equal(await js(`${excerpt}.querySelector('[data-snapshot-hunk]').shadowRoot.querySelector('script, img, a, style')`), null);
+    // The details' excerpt, a removed line, draws the same way when they open.
+    await js("document.querySelector('[data-snapshot-section=\"1\"] .explanation-details').open=true");
+    await wait(
+      "document.querySelector('[data-snapshot-section=\"1\"] .explanation-details [data-snapshot-excerpt=\"excerpt-2\"] [data-snapshot-hunk]')?.shadowRoot?.querySelector('[data-line-type=change-deletion] span[style*=\"color\"]')",
+      'the details excerpt draws'
+    );
+    await capture('excerpt');
 
     // J and K move between sections and write the section into the fragment.
     const key = (k: string) => js(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
@@ -130,7 +153,7 @@ void app.whenReady().then(async () => {
     await wait("document.querySelectorAll('.snapshot-fold').length===4&&[...document.querySelectorAll('.snapshot-fold')].every(f=>!f.open)", 'the code folds');
     await capture('phone');
     await js("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold > summary').click()");
-    await wait("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold').open&&!!document.querySelector('[data-snapshot-section=\"1\"] [data-snapshot-hunk]')", 'the fold opens');
+    await wait("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-fold').open&&!!document.querySelector('[data-snapshot-section=\"1\"] .snapshot-aside [data-snapshot-hunk]')", 'the fold opens');
 
     // Without code: no diffs, the same sections.
     win.setSize(1440, 900);
@@ -138,6 +161,8 @@ void app.whenReady().then(async () => {
     await open(noCodeUrl);
     assert.equal(await js("document.querySelectorAll('[data-snapshot-section]').length"), 4);
     assert.equal(await js("document.querySelectorAll('[data-snapshot-hunk], [data-snapshot-file]').length"), 0);
+    assert.equal(await js("document.querySelectorAll('[data-snapshot-excerpt]').length"), 0, 'no excerpts');
+    assert.match(await js<string>("document.querySelector('[data-snapshot-section=\"1\"] .snapshot-prose').textContent"), /Code left out of this export\./);
 
     // Nothing but the files themselves was requested, and the policy refused nothing.
     const remote = requests.filter((url) => !/^(?:file|data|about|blob):/.test(url));

@@ -5,7 +5,7 @@ import type { D2Render } from './d2';
 import { readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
 import { singleSection } from './explanation-shape';
 import { normalizeReviewTerms } from './explanation-terms';
-import { normalizeSectionExcerpts, resolveExcerptFence, type ExcerptScope } from './explanation-excerpts';
+import { normalizeSectionExcerpts, resolveExcerptFence, type ExcerptScope, type ResolvedExcerpt } from './explanation-excerpts';
 import { withoutCheckMarks } from './narrative-review';
 import { sliceOwners, rangeBlockHunks } from './explanation-ranges';
 import { groupSlideHunks } from './slide-file-groups';
@@ -25,13 +25,16 @@ import { capOpenPoint } from './open-points';
 import { showHiddenCharacters } from './visible-characters';
 import {
   SNAPSHOT_FORMAT,
+  SNAPSHOT_LIMITS,
   SNAPSHOT_VERSION,
+  isPlainDiffHtml,
   omitEvidence,
   withoutEvidence,
   type ExplanationSnapshot,
   type SnapshotCode,
   type SnapshotD2,
   type SnapshotDiagram,
+  type SnapshotExcerpt,
   type SnapshotFile,
   type SnapshotPr,
   type SnapshotSection,
@@ -50,6 +53,11 @@ export interface SnapshotRenderers {
   d2?: (source: string, dark: boolean) => Promise<D2Render>;
   /** Each shown hunk of a file block, pre-highlighted as the Explanation tab highlights it. */
   diff: (file: SnapshotDiffInput) => Promise<string[]>;
+  /**
+   * A code excerpt from the prose, pre-highlighted as the Explanation tab draws it (components/ExplanationExcerpt.tsx).
+   * Without it, or when it fails, the excerpt is a plain diff block.
+   */
+  excerpt?: (excerpt: SnapshotDiffInput) => Promise<string[]>;
   /** The palette of the diffs' syntax theme, for file headers and gap bars. */
   palette?: (theme: string) => Promise<CodePalette | undefined>;
   /** A file's type icon for the dark code-tier header (lib/file-icons.ts). Without it, the reader shows a plain file. */
@@ -193,11 +201,18 @@ export function fenceFor(lines: readonly string[]): string {
 }
 
 /**
- * The prose's fenced blocks. With code, an ```excerpt fence becomes a plain diff block of the lines it names (the tab
- * draws it from the section's hunks), and other code blocks stay. Without, every code block becomes a quiet note:
- * inline code spans stay, as they name functions and files.
+ * The prose's fenced blocks. With code, an ```excerpt fence that resolves to lines of the section's hunks becomes an
+ * ```excerpt fence naming the pre-highlighted excerpt `drawn` returns an id for (SnapshotSection `excerpts`), or else a
+ * plain diff block of those lines; one that does not resolve is dropped, as the tab drops it. Other code blocks stay.
+ * Without code, every code block becomes a quiet note: inline code spans stay, as they name functions and files.
  */
-export function resolveExcerptFences(text: string, hunks: readonly DiffHunk[], scope: ExcerptScope, code: SnapshotCode): string {
+export function resolveExcerptFences(
+  text: string,
+  hunks: readonly DiffHunk[],
+  scope: ExcerptScope,
+  code: SnapshotCode,
+  drawn?: (excerpt: ResolvedExcerpt) => string | undefined
+): string {
   return rewriteFences(text, (info, body) => {
     if (code === 'none') return [CODE_LEFT_OUT];
     if (info !== 'excerpt') {
@@ -206,6 +221,8 @@ export function resolveExcerptFences(text: string, hunks: readonly DiffHunk[], s
     }
     const excerpt = resolveExcerptFence(body.join('\n'), hunks, scope);
     if (!excerpt) return [];
+    const id = drawn?.(excerpt);
+    if (id) return ['```excerpt', id, '```'];
     const lines = excerpt.hunks.flatMap((hunk) => [hunk.header, ...hunk.content.split('\n')]);
     const fence = fenceFor(lines);
     return [`${fence}diff`, ...lines, fence];
@@ -323,11 +340,15 @@ export async function buildExplanationSnapshot(
     const number = review.slides.indexOf(slide) + 1;
     const scope: ExcerptScope = { context, owners, section: number };
     const text = normalizeSectionExcerpts({ narrative: slide.narrative, details: slide.details }, slide.diffHunks, scope);
+    const prose = { narrative: withoutCheckMarks(text.narrative), details: text.details ? withoutCheckMarks(text.details) : '' };
+    // The prose's excerpts, drawn as the tab draws them; one that does not draw stays a plain diff block.
+    const excerpts = code === 'diffs' ? await snapshotExcerpts(review, slide, prose, scope, renderers, styles, context) : [];
+    let drawn = 0;
+    const next = () => excerpts[drawn++]?.id;
+    const resolve = (markdown: string) => resolveExcerptFences(markdown, slide.diffHunks, scope, code, next);
     // Finding references become plain `File.ts:31` links to the cited lines on GitHub (lib/finding-chips.ts).
-    const narrative = exportFindingMarkdown(resolveExcerptFences(withoutCheckMarks(text.narrative), slide.diffHunks, scope, code), review.findings, repos);
-    const details = text.details
-      ? exportFindingMarkdown(resolveExcerptFences(withoutCheckMarks(text.details), slide.diffHunks, scope, code), review.findings, repos)
-      : '';
+    const narrative = exportFindingMarkdown(resolve(prose.narrative), review.findings, repos);
+    const details = prose.details ? exportFindingMarkdown(resolve(prose.details), review.findings, repos) : '';
     // Saved D2 diagrams and mechanisms keep their stale click-to-code out, as the tab does (lib/diagram-evidence.ts).
     const legacy = sectionDiagramEvidence({ mechanism: slide.mechanism, d2Diagram: slide.d2Diagram }, slide.diffHunks, scope);
     const mechanism = !slide.svgIllustration && legacy.mechanism ? normalizeMechanism(withDisplayPaths(legacy.mechanism, review)) : null;
@@ -367,6 +388,7 @@ export async function buildExplanationSnapshot(
       title: showHiddenCharacters(slide.title),
       narrative: showHiddenCharacters(narrative),
       ...(details ? { details: showHiddenCharacters(details) } : {}),
+      ...(excerpts.some(Boolean) ? { excerpts: excerpts.filter((excerpt): excerpt is SnapshotExcerpt => !!excerpt) } : {}),
       checks: checks.map((check) => showHiddenCharacters(withoutCodeBlocks(check, code))),
       diagrams: await snapshotDiagrams(review, diagrams, code, renderers),
       ...(d2 ? { d2 } : {}),
@@ -420,6 +442,79 @@ export async function buildExplanationSnapshot(
     sections,
     ...(theme ? { codeTheme: { name: theme, ...(palette ? { palette } : {}), styles: [...styles] } } : {}),
   };
+}
+
+/**
+ * Each excerpt the section's prose resolves, in the order resolveExcerptFences meets them (narrative, then details):
+ * drawn through `renderers.excerpt` with the theme, status and lines the tab's excerpt gets, or undefined where it
+ * could not be drawn.
+ */
+async function snapshotExcerpts(
+  review: ReviewGuide,
+  slide: Slide,
+  prose: { narrative: string; details: string },
+  scope: ExcerptScope,
+  renderers: SnapshotRenderers,
+  styles: Set<string>,
+  context: number
+): Promise<(SnapshotExcerpt | undefined)[]> {
+  const found: ResolvedExcerpt[] = [];
+  for (const text of [prose.narrative, prose.details])
+    resolveExcerptFences(text, slide.diffHunks, scope, 'diffs', (excerpt) => {
+      found.push(excerpt);
+      return undefined;
+    });
+  const draw = renderers.excerpt;
+  if (!draw) return found.map(() => undefined);
+  const metadata = new Map(review.changedFiles?.map((file) => [file.filename, file]));
+  return Promise.all(
+    found.map(async (excerpt, i): Promise<SnapshotExcerpt | undefined> => {
+      // Anything that fails here leaves the excerpt a plain diff block.
+      try {
+        // The code column's theme for this file, as ExplanationExcerpt takes it from the section's saved highlighting.
+        const theme = renderers.theme(slide.diffHunks.filter((h) => h.filePath === excerpt.filePath));
+        const path = displayPath(review, excerpt.filePath);
+        // The excerpt's lines as ReviewDiff shows them: its hunks, with the status ReviewDiff reads from them when the
+        // metadata has none, through the same cut Changes makes (no pins).
+        const saved: DiffHunk[] = excerpt.hunks.map((hunk) => ({ filePath: excerpt.filePath, hunkHeader: hunk.header, content: hunk.content, language: '', renderedHtml: '' }));
+        const known = reviewFileStatus(metadata.get(excerpt.filePath)?.status, saved);
+        const status = isStatus(known) ? known : undefined;
+        const shown = reviewGapHunks(saved, { status: known, context }).hunks;
+        if (!shown.length) return undefined;
+        const rendered = await draw({
+          path,
+          ...(status ? { status } : {}),
+          theme,
+          // Bidi controls and invisible characters show as markers, as in the section's code.
+          hunks: shown.map((hunk) => ({ ...hunk, rows: hunk.rows.map((row) => ({ ...row, text: showHiddenCharacters(row.text) })) })),
+        });
+        // Kept apart from `styles` until every hunk passes the validator's check, so a rejected excerpt leaves no sheet.
+        const sheets = new Set<string>();
+        const html = rendered.map((hunk) => splitDiffHtml(hunk, sheets));
+        if (html.length !== shown.length || html.some((hunk) => !hunk || hunk.length > SNAPSHOT_LIMITS.html || !isPlainDiffHtml(hunk))) return undefined;
+        for (const sheet of sheets) styles.add(sheet);
+        // The page's code theme comes from the section's file blocks only: an excerpt's theme is not added to `themes`.
+        return {
+          id: `excerpt-${i + 1}`,
+          path,
+          side: excerpt.side,
+          start: excerpt.start,
+          end: excerpt.end,
+          additions: excerpt.additions,
+          deletions: excerpt.deletions,
+          hunks: shown.map((hunk, k) => ({
+            oldStart: hunk.oldStart,
+            newStart: hunk.newStart,
+            oldLines: hunk.rows.filter((row) => row.type !== '+').length,
+            newLines: hunk.rows.filter((row) => row.type !== '-').length,
+            html: html[k],
+          })),
+        };
+      } catch {
+        return undefined;
+      }
+    })
+  );
 }
 
 function stripMechanism(scene: NonNullable<ReturnType<typeof normalizeMechanism>>) {

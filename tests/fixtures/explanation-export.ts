@@ -6,7 +6,7 @@ import { withDiagramFixtures } from './explanation-diagrams';
 /**
  * A synthetic explanation for Export as HTML (lib/explanation-snapshot-build.ts): a stack of two PRs with an overview,
  * three sections, diagrams of every kind (tests/fixtures/explanation-diagrams.ts), two hunks with unchanged lines
- * between them, an excerpt, a term, review checks, and lines that must never break the page or hide: a `</script>`, an
+ * between them, excerpts in the narrative and the details, a term, review checks, and lines that must never break the page or hide: a `</script>`, an
  * HTML comment and a bidi override. Private and local data it carries must never reach a snapshot.
  */
 export const CODE_MARKER = 'exportFixtureCodeMarker';
@@ -106,7 +106,8 @@ export function exportFixtureReview(): ReviewGuide {
           '```excerpt\n' + queue + ':1-3\n```',
           'The slot is released in `finally`, so a failed command lets the next producer continue.',
         ].join('\n\n'),
-        details: 'Cancellation runs the same `finally` as a failure.',
+        // An excerpt in the details too, of a removed line: drawn as the narrative's is, on the base side.
+        details: ['Cancellation runs the same `finally` as a failure. Before, dispatch ran the command directly:', '```excerpt\n' + queue + ':-2\n```'].join('\n\n'),
         diffHunks: [
           { filePath: queue, hunkHeader: '@@ -1,3 +1,8 @@', content: body, language: 'typescript', renderedHtml: '<pre class="shiki github-dark"></pre>' },
           { filePath: queue, hunkHeader: '@@ -40,3 +45,3 @@', content: later, language: 'typescript', renderedHtml: '<pre class="shiki github-dark"></pre>' },

@@ -110,12 +110,36 @@ export interface SnapshotFile {
   hunks: SnapshotHunk[];
 }
 
+/**
+ * A code excerpt from the section's prose (lib/explanation-excerpts.ts), pre-highlighted as the Explanation tab draws it
+ * (components/ExplanationExcerpt.tsx). The prose keeps an ```excerpt fence whose only line is the excerpt's id; the
+ * reader draws the excerpt there.
+ */
+export interface SnapshotExcerpt {
+  id: string;
+  /** The file's path in its repository. */
+  path: string;
+  /** after: new-side (head) lines; before: base-side lines, for deleted code. */
+  side: 'after' | 'before';
+  start: number;
+  end: number;
+  additions: number;
+  deletions: number;
+  /** Each hunk the excerpt shows (almost always one), pre-highlighted; the unchanged lines between them are a gap. */
+  hunks: SnapshotHunk[];
+}
+
 export interface SnapshotSection {
   id: string;
   title: string;
-  /** Markdown. Excerpt fences are resolved to plain code, or removed with `code: 'none'`. */
+  /**
+   * Markdown. A resolved excerpt fence names one of `excerpts` by id; one that could not be drawn is a plain diff block.
+   * With `code: 'none'` every code block is removed.
+   */
   narrative: string;
   details?: string;
+  /** The prose's code excerpts, pre-highlighted. Absent with `code: 'none'`. */
+  excerpts?: SnapshotExcerpt[];
   /** "What to check". */
   checks: string[];
   diagrams: SnapshotDiagram[];
@@ -154,6 +178,8 @@ export const SNAPSHOT_LIMITS = {
   sections: 200,
   filesPerSection: 200,
   hunksPerFile: 400,
+  /** A section's excerpts (lib/explanation-excerpts.ts keeps 2 for the narrative and its details). */
+  excerptsPerSection: 8,
   /** A place's diagrams (lib/explanation-diagrams.ts keeps 4); a single section also shows the overview's: 4 + 4. */
   diagramsPerPlace: 4,
   diagramsMerged: 8,
@@ -378,6 +404,60 @@ function validateHunk(v: unknown): SnapshotHunk {
   };
 }
 
+/** An excerpt's id: what its fence in the prose holds. */
+export const SNAPSHOT_EXCERPT_ID = /^excerpt-\d{1,4}$/;
+/** Tags Pierre's highlighted HTML is made of: the reader's sanitizer keeps these and no others (lib/snapshot-sanitize.ts). */
+const DIFF_TAGS = new Set(['pre', 'code', 'div', 'span']);
+
+/**
+ * Highlighted HTML that the reader's sanitizer would keep as it is: only Pierre's tags, no event handlers, links or
+ * sources. The sanitizer runs again when the excerpt is shown; this rejects a forged excerpt before it gets there.
+ */
+export function isPlainDiffHtml(html: string): boolean {
+  if (/<[!?]/.test(html)) return false;
+  for (const [, tag, attributes] of html.matchAll(/<\/?\s*([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>?/g)) {
+    if (!DIFF_TAGS.has(tag.toLowerCase())) return false;
+    for (const [, name, value = ''] of attributes.matchAll(/([^\s=/"']+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
+      const attribute = name.toLowerCase();
+      if (attribute !== 'style' && !/^data-[\w-]*$/.test(attribute)) return false;
+      if (/url\(|expression\(|@import|javascript:|\\/i.test(value)) return false;
+    }
+  }
+  return true;
+}
+const diffHtml = (v: unknown, what: string) => {
+  const html = string(v, what, SNAPSHOT_LIMITS.html);
+  if (!isPlainDiffHtml(html)) fail(`${what} is not plain highlighted code`);
+  return html;
+};
+
+function validateExcerpt(v: unknown): SnapshotExcerpt {
+  const excerpt = object(v, 'excerpt');
+  const id = string(excerpt.id, 'excerpt id', 20);
+  if (!SNAPSHOT_EXCERPT_ID.test(id)) fail('excerpt id is malformed');
+  const side = excerpt.side === 'after' || excerpt.side === 'before' ? excerpt.side : fail('excerpt side is unknown');
+  const start = count(excerpt.start, 'excerpt start');
+  const end = count(excerpt.end, 'excerpt end');
+  if (start < 1 || end < start) fail('excerpt lines are out of order');
+  const hunks = list(excerpt.hunks, 'excerpt hunks', 20).map((h) => {
+    const hunk = validateHunk(h);
+    return { ...hunk, html: diffHtml(hunk.html, 'excerpt') };
+  });
+  if (!hunks.length) fail('excerpt has no code');
+  // In order and apart, as the cut gives them: a gap between two hunks is never negative.
+  for (let k = 1; k < hunks.length; k++) if (hunks[k].newStart < hunks[k - 1].newStart + hunks[k - 1].newLines) fail('excerpt hunks overlap');
+  return {
+    id,
+    path: string(excerpt.path, 'excerpt path', 1000),
+    side,
+    start,
+    end,
+    additions: count(excerpt.additions, 'excerpt additions'),
+    deletions: count(excerpt.deletions, 'excerpt deletions'),
+    hunks,
+  };
+}
+
 /** An icon is an SVG data URL, shown in an <img>, where it can't run anything. */
 function validateIcon(v: unknown): { name: string; dark: string } {
   const icon = object(v, 'file icon');
@@ -406,6 +486,9 @@ function validateSection(v: unknown, code: SnapshotCode, sections: number, diagr
   const section = object(v, 'section');
   const files = list(section.files ?? [], 'section files', SNAPSHOT_LIMITS.filesPerSection).map(validateFile);
   if (code === 'none' && files.length) fail('a snapshot without code has section files');
+  const excerpts = section.excerpts === undefined ? undefined : list(section.excerpts, 'section excerpts', SNAPSHOT_LIMITS.excerptsPerSection).map(validateExcerpt);
+  if (code === 'none' && excerpts?.length) fail('a snapshot without code has excerpts');
+  if (excerpts && new Set(excerpts.map((e) => e.id)).size !== excerpts.length) fail('excerpt ids repeat');
   const shownIn =
     section.shownIn === undefined
       ? undefined
@@ -419,6 +502,7 @@ function validateSection(v: unknown, code: SnapshotCode, sections: number, diagr
     title: string(section.title, 'section title', 1000),
     narrative: string(section.narrative, 'section narrative'),
     details: optionalString(section.details, 'section details'),
+    excerpts: excerpts?.length ? excerpts : undefined,
     checks: list(section.checks ?? [], 'section checks', SNAPSHOT_LIMITS.checks).map((c) => string(c, 'check', 4000)),
     diagrams: list(section.diagrams ?? [], 'section diagrams', diagramLimit).map((d) => validateDiagram(d, code)),
     d2: section.d2 === undefined ? undefined : validateD2(section.d2, code),
