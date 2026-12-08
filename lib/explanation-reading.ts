@@ -52,9 +52,17 @@ const BATCH = 3;
  * the stylesheet's estimate until a section has rendered once, then the height it had when it last rendered. So each
  * section renders once in the background, a few per frame, which records its height, and the sections near the view
  * (NEAR_VIEW) render ahead, so code that mounts as it comes near has its height recorded before it shows. Far sections
- * still skip, so a long explanation stays cheap to scroll and resize. Returns the cleanup.
+ * still skip, so a long explanation stays cheap to scroll and resize.
+ *
+ * `sized` holds the sections already sized, so a new run (a tab shown again, a new review) sizes only the new ones. A
+ * run leaves the render-ahead marks in place: the next run's observer corrects them in its first delivery, and
+ * clearing them in between would skip, for a frame, sections the reader is looking at. Returns the cleanup.
  */
-export function sizeSections(scroller: HTMLElement, sections: readonly HTMLElement[]): () => void {
+export function sizeSections(
+  scroller: HTMLElement,
+  sections: readonly HTMLElement[],
+  sized: WeakSet<Element>
+): () => void {
   const near = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) entry.target.toggleAttribute(NEAR, entry.isIntersecting);
@@ -62,30 +70,33 @@ export function sizeSections(scroller: HTMLElement, sections: readonly HTMLEleme
     { root: scroller, rootMargin: `${NEAR_VIEW}px 0px` }
   );
   for (const section of sections) near.observe(section);
-  // In document order, from the first: one frame lays out a batch and records its sizes, the next lets it go.
-  let next = 0;
+  // In document order: one frame lays out a batch and records its sizes, the next lets it go.
+  let waiting = sections.filter((section) => !sized.has(section));
   let sizing: readonly HTMLElement[] = [];
   let frame = 0;
   // A hidden tab lays nothing out: the pass waits for it to show.
   const shown = new ResizeObserver(() => {
-    if (!scroller.clientHeight || frame || next >= sections.length) return;
+    if (!scroller.clientHeight || frame || !waiting.length) return;
     shown.disconnect();
     frame = requestAnimationFrame(step);
   });
   const release = () => {
-    for (const section of sizing) section.removeAttribute(SIZING);
+    for (const section of sizing) {
+      section.removeAttribute(SIZING);
+      sized.add(section);
+    }
     sizing = [];
   };
   function step() {
     frame = 0;
     release();
-    if (!scroller.isConnected || next >= sections.length) return;
+    if (!scroller.isConnected || !waiting.length) return;
     if (!scroller.clientHeight) {
       shown.observe(scroller);
       return;
     }
-    sizing = sections.slice(next, next + BATCH);
-    next += BATCH;
+    sizing = waiting.slice(0, BATCH);
+    waiting = waiting.slice(BATCH);
     for (const section of sizing) section.setAttribute(SIZING, '');
     frame = requestAnimationFrame(step);
   }
@@ -93,8 +104,8 @@ export function sizeSections(scroller: HTMLElement, sections: readonly HTMLEleme
   // For the browser checks: every section has been sized, and each near the view renders.
   const unregister = registerSettled('explanation-sections', () => {
     if (!scroller.isConnected || !scroller.clientHeight) return true;
-    if (next < sections.length || sizing.length)
-      return `sized ${Math.min(next, sections.length) - sizing.length} of ${sections.length} sections`;
+    if (waiting.length || sizing.length)
+      return `${waiting.length + sizing.length} of ${sections.length} sections to size`;
     const view = scroller.getBoundingClientRect();
     const late = sections.find((section) => {
       const box = section.getBoundingClientRect();
@@ -107,67 +118,10 @@ export function sizeSections(scroller: HTMLElement, sections: readonly HTMLEleme
   return () => {
     cancelAnimationFrame(frame);
     shown.disconnect();
-    release();
+    // A batch cut short was laid out in its frame only if that frame ran; size it again next time.
+    for (const section of sizing) section.removeAttribute(SIZING);
+    sizing = [];
     near.disconnect();
-    for (const section of sections) section.removeAttribute(NEAR);
     unregister();
-  };
-}
-
-/**
- * Keeps what the reader sees in place while sections above it change height: a section that renders for the first time,
- * code that mounts as it comes near (ExplanationReader's PairedSection), a diff that takes its real height. Scroll
- * anchoring should do this, but it does not always, and when it does not, or adjusts by the wrong amount, the content
- * under the reader jumps.
- *
- * So the section at the top of the view is noted on every scroll and height change, with its place in the document
- * (its top plus the scroll position) and the scroll position. A change inside the section does not move its place; one
- * above does, and the scroll has to move as far. As a height change is laid out (ResizeObserver, before the frame
- * paints), the scroll has moved by the browser's anchoring alone since the note, and moves on by what that missed.
- *
- * `paused` says when something else places the page (a section jump, a position restore): this then only notes. A
- * width change is left to the browser and to those, as text rewraps everywhere. Returns the cleanup.
- */
-export function keepReadingPlace(
-  scroller: HTMLElement,
-  sections: readonly HTMLElement[],
-  paused: () => boolean
-): () => void {
-  let anchor: HTMLElement | undefined;
-  /** The anchor's top in the document's content, and the scroll position, when noted. */
-  let place = 0;
-  let scrollTop = 0;
-  let width = 0;
-  const placeOf = (section: HTMLElement) =>
-    section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-  const note = () => {
-    anchor = undefined;
-    if (!scroller.clientHeight) return;
-    const top = scroller.getBoundingClientRect().top;
-    const position = readingPosition(sections.length, (index) => sections[index].getBoundingClientRect().top, top);
-    const section = sections.at(Math.max(0, position));
-    if (!section) return;
-    anchor = section;
-    place = placeOf(section);
-    scrollTop = scroller.scrollTop;
-    width = scroller.clientWidth;
-  };
-  /** How far the content above the anchor has grown since the note, or 0 when this is not to keep the place now. */
-  const grown = () =>
-    anchor?.isConnected && !paused() && scroller.clientHeight && scroller.clientWidth === width
-      ? placeOf(anchor) - place
-      : 0;
-  const resized = new ResizeObserver(() => {
-    const change = grown();
-    const missed = change - (scroller.scrollTop - scrollTop);
-    if (Math.abs(change) >= 1 && Math.abs(missed) >= 1) scroller.scrollTop += missed;
-    note();
-  });
-  for (const section of sections) resized.observe(section);
-  scroller.addEventListener('scroll', note, { passive: true });
-  note();
-  return () => {
-    resized.disconnect();
-    scroller.removeEventListener('scroll', note);
   };
 }

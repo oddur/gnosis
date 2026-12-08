@@ -19,7 +19,7 @@ import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
 import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
-import { keepReadingPlace, NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
+import { NEAR_VIEW, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
@@ -118,25 +118,25 @@ export function ExplanationReader({
   }, [review]);
   const navigating = useRef(false);
   const stopFollowing = useRef<(() => void) & { active?: () => boolean }>(() => {});
-  // Sections take their real heights soon after the Explanation opens, and what the reader sees stays put while one
-  // above them changes height anyway (lib/explanation-reading.ts). Jumps and position restores place the page themselves.
+  // Sections take their real heights soon after the Explanation opens, and those near the view render ahead, so a
+  // scroll past one does not find it at an estimate (lib/explanation-reading.ts). The sections sized so far are kept
+  // across tab switches and new reviews. The section the toolbar reads follows any change of the page's height, such
+  // as the end of the page moving while a section takes its height.
+  const sized = useRef(new WeakSet<Element>());
+  const readSectionRef = useRef(() => {});
   const readingNode = reading.node;
-  const readingMoves = reading.moving;
   useEffect(() => {
     const element = readingNode.current;
     if (!active || !element) return;
     const sections = [...element.querySelectorAll<HTMLElement>(':scope > section')];
-    const stopSizing = sizeSections(element, sections);
-    const stopKeeping = keepReadingPlace(
-      element,
-      sections,
-      () => navigating.current || !!stopFollowing.current.active?.() || readingMoves()
-    );
+    const stopSizing = sizeSections(element, sections, sized.current);
+    const heights = new ResizeObserver(() => readSectionRef.current());
+    for (const section of sections) heights.observe(section);
     return () => {
       stopSizing();
-      stopKeeping();
+      heights.disconnect();
     };
-  }, [review, active, readingNode, readingMoves]);
+  }, [review, active, readingNode]);
   useEffect(() => {
     if (!active) {
       navigating.current = false;
@@ -334,6 +334,11 @@ export function ExplanationReader({
   }));
   function trackReading() {
     reading.onScroll();
+    readSection();
+  }
+  readSectionRef.current = readSection;
+  /** Reads the section at the reading line in the next frame. */
+  function readSection() {
     cancelAnimationFrame(frame.current);
     frame.current = requestAnimationFrame(() => {
       const container = reading.node.current;
