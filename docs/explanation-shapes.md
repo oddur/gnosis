@@ -10,7 +10,9 @@ they are relevant:
 
 1. Outcome: what changes, for whom, in one or two sentences.
 2. Needed context: only what the reader must know first. A reason from the PR description is credited to the author.
-3. How it works: the mechanism with real excerpts, split by reader question, not by file.
+3. How it works: the mechanism, split by reader question, not by file. A code excerpt appears only where a claim
+   depends on exact code text the prose cannot carry (a condition, a value, a signature, an order of calls), and shows
+   only those lines; code checks it (lib/explanation-excerpt-relevance.ts).
 4. Guaranteed and not guaranteed: what the change ensures, which component ensures it, and what it does not.
 5. What callers must now do, or that they need no change.
 6. Before vs after.

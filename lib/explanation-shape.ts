@@ -71,7 +71,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
     entry: 'corrects a wrong outcome for a specific input or state.',
     recipe: [
       'Lead with the trigger: the input, state or lifecycle step that reaches the bug, and the wrong outcome before the change, as the reader would see it.',
-      'Show the changed guard, predicate or value as a before/after excerpt: one excerpt whose new-side range covers the changed lines. Do not paraphrase the code instead.',
+      'When the fix is a changed guard, predicate or value, show exactly those lines as one before/after excerpt whose new-side range covers the changed condition or value, and name it in backticks in the paragraph above. Do not paraphrase the code instead.',
       'Evidence is required: name the test that pins the fix, and what it sets up and asserts. When no test pins it, say so.',
     ],
   },
@@ -104,7 +104,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
     entry:
       'exists to add or change an interface that other code or people use: an endpoint, command-line option, configuration, event or plugin surface, or a public function, type or component signature that existing callers must adapt to. A new endpoint or command-line option is an API change on its own. New public functions or types that only serve a new feature in the same change do not make it an API change, even when <public_api_changes> lists them as added.',
     recipe: [
-      'Show usage with an excerpt of a real call site, test or definition from the hunks. Never write example code of your own, and do not present an internal helper as a public usage path.',
+      'Show usage with an excerpt of a real call site or signature from the hunks: only the lines that hold the call or the signature, named in backticks in the paragraph above. Never write example code of your own, and do not present an internal helper as a public usage path.',
       'Ownership and lifetime: who creates, holds and releases what the interface hands out, and what the caller must supply.',
       'What existing callers must change. Say so when they need no change.',
       'Required: what is guaranteed and what is not (baseline point 4), and before vs after (baseline point 6).',
@@ -113,7 +113,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
   data: {
     entry: 'changes the shape of stored or sent data: a schema, a saved file or cache format, a table, or a wire format.',
     recipe: [
-      'Show the change to the stored shape as a before/after excerpt.',
+      'Show the change to the stored shape as a before/after excerpt of only the fields that change, named in backticks in the paragraph above: at most 3 lines of a data or schema file, never a whole block.',
       'The migration path: what converts old data, and when it runs.',
       'Whether old data is still readable, and what happens to a value that the new code does not know.',
       'Rollback: what an older version does with data that the new version wrote.',
@@ -130,7 +130,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
   mechanical: {
     entry: 'the same rule applied in many places, such as a rename, a codemod, a formatter or a lint fix.',
     recipe: [
-      'State the rule that was applied, once, with one excerpt as an example.',
+      'State the rule that was applied, once. One excerpt of a single place may show it, only the lines the rule changed.',
       'List every place that departs from the rule, and explain each one.',
       'Do not explain each place where the rule was applied as written.',
     ],
@@ -159,7 +159,7 @@ export const SHAPES: Record<ExplanationShape, ShapeDefinition> = {
       'changes a trust boundary: authentication, authorization, input validation, secrets, sandboxing, or how untrusted data is handled.',
     recipe: [
       'Name the trust boundary, and the side that each input comes from.',
-      'Name the input that is now handled, and show the check as an excerpt.',
+      'Name the input that is now handled, and show the check\'s condition as an excerpt: only its lines, named in backticks in the paragraph above.',
       'Name the attack surface that is left. Do not call the code secure.',
     ],
   },
@@ -170,7 +170,7 @@ export const BASELINE_RECIPE = `EXPLANATION RECIPE (the baseline for every expla
 Explain the mechanism. Answer these questions in this order, only where they are relevant. They are questions for connected prose, not a template: never answer them one bullet each, and never use their names as headings. The same holds for a shape's points.
 1. Outcome: what changes, and for whom? Answer in one or two concrete sentences.
 2. Needed context: what must the reader know first to follow the change? When the reason comes from the PR description, credit it to the author. State a reason plainly only when the code shows it.
-3. How it works: how does the mechanism produce the outcome? Show real excerpts. Split it by reader question, not by file.
+3. How it works: how does the mechanism produce the outcome? Split it by reader question, not by file. Show an excerpt only where a claim depends on exact code text that the reader cannot confirm from the prose: a condition or guard, a specific value or constant, a signature, or an order of calls. Then show only those lines. No excerpt is better than a weak one.
 4. Guaranteed and not guaranteed: what does the change now ensure, which component ensures it, and what does it not ensure?
 5. What callers must now do: what must code or people that use this change? Say so when they need no change.
 6. Before vs after: how did the behavior differ before the change, when there is a before?
