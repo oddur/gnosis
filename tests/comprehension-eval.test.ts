@@ -148,7 +148,7 @@ void test('the loader rejects a malformed case with the field it is about', () =
       /key fact/
     );
     // Key facts that match almost any answer are refused: too short, or a common word.
-    for (const weak of ['1', '(', 'now', 'Kept', 'unchanged'])
+    for (const weak of ['(', 'ab', 'now', 'Kept', '`now`', ' "Legacy" ', 'Unchanged'])
       assert.throws(
         () =>
           loadComprehensionCase(
@@ -160,6 +160,8 @@ void test('the loader rejects a malformed case with the field it is about', () =
         /matches almost any answer/,
         weak
       );
+    // A bare number is specific: it matches only at word edges, so '4' never matches '40'.
+    for (const number of ['4', '0', '8,000', '0.10']) assert.equal(weakKeyFact(number), undefined, number);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -211,6 +213,17 @@ void test('the deterministic rules: not stated wins, a correct answer without ke
   );
 });
 
+void test('a bare number counts as a key fact: "Before: 4 … after: 3" is correct', () => {
+  const thirty = selectCases(cases, ['pagination-last-page'])[0].questions.find((entry) => entry.id === 'thirty-items');
+  assert.ok(thirty);
+  const answer = { id: thirty.id, answer: 'Before: 4, after: 3.', passages: [] };
+  const result = finalVerdict(thirty, answer, { id: thirty.id, verdict: 'correct', reason: '' });
+  assert.equal(result.verdict, 'correct');
+  assert.deepEqual(result.keyFacts, [true, true]);
+  // 40 and 30 are not 4 and 3.
+  assert.deepEqual(keyFactsFound('Before: 40, after: 30.', thirty.keyFacts), [false, false]);
+});
+
 void test('the reader and judge replies parse, and a skipped question reads as not stated', () => {
   const questions = [question, { ...question, id: 'r' }];
   const answers = parseReaderAnswers(
@@ -233,12 +246,11 @@ void test('the reader and judge replies parse, and a skipped question reads as n
   );
   assert.equal(grades.get('q')?.verdict, 'correct');
   assert.throws(() => parseJudgeGrades('{"grades":[{"id":"q","verdict":"maybe"}]}', [question]), /did not grade q/);
-  // r has no grade, so it is unscored though the reader said "not stated".
-  assert.deepEqual(
-    scoreAnswers(questions, answers, grades).map((item) => item.verdict),
-    ['correct', undefined]
+  // Grades built as the eval builds them: the judge must grade every question.
+  const both = parseJudgeGrades(
+    '{"grades":[{"id":"q","verdict":"correct","reason":"ok"},{"id":"r","verdict":"wrong","reason":"x"}]}',
+    questions
   );
-  const both = new Map([...grades, ['r', { id: 'r', verdict: 'wrong' as const, reason: '' }]]);
   assert.deepEqual(
     scoreAnswers(questions, answers, both).map((item) => item.verdict),
     ['correct', 'not-stated']
@@ -319,6 +331,19 @@ void test('markdown blocks keep fences whole, even with blank lines inside', () 
   assert.deepEqual(markdownBlocks('```ts\na(); ```\n~~~\n```\n\nAfter'), ['```ts\na(); ```\n~~~\n```', 'After']);
   // One still open runs to the end.
   assert.deepEqual(markdownBlocks('Intro\n\n```ts\na();\n\nb();'), ['Intro', '```ts\na();\n\nb();']);
+});
+
+void test('a quoted excerpt resolves to its code, as in the app', () => {
+  const blocks = markdownBlocks(
+    '> The guard:\n>\n> ```excerpt\n> src/lib/paginate.ts:18-19\n>   ```\n\nAfter',
+    paginateHunks
+  );
+  assert.equal(blocks.length, 3, JSON.stringify(blocks));
+  assert.ok(blocks[1].startsWith('src/lib/paginate.ts lines 18-19:'), blocks[1]);
+  assert.match(blocks[1], /Math\.ceil/);
+  assert.equal(blocks[2], 'After');
+  // Never closed: the opener and its reference go, what follows stays as text.
+  assert.deepEqual(markdownBlocks('```excerpt\nsrc/lib/paginate.ts:18\nTail text', paginateHunks), ['Tail text']);
 });
 
 void test('a malformed check is skipped, never a crash', () => {

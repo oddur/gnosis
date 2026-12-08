@@ -1,6 +1,5 @@
-import { resolveExcerptFence } from '../../lib/explanation-excerpts';
+import { FENCE_OPEN, fenceClosing, parseExcerptReference, resolveExcerptFence } from '../../lib/explanation-excerpts';
 import { plainTermText, type SectionTerms } from '../../lib/explanation-terms';
-import { findFences } from '../../lib/markdown-fences';
 import type { DiffHunk, ReviewCheck } from '../../lib/types';
 
 /**
@@ -86,26 +85,40 @@ export function markdownBlocks(markdown: string, hunks: readonly DiffHunk[] = []
     current = [];
   };
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  // The app's fence grammar (lib/markdown-fences.ts): a fence closes only on a bare fence of the same character, at
-  // least as long as its opener; one still open runs to the end.
-  const fences = new Map(findFences(lines).map((fence) => [fence.start, fence]));
+  // The fence rules of the app's excerpt pass (lib/explanation-excerpts.ts): an opener may sit in a quote or a list, and
+  // a fence closes only on a bare fence of the same character, at least as long as its opener, after any quote prefix.
+  const unquote = (line: string) => line.replace(/^(?:[ \t]*>)*/, '');
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    const fence = fences.get(index);
-    if (fence) {
+    const open = FENCE_OPEN.exec(line);
+    if (open) {
       flush();
-      const body = lines.slice(index + 1, fence.end);
-      index = fence.end;
-      if (fence.info === 'excerpt') {
-        const block = excerptBlock(body.join('\n'), hunks);
+      const [, , marker, info] = open;
+      const closing = fenceClosing(marker);
+      let close = index + 1;
+      while (close < lines.length && !closing.test(lines[close])) close++;
+      if (info === 'excerpt') {
+        if (close >= lines.length) {
+          // Never closed: the app drops the opener and its reference line, and keeps what follows as text.
+          if (index + 1 < lines.length && parseExcerptReference(unquote(lines[index + 1]))) index++;
+          continue;
+        }
+        const block = excerptBlock(
+          lines
+            .slice(index + 1, close)
+            .map(unquote)
+            .join('\n'),
+          hunks
+        );
         if (block) blocks.push(block);
       } else
         blocks.push(
           lines
-            .slice(fence.start, fence.closed ? fence.end + 1 : fence.end)
+            .slice(index, close + 1)
             .join('\n')
             .trim()
         );
+      index = close;
       continue;
     }
     if (!line.trim()) {

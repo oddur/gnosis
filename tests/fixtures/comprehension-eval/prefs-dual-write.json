@@ -36,7 +36,7 @@
       "question": "Where does save write, before the change and after it with prefsDualWrite on?",
       "expected": "Before: only the legacy store, as JSON under the key prefs:<userId>. After: the legacy store first, then the table through upsert.",
       "keyFacts": [
-        ["legacy store", "legacy"],
+        ["legacy store", "key-value store"],
         ["upsert", "both stores", "the table"]
       ]
     },
@@ -52,14 +52,17 @@
       "kind": "old-behaviour",
       "question": "How did load work before this change?",
       "expected": "It read the JSON stored under prefs:<userId> in the legacy store and spread it over DEFAULT_PREFERENCES.",
-      "keyFacts": ["legacy", ["DEFAULT_PREFERENCES", "default preferences", "the defaults"]]
+      "keyFacts": [
+        ["legacy store", "key-value store"],
+        ["DEFAULT_PREFERENCES", "default preferences", "the defaults"]
+      ]
     },
     {
       "id": "write-order",
       "kind": "risk",
       "question": "Which store does save write first, and why?",
       "expected": "The legacy store, because it stays the source of truth until reads move over to the table.",
-      "keyFacts": ["legacy"],
+      "keyFacts": [["legacy store", "key-value store"]],
       "wrongFacts": ["\\btable (?:is written )?first\\b"]
     },
     {

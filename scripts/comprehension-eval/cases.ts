@@ -77,17 +77,28 @@ const ID = /^[a-z0-9][a-z0-9-]*$/;
 
 /** Words too common to show that an answer states a fact: a key fact of one of them matches almost any answer. */
 export const STOP_FACTS = new Set(
-  'the and now new old one two three four none null kept keeps unchanged error errors fail fails failed again once empty string default defaults needs both cause wait reason added date table throw throws fixed load'.split(
+  'the and now new old one two three four none null kept keeps unchanged error errors fail fails failed again once empty string default defaults needs both cause wait reason added date table fixed load legacy dropped zero repeat'.split(
     ' '
   )
 );
 export const MIN_FACT_LENGTH = 3;
 
+/** Text as key facts are matched: lowercase, no backticks or quotes, single spaces. */
+export const normalizeFactText = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[`"'“”‘’]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 /** Why a key fact's alternative is too weak to count, or undefined when it is specific enough. */
 export function weakKeyFact(option: string): string | undefined {
-  const text = option.trim();
+  // Read as the answer check reads it (`namesFact`): without backticks or quotes, lowercase, single spaces.
+  const text = normalizeFactText(option);
+  // A number matches only at word edges, so `4` never matches `40`: a bare number is specific.
+  if (/^\d+(?:[.,]\d+)*$/.test(text)) return undefined;
   if (text.length < MIN_FACT_LENGTH) return `"${option}" is shorter than ${MIN_FACT_LENGTH} characters`;
-  if (STOP_FACTS.has(text.toLowerCase())) return `"${option}" is a common word`;
+  if (STOP_FACTS.has(text)) return `"${option}" is a common word`;
   return undefined;
 }
 

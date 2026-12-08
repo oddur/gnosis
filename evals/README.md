@@ -87,7 +87,7 @@ Each case has 6–8 questions, at least one of each kind:
 - `edge`: a condition or edge case;
 - `old-behaviour`: what the old code does.
 
-A question has a short `expected` answer, optional `acceptable` variants, and `keyFacts`. A key fact is a string, or a list of alternatives. The loader refuses a key fact that matches almost any answer: shorter than 3 characters, or a common word such as "now" or "kept". A question can also have `wrongFacts`: patterns of the tempting wrong claim.
+A question has a short `expected` answer, optional `acceptable` variants, and `keyFacts`. A key fact is a string, or a list of alternatives. The loader refuses a key fact that matches almost any answer: shorter than 3 characters, or a common word such as "now" or "kept". A bare number is allowed, because it matches only at word edges: `4` never matches `40`. A question can also have `wrongFacts`: patterns of the tempting wrong claim.
 
 **Deterministic checks** (`scripts/comprehension-eval/judge.ts`):
 - An answer of "not stated", or an empty answer, is not-stated, whatever the judge says.

@@ -35,7 +35,14 @@
       "expected": "Before: the request failed with ApiError(401) and the user was logged out. After: ApiClient.get refreshes the tokens once and repeats the request with the new access token.",
       "keyFacts": [
         ["ApiError", "401", "logged out"],
-        ["repeats the request", "repeat", "retry", "retries", "resends"]
+        [
+          "repeats the request",
+          "repeat the request",
+          "retries the request",
+          "retry the request",
+          "resends",
+          "sends it again"
+        ]
       ]
     },
     {

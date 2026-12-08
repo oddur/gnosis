@@ -19,7 +19,13 @@
       "expected": "The up migration drops the archived column, so any code or query that still reads or writes `archived` (an older deploy, a report) fails. The archive times of older projects are only approximate (their updated_at), and the down migration loses the timestamps.",
       "acceptable": ["Dropping the archived column breaks anything that still uses it."],
       "keyFacts": [
-        ["drops the archived column", "dropped", "drop column", "removes the archived column", "no longer exists"]
+        [
+          "drops the archived column",
+          "drop column",
+          "removes the archived column",
+          "archived column is dropped",
+          "no longer exists"
+        ]
       ]
     },
     {

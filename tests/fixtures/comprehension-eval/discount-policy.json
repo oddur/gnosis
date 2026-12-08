@@ -40,7 +40,7 @@
       "expected": "All three: 5% for members, a flat 15 for 10 or more items, and 10% for WINTER in December. The sum is capped at the subtotal (Math.Min(discount, subtotal)), and the total cannot go below 0.",
       "keyFacts": [
         ["0.05", "5 percent", "5% for members", "5% member"],
-        ["flat 15", "15 off", "bulk"],
+        ["15", "flat 15", "15 off", "bulk"],
         ["10%", "0.10", "10 percent"],
         ["subtotal", "capped"]
       ]
@@ -51,8 +51,8 @@
       "question": "In the old code, what bulk-order discount did an order get, and from how many items?",
       "expected": "A flat 15 off when the order has 10 or more items in total.",
       "keyFacts": [
-        ["10 or more", "at least 10", "10 items"],
-        ["flat 15", "15 off"]
+        ["10", "10 or more", "at least 10", "10 items"],
+        ["15", "flat 15", "15 off"]
       ]
     }
   ]

@@ -1,5 +1,5 @@
 import { parseModelJson } from '../../lib/json-repair';
-import type { ComprehensionQuestion, KeyFact } from './cases';
+import { normalizeFactText, type ComprehensionQuestion, type KeyFact } from './cases';
 import { isNotStated, type ReaderAnswer } from './reader';
 
 /**
@@ -83,12 +83,7 @@ export function parseJudgeGrades(
 }
 
 /** Text normalized for matching: lowercase, no backticks or quotes, single spaces. */
-const normalize = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[`"'“”‘’]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+const normalize = normalizeFactText;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**

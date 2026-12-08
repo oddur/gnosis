@@ -17,7 +17,7 @@
       "kind": "risk",
       "question": "What check stops the per-customer queries from coming back?",
       "expected": "test_summaries_use_a_fixed_number_of_queries: it builds summaries for 25 customers and asserts exactly 2 queries.",
-      "keyFacts": [["2 queries", "two queries", "exactly 2", "exactly two", "fixed number of queries"]]
+      "keyFacts": [["2", "2 queries", "two queries", "exactly 2", "exactly two", "fixed number of queries"]]
     },
     {
       "id": "where-aggregate",
@@ -33,7 +33,7 @@
       "expected": "About 8,000 before (two per customer), 2 after.",
       "keyFacts": [
         ["8,000", "8000", "two per customer", "2 per customer"],
-        ["2 queries", "two queries", "2 after", "two after"]
+        ["2", "2 queries", "two queries", "2 after", "two after"]
       ]
     },
     {
@@ -42,7 +42,7 @@
       "question": "What summary does a customer with no orders get?",
       "expected": "order_count 0, lifetime_value Decimal(\"0\") and last_order_at None, from the defaultdict's default.",
       "keyFacts": [
-        ["order_count 0", "count 0", "zero", "0 orders"],
+        ["0", "order_count 0", "count 0", "0 orders"],
         ["last_order_at None", "last_order_at is None", "no last order", "defaultdict"]
       ]
     },

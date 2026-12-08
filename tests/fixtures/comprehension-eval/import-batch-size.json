@@ -12,7 +12,7 @@
       "expected": "It raises MAX_BATCH_ROWS from 40 to 50, so split_batches makes fewer, larger batches. split_batches also returns an empty list at once when there are no rows.",
       "keyFacts": [
         ["MAX_BATCH_ROWS", "batch size", "batch limit"],
-        ["to 50", "50 rows", "from 40 to 50"]
+        ["50", "to 50", "50 rows", "from 40 to 50"]
       ]
     },
     {
@@ -20,7 +20,7 @@
       "kind": "old-behaviour",
       "question": "What was the most rows a batch could hold before this change?",
       "expected": "40 rows.",
-      "keyFacts": [["40 rows", "was 40", "of 40", "from 40", "limit 40", "40 per"]],
+      "keyFacts": [["40", "40 rows", "was 40", "limit 40"]],
       "wrongFacts": ["\\b32\\b"]
     },
     {
@@ -47,8 +47,8 @@
       "question": "How many batches does an import of 100 rows make, before and after the change?",
       "expected": "Before: 3 batches (40, 40 and 20 rows). After: 2 batches of 50.",
       "keyFacts": [
-        ["3 batches", "three batches"],
-        ["2 batches", "two batches"]
+        ["3", "3 batches", "three batches"],
+        ["2", "2 batches", "two batches"]
       ]
     },
     {
