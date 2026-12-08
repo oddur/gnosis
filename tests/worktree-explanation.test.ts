@@ -281,16 +281,14 @@ void test('reads stay pinned to the list the privacy check saw, even after a lat
 
 void test('a list read while the worktree moved says so', async () => {
   const { repo, base } = setup();
-  let wrote = false;
+  let statuses = 0;
   const changes = createLocalWorkChanges({
-    git: async (cwd, args, options) => {
-      const out = await runLocalGit(cwd, args, options);
-      // Someone saves a file while the untracked files are listed.
-      if (args[0] === 'ls-files' && !wrote) {
-        wrote = true;
-        write(repo, 'src/math.ts', 'export const add = 0;\n');
-      }
-      return out;
+    git: (cwd, args, options) => {
+      // Someone saves a file after the list was read and before the read checks the worktree again (its second
+      // `git status`). Not while the diffs run: on Windows a `git diff` still reading the file can hold it mapped, and
+      // the save then fails (UNKNOWN, a user-mapped section), as it did in CI.
+      if (args[0] === 'status' && ++statuses === 2) write(repo, 'src/math.ts', 'export const add = 0;\n');
+      return runLocalGit(cwd, args, options);
     },
   });
   const moved = await changes.read({ repo: 'acme/app', path: repo, scope: 'branch', base: { kind: 'commit', sha: base } });

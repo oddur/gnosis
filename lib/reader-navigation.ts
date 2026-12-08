@@ -4,11 +4,11 @@
  * whatever the page's scroll is doing; a jump's smooth scroll, content mounting on the way, or a script moving the page
  * never changes it. Only the reader's own scrolling (wheel, touch, dragging the page or its scrollbar, keys other than
  * J and K) hands it back to the page's position, which then follows every scroll. Pure, so it does not depend on when
- * scrolls start or end.
+ * scrolls start or end: J and K read the page's position at the key, not from the last scroll event.
  */
 export interface ReaderNav {
   index: number;
-  /** jump: set by a navigation, and kept; scroll: the page's position, read on each scroll. */
+  /** jump: set by a navigation, and kept; scroll: the page's position (`index` is its last reading, a frame behind). */
   source: 'jump' | 'scroll';
 }
 
@@ -17,9 +17,19 @@ export const navStart = (first: number): ReaderNav => ({ index: first, source: '
 /** A navigation to a section: J, K, a section button, an outline entry, a link, a fragment. */
 export const navJump = (index: number): ReaderNav => ({ index, source: 'jump' });
 
-/** J (+1) or K (−1): from the current section, never from the page's position mid-scroll. */
-export const navStep = (nav: ReaderNav, delta: number, first: number, last: number): ReaderNav =>
-  navJump(Math.max(first, Math.min(last, nav.index + delta)));
+/**
+ * The section the reader is at now. After a navigation, its section. Once handed back, the page's position read now
+ * (`at`, synchronously): a scroll event, and the reading it carries, arrives a frame or more after the page moved, and on
+ * a slow machine a key can come first.
+ */
+export const navCurrent = (nav: ReaderNav, at: () => number): number => (nav.source === 'jump' ? nav.index : at());
+
+/**
+ * J (+1) or K (−1): from the current section (`navCurrent`), never from the page's position mid-jump nor from a
+ * reading a scroll event has not updated yet.
+ */
+export const navStep = (nav: ReaderNav, delta: number, first: number, last: number, at: () => number): ReaderNav =>
+  navJump(Math.max(first, Math.min(last, navCurrent(nav, at) + delta)));
 
 /** The page scrolled, and is at section `at`: followed only once the reader has scrolled on their own. */
 export const navScrolled = (nav: ReaderNav, at: number): ReaderNav =>

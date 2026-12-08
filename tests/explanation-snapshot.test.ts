@@ -38,7 +38,7 @@ import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
 import { diffGaps, hunkCounts, hunkRange, revealedParts } from '../lib/diff-gaps';
 import { reviewFileStatus } from '../lib/review-diff';
-import { isReaderKey, navHandBack, navJump, navScrolled, navStart, navStep } from '../lib/reader-navigation';
+import { isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep } from '../lib/reader-navigation';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
 import { BIDI, CODE_MARKER, PRIVATE_VALUES, QUEUE_DEFINITIONS, SCRIPT_BREAKER, exportFixtureReview, exportFixtureSymbols } from './fixtures/explanation-export';
@@ -1108,27 +1108,42 @@ void test("a deep link's hold keeps the page only while nothing else has moved i
 
 void test("the reader's section is explicit: navigations set it and step from it, and only the reader's scrolling hands it back", () => {
   // From the top: J, J, K, K, pressed as fast as the keys go, whatever the page's scroll is doing between them.
+  const top = () => 0;
   let nav = navStart(0);
   const steps: number[] = [];
   for (const delta of [1, 1, -1, -1]) {
-    nav = navStep(nav, delta, 0, 3);
+    nav = navStep(nav, delta, 0, 3, top);
     steps.push(nav.index);
     // A smooth scroll on its way, content mounting, or a script moving the page: the page reads other sections.
     for (const at of [0, 3, 2]) nav = navScrolled(nav, at);
   }
   assert.deepEqual(steps, [1, 2, 1, 0]);
   // Clamped at both ends.
-  assert.equal(navStep(navJump(3), 1, 0, 3).index, 3);
-  assert.equal(navStep(navJump(0), -1, 0, 3).index, 0);
+  assert.equal(navStep(navJump(3), 1, 0, 3, top).index, 3);
+  assert.equal(navStep(navJump(0), -1, 0, 3, () => 3).index, 0);
   // CI's failures: Back to section 3, the page scrolled to the top by a script, then J: from section 3, not from the top.
-  assert.equal(navStep(navScrolled(navJump(3), 0), 1, 0, 3).index, 3);
+  assert.equal(navStep(navScrolled(navJump(3), 0), 1, 0, 3, top).index, 3);
+  // A jump's section is kept: the page's position is not read.
+  assert.equal(navCurrent(navJump(2), () => assert.fail('read the page after a jump')), 2);
   // The reader scrolls to the top on their own: the position takes over, and J goes to section 1.
   nav = navHandBack(0);
-  assert.equal(navStep(nav, 1, 0, 3).index, 1);
+  assert.equal(navStep(nav, 1, 0, 3, top).index, 1);
   // Once handed back, the position follows every scroll.
   assert.deepEqual(navScrolled(navHandBack(0), 2), { index: 2, source: 'scroll' });
   // The reader's keys: any but J, K, a bare modifier, or a shortcut.
   for (const key of [' ', 'ArrowDown', 'PageDown', 'End', 'Home', 'Tab']) assert.equal(isReaderKey({ key }), true, key);
   for (const event of [{ key: 'j' }, { key: 'K' }, { key: 'Shift' }, { key: 'Meta' }, { key: 'ArrowDown', metaKey: true }, { key: 'c', ctrlKey: true }])
     assert.equal(isReaderKey(event), false, JSON.stringify(event));
+});
+
+void test("once handed back, J and K step from the page's position at the key, not from the last scroll event", () => {
+  // CI (Linux, main): a wheel at section 3 hands back, a script scrolls the page to the top, and J comes before the
+  // scroll event that would read the top. The kept reading still says 3; the page, read at the key, says 0.
+  const stale = navHandBack(3);
+  assert.equal(navCurrent(stale, () => 0), 0);
+  assert.deepEqual(navStep(stale, 1, 0, 3, () => 0), { index: 1, source: 'jump' });
+  // K the same way, from the middle of the page while the kept reading is still the top's.
+  assert.deepEqual(navStep(navStart(0), -1, 0, 3, () => 2), { index: 1, source: 'jump' });
+  // The next key steps from the jump, whatever the page reads mid-scroll.
+  assert.equal(navStep(navStep(stale, 1, 0, 3, () => 0), 1, 0, 3, () => 0).index, 2);
 });
