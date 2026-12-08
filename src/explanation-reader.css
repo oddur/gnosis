@@ -229,18 +229,30 @@
 .snapshot-error { max-width: 40rem; margin: 15vh auto; padding: 0 24px; }
 .snapshot-error h1 { font-size: var(--type-page-title); font-weight: 600; margin-bottom: 12px; }
 
-@media print {
-  .snapshot-header { position: static; }
-  .snapshot-keys { display: none; }
+/* The document is focused on load so keys scroll it; it is not a control, so only a keyboard focus shows a ring. */
+.snapshot-document:focus:not(:focus-visible) { outline: none; }
+
+/* At the tab's narrow width, its last section's bottom padding (globals.css `@container explanation-reader`). */
+@container explanation-reader (max-width: 850px) {
+  .snapshot-document > section:has(+ .snapshot-footer) { padding-bottom: 24px; }
 }
 
-/* Printed, the page is the whole document: nothing scrolls in a box, and nothing sticks or pins. */
-@media print {
+/* A phone reads it as a page: the window scrolls, and the header scrolls away with the prose. */
+@media (max-width: 850px) {
   .snapshot-reader { height: auto; }
   .snapshot-reader .explanation-split,
   .snapshot-reader .explanation-document { overflow: visible; flex: none; }
-  .snapshot-reader .explanation-column[data-sticky],
-  .snapshot-reader .review-file-group > .changes-file-header,
-  .snapshot-reader .diff-hunk > .diff-gap[data-hunk-header] { position: static; }
-  .snapshot-keys, .explanation-split-handle { display: none; }
+}
+
+/* Printed, the page is the whole document: nothing scrolls in a box, and nothing sticks, pins or casts a shadow. */
+@media print {
+  .snapshot-header { position: static; }
+  .snapshot-keys,
+  .explanation-split-handle { display: none; }
+  .snapshot-reader { height: auto; }
+  .snapshot-reader .explanation-split,
+  .snapshot-reader .explanation-document { overflow: visible; flex: none; }
+  .snapshot-reader .explanation-column[data-sticky] { position: static; }
+  .snapshot-reader .review-file-group > .changes-file-header { position: static; }
+  .snapshot-reader .diff-hunk > .diff-gap[data-hunk-header] { position: static; box-shadow: none; }
 }

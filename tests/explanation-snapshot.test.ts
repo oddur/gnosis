@@ -657,11 +657,15 @@ void test("each exported hunk carries the counts its header shows, as the tab's 
 
 void test('printed, the reader is the whole document: nothing scrolls in a box, sticks or pins', () => {
   const css = readFileSync(new URL('../src/explanation-reader.css', import.meta.url), 'utf8');
-  const print = [...css.matchAll(/@media print \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join('\n');
-  assert.match(print, /\.snapshot-reader \{ height: auto; \}/);
-  assert.match(print, /\.explanation-split,\s*\.snapshot-reader \.explanation-document \{ overflow: visible; flex: none; \}/);
-  for (const sticky of ['.explanation-column[data-sticky]', '.review-file-group > .changes-file-header', '.diff-hunk > .diff-gap[data-hunk-header]'])
-    assert.ok(print.includes(sticky) && /\{ position: static; \}/.test(print), `${sticky} is static in print`);
+  const blocks = [...css.matchAll(/@media print \{([\s\S]*?)\n\}/g)];
+  assert.equal(blocks.length, 1, 'one print block');
+  const print = blocks[0][1];
+  const rule = (selector: string) => new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\>]/g, '\\$&')} \\{([^}]*)\\}`).exec(print)?.[1] ?? '';
+  assert.match(rule('.snapshot-reader'), /height: auto;/);
+  assert.match(rule('.snapshot-reader .explanation-document'), /overflow: visible; flex: none;/);
+  for (const sticky of ['.snapshot-reader .explanation-column[data-sticky]', '.snapshot-reader .review-file-group > .changes-file-header', '.snapshot-reader .diff-hunk > .diff-gap[data-hunk-header]'])
+    assert.match(rule(sticky), /position: static;/, `${sticky} is static in print`);
+  assert.match(rule('.snapshot-reader .diff-hunk > .diff-gap[data-hunk-header]'), /box-shadow: none;/);
 });
 
 void test('every string the reader shows has hidden characters as markers after validation', async () => {
