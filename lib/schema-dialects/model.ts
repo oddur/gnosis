@@ -10,6 +10,7 @@ import { parseModelJson } from '../json-repair';
 import { unsupportedSchemaFlag, type GenerateOptions } from '../provider';
 import type { NonSchemaOperation } from '../schema-diff';
 import type { ColumnSpec, ConstraintSpec, IndexSpec, MigrationOps, SchemaOp } from '../schema-ops';
+import { dynamicStatements, mergeDynamic } from './dynamic-sql';
 
 /** Bump when the prompt, schema or verification changes: cached (verified) extractions are keyed by it. */
 export const MODEL_EXTRACTION_VERSION = 2;
@@ -172,8 +173,6 @@ interface Cited {
   tokens: Set<string>;
   /** The cited code, lower case, with comments removed and string literals blanked: for keywords and structure. */
   code: string;
-  /** The cited code, lower case, with comments removed and string literals kept: for SQL written inside strings. */
-  literal: string;
 }
 
 function cite(lines: readonly string[], value: unknown): Cited | undefined {
@@ -191,62 +190,7 @@ function cite(lines: readonly string[], value: unknown): Cited | undefined {
   // Quoted names may hold spaces: `[order id]`, "order id".
   for (const match of code.matchAll(/"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|([A-Za-z_][\w$#@]*)/g))
     tokens.add((match.slice(1) as (string | undefined)[]).find((group) => group !== undefined)?.toLowerCase() ?? '');
-  const literal = code.toLowerCase();
-  return { start: s, end: e, flat: normalizeSql(code), tokens, code: literal.replace(/'(?:[^']|'')*'/g, "''"), literal };
-}
-
-// ── Dynamic SQL ─────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * SQL built and run at run time, by keyword (on code with comments removed and strings blanked): Oracle's EXECUTE
- * IMMEDIATE and DBMS_SQL, SQL Server's sp_executesql, `EXEC('…')`, `EXEC(@sql)` and `EXEC @name`, MySQL's PREPARE … FROM
- * and EXECUTE … USING, and PL/pgSQL's EXECUTE of a string, format(), concat() or a concatenation. A plain call of a
- * named procedure (`EXEC dbo.archive @days = 30`) and a trigger's `EXECUTE FUNCTION f()` are not dynamic.
- */
-const DYNAMIC = [
-  /\bexecute\s+immediate\b/,
-  /\bdbms_sql\s*\./,
-  /\bsp_executesql\b/,
-  /\bprepare\s+\S+\s+from\b/,
-  /\bexec(?:ute)?\s*\(/,
-  /\bexec(?:ute)?\s+@[\w@#$]+(?![\w@#$]|\s*=)/,
-  /\bexecute\s+(?:format|concat|concat_ws)\s*\(/,
-  /\bexecute\s+(?:e?''|\$[a-z_]*\$)/,
-  /\bexecute\s+(?!function\b|procedure\b|immediate\b)[a-z_][\w$]*\s*(?:\binto\b|\busing\b|\|\|)/,
-];
-/** In a PL/pgSQL body (dollar-quoted), `EXECUTE name;` runs the SQL a variable holds. */
-const DOLLAR_BODY = /\$[a-z_]*\$/;
-const EXECUTE_VARIABLE = /\bexecute\s+(?!function\b|procedure\b|immediate\b)[a-z_][\w$]*\s*(?:;|$)/m;
-/** A routine whose body is one single-quoted string: its SQL is in the literal. */
-const QUOTED_BODY = /\bcreate\s+(?:or\s+(?:replace|alter)\s+)?(?:function|procedure)\b[\s\S]*\bas\s+''/;
-
-/** Whether the cited statement runs SQL it builds at run time. */
-export function runsDynamicSql(cited: Pick<Cited, 'code' | 'literal'>): boolean {
-  const found = (code: string) => DYNAMIC.some((pattern) => pattern.test(code)) || (DOLLAR_BODY.test(code) && EXECUTE_VARIABLE.test(code));
-  return found(cited.code) || (QUOTED_BODY.test(cited.code) && found(cited.literal));
-}
-
-/** The keyword before a table name, with the name or whatever stands in its place (a placeholder, a closing quote). */
-const TABLE_TARGET =
-  /\b(?:(?:alter|drop|create(?:\s+(?:unlogged|temp|temporary))?|truncate)\s+table|insert\s+into|delete\s+from|update)\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?("[^"]+"|`[^`]+`|\[[^\]]+\]|[^\s(;,]+)(\s+set\b)?/g;
-const PART = String.raw`(?:"[^"]+"|\x60[^\x60]+\x60|\[[^\]]+\]|[a-z_#][\w$#]*)`;
-const TABLE_NAME = new RegExp(`^${PART}(?:\\.${PART})*$`);
-
-/**
- * The tables a dynamic statement names, inside its strings too, or undefined when a table is chosen at run time (a
- * `%I` placeholder, a variable, a string that ends where the name goes): then the whole state is uncertain.
- */
-export function dynamicTables(cited: Pick<Cited, 'literal'>): string[] | undefined {
-  const tables = new Set<string>();
-  for (const match of cited.literal.matchAll(TABLE_TARGET)) {
-    const [whole, name, set] = match;
-    // UPDATE is also a word in ON UPDATE, FOR UPDATE and BEFORE UPDATE ON: only `UPDATE name SET` names a table.
-    const update = /^update\b/.test(whole);
-    if (TABLE_NAME.test(name)) {
-      if (!update || set) tables.add(keyOf(name));
-    } else if (!update || /^['%@:$]/.test(name)) return undefined;
-  }
-  return [...tables];
+  return { start: s, end: e, flat: normalizeSql(code), tokens, code: code.toLowerCase().replace(/'(?:[^']|'')*'/g, "''") };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
@@ -553,42 +497,6 @@ export function topLevelWhere(code: string): boolean {
 const NAMED_KINDS = new Set<NonSchemaOperation['kind']>(['function', 'procedure', 'view', 'trigger', 'sequence']);
 const NON_SCHEMA_KINDS = new Set<NonSchemaOperation['kind']>(['function', 'procedure', 'update', 'insert', 'delete', 'merge', 'comment', 'grant', 'view', 'trigger', 'sequence', 'other']);
 
-/** A cited statement that runs dynamic SQL; `tables` undefined: the whole state is uncertain. */
-interface DynamicStatement {
-  start: number;
-  end: number;
-  tables: string[] | undefined;
-}
-
-const TABLE_KINDS = new Set<NonSchemaOperation['kind']>(['update', 'insert', 'delete', 'merge']);
-
-/** The tables an operation names. */
-function tablesOf(op: OpBody): string[] {
-  switch (op.op) {
-    case 'create-index':
-      return [op.index.table];
-    case 'rename-table':
-      return [op.table, op.to];
-    case 'uncertain':
-      return op.tables;
-    default:
-      return 'table' in op && typeof op.table === 'string' ? [op.table] : [];
-  }
-}
-
-/** Overlapping dynamic statements as one (a routine and a statement inside it): whole-state wins. */
-function mergeDynamic(statements: DynamicStatement[]): DynamicStatement[] {
-  const out: DynamicStatement[] = [];
-  for (const next of [...statements].sort((a, b) => a.start - b.start || b.end - a.end)) {
-    const last = out.at(-1);
-    if (last && next.start <= last.end) {
-      last.end = Math.max(last.end, next.end);
-      last.tables = last.tables && next.tables ? [...last.tables, ...next.tables] : undefined;
-    } else out.push({ ...next, tables: next.tables && [...next.tables] });
-  }
-  return out;
-}
-
 export interface ModelExtraction {
   dialect: string;
   ops: MigrationOps;
@@ -597,7 +505,9 @@ export interface ModelExtraction {
 /**
  * The model's answer, verified against the file. Every operation, non-schema statement and engine note must cite
  * lines that exist and hold a statement, and every name, type and default it states must be written in those lines.
- * The rest is dropped and listed in `unverified`.
+ * The rest is dropped and listed in `unverified`. Dynamic SQL is decided by code over the whole file, whatever the
+ * model answered (lib/schema-dialects/dynamic-sql.ts): each statement that runs it is one uncertain operation, and the
+ * model's operations inside it are not shown as fact.
  */
 export function verifyExtraction(path: string, text: string, answer: unknown): ModelExtraction {
   const lines = text.split('\n');
@@ -610,16 +520,6 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
     const start = (wire.lines as { start?: number } | undefined)?.start;
     unverified.push({ line: at?.start ?? (Number.isInteger(start) && (start as number) >= 1 && (start as number) <= lines.length ? (start as number) : 1), ...(at && at.end > at.start ? { endLine: at.end } : {}), reason });
   };
-  // Dynamic SQL is decided here, whatever the model answered: each cited statement that builds SQL at run time makes
-  // the tables it names uncertain, or the whole state when it names none or picks one at run time. The model's own
-  // operations on those lines are not shown as fact.
-  const dynamic: DynamicStatement[] = [];
-  const dynamicAt = (at: Cited) => {
-    if (!runsDynamicSql(at)) return undefined;
-    let found = dynamic.find((d) => d.start === at.start && d.end === at.end);
-    if (!found) dynamic.push((found = { start: at.start, end: at.end, tables: dynamicTables(at) }));
-    return found;
-  };
   for (const wire of (Array.isArray(record.operations) ? record.operations : []) as unknown[]) {
     if (!isRecord(wire)) continue;
     const at = cite(lines, wire.lines);
@@ -627,7 +527,6 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
       reject(wire, 'cites lines that are not a statement in the file');
       continue;
     }
-    const inDynamic = wire.op === 'transaction' ? undefined : dynamicAt(at);
     const read = operation(wire);
     if (!read) {
       reject(wire, `an incomplete ${typeof wire.op === 'string' ? wire.op : 'operation'}`);
@@ -643,8 +542,7 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
       reject(wire, checked);
       continue;
     }
-    if (inDynamic) inDynamic.tables?.push(...tablesOf(checked));
-    else ops.push({ ...checked, line: at.start, ...(at.end > at.start ? { endLine: at.end } : {}) } as SchemaOp);
+    ops.push({ ...checked, line: at.start, ...(at.end > at.start ? { endLine: at.end } : {}) } as SchemaOp);
   }
   for (const wire of (Array.isArray(record.nonSchema) ? record.nonSchema : []) as unknown[]) {
     if (!isRecord(wire)) continue;
@@ -654,14 +552,12 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
       reject(wire, 'a statement that cites no lines');
       continue;
     }
-    const inDynamic = dynamicAt(at);
     const target = isText(wire.target) ? wire.target : undefined;
     const missing = unwritten(at, { names: [target] });
     if (missing) {
       reject(wire, missing);
       continue;
     }
-    if (inDynamic && target && TABLE_KINDS.has(kind)) inDynamic.tables?.push(keyOf(target));
     // Shown from verified fields only: the kind, and the name the lines hold. A named kind without one counts as a statement.
     const named = NAMED_KINDS.has(kind);
     const shownKind: NonSchemaOperation['kind'] = named && !target ? 'other' : kind;
@@ -683,18 +579,22 @@ export function verifyExtraction(path: string, text: string, answer: unknown): M
     }
     engineNotes.push({ line: at.start, message: wire.message.trim().slice(0, 300) });
   }
-  for (const statement of mergeDynamic(dynamic))
-    ops.push({
+  const dynamic = mergeDynamic(dynamicStatements(text));
+  const inDynamic = (op: SchemaOp) =>
+    op.op !== 'transaction' && dynamic.some((statement) => op.line >= statement.start && (op.endLine ?? op.line) <= statement.end);
+  const shown: SchemaOp[] = ops.filter((op) => !inDynamic(op));
+  for (const statement of dynamic)
+    shown.push({
       op: 'uncertain',
-      tables: [...new Set(statement.tables ?? [])],
+      tables: statement.tables ?? [],
       reason: 'dynamic SQL',
       line: statement.start,
       ...(statement.end > statement.start ? { endLine: statement.end } : {}),
     });
-  ops.sort((a, b) => a.line - b.line);
+  shown.sort((a, b) => a.line - b.line);
   return {
     dialect: isText(record.dialect) ? record.dialect.trim().toLowerCase().slice(0, 40) : 'unknown',
-    ops: { path, ops, errors: [], ...(engineNotes.length ? { engineNotes } : {}), ...(unverified.length ? { unverified } : {}) },
+    ops: { path, ops: shown, errors: [], ...(engineNotes.length ? { engineNotes } : {}), ...(unverified.length ? { unverified } : {}) },
   };
 }
 

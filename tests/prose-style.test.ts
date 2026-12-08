@@ -390,6 +390,9 @@ void test('separate edge cases with bold lead-in labels are a list; labelled rea
     '- **Cache.** The cache keeps entries.\n- **Then.** The writer clears them.',
     '- **Cache.** The cache keeps entries.\n- **Reads.** Therefore reads are fast.',
     '- **Cache.** The cache keeps entries. It never expires them.\n- **Reads.** Reads are fast.',
+    // A whole bold sentence is not a label: more than six words, or not shorter than what follows it.
+    '- **The cache keeps one entry for each key in memory.** It never expires them.\n- **Reads.** Reads are fast.',
+    '- **The retry loop stops early.** Always.\n- **Reads.** Reads are fast.',
   ])
     assert.equal(checkProseStyle(reasoning).bulletOnlySections[0].listLike, false, reasoning);
 });

@@ -51,10 +51,21 @@ const QUOTE = /^\s*>\s?/;
 const CONTINUES = /^(?:so|then|therefore|thus|hence|as a result|because of this|this means|which means)\b/i;
 /**
  * A bold lead-in that names the item and ends in "." or ":" (`**Cancelled context.** The loop…`): a label, not a
- * sentence of its own. Without the punctuation (`**So** reads…`) it is ordinary emphasis.
+ * sentence of its own. Without the punctuation (`**So** reads…`) it is ordinary emphasis, and a long one (more than
+ * six words, or not shorter than the text after it) is a bold sentence.
  */
 const LEAD_LABEL =
   /^(?:\*\*[^*\n]{1,80}?[.:]\*\*|__[^_\n]{1,80}?[.:]__|\*\*[^*\n]{1,80}?\*\*[.:]|__[^_\n]{1,80}?__[.:])\s+/;
+function withoutLabel(text: string): string {
+  const label = LEAD_LABEL.exec(text);
+  if (!label) return text;
+  const body = text.slice(label[0].length);
+  const words = label[0]
+    .replace(/[*_.:]/g, ' ')
+    .trim()
+    .split(/\s+/).length;
+  return words <= 6 && label[0].trim().length < body.trim().length ? body : text;
+}
 /** "May" as the month: before a day or year, or after in, of, until, since or by. */
 const MONTH_AFTER = /^\s+\d{1,4}\b/;
 const MONTH_BEFORE = /\b(?:in|of|until|since|by)\s+$/i;
@@ -219,7 +230,7 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
         items.every((item) => {
           const text = item.text.trim();
           // A labelled edge case (`**Empty queue.** It returns at once.`) is one sentence after its label.
-          const body = text.replace(LEAD_LABEL, '');
+          const body = withoutLabel(text);
           return (
             splitSentences(body).length <= 1 &&
             [text, body].every(
