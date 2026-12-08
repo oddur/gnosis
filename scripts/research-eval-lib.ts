@@ -89,7 +89,10 @@ export interface MaterializedCase {
 }
 
 /** Writes the case's base and head commits into a new repository under `root`, served bare for partial clones. */
-export async function materializeResearchCase(item: ResearchEvalCase, root: string): Promise<MaterializedCase> {
+export async function materializeResearchCase(
+  item: Pick<ResearchEvalCase, 'id' | 'title' | 'base' | 'head'>,
+  root: string
+): Promise<MaterializedCase> {
   const work = path.join(root, `${item.id}-work`);
   const git = async (cwd: string, ...args: string[]) =>
     (

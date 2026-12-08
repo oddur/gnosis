@@ -2,19 +2,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
-import { pathToFileURL } from 'node:url';
-import type { Octokit } from '@octokit/rest';
-import * as TreeSitter from 'web-tree-sitter';
 import { generateSlide } from '../lib/agent';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider } from '../lib/models';
-import { getProvider } from '../lib/provider';
 import { checkFindings, parseFindings, type RawFindings } from '../lib/research-findings';
 import { runTopicResearch } from '../lib/research-pipeline';
 import { findingsBlock } from '../lib/research-prompt';
-import { createSyntaxEngine, syntaxLanguage } from '../lib/syntax-scope';
-import { createResearchRepos } from '../src/research-repo';
-import { createResearchRunner, type ResearchToolCall } from '../src/research-runner';
-import { createResearchService } from '../src/research-service';
+import type { ResearchToolCall } from '../src/research-runner';
+import { createOfflineResearch } from './research-offline';
 import { writerTopicContext } from './grounding-eval-lib';
 import {
   DEFAULT_RESEARCH_SET,
@@ -60,18 +54,11 @@ async function confirm(count: number, provider: string, model: string): Promise<
   return /^y(es)?$/i.test(answer.trim());
 }
 
-const notFound = () => Promise.reject(Object.assign(new Error('Not Found'), { status: 404 }));
-/** No GitHub: GraphQL and every REST method (`rest.<namespace>.<method>`) answer "not found". */
 /** A tool result as the dump keeps it: whole when small, else its JSON cut to 2,000 characters. */
 const truncated = (result: unknown) => {
   const text = (JSON.stringify(result) as string | undefined) ?? '';
   return text.length <= 2000 ? result : `${text.slice(0, 2000)}… (${text.length} characters)`;
 };
-
-const offline = {
-  graphql: notFound,
-  rest: new Proxy({}, { get: () => new Proxy({}, { get: () => notFound }) }),
-} as unknown as Octokit;
 
 async function main() {
   const set = option('--set') ?? DEFAULT_RESEARCH_SET;
@@ -82,53 +69,19 @@ async function main() {
   if (!(await confirm(cases.length, provider, model))) return;
 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gnosis-research-eval-'));
-  const assets = path.resolve(__dirname, '../src/assets/tree-sitter');
-  const engine = createSyntaxEngine(TreeSitter, {
-    runtime: async () => new Uint8Array(await fs.readFile(require.resolve('web-tree-sitter/web-tree-sitter.wasm'))),
-    grammar: async (language) => new Uint8Array(await fs.readFile(path.join(assets, `${language}.wasm`))),
-    tags: (name) => fs.readFile(path.join(assets, `${name}-tags.scm`), 'utf8'),
-  });
-  const remotes = new Map<string, string>();
-  const repos = createResearchRepos({
-    directory: () => path.join(root, 'research'),
-    context: () => ({ account: 'eval', token: '' }),
-    remote: (repo) => remotes.get(repo) ?? 'file:///nowhere',
-  });
-  const service = createResearchService({
-    repos,
-    github: () => offline,
-    references: async (file, text, symbol) => {
-      const language = syntaxLanguage(file);
-      return language ? engine.references(language, text, symbol) : undefined;
-    },
-    // The server under Node with tsx, by absolute paths: the CLI starts it in its own folder.
-    server: () => ({
-      command: process.execPath,
-      args: ['--import', pathToFileURL(require.resolve('tsx')).href, path.join(__dirname, 'research-mcp-stdio.ts')],
-    }),
-  });
   // Per-case diagnostics (evals/README.md): what each step saw and decided, written beside the report.
   const traces = new Map<string, ResearchToolCall[]>();
   const raws: RawFindings[] = [];
-  const runner = createResearchRunner({
-    service,
-    repos,
-    github: () => offline,
-    generate: (name) => (options) => getProvider(name).generate(options),
+  const research = createOfflineResearch({
+    root,
     onToolCall: (topicId, call) => {
       const list = traces.get(topicId) ?? [];
       list.push({ ...call, ...(call.result !== undefined ? { result: truncated(call.result) } : {}) });
       traces.set(topicId, list);
     },
+    onRaw: (raw) => raws.push(raw),
   });
-  const deps = {
-    readAtRev: runner.readAtRev,
-    runResearch: async (...args: Parameters<typeof runner.runResearch>) => {
-      const raw = await runner.runResearch(...args);
-      raws.push(raw);
-      return raw;
-    },
-  };
+  const { deps } = research;
   const folder = path.resolve(
     __dirname,
     '../.impeccable/research-eval',
@@ -153,7 +106,7 @@ async function main() {
         console.log(`[eval:research] ${item.id}`);
         const made = await materializeResearchCase(item, root);
         const repo = `eval/${item.id}`;
-        remotes.set(repo, made.url);
+        research.setRemote(repo, made.url);
         topic.files = made.touched;
         const pr = {
           repo,
@@ -172,7 +125,7 @@ async function main() {
         if (raw) {
           try {
             const parsed = parseFindings(raw.output, topic.id);
-            const checked = await checkFindings(parsed.findings, { readAtRev: runner.readAtRev, pr, revs: raw.revs });
+            const checked = await checkFindings(parsed.findings, { readAtRev: deps.readAtRev, pr, revs: raw.revs });
             check = { parsed: parsed.findings, rejectedWhileParsing: parsed.rejected, verdicts: checked.verdicts };
           } catch (error) {
             check = { parseError: error instanceof Error ? error.message : String(error) };
@@ -227,7 +180,7 @@ async function main() {
       await fs.writeFile(path.join(folder, `${item.id}.json`), JSON.stringify(dump, null, 2) + '\n');
     }
   } finally {
-    await service.dispose();
+    await research.dispose();
     await fs.rm(root, { recursive: true, force: true });
   }
   console.log(`\n${formatResearchReport(results)}`);

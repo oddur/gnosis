@@ -1,0 +1,78 @@
+{
+  "id": "sku-parse-result",
+  "change": "api",
+  "diffPath": "../shape-eval/api-rust-parse-sku-result.diff",
+  "title": "sku: return a Result from parse_sku",
+  "description": "Scanners and the CSV import could only say \"invalid SKU\". `parse_sku` now returns `Result<Sku, SkuError>` naming the wrong part, the picking station shows it, and the import keeps it as the error source. Bumps the crate to 0.4.0, since every caller has to change.",
+  "questions": [
+    {
+      "id": "what-changed",
+      "kind": "what",
+      "question": "What changes in parse_sku's API, and why?",
+      "expected": "parse_sku now returns Result<Sku, SkuError> instead of Option<Sku>, so a caller can say which part of the code is wrong: the family, the item number, or trailing text.",
+      "keyFacts": ["Result", "SkuError"]
+    },
+    {
+      "id": "callers-break",
+      "kind": "risk",
+      "question": "What breaks for other code that uses the sku crate?",
+      "expected": "Every caller of parse_sku has to change, because it returns a Result, not an Option. ScanOutcome::Unreadable now carries a SkuError, so code that matches on it must bind the error. The crate goes to 0.4.0 as a breaking change.",
+      "acceptable": [
+        "Callers that treat the return value as an Option stop compiling; the crate is bumped to 0.4.0 because of the breaking change."
+      ],
+      "keyFacts": [["0.4.0", "breaking", "every caller", "callers", "Option", "Unreadable"]]
+    },
+    {
+      "id": "where-error",
+      "kind": "where",
+      "question": "Where is the new error type defined, and what are its variants?",
+      "expected": "SkuError in crates/sku/src/lib.rs, with the variants Family, Item and Trailing.",
+      "keyFacts": ["Family", "Item", "Trailing"]
+    },
+    {
+      "id": "station-message",
+      "kind": "before-after",
+      "question": "What does the picking station show for a code it cannot read, before and after the change?",
+      "expected": "Before: \"Could not read that code, scan again\". After: the same message with the reason in parentheses, such as \"Could not read that code (the item number must be five digits), scan again\".",
+      "keyFacts": [["the reason", "which part", "SkuError", "in parentheses", "five digits"]]
+    },
+    {
+      "id": "two-codes",
+      "kind": "edge",
+      "question": "What does parse_sku return for \"BLT-412\", and for \"blt-00412\"?",
+      "expected": "Err(SkuError::Item) for BLT-412, because the item number is not five digits, and Err(SkuError::Family) for blt-00412, because the family is not three uppercase letters.",
+      "keyFacts": ["Item", "Family"]
+    },
+    {
+      "id": "old-import-error",
+      "kind": "old-behaviour",
+      "question": "How did the CSV import report an invalid SKU before this change?",
+      "expected": "It turned parse_sku's None into an anyhow error \"line N: invalid SKU <code>\" with ok_or_else, with no cause underneath. Now the same message is context around the SkuError, which stays as the error source.",
+      "keyFacts": [["ok_or_else", "invalid SKU", "no cause", "no reason", "no underlying"]]
+    },
+    {
+      "id": "empty-code",
+      "kind": "edge",
+      "question": "What does parse_sku return for an empty string?",
+      "expected": "Err(SkuError::Family). Splitting an empty string on '-' still yields one empty part, so the family is \"\" (unwrap_or_default never falls back), and an empty family fails the three-uppercase-letters length check.",
+      "acceptable": [
+        "Err(SkuError::Family), because the family is empty and is not three uppercase letters long.",
+        "Err(SkuError::Family): the empty family fails the length check."
+      ],
+      "keyFacts": ["Family"],
+      "wrongFacts": [
+        "unwrap_or_default[^.]*(?:takes|uses|falls back to|returns) the default",
+        "\\bSkuError::Item\\b",
+        "\\bSkuError::Trailing\\b"
+      ]
+    }
+  ],
+  "research": {
+    "files": {
+      "crates/sku/src/lib.rs": "use std::fmt;\n\n/// A stock-keeping unit: a family of three uppercase letters, a five-digit item number and\n/// an optional size, written FAM-00000 or FAM-00000-SIZE.\n/// Codes come from barcode scans and from CSV imports.\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct Sku {\n    pub family: String,\n    pub item: u32,\n    pub size: Option<String>,\n}\n\nimpl fmt::Display for Sku {\n    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n        write!(f, \"{}-{:05}\", self.family, self.item)?;\n        if let Some(size) = &self.size {\n            write!(f, \"-{size}\")?;\n        }\n        Ok(())\n    }\n}\n\n/// Parses a SKU code. Returns `None` when the code is not valid.\npub fn parse_sku(s: &str) -> Option<Sku> {\n    let mut parts = s.trim().split('-');\n    let family = parts.next()?;\n    if family.len() != 3 || !family.chars().all(|c| c.is_ascii_uppercase()) {\n        return None;\n    }\n    let item = parts.next()?;\n    if item.len() != 5 {\n        return None;\n    }\n    let item = item.parse().ok()?;\n    let size = parts.next().map(str::to_owned);\n    if parts.next().is_some() {\n        return None;\n    }\n    Some(Sku { family: family.to_owned(), item, size })\n}\n\n#[cfg(test)]\n\n\n\n\n\n\n\n\n\n\n    #[test]\n    fn rejects_a_short_item_number() {\n        assert_eq!(parse_sku(\"BLT-412\"), None);\n    }\n}\n"
+    },
+    "context": {
+      "crates/picking/src/list.rs": "use std::collections::HashSet;\n\nuse sku::Sku;\n\n/// The SKUs a picker still has to collect for one order.\npub struct PickList {\n    open: HashSet<Sku>,\n}\n\nimpl PickList {\n    /// Marks a SKU picked. Returns false when it is not on the list.\n    pub fn mark_picked(&mut self, sku: &Sku) -> bool {\n        self.open.remove(sku)\n    }\n}\n"
+    }
+  }
+}
