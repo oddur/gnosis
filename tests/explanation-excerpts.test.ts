@@ -403,6 +403,15 @@ void test("a bugfix's before/after guard in a 7-line hunk is trimmed to the guar
   assert.ok(lines.includes('-  if (job.attempts > MAX)') && lines.includes('+  if (job.attempts >= MAX)'), 'before and after');
 });
 
+void test('a repeat whose trim with context is still over half keeps the named changed pair alone', () => {
+  const pair = hunk('PR-7/src/pair.ts', '@@ -1,7 +1,7 @@', [' a1', ' a2', ' a3', '-if (x > MAX)', '+if (x >= MAX)', ' a5', ' a6', ' a7'].join('\n'));
+  const shown = check(`It stops at \`MAX\`.\n\n${fenceOf(`${pair.filePath}:2-6`)}`, [pair]);
+  assert.deepEqual(shown.refs, [`${pair.filePath}:3-4`]);
+  const excerpt = resolveExcerptFence(`${pair.filePath}:3-4`, [pair]);
+  assert.deepEqual([excerpt?.deletions, excerpt?.additions], [1, 1], 'both sides of the pair');
+  assert.equal(shown.stats.dropped, 0);
+});
+
 void test('a named removed line in a new-side excerpt stays shown: the range takes the lines around it', () => {
   const config = hunk('PR-7/config/service.json', '@@ -1,5 +1,5 @@', [' {', '   "name": "svc",', '-  "timeout": 30,', '+  "timeout": 60,', '   "retries": 3', ' }'].join('\n'), {
     language: 'json',

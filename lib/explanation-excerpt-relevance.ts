@@ -113,8 +113,10 @@ export function judgeExcerpt(excerpt: ExcerptCandidate, paragraph: string): Exce
     const own = excerpt.rows.filter((row) => row.own).map((row) => row.text);
     if (!isControlBlock(own, excerpt.next)) range = focus();
   }
-  // A repeat gets the trim before it is dropped.
+  // A repeat gets the trim before it is dropped, then the named lines alone (a removed line's neighbours included, so
+  // a changed pair keeps both sides).
   if (repeats(range)) range = focus();
+  if (repeats(range)) range = [first, Math.min(last, first + EXCERPT_FOCUS_LINES - 1)];
   if (repeats(range)) return { keep: false, reason: 'repeat', tied: true };
   const [start, end] = range;
   return { keep: true, start, end, trimmed: start !== excerpt.start || end !== excerpt.end };
