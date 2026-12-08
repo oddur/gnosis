@@ -269,7 +269,9 @@ export function useExplanationScroll(key: string, active = true) {
     },
     [save]
   );
-  return { node, ref, onScroll, preserve };
+  /** Whether a position restore, or a kept position while code changes height, is still placing the reader. */
+  const isMoving = useCallback(() => moving.current(), []);
+  return { node, ref, onScroll, preserve, moving: isMoving };
 }
 
 const positions = new Map<string, ExplanationPosition>();

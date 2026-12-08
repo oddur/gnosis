@@ -94,17 +94,93 @@ void app.whenReady().then(async () => {
       `Topic 10 stays in place ${label} while content above it changes height: ${before}, then ${grown} and ${shrunk}`
     );
   };
+  /** The section the reader is at (lib/explanation-reading.ts): the last whose top has passed 80px into the document,
+   * or, at the document's end, the last whose top shows. */
+  const readingSection = `(()=>{const c=document.querySelector('.explanation-document');const box=c.getBoundingClientRect();const end=c.scrollTop>=c.scrollHeight-c.clientHeight-2;
+    return [...c.querySelectorAll(':scope > [data-explanation-section]')].filter(s=>{const t=s.getBoundingClientRect().top;return t<=box.top+80||(end&&t<box.bottom)}).at(-1)?.dataset.explanationSection})()`;
+  const selectedSection = `document.querySelector('[aria-label="Explanation section"]').value`;
+  /** Topic 8's top against the document's top: below the topics the reader scrolls through. */
+  const topic8 = `(()=>{const c=document.querySelector('.explanation-document');return document.querySelector('[data-explanation-section="8"]').getBoundingClientRect().top-c.getBoundingClientRect().top})()`;
+  const readingState = `JSON.stringify({scrollTop:document.querySelector('.explanation-document').scrollTop,selected:${selectedSection},reading:${readingSection},topic8:${topic8},layout:JSON.parse(${layout})})`;
+  /**
+   * The reader wheels up through topics that have not rendered since the Explanation opened, after a scrollbar drag
+   * lands below them. Each topic renders as it comes near, a frame after the scroll; when it held an estimate until
+   * then, the content under the reader jumped, and the section the toolbar shows went wrong with it.
+   */
+  const readsWhileScrolling = async () => {
+    await steady('after the Explanation opens');
+    await waitSettled(win.webContents, 'explanation-sections');
+    const skipped = await js<string[]>(
+      "[...document.querySelectorAll('[data-explanation-section]')].filter(s=>!s.firstElementChild.checkVisibility({contentVisibilityAuto:true})).map(s=>s.dataset.explanationSection)"
+    );
+    assert.ok(['5', '6', '7'].every((n) => skipped.includes(n)), `Topics 5 to 7 are not rendered yet: ${skipped.join(', ')}`);
+    // A scrollbar drag lands with topic 8 at the top. What renders around it must not move it.
+    const landed = await js<number>(
+      `(()=>{const c=document.querySelector('.explanation-document');c.scrollTop+=${topic8};return ${topic8}})()`
+    );
+    await steady('after a scrollbar drag');
+    const settled = await js<number>(topic8);
+    assert.ok(Math.abs(settled - landed) <= 1, `The content stays where the drag left it: ${landed}, then ${settled}\n${await js<string>(readingState)}`);
+    await wait(`${selectedSection}===${readingSection}`);
+    if (!debug.isAttached()) debug.attach('1.3');
+    const at = await js<{ x: number; y: number }>(
+      "(()=>{const r=document.querySelector('.explanation-document').getBoundingClientRect();return {x:Math.round(r.left+r.width/4),y:Math.round(r.top+r.height/2)}})()"
+    );
+    // Wheel up to topic 2. A wheel's delta is in precise pixels over the protocol, so each moves the content by 400.
+    // The section at the top of the view is where the reader is: only sections above it changing height move it,
+    // besides the scroll. When its own code changes height, the browser anchors to the line in view instead, which can
+    // move the section's top: such a wheel is not measured.
+    const noteReadingAt = `(()=>{const c=document.querySelector('.explanation-document');const top=c.getBoundingClientRect().top;const s=[...c.querySelectorAll(':scope > section')].filter(s=>s.getBoundingClientRect().top<=top+1).at(-1);window.readingAt=s;window.readingHeight=s.getBoundingClientRect().height;return s.getBoundingClientRect().top-top})()`;
+    const readingAt = "window.readingAt.getBoundingClientRect().top-document.querySelector('.explanation-document').getBoundingClientRect().top";
+    const readingResized = 'Math.abs(window.readingAt.getBoundingClientRect().height-window.readingHeight)>=1';
+    let measured = 0;
+    for (let step = 0; await js<boolean>(`document.querySelector('[data-explanation-section="2"]').getBoundingClientRect().top<document.querySelector('.explanation-document').getBoundingClientRect().top`); step++) {
+      assert.ok(step < 100, 'The wheel reaches topic 2');
+      const before = await js<number>(
+        "(()=>{const c=document.querySelector('.explanation-document');window.wheelEnded=false;c.addEventListener('scrollend',()=>{window.wheelEnded=true},{once:true});return " + noteReadingAt + '})()'
+      );
+      await debug.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: 0, deltaY: -400 });
+      await wait('window.wheelEnded');
+      await steady(`after wheel ${step + 1}`);
+      if (!(await js<boolean>(readingResized))) {
+        measured++;
+        const after = await js<number>(readingAt);
+        assert.ok(
+          Math.abs(after - before - 400) <= 1,
+          `Wheel ${step + 1} moves the content by 400px, no more: ${before}, then ${after}\n${await js<string>(readingState)}`
+        );
+      }
+      await wait(`${selectedSection}===${readingSection}`);
+    }
+    assert.ok(measured >= 5, `Most wheels are measured: ${measured}`);
+    // At the end of the document, the short last topic never reaches the reading line: the toolbar reads it anyway.
+    // Code that mounts near the end can grow the document after the scroll: scroll again until the end holds.
+    for (let tries = 0; ; tries++) {
+      await js("(()=>{const c=document.querySelector('.explanation-document');c.scrollTop=c.scrollHeight})()");
+      await steady('at the end of the document');
+      if (await js<boolean>("(()=>{const c=document.querySelector('.explanation-document');return c.scrollTop>=c.scrollHeight-c.clientHeight-2})()"))
+        break;
+      assert.ok(tries < 5, `The document comes to rest at its end\n${await js<string>(readingState)}`);
+    }
+    assert.ok(
+      await js<boolean>(
+        "(()=>{const c=document.querySelector('.explanation-document');return document.querySelector('[data-explanation-section=\"10\"]').getBoundingClientRect().top>c.getBoundingClientRect().top+80})()"
+      ),
+      `The last topic is short: it stays below the reading line at the end\n${await js<string>(readingState)}`
+    );
+    await wait(`${selectedSection}==='10'`);
+  };
   try {
     await loadWorkbenchPage(win, `${process.env.GNOSIS_WORKBENCH_URL}?pr-summary`);
     await waitForWorkbenchQueue(win.webContents);
     // Ten topics. Two hold 150 files each, one of them a 3,000-line added file. Stack members give every file a
-    // PR badge, about 330 in all.
+    // PR badge, about 330 in all. Topics 3 and 5 are long prose only, and the last is short.
     await js(`(()=>{const load=window.electronAPI.loadReview;window.electronAPI.loadReview=async(...args)=>{
       const review=await load(...args);
       const members=review.snapshot?.subject?.members??[];
       const prefix=i=>members.length>1?'PR-'+members[i%members.length].repo.replace(/\\//g,'~')+'-'+members[i%members.length].number+'/':'';
       const rows=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('\\n');
-      const file=(path,i)=>({filePath:prefix(i)+path,hunkHeader:'@@ -1,40 +1,41 @@',content:rows(40,j=>j===20?'-old '+i+'\\n+new '+i+'\\n+extra '+i:' line '+j+' of file '+i),language:'typescript',renderedHtml:''});
+      const file=(path,i,n=40)=>({filePath:prefix(i)+path,hunkHeader:'@@ -1,'+n+' +1,'+(n+1)+' @@',content:rows(n,j=>j===n/2?'-old '+i+'\\n+new '+i+'\\n+extra '+i:' line '+j+' of file '+i),language:'typescript',renderedHtml:''});
       const huge={filePath:prefix(0)+'src/generated/huge.ts',hunkHeader:'@@ -0,0 +1,3000 @@',content:rows(3000,j=>'+export const value'+(j+1)+' = '+(j+1)+'; // marker'+(j+1)),language:'typescript',renderedHtml:''};
       const many=(slide)=>Array.from({length:150},(_,i)=>file('src/topic'+slide+'/module'+i+'.ts',slide*1000+i));
       const prose=(n,word)=>Array.from({length:n},(_,i)=>'Paragraph '+i+' explains how '+word+' moves through the layout service and why the wallet keeps its state.').join('\\n\\n');
@@ -113,7 +189,10 @@ void app.whenReady().then(async () => {
         const n=i+1;
         if(n===8)return topic(n,many(8),prose(60,'the sticky column'));
         if(n===9)return topic(n,[...many(9).slice(0,149),huge],prose(3,'the large file'));
-        if(n===10)return topic(n,[file('src/last.ts',10000)],'The last topic holds needleinlasttopic so find-in-page has to reach skipped content.');
+        // Short: it never reaches the reading line, so only the bottom-of-page rule reads it.
+        if(n===10)return topic(n,[file('src/last.ts',10000,2)],'The last topic holds needleinlasttopic so find-in-page has to reach skipped content.');
+        // Prose only, about 1,300px against the 900px estimate a section holds until it renders.
+        if(n===3||n===5)return topic(n,[],prose(30,'topic '+n));
         return topic(n,[file('src/small'+n+'a.ts',n*10),file('src/small'+n+'b.ts',n*10+1)],prose(2,'topic '+n));
       });
       const changedFiles=[...new Set(slides.flatMap(s=>s.diffHunks.map(h=>h.filePath)))].map(filename=>({filename,status:filename.endsWith('huge.ts')?'added':'modified',additions:filename.endsWith('huge.ts')?3000:2,deletions:filename.endsWith('huge.ts')?0:1}));
@@ -122,6 +201,7 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('.queue-item:has(.queue-disclosure) .queue-row-main').click()");
     await click('Open AI explanation');
     await wait("document.querySelectorAll('.explanation-section').length===10");
+    await readsWhileScrolling();
     await js(`window.selectOption('[aria-label="Explanation section"]','9')`);
     await wait(
       '!!document.querySelector(\'[data-explanation-section="9"] [data-file-path$="huge.ts"] diffs-container\')'
@@ -159,7 +239,7 @@ void app.whenReady().then(async () => {
     assert.ok(shape.all > 10_000, 'The fixture is large');
     assert.ok(shape.rendered < 4000, `Only chunks near the viewport render: ${shape.rendered} of ${shape.all}`);
 
-    debug.attach('1.3');
+    if (!debug.isAttached()) debug.attach('1.3');
     await debug.sendCommand('Performance.enable');
     const metrics = async () =>
       Object.fromEntries(

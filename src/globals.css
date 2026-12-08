@@ -5874,6 +5874,9 @@ button .loading-indicator,button .loading-spinner { color:inherit; }
    and deep links still reach them. Estimates hold their place until a chunk is first seen; `auto` then keeps its
    real height. The clip margin keeps focus rings and edge controls visible under paint containment. */
 .explanation-document > :is(.explanation-introduction,.explanation-section,.explanation-ending) { content-visibility:auto;contain-intrinsic-block-size:auto 900px; }
+/* Near the view, and once each in the background, a section lays out in full, so it holds its real height before the
+   reader reaches it, not the estimate (lib/explanation-reading.ts). */
+.explanation-document > :is([data-near],[data-sizing]) { content-visibility:visible; }
 .explanation-document .review-file-group { content-visibility:auto;contain-intrinsic-block-size:auto 480px;overflow-clip-margin:8px; }
 .explanation-document .review-narrative { padding:0;gap:16px; }
 .explanation-document .review-code { padding:0; }

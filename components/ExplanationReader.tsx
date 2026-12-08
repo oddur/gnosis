@@ -19,6 +19,7 @@ import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column
 import { estimateCodeColumnHeight } from '../lib/review-gap-hunks';
 import { scrollToMovingTarget } from '../lib/diff-layout';
 import { registerSettled } from '../lib/test-settled';
+import { keepReadingPlace, readingSectionPosition, sizeSections } from '../lib/explanation-reading';
 import { registerDiffHeights } from '../lib/diff-heights';
 import type { ReviewGuide, Slide } from '../lib/types';
 import { readExplanationShape, shapeLine, singleSection, singleSectionSummary } from '../lib/explanation-shape';
@@ -117,6 +118,25 @@ export function ExplanationReader({
   }, [review]);
   const navigating = useRef(false);
   const stopFollowing = useRef<(() => void) & { active?: () => boolean }>(() => {});
+  // Sections take their real heights soon after the Explanation opens, and what the reader sees stays put while one
+  // above them changes height anyway (lib/explanation-reading.ts). Jumps and position restores place the page themselves.
+  const readingNode = reading.node;
+  const readingMoves = reading.moving;
+  useEffect(() => {
+    const element = readingNode.current;
+    if (!active || !element) return;
+    const sections = [...element.querySelectorAll<HTMLElement>(':scope > section')];
+    const stopSizing = sizeSections(element, sections);
+    const stopKeeping = keepReadingPlace(
+      element,
+      sections,
+      () => navigating.current || !!stopFollowing.current.active?.() || readingMoves()
+    );
+    return () => {
+      stopSizing();
+      stopKeeping();
+    };
+  }, [review, active, readingNode, readingMoves]);
   useEffect(() => {
     if (!active) {
       navigating.current = false;
@@ -318,17 +338,10 @@ export function ExplanationReader({
     frame.current = requestAnimationFrame(() => {
       const container = reading.node.current;
       if (!active || !container || !container.clientHeight || navigating.current) return;
-      const top = container.getBoundingClientRect().top + 80;
-      // Sections remain in document order. Locate the current section with logarithmic layout reads.
+      // The exported reader's rule: at the document's end, a short last section counts once its top shows.
       const sections = sectionElements.current;
-      let low = 0;
-      let high = sections.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (sections[middle].getBoundingClientRect().top <= top) low = middle + 1;
-        else high = middle;
-      }
-      const value = Number(sections[Math.max(0, low - 1)]?.dataset.explanationSection ?? first);
+      const position = readingSectionPosition(container, sections);
+      const value = Number(sections[Math.max(0, position)]?.dataset.explanationSection ?? first);
       if (value === lastSection.current) return;
       lastSection.current = value;
       setSection(value);
