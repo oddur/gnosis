@@ -25,7 +25,9 @@ import { DiffSymbolLinkContext, type DiffSymbolScope } from '../../components/Di
 import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationDiffPlace, explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
-import { ArrowLeft, FileDown, X } from 'lucide-react';
+import { ArrowLeft, Bot, FileDown, X } from 'lucide-react';
+import { isRegenerateShortcut, REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation-regenerate';
+import { isMac } from '../../lib/platform';
 import { EntryActions } from '../../components/EntryActions';
 import { ExplanationExportDialog, type ExplanationExportActions } from '../../components/ExplanationExportDialog';
 import { Button } from '../../components/ui/button';
@@ -105,6 +107,11 @@ interface Props {
   /** Regenerate: opens the explanation's options. `focus`: the option to focus, as "Change" on the shape line does. */
   onReReview: (prUrl: string, previousReviewId?: string, focus?: import('../../components/ExplanationSetupDialog').ExplanationSetupFocus) => void;
   regenerating?: boolean;
+  /**
+   * The explanation's versions, newest first (components/PrExplanation.tsx): regenerating writes a new one and keeps
+   * the rest. The toolbar shows "Version N of M" to switch between them when there is more than one.
+   */
+  versions?: { list: { id: string; number: number; savedAt: string }[]; current: string; onSelect: (id: string) => void };
   /** While reading a draft: reveals the build's progress rows. */
   onShowDraftProgress?: () => void;
   initialSlideId?: string;
@@ -145,6 +152,7 @@ function ReviewPageContent({
   onNavigateHome,
   onReReview,
   regenerating = false,
+  versions,
   onShowDraftProgress,
   initialSlideId,
   commandDestination,
@@ -822,6 +830,28 @@ function ReviewPageContent({
     }
   }, [initialSlideId]);
 
+  // "Regenerate with different settings…" (lib/explanation-regenerate.ts): the setup on this explanation's own settings.
+  // Its ⋯ menu, the command palette and ⌘⇧G open it; the new version keeps this one selectable.
+  const canRegenerate = !isLocal && !review.draft && !regenerating && !!review.reviewId;
+  const reReview = useRef(onReReview);
+  reReview.current = onReReview;
+  const regenerateWithSettings = useCallback(
+    () => reReview.current(review.prUrl, review.reviewId, 'settings'),
+    [review.prUrl, review.reviewId]
+  );
+  useEffect(() => {
+    if (!active || !canRegenerate) return;
+    const listener = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat || !isRegenerateShortcut(event, isMac())) return;
+      // Not over a dialog: the setup it opens is one.
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      regenerateWithSettings();
+    };
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, [active, canRegenerate, regenerateWithSettings]);
+
   // Build the command palette commands. The slide jump entries
   // are generated dynamically from the review so they read like a
   // table of contents inside the palette.
@@ -891,6 +921,16 @@ function ReviewPageContent({
       );
     }
 
+    if (canRegenerate)
+      commands.push({
+        id: 'regenerate-settings',
+        icon: Bot,
+        label: REGENERATE_LABEL,
+        hint: regenerateShortcutLabel(isMac()),
+        group: 'Reviewing',
+        keywords: 'regenerate explanation settings shape model style diagrams files noise version again',
+        perform: regenerateWithSettings,
+      });
     commands.push(
       {
         id: 'submit',
@@ -928,7 +968,7 @@ function ReviewPageContent({
     );
 
     return commands;
-  }, [review.slides, currentSlide, comments.length, handleJumpTo, handleDiffLayoutChange, diffLayout, onBack, openChat]);
+  }, [review.slides, currentSlide, comments.length, handleJumpTo, handleDiffLayoutChange, diffLayout, onBack, openChat, canRegenerate, regenerateWithSettings]);
 
   useEffect(() => {
     if (review.reviewId && currentLogin)
@@ -1129,6 +1169,7 @@ function ReviewPageContent({
     [review, diffAppearance, codeMoved, outerSymbolLinks?.resolver.signature]
   );
   const canExport = !isLocal && !review.draft && !isWorktreeUrl(review.prUrl);
+  const shownVersion = versions?.list.find((version) => version.id === versions.current);
   const readerActions = (
     <div className="review-toolbar">
       <div className="explanation-diff-controls" role="group" aria-label="Diff display">
@@ -1181,12 +1222,30 @@ function ReviewPageContent({
         </div>
       )}
       {!isLocal && sharedReview.controls}
-      {canExport && (
+      {versions && shownVersion && (
+        <SearchableSelect
+          label="Explanation version"
+          className="explanation-version-select"
+          value={versions.current}
+          triggerLabel={`Version ${shownVersion.number} of ${versions.list.length}`}
+          onValueChange={versions.onSelect}
+          options={versions.list.map((version, i) => ({
+            value: version.id,
+            label: `Version ${version.number} · ${new Date(version.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}${i === 0 ? ' · latest' : ''}`,
+          }))}
+        />
+      )}
+      {(canExport || canRegenerate) && (
         <EntryActions
           label="Explanation actions"
           triggerTitle="Explanation actions"
           buttonClassName="explanation-menu-trigger"
-          groups={[[{ label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) }]]}
+          groups={[
+            ...(canRegenerate
+              ? [[{ label: REGENERATE_LABEL, icon: <Bot size={14} />, run: regenerateWithSettings }]]
+              : []),
+            ...(canExport ? [[{ label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) }]] : []),
+          ]}
         />
       )}
       {isWorktreeUrl(review.prUrl) && (

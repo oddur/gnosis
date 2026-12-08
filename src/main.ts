@@ -12,7 +12,6 @@ import {
   explanationExclusion,
   explanationInstructions,
   explanationModel,
-  modelChoice,
   withoutModelChoice,
   normalizeLocalExplanationPreferences,
   normalizeExplanationOptions,
@@ -208,7 +207,8 @@ import { buildContextPackage, buildPlannerContext, buildTopicContext } from '../
 import { completeOutline, explanationPublicApi, outlineFiles, readExplanationOutlines, type ExplanationOutline } from '../lib/explanation-outlines';
 import { normalizePublicApi } from '../lib/public-api';
 import { affectedSymbolsSection, prAffectedSymbols } from '../lib/explanation-context';
-import { normalizeStyleDefault, sameStyle, styleDefault } from '../lib/explanation-style';
+import { normalizeStyleDefault, styleDefault } from '../lib/explanation-style';
+import { savedExplanationSettings } from '../lib/explanation-regenerate';
 import { generateReviewGuide, planReview, generateSlide, finalizeReviewOverview } from '../lib/agent';
 import { buildArchive, parseArchive } from '../lib/review-archive';
 import { normalizeFileSummaries } from '../lib/file-summaries';
@@ -3048,25 +3048,8 @@ function explanationSetupOptions(request: GenerateReviewRequest, source: SourceI
   // The shape the explanation was written with: a Shape choice that differs makes it out of date (lib/explanation-shape.ts).
   const written = request.previousReviewId ? savedReview(request.previousReviewId) : undefined;
   const shape = written && written.prUrl === request.prUrl ? { writtenShape: writtenShape(written) } : {};
-  if (!previous || !previous.explanationOptions) return { options: explanationDefaults(source), restored: false, ...shape };
-  const options = normalizeExplanationOptions(previous.explanationOptions);
-  // Focused sections (#562): the explanation's own choice; one saved before the choice existed follows the repository.
-  if (!('focusedSections' in previous.explanationOptions)) options.focusedSections = explanationDefaults(source).focusedSections;
-  // Provider, model and effort (#573): the explanation's own (a retired model as its successor). Without one (a
-  // briefing, one saved before the choice, or an unknown model), the repository's default, then Settings.
-  if (!options.model) Object.assign(options, modelChoice(explanationDefaults(source)));
-  // Reduce noise follows the repository's level when the explanation did, so Regenerate after a level change uses it.
-  if (!('reduceNoise' in previous.explanationOptions) || (previous.noiseDefault && options.reduceNoise === previous.noiseDefault))
-    options.reduceNoise = explanationDefaults(source).reduceNoise;
-  // So does the style (#480): an explanation that used the repository's style regenerates with its new one; one whose
-  // style was chosen for it alone keeps it.
-  const savedStyle = normalizeStyleDefault(previous.styleDefault);
-  if (savedStyle && sameStyle(options, savedStyle)) {
-    const current = explanationDefaults(source);
-    options.style = current.style;
-    options.customInstructions = current.customInstructions;
-  }
-  return { options, restored: true, ...shape };
+  // The explanation's own settings (`written`), and the options that follow the repository where it did.
+  return { ...savedExplanationSettings(previous || undefined, explanationDefaults(source)), ...shape };
 }
 /** Access and freshness checks for a review scope: one fresh read per PR that also serves as its metadata. */
 const reviewSourceDeps = (token: string | null) => ({

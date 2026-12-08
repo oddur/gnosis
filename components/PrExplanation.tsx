@@ -386,6 +386,18 @@ export function PrExplanation({
       setLoadError(String(e));
     }
   }
+  // Versions (oldest is 1): regenerating writes a new one and keeps the rest, so each stays selectable.
+  const finished = entries.filter((entry) => !entry.status || entry.status === 'completed');
+  const versions = useMemo(
+    () => (finished.length > 1 ? finished.map((entry, i) => ({ id: entry.id, number: finished.length - i, savedAt: entry.savedAt })) : undefined),
+    [finished.map((entry) => entry.id).join(',')]
+  );
+  const selectVersion = (id: string) => {
+    if (id === review?.reviewId) return;
+    setInitialSlideId(undefined);
+    setLoadError('');
+    setSelectedId(id);
+  };
   const showEmpty = !shownReview && !wanted && !running && !failed && !error && !loadError;
   // The inline form's own start: the form stays while it is pending, and after it fails, with the reader's choices and
   // the error, as the dialog did. A started build replaces it.
@@ -540,7 +552,7 @@ export function PrExplanation({
               </>
             )}
           </span>
-          <Button size="sm" onClick={() => generate()} disabled={limited.length > 0}>
+          <Button size="sm" onClick={() => generate('regenerate')} disabled={limited.length > 0}>
             Regenerate
           </Button>
         </div>
@@ -570,6 +582,7 @@ export function PrExplanation({
             initialPreferences={preferences ?? undefined}
             onBack={onBack}
             onReReview={(_prUrl, _previousReviewId, focus) => generate(focus)}
+            versions={!readingDraft && versions && shownReview.reviewId ? { list: versions, current: shownReview.reviewId, onSelect: selectVersion } : undefined}
             regenerating={running}
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
             onShowActivity={onShowActivity}
