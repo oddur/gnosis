@@ -29,6 +29,12 @@ ${PROSE_STYLE_RULES}
 ${AUTHOR_CLAIMS_DIRECTIVE}
 `;
 
+/**
+ * A section that changes behaviour says what the old code did before what changed. Its wording won the comprehension
+ * eval (evals/README.md, "First baseline"): old-behaviour answers rose from 61% to 81%, at the same length.
+ */
+export const OLD_BEHAVIOUR_DIRECTIVE = `OLD BEHAVIOUR FIRST: When this section changes behaviour, state in one sentence what the old code did, before you say what changed. Name the old function, value or condition in backticks. Cite where the old code is shown: an excerpt of the removed lines (old-side numbers, such as src/queue.ts:-30-34), or a checked finding [F#] that cites the base. When nothing shows the old code, say only what the diff shows. A section that adds code with no old behaviour skips this sentence.`;
+
 /** Shared by whole-review generation and parallel slide writers. */
 export const SLIDE_NARRATIVE_DIRECTIVE = `SLIDE NARRATIVE — narrative
 Explain what the reviewer must understand about this part of the change: the takeaway and the essential reasoning.
@@ -36,6 +42,7 @@ State the main takeaway first. Then explain only the causal connection and conse
 Use the narrative for the chapter's purpose, behavioral change, and consequential boundary. Each changed function, method, or class already gets its own short note in the code saying what it does and what changed in it, so do not walk through symbols one by one; connect them instead. Omit ordinary implementation details such as fixture values, local callback ordering, or field-level guards unless they carry the chapter's point.
 Aim for roughly 60–100 words for most slide narratives. This is a soft target, not a minimum or maximum.
 A simple change can need one sentence. Use more words when the reasoning needs them. Do not add text to reach the target.
+${OLD_BEHAVIOUR_DIRECTIVE}
 `;
 
 /** Shared by the planner, whole-review writer, and final overview synthesis. */
