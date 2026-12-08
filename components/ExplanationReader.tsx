@@ -34,6 +34,7 @@ import { readSavedFindings } from '../lib/research-findings';
 import { ExplanationSplit } from './ExplanationSplit';
 import { DiagramStack } from './ExplanationDiagrams';
 import { readExplanationDiagrams, type DiagramLink } from '../lib/explanation-diagrams';
+import { atScrollEnd, readingPosition } from '../lib/reader-navigation';
 import type { ChangesFileTarget } from '../src/pages/ReviewPage';
 
 export interface ExplanationReaderHandle {
@@ -318,17 +319,13 @@ export function ExplanationReader({
     frame.current = requestAnimationFrame(() => {
       const container = reading.node.current;
       if (!active || !container || !container.clientHeight || navigating.current) return;
-      const top = container.getBoundingClientRect().top + 80;
-      // Sections remain in document order. Locate the current section with logarithmic layout reads.
+      const box = container.getBoundingClientRect();
+      // The last section whose top has passed 80px into the document; at its end, where a short last section never
+      // reaches that line, the last whose top shows (lib/reader-navigation.ts, as the exported reader reads it).
       const sections = sectionElements.current;
-      let low = 0;
-      let high = sections.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        if (sections[middle].getBoundingClientRect().top <= top) low = middle + 1;
-        else high = middle;
-      }
-      const value = Number(sections[Math.max(0, low - 1)]?.dataset.explanationSection ?? first);
+      const end = atScrollEnd(container) ? box.top + container.clientHeight : undefined;
+      const position = readingPosition(sections.length, (index) => sections[index].getBoundingClientRect().top, box.top + 80, end);
+      const value = Number(sections[Math.max(0, position)]?.dataset.explanationSection ?? first);
       if (value === lastSection.current) return;
       lastSection.current = value;
       setSection(value);
