@@ -108,29 +108,33 @@ export const CALL_TOKENS = {
   judge: { input: 3_000, output: 800 },
 } as const;
 
-/** The most topics the estimate assumes a case can get: one per changed file, at most 4. */
+/** The topics the estimate assumes for a case: one per two changed files, at least 1 and at most 4. */
 export const MAX_TOPICS = 4;
+export const estimatedTopics = (files: number) => Math.max(1, Math.min(Math.ceil(files / 2), MAX_TOPICS));
 
+/**
+ * A range, not a bound: it follows the estimated topic count T. A planner that makes more topics, or a reply that does
+ * not parse and is retried, costs more than the typical high.
+ */
 export interface CaseCost {
-  /** The fewest calls: one topic, no grounding rewrite, no retry. */
-  min: number;
-  /** The usual: one topic per two files, one grounding rewrite. */
+  /** T topics and no grounding rewrite. */
+  low: number;
+  /** T topics and one grounding rewrite. */
   typical: number;
-  /** One topic per file (up to MAX_TOPICS), a grounding rewrite for every section and the overview. */
-  max: number;
+  /** T topics and a grounding rewrite for every section and the overview: the typical high, not a maximum. */
+  high: number;
   typicalInputTokens: number;
   typicalOutputTokens: number;
 }
 
 /**
- * The calls one explanation of a case takes, from its changed-file count. Per case: planner 1, writers T (one per
- * topic), text edit 1, grounding rewrites 0 to T + 1 (only for a section or overview that names ungrounded code),
- * overview 1, reader 1, judge 1. A reply that does not parse adds one retry, not counted here.
+ * The calls one explanation of a case takes, from its estimated topic count T. Per case: planner 1, writers T, text
+ * edit 1, grounding rewrites 0 to T + 1 (only for a section or overview that names ungrounded code), overview 1,
+ * reader 1, judge 1.
  */
 export function caseCost(files: number): CaseCost {
   const fixed = 5;
-  const maxTopics = Math.max(1, Math.min(files, MAX_TOPICS));
-  const topics = Math.max(1, Math.min(Math.ceil(files / 2), MAX_TOPICS));
+  const topics = estimatedTopics(files);
   const t = CALL_TOKENS;
   const sum = (key: 'input' | 'output') =>
     t.planner[key] +
@@ -141,9 +145,9 @@ export function caseCost(files: number): CaseCost {
     t.reader[key] +
     t.judge[key];
   return {
-    min: fixed + 1,
+    low: fixed + topics,
     typical: fixed + topics + 1,
-    max: fixed + maxTopics + maxTopics + 1,
+    high: fixed + topics + topics + 1,
     typicalInputTokens: sum('input'),
     typicalOutputTokens: sum('output'),
   };
@@ -151,7 +155,7 @@ export function caseCost(files: number): CaseCost {
 
 /** The whole run's estimate: every case's cost, times the runs. */
 export function runCost(fileCounts: readonly number[], runs: number): CaseCost {
-  const total: CaseCost = { min: 0, typical: 0, max: 0, typicalInputTokens: 0, typicalOutputTokens: 0 };
+  const total: CaseCost = { low: 0, typical: 0, high: 0, typicalInputTokens: 0, typicalOutputTokens: 0 };
   for (const files of fileCounts) {
     const cost = caseCost(files);
     for (const key of Object.keys(total) as (keyof CaseCost)[]) total[key] += cost[key] * runs;
@@ -164,6 +168,6 @@ export function formatCost(cost: CaseCost, cases: number, runs: number, provider
   return (
     `The comprehension eval explains ${cases} case${cases === 1 ? '' : 's'} × ${runs} run${runs === 1 ? '' : 's'} with ${provider} ${model}, within your usage limits.\n` +
     `Per case: planner 1 + writers (one per topic) + text edit 1 + grounding rewrites (0 to sections + 1) + overview 1 + reader 1 + judge 1.\n` +
-    `About ${cost.typical} model calls (${cost.min}–${cost.max}), about ${k(cost.typicalInputTokens)} input and ${k(cost.typicalOutputTokens)} output tokens.`
+    `About ${cost.typical} model calls (typical range ${cost.low}–${cost.high}; the typical high is not a maximum), about ${k(cost.typicalInputTokens)} input and ${k(cost.typicalOutputTokens)} output tokens.`
   );
 }

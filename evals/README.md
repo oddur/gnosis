@@ -87,13 +87,13 @@ Each case has 6–8 questions, at least one of each kind:
 - `edge`: a condition or edge case;
 - `old-behaviour`: what the old code does.
 
-A question has a short `expected` answer, optional `acceptable` variants, and `keyFacts`. A key fact is a string, or a list of alternatives. A question can also have `wrongFacts`: patterns of the tempting wrong claim.
+A question has a short `expected` answer, optional `acceptable` variants, and `keyFacts`. A key fact is a string, or a list of alternatives. The loader refuses a key fact that matches almost any answer: shorter than 3 characters, or a common word such as "now" or "kept". A question can also have `wrongFacts`: patterns of the tempting wrong claim.
 
 **Deterministic checks** (`scripts/comprehension-eval/judge.ts`):
 - An answer of "not stated", or an empty answer, is not-stated, whatever the judge says.
 - A "correct" answer that names none of its key facts drops to partial. Key facts match at word edges, without regard to case.
 - A wrong-fact match does not change the verdict. The report lists it, for you to check.
-- When the judge's reply does not parse twice, the case's answers are unscored. They are counted, and the rates leave them out.
+- When the judge's reply does not parse twice, every answer of the case is unscored, "not stated" ones too. They are counted, and the rates leave them out.
 
 **Metrics**, per case (pooled over its runs), per run, and pooled over all (`scripts/comprehension-eval/metrics.ts`):
 - **misled rate**: wrong answers / scored answers. **This is the most important number.** A wrong answer means that the explanation misled the reader. The report lists every wrong answer.
@@ -135,7 +135,7 @@ Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].j
 - reader: 1 call;
 - judge: 1 call, and 1 retry only when its reply does not parse.
 
-For the nine cases, one run is about 71 calls (54–108), about 540k input and 100k output tokens. `--runs 3` is about 210 calls. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules, the metrics, the reading cost, the variant hook and the CLI's options. No baseline has been run yet.
+The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. `--runs 3` is about 210 calls. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules, the metrics, the reading cost, the variant hook and the CLI's options. No baseline has been run yet.
 
 ## Explanation diagrams, 2026-12-07
 

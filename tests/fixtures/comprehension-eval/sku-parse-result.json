@@ -17,7 +17,9 @@
       "kind": "risk",
       "question": "What breaks for other code that uses the sku crate?",
       "expected": "Every caller of parse_sku has to change, because it returns a Result, not an Option. ScanOutcome::Unreadable now carries a SkuError, so code that matches on it must bind the error. The crate goes to 0.4.0 as a breaking change.",
-      "acceptable": ["Callers that treat the return value as an Option stop compiling; the crate is bumped to 0.4.0 because of the breaking change."],
+      "acceptable": [
+        "Callers that treat the return value as an Option stop compiling; the crate is bumped to 0.4.0 because of the breaking change."
+      ],
       "keyFacts": [["0.4.0", "breaking", "every caller", "callers", "Option", "Unreadable"]]
     },
     {
@@ -32,7 +34,7 @@
       "kind": "before-after",
       "question": "What does the picking station show for a code it cannot read, before and after the change?",
       "expected": "Before: \"Could not read that code, scan again\". After: the same message with the reason in parentheses, such as \"Could not read that code (the item number must be five digits), scan again\".",
-      "keyFacts": [["reason", "error", "which part", "SkuError", "the item number must be five digits", "("]]
+      "keyFacts": [["the reason", "which part", "SkuError", "in parentheses", "five digits"]]
     },
     {
       "id": "two-codes",
@@ -46,7 +48,7 @@
       "kind": "old-behaviour",
       "question": "How did the CSV import report an invalid SKU before this change?",
       "expected": "It turned parse_sku's None into an anyhow error \"line N: invalid SKU <code>\" with ok_or_else, with no cause underneath. Now the same message is context around the SkuError, which stays as the error source.",
-      "keyFacts": [["ok_or_else", "None", "invalid SKU", "no cause", "no reason"]]
+      "keyFacts": [["ok_or_else", "invalid SKU", "no cause", "no reason", "no underlying"]]
     },
     {
       "id": "empty-code",

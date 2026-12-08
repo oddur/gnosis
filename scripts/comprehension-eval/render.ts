@@ -1,5 +1,6 @@
 import { resolveExcerptFence } from '../../lib/explanation-excerpts';
 import { plainTermText, type SectionTerms } from '../../lib/explanation-terms';
+import { findFences } from '../../lib/markdown-fences';
 import type { DiffHunk, ReviewCheck } from '../../lib/types';
 
 /**
@@ -58,7 +59,6 @@ export function countWords(text: string): number {
   return text.split(/\s+/).filter((token) => /[\p{L}\p{N}]/u.test(token)).length;
 }
 
-const FENCE = /^(\s*)(`{3,}|~{3,})\s*([^\s`]*)/;
 const LIST_ITEM = /^(?:[-*+]|\d+[.)])\s+/;
 
 /** The diff lines of an excerpt, with their +/- marks, in a diff fence headed by the reference. */
@@ -86,20 +86,26 @@ export function markdownBlocks(markdown: string, hunks: readonly DiffHunk[] = []
     current = [];
   };
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  // The app's fence grammar (lib/markdown-fences.ts): a fence closes only on a bare fence of the same character, at
+  // least as long as its opener; one still open runs to the end.
+  const fences = new Map(findFences(lines).map((fence) => [fence.start, fence]));
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    const open = FENCE.exec(line);
-    if (open) {
+    const fence = fences.get(index);
+    if (fence) {
       flush();
-      const body: string[] = [];
-      let end = index + 1;
-      while (end < lines.length && !lines[end].trim().startsWith(open[2])) body.push(lines[end++]);
-      const fence = [line, ...body, ...(end < lines.length ? [lines[end]] : [])].join('\n');
-      index = end;
-      if (open[3] === 'excerpt') {
+      const body = lines.slice(index + 1, fence.end);
+      index = fence.end;
+      if (fence.info === 'excerpt') {
         const block = excerptBlock(body.join('\n'), hunks);
         if (block) blocks.push(block);
-      } else blocks.push(fence.trim());
+      } else
+        blocks.push(
+          lines
+            .slice(fence.start, fence.closed ? fence.end + 1 : fence.end)
+            .join('\n')
+            .trim()
+        );
       continue;
     }
     if (!line.trim()) {
@@ -144,7 +150,11 @@ export function renderExplanation(explanation: EvalExplanation): RenderedExplana
       for (const block of markdownBlocks(prose(section.details, section.terms), section.diffHunks))
         add(place, 'details', block);
     }
-    const checks = section.checks.filter((check) => check.text.trim());
+    // A malformed check (a model's text that is not a string) is skipped, never a crash.
+    const checks = (section.checks as unknown[]).filter(
+      (check): check is ReviewCheck =>
+        !!check && typeof (check as { text?: unknown }).text === 'string' && !!(check as ReviewCheck).text.trim()
+    );
     if (checks.length) {
       add(place, 'title', '### What to check');
       for (const check of checks) add(place, 'checks', checkLine(check));

@@ -24,35 +24,42 @@
       "kind": "where",
       "question": "Where in the code do images that never started get their error?",
       "expected": "In RenderAll's loop: when gctx.Err() is set before g.Go, it fills errs for every remaining image with context.Cause(gctx) and breaks; the same check at the start of the function passed to g.Go covers an image that waited for a free slot.",
-      "keyFacts": [["gctx.Err", "context.Cause", "Cause", "RenderAll"]]
+      "keyFacts": [["gctx.Err", "context.Cause", "RenderAll"]]
     },
     {
       "id": "cancel-midway",
       "kind": "before-after",
       "question": "The request is cancelled after 2 of 10 images have started. What happens to the other 8, before and after the change?",
       "expected": "Before: the loop kept sending every index to the workers, so all 10 were rendered (with a cancelled context). After: no new render starts; the 2 in flight finish, and the other 8 get the context's error (context.Canceled) without rendering.",
-      "keyFacts": [["context.Canceled", "context's error", "ctx's error", "context error", "cancellation error", "Canceled"]]
+      "keyFacts": [
+        ["context.Canceled", "context's error", "ctx's error", "context error", "cancellation error", "Canceled"]
+      ]
     },
     {
       "id": "waited-for-slot",
       "kind": "edge",
       "question": "What happens to an image whose g.Go call had to wait for a free slot while the context was cancelled?",
       "expected": "Its function checks gctx.Err() first, records context.Cause(gctx) as that image's error, and returns without rendering.",
-      "keyFacts": [["context.Cause", "Cause", "context's error", "gctx.Err", "without rendering", "does not render", "skips"]]
+      "keyFacts": [
+        ["context.Cause", "gctx.Err", "context's error", "without rendering", "does not render", "not rendered"]
+      ]
     },
     {
       "id": "old-pool",
       "kind": "old-behaviour",
       "question": "How did the old RenderAll hand out work to its workers?",
       "expected": "It started `workers` goroutines that read image indexes from an unbuffered jobs channel, sent every index into the channel, closed it and waited on a sync.WaitGroup. It never checked the context itself.",
-      "keyFacts": [["channel", "jobs"], ["WaitGroup", "goroutine", "goroutines"]]
+      "keyFacts": [
+        ["channel", "jobs"],
+        ["WaitGroup", "goroutine", "goroutines"]
+      ]
     },
     {
       "id": "returns-early",
       "kind": "edge",
       "question": "Does RenderAll return as soon as the context is cancelled?",
       "expected": "No. It waits (g.Wait) for the renders already in flight to return, then returns the per-image errors.",
-      "keyFacts": [["g.Wait", "Wait", "in flight", "in-flight", "already running", "started renders"]]
+      "keyFacts": [["g.Wait", "in flight", "in-flight", "already running", "started renders", "waits for"]]
     }
   ]
 }

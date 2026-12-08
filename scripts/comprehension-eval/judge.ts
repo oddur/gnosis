@@ -8,6 +8,7 @@ import { isNotStated, type ReaderAnswer } from './reader';
  * not see the explanation or the code: it grades the answer against the expected one.
  *
  * Deterministic rules on top of the judge (`finalVerdict`):
+ * - when the judge failed, every answer of the case is unscored, "not stated" ones too;
  * - an answer of "not stated" (or an empty one) is not-stated, whatever the judge says;
  * - a "correct" whose answer names none of the question's key facts drops to partial;
  * - a match of a wrong-fact pattern is reported beside the verdict, for a person to check; it does not change it.
@@ -135,16 +136,17 @@ export function finalVerdict(
 ): Pick<ScoredAnswer, 'verdict' | 'keyFacts' | 'wrongFacts' | 'override'> {
   const keyFacts = keyFactsFound(answer.answer, question.keyFacts);
   const wrongFacts = wrongFactsFound(answer.answer, question.wrongFacts);
+  // Without the judge the whole case is unscored, "not stated" answers too, so a failed judge never skews the rates.
+  if (!grade) return { keyFacts, wrongFacts };
   if (isNotStated(answer.answer))
     return {
       verdict: 'not-stated',
       keyFacts,
       wrongFacts,
-      ...(grade && grade.verdict !== 'not-stated'
+      ...(grade.verdict !== 'not-stated'
         ? { override: `the reader said "not stated"; the judge said ${grade.verdict}` }
         : {}),
     };
-  if (!grade) return { keyFacts, wrongFacts };
   if (grade.verdict === 'correct' && keyFacts.length && !keyFacts.some(Boolean))
     return { verdict: 'partial', keyFacts, wrongFacts, override: 'judged correct, but names none of the key facts' };
   return { verdict: grade.verdict, keyFacts, wrongFacts };

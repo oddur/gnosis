@@ -31,21 +31,29 @@
       "kind": "before-after",
       "question": "Does the discount an order gets change? And how do the rules learn the current date, before and after?",
       "expected": "No, the discounts are the same. Before, ComputeDiscount called _clock.GetUtcNow() itself. Now OrderService calls _clock.GetUtcNow() and passes the result to For as its `now` argument.",
-      "keyFacts": [["now", "GetUtcNow", "clock", "date"]]
+      "keyFacts": [["GetUtcNow", "now argument", "now parameter", "passes the current time", "_clock"]]
     },
     {
       "id": "stacked-discounts",
       "kind": "edge",
       "question": "A member orders 10 items with the coupon WINTER in December. Which discounts apply, and is there a limit?",
       "expected": "All three: 5% for members, a flat 15 for 10 or more items, and 10% for WINTER in December. The sum is capped at the subtotal (Math.Min(discount, subtotal)), and the total cannot go below 0.",
-      "keyFacts": [["5%", "0.05", "5 percent"], "15", ["10%", "0.10", "10 percent"], ["subtotal", "cap", "capped"]]
+      "keyFacts": [
+        ["0.05", "5 percent", "5% for members", "5% member"],
+        ["flat 15", "15 off", "bulk"],
+        ["10%", "0.10", "10 percent"],
+        ["subtotal", "capped"]
+      ]
     },
     {
       "id": "old-bulk-rule",
       "kind": "old-behaviour",
       "question": "In the old code, what bulk-order discount did an order get, and from how many items?",
       "expected": "A flat 15 off when the order has 10 or more items in total.",
-      "keyFacts": ["10", "15"]
+      "keyFacts": [
+        ["10 or more", "at least 10", "10 items"],
+        ["flat 15", "15 off"]
+      ]
     }
   ]
 }

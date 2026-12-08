@@ -6,6 +6,7 @@ import test from 'node:test';
 import { plannerSystem } from '../lib/agent';
 import { buildIndexedHunks } from '../lib/diff-parse';
 import { resolveDiffHunks } from '../lib/hunk-ownership';
+import type { ReviewCheck } from '../lib/types';
 import { REVIEW_OVERVIEW_DIRECTIVE } from '../lib/review-overview';
 import {
   caseDiff,
@@ -15,9 +16,12 @@ import {
   QUESTION_KINDS,
   REQUIRED_CHANGE_KINDS,
   type ComprehensionQuestion,
+  weakKeyFact,
 } from '../scripts/comprehension-eval/cases';
 import {
   caseCost,
+  estimatedTopics,
+  formatCost,
   DEFAULT_PARALLEL,
   parseComprehensionArgs,
   runCost,
@@ -32,6 +36,7 @@ import {
   wrongFactsFound,
   type ScoredAnswer,
 } from '../scripts/comprehension-eval/judge';
+import { anchoredCheck } from '../scripts/comprehension-eval/pipeline';
 import { computeMetrics, formatReport, median, type GradedRun } from '../scripts/comprehension-eval/metrics';
 import { isNotStated, NOT_STATED, parseReaderAnswers, readerContent } from '../scripts/comprehension-eval/reader';
 import {
@@ -74,6 +79,9 @@ void test('each expected answer names its own key facts and trips none of its wr
         `${item.id}/${question.id}: the expected answer names every key fact (${JSON.stringify(question.keyFacts)})`
       );
       assert.deepEqual(wrongFactsFound(question.expected, question.wrongFacts), [], `${item.id}/${question.id}`);
+      for (const fact of question.keyFacts ?? [])
+        for (const option of Array.isArray(fact) ? fact : [fact])
+          assert.equal(weakKeyFact(option), undefined, `${item.id}/${question.id}: a specific key fact`);
     }
 });
 
@@ -139,6 +147,19 @@ void test('the loader rejects a malformed case with the field it is about', () =
         ),
       /key fact/
     );
+    // Key facts that match almost any answer are refused: too short, or a common word.
+    for (const weak of ['1', '(', 'now', 'Kept', 'unchanged'])
+      assert.throws(
+        () =>
+          loadComprehensionCase(
+            write('weak', {
+              ...good,
+              questions: [{ ...questions[0], keyFacts: [['Math.ceil', weak]] }, ...questions.slice(1)],
+            })
+          ),
+        /matches almost any answer/,
+        weak
+      );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -172,7 +193,9 @@ void test('the deterministic rules: not stated wins, a correct answer without ke
   const grade = (verdict: 'correct' | 'partial' | 'wrong' | 'not-stated') => ({ id: 'q', verdict, reason: '' });
   const answer = (text: string) => ({ id: 'q', answer: text, passages: [] });
   assert.equal(finalVerdict(question, answer('Not stated.'), grade('wrong')).verdict, 'not-stated');
-  assert.equal(finalVerdict(question, answer(''), undefined).verdict, 'not-stated');
+  // Without the judge, "not stated" is unscored too: a failed judge leaves the whole case out of every rate.
+  assert.equal(finalVerdict(question, answer('Not stated.'), undefined).verdict, undefined);
+  assert.equal(finalVerdict(question, answer(''), undefined).verdict, undefined);
   const noFacts = finalVerdict(question, answer('It was smaller.'), grade('correct'));
   assert.equal(noFacts.verdict, 'partial');
   assert.match(noFacts.override ?? '', /none of the key facts/);
@@ -210,10 +233,20 @@ void test('the reader and judge replies parse, and a skipped question reads as n
   );
   assert.equal(grades.get('q')?.verdict, 'correct');
   assert.throws(() => parseJudgeGrades('{"grades":[{"id":"q","verdict":"maybe"}]}', [question]), /did not grade q/);
-  const scored = scoreAnswers(questions, answers, grades);
+  // r has no grade, so it is unscored though the reader said "not stated".
   assert.deepEqual(
-    scored.map((item) => item.verdict),
+    scoreAnswers(questions, answers, grades).map((item) => item.verdict),
+    ['correct', undefined]
+  );
+  const both = new Map([...grades, ['r', { id: 'r', verdict: 'wrong' as const, reason: '' }]]);
+  assert.deepEqual(
+    scoreAnswers(questions, answers, both).map((item) => item.verdict),
     ['correct', 'not-stated']
+  );
+  // The judge failed: every answer is unscored, "not stated" included.
+  assert.deepEqual(
+    scoreAnswers(questions, answers, undefined).map((item) => item.verdict),
+    [undefined, undefined]
   );
 });
 
@@ -278,6 +311,35 @@ void test('markdown blocks keep fences whole, even with blank lines inside', () 
     '## Head',
     'Text',
   ]);
+  // A fence closes only on a bare fence of its character, at least as long as the opener.
+  assert.deepEqual(markdownBlocks('````md\n```ts\na();\n```\n````\n\nAfter'), [
+    '````md\n```ts\na();\n```\n````',
+    'After',
+  ]);
+  assert.deepEqual(markdownBlocks('```ts\na(); ```\n~~~\n```\n\nAfter'), ['```ts\na(); ```\n~~~\n```', 'After']);
+  // One still open runs to the end.
+  assert.deepEqual(markdownBlocks('Intro\n\n```ts\na();\n\nb();'), ['Intro', '```ts\na();\n\nb();']);
+});
+
+void test('a malformed check is skipped, never a crash', () => {
+  const section = explanation.sections[0];
+  const checks = [{ text: 5 }, null, { text: 'Still shown.' }] as unknown as ReviewCheck[];
+  const rendered = renderExplanation({ overview: 'Short.', sections: [{ ...section, checks }] });
+  assert.deepEqual(
+    rendered.passages.filter((passage) => passage.part === 'checks').map((passage) => passage.text),
+    ['- Still shown.']
+  );
+});
+
+void test("a check keeps its anchor only on a line of its section's hunks, as main saves it", () => {
+  const check = (filePath: string, startLine: number) => ({ text: 'Check.', filePath, startLine });
+  // Line 18 is an added line of the hunk; line 2 is outside it; the test file is not the section's.
+  assert.deepEqual(anchoredCheck(check('src/lib/paginate.ts', 18), paginateHunks), check('src/lib/paginate.ts', 18));
+  assert.deepEqual(anchoredCheck(check('src/lib/paginate.ts', 2), paginateHunks), { text: 'Check.' });
+  assert.deepEqual(anchoredCheck(check('tests/paginate.test.ts', 25), paginateHunks), { text: 'Check.' });
+  assert.deepEqual(anchoredCheck({ text: 'Check.', filePath: 'src/lib/paginate.ts' }, paginateHunks), {
+    text: 'Check.',
+  });
 });
 
 void test('the reading cost is the words before the deepest passage cited, and the first screen is the overview’s first words', () => {
@@ -416,10 +478,16 @@ void test('the CLI parses its options and rejects bad ones', () => {
 void test('the cost: planner, writers, text edit, rewrites, overview, reader and judge per case, times the runs', () => {
   assert.deepEqual(
     { ...caseCost(1), typicalInputTokens: 0, typicalOutputTokens: 0 },
-    { min: 6, typical: 7, max: 8, typicalInputTokens: 0, typicalOutputTokens: 0 }
+    { low: 6, typical: 7, high: 8, typicalInputTokens: 0, typicalOutputTokens: 0 }
   );
-  // Five files: three topics typically, four at most.
-  assert.deepEqual([caseCost(5).min, caseCost(5).typical, caseCost(5).max], [6, 9, 14]);
+  // The range follows the estimated topics: one per two files, at most four. No rewrite, one, or one per section
+  // and the overview.
+  assert.deepEqual([estimatedTopics(5), caseCost(5).low, caseCost(5).typical, caseCost(5).high], [3, 8, 9, 12]);
+  assert.deepEqual([estimatedTopics(20), caseCost(20).low, caseCost(20).high], [4, 9, 14]);
+  assert.match(
+    formatCost(caseCost(5), 1, 1, 'claude', 'm'),
+    /About 9 model calls \(typical range 8–12; the typical high is not a maximum\)/
+  );
   const total = runCost([1, 5], 2);
   assert.equal(total.typical, (7 + 9) * 2);
   assert.equal(total.typicalInputTokens, (caseCost(1).typicalInputTokens + caseCost(5).typicalInputTokens) * 2);

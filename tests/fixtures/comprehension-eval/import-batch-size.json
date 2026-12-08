@@ -10,14 +10,17 @@
       "kind": "what",
       "question": "What does this change do?",
       "expected": "It raises MAX_BATCH_ROWS from 40 to 50, so split_batches makes fewer, larger batches. split_batches also returns an empty list at once when there are no rows.",
-      "keyFacts": [["MAX_BATCH_ROWS", "batch size", "batch limit"], "50"]
+      "keyFacts": [
+        ["MAX_BATCH_ROWS", "batch size", "batch limit"],
+        ["to 50", "50 rows", "from 40 to 50"]
+      ]
     },
     {
       "id": "old-limit",
       "kind": "old-behaviour",
       "question": "What was the most rows a batch could hold before this change?",
       "expected": "40 rows.",
-      "keyFacts": ["40"],
+      "keyFacts": [["40 rows", "was 40", "of 40", "from 40", "limit 40", "40 per"]],
       "wrongFacts": ["\\b32\\b"]
     },
     {
@@ -29,7 +32,7 @@
         "The comment above the constant is stale: it says 32 rows, but the limit is 50.",
         "Larger batches mean one failed insert retries up to 50 rows."
       ],
-      "keyFacts": [["comment", "retr", "50"]]
+      "keyFacts": [["comment", "retry", "retries", "retried", "50 rows", "up to 50"]]
     },
     {
       "id": "where-limit",
@@ -43,7 +46,10 @@
       "kind": "before-after",
       "question": "How many batches does an import of 100 rows make, before and after the change?",
       "expected": "Before: 3 batches (40, 40 and 20 rows). After: 2 batches of 50.",
-      "keyFacts": [["3", "three"], ["2", "two"]]
+      "keyFacts": [
+        ["3 batches", "three batches"],
+        ["2 batches", "two batches"]
+      ]
     },
     {
       "id": "empty-rows",
@@ -51,7 +57,7 @@
       "question": "What does split_batches return for an empty list of rows, before and after the change?",
       "expected": "An empty list both times. The new `if not rows: return []` returns early, but the old list comprehension over an empty range also returned [], so the behaviour does not change.",
       "acceptable": ["[] in both versions; the new guard does not change the result."],
-      "keyFacts": [["[]", "empty list", "an empty list", "no batches"]],
+      "keyFacts": [["empty list", "no batches", "return []", "returned []"]],
       "wrongFacts": ["\\[\\[\\]\\]", "\\bcrash", "\\braised?\\b"]
     }
   ]

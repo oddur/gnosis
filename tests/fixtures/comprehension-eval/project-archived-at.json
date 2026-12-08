@@ -18,7 +18,9 @@
       "question": "What can break when this migration runs?",
       "expected": "The up migration drops the archived column, so any code or query that still reads or writes `archived` (an older deploy, a report) fails. The archive times of older projects are only approximate (their updated_at), and the down migration loses the timestamps.",
       "acceptable": ["Dropping the archived column breaks anything that still uses it."],
-      "keyFacts": [["drop", "drops", "dropped", "removes the archived column", "no longer exists"]]
+      "keyFacts": [
+        ["drops the archived column", "dropped", "drop column", "removes the archived column", "no longer exists"]
+      ]
     },
     {
       "id": "where-archive",
@@ -32,7 +34,9 @@
       "kind": "before-after",
       "question": "What happens when a project that is already archived is archived again, before and after the change?",
       "expected": "Before: archived stays true and updated_at moves to now. After: the WHERE archived_at IS NULL condition matches no row, so nothing changes: the first archive time and updated_at are kept.",
-      "keyFacts": [["archived_at IS NULL", "IS NULL", "no row", "nothing changes", "unchanged", "kept", "keeps", "not overwritten"]]
+      "keyFacts": [
+        ["archived_at IS NULL", "IS NULL", "no row", "nothing changes", "not overwritten", "first archive time"]
+      ]
     },
     {
       "id": "backfill",
@@ -46,7 +50,7 @@
       "kind": "old-behaviour",
       "question": "Where did the API's `archived` field get its value before this change?",
       "expected": "Straight from the Project.Archived bool, read from the archived column. Now it is p.Archived(), which reports whether ArchivedAt is set.",
-      "keyFacts": [["Archived", "archived column", "boolean", "bool"]]
+      "keyFacts": [["Project.Archived", "archived column", "bool", "boolean"]]
     },
     {
       "id": "active-project-json",

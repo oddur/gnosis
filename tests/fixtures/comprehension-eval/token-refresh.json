@@ -17,7 +17,9 @@
       "kind": "risk",
       "question": "Why must concurrent 401s share one refresh, and what would happen if they did not?",
       "expected": "The server rotates refresh tokens, so each works only once. A second refresh with the same token would be rejected with a 401 (\"refresh token expired or already used\"), and that request would fail.",
-      "keyFacts": [["once", "single-use", "single use", "rotate", "rotates", "rotation", "already used"]]
+      "keyFacts": [
+        ["single-use", "single use", "only once", "rotate", "rotates", "rotation", "rotated", "already used"]
+      ]
     },
     {
       "id": "where-shared",
@@ -31,14 +33,17 @@
       "kind": "before-after",
       "question": "What happens when the access token expires during a session, before and after the change?",
       "expected": "Before: the request failed with ApiError(401) and the user was logged out. After: ApiClient.get refreshes the tokens once and repeats the request with the new access token.",
-      "keyFacts": [["ApiError", "401", "failed", "fails", "logged out"], ["repeat", "repeats", "retry", "retries", "again", "resend", "resends"]]
+      "keyFacts": [
+        ["ApiError", "401", "logged out"],
+        ["repeats the request", "repeat", "retry", "retries", "resends"]
+      ]
     },
     {
       "id": "second-401",
       "kind": "edge",
       "question": "What happens if the repeated request gets a 401 as well?",
       "expected": "ApiClient.get throws ApiError(401): it refreshes at most once per request and does not retry again.",
-      "keyFacts": [["ApiError", "throws", "throw", "fails", "error"]]
+      "keyFacts": [["ApiError", "no second refresh", "only once", "does not retry"]]
     },
     {
       "id": "expired-refresh",
@@ -52,7 +57,7 @@
       "kind": "old-behaviour",
       "question": "How did ApiClient get the access token it sent, before this change?",
       "expected": "It took one accessToken string in its constructor and sent it as the Bearer header on every request; it could not refresh it.",
-      "keyFacts": [["constructor", "fixed", "one access token", "a single access token", "string"]]
+      "keyFacts": [["constructor", "one access token", "single access token", "accessToken string", "fixed token"]]
     }
   ]
 }

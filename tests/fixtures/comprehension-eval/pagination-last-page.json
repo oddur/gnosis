@@ -3,14 +3,16 @@
   "change": "bugfix",
   "diffPath": "../shape-eval/bugfix-ts-pagination-last-page.diff",
   "title": "Fix the extra empty page when the total is a multiple of the page size",
-  "description": "With 30 items and a page size of 10 the pager showed four pages, the last one empty. `pageCount` added one page whenever the total was not zero. Now it uses `Math.ceil`, an empty list has a single empty first page, and a page size of 0 throws instead of returning Infinity.",
+  "description": "With 30 items and a page size of 10 the pager showed four pages, the last one empty. `pageCount` always added one page, also for an empty list. Now it uses `Math.ceil`, an empty list has a single empty first page, and a page size of 0 throws instead of returning Infinity.",
   "questions": [
     {
       "id": "what-fixed",
       "kind": "what",
       "question": "What bug does this change fix, and how?",
       "expected": "pageCount counted one page too many when the total was a multiple of the page size (30 items at 10 per page gave 4 pages, the last one empty), because it computed Math.floor(total / pageSize) + 1. It now uses Math.ceil(total / pageSize).",
-      "acceptable": ["The pager no longer shows an extra empty last page: pageCount rounds up with Math.ceil instead of flooring and adding one."],
+      "acceptable": [
+        "The pager no longer shows an extra empty last page: pageCount rounds up with Math.ceil instead of flooring and adding one."
+      ],
       "keyFacts": [["Math.ceil", "ceil", "round up", "rounds up", "rounding up"]]
     },
     {
@@ -18,7 +20,7 @@
       "kind": "risk",
       "question": "What can now fail for callers that worked before?",
       "expected": "pageCount throws a RangeError when pageSize is 0 or negative; before, it returned Infinity (or a meaningless count) without failing, so callers that pass a page size of 0 now get an exception.",
-      "keyFacts": [["RangeError", "throws", "throw", "exception"]]
+      "keyFacts": [["RangeError", "exception", "throws an error"]]
     },
     {
       "id": "where-fix",
@@ -32,7 +34,10 @@
       "kind": "before-after",
       "question": "With 30 items and a page size of 10, how many pages are reported before and after the change?",
       "expected": "Before: 4 pages, the last one empty. After: 3 pages, and page 3 reports hasMore false.",
-      "keyFacts": [["4", "four"], ["3", "three"]]
+      "keyFacts": [
+        ["4 pages", "four pages"],
+        ["3 pages", "three pages"]
+      ]
     },
     {
       "id": "empty-list",
@@ -45,8 +50,8 @@
       "id": "old-empty-count",
       "kind": "old-behaviour",
       "question": "What did the old pageCount return for a total of 0 items?",
-      "expected": "1: Math.floor(0 / pageSize) + 1. The old formula always added one page, also for an empty list.",
-      "keyFacts": [["1", "one"]],
+      "expected": "It returned 1: Math.floor(0 / pageSize) + 1. The old formula always added one page, also for an empty list.",
+      "keyFacts": [["returned 1", "returns 1", "one page", "1 page"]],
       "wrongFacts": ["\\breturned (?:0|zero)\\b", "\\bzero pages\\b"]
     }
   ]

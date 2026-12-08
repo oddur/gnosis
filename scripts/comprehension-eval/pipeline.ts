@@ -1,5 +1,6 @@
 import { finalizeReviewOverview, generateSlide, planReview } from '../../lib/agent';
 import { buildPlannerContext, buildTopicContext } from '../../lib/context-builder';
+import { parseDiffLines } from '../../lib/diff-lines';
 import { buildIndexedHunks, formatHunkIndexForPrompt } from '../../lib/diff-parse';
 import type { Effort } from '../../lib/effort';
 import { excerptTally, normalizeSectionExcerpts } from '../../lib/explanation-excerpts';
@@ -11,7 +12,7 @@ import { hunkOwners, ownedHunkIds, resolveDiffHunks, shownElsewhere } from '../.
 import type { ModelId, Provider } from '../../lib/models';
 import { getProvider, type GenerateOptions } from '../../lib/provider';
 import { buildExplanationSource, refineExplanationText } from '../../lib/review-refinement';
-import type { ChangedFile, PlannerOutput, PrMetadata, Slide } from '../../lib/types';
+import type { ChangedFile, DiffHunk, PlannerOutput, PrMetadata, ReviewCheck, Slide } from '../../lib/types';
 import type { EvalExplanation } from './render';
 
 /**
@@ -216,17 +217,29 @@ export async function explainCase(input: PipelineInput): Promise<PipelineResult>
         title: slide.title,
         narrative: slide.narrative,
         ...(slide.details ? { details: slide.details } : {}),
-        // As main saves them: a check's anchor stays only when it points into the section's own files.
-        checks: (Array.isArray(slide.reviewChecks) ? slide.reviewChecks : []).map((check) =>
-          check.filePath &&
-          slide.diffHunks.some((hunk) => hunk.filePath === check.filePath) &&
-          (check.startLine ?? 0) > 0
-            ? check
-            : { text: check.text }
-        ),
+        // The writer's JSON is not checked field by field: a check may be anything.
+        checks: ((Array.isArray(slide.reviewChecks) ? slide.reviewChecks : []) as unknown[])
+          .filter((check): check is ReviewCheck => !!check && typeof check === 'object')
+          .map((check) => anchoredCheck(check, slide.diffHunks)),
         diffHunks: slide.diffHunks,
         ...(written[index].terms ? { terms: written[index].terms } : {}),
       })),
     },
   };
+}
+
+/**
+ * A check as main saves it (src/main.ts, "Sanitize reviewChecks"): its anchor stays only when the file is one of the
+ * section's and the line is in one of that file's hunks (`parseDiffLines`); otherwise it is text only.
+ */
+export function anchoredCheck(check: ReviewCheck, hunks: readonly DiffHunk[]): ReviewCheck {
+  const { filePath, startLine } = check;
+  const anchored =
+    !!filePath &&
+    typeof startLine === 'number' &&
+    startLine > 0 &&
+    hunks
+      .filter((hunk) => hunk.filePath === filePath)
+      .some((hunk) => parseDiffLines(hunk.hunkHeader, hunk.content).some((line) => line.lineNumber === startLine));
+  return anchored ? check : { text: check.text };
 }

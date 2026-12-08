@@ -75,6 +75,22 @@ export interface ComprehensionCase {
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 
+/** Words too common to show that an answer states a fact: a key fact of one of them matches almost any answer. */
+export const STOP_FACTS = new Set(
+  'the and now new old one two three four none null kept keeps unchanged error errors fail fails failed again once empty string default defaults needs both cause wait reason added date table throw throws fixed load'.split(
+    ' '
+  )
+);
+export const MIN_FACT_LENGTH = 3;
+
+/** Why a key fact's alternative is too weak to count, or undefined when it is specific enough. */
+export function weakKeyFact(option: string): string | undefined {
+  const text = option.trim();
+  if (text.length < MIN_FACT_LENGTH) return `"${option}" is shorter than ${MIN_FACT_LENGTH} characters`;
+  if (STOP_FACTS.has(text.toLowerCase())) return `"${option}" is a common word`;
+  return undefined;
+}
+
 function checkFacts(where: string, facts: unknown): void {
   if (facts === undefined) return;
   if (!Array.isArray(facts)) throw new Error(`${where}: "keyFacts" must be a list`);
@@ -82,6 +98,10 @@ function checkFacts(where: string, facts: unknown): void {
     const options: unknown[] = Array.isArray(fact) ? fact : [fact];
     if (!options.length || !options.every((option) => typeof option === 'string' && option.trim()))
       throw new Error(`${where}: a key fact is a non-empty string or a list of them`);
+    for (const option of options as string[]) {
+      const weak = weakKeyFact(option);
+      if (weak) throw new Error(`${where}: a key fact matches almost any answer: ${weak}`);
+    }
   }
 }
 
