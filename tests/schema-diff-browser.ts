@@ -78,7 +78,7 @@ void app.whenReady().then(async () => {
     // the 1440×900 asked for, so a file further down may not be in the page yet. Open each migration from the file tree,
     // as a reviewer would, so it is rendered on any window. The tree lives in a shadow root.
     await js(
-      'window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll(\'*\')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))]'
+      'window.deepAll=(selector,root=document)=>[...root.querySelectorAll(selector),...[...root.querySelectorAll(\'*\')].filter(e=>e.shadowRoot).flatMap(e=>window.deepAll(selector,e.shadowRoot))];0'
     );
     const openFile = async (p: string) => {
       const name = JSON.stringify(p.split('/').pop() ?? p);
