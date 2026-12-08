@@ -56,7 +56,7 @@ export function ResearchSettings({
         label="Research before writing"
         description={
           parallel
-            ? `${on ? 'Automatic' : 'Off'}. Automatic looks up what the diff cannot show (callers, reachability, the earlier behaviour) in a read-only copy of the PR’s code before writing, and every fact found this way cites lines Gnosis checks. PRs under 40 changed lines and docs, config or test changes skip it; a PR under 400 lines makes one extra model call, a larger one up to one per section. Regenerating at the same commit reuses the previous run’s answers.`
+            ? `${on ? 'Automatic' : 'Off'}. Automatic looks up what the diff cannot show (callers, reachability, the earlier behaviour) in a read-only copy of the PR’s code before writing, and every fact found this way cites lines Gnosis checks. PRs under 40 changed lines and docs, config or test changes skip it; a PR under 400 lines in up to 3 sections makes one extra model call, a larger one up to one per section. Regenerating at the same commit reuses the previous run’s answers.`
             : 'Research needs “Write sections in parallel”. Turn that on to use it; until then explanations are written without research.'
         }
       >

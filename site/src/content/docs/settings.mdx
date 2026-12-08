@@ -53,7 +53,7 @@ A repository setting that you do not change uses the global default.
 - <Setting name="Web search and context (Claude only)" section="Review" /> lets Claude search the web and read GitHub context while it writes. This is more thorough, but slower.
 - <Setting name="Write sections in parallel" section="Review" /> writes several explanation sections at the same time. Large explanations are faster, but use more AI requests at once.
 - <Setting name="Research before writing" section="Review" /> is on (Automatic) by default. Before the writers start, Gnosis looks up what the diff cannot show, such as the callers of changed code, whether a path is reachable, and the old behaviour, in a read-only copy of the PR's code. Every fact found this way cites lines that Gnosis checks. The cost depends on the PR:
-  - A small change (fewer than 40 changed lines in at most 2 sections), or a change to only docs, config or tests, is not researched.
+  - A small change (fewer than 40 changed lines), or a change to only docs, config or tests, is not researched.
   - A PR with fewer than 400 changed lines in at most 3 sections gets one extra AI request, with about 6 lookups.
   - A larger PR gets up to one extra AI request per section.
 

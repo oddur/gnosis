@@ -216,10 +216,14 @@ function jsonValue(output: unknown): unknown {
 
 /**
  * The researcher's findings, strictly: `{"findings": [...]}` and nothing else counts. Unknown fields are dropped. A
- * malformed finding, a duplicate id, or one past the cap is rejected and counted. Throws `ResearchOutputError` when the
- * answer as a whole is malformed.
+ * malformed finding or a duplicate id is rejected and counted in `rejected`; a well-formed one past `cap` is left out
+ * and counted in `capped`. Throws `ResearchOutputError` when the answer as a whole is malformed.
  */
-export function parseFindings(output: unknown, topicId: string): { findings: Finding[]; rejected: number } {
+export function parseFindings(
+  output: unknown,
+  topicId: string,
+  cap = MAX_FINDINGS_PER_TOPIC
+): { findings: Finding[]; rejected: number; capped: number } {
   const value = jsonValue(output);
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new ResearchOutputError('The research answer is not a JSON object');
@@ -228,16 +232,18 @@ export function parseFindings(output: unknown, topicId: string): { findings: Fin
   const findings: Finding[] = [];
   const ids = new Set<string>();
   let rejected = 0;
+  let capped = 0;
   for (const item of list) {
     const finding = parseFinding(item, topicId);
-    if (!finding || ids.has(finding.id) || findings.length >= MAX_FINDINGS_PER_TOPIC) {
+    if (!finding || ids.has(finding.id)) {
       rejected++;
       continue;
     }
     ids.add(finding.id);
-    findings.push(finding);
+    if (findings.length >= cap) capped++;
+    else findings.push(finding);
   }
-  return { findings, rejected };
+  return { findings, rejected, capped };
 }
 
 // ── The citation check ──────────────────────────────────────────────────────

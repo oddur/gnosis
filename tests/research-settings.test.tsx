@@ -72,7 +72,7 @@ void test('the research row switches between Automatic and Off', async () => {
   assert.match(document.body.textContent, /^Research before writingOff\./);
   // The cost rule: under 40 lines skips, under 400 makes one call; reuse is the previous run at the same commit.
   assert.match(document.body.textContent, /under 40 changed lines/);
-  assert.match(document.body.textContent, /under 400 lines makes one extra model call/);
+  assert.match(document.body.textContent, /under 400 lines in up to 3 sections makes one extra model call/);
   assert.match(document.body.textContent, /same commit/);
   await run(() => toggle()?.click());
   assert.deepEqual(changes, ['automatic']);

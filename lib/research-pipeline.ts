@@ -21,6 +21,7 @@ import {
   type ResearchModel,
   type ResearchTopic,
   type RunResearch,
+  MAX_FINDINGS_PER_TOPIC,
 } from './research-findings';
 import { researcherMessage, researcherMessageAll, researcherSystem } from './research-prompt';
 
@@ -66,9 +67,8 @@ export function researchBudget(topics: number): number {
   return topics <= 1 ? 10 : topics <= 5 ? 15 : 25;
 }
 
-/** Under this many changed lines, in at most `TINY_CHANGE_TOPICS` topics, a PR skips research. */
+/** Under this many changed lines, a PR skips research (and its planner is not asked for open questions). */
 export const TINY_CHANGE_LINES = 40;
-export const TINY_CHANGE_TOPICS = 2;
 /** Under this many changed lines, in at most `SMALL_CHANGE_TOPICS` topics, one call researches every topic. */
 export const SMALL_CHANGE_LINES = 400;
 export const SMALL_CHANGE_TOPICS = 3;
@@ -94,7 +94,8 @@ export const onlyDocsConfigOrTests = (paths: readonly string[]) =>
  * How much research a PR gets, by one cheap deterministic rule, checked in this order:
  * 1. only docs, config or tests changed: skip;
  * 2. the plan has no open questions: skip;
- * 3. fewer than 40 changed lines in at most 2 topics: skip (tiny);
+ * 3. fewer than 40 changed lines: skip (tiny, "the change is small"). Lines only, so the planner can be told before
+ *    planning (src/main.ts asks it for no open questions then);
  * 4. fewer than 400 changed lines in at most 3 topics: one call for every topic, 6 lookups (small);
  * 5. otherwise one call per topic, with `researchBudget` lookups each (medium and large).
  * Without the change's size (`change` undefined), every plan is researched per topic.
@@ -102,8 +103,7 @@ export const onlyDocsConfigOrTests = (paths: readonly string[]) =>
 export function researchTier(change: ResearchChange | undefined, topics: number, questions: number): ResearchTier {
   if (change && onlyDocsConfigOrTests(change.paths)) return { kind: 'skip', reason: 'docs-only' };
   if (!questions) return { kind: 'skip', reason: 'no-questions' };
-  if (change && change.lines < TINY_CHANGE_LINES && topics <= TINY_CHANGE_TOPICS)
-    return { kind: 'skip', reason: 'tiny' };
+  if (change && change.lines < TINY_CHANGE_LINES) return { kind: 'skip', reason: 'tiny' };
   if (change && change.lines < SMALL_CHANGE_LINES && topics <= SMALL_CHANGE_TOPICS)
     return { kind: 'combined', lookups: SMALL_CHANGE_LOOKUPS };
   return { kind: 'per-topic', lookups: researchBudget(topics) };
@@ -166,8 +166,7 @@ const SKIPPED_NOTE: Record<NonNullable<ResearchSummary['skipped']>, string> = {
 };
 
 export function researchActivityNote(summary: ResearchSummary, running = false): string {
-  if (!running && summary.skipped && (summary.skipped !== 'timeout' || !summary.topics))
-    return SKIPPED_NOTE[summary.skipped];
+  if (!running && summary.skipped && !summary.topics) return SKIPPED_NOTE[summary.skipped];
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const reused = summary.reused ?? 0;
   const fresh = (running ? summary.planned : summary.topics) - reused;
@@ -179,6 +178,7 @@ export function researchActivityNote(summary: ResearchSummary, running = false):
     !reused && plural(summary.lookups, 'lookup'),
     !running && plural(summary.kept, 'finding'),
     !running && summary.dropped > 0 && `${summary.dropped} dropped`,
+    !running && summary.failed && `${summary.failed} failed`,
     summary.skipped === 'timeout' && 'stopped at 2 min',
   ]
     .filter(Boolean)
@@ -187,8 +187,7 @@ export function researchActivityNote(summary: ResearchSummary, running = false):
 
 /** One researcher call's topics and the questions it asks for each. */
 interface ResearchJob {
-  /** `positions`: each question's index among its topic's open questions (the cache keeps it). */
-  topics: { topic: ResearchTopicInput; questions: string[]; positions: number[] }[];
+  topics: { topic: ResearchTopicInput; questions: string[] }[];
 }
 
 /** Runs research for the planned topics and checks what it returns. Throws only when `signal` cancels. */
@@ -253,8 +252,8 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
           narrativeBrief: 'Every topic of this pull request, each with its own open questions.',
           files: [...new Set(job.topics.flatMap(({ topic: t }) => t.files))],
         };
-    const asked = job.topics.flatMap(({ topic: t, questions, positions }) =>
-      questions.map((question, index) => ({ topicId: t.id, files: t.files, question, position: positions[index] }))
+    const asked = job.topics.flatMap(({ topic: t, questions }) =>
+      questions.map((question) => ({ topicId: t.id, files: t.files, question }))
     );
     const questions = asked.map((item) => item.question);
     const raw = await deps.runResearch(topic, questions, {
@@ -270,31 +269,39 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     calls++;
     lookups += Number.isSafeInteger(raw.lookups) && raw.lookups > 0 ? raw.lookups : 0;
     callers.push(...noteCallers(raw.callersChecked));
-    const parsed = parseFindings(raw.output, topic.id);
+    // The cap is per real topic, applied below: a combined call may return up to the cap for each of its topics.
+    const parsed = parseFindings(raw.output, topic.id, Infinity);
     // Each finding goes to the topic of the question it answers; without one, to the first topic whose files it
-    // cites, else the first topic.
-    for (const finding of parsed.findings) {
+    // cites, else the first topic. Past the cap for its topic, it is left out.
+    const perTopic = new Map<string, number>();
+    let capped = parsed.capped;
+    const kept = parsed.findings.filter((finding) => {
       const byQuestion = finding.question !== undefined ? asked[finding.question - 1]?.topicId : undefined;
       const byFile = job.topics.find(({ topic: t }) =>
         finding.citations.some((citation) => t.files.includes(citation.path))
       )?.topic.id;
       finding.topicId = byQuestion ?? byFile ?? job.topics[0].topic.id;
-    }
-    const checked = await checkFindings(parsed.findings, { readAtRev: deps.readAtRev, pr: request.pr, revs: raw.revs });
+      const count = (perTopic.get(finding.topicId) ?? 0) + 1;
+      perTopic.set(finding.topicId, count);
+      if (count <= MAX_FINDINGS_PER_TOPIC) return true;
+      capped++;
+      return false;
+    });
+    const checked = await checkFindings(kept, { readAtRev: deps.readAtRev, pr: request.pr, revs: raw.revs });
     if (stopped()) return;
-    dropped += checked.counts.dropped + parsed.rejected;
+    dropped += checked.counts.dropped + parsed.rejected + capped;
     downgraded += checked.counts.downgraded;
     for (const { topic: t } of job.topics) {
       const findings = checked.findings.filter((finding) => finding.topicId === t.id);
       const ids = new Set(findings.map((finding) => finding.id));
       results.set(t.id, { findings, sources: checked.sources.filter((source) => ids.has(source.id)) });
     }
-    // A question with a finding the parser rejected or the check dropped is not cached as answered. A rejected finding
-    // names no question we can trust, so then none of the call's questions are.
+    // A question with a finding the check dropped is not cached as answered. A malformed finding or a duplicate id
+    // names no question we can trust, so then none of the call's questions are. A finding past the cap does not.
     const unsure = new Set<number>(parsed.rejected ? asked.map((_, index) => index + 1) : []);
     for (const verdict of checked.verdicts) {
       if (verdict.outcome !== 'dropped') continue;
-      const finding = parsed.findings.find((item) => item.id === verdict.id);
+      const finding = kept.find((item) => item.id === verdict.id);
       if (finding?.question !== undefined && asked[finding.question - 1]?.topicId === finding.topicId)
         unsure.add(finding.question);
       else
@@ -311,6 +318,7 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     progress();
   };
 
+  let jobs: ResearchJob[] = [];
   const work = async () => {
     // The cache first: only questions it cannot answer go to the model.
     if (cacheContext) {
@@ -328,13 +336,12 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
     }
     const open = topics.flatMap((topic) => {
       const answered = reused.get(topic.id)?.answered ?? new Set<number>();
-      const positions = (topic.openQuestions ?? []).flatMap((_, index) => (answered.has(index) ? [] : [index]));
-      const questions = positions.map((index) => (topic.openQuestions ?? [])[index]);
+      const questions = (topic.openQuestions ?? []).filter((_, index) => !answered.has(index));
       if (!questions.length) answeredWhole.add(topic.id);
-      return questions.length ? [{ topic, questions, positions }] : [];
+      return questions.length ? [{ topic, questions }] : [];
     });
     if (answeredWhole.size) progress();
-    const jobs: ResearchJob[] =
+    jobs =
       tier.kind === 'combined' ? (open.length ? [{ topics: open }] : []) : open.map((item) => ({ topics: [item] }));
     let next = 0;
     const worker = async () => {
@@ -389,7 +396,10 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   const outcome = emptyOutcome({ ...base, topics: done.length, lookups, dropped, downgraded });
   if (answeredWhole.size) outcome.summary.reused = done.filter(({ topic }) => answeredWhole.has(topic.id)).length;
   if (calls) outcome.summary.calls = calls;
-  const timedOut = done.length < topics.length && unavailable + failed + done.length < topics.length;
+  // Topics whose call never finished: the limit stopped them. A topic partly answered from the cache still counts.
+  const asked = jobs.reduce((sum, job) => sum + job.topics.length, 0);
+  const timedOut = asked - results.size - unavailable - failed > 0;
+  if (unavailable + failed) outcome.summary.failed = unavailable + failed;
   done.forEach(({ topic }, index) => {
     const { findings, sources } = numbered[index];
     outcome.summary.kept += findings.length;
@@ -407,7 +417,9 @@ export async function runTopicResearch(request: ResearchRequest): Promise<Resear
   const named = noteCallers(callers);
   if (named.length) outcome.summary.callers = named;
   if (timedOut) outcome.summary.skipped = 'timeout';
-  else if (!done.length) outcome.summary.skipped = unavailable && !failed ? 'unavailable' : 'failed';
+  // Every fresh call failed: the note says so, even when the cache answered part of a topic.
+  else if (!done.length || (asked > 0 && !results.size))
+    outcome.summary.skipped = unavailable && !failed ? 'unavailable' : 'failed';
   return finish(outcome);
 }
 

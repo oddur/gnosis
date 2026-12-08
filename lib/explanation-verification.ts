@@ -30,6 +30,8 @@ export interface ResearchSummary {
   reused?: number;
   /** Researcher calls made. */
   calls?: number;
+  /** Topics whose research call failed or was unavailable, partly answered ones included. */
+  failed?: number;
   /**
    * Why research did not run, or stopped early. `tiny` and `docs-only` are the PR-size rule
    * (lib/research-pipeline.ts `researchTier`); `single-pass` means the setting is on but sections are not written in
@@ -114,7 +116,7 @@ const SKIPPED: Record<NonNullable<ResearchSummary['skipped']>, string> = {
 
 /** "Researched N topics with M lookups; K findings kept, D dropped; callers checked for …". */
 export function researchText(r: ResearchSummary): string {
-  if (r.skipped && (r.skipped !== 'timeout' || !r.topics)) return SKIPPED[r.skipped];
+  if (r.skipped && !r.topics) return SKIPPED[r.skipped];
   const topics = r.planned > r.topics ? `${r.topics} of ${plural(r.planned, 'topic')}` : plural(r.topics, 'topic');
   const reused = r.reused ?? 0;
   const parts = [
@@ -126,6 +128,10 @@ export function researchText(r: ResearchSummary): string {
     `${plural(r.kept, 'finding')} kept, ${r.dropped} dropped${r.downgraded ? `, ${r.downgraded} uncited ${r.downgraded === 1 ? 'fact' : 'facts'} left as open points` : ''}`,
   ];
   if (r.callers?.length) parts.push(`callers checked for ${r.callers.join(', ')}`);
+  if (r.failed)
+    parts.push(
+      `research ${r.skipped === 'unavailable' ? 'was unavailable' : 'failed'} for ${plural(r.failed, 'topic')}`
+    );
   if (r.skipped === 'timeout') parts.push('stopped at the 2-minute limit');
   return parts.join('; ');
 }
@@ -219,6 +225,7 @@ function readResearch(value: unknown): ResearchSummary | undefined {
     ...(callers.length ? { callers } : {}),
     ...(count(r.reused) ? { reused: count(r.reused) } : {}),
     ...(count(r.calls) ? { calls: count(r.calls) } : {}),
+    ...(count(r.failed) ? { failed: count(r.failed) } : {}),
     ...(typeof r.skipped === 'string' && SKIP_REASONS.has(r.skipped) ? { skipped: r.skipped } : {}),
   };
 }

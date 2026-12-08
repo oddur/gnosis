@@ -3,12 +3,19 @@ import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { researchText, verificationNote } from '../lib/explanation-verification';
 import { emptyGroundingStats } from '../lib/explanation-grounding-pass';
-import { createFindingsCache, normalizeQuestion, type CacheRecord, type FindingsStorage } from '../lib/research-cache';
+import {
+  cachedAnswers,
+  createFindingsCache,
+  normalizeQuestion,
+  type CacheRecord,
+  type FindingsStorage,
+} from '../lib/research-cache';
 import type { BlobIds, RawFindings, ReadAtRev, RunResearch } from '../lib/research-findings';
 import {
   researchActivityNote,
   researchMode,
   researchTier,
+  RESEARCH_TIMEOUT_MS,
   runTopicResearch,
   SMALL_CHANGE_LOOKUPS,
   type ResearchChange,
@@ -119,6 +126,8 @@ void test('the tier follows the PR’s size, what it changes, and its open quest
   const code = ['src/cache.ts'];
   assert.deepEqual(researchTier({ lines: 12, paths: code }, 1, 1), { kind: 'skip', reason: 'tiny' });
   assert.deepEqual(researchTier({ lines: 39, paths: code }, 2, 2), { kind: 'skip', reason: 'tiny' });
+  // Lines only, so the planner can be told before it plans: many topics do not lift a tiny change.
+  assert.deepEqual(researchTier({ lines: 39, paths: code }, 6, 6), { kind: 'skip', reason: 'tiny' });
   // Only docs, config or tests: skipped at any size.
   assert.deepEqual(researchTier({ lines: 3000, paths: ['README.md', 'tsconfig.json', 'tests/cache.test.ts'] }, 6, 4), {
     kind: 'skip',
@@ -128,7 +137,6 @@ void test('the tier follows the PR’s size, what it changes, and its open quest
   // Small: one call for every topic.
   assert.deepEqual(researchTier({ lines: 40, paths: code }, 1, 1), { kind: 'combined', lookups: SMALL_CHANGE_LOOKUPS });
   assert.deepEqual(researchTier({ lines: 399, paths: code }, 3, 3), { kind: 'combined', lookups: 6 });
-  assert.deepEqual(researchTier({ lines: 30, paths: code }, 3, 3), { kind: 'combined', lookups: 6 });
   // Medium and large: per topic, with today's budgets.
   assert.deepEqual(researchTier({ lines: 400, paths: code }, 3, 3), { kind: 'per-topic', lookups: 15 });
   assert.deepEqual(researchTier({ lines: 100, paths: code }, 4, 2), { kind: 'per-topic', lookups: 15 });
@@ -391,19 +399,38 @@ void test('a question with a finding the parser rejected or the check dropped is
   assert.equal(calls, 2);
 });
 
-void test('reworded questions reuse only what a surviving finding at the same position answers', async () => {
-  const stub = researcher((questions, rev) =>
-    questions.length === 2 ? [fact(rev, 1)] : questions.map((_, i) => fact(rev, i + 1))
-  );
+void test('a reordered or reworded plan reuses only exact matches of question and section', async () => {
+  const stub = researcher();
   const cache = createFindingsCache(memoryStorage());
   const topics = [topic('slide-1', ['Who reads ttlMs?', 'What did the old TTL do?'])];
   await runTopicResearch({ topics, pr: pr(A, B), deps: deps(stub, cache), change: LARGE });
-  // Regenerated with other words: position 0 had a finding, position 1 found nothing, so only it goes to the model.
-  const reworded = [topic('slide-1', ['Which code reads ttlMs?', 'How did the TTL work before?'])];
-  const outcome = await runTopicResearch({ topics: reworded, pr: pr(A, B), deps: deps(stub, cache), change: LARGE });
+  // Reordered, with one question reworded: the same question is reused, the reworded one is researched.
+  const reordered = [topic('slide-1', ['How did the TTL work before?', 'Who reads ttlMs?'])];
+  const outcome = await runTopicResearch({ topics: reordered, pr: pr(A, B), deps: deps(stub, cache), change: LARGE });
   assert.equal(stub.calls.length, 2);
   assert.deepEqual(stub.calls[1].questions, ['How did the TTL work before?']);
-  assert.equal(outcome.findings.get('slide-1')?.length, 2);
+  assert.match(outcome.findings.get('slide-1')?.[0].claim ?? '', /^Answer 1:/);
+});
+
+void test('two sections with the same files never share answers', async () => {
+  const stub = researcher();
+  const cache = createFindingsCache(memoryStorage());
+  await runTopicResearch({
+    topics: [topic('slide-1', ['Who reads ttlMs?'])],
+    pr: pr(A, B),
+    deps: deps(stub, cache),
+    change: LARGE,
+  });
+  // Another section, same files, same question, same commits: researched on its own.
+  const other = await runTopicResearch({
+    topics: [topic('slide-1', ['Who reads ttlMs?']), topic('slide-2', ['Who reads ttlMs?'])],
+    pr: pr(A, B),
+    deps: deps(stub, cache),
+    change: LARGE,
+  });
+  assert.equal(stub.calls.length, 2);
+  assert.equal(stub.calls[1].topic, 'slide-2');
+  assert.equal(other.summary.reused, 1);
 });
 
 void test('a topic keeps its reused findings when the call for its other questions fails', async () => {
@@ -423,8 +450,106 @@ void test('a topic keeps its reused findings when the call for its other questio
     change: LARGE,
   });
   assert.equal(outcome.summary.topics, 1);
-  assert.equal(outcome.summary.skipped, undefined);
   assert.equal(outcome.findings.get('slide-1')?.length, 1);
+  // The failure is still reported: every fresh call failed.
+  assert.equal(outcome.summary.skipped, 'failed');
+  assert.equal(outcome.summary.failed, 1);
+  assert.match(researchActivityNote(outcome.summary), /1 failed/);
+  assert.match(researchText(outcome.summary), /research failed for 1 topic/);
+});
+
+void test('a partly cached topic whose call times out reports the timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stub = researcher();
+  const cache = createFindingsCache(memoryStorage());
+  await runTopicResearch({
+    topics: [topic('slide-1', ['Who reads ttlMs?'])],
+    pr: pr(A, B),
+    deps: deps(stub, cache),
+    change: LARGE,
+  });
+  let started = () => {};
+  const calling = new Promise<void>((resolve) => (started = resolve));
+  const hanging: RunResearch = () => {
+    started();
+    return new Promise(() => {});
+  };
+  const running = runTopicResearch({
+    topics: [topic('slide-1', ['Who reads ttlMs?', 'What did the old TTL do?'])],
+    pr: pr(A, B),
+    deps: { runResearch: hanging, readAtRev, blobIds, cache },
+    change: LARGE,
+  });
+  await calling;
+  t.mock.timers.tick(RESEARCH_TIMEOUT_MS);
+  const outcome = await running;
+  assert.equal(outcome.summary.skipped, 'timeout');
+  assert.equal(outcome.findings.get('slide-1')?.length, 1);
+  assert.match(researchActivityNote(outcome.summary), /stopped at 2 min/);
+});
+
+void test('a finding past the cap does not make a call untrusted; the cap is per topic in a combined call', async () => {
+  const cache = createFindingsCache(memoryStorage());
+  const many = (rev: string, question: number, from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...fact(rev, question, 1 + (i % 3)),
+      id: `F${from + i}`,
+      claim: `Q${question} fact ${i}.`,
+    }));
+  const runResearch: RunResearch = (_t, _q, options) =>
+    Promise.resolve({
+      output: JSON.stringify({
+        findings: [...many(options.pr.headSha, 1, 1, 13), ...many(options.pr.headSha, 2, 20, 12)],
+      }),
+      lookups: 6,
+    });
+  const outcome = await runTopicResearch({
+    topics: [topic('slide-1', ['Who reads ttlMs?']), topic('slide-2', ['Is warmPrices reachable?'])],
+    pr: pr(A, B),
+    deps: { runResearch, readAtRev, blobIds, cache },
+    change: { lines: 120, paths: ['src/cache.ts'] },
+  });
+  // 12 per topic: slide-1 loses its 13th, slide-2 keeps all 12.
+  assert.equal(outcome.findings.get('slide-1')?.length, 12);
+  assert.equal(outcome.findings.get('slide-2')?.length, 12);
+  assert.equal(outcome.summary.dropped, 1);
+  // Both questions are cached as answered.
+  assert.equal((await cache.stats()).records, 2);
+});
+
+void test('stale cached findings are counted once each', async () => {
+  const cache = createFindingsCache(memoryStorage());
+  const shared = {
+    claim: 'The TTL is set on line 2.',
+    kind: 'fact' as const,
+    checked: 'read',
+    citations: [
+      {
+        repo: REPO,
+        path: 'src/cache.ts',
+        rev: B,
+        startLine: 2,
+        endLine: 2,
+        side: 'head' as const,
+        blob: 'f'.repeat(40),
+      },
+    ],
+  };
+  const record = (question: string): CacheRecord => ({
+    repo: REPO,
+    base: A,
+    head: B,
+    question: normalizeQuestion(question),
+    topic: 'slide-1',
+    files: ['src/cache.ts'],
+    findings: [shared],
+  });
+  await cache.put([record('One?'), record('Two?')]);
+  const answers = await cachedAnswers({ cache, blobIds, readAtRev, pr: pr(A, B) }, [
+    { id: 'slide-1', files: ['src/cache.ts'], questions: ['One?', 'Two?'] },
+  ]);
+  assert.equal(answers.get('slide-1')?.stale, 1);
+  assert.equal(answers.get('slide-1')?.answered.size, 0);
 });
 
 void test('without blob ids or a cache, nothing is reused', async () => {
@@ -449,11 +574,13 @@ void test('the cache persists, is least-recently-used past its cap, and clears',
     head: B,
     question: normalizeQuestion(question),
     files: ['src/cache.ts'],
-    position: 0,
+    topic: 'slide-1',
     findings: [],
   });
   const at = async (c: typeof cache, question: string) =>
-    (await c.forTopic('ACME/shop', A, B, ['src/cache.ts'])).filter((r) => r.question === normalizeQuestion(question));
+    (await c.forTopic('ACME/shop', A, B, 'slide-1', ['src/cache.ts'])).filter(
+      (r) => r.question === normalizeQuestion(question)
+    );
   const cache = createFindingsCache(storage, { maxRecords: 2 });
   await cache.put([record('One?'), record('Two?')]);
   await cache.used([record('One?')]);
