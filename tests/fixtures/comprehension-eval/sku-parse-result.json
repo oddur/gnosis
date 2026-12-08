@@ -54,8 +54,17 @@
       "id": "empty-code",
       "kind": "edge",
       "question": "What does parse_sku return for an empty string?",
-      "expected": "Err(SkuError::Family): the missing family becomes an empty string (unwrap_or_default), which fails the three-uppercase-letters check.",
-      "keyFacts": ["Family"]
+      "expected": "Err(SkuError::Family). Splitting an empty string on '-' still yields one empty part, so the family is \"\" (unwrap_or_default never falls back), and an empty family fails the three-uppercase-letters length check.",
+      "acceptable": [
+        "Err(SkuError::Family), because the family is empty and is not three uppercase letters long.",
+        "Err(SkuError::Family): the empty family fails the length check."
+      ],
+      "keyFacts": ["Family"],
+      "wrongFacts": [
+        "unwrap_or_default[^.]*(?:takes|uses|falls back to|returns) the default",
+        "\\bSkuError::Item\\b",
+        "\\bSkuError::Trailing\\b"
+      ]
     }
   ],
   "research": {

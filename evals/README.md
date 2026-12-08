@@ -120,7 +120,7 @@ A question has a short `expected` answer, optional `acceptable` variants, and `k
 In a field, `{{BASELINE}}` stands for today's text. The eval applies all fields in one pass where the model calls go out, so text that one field puts in is never replaced by another. The report says when a field was applied to no call. The variants:
 - `answer-first`: today's overview, then answer first. It scored 84% accuracy and 0% misled against the baseline's 85% and 1% (2 runs each), but its "what" accuracy fell from 100% to 87%.
 - `answer-first-v2`: today's purpose sentence and paragraph first, with an opening sentence that says what changed. Then three one-sentence lines, **What changed**, **What can break** and **Look first**, each ending with its section.
-- `old-behaviour-rule`: a writer directive. When a section changes behaviour, it states in one sentence what the old code did, before what changed, and cites the removed lines or a finding. Both modes scored about 61% on old-behaviour questions.
+- `old-behaviour-rule`: a writer directive. When a section changes behaviour, it states in one sentence what the old code did, before what changed, and cites the removed lines or a finding. It won the first baseline (below), and the rule is now in the app's writer directive.
 
 ```
 npm run eval:comprehension -- --yes --runs 2
@@ -161,7 +161,27 @@ Each case run writes `.impeccable/comprehension-eval/<timestamp>/<case>[.runN].j
 - judge: 1 call, and 1 retry only for questions its reply left ungraded;
 - with `--research`, researchers: 1 call per topic with open questions (0 to T), each with up to 10 tool uses. Each turn resends the conversation, so a call is about 50–100k input tokens.
 
-The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. With `--research`, one run is about 88 calls (typical range 62–105), about 1.8M input and 150k output tokens. Most of the input is the researchers' turns. `--runs 2` doubles these figures. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules and lenient judge reading, the metrics, the reading cost, the variant fields, each case's research repository (built with Git and compared with the case's base and head), and the CLI's options. No baseline is committed yet.
+The estimate assumes one topic per two changed files (1–4). Its typical range runs from no grounding rewrite to a rewrite for every section and the overview. The top of that range is the typical high, not a maximum: a planner that makes more topics, or a retry, costs more. For the nine cases, one run is about 71 calls (typical range 62–88), about 540k input and 100k output tokens. With `--research`, one run is about 88 calls (typical range 62–105), about 1.8M input and 150k output tokens. Most of the input is the researchers' turns. `--runs 2` doubles these figures. These are rough figures; the run prints the real call count at the end. The unit tests (`tests/comprehension-eval.test.ts`) make no model call. They check that the cases validate, the scorer's deterministic rules and lenient judge reading, the metrics, the reading cost, the variant fields, each case's research repository (built with Git and compared with the case's base and head), and the CLI's options.
+
+### First baseline, 2026-12-08
+
+Two runs of each configuration over the nine cases, model `claude-opus-5-5`, with the same reader and judge. The cells left as — were not reported for that run.
+
+| Configuration | Accuracy | Misled | Not stated | Old-behaviour accuracy | "What" accuracy | First screen |
+|---|---|---|---|---|---|---|
+| Baseline | 85% | 1% | 7% | 61% | 100% | 10% |
+| `--research` | 85% | — | — | 61% | — | — |
+| `--variant answer-first-v2` | no gain | — | — | — | 88% | — |
+| `--variant old-behaviour-rule` | **91%** | — | **3%** | **81%** | — | — |
+
+An earlier pair of runs of `answer-first` (v1) gave 84% accuracy, 0% misled, 87% "what" accuracy and 12% first screen.
+
+What it showed:
+- **Old behaviour was the gap.** Baseline explanations answered only 61% of the old-behaviour questions. The old-behaviour rule raised that to 81%, and accuracy overall to 91%. It also halved the not-stated rate. Its explanations were the same length as the baseline's.
+- **Research did not help these cases.** The old code each question asks about is already in the diff, so the findings added nothing a reader needed.
+- **Neither answer-first overview gained.** Both lowered "what" accuracy (87% and 88%, against 100%).
+
+The `empty-code` question of `sku-parse-result` had a wrong expected answer in these runs. It said that `unwrap_or_default` falls back to the default. In fact, splitting an empty string yields one empty part, so the family is empty and fails the length check. The expected answer is fixed. The result is the same, Err(SkuError::Family), so the numbers above stand within about one answer.
 
 ## Explanation diagrams, 2026-12-07
 

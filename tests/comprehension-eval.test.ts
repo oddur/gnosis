@@ -222,6 +222,25 @@ void test('the deterministic rules: not stated wins, a correct answer without ke
   );
 });
 
+void test('sku empty-code: the right reasoning (an empty first part, not the default) grades correct', () => {
+  const emptyCode = selectCases(cases, ['sku-parse-result'])[0].questions.find((entry) => entry.id === 'empty-code');
+  assert.ok(emptyCode);
+  // "".split('-') yields Some(""), so unwrap_or_default never takes its default; the empty family fails the length check.
+  assert.match(emptyCode.expected, /never falls back/);
+  const right = {
+    id: emptyCode.id,
+    answer:
+      'Err(SkuError::Family): splitting "" on \'-\' gives one empty part, so the family is empty and fails the length check.',
+    passages: [],
+  };
+  const result = finalVerdict(emptyCode, right, { id: emptyCode.id, verdict: 'correct', reason: '' });
+  assert.equal(result.verdict, 'correct');
+  assert.deepEqual(result.wrongFacts, []);
+  // The old wrong reasoning, and a wrong variant, are flagged for a person to check.
+  assert.equal(wrongFactsFound('unwrap_or_default returns the default empty string', emptyCode.wrongFacts).length, 1);
+  assert.equal(wrongFactsFound('It returns Err(SkuError::Item).', emptyCode.wrongFacts).length, 1);
+});
+
 void test('a bare number counts as a key fact: "Before: 4 … after: 3" is correct', () => {
   const thirty = selectCases(cases, ['pagination-last-page'])[0].questions.find((entry) => entry.id === 'thirty-items');
   assert.ok(thirty);
