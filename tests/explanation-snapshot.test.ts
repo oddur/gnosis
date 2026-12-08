@@ -406,15 +406,16 @@ void test('a prose excerpt is pre-rendered as the tab draws it, and the prose na
   assert.doesNotMatch(`${section.narrative}\n${section.details}`, /```diff|command-queue\.ts:/);
   const [first, second] = defined(section.excerpts);
   assert.deepEqual(
-    { ...first, html: undefined },
-    { id: 'excerpt-1', path: 'src/command-queue.ts', side: 'after', start: 1, end: 3, additions: 2, deletions: 1, html: undefined }
+    { ...first, hunks: undefined },
+    { id: 'excerpt-1', path: 'src/command-queue.ts', side: 'after', start: 1, end: 3, additions: 2, deletions: 1, hunks: undefined }
   );
   assert.deepEqual([second.side, second.start, second.end, second.deletions], ['before', 2, 2, 1]);
   // Highlighted spans, without the sheets and sprite Pierre repeats: those are kept once, with the section's.
-  assert.equal(first.html.length, 1);
-  assert.match(first.html[0], /<span style="color:#ff7b72"> {2}const slot = await queue\.acquire\(\);<\/span>/);
-  assert.match(first.html[0], /data-line-type="change-addition"/);
-  assert.doesNotMatch(first.html[0], /<style|data-icon-sprite/);
+  assert.equal(first.hunks.length, 1);
+  assert.deepEqual({ ...first.hunks[0], html: '' }, { oldStart: 1, newStart: 1, oldLines: 2, newLines: 3, html: '' });
+  assert.match(first.hunks[0].html, /<span style="color:#ff7b72"> {2}const slot = await queue\.acquire\(\);<\/span>/);
+  assert.match(first.hunks[0].html, /data-line-type="change-addition"/);
+  assert.doesNotMatch(first.hunks[0].html, /<style|data-icon-sprite/);
   assert.deepEqual(snapshot.codeTheme?.styles, ['.core{}']);
   assert.equal(excerpts.length, 2);
   assert.ok(excerpts.every((input) => input.theme === 'gnosis-github-dark' && input.status === 'modified'));
@@ -423,7 +424,7 @@ void test('a prose excerpt is pre-rendered as the tab draws it, and the prose na
   assert.ok(read.ok);
   assert.deepEqual(read.snapshot.sections[0].excerpts, section.excerpts);
   const sanitizer = createSnapshotSanitizer(new JSDOM('').window as unknown as Parameters<typeof createSnapshotSanitizer>[0]);
-  assert.equal(sanitizer.diff(first.html[0]), first.html[0]);
+  assert.equal(sanitizer.diff(first.hunks[0].html), first.hunks[0].html);
 });
 
 void test('an excerpt shows the lines the app resolves for it, cut as ReviewDiff cuts them', async () => {
@@ -458,7 +459,7 @@ void test('without code, an excerpt is left out with the other code', async () =
   assert.doesNotMatch(JSON.stringify(snapshot), /excerpt-\d|```/);
   // The validator holds a "none" snapshot to it.
   const forged = structuredClone(snapshot);
-  forged.sections[0].excerpts = [{ id: 'excerpt-1', path: 'a.ts', side: 'after', start: 1, end: 1, additions: 1, deletions: 0, html: ['<pre></pre>'] }];
+  forged.sections[0].excerpts = [{ id: 'excerpt-1', path: 'a.ts', side: 'after', start: 1, end: 1, additions: 1, deletions: 0, hunks: [{ oldStart: 1, newStart: 1, oldLines: 0, newLines: 1, html: '<pre></pre>' }] }];
   assert.equal(validateExplanationSnapshot(forged).ok, false);
 });
 
@@ -489,21 +490,111 @@ void test('an excerpt that does not resolve is dropped, and one that does not dr
   }
 });
 
+void test('an excerpt of a file without metadata takes the status ReviewDiff reads from its lines', async () => {
+  const review = exportFixtureReview();
+  const path = review.slides[0].diffHunks[0].filePath;
+  review.changedFiles = [];
+  const content = ['+export const limit = 8;', '+export const name = "queue";', '+export const open = true;', '+export const size = 0;'].join('\n');
+  review.slides[0].diffHunks = [{ filePath: path, hunkHeader: '@@ -0,0 +1,4 @@', content, language: 'typescript', renderedHtml: '' }];
+  review.slides[0].narrative = `Every constant is new.\n\n\`\`\`excerpt\n${path}:1-3\n\`\`\``;
+  review.slides[0].details = undefined;
+  const { renderers, excerpts } = excerptRenderers();
+  const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers);
+  assert.equal(excerpts.length, 1);
+  assert.equal(excerpts[0].status, 'added');
+  // The tab's path: the fence resolved, then ReviewDiff's status from the hunks (reviewFileStatus) and its cut.
+  const scope = { context: 3, owners: sliceOwners(review.slides), section: 1 };
+  const excerpt = defined(resolveExcerptFence(`${path}:1-3`, review.slides[0].diffHunks, scope));
+  const saved: DiffHunk[] = excerpt.hunks.map((hunk) => ({ filePath: path, hunkHeader: hunk.header, content: hunk.content, language: '', renderedHtml: '' }));
+  assert.equal(reviewFileStatus(undefined, saved), 'added');
+  assert.deepEqual(excerpts[0].hunks, reviewGapHunks(saved, { status: 'added', context: 3 }).hunks);
+  assert.deepEqual(excerpts[0].hunks[0].rows.map((row) => row.type), ['+', '+', '+']);
+  assert.equal(defined(snapshot.sections[0].excerpts)[0].additions, 3);
+});
+
+void test("the page's code theme comes from the section's file blocks, not its excerpts", async () => {
+  const { renderers } = excerptRenderers();
+  let calls = 0;
+  // The excerpts are drawn first: the first theme asked for is an excerpt's.
+  const snapshot = await buildExplanationSnapshot(
+    exportFixtureReview(),
+    { code: 'diffs', gnosisVersion: '1', now: NOW },
+    { ...renderers, theme: () => (calls++ === 0 ? 'gnosis-excerpt-only' : 'gnosis-github-dark') }
+  );
+  assert.ok(snapshot.sections[0].excerpts?.length);
+  assert.equal(snapshot.codeTheme?.name, 'gnosis-github-dark');
+});
+
+void test('an excerpt whose lines the cut splits keeps each hunk with its start, for the gap between them', async () => {
+  const review = exportFixtureReview();
+  const path = review.slides[0].diffHunks[0].filePath;
+  const rows = [' l1', '-old2', '+new2', ...[3, 4, 5, 6, 7, 8, 9, 10].map((n) => ` l${n}`), '-old11', '+new11', ' l12'];
+  review.slides[0].diffHunks = [{ filePath: path, hunkHeader: '@@ -1,12 +1,12 @@', content: rows.join('\n'), language: 'typescript', renderedHtml: '' }];
+  review.slides[0].narrative = `Two edits.\n\n\`\`\`excerpt\n${path}:1-12\n\`\`\``;
+  review.slides[0].details = undefined;
+  const { renderers, excerpts } = excerptRenderers();
+  const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers);
+  const scope = { context: 3, owners: sliceOwners(review.slides), section: 1 };
+  const excerpt = defined(resolveExcerptFence(`${path}:1-12`, review.slides[0].diffHunks, scope));
+  const saved: DiffHunk[] = excerpt.hunks.map((hunk) => ({ filePath: path, hunkHeader: hunk.header, content: hunk.content, language: '', renderedHtml: '' }));
+  const app = reviewGapHunks(saved, { status: 'modified', context: 3 }).hunks;
+  assert.equal(app.length, 2, 'the cut splits the excerpt');
+  assert.deepEqual(excerpts[0].hunks, app);
+  const hunks = defined(snapshot.sections[0].excerpts)[0].hunks;
+  assert.deepEqual(
+    hunks.map(({ oldStart, newStart, oldLines, newLines }) => ({ oldStart, newStart, oldLines, newLines })),
+    app.map((hunk) => ({
+      oldStart: hunk.oldStart,
+      newStart: hunk.newStart,
+      oldLines: hunk.rows.filter((row) => row.type !== '+').length,
+      newLines: hunk.rows.filter((row) => row.type !== '-').length,
+    }))
+  );
+  // The reader's gap bar counts the unchanged lines between them (components/ExplanationSnapshotView.tsx).
+  assert.equal(hunks[1].newStart - (hunks[0].newStart + hunks[0].newLines), 2);
+  assert.ok(validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot))).ok);
+});
+
+void test('an excerpt whose theme, status or cut fails stays a plain diff block', async () => {
+  const { renderers } = excerptRenderers();
+  let calls = 0;
+  const snapshot = await buildExplanationSnapshot(
+    exportFixtureReview(),
+    { code: 'diffs', gnosisVersion: '1', now: NOW },
+    {
+      ...renderers,
+      theme: () => {
+        if (calls++ === 0) throw new Error('no saved highlighting');
+        return 'gnosis-github-dark';
+      },
+    }
+  );
+  const section = snapshot.sections[0];
+  assert.match(section.narrative, /```diff\n@@ [^\n]+ @@\n export async function dispatch/);
+  assert.doesNotMatch(section.narrative, /```excerpt/);
+  // The details' excerpt still draws.
+  assert.deepEqual(section.excerpts?.map((e) => e.id), ['excerpt-2']);
+  assert.match(defined(section.details), /```excerpt\nexcerpt-2\n```/);
+});
+
 void test('the validator rejects an oversized or unsafe excerpt', async () => {
   const { renderers } = excerptRenderers();
   const snapshot = await buildExplanationSnapshot(exportFixtureReview(), { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers);
   const excerpt = (s: ExplanationSnapshot) => defined(s.sections[0].excerpts)[0];
+  const html = (s: ExplanationSnapshot, markup: string) => (excerpt(s).hunks = [{ ...excerpt(s).hunks[0], html: markup }]);
   const broken: [string, (s: ExplanationSnapshot) => void][] = [
-    ['oversized', (s) => (excerpt(s).html = [`<pre>${'x'.repeat(SNAPSHOT_LIMITS.html)}</pre>`])],
-    ['script', (s) => (excerpt(s).html = ['<pre><script>alert(1)</script></pre>'])],
-    ['handler', (s) => (excerpt(s).html = ['<pre><span onclick="alert(1)">a</span></pre>'])],
-    ['link', (s) => (excerpt(s).html = ['<pre><a href="https://x">a</a></pre>'])],
-    ['image', (s) => (excerpt(s).html = ['<pre><img src="https://x/i.png"></pre>'])],
-    ['style that loads', (s) => (excerpt(s).html = ['<pre><span style="background:url(https://x)">a</span></pre>'])],
-    ['other attribute', (s) => (excerpt(s).html = ['<pre><span class="x">a</span></pre>'])],
-    ['comment', (s) => (excerpt(s).html = ['<pre><!-- x --></pre>'])],
-    ['no code', (s) => (excerpt(s).html = [])],
-    ['too many hunks', (s) => (excerpt(s).html = Array.from({ length: 21 }, () => '<pre></pre>'))],
+    ['oversized', (s) => html(s, `<pre>${'x'.repeat(SNAPSHOT_LIMITS.html)}</pre>`)],
+    ['script', (s) => html(s, '<pre><script>alert(1)</script></pre>')],
+    ['handler', (s) => html(s, '<pre><span onclick="alert(1)">a</span></pre>')],
+    ['link', (s) => html(s, '<pre><a href="https://x">a</a></pre>')],
+    ['image', (s) => html(s, '<pre><img src="https://x/i.png"></pre>')],
+    ['style that loads', (s) => html(s, '<pre><span style="background:url(https://x)">a</span></pre>')],
+    ['other attribute', (s) => html(s, '<pre><span class="x">a</span></pre>')],
+    ['comment', (s) => html(s, '<pre><!-- x --></pre>')],
+    ['no code', (s) => (excerpt(s).hunks = [])],
+    ['too many hunks', (s) => (excerpt(s).hunks = Array.from({ length: 21 }, (_, k) => ({ ...excerpt(s).hunks[0], newStart: 1 + k * 10 })))],
+    ['hunk start', (s) => ((excerpt(s).hunks[0] as { newStart: unknown }).newStart = -1)],
+    ['overlapping hunks', (s) => (excerpt(s).hunks = [excerpt(s).hunks[0], { ...excerpt(s).hunks[0], newStart: 2 }])],
     ['id', (s) => (excerpt(s).id = 'x"><script>')],
     ['repeated id', (s) => (defined(s.sections[0].excerpts)[1].id = 'excerpt-1')],
     ['lines', (s) => (excerpt(s).end = 0)],
@@ -520,7 +611,7 @@ void test('the validator rejects an oversized or unsafe excerpt', async () => {
   }
   // Code that reads like markup is text, escaped in the HTML, and stays.
   const code = structuredClone(snapshot);
-  excerpt(code).html = ['<pre><code><div data-line="1"><span style="color:#fff">&lt;a href="https://x" onclick="go()"&gt;url(x)&lt;/a&gt;</span></div></code></pre>'];
+  html(code, '<pre><code><div data-line="1"><span style="color:#fff">&lt;a href="https://x" onclick="go()"&gt;url(x)&lt;/a&gt;</span></div></code></pre>');
   assert.ok(validateExplanationSnapshot(code).ok);
 });
 

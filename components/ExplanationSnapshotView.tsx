@@ -567,7 +567,7 @@ function SnapshotFileView({ file, styles, codeTheme }: { file: SnapshotFile; sty
  */
 function SnapshotExcerptView({ excerpt, styles, codeTheme }: { excerpt: SnapshotExcerpt; styles?: string[]; codeTheme?: string }) {
   const sheets = useStyleSheets(styles);
-  const width = `${Math.max(3, String(excerpt.end).length)}ch`;
+  const width = `${Math.max(3, String(Math.max(excerpt.end, ...excerpt.hunks.map((h) => h.newStart + h.newLines))).length)}ch`;
   const lines = excerpt.end > excerpt.start ? `lines ${excerpt.start}–${excerpt.end}` : `line ${excerpt.start}`;
   const where = excerpt.side === 'before' ? `Old ${lines}` : lines[0].toUpperCase() + lines.slice(1);
   return (
@@ -589,9 +589,16 @@ function SnapshotExcerptView({ excerpt, styles, codeTheme }: { excerpt: Snapshot
         }
       />
       <div className="changes-diff snapshot-diff" style={{ '--diff-number-width': width } as CSSProperties}>
-        {excerpt.html.map((html, i) => (
-          <SnapshotHunkView key={i} html={html} sheets={sheets} width={width} />
-        ))}
+        {excerpt.hunks.map((hunk, i) => {
+          // The unchanged lines between two of its hunks, as the section's file block shows them.
+          const skipped = i > 0 ? hunk.newStart - (excerpt.hunks[i - 1].newStart + excerpt.hunks[i - 1].newLines) : 0;
+          return (
+            <div key={i} className="snapshot-hunk">
+              {skipped > 0 && <GapBar lines={skipped} />}
+              <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} />
+            </div>
+          );
+        })}
       </div>
     </section>
   );

@@ -342,7 +342,7 @@ export async function buildExplanationSnapshot(
     const text = normalizeSectionExcerpts({ narrative: slide.narrative, details: slide.details }, slide.diffHunks, scope);
     const prose = { narrative: withoutCheckMarks(text.narrative), details: text.details ? withoutCheckMarks(text.details) : '' };
     // The prose's excerpts, drawn as the tab draws them; one that does not draw stays a plain diff block.
-    const excerpts = code === 'diffs' ? await snapshotExcerpts(review, slide, prose, scope, renderers, styles, themes, context) : [];
+    const excerpts = code === 'diffs' ? await snapshotExcerpts(review, slide, prose, scope, renderers, styles, context) : [];
     let drawn = 0;
     const next = () => excerpts[drawn++]?.id;
     const resolve = (markdown: string) => resolveExcerptFences(markdown, slide.diffHunks, scope, code, next);
@@ -456,7 +456,6 @@ async function snapshotExcerpts(
   scope: ExcerptScope,
   renderers: SnapshotRenderers,
   styles: Set<string>,
-  themes: Set<string>,
   context: number
 ): Promise<(SnapshotExcerpt | undefined)[]> {
   const found: ResolvedExcerpt[] = [];
@@ -470,16 +469,18 @@ async function snapshotExcerpts(
   const metadata = new Map(review.changedFiles?.map((file) => [file.filename, file]));
   return Promise.all(
     found.map(async (excerpt, i): Promise<SnapshotExcerpt | undefined> => {
-      // The code column's theme for this file, as ExplanationExcerpt takes it from the section's saved highlighting.
-      const theme = renderers.theme(slide.diffHunks.filter((h) => h.filePath === excerpt.filePath));
-      const known = metadata.get(excerpt.filePath)?.status;
-      const status = isStatus(known) ? known : undefined;
-      const path = displayPath(review, excerpt.filePath);
-      // The excerpt's lines as ReviewDiff shows them: its hunks, through the same cut Changes makes (no pins).
-      const saved: DiffHunk[] = excerpt.hunks.map((hunk) => ({ filePath: excerpt.filePath, hunkHeader: hunk.header, content: hunk.content, language: '', renderedHtml: '' }));
-      const shown = reviewGapHunks(saved, { status: known, context }).hunks;
-      if (!shown.length) return undefined;
+      // Anything that fails here leaves the excerpt a plain diff block.
       try {
+        // The code column's theme for this file, as ExplanationExcerpt takes it from the section's saved highlighting.
+        const theme = renderers.theme(slide.diffHunks.filter((h) => h.filePath === excerpt.filePath));
+        const path = displayPath(review, excerpt.filePath);
+        // The excerpt's lines as ReviewDiff shows them: its hunks, with the status ReviewDiff reads from them when the
+        // metadata has none, through the same cut Changes makes (no pins).
+        const saved: DiffHunk[] = excerpt.hunks.map((hunk) => ({ filePath: excerpt.filePath, hunkHeader: hunk.header, content: hunk.content, language: '', renderedHtml: '' }));
+        const known = reviewFileStatus(metadata.get(excerpt.filePath)?.status, saved);
+        const status = isStatus(known) ? known : undefined;
+        const shown = reviewGapHunks(saved, { status: known, context }).hunks;
+        if (!shown.length) return undefined;
         const rendered = await draw({
           path,
           ...(status ? { status } : {}),
@@ -492,7 +493,7 @@ async function snapshotExcerpts(
         const html = rendered.map((hunk) => splitDiffHtml(hunk, sheets));
         if (html.length !== shown.length || html.some((hunk) => !hunk || hunk.length > SNAPSHOT_LIMITS.html || !isPlainDiffHtml(hunk))) return undefined;
         for (const sheet of sheets) styles.add(sheet);
-        themes.add(theme);
+        // The page's code theme comes from the section's file blocks only: an excerpt's theme is not added to `themes`.
         return {
           id: `excerpt-${i + 1}`,
           path,
@@ -501,7 +502,13 @@ async function snapshotExcerpts(
           end: excerpt.end,
           additions: excerpt.additions,
           deletions: excerpt.deletions,
-          html,
+          hunks: shown.map((hunk, k) => ({
+            oldStart: hunk.oldStart,
+            newStart: hunk.newStart,
+            oldLines: hunk.rows.filter((row) => row.type !== '+').length,
+            newLines: hunk.rows.filter((row) => row.type !== '-').length,
+            html: html[k],
+          })),
         };
       } catch {
         return undefined;

@@ -125,8 +125,8 @@ export interface SnapshotExcerpt {
   end: number;
   additions: number;
   deletions: number;
-  /** Pierre's pre-highlighted HTML for each hunk the excerpt shows: almost always one. */
-  html: string[];
+  /** Each hunk the excerpt shows (almost always one), pre-highlighted; the unchanged lines between them are a gap. */
+  hunks: SnapshotHunk[];
 }
 
 export interface SnapshotSection {
@@ -439,7 +439,13 @@ function validateExcerpt(v: unknown): SnapshotExcerpt {
   const start = count(excerpt.start, 'excerpt start');
   const end = count(excerpt.end, 'excerpt end');
   if (start < 1 || end < start) fail('excerpt lines are out of order');
-  if (!Array.isArray(excerpt.html) || !excerpt.html.length) fail('excerpt has no code');
+  const hunks = list(excerpt.hunks, 'excerpt hunks', 20).map((h) => {
+    const hunk = validateHunk(h);
+    return { ...hunk, html: diffHtml(hunk.html, 'excerpt') };
+  });
+  if (!hunks.length) fail('excerpt has no code');
+  // In order and apart, as the cut gives them: a gap between two hunks is never negative.
+  for (let k = 1; k < hunks.length; k++) if (hunks[k].newStart < hunks[k - 1].newStart + hunks[k - 1].newLines) fail('excerpt hunks overlap');
   return {
     id,
     path: string(excerpt.path, 'excerpt path', 1000),
@@ -448,7 +454,7 @@ function validateExcerpt(v: unknown): SnapshotExcerpt {
     end,
     additions: count(excerpt.additions, 'excerpt additions'),
     deletions: count(excerpt.deletions, 'excerpt deletions'),
-    html: list(excerpt.html, 'excerpt hunks', 20).map((html) => diffHtml(html, 'excerpt')),
+    hunks,
   };
 }
 
