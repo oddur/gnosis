@@ -94,7 +94,31 @@ void app.whenReady().then(async () => {
     // The code: two hunks of one file, the unchanged lines between them as a bar, the bidi override as a marker.
     const hunks = "[...document.querySelectorAll('[data-snapshot-section=\"1\"] .snapshot-aside [data-snapshot-hunk]')]";
     await wait(`${hunks}.length===2&&${hunks}.every(h=>h.shadowRoot?.querySelector('[data-line]'))`, 'the section shows its code');
-    assert.equal(await js("document.querySelector('[data-snapshot-section=\"1\"] [data-snapshot-gap]').textContent"), '36 unchanged lines');
+    // Each hunk under the tab's header bar: the lines it leaves out above it, its counts and its lines.
+    assert.deepEqual(
+      await js(`[...document.querySelectorAll('[data-snapshot-section="1"] .snapshot-file .diff-hunk > .diff-gap[data-hunk-header]')].map(b=>[b.querySelector('.diff-gap-count')?.textContent??'',b.querySelector('.diff-gap-counts > [aria-hidden]')?.textContent,b.querySelector('.diff-gap-range > [aria-hidden]')?.textContent])`),
+      [
+        ['', '+6−1', 'L1–8'],
+        ['36 lines hidden', '+1−1', 'L45–47'],
+      ]
+    );
+
+    // The tab's layout (components/ExplanationReader.tsx): the document scrolls, the shorter column sticks beside the
+    // longer one, the file header pins to the document's top and the hunk bar under it.
+    const scroll = (expression: string) => js(`(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=${expression};return d.scrollTop})()`);
+    assert.equal(await js("getComputedStyle(document.querySelector('.snapshot-document')).overflowY"), 'auto');
+    await scroll(`document.querySelector('[data-snapshot-section="1"]').getBoundingClientRect().top-d.getBoundingClientRect().top+300`);
+    await wait(
+      `(()=>{const d=document.querySelector('.snapshot-document').getBoundingClientRect().top;const s=document.querySelector('[data-snapshot-section="1"]');const t=s.querySelector('.explanation-section-text');return t.hasAttribute('data-sticky')&&getComputedStyle(t).position==='sticky'&&s.getBoundingClientRect().top<d-200&&Math.abs(t.getBoundingClientRect().top-d-16)<2})()`,
+      'the prose sticks beside the longer code column'
+    );
+    const file = 'document.querySelector(\'[data-snapshot-section="1"] .snapshot-file\')';
+    await scroll(`${file}.getBoundingClientRect().top-d.getBoundingClientRect().top+250`);
+    await wait(
+      `(()=>{const d=document.querySelector('.snapshot-document').getBoundingClientRect().top;const f=${file};const h=f.querySelector('.changes-file-header');const b=f.querySelectorAll('[data-hunk-header]')[1];return f.getBoundingClientRect().top<d-100&&Math.abs(h.getBoundingClientRect().top-d)<2&&b.hasAttribute('data-stuck')&&b.getBoundingClientRect().top<h.getBoundingClientRect().bottom})()`,
+      'the file header and the hunk bar pin'
+    );
+    await capture('pinned');
     assert.match(await js<string>(`${hunks}[1].shadowRoot.textContent`), /\[U\+202E\]/);
     assert.equal(await js(`${hunks}.some(h=>h.shadowRoot.querySelector('script, img, a'))`), false);
 
@@ -123,7 +147,7 @@ void app.whenReady().then(async () => {
 
     // J and K move between sections and write the section into the fragment.
     const key = (k: string) => js(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
-    await js('window.scrollTo(0, 0)');
+    await js("document.querySelector('.snapshot-document').scrollTo(0, 0)");
     await key('j');
     await wait("document.documentElement.dataset.readerSection==='1'&&location.hash==='#s=1'", 'J goes to section 1');
     await key('j');

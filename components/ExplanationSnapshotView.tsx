@@ -6,6 +6,8 @@ import { DiagramStack } from './ExplanationDiagrams';
 import { D2Diagram } from './D2Diagram';
 import { MechanismDiagram } from './MechanismDiagram';
 import { DiffFileHeader } from './DiffFileHeader';
+import { HeaderRow } from './DiffHunkHeader';
+import { ExplanationSplit } from './ExplanationSplit';
 import { DiffStats } from './DiffStats';
 import { ExcerptContext } from './excerpt-context';
 import { TermContext, TermSectionContext, type TermSource } from './ExplanationTerm';
@@ -16,13 +18,19 @@ import { markHere } from '../lib/diff-here';
 import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
+import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
+import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
-import { formatReaderFragment, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotSection } from '../lib/explanation-snapshot';
+import { formatReaderFragment, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotSection } from '../lib/explanation-snapshot';
 import type { DiagramLink, ExplanationDiagram } from '../lib/explanation-diagrams';
 import type { D2Render } from '../lib/d2';
 
 /**
  * An explanation snapshot, read-only (lib/explanation-snapshot.ts): the exported file's page (src/explanation-reader.tsx).
+ * It is laid out as the Explanation tab lays out its document (components/ExplanationReader.tsx): the same scrolling
+ * document in the same split (ExplanationSplit, its separator included), each section a prose column beside a code
+ * column, and the shorter column sticking while the other scrolls (lib/explanation-column-layout.ts). File headers and
+ * hunk headers pin as they do in the tab.
  * It is made of the Explanation tab's own parts — Markdown prose with its terms, the diagram stack, D2 walkthroughs,
  * mechanisms and the shared diff file header — fed from the snapshot through DiagramSourceContext instead of the
  * renderer and IPC. Diffs are Pierre's own pre-rendered hunks, sanitized, in a shadow root with Pierre's stylesheets.
@@ -30,7 +38,8 @@ import type { D2Render } from '../lib/d2';
  */
 
 const SITE = 'https://gnosis.to';
-const DESKTOP = '(min-width: 960px)';
+/** Two columns down to the width the tab keeps them (globals.css `@container explanation-reader`); a phone folds the code. */
+const DESKTOP = '(min-width: 851px)';
 
 type Theme = 'light' | 'dark';
 
@@ -115,6 +124,13 @@ const asDiagrams = (diagrams: readonly SnapshotDiagram[]): ExplanationDiagram[] 
   }));
 
 const shortSha = (sha?: string) => sha?.slice(0, 7);
+/** An outline row's note, as the tab's says it without viewed files: its files, where its code is, or no code. */
+const outlineMeta = (section: SnapshotSection) =>
+  section.files.length
+    ? `${section.files.length} ${section.files.length === 1 ? 'file' : 'files'}`
+    : section.shownIn?.length
+      ? `Code in ${section.shownIn.length === 1 ? 'section' : 'sections'} ${section.shownIn.join(', ')}`
+      : 'No code';
 /** A plain page outline, for a file the snapshot has no icon for. */
 const PLAIN_FILE: FileIcon = {
   name: 'file',
@@ -167,7 +183,8 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   // The section the page is at: the last whose top has passed the header.
   const reading = useCallback(() => {
     const items = [...(main.current?.querySelectorAll<HTMLElement>('[data-snapshot-section]') ?? [])];
-    const line = 96;
+    // 80px into the document, as the tab reads its section (components/ExplanationReader.tsx `trackReading`).
+    const line = (main.current?.getBoundingClientRect().top ?? 0) + 80;
     let at = first;
     for (const item of items) if (item.getBoundingClientRect().top <= line) at = Number(item.dataset.snapshotSection);
     return at;
@@ -237,12 +254,13 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     const own = () => {
       heading.current = undefined;
     };
-    window.addEventListener('scroll', scroll, { passive: true });
-    window.addEventListener('scrollend', arrived, { passive: true });
+    // The document scrolls, not the window: scroll events do not bubble, so they are caught on their way down.
+    document.addEventListener('scroll', scroll, { capture: true, passive: true });
+    document.addEventListener('scrollend', arrived, { capture: true, passive: true });
     for (const event of ['wheel', 'touchstart', 'pointerdown'] as const) window.addEventListener(event, own, { passive: true });
     return () => {
-      window.removeEventListener('scroll', scroll);
-      window.removeEventListener('scrollend', arrived);
+      document.removeEventListener('scroll', scroll, { capture: true });
+      document.removeEventListener('scrollend', arrived, { capture: true });
       for (const event of ['wheel', 'touchstart', 'pointerdown'] as const) window.removeEventListener(event, own);
       cancelAnimationFrame(frame);
     };
@@ -255,12 +273,21 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   const discuss = meta.prs[0]?.url;
   const generated = meta.generatedAt ?? meta.exportedAt;
   const outlineId = useId();
+  // One observer and one frame of writes for every sticky column, as the tab's (lib/explanation-column-layout.ts).
+  const [layout] = useState(() => createColumnLayout());
+  const documentRef = useCallback(
+    (element: HTMLElement | null) => {
+      main.current = element;
+      layout.viewport(element);
+    },
+    [layout]
+  );
   return (
     <DiagramSourceContext.Provider value={sources}>
       <FileIconContext.Provider value={icons}>
       <TermContext.Provider value={termSource}>
         {palette && <style>{palette}</style>}
-        <div className="snapshot-reader" data-theme={theme} data-code={meta.code}>
+        <div className="snapshot-reader explanation-reader" data-theme={theme} data-code={meta.code}>
           <header className="snapshot-header">
             <div className="snapshot-header-text">
               <p className="snapshot-eyebrow">
@@ -308,79 +335,93 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
               <ArrowDown size={16} aria-hidden="true" />
             </button>
           </nav>
-          <main ref={main} className="snapshot-document" aria-label="Explanation">
-            {snapshot.overview && (
-              <section className="snapshot-section snapshot-overview" data-snapshot-section="0" aria-labelledby={`${outlineId}-overview`}>
-                <div className="snapshot-prose">
-                  <h2 id={`${outlineId}-overview`} tabIndex={-1}>
-                    Change overview
-                  </h2>
-                  <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
-                  <ExplanationOpenPoints points={snapshot.openPoints} />
-                  {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
-                  {sections.length > 1 && (
-                    <nav className="explanation-outline snapshot-outline" aria-labelledby={`${outlineId}-outline`}>
-                      <h3 id={`${outlineId}-outline`}>In this explanation</h3>
-                      <ol>
-                        {sections.map((section, index) => (
-                          <li key={section.id}>
-                            <a
-                              href={`#s=${index + 1}`}
-                              onClick={(event) => {
-                                event.preventDefault();
-                                go(index + 1);
-                              }}
-                            >
-                              <span className="explanation-outline-index">{index + 1}</span>
-                              <span className="explanation-outline-title">{section.title}</span>
-                            </a>
-                          </li>
-                        ))}
-                      </ol>
-                    </nav>
-                  )}
-                </div>
-                {snapshot.overview.diagrams.length > 0 &&
-                  (desktop ? (
-                    <div className="snapshot-aside">
-                      <DiagramStack places={[{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview.diagrams) }]} variant="overview" />
-                    </div>
-                  ) : (
-                    <details className="snapshot-fold">
-                      <summary>
-                        Show {snapshot.overview.diagrams.length} {snapshot.overview.diagrams.length === 1 ? 'diagram' : 'diagrams'}
-                      </summary>
-                      <div className="snapshot-aside">
+          <ExplanationSplit>
+            <main ref={documentRef} className="explanation-document snapshot-document" data-diff-scroller="" aria-label="Explanation" tabIndex={0}>
+              {snapshot.overview && (
+                // The tab's overview (components/ExplanationReader.tsx): the summary in the prose column, the route
+                // through the explanation in the code column, and the overview's diagrams under both.
+                <section
+                  className="explanation-introduction snapshot-overview"
+                  data-snapshot-section="0"
+                  data-has-outline={sections.length > 1 || undefined}
+                  aria-labelledby={`${outlineId}-overview`}
+                >
+                  <div className="explanation-introduction-text snapshot-prose">
+                    <h2 id={`${outlineId}-overview`} tabIndex={-1}>
+                      Change overview
+                    </h2>
+                    <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
+                    <ExplanationOpenPoints points={snapshot.openPoints} />
+                    {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
+                  </div>
+                  {snapshot.overview.diagrams.length > 0 && (
+                    <div className="explanation-overview-diagrams">
+                      {desktop ? (
                         <DiagramStack places={[{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview.diagrams) }]} variant="overview" />
-                      </div>
-                    </details>
-                  ))}
-              </section>
-            )}
-            {sections.map((section, index) => (
-              <SnapshotSectionView
-                key={section.id}
-                section={section}
-                index={index + 1}
-                desktop={desktop}
-                code={meta.code}
-                styles={snapshot.codeTheme?.styles}
-                codeTheme={snapshot.codeTheme?.name}
-                terms={snapshot.terms}
-                // One section has no overview: the note and open points close its prose, as in the tab.
-                {...sectionCloser(snapshot, index)}
-              />
-            ))}
-          </main>
-          <footer className="snapshot-footer">
-            <p>
-              Read-only copy of a Gnosis explanation of {meta.scope === 'stack' ? 'a stack of PRs' : `PR #${meta.prs[0]?.number}`}
-              {meta.headSha ? ` at ${shortSha(meta.headSha)}` : ''}. Exported {new Date(meta.exportedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}.
-            </p>
-            <a href={SITE} target="_blank" rel="noopener noreferrer">
-              Made with Gnosis <ExternalLink size={12} aria-hidden="true" />
-            </a>
-          </footer>
+                      ) : (
+                        <details className="snapshot-fold">
+                          <summary>
+                            Show {snapshot.overview.diagrams.length} {snapshot.overview.diagrams.length === 1 ? 'diagram' : 'diagrams'}
+                          </summary>
+                          <div className="snapshot-aside">
+                            <DiagramStack places={[{ placeId: 'overview', diagrams: asDiagrams(snapshot.overview.diagrams) }]} variant="overview" />
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  )}
+                  {sections.length > 1 && (
+                    <div className="explanation-overview-aside">
+                      <nav className="explanation-outline snapshot-outline" aria-labelledby={`${outlineId}-outline`}>
+                        <h3 id={`${outlineId}-outline`}>In this explanation</h3>
+                        <ol>
+                          {sections.map((section, index) => (
+                            <li key={section.id}>
+                              <a
+                                href={`#s=${index + 1}`}
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  go(index + 1);
+                                }}
+                              >
+                                <span className="explanation-outline-index">{index + 1}</span>
+                                <span className="explanation-outline-title">{section.title}</span>
+                                <span className="explanation-outline-meta">{outlineMeta(section)}</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ol>
+                      </nav>
+                    </div>
+                  )}
+                </section>
+              )}
+              {sections.map((section, index) => (
+                <SnapshotSectionView
+                  key={section.id}
+                  section={section}
+                  index={index + 1}
+                  desktop={desktop}
+                  layout={layout}
+                  code={meta.code}
+                  styles={snapshot.codeTheme?.styles}
+                  codeTheme={snapshot.codeTheme?.name}
+                  terms={snapshot.terms}
+                  // One section has no overview: the note and open points close its prose, as in the tab.
+                  {...sectionCloser(snapshot, index)}
+                />
+              ))}
+              <footer className="snapshot-footer">
+                <p>
+                  Read-only copy of a Gnosis explanation of {meta.scope === 'stack' ? 'a stack of PRs' : `PR #${meta.prs[0]?.number}`}
+                  {meta.headSha ? ` at ${shortSha(meta.headSha)}` : ''}. Exported {new Date(meta.exportedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}.
+                </p>
+                <a href={SITE} target="_blank" rel="noopener noreferrer">
+                  Made with Gnosis <ExternalLink size={12} aria-hidden="true" />
+                </a>
+              </footer>
+            </main>
+          </ExplanationSplit>
         </div>
       </TermContext.Provider>
       </FileIconContext.Provider>
@@ -392,6 +433,7 @@ function SnapshotSectionView({
   section,
   index,
   desktop,
+  layout,
   code,
   styles,
   codeTheme,
@@ -404,12 +446,15 @@ function SnapshotSectionView({
   section: SnapshotSection;
   index: number;
   desktop: boolean;
+  layout: ColumnLayout;
   code: ExplanationSnapshot['meta']['code'];
   styles?: string[];
   codeTheme?: string;
   terms: ExplanationSnapshot['terms'];
 }) {
   const codeRef = useRef<HTMLDivElement>(null);
+  // Each column joins the tab's sticky layout (lib/explanation-column-layout.ts); a phone's one column never sticks.
+  const column = useCallback((element: HTMLDivElement | null) => (element ? layout.column(index, element) : undefined), [layout, index]);
   const [open, setOpen] = useState(false);
   const titleId = useId();
   // A linked diagram node or walkthrough step lands on its line in this section's code.
@@ -480,8 +525,13 @@ function SnapshotSectionView({
   );
   const parts = [diagrams.length && `${diagrams.length} ${diagrams.length === 1 ? 'diagram' : 'diagrams'}`, section.files.length && `${section.files.length} ${section.files.length === 1 ? 'file' : 'files'}`].filter(Boolean);
   return (
-    <section className="snapshot-section" data-snapshot-section={index} data-has-aside={hasAside || undefined} aria-labelledby={titleId}>
-      <div className="snapshot-prose">
+    <section
+      className="explanation-section snapshot-section"
+      data-snapshot-section={index}
+      data-has-code={hasAside || undefined}
+      aria-labelledby={titleId}
+    >
+      <div ref={column} className="explanation-column explanation-section-text snapshot-prose">
         <p className="snapshot-section-index">Section {index}</p>
         <h2 id={titleId} tabIndex={-1}>
           {section.title}
@@ -520,38 +570,46 @@ function SnapshotSectionView({
           </div>
         )}
       </div>
-      {hasAside &&
-        (desktop ? (
-          <div ref={codeRef} className="snapshot-aside" role="region" aria-label={`Diagrams and code for ${section.title}`}>
-            {aside}
-          </div>
-        ) : (
-          // On a phone, prose first: the diagrams and code fold under it.
-          <details className="snapshot-fold" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-            <summary>Show {parts.join(' and ')}</summary>
+      {hasAside && (
+        <div ref={column} className="explanation-column explanation-section-code" role="region" aria-label={`Diagrams and code for ${section.title}`}>
+          {desktop ? (
             <div ref={codeRef} className="snapshot-aside">
               {aside}
             </div>
-          </details>
-        ))}
+          ) : (
+            // On a phone, prose first: the diagrams and code fold under it.
+            <details className="snapshot-fold" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+              <summary>Show {parts.join(' and ')}</summary>
+              <div ref={codeRef} className="snapshot-aside">
+                {aside}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
-/** One file block: the shared file header, then each shown hunk, with the unchanged lines between them as a bar. */
+/**
+ * One file block, as the tab's code column draws it: the shared file header, then each shown hunk under its header
+ * bar (the unchanged lines above it, its lines and what it changes), drawn with the tab's own header parts
+ * (components/DiffHunkHeader.tsx). The file header pins to the top of the document, and each hunk's bar pins under it.
+ */
 function SnapshotFileView({ file, styles, codeTheme }: { file: SnapshotFile; styles?: string[]; codeTheme?: string }) {
   const sheets = useStyleSheets(styles);
   const width = `${Math.max(3, String(Math.max(...file.hunks.map((h) => h.newStart + h.newLines), 1)).length)}ch`;
+  const pins = usePinnedHeaders();
   return (
-    <div className="review-file-group snapshot-file" data-snapshot-file={file.path} data-code-theme={codeTheme}>
+    <div ref={pins} className="review-file-group snapshot-file" data-snapshot-file={file.path} data-code-theme={codeTheme}>
       <DiffFileHeader path={file.path} previousPath={file.previousPath} status={file.status} additions={file.additions} deletions={file.deletions} countsLabel="in this section" />
       <div className="changes-diff snapshot-diff" style={{ '--diff-number-width': width } as CSSProperties}>
         {file.hunks.map((hunk, i) => {
           const previous = file.hunks[Math.max(0, i - 1)];
           const skipped = i > 0 ? hunk.newStart - (previous.newStart + previous.newLines) : file.status === 'added' ? 0 : hunk.newStart - 1;
           return (
-            <div key={i} className="snapshot-hunk">
-              {skipped > 0 && <GapBar lines={skipped} />}
+            <div key={i} className="diff-hunk snapshot-hunk">
+              <HunkHeader hunk={hunk} hidden={skipped} />
               <SnapshotHunkView html={hunk.html} sheets={sheets} width={width} />
             </div>
           );
@@ -559,6 +617,80 @@ function SnapshotFileView({ file, styles, codeTheme }: { file: SnapshotFile; sty
       </div>
     </div>
   );
+}
+
+/** A hunk's rows, by type only: what the tab's range and counts read (lib/diff-gaps.ts `hunkRange`, `hunkCounts`). */
+function hunkRows(hunk: SnapshotHunk): DiffRow[] | undefined {
+  if (hunk.added === undefined || hunk.deleted === undefined) return undefined;
+  const context = Math.max(0, hunk.newLines - hunk.added);
+  return [
+    ...Array.from({ length: hunk.deleted }, () => ({ type: '-' as const, text: '' })),
+    ...Array.from({ length: hunk.added }, () => ({ type: '+' as const, text: '' })),
+    ...Array.from({ length: context }, () => ({ type: ' ' as const, text: '' })),
+  ];
+}
+
+/**
+ * The bar above a hunk, as the tab's gap bar heads one (components/ChangesDiff.tsx `GapBar`): the unchanged lines it
+ * leaves out, then the hunk's counts and lines. The file has no more lines here, so nothing reveals.
+ */
+function HunkHeader({ hunk, hidden }: { hunk: SnapshotHunk; hidden: number }) {
+  const rows = hunkRows(hunk);
+  const label = hidden > 0 ? `${hidden.toLocaleString()} ${hidden === 1 ? 'line' : 'lines'} hidden` : 'Hunk';
+  return (
+    <div className="diff-gap" role="group" aria-label={label} data-hunk-header="" data-snapshot-gap={hidden || undefined}>
+      <HeaderRow
+        controls={hidden > 0 ? <span className="diff-gap-count">{label}</span> : undefined}
+        range={rows ? hunkRange({ oldStart: hunk.oldStart, newStart: hunk.newStart, rows }) : undefined}
+        counts={hunk.added !== undefined && hunk.deleted !== undefined ? { added: hunk.added, deleted: hunk.deleted } : undefined}
+      />
+    </div>
+  );
+}
+
+/**
+ * The tab's pinned headers (components/ChangesDiff.tsx): `--diff-file-header-height` follows the file header, so each
+ * hunk's bar pins right under it, and a bar that is pinned is marked `data-stuck`, which gives it its shadow.
+ */
+/** As the tab's: every 5% of a bar in view, so a jump straight to a pinned bar still reports it. */
+const STUCK_THRESHOLDS = Array.from({ length: 21 }, (_, i) => i / 20);
+function usePinnedHeaders() {
+  const observers = useRef<{ resize?: ResizeObserver; stuck?: IntersectionObserver }>({});
+  return useCallback((element: HTMLDivElement | null) => {
+    observers.current.resize?.disconnect();
+    observers.current.stuck?.disconnect();
+    if (!element) return;
+    const header = element.querySelector<HTMLElement>(':scope > .changes-file-header');
+    if (!header) return;
+    let height = -1;
+    const watchStuck = () => {
+      observers.current.stuck?.disconnect();
+      // Read once laid out: the document the headers pin in.
+      const scroller = element.closest<HTMLElement>('[data-diff-scroller]');
+      const air = parseFloat(getComputedStyle(element).getPropertyValue('--diff-hunk-air')) || 0;
+      // A bar is pinned once its top reaches the line under the file header, less its air.
+      const stuck = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const top = entry.rootBounds?.top ?? 0;
+            (entry.target as HTMLElement).toggleAttribute('data-stuck', entry.intersectionRatio < 1 && entry.boundingClientRect.top <= top + 1);
+          }
+        },
+        { root: scroller, rootMargin: `${-(height - 1 - air) - 1}px 0px 0px 0px`, threshold: STUCK_THRESHOLDS }
+      );
+      for (const bar of element.querySelectorAll('.diff-hunk > .diff-gap[data-hunk-header]')) stuck.observe(bar);
+      observers.current.stuck = stuck;
+    };
+    const resize = new ResizeObserver((entries) => {
+      const next = Math.round(entries[entries.length - 1].borderBoxSize[0].blockSize);
+      if (next === height) return;
+      height = next;
+      element.style.setProperty('--diff-file-header-height', `${next}px`);
+      watchStuck();
+    });
+    resize.observe(header);
+    observers.current.resize = resize;
+  }, []);
 }
 
 /**
@@ -604,7 +736,7 @@ function SnapshotExcerptView({ excerpt, styles, codeTheme }: { excerpt: Snapshot
   );
 }
 
-/** Unchanged lines the section leaves out. The file has no more of them, so the bar says so and does not expand. */
+/** Unchanged lines between an excerpt's hunks. The file has no more of them, so the bar says so and does not expand. */
 function GapBar({ lines }: { lines: number }) {
   const label = `${lines.toLocaleString()} unchanged ${lines === 1 ? 'line' : 'lines'}`;
   return (
@@ -616,6 +748,7 @@ function GapBar({ lines }: { lines: number }) {
     </div>
   );
 }
+
 
 const sheetCache = new Map<string, CSSStyleSheet>();
 /** Pierre's stylesheets, constructed once and adopted by every hunk's shadow root. */

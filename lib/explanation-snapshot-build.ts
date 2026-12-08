@@ -1,5 +1,5 @@
 import type { DiffHunk, ReviewGuide, Slide } from './types';
-import type { GapHunk } from './diff-gaps';
+import { hunkCounts, type GapHunk } from './diff-gaps';
 import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
 import { readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
@@ -372,6 +372,7 @@ export async function buildExplanationSnapshot(
               newStart: hunk.newStart,
               oldLines: hunk.rows.filter((row) => row.type !== '+').length,
               newLines: hunk.rows.filter((row) => row.type !== '-').length,
+              ...hunkCountsOf(hunk),
               html: html[i] ?? '',
             })),
           };
@@ -507,6 +508,7 @@ async function snapshotExcerpts(
             newStart: hunk.newStart,
             oldLines: hunk.rows.filter((row) => row.type !== '+').length,
             newLines: hunk.rows.filter((row) => row.type !== '-').length,
+            ...hunkCountsOf(hunk),
             html: html[k],
           })),
         };
@@ -516,6 +518,12 @@ async function snapshotExcerpts(
     })
   );
 }
+
+/** A shown hunk's added and deleted lines, for its header (lib/diff-gaps.ts `hunkCounts`). */
+const hunkCountsOf = (hunk: GapHunk) => {
+  const { added, deleted } = hunkCounts(hunk);
+  return { added, deleted };
+};
 
 function stripMechanism(scene: NonNullable<ReturnType<typeof normalizeMechanism>>) {
   return {

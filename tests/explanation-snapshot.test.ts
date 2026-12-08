@@ -34,6 +34,7 @@ import { capOpenPoint, MAX_OPEN_POINT_LENGTH } from '../lib/open-points';
 import { groupSlideHunks } from '../lib/slide-file-groups';
 import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
+import { hunkCounts, hunkRange } from '../lib/diff-gaps';
 import { reviewFileStatus } from '../lib/review-diff';
 import { resolveExcerptFence } from '../lib/explanation-excerpts';
 import type { DiffHunk } from '../lib/types';
@@ -412,7 +413,7 @@ void test('a prose excerpt is pre-rendered as the tab draws it, and the prose na
   assert.deepEqual([second.side, second.start, second.end, second.deletions], ['before', 2, 2, 1]);
   // Highlighted spans, without the sheets and sprite Pierre repeats: those are kept once, with the section's.
   assert.equal(first.hunks.length, 1);
-  assert.deepEqual({ ...first.hunks[0], html: '' }, { oldStart: 1, newStart: 1, oldLines: 2, newLines: 3, html: '' });
+  assert.deepEqual({ ...first.hunks[0], html: '' }, { oldStart: 1, newStart: 1, oldLines: 2, newLines: 3, added: 2, deleted: 1, html: '' });
   assert.match(first.hunks[0].html, /<span style="color:#ff7b72"> {2}const slot = await queue\.acquire\(\);<\/span>/);
   assert.match(first.hunks[0].html, /data-line-type="change-addition"/);
   assert.doesNotMatch(first.hunks[0].html, /<style|data-icon-sprite/);
@@ -613,6 +614,42 @@ void test('the validator rejects an oversized or unsafe excerpt', async () => {
   const code = structuredClone(snapshot);
   html(code, '<pre><code><div data-line="1"><span style="color:#fff">&lt;a href="https://x" onclick="go()"&gt;url(x)&lt;/a&gt;</span></div></code></pre>');
   assert.ok(validateExplanationSnapshot(code).ok);
+});
+
+void test("each exported hunk carries the counts its header shows, as the tab's hunk header counts them", async () => {
+  const { snapshot, diffs } = await build('diffs');
+  const hunks = snapshot.sections[0].files[0].hunks;
+  // The tab's header reads them from the same shown hunks (lib/diff-gaps.ts `hunkCounts`).
+  assert.deepEqual(
+    hunks.map(({ added, deleted }) => ({ added, deleted })),
+    diffs[0].hunks.map((hunk) => hunkCounts(hunk))
+  );
+  assert.deepEqual(hunks.map(({ added, deleted }) => [added, deleted]), [[6, 1], [1, 1]]);
+  // Its lines, as the header labels them, come from the same counts.
+  const rows = (hunk: (typeof hunks)[number]) => [
+    ...Array.from({ length: hunk.deleted ?? 0 }, () => ({ type: '-' as const, text: '' })),
+    ...Array.from({ length: hunk.added ?? 0 }, () => ({ type: '+' as const, text: '' })),
+    ...Array.from({ length: hunk.newLines - (hunk.added ?? 0) }, () => ({ type: ' ' as const, text: '' })),
+  ];
+  assert.deepEqual(
+    hunks.map((hunk) => hunkRange({ ...hunk, rows: rows(hunk) })),
+    diffs[0].hunks.map((hunk) => hunkRange(hunk))
+  );
+  // The validator keeps them within the hunk's lines.
+  const broken: [string, (s: ExplanationSnapshot) => void][] = [
+    ['added past the new lines', (s) => (s.sections[0].files[0].hunks[0].added = 99)],
+    ['deleted past the old lines', (s) => (s.sections[0].files[0].hunks[0].deleted = 99)],
+    ['negative', (s) => (s.sections[0].files[0].hunks[0].added = -1)],
+    ['not a count', (s) => ((s.sections[0].files[0].hunks[0] as { deleted: unknown }).deleted = '1')],
+  ];
+  for (const [name, mutate] of broken) {
+    const copy = structuredClone(snapshot);
+    mutate(copy);
+    assert.equal(validateExplanationSnapshot(copy).ok, false, name);
+  }
+  const read = validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot)));
+  assert.ok(read.ok);
+  assert.equal(read.snapshot.sections[0].files[0].hunks[1].added, 1);
 });
 
 void test('every string the reader shows has hidden characters as markers after validation', async () => {
