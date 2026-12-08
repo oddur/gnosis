@@ -143,6 +143,8 @@ export type SnapshotHiddenTarget =
 export interface SnapshotGap {
   hiddenIn?: SnapshotHiddenTarget[];
   elsewhere?: { line?: number };
+  /** It also holds changes a section shows that is not in the export (a draft): hidden, with no place to name. */
+  unnamed?: true;
 }
 
 /** One hunk as the section shows it: its first lines and counts, and Pierre's pre-highlighted HTML. */
@@ -618,9 +620,11 @@ function validateGap(v: unknown, links: LinkScope): SnapshotGap {
   const gap = object(v, 'gap');
   const hiddenIn = gap.hiddenIn === undefined ? undefined : list(gap.hiddenIn, 'gap targets', SNAPSHOT_LIMITS.hiddenTargets).map((t) => validateHiddenTarget(t, links));
   const elsewhere = gap.elsewhere === undefined ? undefined : object(gap.elsewhere, 'gap elsewhere');
-  if (!hiddenIn?.length && !elsewhere) fail('gap says nothing');
+  const unnamed = gap.unnamed === true ? true : undefined;
+  if (!hiddenIn?.length && !elsewhere && !unnamed) fail('gap says nothing');
   return defined({
     hiddenIn: hiddenIn?.length ? hiddenIn : undefined,
+    unnamed,
     elsewhere: elsewhere && defined({ line: elsewhere.line === undefined ? undefined : line(elsewhere.line, 'gap line') }),
   });
 }

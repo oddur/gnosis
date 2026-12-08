@@ -2,6 +2,17 @@ import { isMigrationPath, type SchemaReportRequest } from './schema-diff';
 import type { ReviewGuide } from './types';
 import { sourceForPath } from './workbench';
 
+/** A request's identity: its revisions are immutable SHAs, so equal keys read the same report. */
+export const schemaRequestKey = (request: SchemaReportRequest) =>
+  JSON.stringify([
+    request.url,
+    request.baseRepo ?? '',
+    request.headRepo ?? '',
+    request.baseSha,
+    request.headSha,
+    [...request.files].sort((a, b) => a.path.localeCompare(b.path)).map((file) => [file.path, file.previousPath ?? '', file.status]),
+  ]);
+
 /** One PR's request, and the section's migration files in it: the path the report uses and the path the review uses. */
 export interface SchemaCardGroup {
   request: SchemaReportRequest;

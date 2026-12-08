@@ -1177,6 +1177,20 @@ export function hidden(kind: NoiseKind | undefined, filter: NoiseFilter): boolea
   return layoutHidden && (!comments || filter.comments);
 }
 
+/**
+ * The changed lines a filter hides and the reader has not opened (`shown`, by `blockKey`), as `a12` and `b7`: what a
+ * file's outline leaves out (components/useDiffFileModel.tsx, and an export's outline). Undefined when there are none.
+ */
+export function quietLines(blocks: readonly NoiseBlock[], filter: NoiseFilter, shown: ReadonlySet<string> = new Set()): Set<string> | undefined {
+  const lines = new Set<string>();
+  for (const block of blocks) {
+    if (!hidden(block.kind, filter) || shown.has(blockKey(block))) continue;
+    for (let i = 0; i < block.oldCount; i++) lines.add(`b${block.oldStart + i}`);
+    for (let i = 0; i < block.newCount; i++) lines.add(`a${block.newStart + i}`);
+  }
+  return lines.size ? lines : undefined;
+}
+
 /** The kinds of quiet change a run holds, leading first: its layout (formatting includes whitespace), comments, imports. */
 export type QuietPart = 'whitespace' | 'formatting' | 'comments' | 'imports';
 export function quietParts(kinds: Iterable<NoiseKind>): QuietPart[] {

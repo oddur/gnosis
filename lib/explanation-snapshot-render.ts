@@ -12,7 +12,10 @@ import { CHANGES_CSS } from '../components/ChangesDiff';
 import type { GapHunk } from './diff-gaps';
 import type { SnapshotDefinitionsInput, SnapshotDiffInput, SnapshotRenderers } from './explanation-snapshot-build';
 import { inspectionFiles } from './inspection-cache';
-import { readDefinitions } from './syntax-scope-client';
+import { readDefinitions, readNoise } from './syntax-scope-client';
+import { peekFileMoves } from './moved-symbols-store';
+import { pathEnabled } from './code-intelligence';
+import { currentCodeIntelligence } from './use-syntax-contents';
 import { syntaxLanguage, type SyntaxDefinition } from './syntax-scope';
 import { fileRevisionKey, type PrFileSide } from './pr-changes';
 import { exportSchemaReport } from './schema-report-cache';
@@ -41,6 +44,22 @@ export function appSnapshotRenderers(appearance: DiffAppearance = DEFAULT_DIFF_A
     excerpt: (excerpt) => Promise.all(excerpt.hunks.map((hunk) => renderHunk(excerpt, hunk, excerptAppearance(appearance)))),
     // The schema card's reports, as the tab read them, else read without a model call.
     schema: exportSchemaReport,
+    // The outline's gate, moves and quiet changes, as the tab's diff has them.
+    structure: (path) => pathEnabled(currentCodeIntelligence(), path),
+    moves: (file) => peekFileMoves(fileRevisionKey(file.url, file.path, file.baseSha, file.headSha))?.marks,
+    noise: (file) => {
+      const language = syntaxLanguage(file.path);
+      if (!language) return Promise.resolve(undefined);
+      return readNoise({
+        fileKey: fileRevisionKey(file.url, file.path, file.baseSha, file.headSha),
+        url: file.url,
+        language,
+        text: file.afterText,
+        hunks: file.hunks,
+        priority: 'prefetch',
+        whole: false,
+      });
+    },
   };
 }
 

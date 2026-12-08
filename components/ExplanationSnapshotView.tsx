@@ -427,6 +427,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
     // The section picker keeps focus after a choice, and its typeahead would take J and K for a search: on the picker,
     // they step between sections first, as they do anywhere else in the page.
     const picker = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (!(event.target instanceof Element) || !event.target.closest('.snapshot-section-picker')) return;
       if (event.key.toLowerCase() !== 'j' && event.key.toLowerCase() !== 'k') return;
       event.stopPropagation();
@@ -956,19 +957,37 @@ function gapTargets(gap: SnapshotGap, file: string): GapTargets {
 function TrailingGap({ gap, file, actions }: { gap: SnapshotGap; file: string; actions: GapActions }) {
   const targets = gapTargets(gap, file);
   const hiddenIn = !!targets.hiddenIn?.length;
+  const elsewhere = targets.elsewhere !== undefined;
   return (
     <div
       className="diff-gap"
       role="group"
-      aria-label={hiddenIn ? hiddenLabel({ gap: targets }) : ELSEWHERE}
+      aria-label={hiddenIn ? hiddenLabel({ gap: targets }) : elsewhere ? ELSEWHERE : 'Changes hidden'}
       data-trailing=""
-      data-hidden-in={hiddenIn || undefined}
+      data-hidden-in={hiddenIn || gap.unnamed || undefined}
       data-elsewhere={targets.elsewhere}
     >
       <span className="diff-gap-trailing">
-        {hiddenIn ? hiddenBody(targets, actions.onOpenHidden, actions.onShowElsewhere) : elsewhereBody(targets, actions.onShowElsewhere)}
+        {hiddenIn ? hiddenBody(targets, actions.onOpenHidden, actions.onShowElsewhere) : elsewhere && elsewhereBody(targets, actions.onShowElsewhere)}
+        {gap.unnamed && <UnnamedChanges after={hiddenIn || elsewhere} />}
       </span>
     </div>
+  );
+}
+
+/** Changes hidden in a gap that the export cannot name (a draft section shows them), in the outside target's style. */
+function UnnamedChanges({ after }: { after: boolean }) {
+  return (
+    <>
+      {after && (
+        <span className="diff-gap-dot" aria-hidden="true">
+          ·
+        </span>
+      )}
+      <span className="diff-gap-count" data-hidden-target="unnamed">
+        Changes hidden
+      </span>
+    </>
   );
 }
 
@@ -1034,13 +1053,22 @@ function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidde
   const hiddenIn = !!targets?.hiddenIn?.length;
   const elsewhere = targets?.elsewhere !== undefined;
   const lines = hidden > 0 ? `${hidden.toLocaleString()} ${hidden === 1 ? 'line' : 'lines'} hidden` : '';
-  const label = targets && hiddenIn ? hiddenLabel({ gap: targets, hidden: hidden > 0 ? hidden : undefined }) : elsewhere ? ELSEWHERE : lines || 'Hunk';
+  const label =
+    targets && hiddenIn
+      ? hiddenLabel({ gap: targets, hidden: hidden > 0 ? hidden : undefined })
+      : elsewhere
+        ? ELSEWHERE
+        : hunk.gap?.unnamed
+          ? `${lines ? `${lines}: c` : 'C'}hanges hidden`
+          : lines || 'Hunk';
   const controls =
     targets && hiddenIn
       ? hiddenBody(targets, actions.onOpenHidden, actions.onShowElsewhere)
       : targets && elsewhere
         ? elsewhereBody(targets, actions.onShowElsewhere)
         : lines && <span className="diff-gap-count">{lines}</span>;
+  // Changes a section shows that is not in this export (a draft): hidden, with nowhere to name.
+  const unnamed = hunk.gap?.unnamed && <UnnamedChanges after={hiddenIn || elsewhere} />;
   return (
     <div
       className="diff-gap"
@@ -1048,14 +1076,19 @@ function HunkHeader({ hunk, hidden, file, actions }: { hunk: SnapshotHunk; hidde
       aria-label={label}
       data-hunk-header=""
       data-snapshot-gap={hidden || undefined}
-      data-hidden-in={hiddenIn || undefined}
+      data-hidden-in={hiddenIn || hunk.gap?.unnamed || undefined}
       data-elsewhere={targets?.elsewhere}
     >
       <HeaderRow
         location={
           scope ? <HunkScopeLabel scope={scope} file={name} /> : hunk.scope && 'topLevel' in hunk.scope ? <TopLevelLabel file={name} /> : undefined
         }
-        controls={controls || undefined}
+        controls={controls || unnamed ? (
+          <>
+            {controls}
+            {unnamed}
+          </>
+        ) : undefined}
         range={rows ? hunkRange({ oldStart: hunk.oldStart, newStart: hunk.newStart, rows }) : undefined}
         counts={hunk.added !== undefined && hunk.deleted !== undefined ? { added: hunk.added, deleted: hunk.deleted } : undefined}
       />

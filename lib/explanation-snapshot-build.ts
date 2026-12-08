@@ -12,10 +12,15 @@ import { elsewhereChanges, groupSlideHunks } from './slide-file-groups';
 import { LFS_VERSION } from './git-lfs';
 import { sectionSchemaGroups } from './schema-card-groups';
 import { snapshotSchemaReports, validateSnapshotSchema } from './explanation-snapshot-schema';
-import type { SchemaReport, SchemaReportRequest } from './schema-diff';
+import type { MigrationReport, SchemaReport, SchemaReportRequest } from './schema-diff';
+import { schemaRequestKey } from './schema-card-groups';
+import type { MoveMark } from './moved-symbols-core';
+import { noiseFilterOn, quietLines, type NoiseBlock } from './semantic-noise';
+import { syntaxLanguage } from './syntax-scope';
+import { pathFileKinds } from './file-kinds';
 import { snapshotGaps, snapshotOutline, snapshotSectionSymbols, type BlockOutline } from './explanation-snapshot-code';
 import { reviewGapHunks } from './review-gap-hunks';
-import { DEFAULT_DIFF_APPEARANCE, diffContextLines, reviewFileStatus, type DiffAppearance } from './review-diff';
+import { DEFAULT_DIFF_APPEARANCE, diffContextLines, noiseFilterOf, reviewFileStatus, type DiffAppearance } from './review-diff';
 import { topToBottomSource } from './diagram-direction';
 import { looksLikePackedList, splitIntoProseChecks } from './review-checks';
 import { normalizeMechanism } from './mechanism';
@@ -89,6 +94,15 @@ export interface SnapshotRenderers {
    * model call. Without it, or when it fails, the section has no schema view.
    */
   schema?: (request: SchemaReportRequest) => Promise<SchemaReport>;
+  /** Whether Settings › Code intelligence reads a path's structure. Without it, every language with a grammar is on. */
+  structure?: (path: string) => boolean;
+  /** A file's moved and renamed symbols (#398), as the tab's diff has them (lib/moved-symbols-store.ts). */
+  moves?: (file: SnapshotDefinitionsInput) => readonly MoveMark[] | undefined;
+  /**
+   * A file's quiet changes (#396), compared as the tab's diff compares them (lib/use-semantic-noise.ts): asked only
+   * while the reader's appearance hides some, with the new side the hunks were checked against.
+   */
+  noise?: (file: SnapshotDefinitionsInput & { hunks: GapHunk[]; afterText: string }) => Promise<readonly NoiseBlock[] | undefined>;
 }
 
 /** One file block of a section, as its code column shows it. */
@@ -405,23 +419,61 @@ function exportedSection(
   };
 }
 
+/** How long a schema read may take before its card is left out, and how many run at once. */
+export const SCHEMA_TIMEOUT_MS = 15_000;
+const SCHEMA_READS_AT_ONCE = 3;
+
 /**
- * The section's schema view, as its schema card shows it (components/SchemaDiagramCard.tsx): the reports of its own
- * migrations, read through `renderers.schema`. A read that fails leaves its group out, as the card would show an error.
+ * Each written section's schema view, as its schema card shows it (components/SchemaDiagramCard.tsx): the reports of
+ * its own migrations, read through `renderers.schema`. A request two sections share is read once, a few reads run at
+ * once, and a read that fails or does not come back in time leaves its group out, as the card would show an error;
+ * the rest of the export goes on.
  */
-async function sectionSchema(review: ReviewGuide, slide: Slide, renderers: SnapshotRenderers) {
-  const groups = renderers.schema ? sectionSchemaGroups(review, slide.affectedFiles, review.prUrl) : [];
-  if (!groups.length || !renderers.schema) return [];
+function sectionSchemas(review: ReviewGuide, slides: readonly Slide[], renderers: SnapshotRenderers): Promise<MigrationReport[]>[] {
   const read = renderers.schema;
-  const reports = await Promise.all(groups.map((group) => Promise.resolve().then(() => read(group.request)).catch(() => undefined)));
-  // Hidden characters as markers, as the validator shows them; a report the validator would refuse is left out.
-  return snapshotSchemaReports(reports, groups.map((group) => group.files)).flatMap((report) => {
-    try {
-      return validateSnapshotSchema([withVisibleCharacters(report)]);
-    } catch {
-      return [];
+  if (!read) return slides.map(() => Promise.resolve([]));
+  const reads = new Map<string, Promise<SchemaReport | undefined>>();
+  const queue: (() => void)[] = [];
+  let running = 0;
+  const next = () => {
+    if (running >= SCHEMA_READS_AT_ONCE) return;
+    const start = queue.shift();
+    if (start) start();
+  };
+  const readOnce = (request: SchemaReportRequest) => {
+    const key = schemaRequestKey(request);
+    let found = reads.get(key);
+    if (!found) {
+      found = new Promise<SchemaReport | undefined>((resolve) => {
+        queue.push(() => {
+          running++;
+          void withinBudget(() => read(request), SCHEMA_TIMEOUT_MS).then((report) => {
+            running--;
+            resolve(report);
+            next();
+          });
+        });
+        next();
+      });
+      reads.set(key, found);
     }
-  }).slice(0, SNAPSHOT_LIMITS.schemaReports);
+    return found;
+  };
+  return slides.map(async (slide) => {
+    const groups = sectionSchemaGroups(review, slide.affectedFiles, review.prUrl);
+    if (!groups.length) return [];
+    const reports = await Promise.all(groups.map((group) => readOnce(group.request)));
+    // Hidden characters as markers, as the validator shows them; a report the validator would refuse is left out.
+    return snapshotSchemaReports(reports, groups.map((group) => group.files))
+      .flatMap((report) => {
+        try {
+          return validateSnapshotSchema([withVisibleCharacters(report)]);
+        } catch {
+          return [];
+        }
+      })
+      .slice(0, SNAPSHOT_LIMITS.schemaReports);
+  });
 }
 
 /** The snapshot of what the Explanation tab shows for this explanation. */
@@ -457,6 +509,8 @@ export async function buildExplanationSnapshot(
     const shown = showHiddenCharacters(markdown);
     return shown.length <= limit ? markdown : `${shown.slice(0, limit - 1)}…`;
   };
+  // The sections' schema reads start together, before any section is built.
+  const schemas = code === 'diffs' ? sectionSchemas(review, written, renderers) : [];
   for (const [index, slide] of written.entries()) {
     const number = review.slides.indexOf(slide) + 1;
     const scope: ExcerptScope = { context, owners, section: number };
@@ -494,7 +548,7 @@ export async function buildExplanationSnapshot(
           const symbols = linker.hunkSymbols(filePath, input.hunks);
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           // The outline above the file and its share of the Symbols line, as the tab's diff lists them once parsed.
-          const outline = snapshotOutline(gapHunks, definitions, input.status);
+          const outline = (await outlineOf(review, filePath, input.path, gapHunks, definitions, fileLength, input.status, appearance, renderers)) ?? undefined;
           if (outline) outlines[block] = { filePath, path: input.path, listing: outline.listing };
           // Gaps over changes the section shows elsewhere or leaves out (#563), numbered as this export numbers sections.
           const gaps = snapshotGaps(gapHunks, { hidden, elsewhere, expandable, afterLines: fileLength }, (target) =>
@@ -527,7 +581,7 @@ export async function buildExplanationSnapshot(
       );
     }
     const symbols = code === 'diffs' ? snapshotSectionSymbols(outlines.filter(Boolean)) : [];
-    const schema = code === 'diffs' ? await sectionSchema(review, slide, renderers) : [];
+    const schema = code === 'diffs' ? await schemas[index] : [];
     const own = readExplanationDiagrams(slide);
     // One section has no overview: its diagrams join the section's, as in the tab.
     const diagrams = single && index === 0 ? [...readExplanationDiagrams({ id: 'overview', diagrams: review.overviewDiagrams ?? [] }), ...own] : own;
@@ -682,20 +736,62 @@ async function snapshotExcerpts(
  * A section file's definitions, as the tab's diff has them once it parsed the file: through `renderers.definitions`
  * at the revision ReviewDiff reads (lib/review-threads.ts `reviewDiffSource`). Undefined without one, or on failure.
  */
-const DEFINITIONS_TIMEOUT_MS = 10_000;
+export const DEFINITIONS_TIMEOUT_MS = 10_000;
 async function fileDefinitions(review: ReviewGuide, filePath: string, hunks: readonly GapHunk[], renderers: SnapshotRenderers) {
   const source = renderers.definitions && reviewDiffSource(review, filePath);
-  if (!source || !renderers.definitions) return undefined;
+  const read = renderers.definitions;
+  if (!source || !read) return undefined;
   // The old side, as the tab parses it, when the file deletes lines: hunks that only delete are named by it, and the
-  // outline finds removed symbols in it (components/useDiffFileModel.tsx).
+  // outline finds removed symbols in it (components/useDiffFileModel.tsx). It is read on a budget of its own, so a
+  // slow old side never costs the new side's definitions.
   const before = hunks.some((hunk) => hunk.rows.some((row) => row.type === '-'));
+  // A read that does not come back in time leaves the patch's breadcrumbs: an export never waits on it for long.
+  const [after, old] = await Promise.all([
+    withinBudget(() => read({ ...source, before: false }), DEFINITIONS_TIMEOUT_MS),
+    before ? withinBudget(() => read({ ...source, before: true }), DEFINITIONS_TIMEOUT_MS) : Promise.resolve(undefined),
+  ]);
+  if (!after && !old?.before) return undefined;
+  return { ...(after ?? {}), ...(old?.before ? { before: old.before } : {}) };
+}
+
+/**
+ * A file's outline as the tab's diff lists it (lib/explanation-snapshot-code.ts `snapshotOutline`), behind the tab's
+ * gate: a file with a grammar, on in Settings, not generated and no Git LFS pointer (components/SlideView.tsx
+ * `symbolBlocks`); with the file's moves (#398) and the quiet changes the reader's appearance hides (#396).
+ */
+async function outlineOf(
+  review: ReviewGuide,
+  filePath: string,
+  path: string,
+  hunks: GapHunk[],
+  definitions: Awaited<ReturnType<typeof fileDefinitions>>,
+  fileLength: number | undefined,
+  status: string | undefined,
+  appearance: DiffAppearance,
+  renderers: SnapshotRenderers
+) {
+  const lfs = hunks.some((hunk) => hunk.rows.some((row) => row.text.startsWith(LFS_VERSION)));
+  if (!syntaxLanguage(path) || renderers.structure?.(path) === false || pathFileKinds(path).generated.value || lfs) return undefined;
+  const source = reviewDiffSource(review, filePath);
+  const marks = source && renderers.moves?.({ ...source, before: false });
+  // Quiet changes are compared only where the tab compares them: a modified file whose new side is the code shown.
+  const filter = noiseFilterOf(appearance);
+  const noise = renderers.noise;
+  const blocks =
+    noise && source && noiseFilterOn(filter) && status === 'modified' && fileLength !== undefined && definitions?.afterText !== undefined
+      ? await withinBudget(() => noise({ ...source, before: false, hunks, afterText: definitions.afterText as string }), DEFINITIONS_TIMEOUT_MS)
+      : undefined;
+  return snapshotOutline(hunks, definitions, status, { marks: marks ?? undefined, quietLines: blocks ? quietLines(blocks, filter) : undefined });
+}
+
+/** `work`'s result, or undefined when it fails or takes longer than `ms`. */
+export async function withinBudget<T>(work: () => Promise<T>, ms: number): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    // A read that does not come back in time leaves the patch's breadcrumbs: an export never waits on it for long.
     return await Promise.race([
-      renderers.definitions({ ...source, before }),
+      Promise.resolve().then(work),
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), DEFINITIONS_TIMEOUT_MS);
+        timer = setTimeout(() => resolve(undefined), ms);
       }),
     ]);
   } catch {

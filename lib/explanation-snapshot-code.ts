@@ -3,6 +3,7 @@ import { outlineListing, type OutlineListing } from './outline-listing';
 import { outlineEntries, sectionSymbols } from './section-symbols';
 import { TOP_LEVEL_ID, type ChangedSymbol } from './symbol-outline';
 import type { SyntaxDefinition } from './syntax-scope';
+import type { MoveMark } from './moved-symbols-core';
 import {
   CRUMB_KEYWORD_MAX,
   CRUMB_TEXT_MAX,
@@ -79,9 +80,11 @@ export function outlineDefinitions(
 export function snapshotOutline(
   hunks: readonly GapHunk[],
   definitions: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[] } | undefined,
-  status: string | undefined
+  status: string | undefined,
+  /** The file's moves (#398), and the changed lines the reader's appearance hides as quiet (#396). */
+  { marks, quietLines }: { marks?: readonly MoveMark[]; quietLines?: ReadonlySet<string> } = {}
 ): { symbols: SnapshotOutlineSymbol[]; listing: OutlineListing } | undefined {
-  const listing = outlineListing(hunks, outlineDefinitions(definitions, status));
+  const listing = outlineListing(hunks, outlineDefinitions(definitions, status), { marks, quietLines });
   if (!listing) return undefined;
   const symbols = listing.symbols.flatMap((symbol) => outlineSymbol(symbol) ?? []).slice(0, SNAPSHOT_LIMITS.outlinePerFile);
   return { symbols, listing };
@@ -143,16 +146,20 @@ export function snapshotGaps(
   const out: (SnapshotGap | undefined)[] = hunks.map(() => undefined);
   let trailing: SnapshotGap | undefined;
   for (const gap of gaps ?? []) {
-    const hiddenIn = (gap.hiddenIn ?? [])
-      .flatMap((one) => target(one) ?? [])
+    const targets = (gap.hiddenIn ?? []).map(target);
+    // A change whose place the export cannot name still shows as hidden here, never as nothing.
+    const unnamed = targets.some((one) => !one);
+    const hiddenIn = targets
+      .flatMap((one) => one ?? [])
       .filter((one) => one.kind === 'section' || (one.lines >= 1 && one.start >= 1 && one.end >= one.start))
       .slice(0, SNAPSHOT_LIMITS.hiddenTargets)
       .map((one) => (one.kind === 'section' ? { ...one, names: one.names.slice(0, SNAPSHOT_LIMITS.sliceNames).map((name) => clip(name, 300)) } : one));
     const marked: SnapshotGap = {
       ...(hiddenIn.length ? { hiddenIn } : {}),
       ...(gap.elsewhere !== undefined ? { elsewhere: gap.elsewhereLine !== undefined && gap.elsewhereLine >= 1 ? { line: gap.elsewhereLine } : {} } : {}),
+      ...(unnamed ? { unnamed: true as const } : {}),
     };
-    if (!marked.hiddenIn && !marked.elsewhere) continue;
+    if (!marked.hiddenIn && !marked.elsewhere && !marked.unnamed) continue;
     if (gap.index >= hunks.length) trailing = marked;
     else out[gap.index] = marked;
   }

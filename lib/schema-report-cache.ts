@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SchemaReport, SchemaReportRequest } from './schema-diff';
+import { schemaRequestKey } from './schema-card-groups';
 
 /**
  * The schema diff reports the renderer has read (src/schema-diff-service.ts answers them), shared by Changes and the
@@ -9,15 +10,7 @@ const cached = new Map<string, SchemaReport>();
 const pending = new Map<string, Promise<SchemaReport>>();
 const LIMIT = 16;
 
-export const schemaRequestKey = (request: SchemaReportRequest) =>
-  JSON.stringify([
-    request.url,
-    request.baseRepo ?? '',
-    request.headRepo ?? '',
-    request.baseSha,
-    request.headSha,
-    [...request.files].sort((a, b) => a.path.localeCompare(b.path)).map((file) => [file.path, file.previousPath ?? '', file.status]),
-  ]);
+export { schemaRequestKey };
 
 export const peekSchemaReport = (request: SchemaReportRequest) => cached.get(schemaRequestKey(request));
 
@@ -83,9 +76,17 @@ export function loadSchemaReport(request: SchemaReportRequest): Promise<SchemaRe
  * model call, whatever the reader agreed to before: a model's reading comes only from its cache.
  */
 export function exportSchemaReport(request: SchemaReportRequest): Promise<SchemaReport> {
-  const value = cached.get(schemaRequestKey(request));
+  const key = schemaRequestKey(request);
+  const value = cached.get(key);
   if (value) return Promise.resolve(value);
-  return window.electronAPI.schemaReport({ ...request, allowModel: false });
+  // A read already on its way (the tab's, or another export's) is shared, never started twice.
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const work = window.electronAPI.schemaReport({ ...request, allowModel: false }).finally(() => {
+    if (pending.get(key) === work) pending.delete(key);
+  });
+  pending.set(key, work);
+  return work;
 }
 
 export type SchemaReportState =

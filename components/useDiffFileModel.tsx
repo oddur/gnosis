@@ -46,7 +46,7 @@ import { pinnedTopicLost } from '../lib/local-explanation';
 import { useSemanticNoise } from '../lib/use-semantic-noise';
 import { useFileMoves } from '../lib/use-moved-symbols';
 import type { MoveMark } from '../lib/moved-symbols-store';
-import { blockKey, fileNoise, hidden, noiseFilterOn, patchHunks, type FileNoise, type NoiseFilter, type NoiseKind } from '../lib/semantic-noise';
+import { blockKey, fileNoise, noiseFilterOn, patchHunks, quietLines as quietNoiseLines, type FileNoise, type NoiseFilter, type NoiseKind } from '../lib/semantic-noise';
 import { keepDiffLineInView } from '../lib/diff-layout';
 import { inspectionFiles } from '../lib/inspection-cache';
 import { traceStructure } from '../lib/structure-trace';
@@ -364,16 +364,7 @@ export function useDiffFileModel({
   const [shownNoise, setShownNoise] = useState<{ key: string; value: ReadonlySet<string> }>();
   const noiseShown = shownNoise?.key === revealKey ? shownNoise.value : (seed?.noise ?? NO_SHOWN_NOISE);
   // Changed lines the reader hides and has not opened: the outline leaves them out.
-  const quietLines = useMemo(() => {
-    if (!noiseOn || !noise.blocks) return undefined;
-    const lines = new Set<string>();
-    for (const block of noise.blocks) {
-      if (!hidden(block.kind, noiseFilter) || noiseShown.has(blockKey(block))) continue;
-      for (let i = 0; i < block.oldCount; i++) lines.add(`b${block.oldStart + i}`);
-      for (let i = 0; i < block.newCount; i++) lines.add(`a${block.newStart + i}`);
-    }
-    return lines.size ? lines : undefined;
-  }, [noiseOn, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown]);
+  const quietLines = useMemo(() => (noiseOn && noise.blocks ? quietNoiseLines(noise.blocks, noiseFilter, noiseShown) : undefined), [noiseOn, noise.blocks, noiseFilter.whitespace, noiseFilter.formatting, noiseFilter.comments, noiseFilter.imports, noiseShown]);
   const diffNoise = useMemo((): DiffNoise | undefined => {
     if (!noiseOn) return undefined;
     const file = noise.blocks ? fileNoise(noise.blocks, noiseFilter) : undefined;

@@ -1,6 +1,10 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildExplanationSnapshot, sectionDiffInputs, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import { DEFINITIONS_TIMEOUT_MS, SCHEMA_TIMEOUT_MS, buildExplanationSnapshot, sectionDiffInputs, type SnapshotRenderers } from '../lib/explanation-snapshot-build';
+import type { MoveMark } from '../lib/moved-symbols-core';
+import type { SyntaxDefinition } from '../lib/syntax-scope';
+import { noiseFilterOf } from '../lib/review-diff';
+import { quietLines } from '../lib/semantic-noise';
 import { validateExplanationSnapshot, type ExplanationSnapshot } from '../lib/explanation-snapshot';
 import { exportedSchemaReport, snapshotSchemaReports } from '../lib/explanation-snapshot-schema';
 import { outlineDefinitions } from '../lib/explanation-snapshot-code';
@@ -12,6 +16,7 @@ import { sectionSchemaGroups } from '../lib/schema-card-groups';
 import type { MigrationReport } from '../lib/schema-diff';
 import {
   MIGRATION_FILE,
+  WORKER_DEFINITIONS,
   exportFixtureSymbols,
   exportParityDefinitions,
   exportParityFixtureReview,
@@ -124,13 +129,15 @@ void test('gaps say where the changes a section leaves out went, as the tab mark
   });
 });
 
-void test('a gap names a section by its number in the export: a draft section it went to is not named', async () => {
+void test('a gap names a section by its number in the export; a change a draft section shows stays hidden, unnamed', async () => {
   const review = exportParityFixtureReview();
   review.slides[2].draftStatus = 'writing' as never;
   const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers());
   assert.ok(roundTrip(snapshot).ok);
   assert.equal(snapshot.sections.length, 2);
-  assert.equal(snapshot.sections[1].files[0].trailingGap, undefined, 'section 3 is a draft: nothing to point to');
+  // Section 3 is a draft: nothing to point to, but the change is still marked hidden, never shown as nothing.
+  assert.deepEqual(snapshot.sections[1].files[0].trailingGap, { unnamed: true });
+  assert.deepEqual(snapshot.sections[1].files[0].hunks[1].gap, { hiddenIn: [{ kind: 'outside', lines: 1, side: 'after', start: 4, end: 4 }] });
 });
 
 void test('the schema view is the reports the tab shows for the section, code-derived and verified only', async () => {
@@ -211,4 +218,96 @@ void test('the validator rejects malformed outlines, symbols, gaps and schema re
   extra.sections[1].schema[0].secret = 'x';
   const read = roundTrip(extra as unknown as ExplanationSnapshot);
   assert.ok(read.ok && !('secret' in (read.snapshot.sections[1].schema?.[0] ?? {})));
+});
+
+/** Runs `build` under fake timers, advancing them by `step` until it settles: a read that never answers times out. */
+async function settled<T>(t: TestContext, step: number, build: () => Promise<T>): Promise<T> {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const state = { done: false };
+  const result = build().finally(() => (state.done = true));
+  const finished = () => state.done;
+  for (let round = 0; round < 200 && !finished(); round++) {
+    for (let k = 0; k < 100 && !finished(); k++) await Promise.resolve();
+    if (!finished()) t.mock.timers.tick(step);
+  }
+  assert.ok(finished(), 'the export settles');
+  return result;
+}
+
+void test('a schema read that never answers leaves its card out and the export goes on; a shared migration is read once', async (t) => {
+  const stalled = await settled(t, SCHEMA_TIMEOUT_MS, () => build('diffs', { schema: () => new Promise(() => {}) }));
+  assert.equal(stalled.sections[1].schema, undefined);
+  assert.equal(stalled.sections[1].files.length, 2, 'the code is still there');
+  // Sections 2 and 3 both show the migration: one request, one read.
+  t.mock.timers.reset();
+  const review = exportParityFixtureReview();
+  review.slides[2].diffHunks = [...review.slides[2].diffHunks, ...review.slides[1].diffHunks.filter((hunk) => hunk.filePath.endsWith(MIGRATION_FILE))];
+  review.slides[2].affectedFiles = [...review.slides[2].affectedFiles, ...review.slides[1].affectedFiles.filter((path) => path.endsWith(MIGRATION_FILE))];
+  let reads = 0;
+  const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers({ schema: () => (reads++, Promise.resolve(exportSchemaReport())) }));
+  assert.equal(reads, 1);
+  assert.deepEqual(snapshot.sections.map((section) => section.schema?.length), [undefined, 1, 1]);
+});
+
+void test("a slow old side never costs the new side's definitions", async (t) => {
+  const snapshot = await settled(t, DEFINITIONS_TIMEOUT_MS, () =>
+    build('diffs', { definitions: (file) => (file.before ? new Promise(() => {}) : Promise.resolve({ after: WORKER_DEFINITIONS.after })) })
+  );
+  // The worker's outline and breadcrumbs come from its new side, as without the old one.
+  assert.deepEqual(snapshot.sections[1].files[0].outline?.map((symbol) => symbol.crumb), ['function start', 'function pause']);
+  assert.ok(snapshot.sections[1].files[0].hunks[0].scope);
+});
+
+void test("the outline takes the file's moves and quiet changes, and the tab's gate, as the tab's diff does", async () => {
+  const review = exportParityFixtureReview();
+  const [, , third] = review.slides;
+  const block = sectionDiffInputs(review, third, 3, theme)[1];
+  // `stop` was `stopAll` before: removed there, unless the move store says it moved.
+  const before: SyntaxDefinition[] = [...WORKER_DEFINITIONS.before.slice(0, 2), { ...WORKER_DEFINITIONS.before[2], name: 'stopAll', crumb: 'function stopAll' }];
+  const definitions = { after: WORKER_DEFINITIONS.after, before };
+  const mark: MoveMark = {
+    side: 'before',
+    kind: 'function',
+    name: 'stopAll',
+    label: 'stopAll()',
+    start: 7,
+    end: 9,
+    signatureEnd: 7,
+    other: { path: 'src/worker.ts', name: 'stop', start: 8, end: 10 } as MoveMark['other'],
+    sameFile: true,
+    exact: false,
+    renamed: true,
+    similarity: 0.9,
+    commentsChanged: false,
+  };
+  const outline = async (overrides: Partial<SnapshotRenderers>) =>
+    (await build('diffs', { definitions: (file) => Promise.resolve(file.path.endsWith('worker.ts') ? definitions : exportParityDefinitions(file.path)), ...overrides })).sections[2].files[1].outline?.map((symbol) => symbol.id);
+  const expected = (marks?: MoveMark[]) => outlineListing(block.gapHunks, definitions, { marks })?.symbols.map((symbol) => symbol.id);
+  assert.deepEqual(await outline({}), expected());
+  assert.deepEqual(await outline({ moves: () => [mark] }), expected([mark]));
+  assert.notDeepEqual(expected([mark]), expected(), 'the move leaves the old copy out');
+
+  // Quiet changes the appearance hides (whitespace, by default) leave their symbol out, as the tab's outline does.
+  const afterText = ['export function start() {', '  return begin();', '}', 'export const LIMIT = 4;', 'export function pause() {', '  await wait();', '}', 'export function stop() {', '  halt(true);', '}', ''].join('\n');
+  const quiet = await build('diffs', {
+    definitions: (file) => Promise.resolve(file.path.endsWith('worker.ts') ? { ...WORKER_DEFINITIONS, afterText } : exportParityDefinitions(file.path)),
+    noise: () => Promise.resolve([{ oldStart: 5, oldCount: 1, newStart: 6, newCount: 1, kind: 'whitespace' as const }]),
+  });
+  const [second] = [review.slides[1]];
+  const worker = sectionDiffInputs(review, second, 2, theme)[0];
+  const lines = quietLines([{ oldStart: 5, oldCount: 1, newStart: 6, newCount: 1, kind: 'whitespace' }], noiseFilterOf(undefined));
+  assert.deepEqual(
+    quiet.sections[1].files[0].outline?.map((symbol) => symbol.id),
+    outlineListing(worker.gapHunks, WORKER_DEFINITIONS, { quietLines: lines })?.symbols.map((symbol) => symbol.id)
+  );
+  assert.deepEqual(quiet.sections[1].files[0].outline?.map((symbol) => symbol.crumb), ['function start']);
+
+  // The tab's gate: a language Settings turns off, or a generated file, has no outline and adds no symbols.
+  const off = await build('diffs', { structure: (path) => !path.endsWith('worker.ts') });
+  assert.equal(off.sections[1].files[0].outline, undefined);
+  assert.equal(off.sections[1].symbols, undefined);
+  const generated = JSON.parse(JSON.stringify(exportParityFixtureReview()).replaceAll('src/worker.ts', 'src/worker.generated.ts')) as typeof review;
+  const snapshot = await buildExplanationSnapshot(generated, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers({ definitions: () => Promise.resolve(WORKER_DEFINITIONS) }));
+  assert.equal(snapshot.sections[1].files[0].path, 'src/worker.generated.ts');
+  assert.equal(snapshot.sections[1].files[0].outline, undefined);
 });
