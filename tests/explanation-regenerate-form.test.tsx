@@ -9,7 +9,7 @@ import type { GenerateReviewRequest } from '../lib/types';
 // on the explanation's own settings, reads Regenerate with a change summary, and leaves Remember off.
 const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
 const g = globalThis as Record<string, unknown>;
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'Element', 'Node', 'MouseEvent', 'Event', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'])
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'Element', 'Node', 'MouseEvent', 'Event', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'])
   Object.defineProperty(g, key, { value: (dom.window as unknown as Record<string, unknown>)[key], configurable: true });
 g.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -37,6 +37,18 @@ const run = (step: () => unknown) =>
   act(async () => {
     await step();
   });
+
+/**
+ * Lets React apply queued updates, one microtask turn inside act at a time, until `done` holds. Each turn waits on
+ * the work already queued, not on a clock; after 100 turns it fails with what was waited for and the page.
+ */
+async function settled(done: () => boolean, what: string) {
+  for (let i = 0; i < 100; i++) {
+    if (done()) return;
+    await run(() => Promise.resolve());
+  }
+  throw Error(`Timed out waiting for ${what}: ${document.body.innerHTML.slice(0, 500)}`);
+}
 
 const request: GenerateReviewRequest = {
   prUrl: 'https://github.com/org/repo/pull/1',
@@ -88,8 +100,8 @@ async function mount(focus: import('../components/ExplanationSetupDialog').Expla
       />
     )
   );
-  // The setup arrives over IPC: one more turn for it to render.
-  await run(() => undefined);
+  // The setup arrives over IPC: wait until its footer shows.
+  await settled(() => !!document.querySelector('.explanation-setup-footer'), 'the setup footer');
   return root;
 }
 
@@ -138,4 +150,40 @@ void test('a new explanation keeps Generate explanation and shows no summary', a
   assert.equal(document.querySelector('[data-regenerate-summary]'), null);
   assert.equal(document.querySelector<HTMLInputElement>('.explanation-remember input')?.checked, false);
   await run(() => root.unmount());
+});
+
+void test('⌘⇧G opens the setup only outside fields, IME composition, dialogs, menus and comboboxes', async () => {
+  const { regenerateShortcutFires } = await import('../lib/regenerate-shortcut');
+  document.body.innerHTML = '<main><button id="page">Page</button><input id="field"></main>';
+  const fires = (target: Element, init: KeyboardEventInit = {}) => {
+    let result: boolean | undefined;
+    const listener = (event: Event) => (result = regenerateShortcutFires(event as KeyboardEvent, true));
+    window.addEventListener('keydown', listener);
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', metaKey: true, shiftKey: true, bubbles: true, ...init }));
+    window.removeEventListener('keydown', listener);
+    return result;
+  };
+  const page = document.getElementById('page') as Element;
+  assert.equal(fires(page), true);
+  assert.equal(fires(page, { shiftKey: false }), false, 'Only with Shift');
+  assert.equal(fires(document.getElementById('field') as Element), false, 'Never while typing in a field');
+  assert.equal(fires(page, { isComposing: true }), false, 'Never during IME composition');
+  const menu = document.createElement('div');
+  menu.setAttribute('role', 'menu');
+  document.body.append(menu);
+  assert.equal(fires(page), false, 'Never with a menu open');
+  menu.remove();
+  const combobox = document.createElement('button');
+  combobox.setAttribute('role', 'combobox');
+  combobox.setAttribute('aria-expanded', 'true');
+  document.body.append(combobox);
+  assert.equal(fires(page), false, 'Never with a combobox open');
+  combobox.setAttribute('aria-expanded', 'false');
+  assert.equal(fires(page), true, 'A closed combobox does not block it');
+  assert.equal(fires(combobox), false, 'Never from inside a combobox');
+  combobox.remove();
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  document.body.append(dialog);
+  assert.equal(fires(page), false, 'Never over a dialog');
 });

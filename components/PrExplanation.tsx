@@ -19,6 +19,7 @@ import { isActiveTask, type ActivityTask } from '../lib/activity';
 import { countRender } from '../lib/render-count';
 import { NOISE_LEVELS } from '../lib/explanation-options';
 import { noiseLevelChanged, savedNoiseLevel } from '../lib/explanation-noise';
+import { explanationVersions } from '../lib/explanation-regenerate';
 import { explanationStyleChanged, savedExplanationStyle, styleChangeText } from '../lib/explanation-style';
 
 export function PrExplanation({
@@ -387,11 +388,8 @@ export function PrExplanation({
     }
   }
   // Versions (oldest is 1): regenerating writes a new one and keeps the rest, so each stays selectable.
-  const finished = entries.filter((entry) => !entry.status || entry.status === 'completed');
-  const versions = useMemo(
-    () => (finished.length > 1 ? finished.map((entry, i) => ({ id: entry.id, number: finished.length - i, savedAt: entry.savedAt })) : undefined),
-    [finished.map((entry) => entry.id).join(',')]
-  );
+  const versionsKey = entries.map((entry) => `${entry.id}@${entry.savedAt}@${entry.status ?? ''}`).join(',');
+  const versions = useMemo(() => explanationVersions(entries), [versionsKey]);
   const selectVersion = (id: string) => {
     if (id === review?.reviewId) return;
     setInitialSlideId(undefined);
@@ -584,6 +582,7 @@ export function PrExplanation({
             onReReview={(_prUrl, _previousReviewId, focus) => generate(focus)}
             versions={!readingDraft && versions && shownReview.reviewId ? { list: versions, current: shownReview.reviewId, onSelect: selectVersion } : undefined}
             regenerating={running}
+            regenerateBlocked={limited.length ? 'Too many files to explain' : undefined}
             onShowDraftProgress={readingDraft ? () => setShowProgress(true) : undefined}
             onShowActivity={onShowActivity}
             onOpenChanges={onOpenChanges}

@@ -35,6 +35,18 @@ const FIELD_NAMES: Record<SettingField, string> = {
   files: 'files',
 };
 
+/** The settings every saved explanation holds, and the field each belongs to. */
+const REQUIRED_KEYS: [Exclude<keyof ExplanationOptions, 'diagrams' | 'crossCheck' | 'shape' | 'provider' | 'model' | 'effort'>, SettingField][] = [
+  ['style', 'style'],
+  ['customInstructions', 'style'],
+  ['excludeGenerated', 'files'],
+  ['excludeTests', 'files'],
+  ['hiddenExtensions', 'files'],
+  ['fileOverrides', 'files'],
+  ['reduceNoise', 'noise'],
+  ['focusedSections', 'focusedSections'],
+];
+
 /** What the history keeps of how an explanation was generated (lib/types.ts, ReviewHistoryEntry). */
 export interface SavedSettings {
   explanationOptions?: Partial<ExplanationOptions>;
@@ -57,20 +69,19 @@ export function savedExplanationSettings(
   if (!raw) return { options: defaults, restored: false, defaulted: ALL_FIELDS };
   const defaulted: SettingField[] = [];
   const written = normalizeExplanationOptions(raw);
-  // Focused sections (#562): the explanation's own choice; one saved before the choice existed follows the repository.
-  if (!('focusedSections' in raw)) {
-    written.focusedSections = defaults.focusedSections;
-    defaulted.push('focusedSections');
+  // Each setting the explanation never saved (one saved before the setting existed) takes the repository's default,
+  // and is named. Diagrams, cross-check and shape are left out when they hold their first value (Automatic, off,
+  // Detect), so their absence is a saved choice, not a missing one.
+  for (const [key, field] of REQUIRED_KEYS) {
+    if (key in raw) continue;
+    Object.assign(written, { [key]: defaults[key] });
+    if (!defaulted.includes(field)) defaulted.push(field);
   }
   // Provider, model and effort (#573): the explanation's own (a retired model as its successor). Without one (a
   // briefing, one saved before the choice, or an unknown model), the repository's default, then Settings.
   if (!written.model) {
     Object.assign(written, modelChoice(defaults));
-    defaulted.push('model');
-  }
-  if (!('reduceNoise' in raw)) {
-    written.reduceNoise = defaults.reduceNoise;
-    defaulted.push('noise');
+    if (!defaulted.includes('model')) defaulted.push('model');
   }
   const options: ExplanationOptions = { ...written };
   // Reduce noise follows the repository's level when the explanation did, so Regenerate after a level change uses it.
@@ -200,3 +211,18 @@ export const isRegenerateShortcut = (
   !event.altKey &&
   (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
   event.key.toLowerCase() === REGENERATE_KEY;
+
+/**
+ * An explanation's finished versions, newest first, numbered from the oldest (1), by when each was saved. Undefined
+ * with one or none: there is nothing to switch between.
+ */
+export function explanationVersions(
+  entries: readonly { id: string; savedAt: string; status?: string }[]
+): { id: string; number: number; savedAt: string }[] | undefined {
+  const finished = entries
+    .filter((entry) => !entry.status || entry.status === 'completed')
+    .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  return finished.length > 1
+    ? finished.map((entry, i) => ({ id: entry.id, number: finished.length - i, savedAt: entry.savedAt }))
+    : undefined;
+}

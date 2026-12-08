@@ -6166,7 +6166,7 @@ a.finding-chip:focus-visible { outline:2px solid var(--ring);outline-offset:2px;
 .explanation-regenerate-summary { font-size:var(--type-control);line-height:1.5;color:var(--foreground);overflow-wrap:anywhere; }
 .explanation-setup-inline .explanation-regenerate-summary { max-width:65ch; }
 /* An explanation's versions, beside its actions: "Version N of M". */
-.explanation-version-select .selection-trigger { max-width:180px; }
+.explanation-version-select.selection-trigger { max-width:180px; }
 .repository-explanation-settings { display:grid;gap:12px;border-bottom:1px solid var(--border);padding-block:16px; }
 .repository-explanation-settings h4 { font-size:var(--type-control);font-weight:600; }
 .repository-explanation-settings>p { font-size:var(--type-caption);color:var(--muted-foreground); }

@@ -26,7 +26,8 @@ import type { SymbolLinkTarget } from '../../lib/symbol-links';
 import { explanationDiffPlace, explanationSection, noteSymbolRoute } from '../../lib/symbol-link-sections';
 import { type DiffAppearance } from '../../lib/review-diff';
 import { ArrowLeft, Bot, FileDown, X } from 'lucide-react';
-import { isRegenerateShortcut, REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation-regenerate';
+import { REGENERATE_LABEL, regenerateShortcutLabel } from '../../lib/explanation-regenerate';
+import { regenerateShortcutFires } from '../../lib/regenerate-shortcut';
 import { isMac } from '../../lib/platform';
 import { EntryActions } from '../../components/EntryActions';
 import { ExplanationExportDialog, type ExplanationExportActions } from '../../components/ExplanationExportDialog';
@@ -107,6 +108,8 @@ interface Props {
   /** Regenerate: opens the explanation's options. `focus`: the option to focus, as "Change" on the shape line does. */
   onReReview: (prUrl: string, previousReviewId?: string, focus?: import('../../components/ExplanationSetupDialog').ExplanationSetupFocus) => void;
   regenerating?: boolean;
+  /** Why Regenerate can't run now, as "Too many files to explain" for a PR over GitHub's file limit. */
+  regenerateBlocked?: string;
   /**
    * The explanation's versions, newest first (components/PrExplanation.tsx): regenerating writes a new one and keeps
    * the rest. The toolbar shows "Version N of M" to switch between them when there is more than one.
@@ -152,6 +155,7 @@ function ReviewPageContent({
   onNavigateHome,
   onReReview,
   regenerating = false,
+  regenerateBlocked,
   versions,
   onShowDraftProgress,
   initialSlideId,
@@ -835,16 +839,15 @@ function ReviewPageContent({
   const canRegenerate = !isLocal && !review.draft && !regenerating && !!review.reviewId;
   const reReview = useRef(onReReview);
   reReview.current = onReReview;
-  const regenerateWithSettings = useCallback(
-    () => reReview.current(review.prUrl, review.reviewId, 'settings'),
-    [review.prUrl, review.reviewId]
-  );
+  // Blocked (a PR over GitHub's file limit): the entries stay, disabled, and say why.
+  const regenerateWithSettings = useCallback(() => {
+    if (regenerateBlocked) toast.add({ title: 'Can’t regenerate this explanation', description: regenerateBlocked });
+    else reReview.current(review.prUrl, review.reviewId, 'settings');
+  }, [review.prUrl, review.reviewId, regenerateBlocked]);
   useEffect(() => {
     if (!active || !canRegenerate) return;
     const listener = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || !isRegenerateShortcut(event, isMac())) return;
-      // Not over a dialog: the setup it opens is one.
-      if (document.querySelector('[role="dialog"]')) return;
+      if (!regenerateShortcutFires(event, isMac())) return;
       event.preventDefault();
       regenerateWithSettings();
     };
@@ -926,7 +929,7 @@ function ReviewPageContent({
         id: 'regenerate-settings',
         icon: Bot,
         label: REGENERATE_LABEL,
-        hint: regenerateShortcutLabel(isMac()),
+        hint: regenerateBlocked ?? regenerateShortcutLabel(isMac()),
         group: 'Reviewing',
         keywords: 'regenerate explanation settings shape model style diagrams files noise version again',
         perform: regenerateWithSettings,
@@ -968,7 +971,7 @@ function ReviewPageContent({
     );
 
     return commands;
-  }, [review.slides, currentSlide, comments.length, handleJumpTo, handleDiffLayoutChange, diffLayout, onBack, openChat, canRegenerate, regenerateWithSettings]);
+  }, [review.slides, currentSlide, comments.length, handleJumpTo, handleDiffLayoutChange, diffLayout, onBack, openChat, canRegenerate, regenerateWithSettings, regenerateBlocked]);
 
   useEffect(() => {
     if (review.reviewId && currentLogin)
@@ -1242,7 +1245,7 @@ function ReviewPageContent({
           buttonClassName="explanation-menu-trigger"
           groups={[
             ...(canRegenerate
-              ? [[{ label: REGENERATE_LABEL, icon: <Bot size={14} />, run: regenerateWithSettings }]]
+              ? [[{ label: REGENERATE_LABEL, detail: regenerateBlocked, disabled: !!regenerateBlocked, icon: <Bot size={14} />, run: regenerateWithSettings }]]
               : []),
             ...(canExport ? [[{ label: 'Export as HTML…', icon: <FileDown size={14} />, run: () => setExportOpen(true) }]] : []),
           ]}

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   changeSummary,
   defaultedText,
+  explanationVersions,
   isRegenerateShortcut,
   regenerateChanges,
   savedExplanationSettings,
@@ -69,9 +70,15 @@ void test('written keeps its own noise and style where the options follow the re
 });
 
 void test('settings the explanation never saved take the current defaults and are named', () => {
-  const { written, defaulted } = savedExplanationSettings({ explanationOptions: { style: 'educational', fileOverrides: {} } }, defaults);
-  assert.deepEqual(defaulted, ['focusedSections', 'model', 'noise']);
+  const repository = { ...defaults, excludeTests: true, hiddenExtensions: ['.md'], diagrams: 'off' as const };
+  const { written, defaulted } = savedExplanationSettings({ explanationOptions: { style: 'educational', fileOverrides: {} } }, repository);
+  assert.deepEqual([...(defaulted ?? [])].sort(), ['files', 'focusedSections', 'model', 'noise', 'style']);
   assert.ok(written);
+  assert.equal(written.excludeTests, true, 'Every missing setting takes the repository default');
+  assert.deepEqual(written.hiddenExtensions, ['.md']);
+  // Diagrams are saved only when not Automatic, so a missing value is Automatic, not the repository's Off.
+  assert.equal(written.diagrams, undefined);
+  assert.ok(!defaulted?.includes('diagrams'));
   assert.equal(written.reduceNoise, 'aggressive');
   assert.equal(written.focusedSections, true);
   assert.equal(written.style, 'educational');
@@ -148,4 +155,16 @@ void test('the shortcut is Cmd+Shift+G on macOS and Ctrl+Shift+G elsewhere', () 
   assert.equal(isRegenerateShortcut(key, false), false);
   assert.equal(isRegenerateShortcut({ ...key, metaKey: false, ctrlKey: true }, false), true);
   assert.equal(isRegenerateShortcut({ ...key, shiftKey: false }, true), false);
+});
+
+void test('versions number from the oldest by when each was saved, finished ones only', () => {
+  const versions = explanationVersions([
+    { id: 'b', savedAt: '2026-11-02T10:00:00Z' },
+    { id: 'running', savedAt: '2026-11-04T10:00:00Z', status: 'generating' },
+    { id: 'c', savedAt: '2026-11-03T10:00:00Z', status: 'completed' },
+    { id: 'a', savedAt: '2026-11-01T10:00:00Z' },
+    { id: 'failed', savedAt: '2026-11-05T10:00:00Z', status: 'failed' },
+  ]);
+  assert.deepEqual(versions?.map((v) => [v.id, v.number]), [['c', 3], ['b', 2], ['a', 1]]);
+  assert.equal(explanationVersions([{ id: 'a', savedAt: '2026-11-01T10:00:00Z' }]), undefined, 'One version: no picker');
 });
