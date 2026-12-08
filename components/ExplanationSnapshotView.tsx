@@ -52,6 +52,29 @@ type CodeLineShow = (line: CodeLine) => (() => HTMLElement | undefined) | undefi
 /** Follows a symbol's target: an in-page fragment, or its lines on GitHub in a new tab. */
 const SymbolJumpContext = createContext<(target: string) => void>(() => {});
 
+/** The page's fragment with a link's section and line: its other keys (a shared link's `key=`) stay. */
+function mergedFragment(current: string, target: string): string {
+  const to = parseReaderFragment(target);
+  const pairs = parseReaderFragment(current);
+  for (const key of ['s', 'line', 'path']) {
+    const value = to.get(key);
+    if (value === undefined) pairs.delete(key);
+    else pairs.set(key, value);
+  }
+  return `#${formatReaderFragment(pairs)}`;
+}
+
+/**
+ * Each in-page symbol link's href, as the page's fragment with the link's place: a modified click (a new tab) opens a
+ * page that works, with the page's keys. The link's own place is kept in `data-target`.
+ */
+function refreshLinks() {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[href^="#s="], a[data-target]')) {
+    const target = (link.dataset.target ??= link.getAttribute('href') ?? '');
+    link.setAttribute('href', mergedFragment(window.location.hash, target));
+  }
+}
+
 /** `R12` / `L9` and a path, from a fragment's pairs. */
 function fragmentLine(pairs: ReadonlyMap<string, string>): CodeLine | undefined {
   const match = /^([RL])(\d{1,7})$/.exec(pairs.get('line') ?? '');
@@ -203,6 +226,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         pairs.delete('line');
         pairs.delete('path');
         history.replaceState(null, '', `#${formatReaderFragment(pairs)}`);
+        refreshLinks();
       }
       document.documentElement.dataset.readerSection = String(index);
     },
@@ -236,30 +260,30 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
         window.open(target, '_blank', 'noopener,noreferrer');
         return;
       }
-      const to = parseReaderFragment(target);
-      const index = Number(to.get('s'));
+      const index = Number(parseReaderFragment(target).get('s'));
       if (!Number.isSafeInteger(index)) return;
-      // The page's other keys stay (a shared link's `key=`); the jump is a step Back returns from.
-      const pairs = parseReaderFragment(window.location.hash);
-      for (const key of ['s', 'line', 'path']) {
-        const value = to.get(key);
-        if (value === undefined) pairs.delete(key);
-        else pairs.set(key, value);
+      // The page's other keys stay (a shared link's `key=`); the jump is a step Back returns from, to the section the
+      // reader was at.
+      const next = mergedFragment(window.location.hash, target);
+      if (next === window.location.hash) history.replaceState(null, '', next);
+      else {
+        history.replaceState(null, '', mergedFragment(window.location.hash, `#s=${reading()}`));
+        history.pushState(null, '', next);
       }
-      history.pushState(null, '', `#${formatReaderFragment(pairs)}`);
-      const line = fragmentLine(pairs);
+      refreshLinks();
+      const line = fragmentLine(parseReaderFragment(next));
       if (!line || !showLine(index, line)) go(index, { updateUrl: false });
     },
-    [go, showLine]
+    [go, showLine, reading]
   );
   // Links in the prose to a line of this page go through the same jump: a second click on the same link still goes.
   useEffect(() => {
     const click = (event: MouseEvent) => {
-      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#s="]') : null;
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[data-target], a[href^="#s="]') : null;
       // A modified click is the browser's: a new tab or window of the page.
       if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      jump(link.getAttribute('href') ?? '');
+      jump(link.dataset.target ?? link.getAttribute('href') ?? '');
     };
     document.addEventListener('click', click);
     return () => document.removeEventListener('click', click);
@@ -284,6 +308,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
   useEffect(() => {
     let follow: (() => void) | undefined;
     const open = () => {
+      refreshLinks();
       const index = fragmentSection();
       if (index === undefined) return;
       // A symbol's line: its section's code shows it, marked, instead of the section's top.
@@ -313,15 +338,14 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       follow = stop;
     };
     open();
+    refreshLinks();
     // Keys scroll the document from the start, as they would scroll a page: it takes focus when nothing else has it.
     if (document.activeElement === document.body || !document.activeElement) main.current?.focus({ preventScroll: true });
     document.documentElement.dataset.snapshotReady = '';
-    window.addEventListener('hashchange', open);
-    // Back and Forward between symbol jumps (pushState) come as popstate.
+    // A new fragment, typed or from Back and Forward between symbol jumps (pushState), comes as popstate.
     window.addEventListener('popstate', open);
     return () => {
       follow?.();
-      window.removeEventListener('hashchange', open);
       window.removeEventListener('popstate', open);
     };
   }, [go]);
@@ -460,7 +484,7 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
                       Change overview
                     </h2>
                     <Markdown className="reading-prose">{termMarkdown(snapshot.overview.summary, snapshot.terms)}</Markdown>
-                    <ExplanationOpenPoints points={snapshot.openPoints} />
+                    <ExplanationOpenPoints points={snapshot.openPoints} capped />
                     {snapshot.verification && <p className="explanation-verification">{snapshot.verification}</p>}
                   </div>
                   {snapshot.overview.diagrams.length > 0 && (
@@ -694,7 +718,7 @@ function SnapshotSectionView({
         {section.d2 && (
           <D2Diagram diagram={section.d2.spec} title={section.title} canShowCode={canShow && ((source) => covers(source))} onShowCode={canShow && showCode} />
         )}
-        <ExplanationOpenPoints points={openPoints} />
+        <ExplanationOpenPoints points={openPoints} capped />
         {note && <p className="explanation-verification">{note}</p>}
         {section.checks.length > 0 && (
           <div className="editorial-callout snapshot-checks">

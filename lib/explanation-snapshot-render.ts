@@ -9,7 +9,7 @@ import { codePalette, type PaletteTheme } from './code-palette';
 import { DEFAULT_DIFF_APPEARANCE, type DiffAppearance } from './review-diff';
 import { reviewDiffRenderOptions, reviewDiffTheme } from '../components/ReviewDiff';
 import { CHANGES_CSS } from '../components/ChangesDiff';
-import { afterLines, type GapHunk } from './diff-gaps';
+import type { GapHunk } from './diff-gaps';
 import type { SnapshotDefinitionsInput, SnapshotDiffInput, SnapshotRenderers } from './explanation-snapshot-build';
 import { inspectionFiles } from './inspection-cache';
 import { readDefinitions } from './syntax-scope-client';
@@ -70,9 +70,9 @@ async function fileDefinitions(file: SnapshotDefinitionsInput) {
     parse(contents.after, file.path, 'after'),
     file.before ? parse(contents.before, file.previousPath ?? file.path, 'before') : Promise.resolve(undefined),
   ]);
-  // The file's length too: the hunks' gaps end where it does (lib/diff-gaps.ts `diffGaps`), as the tab's do.
-  const afterLength = contents.after.kind === 'text' ? afterLines(contents.after.content).length : undefined;
-  return { ...(after ? { after } : {}), ...(before ? { before } : {}), ...(afterLength !== undefined ? { afterLines: afterLength } : {}) };
+  // The new side's text too: where it is the code the hunks show, the hunks' gaps end where it does, as the tab's do.
+  const afterText = contents.after.kind === 'text' ? contents.after.content : undefined;
+  return { ...(after ? { after } : {}), ...(before ? { before } : {}), ...(afterText !== undefined ? { afterText } : {}) };
 }
 
 /** One shown hunk as a patch of its own, so the reader can put a gap bar between hunks. */

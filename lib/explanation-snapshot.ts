@@ -474,8 +474,11 @@ export const SYMBOL_COLUMN_MAX = 10_000;
 /** What a crumb's text may hold. */
 export const CRUMB_TEXT_MAX = 300;
 export const CRUMB_KEYWORD_MAX = 40;
-/** Room for symbol links in an open point, past the length the tab cuts its text to. */
-export const OPEN_POINT_LINKS = 4000;
+/**
+ * The longest open point a snapshot holds: the tab's length, each character possibly a hidden-character marker (at
+ * most 10 long, `[U+10FFFF]`), and room for symbol link targets.
+ */
+export const OPEN_POINT_MAX = MAX_OPEN_POINT_LENGTH * 10 + 4000;
 
 function symbolTarget(v: unknown, links: LinkScope): string {
   const target = string(v, 'symbol target', SYMBOL_TARGET_MAX);
@@ -727,7 +730,7 @@ export function validateExplanationSnapshot(value: unknown): SnapshotValidation 
       openPoints:
         root.openPoints === undefined
           ? undefined
-          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', MAX_OPEN_POINT_LENGTH + OPEN_POINT_LINKS)),
+          : list(root.openPoints, 'open points', 6).map((point) => string(point, 'open point', OPEN_POINT_MAX)),
       sections,
       codeTheme: root.codeTheme === undefined ? undefined : validateCodeTheme(root.codeTheme),
     });

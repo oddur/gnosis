@@ -1,15 +1,19 @@
 import { Markdown } from './Markdown';
-import { capOpenPoint } from '../lib/open-points';
+import { shownOpenPoints } from '../lib/open-points';
 
 /**
  * "Open points a reviewer may want to raise" under the overview: research's open questions (lib/research-pipeline.ts
  * `openPoints`), shown as questions, never as facts. None when research left none.
  */
-export function ExplanationOpenPoints({ points }: { points: readonly unknown[] | undefined }) {
-  const shown = (points ?? [])
-    .filter((point): point is string => typeof point === 'string' && !!point.trim())
-    .slice(0, 6)
-    .map(capOpenPoint);
+export function ExplanationOpenPoints({
+  points,
+  capped = false,
+}: {
+  points: readonly unknown[] | undefined;
+  /** Already cut to the shared length (an export's, cut on the text before its links): shown as they are. */
+  capped?: boolean;
+}) {
+  const shown = shownOpenPoints(points, capped);
   if (!shown.length) return null;
   return (
     <section className="explanation-open-points" aria-label="Open points a reviewer may want to raise">

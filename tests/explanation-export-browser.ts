@@ -184,9 +184,22 @@ void app.whenReady().then(async () => {
     await js("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[href^=\"#s=1\"]').click()");
     await wait(`${landed(1)}&&location.hash==='#key=abc&s=1&line=R1&path=src%2Fcommand-queue.ts'`, 'the prose link lands on dispatch');
     await js('history.back()');
-    await wait("location.hash==='#key=abc&s=2'&&document.documentElement.dataset.readerSection==='2'", 'Back returns to section 2');
+    // Back: the section the reader was at, keys kept (the late-section case is below).
+    await wait("/^#key=abc&s=\\d$/.test(location.hash)&&location.hash.endsWith('s='+document.documentElement.dataset.readerSection)", 'Back returns, the key kept');
     await js("history.replaceState(null, '', location.pathname + location.search)");
     await capture('symbols');
+
+    // Back returns to where the reader was: a late section, reached by scrolling, with no fragment.
+    await open(fileUrl);
+    await js("(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=document.querySelector('[data-snapshot-section=\"3\"]').getBoundingClientRect().top-d.getBoundingClientRect().top})()");
+    await wait("document.querySelector('.snapshot-position').textContent==='Section 3 of 3'", 'scrolled to section 3');
+    await js(`${testHunk}.shadowRoot.querySelectorAll('[data-symbol-target]')[0].dispatchEvent(new MouseEvent('click',{bubbles:true,composed:true,metaKey:true}))`);
+    await wait(`${landed(1)}&&document.documentElement.dataset.readerSection==='1'`, 'the jump lands');
+    await js('history.back()');
+    await wait(
+      "location.hash==='#s=3'&&document.documentElement.dataset.readerSection==='3'&&Math.abs(document.querySelector('[data-snapshot-section=\"3\"]').getBoundingClientRect().top-document.querySelector('.snapshot-document').getBoundingClientRect().top)<40",
+      'Back returns to section 3'
+    );
 
     // J and K move between sections and write the section into the fragment.
     const key = (k: string) => js(`document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'${k}',bubbles:true}))`);
@@ -212,6 +225,11 @@ void app.whenReady().then(async () => {
     await wait("location.hash==='#key=abc&s=2'", 'the key stays in the fragment');
     // A link to a line opens on it, marked, and stays on it while the page above it mounts.
     await open(`${fileUrl}#key=abc&s=1&line=R45&path=src%2Fcommand-queue.ts`);
+    // In-page links carry the page's keys, so a new tab opened from one works.
+    assert.equal(
+      await js("document.querySelector('[data-snapshot-section=\"2\"] .snapshot-prose a[data-target]').getAttribute('href')"),
+      '#key=abc&s=1&line=R1&path=src%2Fcommand-queue.ts'
+    );
     await wait(
       `${landed(45)}&&(()=>{const r=[...document.querySelectorAll('[data-snapshot-section="1"] .snapshot-aside [data-snapshot-hunk]')].map(h=>h.shadowRoot.querySelector('[data-line="45"][data-here]')).find(Boolean).getBoundingClientRect();return r.top>0&&r.bottom<innerHeight})()`,
       'a line link opens on its line'

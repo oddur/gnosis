@@ -1,5 +1,5 @@
 import type { GapHunk } from './diff-gaps';
-import { diffGaps, revealedParts, shownLines } from './diff-gaps';
+import { diffGaps, revealedParts, shownLines, type GapPart } from './diff-gaps';
 import { hunkScopes, provisionalScopes, type HunkScope } from './hunk-scopes';
 import { resolvableIn } from './diff-symbol-jump';
 import { explanationDiffPlace, explanationSection } from './symbol-link-sections';
@@ -137,10 +137,28 @@ export function snapshotLinker(review: ReviewGuide, written: readonly Slide[], r
 export function outsideLinks(line: string): { text: string; link: boolean }[] {
   const parts: { text: string; link: boolean }[] = [];
   let from = 0;
+  // A code span (a run of backticks to the next run as long) holds no brackets: Markdown reads it as code.
+  const codeEnd = (start: number) => {
+    let run = start;
+    while (line[run] === '`') run++;
+    const ticks = line.slice(start, run);
+    for (let i = run; i < line.length; ) {
+      if (line[i] !== '`') {
+        i++;
+        continue;
+      }
+      let end = i;
+      while (line[end] === '`') end++;
+      if (end - i === ticks.length) return end - 1;
+      i = end;
+    }
+    return run - 1;
+  };
   const close = (start: number, open: string, shut: string) => {
     let depth = 0;
     for (let i = start; i < line.length; i++) {
       if (line[i] === '\\') i++;
+      else if (line[i] === '`') i = codeEnd(i);
       else if (line[i] === open) depth++;
       else if (line[i] === shut && --depth === 0) return i;
     }
@@ -149,6 +167,10 @@ export function outsideLinks(line: string): { text: string; link: boolean }[] {
   for (let i = 0; i < line.length; i++) {
     if (line[i] === '\\') {
       i++;
+      continue;
+    }
+    if (line[i] === '`') {
+      i = codeEnd(i);
       continue;
     }
     if (line[i] !== '[') continue;
@@ -200,14 +222,20 @@ export function snapshotScopes(
   definitions?: { after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number }
 ): (SnapshotScope | undefined)[] {
   // With the file's length, the gaps end where the file does, as the tab's do once it has the after side.
-  const gaps = diffGaps(hunks, definitions?.afterLines, { partial: true }) ?? [];
-  const parts = revealedParts(hunks, gaps, {});
-  const keys = parts.flatMap((part) => (part.kind === 'hunk' ? [part.key] : []));
-  if (keys.length !== hunks.length) return hunks.map(() => undefined);
-  if (definitions?.after) {
-    const scopes = hunkScopes(parts, gaps, definitions, shownLines(parts).after);
-    return keys.map((key) => snapshotScope(scopes.get(key), true));
+  const keysOf = (parts: GapPart[]) => parts.flatMap((part) => (part.kind === 'hunk' ? [part.key] : []));
+  const exact = definitions?.after ? diffGaps(hunks, definitions.afterLines, { partial: true }) : undefined;
+  if (definitions?.after && exact) {
+    const parts = revealedParts(hunks, exact, {});
+    const keys = keysOf(parts);
+    if (keys.length === hunks.length) {
+      const scopes = hunkScopes(parts, exact, definitions, shownLines(parts).after);
+      return keys.map((key) => snapshotScope(scopes.get(key), true));
+    }
   }
+  // No definitions, or gaps that do not fit them: the patch's hunk headers, as the tab shows them until it parses.
+  const parts = revealedParts(hunks, diffGaps(hunks, undefined, { partial: true }) ?? [], {});
+  const keys = keysOf(parts);
+  if (keys.length !== hunks.length) return hunks.map(() => undefined);
   const scopes = provisionalScopes(parts, patch);
   return keys.map((key) => snapshotScope(scopes.get(key), false));
 }

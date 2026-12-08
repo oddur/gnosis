@@ -31,7 +31,7 @@ import { explanationExportHtml, inlineScripts, readerTemplate, scriptJson, SNAPS
 import { SVG_ILLUSTRATION_SCRIPT } from '../lib/svg-illustration-document';
 import { createSnapshotSanitizer } from '../lib/snapshot-sanitize';
 import { showHiddenCharacters } from '../lib/visible-characters';
-import { capOpenPoint, MAX_OPEN_POINT_LENGTH } from '../lib/open-points';
+import { capOpenPoint, MAX_OPEN_POINT_LENGTH, shownOpenPoints } from '../lib/open-points';
 import { groupSlideHunks } from '../lib/slide-file-groups';
 import { rangeBlockHunks, sliceOwners } from '../lib/explanation-ranges';
 import { reviewGapHunks } from '../lib/review-gap-hunks';
@@ -826,6 +826,25 @@ void test("whatever it is given, the builder's snapshot passes the validator, an
   const shown = defined(points.openPoints)[0];
   assert.ok(shown.includes(`[\`dispatch\`](${SHOWN})`), 'linked');
   assert.equal(shown.replace(`[\`dispatch\`](${SHOWN})`, '`dispatch`'), capOpenPoint(point), 'the same visible text as the tab');
+  // The reader shows it as it comes: its links made it longer than the cut, and cutting it again would lose its end.
+  assert.ok(shown.length > MAX_OPEN_POINT_LENGTH);
+  assert.deepEqual(shownOpenPoints([shown], true), [shown]);
+  assert.notDeepEqual(shownOpenPoints([shown]), [shown]);
+});
+
+void test('the file bounds the gaps only when its text is the code the hunks show; else the patch crumbs', async () => {
+  // A short after file that is not the code shown: its length is not used, and the breadcrumbs still come.
+  const fake = excerptRenderers();
+  const renderers: SnapshotRenderers = { ...fake.renderers, definitions: () => Promise.resolve({ after: QUEUE_DEFINITIONS, afterText: 'x' }) };
+  const snapshot = await buildExplanationSnapshot(exportFixtureReview(), { code: 'diffs', gnosisVersion: '1', now: NOW, symbols: exportFixtureSymbols() }, renderers);
+  assert.ok(validateExplanationSnapshot(JSON.parse(JSON.stringify(snapshot))).ok);
+  assert.deepEqual(snapshot.sections[0].files[0].hunks.map((hunk) => hunk.scope && 'crumbs' in hunk.scope && hunk.scope.crumbs[0].name), ['dispatch', 'drain']);
+  // A length the hunks run past gives no gaps: the patch's hunk headers, as before the file is parsed.
+  const hunks = [{ oldStart: 10, newStart: 10, rows: [{ type: ' ' as const, text: 'a' }, { type: '+' as const, text: 'b' }], noEofOld: false, noEofNew: false }];
+  const patch = '@@ -10,1 +10,2 @@ export class BoundedQueue {\n a\n+b';
+  assert.equal(diffGaps(hunks, 3, { partial: true }), undefined);
+  assert.deepEqual(snapshotScopes(hunks, patch, { after: QUEUE_DEFINITIONS, afterLines: 3 }), snapshotScopes(hunks, patch));
+  assert.ok(snapshotScopes(hunks, patch)[0] && 'crumbs' in (snapshotScopes(hunks, patch)[0] ?? {}));
 });
 
 void test('a delete-only hunk takes its breadcrumb from the old side, as the tab does', () => {
@@ -843,8 +862,14 @@ void test('prose links skip Markdown links, brackets and parentheses balanced', 
     { text: '[see [`x`] there](https://x/(y))', link: true },
     { text: ' `z` [b] c', link: false },
   ]);
+  // A code span holds no link, whatever brackets it shows.
+  assert.deepEqual(outsideLinks('`[a](b)` and `]` [c](d)'), [
+    { text: '`[a](b)` and `]` ', link: false },
+    { text: '[c](d)', link: true },
+  ]);
   const review = exportFixtureReview();
   const linker = snapshotLinker(review, review.slides, ['klang/engine'], exportFixtureSymbols());
+  assert.equal(linker.prose('[`]`](x) `dispatch`'), `[\`]\`](x) [\`dispatch\`](${SHOWN})`);
   assert.equal(linker.prose('[a [`dispatch`] b](https://x/(y)) and `dispatch`'), `[a [\`dispatch\`] b](https://x/(y)) and [\`dispatch\`](${SHOWN})`);
 });
 
@@ -1058,10 +1083,10 @@ void test('open points in an export: transformed, then cut like the tab, and clo
   const snapshot = await buildExplanationSnapshot(review, { code: 'none', gnosisVersion: '1', now: NOW }, fake.renderers);
   const points = snapshot.openPoints ?? [];
   assert.equal(points.length, 2);
-  // The hidden character shows as a marker first; then the point is cut to the shared length with an ellipsis.
-  assert.equal(points[0].length, MAX_OPEN_POINT_LENGTH);
+  // Cut first, as the tab cuts the text it shows; then the hidden character shows as a marker.
   assert.ok(points[0].endsWith('…') && !points[0].includes('\u202e'));
-  assert.equal(points[0], capOpenPoint(showHiddenCharacters(long)));
+  assert.equal(points[0], showHiddenCharacters(capOpenPoint(long)));
+  assert.equal(points[0].length, MAX_OPEN_POINT_LENGTH + '[U+202E]'.length - 1);
   assert.ok(validateExplanationSnapshot(snapshot).ok);
   // A citation without a link is a code span, so `_` cannot become emphasis; one without a citation has no label.
   assert.equal(snapshot.sections[1].narrative, 'The description says it is faster. Shared `a_b_.ts:1`.');

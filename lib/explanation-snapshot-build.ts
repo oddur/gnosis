@@ -1,5 +1,5 @@
 import type { DiffHunk, ReviewGuide, Slide } from './types';
-import { hunkCounts, type GapHunk } from './diff-gaps';
+import { afterLines, hunkCounts, matchesAfter, type GapHunk } from './diff-gaps';
 import type { CodePalette } from './code-palette';
 import type { D2Render } from './d2';
 import { readExplanationDiagrams, orderDiagrams, type ExplanationDiagram } from './explanation-diagrams';
@@ -21,7 +21,7 @@ import type { MermaidKind } from './mermaid-diagram';
 import { sourceForPath } from './workbench';
 import { readVerification, verificationNote } from './explanation-verification';
 import { exportFindingMarkdown } from './finding-chips';
-import { MAX_OPEN_POINT_LENGTH, capOpenPoint } from './open-points';
+import { capOpenPoint } from './open-points';
 import { showHiddenCharacters } from './visible-characters';
 import { reviewDiffSource } from './review-threads';
 import { snapshotLinker, snapshotScopes, type SnapshotLinker } from './explanation-snapshot-symbols';
@@ -29,7 +29,7 @@ import type { SymbolResolver } from './symbol-links';
 import type { SyntaxDefinition } from './syntax-scope';
 import {
   SNAPSHOT_FORMAT,
-  OPEN_POINT_LINKS,
+  OPEN_POINT_MAX,
   SNAPSHOT_LIMITS,
   SNAPSHOT_VERSION,
   isPlainDiffHtml,
@@ -70,7 +70,7 @@ export interface SnapshotRenderers {
    */
   definitions?: (
     file: SnapshotDefinitionsInput
-  ) => Promise<{ after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterLines?: number } | undefined>;
+  ) => Promise<{ after?: readonly SyntaxDefinition[]; before?: readonly SyntaxDefinition[]; afterText?: string } | undefined>;
   /** The palette of the diffs' syntax theme, for file headers and gap bars. */
   palette?: (theme: string) => Promise<CodePalette | undefined>;
   /** A file's type icon for the dark code-tier header (lib/file-icons.ts). Without it, the reader shows a plain file. */
@@ -374,7 +374,10 @@ export async function buildExplanationSnapshot(
   // Linked only while the text still fits what the validator keeps; else as written, never a failed export.
   const linked = (markdown: string, limit: number = SNAPSHOT_LIMITS.text) => {
     const text = linker.prose(markdown);
-    return showHiddenCharacters(text).length > limit ? markdown : text;
+    if (showHiddenCharacters(text).length <= limit) return text;
+    // Too long with its links: as written, and cut when that is too long too, as the validator reads it.
+    const shown = showHiddenCharacters(markdown);
+    return shown.length <= limit ? markdown : `${shown.slice(0, limit - 1)}…`;
   };
   for (const [index, slide] of written.entries()) {
     const number = review.slides.indexOf(slide) + 1;
@@ -401,7 +404,12 @@ export async function buildExplanationSnapshot(
           themes.add(input.theme);
           const [rendered, definitions] = await Promise.all([renderers.diff(input), fileDefinitions(review, filePath, input.hunks, renderers)]);
           const html = rendered.map((one) => splitDiffHtml(one, styles));
-          const scopes = snapshotScopes(input.hunks, patch, definitions);
+          // The file's length bounds its gaps only when its text is the code the hunks show (lib/diff-gaps.ts `matchesAfter`).
+          const lines = definitions?.afterText === undefined ? undefined : afterLines(definitions.afterText);
+          const scopes = snapshotScopes(input.hunks, patch, definitions && {
+            ...definitions,
+            ...(lines && matchesAfter(input.hunks, lines) ? { afterLines: lines.length } : {}),
+          });
           const symbols = linker.hunkSymbols(filePath, input.hunks);
           const rows = input.hunks.flatMap((hunk) => hunk.rows);
           return {
@@ -464,7 +472,8 @@ export async function buildExplanationSnapshot(
     .filter((point): point is string => typeof point === 'string' && !!point.trim())
     .slice(0, 6)
     // Cut to the tab's length first, on the text it shows; the links add only targets.
-    .map((point) => linked(capOpenPoint(showHiddenCharacters(withoutCodeBlocks(point, code))), MAX_OPEN_POINT_LENGTH + OPEN_POINT_LINKS));
+    // The raw text first, as the tab cuts it; then its hidden characters as markers, and its links.
+    .map((point) => linked(showHiddenCharacters(capOpenPoint(withoutCodeBlocks(point, code))), OPEN_POINT_MAX));
   return {
     format: SNAPSHOT_FORMAT,
     version: SNAPSHOT_VERSION,
