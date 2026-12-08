@@ -376,6 +376,29 @@ void test('two one-sentence items are a list, also when they start with a pronou
     );
 });
 
+void test('separate edge cases with bold lead-in labels are a list; labelled reasoning is not', () => {
+  // The shape the grounding eval flagged (author-claim-backoff details: 3/3 bullet lines, 4 sentences, 1 not a list):
+  // the label "**Cancelled context.**" was counted as a sentence of its own.
+  const details = [
+    '- A success on the first call returns at once, with no sleep.',
+    '- **Cancelled context.** The loop does not check `ctx` between attempts.',
+    '- **Last failure:** after `MaxRetries` failures, `withRetry` returns the last error.',
+  ].join('\n');
+  assert.deepEqual(checkProseStyle(details).bulletOnlySections, [{ items: 3, listLike: true }]);
+  // A label of up to three words counts whatever the length of the text after it.
+  assert.deepEqual(checkProseStyle('- **Cancel.** Ignored.\n- **Retry.** Waits.').bulletOnlySections, [{ items: 2, listLike: true }]);
+  for (const reasoning of [
+    '- **Cache.** The cache keeps entries.\n- **Reads.** So reads are fast.',
+    '- **Cache.** The cache keeps entries.\n- **Then.** The writer clears them.',
+    '- **Cache.** The cache keeps entries.\n- **Reads.** Therefore reads are fast.',
+    '- **Cache.** The cache keeps entries. It never expires them.\n- **Reads.** Reads are fast.',
+    // A whole bold sentence is not a label: more than six words, or four to six with no more words after it.
+    '- **The cache keeps one entry for each key in memory.** It never expires them.\n- **Reads.** Reads are fast.',
+    '- **The retry loop stops early.** Always.\n- **Reads.** Reads are fast.',
+  ])
+    assert.equal(checkProseStyle(reasoning).bulletOnlySections[0].listLike, false, reasoning);
+});
+
 void test('a fence inside a list item ends lazy continuation', () => {
   const report = checkProseStyle('- An item\n  ```\n  code\n  ```\nNot a continuation.');
   assert.equal(report.bulletLines, 1);

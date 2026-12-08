@@ -19,8 +19,9 @@ export interface BulletOnlySection {
   heading?: string;
   items: number;
   /**
-   * The section's items are a real list: a single item, a numbered list, or one-sentence items where none continues
-   * the one before it with a reasoning connector ("So…", "Then…", "As a result…"). Otherwise it is reasoning split into bullets.
+   * The section's items are a real list: a single item, a numbered list, or one-sentence items (after a bold lead-in
+   * label such as "**Empty queue.**") where none continues the one before it with a reasoning connector ("So…",
+   * "Then…", "As a result…"). Otherwise it is reasoning split into bullets.
    */
   listLike: boolean;
 }
@@ -48,6 +49,26 @@ const TABLE = /^\s*\|/;
 const QUOTE = /^\s*>\s?/;
 /** A list item that leans on the one before it: reasoning, not a list. */
 const CONTINUES = /^(?:so|then|therefore|thus|hence|as a result|because of this|this means|which means)\b/i;
+/**
+ * A bold lead-in that names the item and ends in "." or ":" (`**Cancelled context.** The loop…`): a label, not a
+ * sentence of its own. Without the punctuation (`**So** reads…`) it is ordinary emphasis. A label of up to three words
+ * always counts; up to six words, only when the text after it has more words; a longer one is a bold sentence.
+ */
+const LEAD_LABEL =
+  /^(?:\*\*[^*\n]{1,80}?[.:]\*\*|__[^_\n]{1,80}?[.:]__|\*\*[^*\n]{1,80}?\*\*[.:]|__[^_\n]{1,80}?__[.:])\s+/;
+function withoutLabel(text: string): string {
+  const label = LEAD_LABEL.exec(text);
+  if (!label) return text;
+  const body = text.slice(label[0].length);
+  const words = (part: string) =>
+    part
+      .replace(/[*_.:]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+  const labelWords = words(label[0]);
+  return labelWords <= 3 || (labelWords <= 6 && labelWords < words(body)) ? body : text;
+}
 /** "May" as the month: before a day or year, or after in, of, until, since or by. */
 const MONTH_AFTER = /^\s+\d{1,4}\b/;
 const MONTH_BEFORE = /\b(?:in|of|until|since|by)\s+$/i;
@@ -209,15 +230,22 @@ export function checkProseStyle(markdown: string): ProseStyleReport {
       const listLike =
         items.length === 1 ||
         items.every((item) => item.ordered) ||
-        items.every(
-          (item) =>
-            splitSentences(item.text).length <= 1 &&
-            !CONTINUES.test(
-              plainProse(item.text)
-                .trim()
-                .replace(/^[*_]+/, '')
+        items.every((item) => {
+          const text = item.text.trim();
+          // A labelled edge case (`**Empty queue.** It returns at once.`) is one sentence after its label.
+          const body = withoutLabel(text);
+          return (
+            splitSentences(body).length <= 1 &&
+            [text, body].every(
+              (part) =>
+                !CONTINUES.test(
+                  plainProse(part)
+                    .trim()
+                    .replace(/^[*_]+/, '')
+                )
             )
-        );
+          );
+        });
       report.bulletOnlySections.push({
         ...(part.heading !== undefined ? { heading: part.heading } : {}),
         items: items.length,
