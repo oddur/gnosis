@@ -385,12 +385,14 @@ void test('separate edge cases with bold lead-in labels are a list; labelled rea
     '- **Last failure:** after `MaxRetries` failures, `withRetry` returns the last error.',
   ].join('\n');
   assert.deepEqual(checkProseStyle(details).bulletOnlySections, [{ items: 3, listLike: true }]);
+  // A label of up to three words counts whatever the length of the text after it.
+  assert.deepEqual(checkProseStyle('- **Cancel.** Ignored.\n- **Retry.** Waits.').bulletOnlySections, [{ items: 2, listLike: true }]);
   for (const reasoning of [
     '- **Cache.** The cache keeps entries.\n- **Reads.** So reads are fast.',
     '- **Cache.** The cache keeps entries.\n- **Then.** The writer clears them.',
     '- **Cache.** The cache keeps entries.\n- **Reads.** Therefore reads are fast.',
     '- **Cache.** The cache keeps entries. It never expires them.\n- **Reads.** Reads are fast.',
-    // A whole bold sentence is not a label: more than six words, or not shorter than what follows it.
+    // A whole bold sentence is not a label: more than six words, or four to six with no more words after it.
     '- **The cache keeps one entry for each key in memory.** It never expires them.\n- **Reads.** Reads are fast.',
     '- **The retry loop stops early.** Always.\n- **Reads.** Reads are fast.',
   ])

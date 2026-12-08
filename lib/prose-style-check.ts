@@ -51,8 +51,8 @@ const QUOTE = /^\s*>\s?/;
 const CONTINUES = /^(?:so|then|therefore|thus|hence|as a result|because of this|this means|which means)\b/i;
 /**
  * A bold lead-in that names the item and ends in "." or ":" (`**Cancelled context.** The loop…`): a label, not a
- * sentence of its own. Without the punctuation (`**So** reads…`) it is ordinary emphasis, and a long one (more than
- * six words, or not shorter than the text after it) is a bold sentence.
+ * sentence of its own. Without the punctuation (`**So** reads…`) it is ordinary emphasis. A label of up to three words
+ * always counts; up to six words, only when the text after it has more words; a longer one is a bold sentence.
  */
 const LEAD_LABEL =
   /^(?:\*\*[^*\n]{1,80}?[.:]\*\*|__[^_\n]{1,80}?[.:]__|\*\*[^*\n]{1,80}?\*\*[.:]|__[^_\n]{1,80}?__[.:])\s+/;
@@ -60,11 +60,14 @@ function withoutLabel(text: string): string {
   const label = LEAD_LABEL.exec(text);
   if (!label) return text;
   const body = text.slice(label[0].length);
-  const words = label[0]
-    .replace(/[*_.:]/g, ' ')
-    .trim()
-    .split(/\s+/).length;
-  return words <= 6 && label[0].trim().length < body.trim().length ? body : text;
+  const words = (part: string) =>
+    part
+      .replace(/[*_.:]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean).length;
+  const labelWords = words(label[0]);
+  return labelWords <= 3 || (labelWords <= 6 && labelWords < words(body)) ? body : text;
 }
 /** "May" as the month: before a day or year, or after in, of, until, since or by. */
 const MONTH_AFTER = /^\s+\d{1,4}\b/;
