@@ -215,9 +215,9 @@ import { normalizeFileSummaries } from '../lib/file-summaries';
 import { normalizeInlineExplanations } from '../lib/inline-explanations';
 import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
-import { normalizeSectionExcerpts } from '../lib/explanation-excerpts';
+import { emptyExcerptStats, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
-import { writerAccess, type ResearchSummary } from '../lib/explanation-verification';
+import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
 import { findingMaterial, openPoints, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
 import { carriedFindings, keptText, nextFindingNumber, savedFinding } from '../lib/research-findings';
 import { findingsBlock } from '../lib/research-prompt';
@@ -4147,9 +4147,19 @@ async function runBackgroundGeneration(
       });
     }
 
-    // Code excerpts in a narrative show only lines of its own hunks (lib/explanation-excerpts.ts); the rest go.
+    // Code excerpts in a narrative show only lines of its own hunks, tied to their paragraph (lib/explanation-excerpts.ts);
+    // the rest go. Trims and drops count over every pass, kept ones at the last (the verification note).
+    const excerptCounts = { kept: 0, trimmed: 0, dropped: 0 };
+    const excerptPass = (slide: Slide, last = false) => {
+      const stats = emptyExcerptStats();
+      const text = normalizeSectionExcerpts(slide, slide.diffHunks, {}, stats);
+      excerptCounts.trimmed += stats.trimmed;
+      excerptCounts.dropped += stats.dropped;
+      if (last) excerptCounts.kept += stats.kept;
+      return text;
+    };
     for (const slide of resolvedSlides) {
-      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      const text = excerptPass(slide);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
@@ -4176,7 +4186,7 @@ async function runBackgroundGeneration(
     // A rewrite may move or drop an excerpt: they show only the section's own lines again.
     resolvedSlides = groundedSections.sections;
     for (const slide of resolvedSlides) {
-      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      const text = excerptPass(slide);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
@@ -4286,13 +4296,17 @@ async function runBackgroundGeneration(
     const fileMetadata = optionalMetadata.finish();
     for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) {
       // Again after the text edit, which may have changed an excerpt; the details share the section's limit.
-      const text = normalizeSectionExcerpts(slide, slide.diffHunks);
+      const text = excerptPass(slide, true);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
       // Diagram evidence outside the section's own code is dropped, so Show code always lands (lib/diagram-evidence.ts).
       Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     }
+    // Activity shows what the excerpt check trimmed or dropped beside the grounding note, on the check step.
+    const excerptNote = excerptCounts.trimmed + excerptCounts.dropped ? excerptsText(excerptCounts) : undefined;
+    if (excerptNote)
+      explanationBuilds.event(reviewId, { type: 'grounding', note: [groundingActivityNote(groundingStats), excerptNote].filter(Boolean).join(' · ') });
 
     // Diagrams (docs/diagrams.md): the ones still drawing get a grace after the writers (DIAGRAM_GRACE_MS), then stop
     // as not drawn. Each place keeps what was drawn, and a plan for what can still be drawn (On request, a usage
@@ -4375,6 +4389,7 @@ async function runBackgroundGeneration(
           importedFiles: Object.keys(neighborFiles).length,
         },
         grounding: groundingStats,
+        excerpts: excerptCounts,
         ...(researchOn ? { research: true, ...(researchSummary ? { researchRun: researchSummary } : {}) } : {}),
         ...writerAccess({
           localTools: localToolsOn,

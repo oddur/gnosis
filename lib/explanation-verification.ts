@@ -1,5 +1,12 @@
 import type { GroundingStats } from './explanation-grounding-pass';
 
+/** The excerpt check's counts (lib/explanation-excerpt-relevance.ts): trims and drops summed over every pass. */
+export interface ExcerptCounts {
+  kept: number;
+  trimmed: number;
+  dropped: number;
+}
+
 /**
  * The verification note: one quiet, deterministic line at the end of the overview that says what the explanation read
  * and what Gnosis checked. Code builds it from saved facts; no model writes it. With research, it says what research
@@ -32,6 +39,8 @@ export interface ExplanationVerification {
   context: { definitions?: boolean; fileContents?: boolean; importedFiles?: number };
   /** The grounding check's counts (lib/explanation-grounding-pass.ts). */
   grounding: GroundingStats;
+  /** The excerpt check's counts. Absent before it existed. */
+  excerpts?: ExcerptCounts;
   /** Research ran (setting Automatic); `researchRun` says what it did. Absent or false: no research step. */
   research?: boolean;
   researchRun?: ResearchSummary;
@@ -78,6 +87,12 @@ function groundingText(grounding: GroundingStats): string {
   return parts.length ? `Named code checked against it: ${parts.join(', ')}` : 'All named code traced to the source';
 }
 
+/** "Code excerpts: 2 kept, 1 trimmed, 1 dropped", or nothing when the explanation met none. */
+export function excerptsText(counts: ExcerptCounts | undefined): string | undefined {
+  if (!counts || counts.kept + counts.dropped === 0) return undefined;
+  return `Code excerpts: ${counts.kept} kept, ${counts.trimmed} trimmed, ${counts.dropped} dropped`;
+}
+
 const SKIPPED: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   unavailable: 'Research was unavailable, so it was skipped',
   timeout: 'Research was skipped: it ran past its 2-minute limit',
@@ -119,6 +134,7 @@ export function verificationNote(v: ExplanationVerification): string {
     `${commits}, with ${contextText(v.context)}.`,
     v.research && v.researchRun ? `${researchText(v.researchRun)}.` : '',
     `${groundingText(v.grounding)}.`,
+    excerptsText(v.excerpts) ? `${excerptsText(v.excerpts)}.` : '',
     notDone ? `${notDone.charAt(0).toUpperCase()}${notDone.slice(1)}.` : '',
   ]
     .filter(Boolean)
@@ -140,6 +156,8 @@ export function readVerification(value: unknown): ExplanationVerification | unde
     ungrounded: count(g.ungrounded),
   };
   if (Object.values(grounding).some((n) => n === undefined)) return undefined;
+  const e = v.excerpts as Partial<ExcerptCounts> | undefined;
+  const excerpts = e && { kept: count(e.kept), trimmed: count(e.trimmed), dropped: count(e.dropped) };
   const sha = (s: unknown) => (typeof s === 'string' && /^[0-9a-f]{7,64}$/i.test(s) ? s : undefined);
   return {
     ...(sha(v.head) ? { head: sha(v.head) } : {}),
@@ -151,6 +169,7 @@ export function readVerification(value: unknown): ExplanationVerification | unde
       importedFiles: count(v.context.importedFiles) ?? 0,
     },
     grounding: grounding as GroundingStats,
+    ...(excerpts && Object.values(excerpts).every((n) => n !== undefined) ? { excerpts: excerpts as ExcerptCounts } : {}),
     research: v.research === true,
     ...(readResearch(v.researchRun) ? { researchRun: readResearch(v.researchRun) } : {}),
     ...(v.web === true ? { web: true } : {}),

@@ -1,5 +1,6 @@
 import readline from 'node:readline/promises';
 import { generateSlide } from '../lib/agent';
+import { emptyExcerptStats, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_CODEX_MODEL, type ModelId, type Provider } from '../lib/models';
 import {
   DEFAULT_GROUNDING_SET,
@@ -20,7 +21,8 @@ import { formatProseStyleReport, type ProseStyleItem } from './prose-style-eval-
  * Options: --set <file>, --provider claude|codex, --model <id>, --effort <level>.
  * The score reads the writer's own text, before the grounding pass removes anything: it measures how often a writer
  * reaches for a name or value its sources do not hold. It also prints the prose-style check of each narrative and its
- * details (scripts/prose-style-eval-lib.ts), with no extra call. See evals/README.md.
+ * details (scripts/prose-style-eval-lib.ts), and what the excerpt check keeps, trims and drops, with no extra call.
+ * See evals/README.md.
  */
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -55,9 +57,12 @@ async function main() {
   for (const item of cases) {
     try {
       console.log(`[eval:grounding] ${item.id}`);
-      const { context } = groundingCaseContext(item);
+      const { context, diffHunks } = groundingCaseContext(item);
       const slide = await generateSlide({ topicContext: context, providerName: provider, model, effort });
-      style.push({ id: item.id, text: [slide.title ? `## ${slide.title}` : '', slide.narrative].filter(Boolean).join('\n\n') });
+      // The writer's excerpts, checked as the app checks them (lib/explanation-excerpt-relevance.ts), with no call.
+      const excerpts = emptyExcerptStats();
+      normalizeSectionExcerpts(slide, diffHunks, {}, excerpts);
+      style.push({ id: item.id, text: [slide.title ? `## ${slide.title}` : '', slide.narrative].filter(Boolean).join('\n\n'), excerpts });
       if (slide.details?.trim()) style.push({ id: `${item.id} (details)`, text: slide.details });
       const prose = [slide.title ? `## ${slide.title}` : '', slide.narrative, slide.details ?? '']
         .filter(Boolean)

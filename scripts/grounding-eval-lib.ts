@@ -12,7 +12,8 @@ import {
 } from '../lib/explanation-grounding';
 import { groundExplanationSections } from '../lib/explanation-grounding-pass';
 import type { GenerateOptions } from '../lib/provider';
-import type { TopicPlan } from '../lib/types';
+import { resolveDiffHunks } from '../lib/hunk-ownership';
+import type { DiffHunk, TopicPlan } from '../lib/types';
 
 /**
  * The hallucination eval (evals/README.md): synthetic PRs whose tempting explanation is wrong. A writer explains each
@@ -81,12 +82,16 @@ export function loadGroundingEvalSet(file = DEFAULT_GROUNDING_SET): GroundingEva
 }
 
 /** What the case's writer is given: one section over every hunk, with the PR's title and description as author text. */
-export function groundingCaseContext(item: GroundingEvalCase): { context: string; hunks: number } {
+export function groundingCaseContext(item: GroundingEvalCase): { context: string; hunks: number; diffHunks: DiffHunk[] } {
   return writerTopicContext(fs.readFileSync(item.diffPath, 'utf8'), item.title, item.description);
 }
 
 /** One section over every hunk of a unified diff, with a PR title and description as author text. */
-export function writerTopicContext(text: string, title: string, description: string): { context: string; hunks: number } {
+export function writerTopicContext(
+  text: string,
+  title: string,
+  description: string
+): { context: string; hunks: number; diffHunks: DiffHunk[] } {
   const diff = text.replace(/\r\n/g, '\n');
   const hunks = buildIndexedHunks(diff, {}, {});
   const topic: TopicPlan = {
@@ -109,7 +114,9 @@ export function writerTopicContext(text: string, title: string, description: str
     '',
     [topic]
   );
-  return { context, hunks: hunks.length };
+  // The section's hunks as the app saves them, for the excerpt check.
+  const diffHunks = resolveDiffHunks(topic.hunkIds, new Map(hunks.map((hunk) => [hunk.id, hunk])));
+  return { context, hunks: hunks.length, diffHunks };
 }
 
 export interface GroundingScore {

@@ -121,6 +121,17 @@ Each text gets one line: bullet lines out of prose lines, sections that are only
 
 **The bar**, over the whole run: bullet lines under 40% of prose lines, 0 all-bullet sections that are not a list, 0 banned modals and 0 semicolons. A section that is only bullets counts as a list when it is a numbered list, a single item, or one-sentence items where no item continues the one before with a reasoning connector ("So…", "Then…", "As a result…"). Long sentences and "e.g." are reported but are not in the bar. No baseline has been run yet.
 
+### Code excerpts
+
+The grounding eval also runs each section's excerpts (narrative and details together) through the app's excerpt check, `lib/explanation-excerpt-relevance.ts`, against the case's hunks. It is pure code, with no extra call. The section's line ends with `excerpts N (tied T, trimmed R, dropped D)`, and an `Excerpts` line after the style bar gives the totals:
+
+- **per section**: excerpt fences the writer wrote, over the sections checked;
+- **tied before trimming**: the share whose lines hold a name, path or value that the paragraph above puts in backticks (rule a), before any trimming;
+- **trimmed**: the share shown, but cut to fewer lines (rule b, at most 6 lines unless one whole control-flow block, up to 12; rule d, at most 3 lines of a data file);
+- **dropped**: the share removed: unresolved, untied, a repeat of more than half of a hunk longer than 6 lines (rule c), or past the limit of 2 per section.
+
+Each share is of the excerpts written. There is no bar yet: a good run has a high tied share and few excerpts per section. No baseline has been run yet.
+
 ## Comparing a new run
 
 1. Run the eval on the same scenarios, with the same model.

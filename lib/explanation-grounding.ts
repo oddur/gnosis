@@ -535,6 +535,67 @@ export function ungroundedInSpan(
   return expressionTokens(text).filter((token) => !tokenGrounded(token, check));
 }
 
+/**
+ * The names, paths and values one backticked span names, read as `ungroundedInSpan` reads them (`name()` is `name`,
+ * a quoted string is its content, a path loses its line suffix), with no check against any source. Language keywords
+ * name nothing; an expression names itself and its pieces. For the excerpt check (lib/explanation-excerpt-relevance.ts).
+ */
+export function spanItems(span: string): { text: string; kind: GroundingKind }[] {
+  const text = span.trim();
+  if (!text || !/[A-Za-z0-9]/.test(text)) return [];
+  const named = (name: string) => name.length >= 2 && !KEYWORDS.has(name.toLowerCase());
+  if (/^(['"]).*\1$/s.test(text)) return text.slice(1, -1).trim() ? [{ text, kind: 'literal' }] : [];
+  if (NUMBER_LIKE.test(text) || /^\d+(?:\.\d+){2,}/.test(text) || /^v\d/.test(text)) return [{ text, kind: 'literal' }];
+  if (!/\s/.test(text) && !/:\/\//.test(text) && (PATH_LIKE.test(text) || (/\//.test(text) && /^[\w@~./-]+$/.test(text))))
+    return [{ text, kind: 'path' }];
+  const callee = /^([A-Za-z_$][\w$]*(?:(?:\?\.|\.|::|#)[A-Za-z_$][\w$]*)*)(?:<[^>]*>)?\([^()]*\)$/.exec(text);
+  const name = callee?.[1] ?? text.replace(/(?:<[^<>]*>|\[\]|[?!])+$/, '');
+  if (/^[A-Za-z_$][\w$]*$/.test(name)) return named(name) ? [{ text: name, kind: 'identifier' }] : [];
+  if (/^[A-Za-z_$@][\w$]*(?:(?:\?\.|\.|::|#|!\.)[A-Za-z_$][\w$]*|\[[^\]]*\])+$/.test(name))
+    return [{ text: name, kind: 'identifier' }];
+  if (!/\s/.test(text) && /^[@\w.$:/=-]+$/.test(text) && /-|^@|^\./.test(text) && !/[=]/.test(text))
+    return [{ text, kind: 'literal' }];
+  // An expression: as written, and each piece that names something on its own.
+  const pieces = expressionTokens(text).filter((token) =>
+    token.kind === 'literal' ? token.text.length >= 2 || /^['"]/.test(token.text) : named(token.text)
+  );
+  return [{ text, kind: 'literal' }, ...pieces];
+}
+
+/** Whether one line of code holds an item `spanItems` read: as a whole word, a string's content, or a number's value. */
+export function codeHoldsItem(code: string, item: { text: string; kind: GroundingKind }): boolean {
+  const { text } = item;
+  if (item.kind === 'path') {
+    const path = text.replace(/(?::-?\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$/, '').replace(/^(?:\.\/|[ab]\/)/, '').replace(/\/$/, '');
+    // As written, or as an import names it, without its extension.
+    return [path, path.replace(/\.[A-Za-z0-9]+$/, '')].some(
+      (form) => !!form && new RegExp(`(?<![\\w.@-])${escapeRegExp(form)}(?![\\w-])`).test(code)
+    );
+  }
+  if (item.kind === 'identifier') {
+    if (hasWord(code, text)) return true;
+    const dotted = text.replace(/::|#|\?\./g, '.').replace(/!(?=\.)/g, '').replace(/\[[^\]]*\]/g, '');
+    if (dotted !== text && hasWord(code, dotted)) return true;
+    // `Foo.bar` where the line defines or calls `bar` on its own.
+    const member = dotted.slice(dotted.lastIndexOf('.') + 1);
+    return dotted.includes('.') && member.length >= 3 && !KEYWORDS.has(member.toLowerCase()) && hasWord(code, member);
+  }
+  if (/^(['"]).*\1$/s.test(text)) return code.includes(text.slice(1, -1));
+  const number = NUMBER_LIKE.exec(text);
+  if (number) {
+    if (hasWord(code, text)) return true;
+    const unit = number[1] as string | undefined;
+    const value = canonicalNumber(text.slice(0, text.length - (unit?.length ?? 0)).trim());
+    if (value === undefined) return false;
+    const numbers = new Set<string>();
+    collectNumbers(code, numbers);
+    const factors = UNIT_FACTORS[unitKey(unit) ?? ''] ?? [1];
+    return factors.some((factor) => numbers.has(numberKey(Math.abs(Number(value)) * factor)));
+  }
+  if (/^v\d/.test(text)) return code.includes(text.slice(1));
+  return code.replace(/\s+/g, ' ').includes(text.replace(/\s+/g, ' ')) || (/^-/.test(text) && code.includes(text.replace(/^-+/, '')));
+}
+
 // ── Markdown: blocks, sentences and inline code ─────────────────────────────
 
 // A fence at any indent: inside a list item it is indented, and it is still code, never prose.
