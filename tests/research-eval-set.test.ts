@@ -113,7 +113,16 @@ void test('the report totals needed facts and ungrounded claims against the bar'
       id: 'a',
       need: 'reachability',
       score: { ungrounded: [], forbidden: [], needed: true },
-      research: { lookups: 4, kept: 1, dropped: 0 },
+      research: { lookups: 4, kept: 1, dropped: 0, calls: 1 },
+      secondPass: { calls: 0, lookups: 0, reused: 1 },
+    },
+    {
+      id: 'd',
+      need: 'reachability',
+      score: { ungrounded: [], forbidden: [], needed: true },
+      research: { lookups: 6, kept: 1, dropped: 0, calls: 1 },
+      // The cache did not answer it: a fail, whatever the prose.
+      secondPass: { calls: 1, lookups: 5, reused: 0 },
     },
     {
       id: 'b',
@@ -124,13 +133,15 @@ void test('the report totals needed facts and ungrounded claims against the bar'
   ]);
   assert.match(
     report,
-    /^PASS {3}a \(reachability\): fact present, 0 ungrounded · research: 4 lookups, 1 kept, 0 dropped/m
+    /^PASS {3}a \(reachability\): fact present, 0 ungrounded · research: 4 lookups, 1 kept, 0 dropped · calls: 1 · second pass: 0 calls, 0 lookups, 1 reused$/m
   );
+  assert.match(report, /^FAIL {3}d \(reachability\): .* second pass: 1 calls, 5 lookups, 0 reused$/m);
+  assert.match(report, /Research cost: 2 calls, 10 lookups · second passes with 0 calls \(findings cache\): 1\/2/);
   assert.match(report, /^FAIL {3}b \(old-design\): fact missing, 1 ungrounded/m);
   assert.match(report, /^ERROR {2}c: timed out/m);
   assert.match(
     report,
-    /Needed facts with a valid \[F#\]: 1\/2 · ungrounded claims: 1 \(target 0\) · passed: 1\/2 · errors: 1/
+    /Needed facts with a valid \[F#\]: 2\/3 · ungrounded claims: 1 \(target 0\) · passed: 1\/3 · errors: 1/
   );
 });
 

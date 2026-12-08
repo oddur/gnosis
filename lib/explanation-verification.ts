@@ -26,8 +26,18 @@ export interface ResearchSummary {
   downgraded: number;
   /** Symbols whose callers research looked up. */
   callers?: string[];
-  /** Why research did not run, or stopped early. */
-  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions';
+  /** Topics answered whole from the previous run at the same commits, with no research call (lib/research-cache.ts). */
+  reused?: number;
+  /** Researcher calls made. */
+  calls?: number;
+  /** Topics whose research call failed or was unavailable, partly answered ones included. */
+  failed?: number;
+  /**
+   * Why research did not run, or stopped early. `tiny` and `docs-only` are the PR-size rule
+   * (lib/research-pipeline.ts `researchTier`); `single-pass` means the setting is on but sections are not written in
+   * parallel, so there was no plan to research; `local` means local changes, with no PR commits to research at.
+   */
+  skipped?: 'unavailable' | 'timeout' | 'failed' | 'no-questions' | 'tiny' | 'docs-only' | 'single-pass' | 'local';
 }
 export interface ExplanationVerification {
   /** The commits read. Absent for a local working tree (`worktree`). */
@@ -98,17 +108,30 @@ const SKIPPED: Record<NonNullable<ResearchSummary['skipped']>, string> = {
   timeout: 'Research was skipped: it ran past its 2-minute limit',
   failed: 'Research was skipped: it failed',
   'no-questions': 'Research was skipped: the plan left no open questions',
+  tiny: 'Research was skipped: the change is small',
+  'docs-only': 'Research was skipped: only docs, config or tests changed',
+  'single-pass': 'Research was skipped: it needs “Write sections in parallel”',
+  local: 'Research needs a PR; local changes are written without it',
 };
 
 /** "Researched N topics with M lookups; K findings kept, D dropped; callers checked for …". */
 export function researchText(r: ResearchSummary): string {
-  if (r.skipped && (r.skipped !== 'timeout' || !r.topics)) return SKIPPED[r.skipped];
+  if (r.skipped && !r.topics) return SKIPPED[r.skipped];
   const topics = r.planned > r.topics ? `${r.topics} of ${plural(r.planned, 'topic')}` : plural(r.topics, 'topic');
+  const reused = r.reused ?? 0;
   const parts = [
-    `Researched ${topics} with ${plural(r.lookups, 'lookup')}`,
+    reused >= r.topics && reused > 0
+      ? `Researched ${topics}, all reused from the previous run at this commit with no new lookups`
+      : reused > 0
+        ? `Researched ${topics} (${reused} reused from the previous run at this commit, ${r.topics - reused} new) with ${plural(r.lookups, 'lookup')}`
+        : `Researched ${topics} with ${plural(r.lookups, 'lookup')}`,
     `${plural(r.kept, 'finding')} kept, ${r.dropped} dropped${r.downgraded ? `, ${r.downgraded} uncited ${r.downgraded === 1 ? 'fact' : 'facts'} left as open points` : ''}`,
   ];
   if (r.callers?.length) parts.push(`callers checked for ${r.callers.join(', ')}`);
+  if (r.failed)
+    parts.push(
+      `research ${r.skipped === 'unavailable' ? 'was unavailable' : 'failed'} for ${plural(r.failed, 'topic')}`
+    );
   if (r.skipped === 'timeout') parts.push('stopped at the 2-minute limit');
   return parts.join('; ');
 }
@@ -200,6 +223,9 @@ function readResearch(value: unknown): ResearchSummary | undefined {
   return {
     ...(counts as Omit<ResearchSummary, 'callers' | 'skipped'>),
     ...(callers.length ? { callers } : {}),
+    ...(count(r.reused) ? { reused: count(r.reused) } : {}),
+    ...(count(r.calls) ? { calls: count(r.calls) } : {}),
+    ...(count(r.failed) ? { failed: count(r.failed) } : {}),
     ...(typeof r.skipped === 'string' && SKIP_REASONS.has(r.skipped) ? { skipped: r.skipped } : {}),
   };
 }

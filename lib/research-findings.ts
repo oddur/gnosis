@@ -40,10 +40,24 @@ export interface Finding {
   citations: FindingCitation[];
   /** How the researcher established it. */
   checked: string;
+  /** The 1-based number of the open question it answers, in the call's list (the findings cache keys on it). */
+  question?: number;
 }
 
 /** A file's text at a commit, or undefined when it does not exist there. Injected: the research tools provide it. */
 export type ReadAtRev = (repo: string, path: string, rev: string) => Promise<string | undefined>;
+
+/**
+ * The blob ids of files at one of a pinned PR's two commits, by path; a path that is not a file there is left out.
+ * Injected: the research tools read them from the research clone's trees, without fetching any file contents. The
+ * findings cache (lib/research-cache.ts) checks a cached finding's cited files with it.
+ */
+export type BlobIds = (
+  pr: Pick<ResearchPr, 'repo' | 'baseSha' | 'headSha'>,
+  rev: string,
+  paths: readonly string[],
+  signal?: AbortSignal
+) => Promise<Map<string, string>>;
 
 /** What one research call returns, before any check. */
 export interface RawFindings {
@@ -183,7 +197,9 @@ function parseFinding(value: unknown, topicId: string): Finding | undefined {
     if (!citation) return undefined;
     citations.push(citation);
   }
-  return { id: f.id, topicId, claim, kind: f.kind as FindingKind, citations, checked };
+  // Optional: which open question it answers. Anything but a small positive integer is left out, not rejected.
+  const question = Number.isSafeInteger(f.question) && (f.question as number) >= 1 && (f.question as number) <= 99 ? (f.question as number) : undefined;
+  return { id: f.id, topicId, claim, kind: f.kind as FindingKind, citations, checked, ...(question ? { question } : {}) };
 }
 
 /** The JSON value of a researcher's answer: the text as JSON, or inside one ```json fence. Nothing is repaired. */
@@ -200,10 +216,14 @@ function jsonValue(output: unknown): unknown {
 
 /**
  * The researcher's findings, strictly: `{"findings": [...]}` and nothing else counts. Unknown fields are dropped. A
- * malformed finding, a duplicate id, or one past the cap is rejected and counted. Throws `ResearchOutputError` when the
- * answer as a whole is malformed.
+ * malformed finding or a duplicate id is rejected and counted in `rejected`; a well-formed one past `cap` is left out
+ * and counted in `capped`. Throws `ResearchOutputError` when the answer as a whole is malformed.
  */
-export function parseFindings(output: unknown, topicId: string): { findings: Finding[]; rejected: number } {
+export function parseFindings(
+  output: unknown,
+  topicId: string,
+  cap = MAX_FINDINGS_PER_TOPIC
+): { findings: Finding[]; rejected: number; capped: number } {
   const value = jsonValue(output);
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new ResearchOutputError('The research answer is not a JSON object');
@@ -212,16 +232,18 @@ export function parseFindings(output: unknown, topicId: string): { findings: Fin
   const findings: Finding[] = [];
   const ids = new Set<string>();
   let rejected = 0;
+  let capped = 0;
   for (const item of list) {
     const finding = parseFinding(item, topicId);
-    if (!finding || ids.has(finding.id) || findings.length >= MAX_FINDINGS_PER_TOPIC) {
+    if (!finding || ids.has(finding.id)) {
       rejected++;
       continue;
     }
     ids.add(finding.id);
-    findings.push(finding);
+    if (findings.length >= cap) capped++;
+    else findings.push(finding);
   }
-  return { findings, rejected };
+  return { findings, rejected, capped };
 }
 
 // ── The citation check ──────────────────────────────────────────────────────

@@ -2,6 +2,7 @@ import type { Octokit } from '@octokit/rest';
 import type { GenerateOptions } from '../lib/provider';
 import {
   ResearchUnavailableError,
+  type BlobIds,
   type RawFindings,
   type ReadAtRev,
   type ResearchRunOptions,
@@ -22,6 +23,8 @@ import type { ResearchCallDetail, ResearchService } from './research-service';
  *   callers were looked up. The run is always disposed.
  * - `readAtRev` reads a cited file for the citation check: at a pinned PR's base or head from its research clone, or
  *   at another repository's commit a tool returned, from GitHub. Anything else is missing.
+ * - `blobIds` reads files' blob ids at a PR's base or head from the clone's trees, with no file contents, for the
+ *   findings cache (lib/research-cache.ts). It pins the PR, so `readAtRev` can then check reused findings.
  */
 
 /** Bytes of tool results one researcher call may read. */
@@ -38,6 +41,9 @@ const OTHER_REV_LIMIT = 500;
 const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const REV = /^[0-9a-f]{7,40}$/i;
 const FULL_SHA = /^[0-9a-f]{40}$/;
+/** Paths per `ls-tree` call, to keep its command line short. */
+const BLOB_ID_BATCH = 200;
+const NUL = 0;
 
 export interface ResearchRunnerDeps {
   service: Pick<ResearchService, 'startRun'>;
@@ -118,7 +124,9 @@ function remember<K, V>(map: Map<K, V>, key: K, value: V, limit: number) {
   while (map.size > limit) map.delete(map.keys().next().value as K);
 }
 
-export function createResearchRunner(deps: ResearchRunnerDeps): ResearchDeps {
+export function createResearchRunner(
+  deps: ResearchRunnerDeps
+): Required<Pick<ResearchDeps, 'runResearch' | 'readAtRev' | 'blobIds'>> {
   const now = deps.now ?? Date.now;
   /** PRs research ran on, by `repo\0base\0head`: their two commits are readable from their clone. */
   const pins = new Map<string, { repo: string; baseSha: string; headSha: string }>();
@@ -244,5 +252,56 @@ export function createResearchRunner(deps: ResearchRunnerDeps): ResearchDeps {
     }
   };
 
-  return { runResearch, readAtRev };
+  const blobIds: BlobIds = async (pr, rev, paths, signal) => {
+    const found = new Map<string, string>();
+    const baseSha = pr.baseSha.toLowerCase();
+    const headSha = pr.headSha.toLowerCase();
+    const sha = rev.toLowerCase();
+    if (!REPO.test(pr.repo) || (sha !== baseSha && sha !== headSha)) return found;
+    const wanted = [
+      ...new Set(
+        paths.flatMap((file) => {
+          try {
+            const normal = repoPath(file);
+            return normal ? [normal] : [];
+          } catch {
+            return [];
+          }
+        })
+      ),
+    ];
+    if (!wanted.length) return found;
+    const [owner, name] = pr.repo.split('/');
+    const clone = await deps.repos.ensureResearchRepo(owner, name, baseSha, headSha, signal);
+    if (clone.status !== 'ready') return found;
+    remember(pins, `${pr.repo.toLowerCase()}\0${baseSha}\0${headSha}`, { repo: pr.repo, baseSha, headSha }, PIN_LIMIT);
+    try {
+      for (let at = 0; at < wanted.length; at += BLOB_ID_BATCH) {
+        // Trees only: a blobless clone fetches no file contents for this. Paths are literal, never patterns.
+        const listing = await clone.git([
+          '--literal-pathspecs',
+          'ls-tree',
+          '-z',
+          '--full-tree',
+          sha,
+          '--',
+          ...wanted.slice(at, at + BLOB_ID_BATCH),
+        ]);
+        let start = 0;
+        const out = listing.stdout;
+        for (let i = 0; i <= out.length; i++) {
+          if (i < out.length && out[i] !== NUL) continue;
+          const entry = out.subarray(start, i).toString('utf8');
+          start = i + 1;
+          const match = /^\d+ blob ([0-9a-f]{40,64})\t(.+)$/s.exec(entry);
+          if (match && wanted.includes(match[2])) found.set(match[2], match[1]);
+        }
+      }
+    } finally {
+      clone.release();
+    }
+    return found;
+  };
+
+  return { runResearch, readAtRev, blobIds };
 }
