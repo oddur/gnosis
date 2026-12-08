@@ -161,6 +161,62 @@ void test('verification drops an operation whose type text is not in its lines, 
   assert.equal(normalizeSql('`VARCHAR` ( 100 )'), 'varchar(100)');
 });
 
+// ── Dynamic SQL, decided in code ──
+
+/** The uncertain operations code adds for one cited statement, whatever the model said about it. */
+function dynamicOps(sql: string, answer: { operations?: unknown[]; nonSchema?: unknown[] }) {
+  const read = verifyExtraction('x.sql', sql, { dialect: 'x', operations: answer.operations ?? [], nonSchema: answer.nonSchema ?? [], engineNotes: [] });
+  return read.ops.ops.filter((o) => o.op === 'uncertain').map((o) => ({ tables: o.tables, line: o.line, endLine: o.endLine }));
+}
+const procedure = (lines: number) => ({ nonSchema: [{ kind: 'procedure', label: 'p', lines: L(1, lines) }] });
+
+void test('dynamic SQL in cited lines is uncertain in every dialect, even when the model says nothing about it', () => {
+  // Postgres: a procedure that EXECUTEs format() with a %I placeholder picks its table at run time: the whole state.
+  const pg = [
+    'CREATE PROCEDURE add_audit_columns(tbl text) LANGUAGE plpgsql AS $$',
+    'BEGIN',
+    "  EXECUTE format('ALTER TABLE %I ADD COLUMN audited_at timestamptz', tbl);",
+    'END $$;',
+  ].join('\n');
+  assert.deepEqual(dynamicOps(pg, procedure(4)), [{ tables: [], line: 1, endLine: 4 }]);
+  // Postgres: EXECUTE of a variable inside a dollar-quoted body; a named table in a concatenated string.
+  const pgVariable = ['DO $$', 'DECLARE q text;', 'BEGIN', "  q := 'ALTER TABLE orders ADD COLUMN ' || col || ' int';", '  EXECUTE q;', 'END $$;'].join('\n');
+  assert.deepEqual(dynamicOps(pgVariable, { nonSchema: [{ kind: 'other', label: 'do', lines: L(1, 6) }] }), [{ tables: ['orders'], line: 1, endLine: 6 }]);
+  // MySQL: CONCAT builds the SQL, PREPARE … FROM runs it.
+  const mysql = ["SET @s = CONCAT('ALTER TABLE ', @tbl, ' ADD COLUMN c INT');", 'PREPARE stmt FROM @s;', 'EXECUTE stmt;', 'DEALLOCATE PREPARE stmt;'].join('\n');
+  assert.deepEqual(dynamicOps(mysql, { nonSchema: [{ kind: 'other', label: 'prepare', lines: L(1, 4) }] }), [{ tables: [], line: 1, endLine: 4 }]);
+  assert.deepEqual(dynamicOps('EXECUTE stmt USING @id;', { nonSchema: [{ kind: 'other', label: 'x', lines: L(1) }] }), [{ tables: [], line: 1, endLine: undefined }]);
+  // SQL Server: sp_executesql, and EXEC with a string; a named table stays named.
+  const tsql = ['CREATE PROCEDURE dbo.widen AS', 'BEGIN', "  DECLARE @sql nvarchar(max) = N'ALTER TABLE dbo.orders ALTER COLUMN note nvarchar(400)';", '  EXEC sp_executesql @sql;', 'END'].join('\n');
+  assert.deepEqual(dynamicOps(tsql, procedure(5)), [{ tables: ['dbo.orders'], line: 1, endLine: 5 }]);
+  assert.deepEqual(dynamicOps("EXEC('DROP TABLE ' + @name);", { nonSchema: [{ kind: 'other', label: 'x', lines: L(1) }] }), [{ tables: [], line: 1, endLine: undefined }]);
+  assert.deepEqual(dynamicOps('EXEC (@sql);', { nonSchema: [{ kind: 'other', label: 'x', lines: L(1) }] }), [{ tables: [], line: 1, endLine: undefined }]);
+  // Oracle: EXECUTE IMMEDIATE with a literal names its table.
+  const oracle = ['BEGIN', "  EXECUTE IMMEDIATE 'ALTER TABLE customers ADD (tier NUMBER(2))';", 'END;'].join('\n');
+  assert.deepEqual(dynamicOps(oracle, { nonSchema: [{ kind: 'other', label: 'block', lines: L(1, 3) }] }), [{ tables: ['customers'], line: 1, endLine: 3 }]);
+});
+
+void test('the model\'s operations on dynamic lines become one uncertain statement; plain procedure calls stay plain', () => {
+  // The model listed the dynamic ALTER as fact and also called the block uncertain: code shows neither as fact.
+  const sql = ['BEGIN', "  EXECUTE IMMEDIATE 'ALTER TABLE customers ADD tier NUMBER(2)';", 'END;', 'ALTER TABLE customers ADD note VARCHAR2(40);'].join('\n');
+  const read = verifyExtraction('x.sql', sql, {
+    dialect: 'oracle',
+    operations: [
+      { op: 'add-column', lines: L(2), table: 'customers', definition: { name: 'tier', type: 'NUMBER(2)' } },
+      { op: 'uncertain', lines: L(1, 3), tables: ['customers'], reason: 'dynamic' },
+      { op: 'add-column', lines: L(4), table: 'customers', definition: { name: 'note', type: 'VARCHAR2(40)' } },
+    ],
+    nonSchema: [],
+    engineNotes: [],
+  });
+  assert.deepEqual(read.ops.ops.map((o) => [o.op, o.line, o.op === 'uncertain' ? o.tables : null]), [['uncertain', 1, ['customers']], ['add-column', 4, null]]);
+  // Not dynamic: EXEC of a named procedure, EXEC with a return value, and a trigger's EXECUTE FUNCTION.
+  for (const plain of ['EXEC dbo.archive_orders @days = 30;', 'EXECUTE archive_orders;', 'EXEC @rc = dbo.archive_orders;', 'CREATE TRIGGER t BEFORE UPDATE ON orders FOR EACH ROW EXECUTE FUNCTION touch();'])
+    assert.deepEqual(dynamicOps(plain, { nonSchema: [{ kind: 'other', label: 'x', lines: L(1) }] }), [], plain);
+  // A comment that mentions EXECUTE is not code.
+  assert.deepEqual(dynamicOps("-- EXECUTE 'x'\nUPDATE orders SET total = 0;", { nonSchema: [{ kind: 'update', label: 'orders', target: 'orders', lines: L(1, 2) }] }), []);
+});
+
 void test('the extraction prompt states its directives', () => {
   assert.match(MODEL_EXTRACTION_PROMPT, /only what the SQL states/i);
   assert.match(MODEL_EXTRACTION_PROMPT, /cite the lines/i);
