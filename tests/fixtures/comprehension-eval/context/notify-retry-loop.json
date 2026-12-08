@@ -36,8 +36,8 @@
       "question": "How many attempts did a delivery get before this change, with what waits, and how many now?",
       "expected": "Before: retry.Do made up to 5 attempts, waiting 500ms first and doubling the wait after each failure, plus up to 20% jitter. Now: 3 attempts with a fixed 2-second sleep.",
       "keyFacts": [
-        ["5 attempts", "five attempts", "up to 5"],
-        ["500ms", "doubles", "doubling", "exponential"]
+        ["5 attempts", "up to 5"],
+        ["500ms", "firstWait"]
       ]
     },
     {
@@ -46,15 +46,15 @@
       "needsContext": true,
       "question": "Which failures did the old path not retry?",
       "expected": "Errors marked retry.Permanent: post marks a 4xx reply (the subscriber refusing the message) and a request it cannot build as permanent, and retry.Do returned those at once without another attempt.",
-      "keyFacts": [["Permanent", "4xx"]]
+      "keyFacts": [["retry.Permanent", "4xx"]]
     },
     {
       "id": "refused-retried",
       "kind": "risk",
       "needsContext": true,
       "question": "What changes for a subscriber that refuses a message with a 4xx reply?",
-      "expected": "The new loop does not check for permanent errors, so the refused message is posted 3 times, with 4 seconds of sleeping, where the old code stopped after the first refusal.",
-      "keyFacts": [["Permanent", "permanent errors", "first refusal"]]
+      "expected": "The new loop does not check for retry.Permanent errors, so the refused message is posted 3 times, with 4 seconds of sleeping, where the old code stopped after the first refusal.",
+      "keyFacts": [["retry.Permanent"]]
     },
     {
       "id": "cancel",

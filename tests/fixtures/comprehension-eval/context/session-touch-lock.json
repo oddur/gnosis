@@ -42,7 +42,7 @@
       "needsContext": true,
       "question": "Does anything else write lastSeen, and what can happen now?",
       "expected": "Yes: sweepExpired in internal/session/janitor.go deletes expired sessions from lastSeen in its own goroutine, holding s.mu. Touch now writes the map without the lock, so the two can write it at once, which the Go runtime stops with a fatal \"concurrent map writes\" error.",
-      "keyFacts": [["sweepExpired", "janitor"]],
+      "keyFacts": [["sweepExpired", "janitor.go"]],
       "wrongFacts": ["\\bonly the request path writes\\b"]
     },
     {
@@ -51,7 +51,7 @@
       "needsContext": true,
       "question": "Is that other writer running in the server, and how often?",
       "expected": "Yes: cmd/server/main.go calls StartJanitor at startup, which sweeps every sweepInterval, 30 seconds (internal/session/config.go).",
-      "keyFacts": ["StartJanitor", ["sweepInterval", "30 seconds"]]
+      "keyFacts": ["StartJanitor", "sweepInterval"]
     },
     {
       "id": "readers",

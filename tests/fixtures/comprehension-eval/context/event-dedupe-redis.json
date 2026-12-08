@@ -35,10 +35,7 @@
       "needsContext": true,
       "question": "How was a duplicate identified before this change, and how now?",
       "expected": "Before: by the pair (event.source, event.id), in the worker's own recent-ids table, _RECENT. Now: by event.id alone, in the Redis key evt:<id>, which every worker shares.",
-      "keyFacts": [
-        ["event.source", "source"],
-        ["_RECENT", "OrderedDict", "LRU"]
-      ]
+      "keyFacts": [["event.source"], ["_RECENT", "OrderedDict"]]
     },
     {
       "id": "old-memory",
@@ -46,10 +43,7 @@
       "needsContext": true,
       "question": "How long did the old code remember an event, and where?",
       "expected": "In each worker process's own memory: _RECENT, an OrderedDict of up to 10_000 keys. An entry stayed until 10_000 newer ones pushed it out, with no time limit.",
-      "keyFacts": [
-        ["10_000", "10,000", "10000"],
-        ["_RECENT", "OrderedDict"]
-      ]
+      "keyFacts": [["10_000"], ["_RECENT", "OrderedDict"]]
     },
     {
       "id": "same-id",
@@ -57,7 +51,7 @@
       "needsContext": true,
       "question": "What new false duplicate can this change cause?",
       "expected": "Ids are unique per source only, and two sources can send the same id. The old key held event.source; the new key evt:<id> does not, so the second source's event is dropped as a duplicate.",
-      "keyFacts": [["event.source", "source"]]
+      "keyFacts": [["event.source"]]
     }
   ],
   "research": {

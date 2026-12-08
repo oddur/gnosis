@@ -171,8 +171,11 @@ export function formatMetrics(label: string, metrics: Metrics): string {
   );
 }
 
-const splitLine = (label: string, entry: Split) =>
-  `  ${label.padEnd(14)} accuracy ${percent(entry.accuracy).padStart(4)} · misled ${percent(entry.misledRate).padStart(4)} (n=${entry.scored})`;
+/** A split's line: "n/a" for its rates when none of its answers was scored, never a misleading 0%. */
+const splitLine = (label: string, entry: Split) => {
+  const rate = (value: number) => (entry.scored ? percent(value) : 'n/a').padStart(4);
+  return `  ${label.padEnd(14)} accuracy ${rate(entry.accuracy)} · misled ${rate(entry.misledRate)} (n=${entry.scored})`;
+};
 
 /** Accuracy and misled rate per question kind. */
 export function formatByKind(metrics: Metrics): string {

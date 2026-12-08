@@ -198,7 +198,8 @@ async function main() {
   const cases = selectCases(loadComprehensionCases(CASE_SETS[options.set]), options.cases);
   // A needs-context question whose facts the diff shows would measure nothing: refuse before any call.
   const problems = cases.flatMap(outsideDiffProblems);
-  if (problems.length) throw new Error(`Needs-context questions the diff answers:\n${problems.join('\n')}`);
+  if (problems.length)
+    throw new Error(`Needs-context questions that fail the outside-diff check:\n${problems.join('\n')}`);
   const mode = options.research ? 'research' : 'baseline';
   const variant = loadVariant(options.variant);
   const cost = runCost(cases.map(changedFiles), options.runs, options.research);

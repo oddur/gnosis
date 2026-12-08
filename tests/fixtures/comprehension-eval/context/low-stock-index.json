@@ -60,7 +60,7 @@
       "needsContext": true,
       "question": "If list_low_stock returned a list again, but in the new order, what would the reorder job get wrong?",
       "expected": "plan_reorders takes only the first REORDER_BATCH items and assumes the lowest stock comes first. Unsorted, it can leave the most depleted items out of the order.",
-      "keyFacts": ["REORDER_BATCH", ["most depleted", "lowest stock"]]
+      "keyFacts": ["REORDER_BATCH"]
     },
     {
       "id": "batch-size",

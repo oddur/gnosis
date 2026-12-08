@@ -39,7 +39,7 @@
       "needsContext": true,
       "question": "Will a full 16 MiB chunk reach the upload API?",
       "expected": "No. deploy/gateway/uploads.conf sets client_max_body_size 8m for /api/uploads/, so the gateway answers every full chunk with 413 Request Entity Too Large. Only a last chunk of 8 MiB or less gets through.",
-      "keyFacts": ["client_max_body_size", ["413", "Request Entity Too Large"]]
+      "keyFacts": ["client_max_body_size", "413"]
     },
     {
       "id": "resume-offset",

@@ -137,7 +137,7 @@ void test('the context set: 6–8 cases apart from the default nine, each asking
   assert.ok(cases.every((item) => item.questions.every((question) => !question.needsContext)));
 });
 
-void test('each outside-diff fact is absent from the diff, title and description, and present in the base or head', () => {
+void test('each outside-diff fact is an identifier or value, absent from what the reader sees, and present in the base or head', () => {
   for (const item of contextCases) assert.deepEqual(outsideDiffProblems(item), [], item.id);
   // The check bites: a fact the diff shows, and a fact the repository lacks.
   const item = contextCases.find((entry) => entry.id === 'ledger-csv-export');
@@ -155,8 +155,40 @@ void test('each outside-diff fact is absent from the diff, title and description
   assert.deepEqual(outsideDiffProblems(ask(['exportLedgerPdf'])), [
     'ledger-csv-export/probe: "exportLedgerPdf" is not in the base or head files',
   ]);
+  // Every alternative must be in the repository, and none a common word, even one the repository holds.
+  assert.deepEqual(outsideDiffProblems(ask([['legacyCsvExport', 'spreadsheet', 'flag is off']])), [
+    'ledger-csv-export/probe: "spreadsheet" is a common word, not an identifier or value from the repository',
+    'ledger-csv-export/probe: "flag is off" is a common word, not an identifier or value from the repository',
+    'ledger-csv-export/probe: "flag is off" is not in the base or head files',
+  ]);
+  // The question's own text counts as shown: a fact it names gives the answer away.
+  assert.deepEqual(
+    outsideDiffProblems({
+      ...item,
+      questions: [
+        {
+          ...item.questions[0],
+          id: 'probe',
+          question: 'What does legacyCsvExport gate?',
+          needsContext: true,
+          keyFacts: ['legacyCsvExport'],
+        },
+      ],
+    }),
+    ['ledger-csv-export/probe: "legacyCsvExport" is in the diff']
+  );
   // A file's path counts as in the repository: research can list it.
   assert.deepEqual(outsideDiffProblems(ask(['csv-export.test.ts'])), []);
+  // A case with no needs-context question is not checked, so its repository is not even built.
+  const unbuildable = { ...item, research: { context: { 'src/reports/csv-export.ts': 'x' } } };
+  assert.throws(() => caseRepoFiles(unbuildable), /cannot be a context file/);
+  assert.deepEqual(
+    outsideDiffProblems({
+      ...unbuildable,
+      questions: item.questions.filter((question) => !question.needsContext),
+    }),
+    []
+  );
   // Without its context files, the facts they held are nowhere.
   assert.ok(
     outsideDiffProblems({ ...item, research: { files: item.research?.files } }).some((problem) =>
@@ -639,6 +671,11 @@ void test('the metrics split accuracy and the misled rate by needs-context, labe
   assert.match(report, /By context \(research\):\n {2}needs context {2}accuracy {2}25% · misled {2}50% \(n=4\)/);
   assert.match(report, /\n {2}in the diff {4}accuracy {2}83% · misled {3}0% \(n=3\)/);
   assert.match(formatReport(runs, 'baseline'), /By context \(baseline\):/);
+  // A split with no scored answer reads n/a, never 0%.
+  const unscored: GradedRun[] = [
+    { ...runs[0], answers: [answer('1', 'correct', false), answer('2', undefined, true)] },
+  ];
+  assert.match(formatReport(unscored), /needs context {2}accuracy {2}n\/a · misled {2}n\/a \(n=0\)/);
   // The scorer carries the flag from the question, and only when it is set.
   const [flagged, plain] = scoreAnswers(
     [

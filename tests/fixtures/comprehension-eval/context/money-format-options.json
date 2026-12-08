@@ -69,10 +69,7 @@
       "needsContext": true,
       "question": "Which apps import formatAmount besides the storefront?",
       "expected": "apps/billing (invoice-pdf.ts) and apps/admin (refunds.ts).",
-      "keyFacts": [
-        ["apps/billing", "billing"],
-        ["apps/admin", "admin"]
-      ]
+      "keyFacts": [["apps/billing"], ["apps/admin"]]
     }
   ],
   "research": {
