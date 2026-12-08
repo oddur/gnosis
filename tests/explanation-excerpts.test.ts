@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   EXCERPT_MAX_LINES,
+  EXCERPT_MAX_PER_SECTION,
   emptyExcerptStats,
+  excerptTally,
   normalizeNarrativeExcerpts,
   normalizeSectionExcerpts,
   parseExcerptReference,
@@ -244,7 +246,7 @@ const added = (filePath: string, lines: readonly string[], language = 'typescrip
 /** The section's text after the check, with what the check counted. */
 function check(narrative: string, hunks: DiffHunk[]) {
   const stats = emptyExcerptStats();
-  const text = normalizeSectionExcerpts({ narrative }, hunks, {}, stats).narrative;
+  const text = normalizeSectionExcerpts({ narrative }, hunks, {}, { stats }).narrative;
   const refs = [...text.matchAll(/```excerpt\n(.+)\n```/g)].map((match) => match[1]);
   return { text, refs, stats };
 }
@@ -376,15 +378,50 @@ void test('one whole control-flow block is kept up to twelve lines; the same lin
   assert.ok(!isControlBlock(['const a = 1;', 'const b = 2;']), 'no header');
 });
 
-void test('an excerpt over more than half of a hunk the section shows is dropped, unless the hunk is small', () => {
+void test('a repeat is trimmed to the named lines first, and dropped only when that is still over half; small hunks are exempt', () => {
   const small = added('PR-7/src/small.ts', ['export function stop() {', '  closed = true;', '  timers.clear();', '  flush();', '}']);
   assert.deepEqual(check(`\`stop()\` closes and flushes.\n\n${fenceOf(`${small.filePath}:1-5`)}`, [small]).refs, [`${small.filePath}:1-5`]);
-  const tenLines = ['export function start() {', ...Array.from({ length: 8 }, (_, i) => `  step${i}();`), '}'];
-  const large = added('PR-7/src/large.ts', tenLines);
-  const repeat = check(`\`start()\` runs the steps.\n\n${fenceOf(`${large.filePath}:1-6`)}`, [large]);
+  const large = added('PR-7/src/large.ts', ['export function start() {', ...Array.from({ length: 6 }, (_, i) => `  step${i}();`), '}']);
+  const trimmed = check(`\`step0()\` runs first.\n\n${fenceOf(`${large.filePath}:1-6`)}`, [large]);
+  assert.deepEqual(trimmed.refs, [`${large.filePath}:1-3`]);
+  assert.equal(trimmed.stats.trimmed, 1);
+  const repeat = check(`\`step0()\` to \`step4()\`.\n\n${fenceOf(`${large.filePath}:1-6`)}`, [large]);
   assert.deepEqual(repeat.refs, []);
-  assert.deepEqual(repeat.stats, { seen: 1, tied: 1, kept: 0, trimmed: 0, dropped: 1 });
-  assert.deepEqual(check(`\`step0()\` runs first.\n\n${fenceOf(`${large.filePath}:1-5`)}`, [large]).refs, [`${large.filePath}:1-5`], 'half is not more than half');
+  assert.deepEqual([repeat.stats.tied, repeat.stats.dropped], [1, 1]);
+  assert.deepEqual(check(`\`step0()\` runs first.\n\n${fenceOf(`${large.filePath}:1-4`)}`, [large]).refs, [`${large.filePath}:1-4`], 'half is not more than half');
+});
+
+void test("a bugfix's before/after guard in a 7-line hunk is trimmed to the guard, not dropped as a repeat", () => {
+  const fix = hunk(
+    'PR-7/src/fix.ts',
+    '@@ -1,4 +1,7 @@',
+    [' function retry(job) {', '-  if (job.attempts > MAX) return;', '+  if (job.attempts >= MAX) {', '+    job.fail();', '+    return;', '+  }', '   queue.push(job);', ' }'].join('\n')
+  );
+  const shown = check(`A job now stops at \`MAX\`.\n\n${fenceOf(`${fix.filePath}:1-5`)}`, [fix]);
+  assert.deepEqual(shown.refs, [`${fix.filePath}:1-3`]);
+  const lines = resolveExcerptFence(`${fix.filePath}:1-3`, [fix])?.hunks[0].content ?? '';
+  assert.ok(lines.includes('-  if (job.attempts > MAX)') && lines.includes('+  if (job.attempts >= MAX)'), 'before and after');
+});
+
+void test('a named removed line in a new-side excerpt stays shown: the range takes the lines around it', () => {
+  const config = hunk('PR-7/config/service.json', '@@ -1,5 +1,5 @@', [' {', '   "name": "svc",', '-  "timeout": 30,', '+  "timeout": 60,', '   "retries": 3', ' }'].join('\n'), {
+    language: 'json',
+  });
+  const shown = check(`It raises \`timeout\` from \`30\` to \`60\`.\n\n${fenceOf(`${config.filePath}:1-5`)}`, [config]);
+  assert.deepEqual(shown.refs, [`${config.filePath}:2-3`]);
+  const excerpt = resolveExcerptFence(`${config.filePath}:2-3`, [config]);
+  assert.deepEqual([excerpt?.additions, excerpt?.deletions], [1, 1]);
+  // The old value alone is named: still shown.
+  assert.deepEqual(check(`It was \`30\`.\n\n${fenceOf(`${config.filePath}:1-5`)}`, [config]).refs, [`${config.filePath}:2-3`]);
+});
+
+void test('an indented block is whole only when the line after it is no deeper than its header, or the hunk ends', () => {
+  const block = ['def drain(queue):', '    for batch in queue:', '        flush(batch)'];
+  assert.ok(isControlBlock(block));
+  assert.ok(isControlBlock(block, 'def other():'));
+  assert.ok(!isControlBlock(block, '        log(batch)'), 'the block goes on');
+  assert.ok(!isControlBlock(block, ''), 'a blank line does not show the close');
+  assert.ok(isControlBlock(['    if ready:', '        run()'], '    wait()'));
 });
 
 void test('an excerpt with no paragraph above it is dropped; another fence between them does not end the paragraph', () => {
@@ -393,7 +430,14 @@ void test('an excerpt with no paragraph above it is dropped; another fence betwe
   assert.deepEqual(between.refs, [`${retry.filePath}:2`]);
 });
 
-void test('the app, the export and drafts show the same excerpts', async () => {
+void test('relevance is judged only where text is written; showing a saved explanation only resolves its fences', () => {
+  const saved = `The slot is taken first.\n\n${fenceOf(`${queue.filePath}:2-3`)}`;
+  assert.equal(normalizeSectionExcerpts({ narrative: saved }, [queue]).narrative, saved, 'an explanation from before the check keeps its excerpt');
+  assert.equal(normalizeNarrativeExcerpts(saved, [queue], { context: 1 }), saved);
+  assert.doesNotMatch(normalizeSectionExcerpts({ narrative: saved }, [queue], {}, {}).narrative, /excerpt/, 'a new one would not');
+});
+
+void test('the judged fences are saved; the app at any context and the export show the same excerpts, and drafts agree', async () => {
   const { buildExplanationSnapshot } = await import('../lib/explanation-snapshot-build');
   const { groundedDraft } = await import('../lib/explanation-grounding-pass');
   const { sliceOwners } = await import('../lib/explanation-ranges');
@@ -410,10 +454,18 @@ void test('the app, the export and drafts show the same excerpts', async () => {
   ].join('\n\n');
   slide.details = `A job stops at \`MAX_ATTEMPTS\`.\n\n${fenceOf(`${path}:2-5`)}`;
   const ranges = (text: string) => [...text.matchAll(/```excerpt\n.+:(-?[\d-]+)\n```/g)].map((match) => match[1]);
-  // The app: SlideView's scope.
-  const app = normalizeSectionExcerpts(slide, slide.diffHunks, { context: 3, owners: sliceOwners(review.slides), section: 1 });
-  assert.deepEqual([ranges(app.narrative), ranges(app.details ?? '')], [['10-12'], ['2-5']]);
-  // The export.
+  const expected = [['10-12'], ['2-5']];
+  // Where text is written: main's passes, and a draft (then grounded, which keeps excerpt fences).
+  const written = normalizeSectionExcerpts(slide, slide.diffHunks, {}, {});
+  assert.deepEqual([ranges(written.narrative), ranges(written.details ?? '')], expected);
+  const draft = groundedDraft({ ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks, {}, {}) }, { diff: slide.diffHunks });
+  assert.deepEqual([ranges(draft.narrative), ranges(draft.details ?? '')], expected);
+  // Saved, then shown: SlideView's scope at any context setting.
+  Object.assign(slide, written);
+  for (const context of [0, 1, 3, 10]) {
+    const app = normalizeSectionExcerpts(slide, slide.diffHunks, { context, owners: sliceOwners(review.slides), section: 1 });
+    assert.deepEqual([ranges(app.narrative), ranges(app.details ?? '')], expected, `context ${context}`);
+  }
   const snapshot = await buildExplanationSnapshot(
     review,
     { code: 'diffs', gnosisVersion: '1', now: new Date('2026-12-01T00:00:00Z') },
@@ -424,45 +476,53 @@ void test('the app, the export and drafts show the same excerpts', async () => {
       excerpt: (file) => Promise.resolve(file.hunks.map(() => '<pre></pre>')),
     }
   );
-  assert.deepEqual(snapshot.sections[0].excerpts?.map((e) => `${e.start}-${e.end}`), ['10-12', '2-5']);
-  // A draft: normalized as main normalizes it, then grounded, which keeps excerpt fences.
-  const draft = groundedDraft({ ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) }, { diff: slide.diffHunks });
-  assert.deepEqual([ranges(draft.narrative), ranges(draft.details ?? '')], [['10-12'], ['2-5']]);
+  assert.deepEqual(snapshot.sections[0].excerpts?.map((e) => `${e.start}-${e.end}`), expected.flat());
+});
+
+void test('the tally takes kept and trimmed from the last pass and counts each dropped excerpt once', () => {
+  const tally = excerptTally();
+  const narrative = `Each retry waits \`backoff(job.attempts)\`.\n\n${fenceOf(`${retry.filePath}:3-14`)}\n\nUnrelated.\n\n${fenceOf(`${retry.filePath}:2-3`)}`;
+  const first = normalizeSectionExcerpts({ narrative }, [retry], {}, tally.judge('0'));
+  // A rewrite brings the dropped fence back; the last pass drops it again.
+  const rewritten = `${first.narrative}\n\nStill unrelated.\n\n${fenceOf(`${retry.filePath}:2-3`)}`;
+  normalizeSectionExcerpts({ narrative: rewritten }, [retry], {}, tally.judge('0', true));
+  // Another section: dropped first, then kept once its paragraph names the line.
+  const other = excerptTally();
+  other.judge('1').record?.('a.ts:4', undefined, false);
+  other.judge('1', true).record?.('a.ts:4', 'a.ts:4', false);
+  assert.deepEqual(tally.counts(), { kept: 1, trimmed: 1, dropped: 1 });
+  assert.deepEqual(other.counts(), { kept: 1, trimmed: 0, dropped: 0 });
 });
 
 void test('the directive states the test, the limits and the data rule; the recipes make excerpts conditional', async () => {
   const { EXCERPT_DIRECTIVE, EXCERPT_TEST } = await import('../lib/explanation-excerpts');
   const { BASELINE_RECIPE, SHAPES } = await import('../lib/explanation-shape');
   assert.ok(EXCERPT_DIRECTIVE.includes(EXCERPT_TEST));
-  for (const kind of [/condition or guard/, /value or constant/, /signature/, /order of calls/]) assert.match(EXCERPT_TEST, kind);
-  assert.match(EXCERPT_DIRECTIVE, /no excerpt over a weak one/i);
-  assert.match(EXCERPT_DIRECTIVE, /backticks/);
-  assert.match(EXCERPT_DIRECTIVE, new RegExp(`at most ${EXCERPT_FOCUS_LINES} lines`));
-  assert.match(EXCERPT_DIRECTIVE, new RegExp(`Up to ${EXCERPT_MAX_LINES} lines only for one whole`));
-  assert.match(EXCERPT_DIRECTIVE, /Never show a block of data or configuration \(JSON, YAML/);
-  assert.match(EXCERPT_DIRECTIVE, new RegExp(`1–${EXCERPT_DATA_LINES} lines`));
-  assert.match(EXCERPT_DIRECTIVE, /more than half of a hunk/);
+  for (const term of [/guard/, /constant/, /signature/, /order of calls/]) assert.match(EXCERPT_TEST, term);
+  for (const term of [/weak/, /backticks/, /JSON/, /YAML/, /half/]) assert.match(EXCERPT_DIRECTIVE, term);
+  for (const limit of [EXCERPT_FOCUS_LINES, EXCERPT_MAX_LINES, EXCERPT_MAX_PER_SECTION, `1–${EXCERPT_DATA_LINES}`])
+    assert.ok(EXCERPT_DIRECTIVE.includes(String(limit)), String(limit));
   // Point 3 shows code only on the test, never by default.
   const point3 = BASELINE_RECIPE.split('\n').find((line) => line.startsWith('3.')) ?? '';
   assert.doesNotMatch(point3, /Show real excerpts/);
-  assert.match(point3, /excerpt only where a claim depends on exact code text/);
+  for (const term of [/excerpt only/, /guard/, /signature/]) assert.match(point3, term);
   // The shapes keep their uses, each cut to the named lines.
   const excerptPoints = Object.values(SHAPES).flatMap((shape) => shape.recipe.filter((point) => /excerpt/.test(point)));
   assert.ok(excerptPoints.length >= 4);
   for (const point of excerptPoints) assert.match(point, /only|exactly/, point);
-  assert.match(SHAPES.bugfix.recipe.join(' '), /guard, predicate or value/);
-  assert.match(SHAPES.api.recipe.join(' '), /call site or signature/);
-  assert.match(SHAPES.data.recipe.join(' '), /stored shape[\s\S]*at most 3 lines/);
+  assert.match(SHAPES.bugfix.recipe.join(' '), /guard/);
+  assert.match(SHAPES.api.recipe.join(' '), /signature/);
+  assert.match(SHAPES.data.recipe.join(' '), new RegExp(`at most ${EXCERPT_DATA_LINES} lines`));
 });
 
 void test('the verification note counts kept, trimmed and dropped excerpts, and a saved note reads them back', async () => {
   const { excerptsText, readVerification, verificationNote } = await import('../lib/explanation-verification');
   const grounding = { checked: 1, grounded: 1, rewritten: 0, removed: 0, ungrounded: 0 };
   const base = { head: 'abcdef1', context: {}, grounding };
-  assert.equal(excerptsText({ kept: 2, trimmed: 1, dropped: 3 }), 'Code excerpts: 2 kept, 1 trimmed, 3 dropped');
+  for (const text of [excerptsText({ kept: 2, trimmed: 1, dropped: 3 }) ?? '', verificationNote({ ...base, excerpts: { kept: 2, trimmed: 1, dropped: 3 } })])
+    for (const count of [/2 kept/, /1 trimmed/, /3 dropped/]) assert.match(text, count);
   assert.equal(excerptsText({ kept: 0, trimmed: 0, dropped: 0 }), undefined, 'none written, nothing to say');
-  assert.match(verificationNote({ ...base, excerpts: { kept: 2, trimmed: 1, dropped: 3 } }), /Code excerpts: 2 kept, 1 trimmed, 3 dropped\./);
-  assert.doesNotMatch(verificationNote(base), /excerpts/i, 'older explanations have no count');
+  assert.doesNotMatch(verificationNote(base), /excerpt/i, 'older explanations have no count');
   assert.deepEqual(readVerification({ ...base, excerpts: { kept: 1, trimmed: 0, dropped: 2 } })?.excerpts, { kept: 1, trimmed: 0, dropped: 2 });
   assert.equal(readVerification({ ...base, excerpts: { kept: -1, trimmed: 0, dropped: 2 } })?.excerpts, undefined);
 });

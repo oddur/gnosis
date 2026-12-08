@@ -215,7 +215,7 @@ import { normalizeFileSummaries } from '../lib/file-summaries';
 import { normalizeInlineExplanations } from '../lib/inline-explanations';
 import { reuseSymbolNotes, shownSymbolNotes, symbolCandidates, type SymbolNote, type SymbolNoteFile } from '../lib/symbol-notes';
 import { generateSymbolNotes } from '../lib/symbol-notes-generate';
-import { emptyExcerptStats, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
+import { excerptTally as createExcerptTally, normalizeSectionExcerpts } from '../lib/explanation-excerpts';
 import { addGroundingStats, groundedDraft, groundExplanationSections, groundingActivityNote } from '../lib/explanation-grounding-pass';
 import { excerptsText, writerAccess, type ResearchSummary } from '../lib/explanation-verification';
 import { findingMaterial, openPoints, sectionFindingMaterial, registerResearchDeps, registeredResearchDeps, researchActivityNote, researchMode, runTopicResearch, type ResearchOutcome } from '../lib/research-pipeline';
@@ -4018,11 +4018,12 @@ async function runBackgroundGeneration(
             if (writerOutput.terms) sectionTerms.set(slide.id, writerOutput.terms);
             writerSources.set(slide.id, topicCtx);
             plannerTitles.set(slide.id, topic.title);
-            // A finished topic can be read at once; code it names that its sources lack is removed already.
+            // A finished topic can be read at once; code it names that its sources lack is removed already, and its
+            // excerpts are judged as the saved section's will be ({} judges, lib/explanation-excerpts.ts).
             explanationBuilds.topicWritten(
               reviewId,
               groundedDraft(
-                { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks) },
+                { ...slide, ...normalizeSectionExcerpts(slide, slide.diffHunks, {}, {}) },
                 { diff: slide.diffHunks, context: [topicCtx, explanationSource], findings: sectionFindingMaterial(allFindingIds(), research?.sources.get(slide.id)) },
                 { fallbackTitle: topic.title, position: slideNum }
               )
@@ -4147,19 +4148,13 @@ async function runBackgroundGeneration(
       });
     }
 
-    // Code excerpts in a narrative show only lines of its own hunks, tied to their paragraph (lib/explanation-excerpts.ts);
-    // the rest go. Trims and drops count over every pass, kept ones at the last (the verification note).
-    const excerptCounts = { kept: 0, trimmed: 0, dropped: 0 };
-    const excerptPass = (slide: Slide, last = false) => {
-      const stats = emptyExcerptStats();
-      const text = normalizeSectionExcerpts(slide, slide.diffHunks, {}, stats);
-      excerptCounts.trimmed += stats.trimmed;
-      excerptCounts.dropped += stats.dropped;
-      if (last) excerptCounts.kept += stats.kept;
-      return text;
-    };
-    for (const slide of resolvedSlides) {
-      const text = excerptPass(slide);
+    // Code excerpts in a narrative show only lines of its own hunks, judged against their paragraph here, where the text
+    // is written (lib/explanation-excerpts.ts); the judged fences are saved. Counted per written section, by its order.
+    const excerptTally = createExcerptTally();
+    const excerptPass = (slide: Slide, index: number, last = false) =>
+      normalizeSectionExcerpts(slide, slide.diffHunks, {}, excerptTally.judge(String(index), last));
+    for (const [index, slide] of resolvedSlides.entries()) {
+      const text = excerptPass(slide, index);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
@@ -4185,8 +4180,8 @@ async function runBackgroundGeneration(
     );
     // A rewrite may move or drop an excerpt: they show only the section's own lines again.
     resolvedSlides = groundedSections.sections;
-    for (const slide of resolvedSlides) {
-      const text = excerptPass(slide);
+    for (const [index, slide] of resolvedSlides.entries()) {
+      const text = excerptPass(slide, index);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
@@ -4294,9 +4289,9 @@ async function runBackgroundGeneration(
     }
 
     const fileMetadata = optionalMetadata.finish();
-    for (const slide of resolvedSlides.slice(update?.kept.length ?? 0)) {
+    for (const [index, slide] of resolvedSlides.slice(update?.kept.length ?? 0).entries()) {
       // Again after the text edit, which may have changed an excerpt; the details share the section's limit.
-      const text = excerptPass(slide, true);
+      const text = excerptPass(slide, index, true);
       slide.narrative = text.narrative;
       if (text.details) slide.details = text.details;
       else delete slide.details;
@@ -4304,6 +4299,7 @@ async function runBackgroundGeneration(
       Object.assign(slide, sectionDiagramEvidence(slide, slide.diffHunks));
     }
     // Activity shows what the excerpt check trimmed or dropped beside the grounding note, on the check step.
+    const excerptCounts = excerptTally.counts();
     const excerptNote = excerptCounts.trimmed + excerptCounts.dropped ? excerptsText(excerptCounts) : undefined;
     if (excerptNote)
       explanationBuilds.event(reviewId, { type: 'grounding', note: [groundingActivityNote(groundingStats), excerptNote].filter(Boolean).join(' · ') });

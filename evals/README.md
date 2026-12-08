@@ -128,7 +128,7 @@ The grounding eval also runs each section's excerpts (narrative and details toge
 - **per section**: excerpt fences the writer wrote, over the sections checked;
 - **tied before trimming**: the share whose lines hold a name, path or value that the paragraph above puts in backticks (rule a), before any trimming;
 - **trimmed**: the share shown, but cut to fewer lines (rule b, at most 6 lines unless one whole control-flow block, up to 12; rule d, at most 3 lines of a data file);
-- **dropped**: the share removed: unresolved, untied, a repeat of more than half of a hunk longer than 6 lines (rule c), or past the limit of 2 per section.
+- **dropped**: the share removed: unresolved, untied, a repeat still over half of a hunk longer than 6 lines after trimming (rule c), or past the limit of 2 per section.
 
 Each share is of the excerpts written. There is no bar yet: a good run has a high tied share and few excerpts per section. No baseline has been run yet.
 

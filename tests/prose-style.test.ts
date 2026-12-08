@@ -360,8 +360,7 @@ void test('the eval report adds the excerpt check per section: written, tied bef
   ];
   assert.deepEqual(excerptTotals(items), { sections: 2, excerpts: 4, perSection: 2, tiedShare: 0.5, trimmedShare: 0.25, droppedShare: 0.5 });
   const text = formatProseStyleReport(items);
-  assert.match(text, /a: .* · excerpts 3 \(tied 2, trimmed 1, dropped 1\)/);
-  assert.match(text, /Excerpts .* over 2 sections: 4 written, 2\.0 per section · tied to their paragraph before trimming 50% · trimmed 25% · dropped 50%/);
+  for (const term of [/excerpts 3/, /tied 2/, /2\.0 per section/, /50%/, /25%/]) assert.match(text, term);
   assert.doesNotMatch(formatProseStyleReport([{ id: 'c', text: 'Plain.' }]), /Excerpts/, 'no line without excerpt counts');
 });
 

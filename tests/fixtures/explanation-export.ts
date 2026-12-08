@@ -102,12 +102,12 @@ export function exportFixtureReview(): ReviewGuide {
         ...slide,
         title: 'Bound work before it reaches the worker',
         narrative: [
-          'The queue puts an explicit limit on pending commands. Producers wait for a [[slot]] from `acquire()` before they run.',
+          'The queue puts an explicit limit on pending commands. Producers wait for a [[slot]] before they run.',
           '```excerpt\n' + queue + ':1-3\n```',
           'The slot is released in `finally`, so a failed command lets the next producer continue.',
         ].join('\n\n'),
         // An excerpt in the details too, of a removed line: drawn as the narrative's is, on the base side.
-        details: ['Cancellation runs the same `finally` as a failure. Before, dispatch ran the command through `worker.run` directly:', '```excerpt\n' + queue + ':-2\n```'].join('\n\n'),
+        details: ['Cancellation runs the same `finally` as a failure. Before, dispatch ran the command directly:', '```excerpt\n' + queue + ':-2\n```'].join('\n\n'),
         diffHunks: [
           { filePath: queue, hunkHeader: '@@ -1,3 +1,8 @@', content: body, language: 'typescript', renderedHtml: '<pre class="shiki github-dark"></pre>' },
           { filePath: queue, hunkHeader: '@@ -40,3 +45,3 @@', content: later, language: 'typescript', renderedHtml: '<pre class="shiki github-dark"></pre>' },

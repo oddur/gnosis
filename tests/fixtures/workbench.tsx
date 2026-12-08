@@ -209,9 +209,9 @@ if (new URLSearchParams(location.search).has('excerpts')) {
   review.slides[0] = {
     ...review.slides[0],
     narrative: [
-      'The queue puts an explicit limit on pending commands. Producers wait for a slot from `acquire()` before they run, so a traffic spike cannot grow memory without bound.',
+      'The queue puts an explicit limit on pending commands. Producers wait for a slot before they run, so a traffic spike cannot grow memory without bound.',
       '```excerpt\n' + path + ':1-3\n```',
-      '**Ordering remains local to each worker.** The dispatcher drains a batch before accepting the next one. The slot is released in `finally` by `slot.release()`, so a failed or cancelled command lets the next producer continue.',
+      '**Ordering remains local to each worker.** The dispatcher drains a batch before accepting the next one. The slot is released in `finally`, so a failed or cancelled command lets the next producer continue.',
       '```excerpt\n' + path + ':5-40\n```',
       '```excerpt\n' + path + ':90-96\n```',
       'Callers see the same result as before: `dispatch` still returns what the worker returns.',
@@ -607,7 +607,7 @@ if (parityScenario && new URLSearchParams(location.search).has('explanation-stud
       'Paths now trim each [[path-name|name]] before joining it. The bridge doubles one step of its [[flush-total]].\n\nA [[missing-term]] the explanation does not define reads as plain text.',
     // Optional depth, collapsed: an excerpt in it renders through the shared diff, as in the narrative.
     details: [
-      '- Only the 30th step doubles; the [[flush-total]] grows by 30. The line is `total += 30 * 2`.',
+      '- Only the 30th step doubles; the [[flush-total]] grows by 30.',
       `\`\`\`excerpt\n${prefix}src/scope.ts:${scopeAfter.indexOf('    total += 30 * 2;') + 1}\n\`\`\``,
       '- An excerpt outside the section shows nothing:',
       '```excerpt\n' + prefix + 'src/scope.ts:900\n```',

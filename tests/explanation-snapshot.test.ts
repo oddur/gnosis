@@ -496,7 +496,7 @@ void test('an excerpt of a file without metadata takes the status ReviewDiff rea
   review.changedFiles = [];
   const content = ['+export const limit = 8;', '+export const name = "queue";', '+export const open = true;', '+export const size = 0;'].join('\n');
   review.slides[0].diffHunks = [{ filePath: path, hunkHeader: '@@ -0,0 +1,4 @@', content, language: 'typescript', renderedHtml: '' }];
-  review.slides[0].narrative = `Every constant is new, from \`limit\` to \`open\`.\n\n\`\`\`excerpt\n${path}:1-3\n\`\`\``;
+  review.slides[0].narrative = `Every constant is new.\n\n\`\`\`excerpt\n${path}:1-3\n\`\`\``;
   review.slides[0].details = undefined;
   const { renderers, excerpts } = excerptRenderers();
   const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers);
@@ -528,11 +528,9 @@ void test("the page's code theme comes from the section's file blocks, not its e
 void test('an excerpt whose lines the cut splits keeps each hunk with its start, for the gap between them', async () => {
   const review = exportFixtureReview();
   const path = review.slides[0].diffHunks[0].filePath;
-  // One whole function (lines 1-12) in a longer hunk: an excerpt the relevance check keeps whole.
-  const tail = Array.from({ length: 14 }, (_, i) => ` tail${i + 13}`);
-  const rows = [' function run() {', '-old2', '+new2', ...[3, 4, 5, 6, 7, 8, 9, 10].map((n) => ` l${n}`), '-old11', '+new11', ' }', ...tail];
-  review.slides[0].diffHunks = [{ filePath: path, hunkHeader: '@@ -1,26 +1,26 @@', content: rows.join('\n'), language: 'typescript', renderedHtml: '' }];
-  review.slides[0].narrative = `Two edits in \`run()\`.\n\n\`\`\`excerpt\n${path}:1-12\n\`\`\``;
+  const rows = [' l1', '-old2', '+new2', ...[3, 4, 5, 6, 7, 8, 9, 10].map((n) => ` l${n}`), '-old11', '+new11', ' l12'];
+  review.slides[0].diffHunks = [{ filePath: path, hunkHeader: '@@ -1,12 +1,12 @@', content: rows.join('\n'), language: 'typescript', renderedHtml: '' }];
+  review.slides[0].narrative = `Two edits.\n\n\`\`\`excerpt\n${path}:1-12\n\`\`\``;
   review.slides[0].details = undefined;
   const { renderers, excerpts } = excerptRenderers();
   const snapshot = await buildExplanationSnapshot(review, { code: 'diffs', gnosisVersion: '1', now: NOW }, renderers);

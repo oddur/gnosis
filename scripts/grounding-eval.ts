@@ -61,7 +61,7 @@ async function main() {
       const slide = await generateSlide({ topicContext: context, providerName: provider, model, effort });
       // The writer's excerpts, checked as the app checks them (lib/explanation-excerpt-relevance.ts), with no call.
       const excerpts = emptyExcerptStats();
-      normalizeSectionExcerpts(slide, diffHunks, {}, excerpts);
+      normalizeSectionExcerpts(slide, diffHunks, {}, { stats: excerpts });
       style.push({ id: item.id, text: [slide.title ? `## ${slide.title}` : '', slide.narrative].filter(Boolean).join('\n\n'), excerpts });
       if (slide.details?.trim()) style.push({ id: `${item.id} (details)`, text: slide.details });
       const prose = [slide.title ? `## ${slide.title}` : '', slide.narrative, slide.details ?? '']
