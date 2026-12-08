@@ -21,7 +21,7 @@ import { codePaletteCSS } from '../lib/code-palette';
 import { DIFF_HOST_STYLE } from '../lib/diff-host-style';
 import { topToBottomSource } from '../lib/diagram-direction';
 import { createColumnLayout, type ColumnLayout } from '../lib/explanation-column-layout';
-import { isReaderKey, navHandBack, navJump, navScrolled, navStart, navStep, type ReaderNav } from '../lib/reader-navigation';
+import { isReaderKey, navCurrent, navHandBack, navJump, navScrolled, navStart, navStep, type ReaderNav } from '../lib/reader-navigation';
 import { hunkRange, type DiffRow } from '../lib/diff-gaps';
 import { snapshotSanitizer } from '../lib/snapshot-sanitize';
 import { formatReaderFragment, holdsPlace, parseReaderFragment, sectionCloser, type ExplanationSnapshot, type SnapshotDiagram, type SnapshotExcerpt, type SnapshotFile, type SnapshotHunk, type SnapshotScope, type SnapshotSection, type SnapshotSymbol } from '../lib/explanation-snapshot';
@@ -115,14 +115,19 @@ function useTheme(): [Theme, () => void, boolean] {
  * The navigation state, for the browser checks' timeout dumps: the current section and where it came from, and each J
  * or K with the section it stepped from and the document's scroll then.
  */
-const navDebug = { index: 0, source: 'scroll' as ReaderNav['source'], keys: [] as { key: string; from: number; source: string; scrollTop: number }[] };
+const navDebug = {
+  index: 0,
+  source: 'scroll' as ReaderNav['source'],
+  keys: [] as { key: string; from: number; source: string; at: number; scrollTop: number }[],
+};
 function noteNav(nav: ReaderNav) {
   navDebug.index = nav.index;
   navDebug.source = nav.source;
   (window as unknown as { __readerNav?: typeof navDebug }).__readerNav = navDebug;
 }
-function noteKey(key: string, nav: ReaderNav, scrollTop: number) {
-  navDebug.keys = [...navDebug.keys.slice(-9), { key, from: nav.index, source: nav.source, scrollTop: Math.round(scrollTop) }];
+/** `at`: the section the key stepped from (`navCurrent`); `from`: the last reading kept. */
+function noteKey(key: string, nav: ReaderNav, at: number, scrollTop: number) {
+  navDebug.keys = [...navDebug.keys.slice(-9), { key, from: nav.index, source: nav.source, at, scrollTop: Math.round(scrollTop) }];
   noteNav(nav);
 }
 
@@ -385,12 +390,13 @@ export function ExplanationSnapshotView({ snapshot }: { snapshot: ExplanationSna
       if (key !== 'j' && key !== 'k') return;
       event.preventDefault();
       document.documentElement.dataset.readerKey = key;
-      noteKey(key, nav.current, main.current?.scrollTop ?? 0);
-      go(navStep(nav.current, key === 'j' ? 1 : -1, first, last).index);
+      const at = navCurrent(nav.current, reading);
+      noteKey(key, nav.current, at, main.current?.scrollTop ?? 0);
+      go(navStep(nav.current, key === 'j' ? 1 : -1, first, last, () => at).index);
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [go, first, last]);
+  }, [go, first, last, reading]);
   useEffect(() => {
     let frame = 0;
     const page = () => main.current;

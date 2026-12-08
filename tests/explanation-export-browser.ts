@@ -109,10 +109,20 @@ void app.whenReady().then(async () => {
     // longer one, the file header pins to the document's top and the hunk bar under it.
     const scroll = (expression: string) => js(`(()=>{const d=document.querySelector('.snapshot-document');d.scrollTop+=${expression};return d.scrollTop})()`);
     assert.equal(await js("getComputedStyle(document.querySelector('.snapshot-document')).overflowY"), 'auto');
-    await scroll(`document.querySelector('[data-snapshot-section="1"]').getBoundingClientRect().top-d.getBoundingClientRect().top+300`);
-    await wait(
-      `(()=>{const d=document.querySelector('.snapshot-document').getBoundingClientRect().top;const s=document.querySelector('[data-snapshot-section="1"]');const t=s.querySelector('.explanation-section-text');return t.hasAttribute('data-sticky')&&getComputedStyle(t).position==='sticky'&&s.getBoundingClientRect().top<d-200&&Math.abs(t.getBoundingClientRect().top-d-16)<2})()`,
-      'the prose sticks beside the longer code column'
+    // Where the prose sticks depends on the document's height, which is the window's (1008×655 on a Windows runner,
+    // 1440×900 elsewhere): 16px under the top when it fits, else pinned by its bottom, 16px above the document's
+    // bottom (lib/explanation-column-layout.ts `columnTop`). Both are written in the frame that marks it sticky.
+    const prose = "document.querySelector('[data-snapshot-section=\"1\"] .explanation-section-text')";
+    await wait(`${prose}.hasAttribute('data-sticky')`, 'the prose column is marked sticky');
+    // Far enough into the section for the prose to have left its place in the flow, whatever its sticky offset.
+    await scroll(`document.querySelector('[data-snapshot-section="1"]').getBoundingClientRect().top-d.getBoundingClientRect().top+300+Math.max(0,-parseFloat(getComputedStyle(${prose}).top))`);
+    await waitFor(
+      win.webContents,
+      `(()=>{const doc=document.querySelector('.snapshot-document');const d=doc.getBoundingClientRect().top;const s=document.querySelector('[data-snapshot-section="1"]');const t=s.querySelector('.explanation-section-text');const r=t.getBoundingClientRect();const top=parseFloat(getComputedStyle(t).top);const fits=r.height<=doc.clientHeight-32;return t.hasAttribute('data-sticky')&&getComputedStyle(t).position==='sticky'&&s.getBoundingClientRect().top<d-200&&r.top-s.getBoundingClientRect().top>200&&Math.abs(r.top-d-top)<2&&(fits?top===16:Math.abs(r.bottom-(d+doc.clientHeight-16))<2)})()`,
+      {
+        label: 'the prose sticks beside the longer code column',
+        dump: `(()=>{const doc=document.querySelector('.snapshot-document');const d=doc.getBoundingClientRect().top;const s=document.querySelector('[data-snapshot-section="1"]');const t=s.querySelector('.explanation-section-text');const r=t.getBoundingClientRect();const c=s.querySelector('.explanation-section-code')?.getBoundingClientRect();return {innerHeight,document:doc.clientHeight,scrollTop:doc.scrollTop,section:Math.round(s.getBoundingClientRect().top-d),sticky:t.hasAttribute('data-sticky'),position:getComputedStyle(t).position,top:getComputedStyle(t).top,prose:[Math.round(r.top-d),Math.round(r.height)],code:c&&[Math.round(c.top-d),Math.round(c.height)]}})()`,
+      }
     );
     const file = 'document.querySelector(\'[data-snapshot-section="1"] .snapshot-file\')';
     await scroll(`${file}.getBoundingClientRect().top-d.getBoundingClientRect().top+250`);
